@@ -1,0 +1,41 @@
+name: Bug report
+description: Report something that does not work as it should.
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search the existing issues first to see whether this bug is already reported. Do not report a security vulnerability here; use the security link in the issue chooser instead.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: Describe what went wrong. Include any error messages.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: Describe what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: List the steps that make the bug happen.
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Your operating system and its version.
+    validations:
+      required: true

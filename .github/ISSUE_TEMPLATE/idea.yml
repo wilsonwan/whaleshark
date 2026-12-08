@@ -1,0 +1,23 @@
+name: Idea
+description: Suggest a new feature or a change.
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search the existing issues first to see whether this idea is already there.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: Describe the problem you want to solve and who has it.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: The idea
+      description: Describe what you would like to happen.
+    validations:
+      required: true
