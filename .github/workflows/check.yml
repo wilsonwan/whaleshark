@@ -64,7 +64,7 @@ jobs:
       - run: pnpm build
       - name: Allow the Electron sandbox to create user namespaces
         run: |
-          electron=$(node -p 'require("./apps/desktop/node_modules/electron")')
+          electron="$(realpath apps/desktop/node_modules/electron)/dist/electron"
           sudo apparmor_parser -r <<EOF
           abi <abi/4.0>,
           include <tunables/global>
