@@ -21,10 +21,14 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
       - id: paths
         env:
           BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: node scripts/changes.mjs "$BEFORE" "$GITHUB_SHA"
+        run: node scripts/changes.ts "$BEFORE" "$GITHUB_SHA"
   lint:
     needs: changes
     if: needs.changes.outputs.lint == 'true'

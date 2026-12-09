@@ -4,12 +4,12 @@
   "type": "module",
   "scripts": {
     "dev": "vp run @whaleshark/web#dev",
-    "dev:desktop": "node scripts/dev-desktop.mjs",
+    "dev:desktop": "node scripts/dev-desktop.ts",
     "build": "vp run -r build",
     "lint": "vp check --deny-warnings",
     "test": "vp test run",
     "check": "pnpm lint && pnpm test",
-    "smoke": "node apps/desktop/smoke.mjs",
+    "smoke": "node apps/desktop/smoke.ts",
     "fmt": "vp fmt"
   },
   "devDependencies": {
