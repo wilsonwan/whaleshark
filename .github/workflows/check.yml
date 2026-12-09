@@ -62,6 +62,16 @@ jobs:
           path: ~/.cache/electron
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/package.json') }}
       - run: pnpm build
+      - name: Allow the Electron sandbox to create user namespaces
+        run: |
+          electron=$(node -p 'require("./apps/desktop/node_modules/electron")')
+          sudo apparmor_parser -r <<EOF
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile whaleshark-electron "$electron" flags=(unconfined) {
+            userns,
+          }
+          EOF
       - run: pnpm smoke
   gate:
     needs: [changes, lint, test, build]
