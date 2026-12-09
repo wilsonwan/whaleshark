@@ -1,0 +1,21 @@
+{
+  "name": "whaleshark",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vp run @whaleshark/web#dev",
+    "dev:desktop": "node scripts/dev-desktop.ts",
+    "build": "vp run -r build",
+    "lint": "vp check --deny-warnings",
+    "test": "vp test run",
+    "check": "pnpm lint && pnpm test",
+    "smoke": "node apps/desktop/smoke.ts",
+    "fmt": "vp fmt"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2",
+    "vite-plus": "1.9.0"
+  },
+  "packageManager": "pnpm@12.27.0"
+}
