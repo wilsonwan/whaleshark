@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type PointerEvent } from "react";
 import { clamp, handleStep } from "../layout/layout";
 import { cx } from "../ui/classes";
 
@@ -42,16 +42,34 @@ export function ResizeHandle({
   useLayoutEffect(() => {
     latest.current = { min, max, onResize };
   });
-  const drag = useRef<{ pointer: number; start: number; size: number; last: number } | null>(null);
+  const drag = useRef<{
+    pointer: number;
+    start: number;
+    size: number;
+    last: number;
+    moved: boolean;
+  } | null>(null);
   const vertical = orientation === "vertical";
   const position = (event: PointerEvent) => (vertical ? event.clientX : event.clientY);
+
+  // A pane hidden during a drag unmounts its handle. The drag ends with it.
+  useEffect(
+    () => () => {
+      if (!drag.current) return;
+      drag.current = null;
+      delete document.documentElement.dataset.resizing;
+    },
+    [],
+  );
 
   function end() {
     const current = drag.current;
     if (!current) return;
     drag.current = null;
     delete document.documentElement.dataset.resizing;
-    latest.current.onResize(current.last, true);
+    // A press that never changed the size stores nothing, so the stored size is kept even
+    // while the window shows it clamped.
+    if (current.moved) latest.current.onResize(current.last, true);
   }
 
   function onPointerDown(event: PointerEvent<HTMLDivElement>) {
@@ -59,7 +77,13 @@ export function ResizeHandle({
     event.preventDefault();
     event.currentTarget.focus();
     event.currentTarget.setPointerCapture?.(event.pointerId);
-    drag.current = { pointer: event.pointerId, start: position(event), size: value, last: value };
+    drag.current = {
+      pointer: event.pointerId,
+      start: position(event),
+      size: value,
+      last: value,
+      moved: false,
+    };
     document.documentElement.dataset.resizing = orientation;
   }
 
@@ -70,6 +94,7 @@ export function ResizeHandle({
     const next = clamp(current.size + current.start - position(event), low, high);
     if (next === current.last) return;
     current.last = next;
+    current.moved = true;
     latest.current.onResize(next, false);
   }
 
