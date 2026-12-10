@@ -1,5 +1,6 @@
-import { app, BrowserWindow, ipcMain, screen } from "electron";
+import { app, BrowserWindow, ipcMain, screen, shell } from "electron";
 import { join } from "node:path";
+import { windowOpenHandler } from "./links";
 import { installSmokeChecks } from "./smoke";
 import { windowOptions } from "./window";
 import { installWindowControls } from "./window-controls";
@@ -17,7 +18,7 @@ async function openWindow() {
   const workArea = screen.getPrimaryDisplay().workAreaSize;
   const window = new BrowserWindow(windowOptions(join(__dirname, "preload.cjs"), smoke, workArea));
   installWindowControls(ipcMain, window);
-  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  window.webContents.setWindowOpenHandler(windowOpenHandler((url) => shell.openExternal(url)));
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   if (smoke) installSmokeChecks(window, fail, () => app.exit(0));
   const port = app.commandLine.getSwitchValue("web-dev-port");

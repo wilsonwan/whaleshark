@@ -5,10 +5,11 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import type { TimelineItem, TimelinePage } from "../timeline/model";
 import type { Project, Session } from "./model";
 
 /*
-  The one data interface the UI reads projects and sessions through. A source fills it: in
+  The one data interface the UI reads projects, sessions and timelines through. A source fills it: in
   this slice a mock source, later the server. The UI never changes its own copy of the
   data. After an action it shows what the source reports.
 */
@@ -44,6 +45,18 @@ export interface SessionSource {
   unarchive: (id: string) => Promise<void>;
   markRead: (id: string) => Promise<void>;
   markUnread: (id: string) => Promise<void>;
+
+  /**
+    A page of a session's timeline: the newest items placed before `before`, or the newest of
+    all when it is missing. The fetch is the truth.
+  */
+  fetchTimeline: (session: string, before?: number) => Promise<TimelinePage>;
+  /**
+    Calls the listener with every version of an item written to the session's timeline after
+    the subscription began, as whole items, in `rev` order. Returns an unsubscribe. A source
+    that talks to a server fills any gap itself, and delivers only items through this.
+  */
+  subscribeTimeline: (session: string, listener: (item: TimelineItem) => void) => () => void;
 }
 
 const SourceContext = createContext<SessionSource | null>(null);

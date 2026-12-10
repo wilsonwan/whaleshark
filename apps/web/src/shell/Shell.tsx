@@ -29,6 +29,7 @@ import { projectName, useSourceState } from "../sessions/data";
 import { newSessionTitle } from "../sessions/SessionRow";
 import { SessionLists } from "../sessions/SessionLists";
 import { switchShownScheme, useShowsDark } from "../theme/scheme";
+import { Timeline } from "../timeline/Timeline";
 import { cx } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
 import { KeyHint } from "../ui/KeyHint";
@@ -342,7 +343,13 @@ export function Shell({ desktopWindow }: { desktopWindow?: DesktopWindow }) {
               <div className="flex-1" />
               {state.tools ? null : cluster}
             </TopBar>
-            {shown ? <div data-view="session" className="min-h-0 flex-1" /> : <StartView />}
+            {shown ? (
+              <div data-view="session" className="flex min-h-0 flex-1 flex-col">
+                <Timeline key={shown.session.id} session={shown.session} />
+              </div>
+            ) : (
+              <StartView />
+            )}
           </main>
           {state.tools ? (
             <ResizeHandle

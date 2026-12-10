@@ -1,0 +1,288 @@
+import { ArrowDown, LoaderCircle } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useSource } from "../sessions/data";
+import type { Session } from "../sessions/model";
+import { openFeed, type Feed, type FeedView } from "./feed";
+import { distanceFromEnd, nextFollowing, type FollowInput } from "./follow";
+import { showsHeader, TimelineEntry, WorkingIndicator } from "./Items";
+import { emptyTimeline } from "./merge";
+
+/** How long after a wheel, key or touch a scroll counts as the user's own. */
+const intentWindow = 250;
+
+/** How many announcements the live region keeps, so the same words can be said again. */
+const announcementsKept = 3;
+
+/** Reads the open session's timeline through a feed, for as long as the view shows it. */
+function useFeed(session: string) {
+  const source = useSource();
+  const [view, setView] = useState<FeedView>({ timeline: emptyTimeline, loadingOlder: false });
+  const [said, setSaid] = useState<ReadonlyArray<{ key: number; text: string }>>([]);
+  const feed = useRef<Feed | null>(null);
+  useEffect(() => {
+    let key = 0;
+    const opened = openFeed(source, session, {
+      announce: (text) =>
+        setSaid((list) => [...list, { key: ++key, text }].slice(-announcementsKept)),
+    });
+    feed.current = opened;
+    const unsubscribe = opened.subscribe(() => setView(opened.getView()));
+    setView(opened.getView());
+    return () => {
+      unsubscribe();
+      opened.close();
+      feed.current = null;
+    };
+  }, [source, session]);
+  const loadOlder = useCallback(() => feed.current?.loadOlder(), []);
+  return { view, said, loadOlder };
+}
+
+const awayKeys = new Set(["ArrowUp", "PageUp", "Home"]);
+const scrollKeys = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
+
+/** The open session's conversation. It fills the session view's body and scrolls on its own. */
+export function Timeline({ session }: { session: Session }) {
+  const { view, said, loadOlder } = useFeed(session.id);
+  const { items, loaded } = view.timeline;
+  const [now] = useState(() => Date.now());
+  const working = session.state === "working";
+
+  const scroller = useRef<HTMLElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
+  const [followingShown, setFollowingShown] = useState(true);
+  /** The newest item's `seq` when following stopped. */
+  const [newestAtStop, setNewestAtStop] = useState<number | null>(null);
+  const newest = items.at(-1)?.seq ?? 0;
+  const newestRef = useRef(newest);
+  /** The first item on screen and its distance from the top of the view. */
+  const anchor = useRef<{ seq: number; offset: number } | null>(null);
+  const lastTop = useRef(0);
+  const intentUntil = useRef(0);
+  const dragging = useRef(false);
+
+  const follow = useCallback((input: FollowInput) => {
+    const next = nextFollowing(following.current, input);
+    if (next === following.current) return;
+    following.current = next;
+    setFollowingShown(next);
+    setNewestAtStop(next ? null : newestRef.current);
+  }, []);
+
+  const entries = () => content.current?.querySelectorAll<HTMLElement>(":scope > [data-seq]") ?? [];
+
+  const recordAnchor = useCallback(() => {
+    const element = scroller.current;
+    if (!element) return;
+    const top = element.getBoundingClientRect().top;
+    const list = entries();
+    let low = 0;
+    let high = list.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (list[middle]!.getBoundingClientRect().bottom <= top) low = middle + 1;
+      else high = middle;
+    }
+    const first = list[low];
+    anchor.current = first
+      ? { seq: Number(first.dataset.seq), offset: first.getBoundingClientRect().top - top }
+      : null;
+  }, []);
+
+  const loadIfNearTop = useCallback(() => {
+    const element = scroller.current;
+    const oldest = entries()[0];
+    if (!element || !oldest) return;
+    const fromTop = oldest.getBoundingClientRect().top - element.getBoundingClientRect().top;
+    if (fromTop > -element.clientHeight) loadOlder();
+  }, [loadOlder]);
+
+  /** After any change of size: keep the end in view, or keep what the user reads in place. */
+  const settle = useCallback(() => {
+    const element = scroller.current;
+    if (!element) return;
+    if (following.current) {
+      element.scrollTop = element.scrollHeight;
+    } else if (element.scrollTop !== lastTop.current) {
+      // The view scrolled since the anchor was taken, and its scroll event has not run yet.
+      // Where the user scrolled to is what they read, so the anchor is taken again there.
+      recordAnchor();
+    } else if (anchor.current) {
+      const { seq, offset } = anchor.current;
+      const entry = content.current?.querySelector<HTMLElement>(`:scope > [data-seq="${seq}"]`);
+      if (entry) {
+        const moved =
+          entry.getBoundingClientRect().top - element.getBoundingClientRect().top - offset;
+        if (Math.abs(moved) >= 0.5) element.scrollTop += moved;
+      }
+    }
+    lastTop.current = element.scrollTop;
+    recordAnchor();
+    loadIfNearTop();
+  }, [recordAnchor, loadIfNearTop]);
+
+  useLayoutEffect(() => {
+    newestRef.current = newest;
+  }, [newest]);
+
+  useLayoutEffect(settle, [settle, items, view.loadingOlder, working, loaded]);
+
+  useEffect(() => {
+    const element = scroller.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => settle());
+    observer.observe(element);
+    if (content.current) observer.observe(content.current);
+    return () => observer.disconnect();
+  }, [settle]);
+
+  // The user's own scrolling: the wheel, the scrollbar, a touch or a key.
+  useEffect(() => {
+    const element = scroller.current;
+    if (!element) return;
+    const intend = () => (intentUntil.current = performance.now() + intentWindow);
+    const away = () => {
+      if (element.scrollTop > 0) follow({ kind: "user-away" });
+    };
+    let touchY = 0;
+    const onWheel = (event: WheelEvent) => {
+      intend();
+      if (event.deltaY < 0) away();
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (!scrollKeys.has(event.key)) return;
+      intend();
+      if (awayKeys.has(event.key) || (event.key === " " && event.shiftKey)) away();
+    };
+    const onTouchStart = (event: TouchEvent) => {
+      touchY = event.touches[0]?.clientY ?? 0;
+      intend();
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      intend();
+      const y = event.touches[0]?.clientY ?? touchY;
+      if (y > touchY) away();
+      touchY = y;
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      // Only a press on the scrollbar, which lies outside the client area.
+      if (event.target !== element || event.offsetX < element.clientWidth) return;
+      dragging.current = true;
+      away();
+    };
+    const onPointerUp = () => {
+      if (!dragging.current) return;
+      dragging.current = false;
+      intend();
+      follow({
+        kind: "user-scroll",
+        previousTop: element.scrollTop,
+        top: element.scrollTop,
+        distanceFromEnd: distanceFromEnd(element),
+      });
+    };
+    const onScroll = () => {
+      const top = element.scrollTop;
+      if (dragging.current || performance.now() < intentUntil.current) {
+        follow({
+          kind: "user-scroll",
+          previousTop: lastTop.current,
+          top,
+          distanceFromEnd: distanceFromEnd(element),
+        });
+      }
+      lastTop.current = top;
+      recordAnchor();
+      loadIfNearTop();
+    };
+    element.addEventListener("wheel", onWheel, { passive: true });
+    element.addEventListener("keydown", onKey);
+    element.addEventListener("touchstart", onTouchStart, { passive: true });
+    element.addEventListener("touchmove", onTouchMove, { passive: true });
+    element.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("pointerup", onPointerUp);
+    element.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      element.removeEventListener("wheel", onWheel);
+      element.removeEventListener("keydown", onKey);
+      element.removeEventListener("touchstart", onTouchStart);
+      element.removeEventListener("touchmove", onTouchMove);
+      element.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("pointerup", onPointerUp);
+      element.removeEventListener("scroll", onScroll);
+    };
+  }, [follow, recordAnchor, loadIfNearTop]);
+
+  const jumpToLatest = () => {
+    const element = scroller.current;
+    follow({ kind: "jump" });
+    if (!element) return;
+    const reduced = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    if (!reduced && typeof element.scrollTo === "function") {
+      element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
+    } else {
+      element.scrollTop = element.scrollHeight;
+    }
+  };
+
+  const empty = loaded && items.length === 0 && !view.loadingOlder;
+  const dot = newestAtStop !== null && newest > newestAtStop;
+
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <section
+        ref={scroller}
+        aria-label="Conversation"
+        tabIndex={0}
+        className="min-h-0 flex-1 overflow-y-auto outline-offset-[-2px] select-text [overflow-anchor:none]"
+      >
+        {empty ? (
+          <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center">
+            <p className="text-muted">No messages yet</p>
+            {working ? <WorkingIndicator /> : null}
+          </div>
+        ) : (
+          <div
+            ref={content}
+            className="mx-auto flex w-full max-w-[calc(780px+32px)] min-w-0 flex-col gap-[16px] px-[16px] pt-4 pb-6"
+          >
+            {view.loadingOlder ? (
+              <p className="flex items-center justify-center gap-1.5 text-small text-muted">
+                <LoaderCircle aria-hidden className="size-3.5 shrink-0 animate-spin" />
+                Loading earlier messages
+              </p>
+            ) : null}
+            {items.map((item, index) => (
+              <TimelineEntry
+                key={item.id}
+                item={item}
+                header={item.kind === "agent" && showsHeader(items[index - 1], item)}
+                now={now}
+              />
+            ))}
+            {working ? <WorkingIndicator /> : null}
+          </div>
+        )}
+      </section>
+      {followingShown ? null : (
+        <button
+          type="button"
+          onClick={jumpToLatest}
+          className="floating-layer absolute bottom-4 left-1/2 flex h-7 -translate-x-1/2 items-center gap-1.5 rounded-full px-3 text-small text-primary hover:bg-hover [&_svg]:size-3.5 [&_svg]:stroke-[1.75]"
+        >
+          <ArrowDown aria-hidden />
+          Jump to latest
+          {dot ? (
+            <span data-new aria-hidden className="size-[6px] shrink-0 rounded-full bg-accent" />
+          ) : null}
+        </button>
+      )}
+      <div aria-live="polite" className="sr-only">
+        {said.map((entry) => (
+          <p key={entry.key}>{entry.text}</p>
+        ))}
+      </div>
+    </div>
+  );
+}

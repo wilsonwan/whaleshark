@@ -1,5 +1,6 @@
 import type { SampleSet } from "./mock";
 import type { OpenRequest, Project, Session, SessionState } from "./model";
+import { sampleScripts, sampleTimelines } from "./sample-timelines";
 
 /*
   The mock source's sample set. Times are relative to the moment the app starts, so relative
@@ -255,7 +256,15 @@ function build(draft: Draft, start: number): Session {
   return { ...fields, state: draft.state };
 }
 
-/** The sample set, with its times relative to `start`. */
+/**
+  The sample set, with its times relative to `start`. Each working session plays a script once,
+  from when the source is made.
+*/
 export function sampleSet(start: number): SampleSet {
-  return { projects, sessions: drafts.map((draft) => build(draft, start)) };
+  return {
+    projects,
+    sessions: drafts.map((draft) => build(draft, start)),
+    timelines: sampleTimelines(start),
+    scripts: sampleScripts(),
+  };
 }
