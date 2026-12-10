@@ -52,7 +52,7 @@ describe("settings window", () => {
     expect(pageButton("Shortcuts").getAttribute("aria-current")).toBe("page");
   });
 
-  test("shows the App category with General and Shortcuts, and no empty category", async () => {
+  test("shows App with General and Shortcuts, Workspace with Projects, and no empty category", async () => {
     const { user } = renderApp();
     await user.keyboard("{Control>},{/Control}");
     const pages = await screen.findByRole("navigation", { name: "Settings pages" });
@@ -60,12 +60,12 @@ describe("settings window", () => {
       within(pages)
         .getAllByRole("heading")
         .map((heading) => heading.textContent),
-    ).toEqual(["App"]);
+    ).toEqual(["App", "Workspace"]);
     expect(
       within(pages)
         .getAllByRole("button")
         .map((page) => page.textContent),
-    ).toEqual(["General", "Shortcuts"]);
+    ).toEqual(["General", "Shortcuts", "Projects"]);
   });
 
   test("the page list switches pages", async () => {

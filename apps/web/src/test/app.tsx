@@ -3,7 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { vi } from "vite-plus/test";
 import { App } from "../App";
 import type { Desktop, DesktopWindow } from "../desktop/desktop";
+import { resetHistory } from "../history/history";
 import { initLayout } from "../layout/layout";
+import type { SessionSource } from "../sessions/data";
+import { createMockSource } from "../sessions/mock";
 import { resetOverlays } from "../shell/overlays";
 import { initAppearance } from "../theme/appearance";
 
@@ -59,17 +62,27 @@ export function fakeDesktopWindow() {
   return { window, report };
 }
 
-/** Starts the app as main.tsx does: appearance and layout first, then the first render. */
+/**
+  Starts the app as main.tsx does: appearance and layout first, then the first render. The
+  source is empty unless the test gives its own.
+*/
 export function renderApp({
   desktop = {},
   width = 1440,
   height = 900,
-}: { desktop?: Desktop; width?: number; height?: number } = {}) {
+  source = createMockSource({ projects: [], sessions: [] }),
+}: {
+  desktop?: Desktop;
+  width?: number;
+  height?: number;
+  source?: SessionSource;
+} = {}) {
   setWindowSize(width, height, false);
   resetOverlays();
+  resetHistory();
   initAppearance();
   initLayout();
   const user = userEvent.setup();
-  const result = render(<App desktop={desktop} />);
-  return { user, ...result };
+  const result = render(<App desktop={desktop} source={source} />);
+  return { user, source, ...result };
 }

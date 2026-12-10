@@ -25,6 +25,7 @@ describe("layout defaults", () => {
       bottom: false,
       toolsWidth: 680,
       bottomHeight: 240,
+      drawer: null,
     });
   });
 });
@@ -120,6 +121,7 @@ describe("parsing the stored layout", () => {
       bottom: true,
       toolsWidth: 500,
       bottomHeight: 300,
+      drawer: "archived",
     };
     expect(parseLayout(JSON.stringify(stored))).toEqual(stored);
   });
@@ -137,6 +139,18 @@ describe("parsing the stored layout", () => {
         JSON.stringify({ sidebar: "yes", tools: true, toolsWidth: "wide", bottomHeight: null }),
       ),
     ).toEqual({ ...defaultLayout, tools: true });
+  });
+
+  test.each([["open"], [true], [42], [["snoozed"]]])(
+    "falls back to both drawers closed for the stored drawer %j",
+    (drawer) => {
+      expect(parseLayout(JSON.stringify({ drawer })).drawer).toBeNull();
+    },
+  );
+
+  test("restores either drawer", () => {
+    expect(parseLayout(JSON.stringify({ drawer: "snoozed" })).drawer).toBe("snoozed");
+    expect(parseLayout(JSON.stringify({ drawer: "archived" })).drawer).toBe("archived");
   });
 
   test("clamps a stored size below its minimum", () => {

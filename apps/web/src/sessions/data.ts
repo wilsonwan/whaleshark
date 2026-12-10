@@ -1,0 +1,76 @@
+import {
+  createContext,
+  createElement,
+  useContext,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
+import type { Project, Session } from "./model";
+
+/*
+  The one data interface the UI reads projects and sessions through. A source fills it: in
+  this slice a mock source, later the server. The UI never changes its own copy of the
+  data. After an action it shows what the source reports.
+*/
+
+export interface SourceState {
+  projects: readonly Project[];
+  sessions: readonly Session[];
+}
+
+/** A change, as whole entities. */
+export interface SourceChange {
+  /** Projects added or changed. */
+  projects: readonly Project[];
+  /** Sessions added or changed. */
+  sessions: readonly Session[];
+  removedProjects: readonly string[];
+  removedSessions: readonly string[];
+}
+
+export interface SessionSource {
+  /** The current projects and sessions, or undefined while the source has delivered nothing. */
+  getState: () => SourceState | undefined;
+  /** Calls the listener after each change. Returns an unsubscribe. */
+  subscribe: (listener: (change: SourceChange) => void) => () => void;
+
+  pin: (id: string) => Promise<void>;
+  unpin: (id: string) => Promise<void>;
+  rename: (id: string, title: string) => Promise<void>;
+  /** Hides the session until the time, in milliseconds since the epoch. */
+  snooze: (id: string, until: number) => Promise<void>;
+  wake: (id: string) => Promise<void>;
+  archive: (id: string) => Promise<void>;
+  unarchive: (id: string) => Promise<void>;
+  markRead: (id: string) => Promise<void>;
+  markUnread: (id: string) => Promise<void>;
+}
+
+const SourceContext = createContext<SessionSource | null>(null);
+
+export function SourceProvider({
+  source,
+  children,
+}: {
+  source: SessionSource;
+  children: ReactNode;
+}) {
+  return createElement(SourceContext.Provider, { value: source }, children);
+}
+
+export function useSource(): SessionSource {
+  const source = useContext(SourceContext);
+  if (!source) throw new Error("No session source");
+  return source;
+}
+
+/** The source's current state. Undefined while it has delivered nothing. */
+export function useSourceState(): SourceState | undefined {
+  const source = useSource();
+  return useSyncExternalStore(source.subscribe, source.getState, source.getState);
+}
+
+/** A project's name, or "Unknown project" when the source does not list it. */
+export function projectName(state: SourceState | undefined, id: string): string {
+  return state?.projects.find((project) => project.id === id)?.name ?? "Unknown project";
+}

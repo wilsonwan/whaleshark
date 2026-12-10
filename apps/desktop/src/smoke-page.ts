@@ -1,7 +1,7 @@
 /*
   The smoke check's side in the page. It runs in the preload's isolated world. It rejects
-  when the shell does not render with its window controls, a bundled font does not load, or
-  the canvas does not follow the system colour scheme.
+  when the shell does not render with its window controls and the sample sessions, a bundled
+  font does not load, or the canvas does not follow the system colour scheme.
 */
 
 export interface SmokeChannel {
@@ -17,6 +17,9 @@ export const expectedCanvas = {
 
 export const bundledFonts = ["Geist Variable", "Geist Mono Variable"] as const;
 
+/** A session row from the web app's sample set, which the app shows with no server. */
+export const sampleRowTitle = "Release checklist v0.0.1";
+
 function until(condition: () => boolean, what: string, timeoutMs = 10_000) {
   return new Promise<void>((resolve, reject) => {
     const started = performance.now();
@@ -27,6 +30,17 @@ function until(condition: () => boolean, what: string, timeoutMs = 10_000) {
     }
     poll();
   });
+}
+
+/** The Needs you block and a session row from the sample set. */
+export function sessionsRendered(root: ParentNode) {
+  const needsYou = root.querySelector('ul[aria-label="Needs you"]');
+  const rows = [...root.querySelectorAll('ul[aria-label="Sessions"] button')];
+  return (
+    needsYou !== null &&
+    needsYou.querySelector("button") !== null &&
+    rows.some((row) => row.getAttribute("aria-label")?.startsWith(`${sampleRowTitle}, `))
+  );
 }
 
 /** The shell's parts the smoke check waits for. */
@@ -45,6 +59,7 @@ export function shellRendered(root: ParentNode) {
 export async function checkShell(channel: SmokeChannel) {
   // The window controls show only when the web app accepts the preload's desktop interface.
   await until(() => shellRendered(document), "the shell and its window controls to render");
+  await until(() => sessionsRendered(document), "the Needs you block and a sample session row");
   for (const family of bundledFonts) {
     const faces = await document.fonts.load(`16px "${family}"`, "Whaleshark");
     if (!faces.some((face) => face.status === "loaded")) {

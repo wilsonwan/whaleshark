@@ -1,0 +1,104 @@
+/*
+  Projects and sessions as the UI sees them, and the pure rules for where a session is shown
+  and in what order. Times are milliseconds since the epoch.
+*/
+
+export interface Project {
+  id: string;
+  name: string;
+  /** The project's folder. */
+  path: string;
+}
+
+export const requestKinds = ["approval", "question", "secret", "trust"] as const;
+export type RequestKind = (typeof requestKinds)[number];
+
+/** A request the agent is waiting on a person to answer. */
+export interface OpenRequest {
+  kind: RequestKind;
+  /** When it was made. */
+  at: number;
+}
+
+export const sessionStates = ["needs-you", "error", "working", "done", "stopped", "idle"] as const;
+export type SessionState = (typeof sessionStates)[number];
+
+interface SessionFields {
+  id: string;
+  /** The id of its project. */
+  project: string;
+  /** Empty while the session has no title yet. */
+  title: string;
+  /** Whether there is something the user has not seen. */
+  unread: boolean;
+  pinnedAt: number | null;
+  snoozedUntil: number | null;
+  archivedAt: number | null;
+  /** When the user last sent it a message, or when it was created. */
+  lastActivity: number;
+}
+
+/** A session that needs the user always has its open request. No other session has one. */
+export type Session = SessionFields &
+  (
+    | { state: "needs-you"; request: OpenRequest }
+    | { state: Exclude<SessionState, "needs-you">; request?: never }
+  );
+
+export type Placement = "needs-you" | "archived" | "snoozed" | "pinned" | "sessions";
+
+/** Where a session is shown in the sidebar. The first rule that applies wins. */
+export function placement(session: Session, now: number): Placement {
+  if (session.state === "needs-you") return "needs-you";
+  if (session.archivedAt !== null) return "archived";
+  if (session.snoozedUntil !== null && session.snoozedUntil > now) return "snoozed";
+  if (session.pinnedAt !== null) return "pinned";
+  return "sessions";
+}
+
+/** The lists of the sidebar. Pinned sessions are in `sessions`, first. */
+export type Section = "needs-you" | "sessions" | "snoozed" | "archived";
+
+export function sectionOf(session: Session, now: number): Section {
+  const place = placement(session, now);
+  return place === "pinned" ? "sessions" : place;
+}
+
+export interface Arranged {
+  "needs-you": Session[];
+  sessions: Session[];
+  snoozed: Session[];
+  archived: Session[];
+}
+
+const byId = (a: Session, b: Session) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+function requestTime(session: Session) {
+  return session.state === "needs-you" ? session.request.at : 0;
+}
+
+const orders: Record<Section, (a: Session, b: Session) => number> = {
+  "needs-you": (a, b) => requestTime(a) - requestTime(b) || byId(a, b),
+  sessions: (a, b) => {
+    const pinned = (b.pinnedAt ?? -Infinity) - (a.pinnedAt ?? -Infinity);
+    if (a.pinnedAt !== null && b.pinnedAt !== null) return pinned || byId(a, b);
+    if (a.pinnedAt !== null) return -1;
+    if (b.pinnedAt !== null) return 1;
+    return b.lastActivity - a.lastActivity || byId(a, b);
+  },
+  snoozed: (a, b) => (a.snoozedUntil ?? 0) - (b.snoozedUntil ?? 0) || byId(a, b),
+  archived: (a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0) || byId(a, b),
+};
+
+/** Puts each session in its one list, each list in its order. */
+export function arrange(sessions: readonly Session[], now: number): Arranged {
+  const arranged: Arranged = { "needs-you": [], sessions: [], snoozed: [], archived: [] };
+  for (const session of sessions) arranged[sectionOf(session, now)].push(session);
+  for (const section of Object.keys(arranged) as Section[]) arranged[section].sort(orders[section]);
+  return arranged;
+}
+
+/** By last activity, newest first. */
+export function byLastActivity(sessions: readonly Session[]): Session[] {
+  return [...sessions].sort((a, b) => b.lastActivity - a.lastActivity || byId(a, b));
+}

@@ -6,9 +6,12 @@ const issueCommands: ReadonlyArray<readonly [title: string, shortcut: string | u
   ["Command palette", "Ctrl+K"],
   ["Open settings", "Ctrl+,"],
   ["Open keyboard shortcuts", undefined],
+  ["Open projects", undefined],
   ["Toggle sidebar", "Ctrl+B"],
   ["Toggle tools pane", "Ctrl+Alt+B"],
   ["Toggle bottom pane", "Ctrl+`"],
+  ["Go back", "Alt+Left"],
+  ["Go forward", "Alt+Right"],
   ["Use light mode", undefined],
   ["Use dark mode", undefined],
   ["Use the system colour scheme", undefined],
@@ -40,6 +43,12 @@ describe("shortcuts", () => {
   test("are parsed with their modifiers", () => {
     expect(parseShortcut("Ctrl+Alt+B")).toEqual({ ctrl: true, alt: true, shift: false, key: "b" });
     expect(parseShortcut("Ctrl+,")).toEqual({ ctrl: true, alt: false, shift: false, key: "," });
+    expect(parseShortcut("Alt+Left")).toEqual({
+      ctrl: false,
+      alt: true,
+      shift: false,
+      key: "arrowleft",
+    });
     expect(() => parseShortcut("Hyper+K")).toThrow();
   });
 
@@ -72,6 +81,13 @@ describe("shortcuts", () => {
       "layout.tools",
     );
     expect(commandForKey(key({ key: "j", code: "KeyJ", ctrlKey: true }))).toBeUndefined();
+    expect(commandForKey(key({ key: "ArrowLeft", code: "ArrowLeft", altKey: true }))?.id).toBe(
+      "history.back",
+    );
+    expect(commandForKey(key({ key: "ArrowRight", code: "ArrowRight", altKey: true }))?.id).toBe(
+      "history.forward",
+    );
+    expect(commandForKey(key({ key: "ArrowLeft", code: "ArrowLeft" }))).toBeUndefined();
   });
 });
 

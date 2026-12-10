@@ -48,6 +48,7 @@ describe("command palette", () => {
     expect(titles()).toEqual([
       "Open settings",
       "Open keyboard shortcuts",
+      "Open projects",
       "Toggle sidebar",
       "Toggle tools pane",
       "Toggle bottom pane",
@@ -83,7 +84,7 @@ describe("command palette", () => {
     await openPalette(user);
     await user.keyboard("nothing like this");
     expect(titles()).toEqual([]);
-    expect(screen.getByText("No matching commands")).toBeTruthy();
+    expect(screen.getByText("No matches")).toBeTruthy();
   });
 
   test("the arrows move the highlight and Enter runs the command and closes the palette", async () => {
@@ -92,7 +93,7 @@ describe("command palette", () => {
     trigger.focus();
     await openPalette(user);
     await waitFor(() => expect(highlighted()).toBe("Open settings"));
-    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}");
     expect(highlighted()).toBe("Toggle tools pane");
     await user.keyboard("{ArrowUp}");
     expect(highlighted()).toBe("Toggle sidebar");
