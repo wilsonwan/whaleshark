@@ -1,7 +1,8 @@
-import { app, BrowserWindow } from "electron";
+import { app, BrowserWindow, ipcMain, screen } from "electron";
 import { join } from "node:path";
 import { installSmokeChecks } from "./smoke";
 import { windowOptions } from "./window";
+import { installWindowControls } from "./window-controls";
 
 const smoke = process.argv.includes("--smoke");
 // The smoke check starts from empty storage, so it sees the default appearance.
@@ -13,7 +14,9 @@ function fail(reason: unknown) {
   app.exit(1);
 }
 async function openWindow() {
-  const window = new BrowserWindow(windowOptions(join(__dirname, "preload.cjs"), smoke));
+  const workArea = screen.getPrimaryDisplay().workAreaSize;
+  const window = new BrowserWindow(windowOptions(join(__dirname, "preload.cjs"), smoke, workArea));
+  installWindowControls(ipcMain, window);
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   if (smoke) installSmokeChecks(window, fail, () => app.exit(0));

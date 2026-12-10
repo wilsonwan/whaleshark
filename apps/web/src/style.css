@@ -171,6 +171,48 @@
   }
 }
 
+/* The command palette: 620px wide and 140px from the top, keeping 24px from every edge. */
+@utility palette-layer {
+  --palette-top: min(140px, max(24px, 25dvh - 60px));
+  top: var(--palette-top);
+  left: 50%;
+  translate: -50% 0;
+  width: min(620px, 100vw - 48px);
+  max-height: calc(100dvh - var(--palette-top) - 24px);
+}
+
+/* The settings window: 1140 by 860, centred, keeping 24px from every edge. */
+@utility settings-layer {
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  width: min(1140px, 100vw - 48px);
+  height: min(860px, 100dvh - 48px);
+}
+
+/*
+  In the desktop app, the empty parts of a top bar move the window. Its controls do not.
+  The attribute is set only when the desktop interface is present.
+*/
+[data-drag-region] {
+  -webkit-app-region: drag;
+}
+
+[data-drag-region] :is(button, input, a, [role="separator"], [tabindex]) {
+  -webkit-app-region: no-drag;
+}
+
+/* While a pane is dragged, the resize cursor shows everywhere and no text is selected. */
+:root[data-resizing="vertical"] * {
+  cursor: col-resize !important;
+  user-select: none;
+}
+
+:root[data-resizing="horizontal"] * {
+  cursor: row-resize !important;
+  user-select: none;
+}
+
 /*
   Base UI's inline style element for hiding native scrollbars is turned off by
   CSPProvider, because the content security policy allows no inline styles.

@@ -1,0 +1,125 @@
+import { getAppearance, setAppearance } from "../theme/appearance";
+import { toggleBottom, toggleSidebar, toggleTools } from "../layout/layout";
+import { getOverlays, openPalette, openSettings } from "../shell/overlays";
+import { matchesShortcut } from "./shortcuts";
+
+/*
+  The one registry of commands. The command palette, the keyboard shortcuts and the
+  shortcuts settings page all read it. A new command is added here, never with its own
+  key listener.
+*/
+
+export interface Command {
+  id: string;
+  title: string;
+  /** More words the palette matches on. */
+  words?: readonly string[];
+  /** Written as shown, such as "Ctrl+Alt+B". */
+  shortcut?: string;
+  /** Whether the command can run now. */
+  available: () => boolean;
+  run: () => void;
+}
+
+const always = () => true;
+
+export const commands: readonly Command[] = [
+  {
+    id: "palette.open",
+    title: "Command palette",
+    words: ["search", "commands", "find"],
+    shortcut: "Ctrl+K",
+    available: () => !getOverlays().palette,
+    run: openPalette,
+  },
+  {
+    id: "settings.open",
+    title: "Open settings",
+    words: ["preferences", "options", "appearance"],
+    shortcut: "Ctrl+,",
+    available: always,
+    run: () => openSettings("general"),
+  },
+  {
+    id: "settings.shortcuts",
+    title: "Open keyboard shortcuts",
+    words: ["settings", "keys", "keybindings", "hotkeys"],
+    available: always,
+    run: () => openSettings("shortcuts"),
+  },
+  {
+    id: "layout.sidebar",
+    title: "Toggle sidebar",
+    words: ["show", "hide", "left"],
+    shortcut: "Ctrl+B",
+    available: always,
+    run: toggleSidebar,
+  },
+  {
+    id: "layout.tools",
+    title: "Toggle tools pane",
+    words: ["show", "hide", "panel", "right"],
+    shortcut: "Ctrl+Alt+B",
+    available: always,
+    run: toggleTools,
+  },
+  {
+    id: "layout.bottom",
+    title: "Toggle bottom pane",
+    words: ["show", "hide", "panel", "terminal"],
+    shortcut: "Ctrl+`",
+    available: always,
+    run: toggleBottom,
+  },
+  {
+    id: "appearance.light",
+    title: "Use light mode",
+    words: ["theme", "colour", "color", "appearance"],
+    available: () => getAppearance().mode !== "light",
+    run: () => setAppearance({ mode: "light" }),
+  },
+  {
+    id: "appearance.dark",
+    title: "Use dark mode",
+    words: ["theme", "colour", "color", "appearance"],
+    available: () => getAppearance().mode !== "dark",
+    run: () => setAppearance({ mode: "dark" }),
+  },
+  {
+    id: "appearance.system",
+    title: "Use the system colour scheme",
+    words: ["theme", "mode", "color", "appearance", "automatic"],
+    available: () => getAppearance().mode !== "system",
+    run: () => setAppearance({ mode: "system" }),
+  },
+];
+
+export function commandById(id: string): Command {
+  const command = commands.find((candidate) => candidate.id === id);
+  if (!command) throw new Error(`No command ${id}`);
+  return command;
+}
+
+/** Runs a command when it is available. Returns whether it ran. */
+export function runCommand(command: Command): boolean {
+  if (!command.available()) return false;
+  command.run();
+  return true;
+}
+
+/** The command a key press is the shortcut of, if any. */
+export function commandForKey(event: Parameters<typeof matchesShortcut>[0]): Command | undefined {
+  return commands.find(
+    (command) => command.shortcut !== undefined && matchesShortcut(event, command.shortcut),
+  );
+}
+
+/** True when every word typed appears in the command's title or words, ignoring case. */
+export function commandMatches(command: Command, query: string): boolean {
+  const haystack = [command.title, ...(command.words ?? [])].join(" ").toLowerCase();
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((word) => haystack.includes(word));
+}

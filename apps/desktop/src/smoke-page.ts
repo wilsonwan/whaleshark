@@ -1,7 +1,7 @@
 /*
   The smoke check's side in the page. It runs in the preload's isolated world. It rejects
-  when the gallery does not render, a bundled font does not load, or the canvas does not
-  follow the system colour scheme.
+  when the shell does not render with its window controls, a bundled font does not load, or
+  the canvas does not follow the system colour scheme.
 */
 
 export interface SmokeChannel {
@@ -9,7 +9,7 @@ export interface SmokeChannel {
   setColorScheme(scheme: "light" | "dark"): Promise<void>;
 }
 
-/** The canvas colour the gallery must show in each system scheme. */
+/** The canvas colour the app must show in each system scheme. */
 export const expectedCanvas = {
   light: "rgb(255, 255, 255)",
   dark: "rgb(16, 18, 22)",
@@ -29,13 +29,22 @@ function until(condition: () => boolean, what: string, timeoutMs = 10_000) {
   });
 }
 
-export async function checkGallery(channel: SmokeChannel) {
-  await until(
-    () =>
-      document.querySelector("h1")?.textContent === "Whaleshark" &&
-      document.querySelector("main#gallery [aria-labelledby=component-scroll-area]") !== null,
-    "the gallery to render",
+/** The shell's parts the smoke check waits for. */
+export function shellRendered(root: ParentNode) {
+  const named = (label: string) => root.querySelector(`[aria-label="${label}"]`) !== null;
+  const text = root.querySelector('main[aria-label="Main"]')?.textContent ?? "";
+  return (
+    root.querySelector('aside[aria-label="Sidebar"]') !== null &&
+    text.includes("No session open") &&
+    named("Minimise") &&
+    (named("Maximise") || named("Restore")) &&
+    named("Close")
   );
+}
+
+export async function checkShell(channel: SmokeChannel) {
+  // The window controls show only when the web app accepts the preload's desktop interface.
+  await until(() => shellRendered(document), "the shell and its window controls to render");
   for (const family of bundledFonts) {
     const faces = await document.fonts.load(`16px "${family}"`, "Whaleshark");
     if (!faces.some((face) => face.status === "loaded")) {

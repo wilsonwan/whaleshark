@@ -1,0 +1,76 @@
+/*
+  Keyboard shortcuts, written as they are shown, such as "Ctrl+Alt+B". A shortcut matches
+  the key's character. When the key gives no plain character, as a dead key or a non-Latin
+  layout does, it matches the key's position on a US layout instead.
+*/
+
+export interface KeyCombo {
+  ctrl: boolean;
+  alt: boolean;
+  shift: boolean;
+  /** The key, lowercase. */
+  key: string;
+}
+
+const modifiers = new Set(["ctrl", "alt", "shift"]);
+
+export function parseShortcut(shortcut: string): KeyCombo {
+  const parts = shortcut.split("+");
+  // A shortcut whose key is "+" ends in an empty part.
+  const key = (parts.at(-1) === "" ? "+" : parts.at(-1)!).toLowerCase();
+  const held = new Set(parts.slice(0, -1).map((part) => part.toLowerCase()));
+  for (const part of held) {
+    if (!modifiers.has(part)) throw new Error(`Unknown modifier in ${shortcut}`);
+  }
+  if (!key) throw new Error(`No key in ${shortcut}`);
+  return { ctrl: held.has("ctrl"), alt: held.has("alt"), shift: held.has("shift"), key };
+}
+
+const codeKeys: Record<string, string> = {
+  Backquote: "`",
+  Minus: "-",
+  Equal: "=",
+  BracketLeft: "[",
+  BracketRight: "]",
+  Backslash: "\\",
+  Semicolon: ";",
+  Quote: "'",
+  Comma: ",",
+  Period: ".",
+  Slash: "/",
+  Space: " ",
+};
+
+function codeKey(code: string): string | undefined {
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
+  if (/^Digit\d$/.test(code)) return code.slice(5);
+  return codeKeys[code];
+}
+
+/** The key an event stands for, lowercase. */
+export function eventKey(event: Pick<KeyboardEvent, "key" | "code">): string | undefined {
+  if (event.key.length === 1 && /^[\x20-\x7e]$/.test(event.key)) return event.key.toLowerCase();
+  return codeKey(event.code) ?? event.key.toLowerCase();
+}
+
+export type KeyEventLike = Pick<
+  KeyboardEvent,
+  "key" | "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey"
+>;
+
+export function matchesShortcut(event: KeyEventLike, shortcut: string): boolean {
+  const combo = parseShortcut(shortcut);
+  return (
+    event.ctrlKey === combo.ctrl &&
+    event.altKey === combo.alt &&
+    event.shiftKey === combo.shift &&
+    !event.metaKey &&
+    eventKey(event) === combo.key
+  );
+}
+
+/** The same shortcut, however it is written. */
+export function shortcutId(shortcut: string) {
+  const { ctrl, alt, shift, key } = parseShortcut(shortcut);
+  return [ctrl && "ctrl", alt && "alt", shift && "shift", key].filter(Boolean).join("+");
+}
