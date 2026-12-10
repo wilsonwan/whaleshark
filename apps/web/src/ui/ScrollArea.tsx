@@ -16,11 +16,13 @@ export function ScrollArea({
 }: {
   className?: string;
   children: ReactNode;
+  /** Names the scroll area as a region. Without it, the scroll area has no role. */
   "aria-label"?: string;
 }) {
   return (
     <BaseScrollArea.Root className={cx("relative min-h-0 min-w-0 overflow-hidden", className)}>
       <BaseScrollArea.Viewport
+        role={ariaLabel ? "region" : undefined}
         aria-label={ariaLabel}
         className="h-full max-h-[inherit] overscroll-contain rounded-[inherit]"
       >

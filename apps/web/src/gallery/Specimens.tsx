@@ -18,7 +18,7 @@ import type { ReactNode } from "react";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
-import { Dialog } from "../ui/Dialog";
+import { Dialog, DialogClose } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
 import { KeyHint } from "../ui/KeyHint";
@@ -430,8 +430,12 @@ export function Specimens() {
             description="Defaults for new sessions on this machine."
             footer={
               <>
-                <Button>Cancel</Button>
-                <Button variant="primary">Save</Button>
+                <DialogClose>
+                  <Button>Cancel</Button>
+                </DialogClose>
+                <DialogClose>
+                  <Button variant="primary">Save</Button>
+                </DialogClose>
               </>
             }
           >

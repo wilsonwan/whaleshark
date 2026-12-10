@@ -62,7 +62,8 @@ export function SegmentedControl<Value extends string>({
             "not-data-disabled:hover:text-primary",
             "data-pressed:border-line data-pressed:bg-elevated data-pressed:text-primary",
             inlineIcon,
-            disabledLook,
+            // A disabled group is dimmed once, as a whole.
+            !disabled && disabledLook,
           )}
         >
           {option.icon}

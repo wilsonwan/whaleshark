@@ -69,3 +69,8 @@ export function Dialog({
     </BaseDialog.Root>
   );
 }
+
+/** Closes the dialog it is in, such as a Cancel or Save button in the footer. */
+export function DialogClose({ children }: { children: ReactElement }) {
+  return <BaseDialog.Close render={children} />;
+}

@@ -22,12 +22,33 @@ const issueComponents = [
   "Scroll area",
 ];
 
+/** Finds what each component renders, inside its own section. */
+const rendered: Record<string, (section: HTMLElement) => Element[]> = {
+  Button: (section) => within(section).getAllByRole("button", { name: "Commit" }),
+  "Icon button": (section) => within(section).getAllByRole("button", { name: "Settings" }),
+  Input: (section) => within(section).getAllByRole("textbox", { name: "Search" }),
+  Select: (section) => within(section).getAllByRole("combobox", { name: "Font" }),
+  Checkbox: (section) => within(section).getAllByRole("checkbox"),
+  "Radio group": (section) => within(section).getAllByRole("radiogroup"),
+  Switch: (section) => within(section).getAllByRole("switch"),
+  "Segmented control": (section) =>
+    within(within(section).getByRole("group", { name: "Compute device" })).getAllByRole("button"),
+  Tabs: (section) => within(section).getAllByRole("tab"),
+  Tooltip: (section) => [...section.querySelectorAll("[data-base-ui-tooltip-trigger]")],
+  Menu: (section) => [...section.querySelectorAll('button[aria-haspopup="menu"]')],
+  Dialog: (section) => [...section.querySelectorAll('button[aria-haspopup="dialog"]')],
+  Badge: (section) => within(section).getAllByText("Working"),
+  "Key hint": (section) => [...section.querySelectorAll("kbd")],
+  "Scroll area": (section) => within(section).getAllByRole("region", { name: "Sessions" }),
+};
+
 test("the gallery shows every base component", () => {
   render(<App />);
   expect([...componentNames]).toEqual(issueComponents);
+  expect(Object.keys(rendered)).toEqual(issueComponents);
   for (const name of issueComponents) {
     const section = screen.getByRole("region", { name });
-    expect(within(section).getAllByText(/./).length).toBeGreaterThan(1);
+    expect(rendered[name]!(section).length, `${name} is not rendered`).toBeGreaterThan(0);
   }
 });
 

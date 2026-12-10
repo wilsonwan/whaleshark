@@ -5,12 +5,13 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/tes
 import { Badge } from "./Badge";
 import { Button } from "./Button";
 import { Checkbox } from "./Checkbox";
-import { Dialog } from "./Dialog";
+import { Dialog, DialogClose } from "./Dialog";
 import { IconButton } from "./IconButton";
 import { Input } from "./Input";
 import { KeyHint } from "./KeyHint";
 import { Menu, MenuCheckboxItem, MenuItem, MenuSeparator } from "./Menu";
 import { RadioGroup } from "./RadioGroup";
+import { ScrollArea } from "./ScrollArea";
 import { SegmentedControl } from "./SegmentedControl";
 import { Select } from "./Select";
 import { Switch } from "./Switch";
@@ -138,6 +139,23 @@ describe("Dialog", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(document.activeElement).toBe(trigger);
+  });
+
+  test("closes from a footer action", async () => {
+    const user = setup(
+      <Dialog
+        trigger={<Button>Open dialog</Button>}
+        title="General"
+        footer={
+          <DialogClose>
+            <Button variant="primary">Save</Button>
+          </DialogClose>
+        }
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Open dialog" }));
+    await user.click(await screen.findByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   test("closes from its close button", async () => {
@@ -344,6 +362,38 @@ describe("Disabled controls", () => {
     expect(screen.getByRole("checkbox", { name: "Stage all" }).getAttribute("aria-checked")).toBe(
       "false",
     );
+  });
+});
+
+describe("Segmented control dimming", () => {
+  const options = [
+    { value: "auto", label: "Auto" },
+    { value: "gpu", label: "GPU", disabled: true },
+  ];
+  const dims = (element: Element) => element.className.includes("data-disabled:opacity-45");
+
+  test("a disabled group is dimmed once, as a whole", () => {
+    render(<SegmentedControl aria-label="Device" disabled options={options} />);
+    expect(dims(screen.getByRole("group", { name: "Device" }))).toBe(true);
+    for (const segment of screen.getAllByRole("button")) expect(dims(segment)).toBe(false);
+  });
+
+  test("a disabled segment in an enabled group is dimmed on its own", () => {
+    render(<SegmentedControl aria-label="Device" options={options} />);
+    expect(dims(screen.getByRole("button", { name: "GPU" }))).toBe(true);
+  });
+});
+
+describe("Scroll area", () => {
+  test("a labelled scroll area is a named region", () => {
+    render(<ScrollArea aria-label="Sessions">Rows</ScrollArea>);
+    expect(screen.getByRole("region", { name: "Sessions" }).textContent).toBe("Rows");
+  });
+
+  test("an unlabelled scroll area has no role or name", () => {
+    render(<ScrollArea>Rows</ScrollArea>);
+    expect(screen.queryByRole("region")).toBeNull();
+    expect(document.querySelector("[aria-label]")).toBeNull();
   });
 });
 
