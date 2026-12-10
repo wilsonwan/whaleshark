@@ -1,0 +1,162 @@
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, test, vi } from "vite-plus/test";
+import { getLayout } from "../layout/layout";
+import { renderApp } from "../test/app";
+import { getAppearance, setAppearance, storageKey } from "../theme/appearance";
+
+async function openPalette(user: ReturnType<typeof renderApp>["user"]) {
+  await user.keyboard("{Control>}k{/Control}");
+  const dialog = await screen.findByRole("dialog", { name: "Command palette" });
+  await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByRole("combobox")));
+  return dialog;
+}
+
+function titles() {
+  return screen
+    .queryAllByRole("option")
+    .map((option) => option.querySelector(".truncate")?.textContent);
+}
+
+function highlighted() {
+  return document.querySelector("[role=option][data-highlighted]")?.querySelector(".truncate")
+    ?.textContent;
+}
+
+describe("command palette", () => {
+  test("Ctrl+K opens it with focus in the empty field and the first command highlighted", async () => {
+    const { user } = renderApp();
+    const dialog = await openPalette(user);
+    const field = within(dialog).getByRole("combobox");
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    expect(field.getAttribute("placeholder")).toBe("Search");
+    expect((field as HTMLInputElement).value).toBe("");
+    expect(within(dialog).getByText("Commands")).toBeTruthy();
+    await waitFor(() => expect(highlighted()).toBe("Open settings"));
+  });
+
+  test("the sidebar's Search button opens it", async () => {
+    const { user } = renderApp();
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeTruthy();
+  });
+
+  test("lists every available command in registry order, with its shortcut", async () => {
+    const { user } = renderApp();
+    await openPalette(user);
+    // The mode is System, so "Use the system colour scheme" is not available.
+    // The palette is open, so "Command palette" is not available.
+    expect(titles()).toEqual([
+      "Open settings",
+      "Open keyboard shortcuts",
+      "Toggle sidebar",
+      "Toggle tools pane",
+      "Toggle bottom pane",
+      "Use light mode",
+      "Use dark mode",
+    ]);
+    const option = screen.getByRole("option", { name: /Toggle tools pane/ });
+    expect(within(option).getByText("Ctrl+Alt+B").closest("kbd")).toBeTruthy();
+  });
+
+  test("leaves out the mode in use", async () => {
+    localStorage.setItem(storageKey, JSON.stringify({ mode: "dark" }));
+    const { user } = renderApp();
+    await openPalette(user);
+    expect(titles()).toContain("Use the system colour scheme");
+    expect(titles()).toContain("Use light mode");
+    expect(titles()).not.toContain("Use dark mode");
+  });
+
+  test("typing filters by every word, in any order, keeping the order", async () => {
+    const { user } = renderApp();
+    await openPalette(user);
+    await user.keyboard("pane toggle");
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    expect(titles()).toEqual(["Toggle tools pane", "Toggle bottom pane"]);
+    await user.clear(screen.getByRole("combobox"));
+    await user.keyboard("MODE");
+    expect(titles()).toEqual(["Use light mode", "Use dark mode"]);
+  });
+
+  test("shows a message when nothing matches", async () => {
+    const { user } = renderApp();
+    await openPalette(user);
+    await user.keyboard("nothing like this");
+    expect(titles()).toEqual([]);
+    expect(screen.getByText("No matching commands")).toBeTruthy();
+  });
+
+  test("the arrows move the highlight and Enter runs the command and closes the palette", async () => {
+    const { user } = renderApp();
+    const trigger = screen.getByRole("button", { name: "Search" });
+    trigger.focus();
+    await openPalette(user);
+    await waitFor(() => expect(highlighted()).toBe("Open settings"));
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
+    expect(highlighted()).toBe("Toggle tools pane");
+    await user.keyboard("{ArrowUp}");
+    expect(highlighted()).toBe("Toggle sidebar");
+    await user.keyboard("{Enter}");
+    expect(getLayout().state.sidebar).toBe(false);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  test("a click runs a command and closes the palette", async () => {
+    const { user } = renderApp();
+    await openPalette(user);
+    await user.click(screen.getByRole("option", { name: /Use dark mode/ }));
+    expect(getAppearance().mode).toBe("dark");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  test("a command no longer available when Enter is pressed does not run, and the palette closes", async () => {
+    const { user } = renderApp();
+    await openPalette(user);
+    await user.keyboard("dark");
+    await waitFor(() => expect(highlighted()).toBe("Use dark mode"));
+    act(() => setAppearance({ mode: "dark" }));
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(setItem.mock.calls.filter(([key]) => key === storageKey)).toEqual([]);
+    expect(getAppearance().mode).toBe("dark");
+    setItem.mockRestore();
+  });
+
+  test("Escape closes it without running anything and returns focus", async () => {
+    const { user } = renderApp();
+    const trigger = screen.getByRole("button", { name: "Search" });
+    await user.click(trigger);
+    await screen.findByRole("dialog", { name: "Command palette" });
+    await user.keyboard("{ArrowDown}{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(getLayout().state).toMatchObject({ sidebar: true, tools: false, bottom: false });
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  test("opens empty every time", async () => {
+    const { user } = renderApp();
+    await openPalette(user);
+    await user.keyboard("tools");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await openPalette(user);
+    expect((screen.getByRole("combobox") as HTMLInputElement).value).toBe("");
+    await waitFor(() => expect(highlighted()).toBe("Open settings"));
+  });
+
+  test("a command that opens settings closes the palette first", async () => {
+    const { user } = renderApp();
+    const trigger = screen.getByRole("button", { name: "Search" });
+    await user.click(trigger);
+    await screen.findByRole("dialog", { name: "Command palette" });
+    await user.keyboard("shortcuts{Enter}");
+    expect(await screen.findByRole("dialog", { name: "Shortcuts" })).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull(),
+    );
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(trigger);
+  });
+});

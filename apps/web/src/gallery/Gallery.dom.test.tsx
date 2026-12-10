@@ -1,6 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import { expect, test } from "vite-plus/test";
-import { App } from "../App";
+import { GalleryApp } from "./GalleryApp";
 import { componentNames } from "./Specimens";
 import { colourTokenGroups } from "./tokens";
 
@@ -43,7 +43,7 @@ const rendered: Record<string, (section: HTMLElement) => Element[]> = {
 };
 
 test("the gallery shows every base component", () => {
-  render(<App />);
+  render(<GalleryApp />);
   expect([...componentNames]).toEqual(issueComponents);
   expect(Object.keys(rendered)).toEqual(issueComponents);
   for (const name of issueComponents) {
@@ -53,7 +53,7 @@ test("the gallery shows every base component", () => {
 });
 
 test("the gallery shows every colour token, type role and radius", () => {
-  render(<App />);
+  render(<GalleryApp />);
   const tokens = colourTokenGroups.flatMap(({ tokens }) => tokens.map(([name]) => name));
   expect(tokens).toHaveLength(40);
   for (const token of tokens) expect(screen.getByText(token)).toBeTruthy();
@@ -67,7 +67,7 @@ test("the gallery shows every colour token, type role and radius", () => {
 });
 
 test("the gallery has controls for the mode, font preset and UI scale", () => {
-  render(<App />);
+  render(<GalleryApp />);
   const header = screen.getByRole("banner");
   expect(within(header).getByRole("group", { name: "Mode" })).toBeTruthy();
   expect(within(header).getByRole("combobox", { name: "Font" })).toBeTruthy();

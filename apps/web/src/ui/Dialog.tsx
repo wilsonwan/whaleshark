@@ -1,7 +1,78 @@
 import { Dialog as BaseDialog } from "@base-ui/react/dialog";
 import { X } from "lucide-react";
-import { useRef, type ReactElement, type ReactNode } from "react";
+import { useRef, type ReactElement, type ReactNode, type RefObject } from "react";
+import { cx } from "./classes";
 import { IconButton } from "./IconButton";
+
+type FocusTarget =
+  | boolean
+  | RefObject<HTMLElement | null>
+  | (() => boolean | void | HTMLElement | null);
+
+export interface DialogFrameProps {
+  /** The control that opens the dialog. It must spread the props it receives onto its element. */
+  trigger?: ReactElement;
+  open?: boolean;
+  defaultOpen?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  /** Where the floating layer sits and how large it is. */
+  className: string;
+  /** Names the dialog when it has no title. */
+  "aria-label"?: string;
+  initialFocus?: FocusTarget;
+  finalFocus?: FocusTarget;
+  ref?: RefObject<HTMLDivElement | null>;
+  children?: ReactNode;
+}
+
+/**
+  A modal floating layer over the backdrop, with no layout of its own. The Dialog below and
+  larger windows, such as settings and the command palette, are built on it.
+*/
+export function DialogFrame({
+  trigger,
+  open,
+  defaultOpen,
+  onOpenChange,
+  className,
+  initialFocus,
+  finalFocus,
+  ref,
+  children,
+  "aria-label": ariaLabel,
+}: DialogFrameProps) {
+  return (
+    <BaseDialog.Root
+      open={open}
+      defaultOpen={defaultOpen}
+      onOpenChange={onOpenChange ? (next) => onOpenChange(next) : undefined}
+    >
+      {trigger ? <BaseDialog.Trigger render={trigger} /> : null}
+      <BaseDialog.Portal>
+        <BaseDialog.Backdrop className="fixed inset-0 z-50 bg-backdrop transition-opacity duration-(--motion-fast) ease-out data-ending-style:opacity-0 data-starting-style:opacity-0" />
+        <BaseDialog.Popup
+          ref={ref}
+          aria-label={ariaLabel}
+          initialFocus={initialFocus}
+          finalFocus={finalFocus}
+          className={cx("floating-layer fixed z-50 flex flex-col rounded-lg", className)}
+        >
+          {children}
+        </BaseDialog.Popup>
+      </BaseDialog.Portal>
+    </BaseDialog.Root>
+  );
+}
+
+/** The dialog's title, which also names it. */
+export function DialogTitle({ className, children }: { className?: string; children: ReactNode }) {
+  return <BaseDialog.Title className={className}>{children}</BaseDialog.Title>;
+}
+
+/** The close icon button in a dialog's header. */
+export function DialogCloseButton() {
+  return <BaseDialog.Close render={<IconButton label="Close" icon={<X />} />} />;
+}
 
 export interface DialogProps {
   /** The control that opens the dialog. It must spread the props it receives onto its element. */
@@ -36,37 +107,29 @@ export function Dialog({
   const initialFocus = () =>
     body.current?.querySelector<HTMLElement>(tabbable) ?? popup.current ?? true;
   return (
-    <BaseDialog.Root
+    <DialogFrame
+      trigger={trigger}
       open={open}
       defaultOpen={defaultOpen}
-      onOpenChange={onOpenChange ? (next) => onOpenChange(next) : undefined}
+      onOpenChange={onOpenChange}
+      ref={popup}
+      initialFocus={initialFocus}
+      className="top-1/2 left-1/2 max-h-[calc(100dvh-48px)] w-130 max-w-[calc(100vw-48px)] -translate-1/2"
     >
-      {trigger ? <BaseDialog.Trigger render={trigger} /> : null}
-      <BaseDialog.Portal>
-        <BaseDialog.Backdrop className="fixed inset-0 z-50 bg-backdrop transition-opacity duration-(--motion-fast) ease-out data-ending-style:opacity-0 data-starting-style:opacity-0" />
-        <BaseDialog.Popup
-          ref={popup}
-          initialFocus={initialFocus}
-          className="floating-layer fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-48px)] w-130 max-w-[calc(100vw-48px)] -translate-1/2 flex-col rounded-lg"
-        >
-          <div className="flex items-center gap-3 border-b border-line py-2.5 pr-2.5 pl-5">
-            <BaseDialog.Title className="min-w-0 flex-1 truncate text-title">
-              {title}
-            </BaseDialog.Title>
-            <BaseDialog.Close render={<IconButton label="Close" icon={<X />} />} />
-          </div>
-          <div ref={body} className="flex min-h-0 flex-col gap-3 overflow-y-auto p-5 text-ui">
-            {description ? (
-              <BaseDialog.Description className="text-muted">{description}</BaseDialog.Description>
-            ) : null}
-            {children}
-          </div>
-          {footer ? (
-            <div className="flex justify-end gap-2 border-t border-line px-5 py-3">{footer}</div>
-          ) : null}
-        </BaseDialog.Popup>
-      </BaseDialog.Portal>
-    </BaseDialog.Root>
+      <div className="flex items-center gap-3 border-b border-line py-2.5 pr-2.5 pl-5">
+        <DialogTitle className="min-w-0 flex-1 truncate text-title">{title}</DialogTitle>
+        <DialogCloseButton />
+      </div>
+      <div ref={body} className="flex min-h-0 flex-col gap-3 overflow-y-auto p-5 text-ui">
+        {description ? (
+          <BaseDialog.Description className="text-muted">{description}</BaseDialog.Description>
+        ) : null}
+        {children}
+      </div>
+      {footer ? (
+        <div className="flex justify-end gap-2 border-t border-line px-5 py-3">{footer}</div>
+      ) : null}
+    </DialogFrame>
   );
 }
 

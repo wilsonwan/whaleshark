@@ -1,0 +1,329 @@
+import { Button } from "@base-ui/react/button";
+import { Moon, PanelBottom, PanelLeft, PanelRight, Search, Settings, Sun, X } from "lucide-react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { commandById, runCommand } from "../commands/registry";
+import type { DesktopWindow } from "../desktop/desktop";
+import {
+  bottomHeights,
+  hideBottom,
+  paneSizes,
+  setBottomHeight,
+  setToolsWidth,
+  sidebarWidth,
+  toolsWidths,
+  useLayout,
+} from "../layout/layout";
+import { switchShownScheme, useShowsDark } from "../theme/scheme";
+import { cx } from "../ui/classes";
+import { IconButton } from "../ui/IconButton";
+import { KeyHint } from "../ui/KeyHint";
+import { ScrollArea } from "../ui/ScrollArea";
+import { ResizeHandle } from "./ResizeHandle";
+import { usePanelTransition } from "./usePanelTransition";
+import { WindowControls } from "./WindowControls";
+
+type Toggle = "sidebar" | "tools" | "bottom";
+
+const toggleCommands: Record<Toggle, string> = {
+  sidebar: "layout.sidebar",
+  tools: "layout.tools",
+  bottom: "layout.bottom",
+};
+
+/** The region whose toggle had focus when it was pressed. */
+let pendingFocus: Toggle | null = null;
+
+/** A pressable icon button that shows or hides a region through its command. */
+function RegionToggle({
+  region,
+  label,
+  icon,
+  shown,
+}: {
+  region: Toggle;
+  label: string;
+  icon: ReactNode;
+  shown: boolean;
+}) {
+  const command = commandById(toggleCommands[region]);
+  return (
+    <IconButton
+      label={label}
+      icon={icon}
+      shortcut={command.shortcut}
+      pressed={shown}
+      onPressedChange={() => {
+        // The pressed toggle can move to another top bar. Focus follows it there.
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && active.dataset.toggle === region) {
+          pendingFocus = region;
+        }
+        runCommand(command);
+      }}
+      data-toggle={region}
+    />
+  );
+}
+
+/** A top bar. In the desktop app its empty parts move the window. */
+function TopBar({
+  desktop,
+  className,
+  children,
+}: {
+  desktop: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      data-drag-region={desktop ? "" : undefined}
+      className={cx("flex h-11 shrink-0 items-center gap-1 px-2", className)}
+    >
+      {children}
+    </div>
+  );
+}
+
+function Region({
+  as: Tag,
+  region,
+  label,
+  shown,
+  axis,
+  size,
+  className,
+  children,
+}: {
+  as: "aside" | "section";
+  region: Toggle;
+  label: string;
+  shown: boolean;
+  axis: "width" | "height";
+  size: number;
+  className?: string;
+  children: ReactNode;
+}) {
+  const animating = usePanelTransition(shown);
+  const wide = axis === "width";
+  return (
+    <Tag
+      data-region={region}
+      aria-label={label}
+      aria-hidden={shown ? undefined : true}
+      inert={!shown}
+      style={wide ? { width: shown ? size : 0 } : { height: shown ? size : 0 }}
+      className={cx(
+        "shrink-0 overflow-hidden",
+        wide ? "h-full" : "w-full",
+        !shown && "invisible",
+        animating && "transition-[width,height,visibility] duration-(--motion-panel) ease-out",
+      )}
+    >
+      <div
+        style={wide ? { width: size } : { height: size }}
+        className={cx("flex flex-col", wide ? "h-full" : "w-full", className)}
+      >
+        {children}
+      </div>
+    </Tag>
+  );
+}
+
+function ControlCluster({
+  tools,
+  bottom,
+  desktopWindow,
+}: {
+  tools: boolean;
+  bottom: boolean;
+  desktopWindow?: DesktopWindow;
+}) {
+  return (
+    <div className="flex shrink-0 items-center gap-1">
+      <RegionToggle region="bottom" label="Bottom pane" icon={<PanelBottom />} shown={bottom} />
+      <RegionToggle region="tools" label="Tools pane" icon={<PanelRight />} shown={tools} />
+      {desktopWindow ? (
+        <>
+          <div aria-hidden className="mx-1 h-5 w-px bg-line" />
+          <WindowControls window={desktopWindow} />
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
+  const palette = commandById("palette.open");
+  const settings = commandById("settings.open");
+  const dark = useShowsDark();
+  return (
+    <>
+      <TopBar desktop={desktop}>
+        <RegionToggle region="sidebar" label="Sidebar" icon={<PanelLeft />} shown={shown} />
+        <span className="truncate text-ui font-semibold tracking-[0.04em] uppercase">
+          Whaleshark
+        </span>
+      </TopBar>
+      <div className="px-3 pb-2">
+        <Button
+          aria-label="Search"
+          onClick={() => runCommand(palette)}
+          className={cx(
+            "flex h-7 w-full items-center gap-2 rounded-md border border-line bg-elevated px-2",
+            "text-left text-small text-subtle transition-colors hover:border-line-strong",
+            "[&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]",
+          )}
+        >
+          <Search />
+          <span className="min-w-0 flex-1 truncate">Search</span>
+          <KeyHint>{palette.shortcut}</KeyHint>
+        </Button>
+      </div>
+      <ScrollArea className="flex-1">{null}</ScrollArea>
+      <div className="flex h-11.5 shrink-0 items-center justify-between border-t border-line px-2">
+        <IconButton
+          label="Settings"
+          icon={<Settings />}
+          shortcut={settings.shortcut}
+          onClick={() => runCommand(settings)}
+        />
+        <IconButton
+          label={dark ? "Switch to light mode" : "Switch to dark mode"}
+          icon={dark ? <Sun /> : <Moon />}
+          onClick={() => switchShownScheme(dark)}
+        />
+      </div>
+    </>
+  );
+}
+
+function StartView() {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-4 text-center">
+      <p className="text-muted">No session open</p>
+      <p className="flex items-center gap-2 text-small text-muted">
+        <KeyHint>{commandById("palette.open").shortcut}</KeyHint>
+        Command palette
+      </p>
+    </div>
+  );
+}
+
+/**
+  Keeps focus on screen when the layout changes: on a toggle that moved to another top bar,
+  and out of a region that was just hidden, onto the visible toggle for that region.
+*/
+function useFocusRescue(
+  root: React.RefObject<HTMLDivElement | null>,
+  state: Record<Toggle, boolean>,
+) {
+  const { sidebar, tools, bottom } = state;
+  useLayoutEffect(() => {
+    const pending = pendingFocus;
+    pendingFocus = null;
+    const active = document.activeElement;
+    const hidden = active?.closest("[inert][data-region]");
+    const region = hidden ? (hidden.getAttribute("data-region") as Toggle) : pending;
+    if (!root.current || !region) return;
+    const toggle = [
+      ...root.current.querySelectorAll<HTMLElement>(`[data-toggle="${region}"]`),
+    ].find((element) => !element.closest("[inert]"));
+    if (toggle && toggle !== active) toggle.focus();
+  }, [root, sidebar, tools, bottom]);
+}
+
+export function Shell({ desktopWindow }: { desktopWindow?: DesktopWindow }) {
+  const { state, window } = useLayout();
+  const sizes = paneSizes(state, window);
+  const desktop = desktopWindow !== undefined;
+  const root = useRef<HTMLDivElement>(null);
+  useFocusRescue(root, state);
+  const cluster = (
+    <ControlCluster tools={state.tools} bottom={state.bottom} desktopWindow={desktopWindow} />
+  );
+  return (
+    <div ref={root} className="flex h-dvh w-full overflow-hidden bg-canvas text-ui text-primary">
+      <Region
+        as="aside"
+        region="sidebar"
+        label="Sidebar"
+        shown={state.sidebar}
+        axis="width"
+        size={sidebarWidth}
+        className="border-r border-line bg-surface"
+      >
+        <Sidebar desktop={desktop} shown={state.sidebar} />
+      </Region>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex min-h-0 flex-1">
+          <main aria-label="Main" className="flex min-w-0 flex-1 flex-col bg-canvas">
+            <TopBar desktop={desktop}>
+              {state.sidebar ? null : (
+                <RegionToggle region="sidebar" label="Sidebar" icon={<PanelLeft />} shown={false} />
+              )}
+              <div className="flex-1" />
+              {state.tools ? null : cluster}
+            </TopBar>
+            <StartView />
+          </main>
+          {state.tools ? (
+            <ResizeHandle
+              label="Resize tools pane"
+              orientation="vertical"
+              value={sizes.toolsWidth}
+              min={sizes.tools.min}
+              max={sizes.tools.max}
+              onResize={(width, done) => setToolsWidth(width, { persist: done })}
+              onReset={() => setToolsWidth(toolsWidths.default)}
+            />
+          ) : null}
+          <Region
+            as="aside"
+            region="tools"
+            label="Tools"
+            shown={state.tools}
+            axis="width"
+            size={sizes.toolsWidth}
+            className="border-l border-line"
+          >
+            <TopBar desktop={desktop} className="bg-surface">
+              <div className="flex-1" />
+              {state.tools ? cluster : null}
+            </TopBar>
+            <div className="flex min-h-0 flex-1 items-center justify-center bg-canvas p-4 text-center text-muted">
+              No tools open
+            </div>
+          </Region>
+        </div>
+        {state.bottom ? (
+          <ResizeHandle
+            label="Resize bottom pane"
+            orientation="horizontal"
+            value={sizes.bottomHeight}
+            min={sizes.bottom.min}
+            max={sizes.bottom.max}
+            onResize={(height, done) => setBottomHeight(height, { persist: done })}
+            onReset={() => setBottomHeight(bottomHeights.default)}
+          />
+        ) : null}
+        <Region
+          as="section"
+          region="bottom"
+          label="Bottom pane"
+          shown={state.bottom}
+          axis="height"
+          size={sizes.bottomHeight}
+          className="border-t border-line"
+        >
+          <div className="flex h-9 shrink-0 items-center justify-end gap-1 bg-surface px-2">
+            <IconButton label="Close bottom pane" icon={<X />} onClick={hideBottom} />
+          </div>
+          <div className="flex min-h-0 flex-1 items-center justify-center bg-canvas p-4 text-center text-muted">
+            Nothing open
+          </div>
+        </Region>
+      </div>
+    </div>
+  );
+}

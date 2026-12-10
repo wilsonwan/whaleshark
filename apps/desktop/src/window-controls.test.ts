@@ -1,0 +1,101 @@
+import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { windowChannels } from "./window-channels";
+import { installWindowControls, type ControlledWindow, type WindowIpc } from "./window-controls";
+
+type Listener = (event: unknown) => unknown;
+
+function setup() {
+  const listeners = new Map<string, Listener>();
+  const ipc: WindowIpc = {
+    on: (channel, listener) => listeners.set(channel, listener as Listener),
+    handle: (channel, listener) => listeners.set(channel, listener as Listener),
+  };
+  const windowEvents = new Map<string, () => void>();
+  let maximised = false;
+  const mainFrame = { name: "main frame" };
+  const webContents = { mainFrame, isDestroyed: () => false, send: vi.fn() };
+  const window = {
+    webContents,
+    isMaximized: () => maximised,
+    isDestroyed: () => false,
+    minimize: vi.fn(),
+    maximize: vi.fn(() => {
+      maximised = true;
+    }),
+    unmaximize: vi.fn(() => {
+      maximised = false;
+    }),
+    close: vi.fn(),
+    on: (event: string, listener: () => void) => windowEvents.set(event, listener),
+  } satisfies ControlledWindow;
+  installWindowControls(ipc, window);
+  const send = (channel: string, event: unknown) => listeners.get(channel)!(event);
+  const own = { sender: webContents, senderFrame: mainFrame };
+  return {
+    window,
+    send,
+    own,
+    windowEvents,
+    setMaximised: (value: boolean) => (maximised = value),
+  };
+}
+
+let context: ReturnType<typeof setup>;
+beforeEach(() => {
+  context = setup();
+});
+
+describe("window controls", () => {
+  test("act on the window for a message from its own page", async () => {
+    const { window, send, own } = context;
+    send(windowChannels.minimise, own);
+    expect(window.minimize).toHaveBeenCalledOnce();
+    send(windowChannels.toggleMaximise, own);
+    expect(window.maximize).toHaveBeenCalledOnce();
+    expect(await send(windowChannels.isMaximised, own)).toBe(true);
+    send(windowChannels.toggleMaximise, own);
+    expect(window.unmaximize).toHaveBeenCalledOnce();
+    send(windowChannels.close, own);
+    expect(window.close).toHaveBeenCalledOnce();
+  });
+
+  const strangers = {
+    "another page": { sender: { mainFrame: {} }, senderFrame: {} },
+    "a frame inside the page": { sender: "own", senderFrame: { name: "child frame" } },
+    "a frame that is gone": { sender: "own", senderFrame: null },
+  };
+
+  test.each(Object.entries(strangers))("ignore a message from %s", (_name, stranger) => {
+    const { window, send } = context;
+    const event = {
+      ...stranger,
+      sender: stranger.sender === "own" ? window.webContents : stranger.sender,
+    };
+    for (const channel of [
+      windowChannels.minimise,
+      windowChannels.toggleMaximise,
+      windowChannels.close,
+    ]) {
+      send(channel, event);
+    }
+    expect(window.minimize).not.toHaveBeenCalled();
+    expect(window.maximize).not.toHaveBeenCalled();
+    expect(window.unmaximize).not.toHaveBeenCalled();
+    expect(window.close).not.toHaveBeenCalled();
+    context.setMaximised(true);
+    expect(send(windowChannels.isMaximised, event)).toBeUndefined();
+  });
+
+  test("report maximising and restoring by the window manager to the page", () => {
+    const { window, windowEvents, setMaximised } = context;
+    setMaximised(true);
+    windowEvents.get("maximize")!();
+    expect(window.webContents.send).toHaveBeenLastCalledWith(windowChannels.maximisedChanged, true);
+    setMaximised(false);
+    windowEvents.get("unmaximize")!();
+    expect(window.webContents.send).toHaveBeenLastCalledWith(
+      windowChannels.maximisedChanged,
+      false,
+    );
+  });
+});

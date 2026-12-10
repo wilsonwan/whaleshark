@@ -1,0 +1,110 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { setWindowSize } from "../test/app";
+import {
+  defaultLayout,
+  getLayout,
+  initLayout,
+  layoutStorageKey,
+  setToolsWidth,
+  toggleBottom,
+  toggleSidebar,
+  toggleTools,
+} from "./layout";
+
+function stored() {
+  return JSON.parse(localStorage.getItem(layoutStorageKey) ?? "null");
+}
+
+beforeEach(() => {
+  setWindowSize(1440, 900, false);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("stored layout", () => {
+  test("uses the defaults when nothing is stored", () => {
+    initLayout();
+    expect(getLayout().state).toEqual(defaultLayout);
+  });
+
+  test("restores stored values", () => {
+    const layout = {
+      sidebar: false,
+      tools: true,
+      bottom: true,
+      toolsWidth: 500,
+      bottomHeight: 300,
+    };
+    localStorage.setItem(layoutStorageKey, JSON.stringify(layout));
+    initLayout();
+    expect(getLayout().state).toEqual(layout);
+  });
+
+  test("falls back to the defaults for a value that is not valid", () => {
+    localStorage.setItem(layoutStorageKey, "{ not json");
+    initLayout();
+    expect(getLayout().state).toEqual(defaultLayout);
+  });
+
+  test("falls back to the defaults when storage throws", () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    expect(() => initLayout()).not.toThrow();
+    expect(getLayout().state).toEqual(defaultLayout);
+    expect(() => toggleBottom()).not.toThrow();
+    expect(getLayout().state.bottom).toBe(true);
+  });
+
+  test("falls back to the defaults when storage is missing", () => {
+    vi.stubGlobal("localStorage", undefined);
+    expect(() => initLayout()).not.toThrow();
+    expect(getLayout().state).toEqual(defaultLayout);
+    expect(() => toggleTools()).not.toThrow();
+    expect(getLayout().state.tools).toBe(true);
+  });
+
+  test("stores each change", () => {
+    initLayout();
+    toggleTools();
+    expect(stored()).toMatchObject({ tools: true });
+    toggleBottom();
+    expect(stored()).toMatchObject({ tools: true, bottom: true });
+    toggleSidebar();
+    expect(stored()).toMatchObject({ sidebar: false });
+  });
+
+  test("stores a size only when a drag ends", () => {
+    initLayout();
+    setToolsWidth(500, { persist: false });
+    setToolsWidth(520, { persist: false });
+    expect(getLayout().state.toolsWidth).toBe(520);
+    expect(stored()).toBeNull();
+    setToolsWidth(540);
+    expect(stored()).toMatchObject({ toolsWidth: 540 });
+  });
+
+  test("a window too narrow at start for both the sidebar and the tools pane starts without the sidebar", () => {
+    localStorage.setItem(layoutStorageKey, JSON.stringify({ sidebar: true, tools: true }));
+    setWindowSize(900, 700, false);
+    initLayout();
+    expect(getLayout().state).toMatchObject({ sidebar: false, tools: true });
+  });
+
+  test("a window narrowed while both are shown hides the sidebar for good", () => {
+    initLayout();
+    toggleTools();
+    setWindowSize(1000);
+    expect(getLayout().state).toMatchObject({ sidebar: false, tools: true });
+    expect(stored()).toMatchObject({ sidebar: false });
+    setWindowSize(1440);
+    expect(getLayout().state).toMatchObject({ sidebar: false, tools: true });
+    expect(getLayout().window).toEqual({ width: 1440, height: 900 });
+  });
+});

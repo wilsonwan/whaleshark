@@ -2,6 +2,7 @@ import { Button as BaseButton } from "@base-ui/react/button";
 import { Toggle } from "@base-ui/react/toggle";
 import type { ReactNode } from "react";
 import { cx, disabledLook } from "./classes";
+import { KeyHint } from "./KeyHint";
 import { Tooltip } from "./Tooltip";
 
 export type IconButtonVariant = "plain" | "bordered";
@@ -14,6 +15,8 @@ export interface IconButtonProps extends Omit<
   label: string;
   icon: ReactNode;
   variant?: IconButtonVariant;
+  /** The keyboard shortcut of what the button does, shown in its tooltip. */
+  shortcut?: string;
   /** Passing any of these makes the button a toggle that can be pressed. */
   pressed?: boolean;
   defaultPressed?: boolean;
@@ -39,6 +42,7 @@ export function IconButton({
   label,
   icon,
   variant = "plain",
+  shortcut,
   pressed,
   defaultPressed,
   onPressedChange,
@@ -65,5 +69,13 @@ export function IconButton({
       {icon}
     </BaseButton>
   );
-  return <Tooltip content={label}>{control}</Tooltip>;
+  const content = shortcut ? (
+    <span className="flex items-center gap-2">
+      {label}
+      <KeyHint>{shortcut}</KeyHint>
+    </span>
+  ) : (
+    label
+  );
+  return <Tooltip content={content}>{control}</Tooltip>;
 }
