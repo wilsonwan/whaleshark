@@ -15,11 +15,11 @@ run `node scripts/dev-desktop.ts` and `node apps/desktop/smoke.ts`.
 
 ## Commands
 
-| Command            | Purpose                                                                                                                   |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm dev`         | Open the web app in a browser with live reload.                                                                           |
-| `pnpm dev:desktop` | Open Electron against the web dev server.                                                                                 |
-| `pnpm build`       | Build the web app and the Electron main and preload bundles.                                                              |
-| `pnpm check`       | Check formatting, lint, types and tests for the apps and repository scripts.                                              |
-| `pnpm smoke`       | Launch the built desktop app, verify the placeholder and quit. Run after building and before opening an app pull request. |
-| `pnpm fmt`         | Format the workspace.                                                                                                     |
+| Command            | Purpose                                                                                                                                                      |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `pnpm dev`         | Open the web app in a browser with live reload.                                                                                                              |
+| `pnpm dev:desktop` | Open Electron against the web dev server.                                                                                                                    |
+| `pnpm build`       | Build the web app and the Electron main and preload bundles.                                                                                                 |
+| `pnpm check`       | Check formatting, lint, types and tests for the apps and repository scripts.                                                                                 |
+| `pnpm smoke`       | Launch the built desktop app, verify the gallery, its bundled fonts and light and dark, and quit. Run after building and before opening an app pull request. |
+| `pnpm fmt`         | Format the workspace.                                                                                                                                        |

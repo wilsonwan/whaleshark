@@ -1,4 +1,194 @@
 @import "tailwindcss";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
+@import "./theme/tokens.css";
+
+/*
+  Tailwind's default colour palette, font sizes and fonts are removed.
+  Utilities reach only the tokens and type roles below.
+*/
+@theme {
+  --color-*: initial;
+  --text-*: initial;
+  --font-*: initial;
+  --shadow-*: initial;
+  --inset-shadow-*: initial;
+  --drop-shadow-*: initial;
+  --text-shadow-*: initial;
+  --animate-*: initial;
+}
+
+@theme inline {
+  /* Surfaces */
+  --color-canvas: var(--bg-canvas);
+  --color-surface: var(--bg-surface);
+  --color-surface-2: var(--bg-surface-2);
+  --color-elevated: var(--bg-elevated);
+  --color-hover: var(--bg-hover);
+  --color-active: var(--bg-active);
+
+  /* Borders */
+  --color-line: var(--border-subtle);
+  --color-line-strong: var(--border-strong);
+
+  /* Text */
+  --color-primary: var(--text-primary);
+  --color-muted: var(--text-muted);
+  --color-subtle: var(--text-subtle);
+
+  /* Accent */
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-border: var(--accent-border);
+  --color-btn-primary: var(--btn-primary-bg);
+  --color-btn-primary-hover: var(--btn-primary-bg-hover);
+  --color-btn-primary-fg: var(--btn-primary-fg);
+
+  /* Status */
+  --color-appr: var(--status-appr-bg);
+  --color-appr-border: var(--status-appr-border);
+  --color-appr-badge: var(--status-appr-badge-bg);
+  --color-appr-badge-fg: var(--status-appr-badge-fg);
+  --color-working: var(--status-working);
+  --color-done: var(--status-done);
+  --color-error: var(--status-error);
+
+  /* Diffs, user messages and code */
+  --color-diff-add: var(--diff-add-bg);
+  --color-diff-add-fg: var(--diff-add-fg);
+  --color-diff-del: var(--diff-del-bg);
+  --color-diff-del-fg: var(--diff-del-fg);
+  --color-diff-hunk: var(--diff-hunk-bg);
+  --color-diff-hunk-fg: var(--diff-hunk-fg);
+  --color-user-msg: var(--user-msg-bg);
+  --color-user-msg-border: var(--user-msg-border);
+  --color-backdrop: var(--backdrop);
+  --color-syn-kw: var(--syn-kw);
+  --color-syn-fn: var(--syn-fn);
+  --color-syn-str: var(--syn-str);
+  --color-syn-type: var(--syn-type);
+  --color-syn-num: var(--syn-num);
+
+  /* Fonts: font-ui and font-code */
+  --font-ui: var(--font-sans);
+  --font-code: var(--font-mono);
+  --font-code--font-feature-settings: "liga" 0, "calt" 0;
+  --default-font-family: var(--font-sans);
+  --default-mono-font-family: var(--font-mono);
+  --default-mono-font-feature-settings: "liga" 0, "calt" 0;
+
+  /* Spacing: a 4px step, multiplied by the UI scale */
+  --spacing: calc(4px * var(--ui-scale));
+
+  /* Type roles */
+  --text-title: calc(15px * var(--ui-scale));
+  --text-title--line-height: 1.35;
+  --text-title--font-weight: 600;
+  --text-prose: calc(13.5px * var(--ui-scale));
+  --text-prose--line-height: 1.55;
+  --text-ui: calc(13px * var(--ui-scale));
+  --text-ui--line-height: 1.45;
+  --text-small: calc(12px * var(--ui-scale));
+  --text-small--line-height: 1.4;
+  --text-code: calc(12px * var(--ui-scale));
+  --text-code--line-height: 1.55;
+  --text-meta: calc(11px * var(--ui-scale));
+  --text-meta--line-height: 1.35;
+  --text-micro: calc(10.5px * var(--ui-scale));
+  --text-micro--line-height: 1.3;
+  --text-micro--font-weight: 700;
+  --text-micro--letter-spacing: 0.05em;
+
+  /* Motion */
+  --default-transition-duration: var(--motion-fast);
+  --default-transition-timing-function: ease-out;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    font-variant-numeric: tabular-nums;
+    color: var(--text-primary);
+    background-color: var(--bg-canvas);
+  }
+
+  /* The page default is the UI role. */
+  body {
+    font-size: var(--text-ui);
+    line-height: var(--text-ui--line-height);
+  }
+
+  code,
+  kbd,
+  pre,
+  samp {
+    font-family: var(--font-mono);
+    font-variant-ligatures: none;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+}
+
 #root {
   isolation: isolate;
+}
+
+/* Mono text never uses ligatures. */
+.font-code {
+  font-variant-ligatures: none;
+}
+
+/*
+  A floating layer: menus, select lists, tooltips and dialogs. It fades and scales in
+  and out on the state attributes Base UI sets.
+*/
+@utility floating-layer {
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-float);
+  transform-origin: var(--transform-origin, center);
+  transition:
+    opacity var(--motion-fast) ease-out,
+    scale var(--motion-fast) ease-out;
+  outline: none;
+
+  &[data-starting-style],
+  &[data-ending-style] {
+    opacity: 0;
+    scale: 0.985;
+  }
+
+  &[data-instant] {
+    transition: none;
+  }
+}
+
+/*
+  Base UI's inline style element for hiding native scrollbars is turned off by
+  CSPProvider, because the content security policy allows no inline styles.
+  These are the same rules.
+*/
+.base-ui-disable-scrollbar {
+  scrollbar-width: none;
+}
+
+.base-ui-disable-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
 }
