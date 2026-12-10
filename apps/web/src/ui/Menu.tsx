@@ -1,5 +1,5 @@
 import { Menu as BaseMenu } from "@base-ui/react/menu";
-import { Check } from "lucide-react";
+import { Check, ChevronRight } from "lucide-react";
 import type { ReactElement, ReactNode } from "react";
 import { cx, disabledLook, inlineIcon } from "./classes";
 import { KeyHint } from "./KeyHint";
@@ -18,6 +18,46 @@ export function Menu({ trigger, children, align = "start" }: MenuProps) {
       <BaseMenu.Portal>
         <BaseMenu.Positioner sideOffset={4} align={align} className="z-50 outline-none">
           <BaseMenu.Popup className="floating-layer max-w-80 min-w-48 rounded-md p-1">
+            {children}
+          </BaseMenu.Popup>
+        </BaseMenu.Positioner>
+      </BaseMenu.Portal>
+    </BaseMenu.Root>
+  );
+}
+
+export interface AnchoredMenuProps {
+  open: boolean;
+  /** Called when the menu asks to close: on Escape, a click outside or a chosen item. */
+  onClose: () => void;
+  /** What the menu sits against: an element, or a point such as the pointer. */
+  anchor: Element | { getBoundingClientRect: () => DOMRect } | null;
+  /** Where focus goes when the menu closes. */
+  finalFocus: () => HTMLElement | boolean;
+  children: ReactNode;
+}
+
+/** A menu with no trigger of its own, opened against an anchor, as on right-click. */
+export function AnchoredMenu({ open, onClose, anchor, finalFocus, children }: AnchoredMenuProps) {
+  return (
+    <BaseMenu.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+    >
+      <BaseMenu.Portal>
+        <BaseMenu.Positioner
+          anchor={anchor}
+          side="bottom"
+          align="start"
+          sideOffset={2}
+          className="z-50 outline-none"
+        >
+          <BaseMenu.Popup
+            finalFocus={finalFocus}
+            className="floating-layer max-w-80 min-w-48 rounded-md p-1"
+          >
             {children}
           </BaseMenu.Popup>
         </BaseMenu.Positioner>
@@ -106,4 +146,31 @@ export function MenuGroup({ label, children }: { label: string; children: ReactN
 
 export function MenuSeparator() {
   return <BaseMenu.Separator className="-mx-1 my-1 h-px bg-line" />;
+}
+
+/** An item that opens a nested menu. */
+export function MenuSubmenu({
+  label,
+  icon,
+  children,
+}: {
+  label: string;
+  icon?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <BaseMenu.SubmenuRoot>
+      <BaseMenu.SubmenuTrigger className={cx(item, "data-popup-open:bg-hover")}>
+        <ItemBody lead={icon}>{label}</ItemBody>
+        <ChevronRight className="text-muted" />
+      </BaseMenu.SubmenuTrigger>
+      <BaseMenu.Portal>
+        <BaseMenu.Positioner sideOffset={4} alignOffset={-4} className="z-50 outline-none">
+          <BaseMenu.Popup className="floating-layer max-w-80 min-w-48 rounded-md p-1">
+            {children}
+          </BaseMenu.Popup>
+        </BaseMenu.Positioner>
+      </BaseMenu.Portal>
+    </BaseMenu.SubmenuRoot>
+  );
 }

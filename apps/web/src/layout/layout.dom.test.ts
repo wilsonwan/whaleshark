@@ -37,6 +37,7 @@ describe("stored layout", () => {
       bottom: true,
       toolsWidth: 500,
       bottomHeight: 300,
+      drawer: "archived",
     };
     localStorage.setItem(layoutStorageKey, JSON.stringify(layout));
     initLayout();

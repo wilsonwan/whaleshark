@@ -16,6 +16,9 @@ export const aboveBottomMinHeight = 200;
 /** How far a resize handle moves for one arrow key. */
 export const handleStep = 16;
 
+export const drawers = ["snoozed", "archived"] as const;
+export type Drawer = (typeof drawers)[number];
+
 export interface LayoutState {
   sidebar: boolean;
   tools: boolean;
@@ -24,6 +27,8 @@ export interface LayoutState {
   toolsWidth: number;
   /** The height the user left the bottom pane at. */
   bottomHeight: number;
+  /** The sidebar drawer that is open. At most one is. */
+  drawer: Drawer | null;
 }
 
 export interface WindowSize {
@@ -37,6 +42,7 @@ export const defaultLayout: LayoutState = Object.freeze({
   bottom: false,
   toolsWidth: toolsWidths.default,
   bottomHeight: bottomHeights.default,
+  drawer: null,
 });
 
 export const layoutStorageKey = "whaleshark.layout";
@@ -128,6 +134,7 @@ export function parseLayout(raw: string | null | undefined): LayoutState {
     bottom: flag(record.bottom, defaultLayout.bottom),
     toolsWidth: size(record.toolsWidth, defaultLayout.toolsWidth, toolsWidths.min),
     bottomHeight: size(record.bottomHeight, defaultLayout.bottomHeight, bottomHeights.min),
+    drawer: drawers.find((drawer) => drawer === record.drawer) ?? null,
   };
 }
 
@@ -179,7 +186,8 @@ function same(a: LayoutState, b: LayoutState) {
     a.tools === b.tools &&
     a.bottom === b.bottom &&
     a.toolsWidth === b.toolsWidth &&
-    a.bottomHeight === b.bottomHeight
+    a.bottomHeight === b.bottomHeight &&
+    a.drawer === b.drawer
   );
 }
 
@@ -253,4 +261,9 @@ export function setToolsWidth(width: number, options?: { persist?: boolean }) {
 
 export function setBottomHeight(height: number, options?: { persist?: boolean }) {
   updateLayout((state) => ({ ...state, bottomHeight: Math.round(height) }), options);
+}
+
+/** Opens a drawer, closing the other, or closes it when it is open. */
+export function toggleDrawer(drawer: Drawer) {
+  updateLayout((state) => ({ ...state, drawer: state.drawer === drawer ? null : drawer }));
 }

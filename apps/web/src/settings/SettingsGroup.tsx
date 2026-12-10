@@ -22,7 +22,7 @@ export function SettingsRow({
   control,
 }: {
   name: string;
-  description?: string;
+  description?: ReactNode;
   /** Receives the id of the name, to label the control with. */
   control: (nameId: string) => ReactNode;
 }) {
@@ -33,7 +33,9 @@ export function SettingsRow({
         <span id={id} className="text-ui font-medium">
           {name}
         </span>
-        {description ? <span className="text-small text-muted">{description}</span> : null}
+        {description ? (
+          <span className="min-w-0 truncate text-small text-muted">{description}</span>
+        ) : null}
       </div>
       <div className="flex shrink-0 items-center">{control(id)}</div>
     </div>

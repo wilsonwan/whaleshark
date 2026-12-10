@@ -14,10 +14,17 @@ export interface KeyCombo {
 
 const modifiers = new Set(["ctrl", "alt", "shift"]);
 
+/** Named keys, as written in a shortcut, and the key they stand for. */
+const namedKeys: Record<string, string> = {
+  left: "arrowleft",
+  right: "arrowright",
+};
+
 export function parseShortcut(shortcut: string): KeyCombo {
   const parts = shortcut.split("+");
   // A shortcut whose key is "+" ends in an empty part.
-  const key = (parts.at(-1) === "" ? "+" : parts.at(-1)!).toLowerCase();
+  const written = (parts.at(-1) === "" ? "+" : parts.at(-1)!).toLowerCase();
+  const key = namedKeys[written] ?? written;
   const held = new Set(parts.slice(0, -1).map((part) => part.toLowerCase()));
   for (const part of held) {
     if (!modifiers.has(part)) throw new Error(`Unknown modifier in ${shortcut}`);

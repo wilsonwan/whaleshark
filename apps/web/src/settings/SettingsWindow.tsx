@@ -10,6 +10,7 @@ import {
 import { cx } from "../ui/classes";
 import { DialogCloseButton, DialogFrame, DialogTitle } from "../ui/Dialog";
 import { GeneralPage } from "./GeneralPage";
+import { ProjectsPage } from "./ProjectsPage";
 import { ShortcutsPage } from "./ShortcutsPage";
 
 interface PageEntry {
@@ -33,7 +34,10 @@ export const settingsCategories: readonly Category[] = [
     ],
   },
   { title: "Voice", pages: [] },
-  { title: "Workspace", pages: [] },
+  {
+    title: "Workspace",
+    pages: [{ id: "projects", title: "Projects", render: () => <ProjectsPage /> }],
+  },
   { title: "Activity", pages: [] },
 ];
 

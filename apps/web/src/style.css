@@ -20,6 +20,17 @@
   --animate-*: initial;
 }
 
+/* A spinner's turn. The reduced-motion rule at the end stops it. */
+@theme {
+  --animate-spin: spin 1s linear infinite;
+
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+}
+
 @theme inline {
   /* Surfaces */
   --color-canvas: var(--bg-canvas);

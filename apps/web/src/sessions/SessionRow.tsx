@@ -1,0 +1,248 @@
+import { Check, CircleAlert, LoaderCircle, Pin, Square } from "lucide-react";
+import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { Badge } from "../ui/Badge";
+import { cx } from "../ui/classes";
+import type { RequestKind, Section, Session } from "./model";
+import { sinceText, untilText } from "./time";
+
+export const requestLabels: Record<RequestKind, string> = {
+  approval: "Approval",
+  question: "Question",
+  secret: "Secret",
+  trust: "Trust",
+};
+
+const stateLabels = {
+  working: "Working",
+  error: "Error",
+  done: "Done",
+  stopped: "Stopped",
+  idle: "Idle",
+} as const;
+
+export const newSessionTitle = "New session";
+
+/** The state as words, with the request kind for a session that needs the user. */
+export function stateText(session: Session): string {
+  return session.state === "needs-you"
+    ? `Needs you: ${requestLabels[session.request.kind]}`
+    : stateLabels[session.state];
+}
+
+/** The row's accessible name: title, project, state, and unread and pinned when they apply. */
+export function rowName(session: Session, project: string): string {
+  return [
+    session.title || newSessionTitle,
+    project,
+    stateText(session),
+    session.unread && "unread",
+    session.pinnedAt !== null && "pinned",
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+/** The time a row shows, which depends on where the row is. */
+export function rowTime(session: Session, section: Section, now: number): string {
+  if (section === "snoozed" && session.snoozedUntil !== null) {
+    return untilText(session.snoozedUntil, now);
+  }
+  if (section === "archived" && session.archivedAt !== null) {
+    return sinceText(session.archivedAt, now);
+  }
+  return sinceText(session.lastActivity, now);
+}
+
+const stateIcons: Record<string, ReactNode> = {
+  working: <LoaderCircle className="animate-spin text-working" data-icon="working" />,
+  error: <CircleAlert className="text-error" data-icon="error" />,
+  done: <Check className="text-done" data-icon="done" />,
+  stopped: <Square className="text-muted" data-icon="stopped" />,
+};
+
+function StateDisplay({ session }: { session: Session }) {
+  if (session.state === "needs-you") {
+    return <Badge variant="approval">{requestLabels[session.request.kind]}</Badge>;
+  }
+  return (
+    <span className="flex shrink-0 items-center gap-1 text-meta text-muted [&_svg]:size-3 [&_svg]:stroke-2">
+      {stateIcons[session.state]}
+      {stateLabels[session.state]}
+    </span>
+  );
+}
+
+export interface RowKeys {
+  /** Up, Down, Home or End on the row. */
+  onNavigate: (key: string) => void;
+  onRename: () => void;
+  /** Shift+F10 or the Menu key. */
+  onMenuKey: (row: HTMLElement) => void;
+}
+
+const rowBase = cx(
+  "flex w-full min-w-0 flex-col gap-0.5 rounded-md border px-2.5 py-1.5 text-left",
+  "transition-colors outline-offset-[-2px]",
+);
+
+function rowLook(section: Section, current: boolean) {
+  if (current) return "border-line-strong bg-active";
+  return section === "needs-you"
+    ? "border-transparent bg-elevated hover:bg-hover"
+    : "border-transparent hover:bg-hover";
+}
+
+function TitleLine({
+  session,
+  time,
+  children,
+}: {
+  session: Session;
+  time: string;
+  children: ReactNode;
+}) {
+  return (
+    <span className="flex min-w-0 items-center gap-1.5">
+      {session.unread ? (
+        <span aria-hidden data-unread className="size-1.5 shrink-0 rounded-full bg-accent" />
+      ) : null}
+      {session.pinnedAt !== null ? (
+        <Pin aria-hidden data-pinned className="size-3 shrink-0 stroke-2 text-muted" />
+      ) : null}
+      {children}
+      <span className="ml-auto shrink-0 pl-1 text-meta text-subtle">{time}</span>
+    </span>
+  );
+}
+
+function DetailLine({ session, project }: { session: Session; project: string }) {
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      <span className="flex min-w-0 flex-1">
+        <Badge>{project}</Badge>
+      </span>
+      <StateDisplay session={session} />
+    </span>
+  );
+}
+
+export interface SessionRowProps {
+  session: Session;
+  project: string;
+  section: Section;
+  now: number;
+  /** The session open in the centre. */
+  current: boolean;
+  /** The one row of the lists in the tab order. */
+  tabbable: boolean;
+  onOpen: () => void;
+  onContextMenu: (point: { x: number; y: number }) => void;
+  keys: RowKeys;
+}
+
+/** A session row. Two lines: title and time, then project and state. */
+export function SessionRow({
+  session,
+  project,
+  section,
+  now,
+  current,
+  tabbable,
+  onOpen,
+  onContextMenu,
+  keys,
+}: SessionRowProps) {
+  const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const plain = !event.ctrlKey && !event.altKey && !event.metaKey;
+    if (!plain) return;
+    if (!event.shiftKey && ["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
+      event.preventDefault();
+      keys.onNavigate(event.key);
+    } else if (!event.shiftKey && event.key === "F2") {
+      event.preventDefault();
+      keys.onRename();
+    } else if ((event.shiftKey && event.key === "F10") || event.key === "ContextMenu") {
+      event.preventDefault();
+      keys.onMenuKey(event.currentTarget);
+    }
+  };
+  return (
+    <button
+      type="button"
+      data-row-id={session.id}
+      aria-label={rowName(session, project)}
+      aria-current={current ? "page" : undefined}
+      tabIndex={tabbable ? 0 : -1}
+      onClick={onOpen}
+      onKeyDown={onKeyDown}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        onContextMenu({ x: event.clientX, y: event.clientY });
+      }}
+      className={cx(rowBase, rowLook(section, current), "cursor-default select-none")}
+    >
+      <TitleLine session={session} time={rowTime(session, section, now)}>
+        <span
+          className={cx(
+            "min-w-0 flex-1 truncate font-medium",
+            session.title ? "text-primary" : "text-muted",
+          )}
+        >
+          {session.title || newSessionTitle}
+        </span>
+      </TitleLine>
+      <DetailLine session={session} project={project} />
+    </button>
+  );
+}
+
+/** The row while its title is edited. Enter or leaving the field saves, Escape cancels. */
+export function RenamingRow({
+  session,
+  project,
+  section,
+  now,
+  current,
+  onSave,
+  onCancel,
+}: Omit<SessionRowProps, "tabbable" | "onOpen" | "onContextMenu" | "keys"> & {
+  onSave: (text: string) => void;
+  onCancel: () => void;
+}) {
+  const field = useRef<HTMLInputElement>(null);
+  const done = useRef(false);
+  useLayoutEffect(() => {
+    field.current?.focus();
+    field.current?.select();
+  }, []);
+  const finish = (save: boolean) => {
+    if (done.current) return;
+    done.current = true;
+    if (save) onSave(field.current?.value ?? "");
+    else onCancel();
+  };
+  return (
+    <div data-row-id={session.id} className={cx(rowBase, rowLook(section, current))}>
+      <TitleLine session={session} time={rowTime(session, section, now)}>
+        <input
+          ref={field}
+          aria-label="Session title"
+          defaultValue={session.title}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              finish(true);
+            } else if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              finish(false);
+            }
+          }}
+          onBlur={() => finish(true)}
+          className="-my-px h-5 min-w-0 flex-1 rounded-sm border border-line-strong bg-elevated px-1 text-ui font-medium text-primary outline-none"
+        />
+      </TitleLine>
+      <DetailLine session={session} project={project} />
+    </div>
+  );
+}

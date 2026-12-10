@@ -144,6 +144,7 @@ const pairs: Array<readonly [foreground: string, background: string]> = [
   ...["--text-primary", "--text-muted"].flatMap((text) =>
     surfaces.map((surface) => [text, surface] as const),
   ),
+  ["--text-muted", "--bg-active"],
   ["--text-primary", "--user-msg-bg"],
   ["--text-primary", "--status-appr-bg"],
   ...["--bg-canvas", "--bg-surface", "--bg-elevated", "--accent-soft"].map(
@@ -161,6 +162,14 @@ const pairs: Array<readonly [foreground: string, background: string]> = [
   ),
 ];
 
+/** Icons, such as a row's state icon and unread dot, need 3:1 on the surfaces rows sit on. */
+const iconPairs = ["--accent", "--status-working", "--status-done", "--status-error"].flatMap(
+  (icon) =>
+    ["--bg-surface", "--bg-surface-2", "--bg-hover", "--bg-active"].map(
+      (surface) => [icon, surface] as const,
+    ),
+);
+
 describe("contrast", () => {
   test("WCAG contrast is computed correctly", () => {
     expect(contrast("#000000", "#ffffff")).toBeCloseTo(21, 5);
@@ -172,6 +181,10 @@ describe("contrast", () => {
       expect(contrast(token(foreground, mode), token(background, mode))).toBeGreaterThanOrEqual(
         4.5,
       );
+    });
+
+    test.each(iconPairs)(`${mode}: icon %s on %s is at least 3:1`, (foreground, background) => {
+      expect(contrast(token(foreground, mode), token(background, mode))).toBeGreaterThanOrEqual(3);
     });
   }
 });

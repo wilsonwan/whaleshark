@@ -1,8 +1,20 @@
 import { Button } from "@base-ui/react/button";
-import { Moon, PanelBottom, PanelLeft, PanelRight, Search, Settings, Sun, X } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Moon,
+  PanelBottom,
+  PanelLeft,
+  PanelRight,
+  Search,
+  Settings,
+  Sun,
+  X,
+} from "lucide-react";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { commandById, runCommand } from "../commands/registry";
 import type { DesktopWindow } from "../desktop/desktop";
+import { canGoBack, canGoForward, currentView, useHistory } from "../history/history";
 import {
   bottomHeights,
   hideBottom,
@@ -13,11 +25,13 @@ import {
   toolsWidths,
   useLayout,
 } from "../layout/layout";
+import { projectName, useSourceState } from "../sessions/data";
+import { newSessionTitle } from "../sessions/SessionRow";
+import { SessionLists } from "../sessions/SessionLists";
 import { switchShownScheme, useShowsDark } from "../theme/scheme";
 import { cx } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
 import { KeyHint } from "../ui/KeyHint";
-import { ScrollArea } from "../ui/ScrollArea";
 import { ResizeHandle } from "./ResizeHandle";
 import { usePanelTransition } from "./usePanelTransition";
 import { WindowControls } from "./WindowControls";
@@ -153,20 +167,51 @@ function ControlCluster({
   );
 }
 
+/** Go back and Go forward, each disabled when there is nowhere to go. */
+function HistoryButtons() {
+  // Subscribing re-renders the buttons when the history changes.
+  useHistory();
+  const back = commandById("history.back");
+  const forward = commandById("history.forward");
+  return (
+    <div className="flex shrink-0 items-center gap-0.5">
+      <IconButton
+        label={back.title}
+        icon={<ArrowLeft />}
+        shortcut={back.shortcut}
+        disabled={!canGoBack()}
+        focusableWhenDisabled
+        onClick={() => runCommand(back)}
+      />
+      <IconButton
+        label={forward.title}
+        icon={<ArrowRight />}
+        shortcut={forward.shortcut}
+        disabled={!canGoForward()}
+        focusableWhenDisabled
+        onClick={() => runCommand(forward)}
+      />
+    </div>
+  );
+}
+
 function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
   const palette = commandById("palette.open");
   const settings = commandById("settings.open");
   const dark = useShowsDark();
+  const search = useRef<HTMLButtonElement>(null);
   return (
     <>
       <TopBar desktop={desktop}>
         <RegionToggle region="sidebar" label="Sidebar" icon={<PanelLeft />} shown={shown} />
-        <span className="truncate text-ui font-semibold tracking-[0.04em] uppercase">
+        <span className="min-w-0 flex-1 truncate text-ui font-semibold tracking-[0.04em] uppercase">
           Whaleshark
         </span>
+        <HistoryButtons />
       </TopBar>
       <div className="px-3 pb-2">
         <Button
+          ref={search}
           aria-label="Search"
           onClick={() => runCommand(palette)}
           className={cx(
@@ -180,7 +225,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
           <KeyHint>{palette.shortcut}</KeyHint>
         </Button>
       </div>
-      <ScrollArea className="flex-1">{null}</ScrollArea>
+      <SessionLists fallbackFocus={() => search.current} />
       <div className="flex h-11.5 shrink-0 items-center justify-between border-t border-line px-2">
         <IconButton
           label="Settings"
@@ -195,6 +240,28 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
         />
       </div>
     </>
+  );
+}
+
+/** The view the centre area shows: a session that exists, or else the start view. */
+function useShownSession() {
+  const history = useHistory();
+  const state = useSourceState();
+  const view = currentView(history);
+  if (view.kind !== "session") return null;
+  const session = state?.sessions.find((candidate) => candidate.id === view.id);
+  return session ? { session, project: projectName(state, session.project) } : null;
+}
+
+function SessionTitle({ project, title }: { project: string; title: string }) {
+  return (
+    <div className="flex min-w-0 items-center gap-1.5 px-1.5">
+      <span className="max-w-[40%] shrink-0 truncate text-muted">{project}</span>
+      <span aria-hidden className="text-subtle">
+        /
+      </span>
+      <span className="min-w-0 truncate font-semibold">{title || newSessionTitle}</span>
+    </div>
   );
 }
 
@@ -238,6 +305,7 @@ export function Shell({ desktopWindow }: { desktopWindow?: DesktopWindow }) {
   const sizes = paneSizes(state, window);
   const desktop = desktopWindow !== undefined;
   const root = useRef<HTMLDivElement>(null);
+  const shown = useShownSession();
   useFocusRescue(root, state);
   const cluster = (
     <ControlCluster tools={state.tools} bottom={state.bottom} desktopWindow={desktopWindow} />
@@ -260,12 +328,21 @@ export function Shell({ desktopWindow }: { desktopWindow?: DesktopWindow }) {
           <main aria-label="Main" className="flex min-w-0 flex-1 flex-col bg-canvas">
             <TopBar desktop={desktop}>
               {state.sidebar ? null : (
-                <RegionToggle region="sidebar" label="Sidebar" icon={<PanelLeft />} shown={false} />
+                <>
+                  <RegionToggle
+                    region="sidebar"
+                    label="Sidebar"
+                    icon={<PanelLeft />}
+                    shown={false}
+                  />
+                  <HistoryButtons />
+                </>
               )}
+              {shown ? <SessionTitle project={shown.project} title={shown.session.title} /> : null}
               <div className="flex-1" />
               {state.tools ? null : cluster}
             </TopBar>
-            <StartView />
+            {shown ? <div data-view="session" className="min-h-0 flex-1" /> : <StartView />}
           </main>
           {state.tools ? (
             <ResizeHandle

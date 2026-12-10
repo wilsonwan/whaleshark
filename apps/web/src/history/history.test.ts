@@ -1,0 +1,86 @@
+import { describe, expect, test } from "vite-plus/test";
+import {
+  currentView,
+  historyLimit,
+  initialHistory,
+  withBack,
+  withForward,
+  withoutMissing,
+  withView,
+  type View,
+  type ViewHistory,
+} from "./history";
+
+const start: View = { kind: "start" };
+const open = (id: string): View => ({ kind: "session", id });
+
+function through(...views: View[]): ViewHistory {
+  return views.reduce(withView, initialHistory);
+}
+
+describe("history of views", () => {
+  test("starts with the start view", () => {
+    expect(initialHistory).toEqual({ views: [start], index: 0 });
+  });
+
+  test("opening a view adds it, and the view already shown adds nothing", () => {
+    const history = through(open("a"), open("b"));
+    expect(history).toEqual({ views: [start, open("a"), open("b")], index: 2 });
+    expect(withView(history, open("b"))).toBe(history);
+  });
+
+  test("back and forward move without adding, and stop at the ends", () => {
+    const history = through(open("a"), open("b"));
+    const back = withBack(history);
+    expect(back).toEqual({ ...history, index: 1 });
+    expect(withBack(withBack(back))).toEqual({ ...history, index: 0 });
+    expect(withForward(back)).toEqual(history);
+    expect(withForward(history)).toBe(history);
+  });
+
+  test("opening a view after going back drops the views ahead", () => {
+    const history = withView(withBack(withBack(through(open("a"), open("b")))), open("c"));
+    expect(history).toEqual({ views: [start, open("c")], index: 1 });
+  });
+
+  test("holds at most 50 views, dropping the oldest", () => {
+    const ids = Array.from({ length: 60 }, (_, index) => String(index));
+    const history = through(...ids.map(open));
+    expect(history.views).toHaveLength(historyLimit);
+    expect(history.views[0]).toEqual(open("10"));
+    expect(currentView(history)).toEqual(open("59"));
+  });
+
+  test("views of removed sessions are dropped, and back and forward skip them", () => {
+    const history = withBack(
+      withBack(through(open("a"), open("gone"), open("b"), open("gone"), open("c"))),
+    );
+    const kept = withoutMissing(history, (id) => id !== "gone");
+    expect(kept).toEqual({ views: [start, open("a"), open("b"), open("c")], index: 2 });
+    expect(currentView(withBack(kept))).toEqual(open("a"));
+  });
+
+  test("the view shown becomes the start view when its session is removed", () => {
+    const history = through(open("a"), open("b"));
+    expect(withoutMissing(history, (id) => id === "a")).toEqual({
+      views: [start, open("a"), start],
+      index: 2,
+    });
+  });
+
+  test("with every other view removed, there is nowhere to go", () => {
+    const history = withBack(through(open("a"), open("b"), open("c")));
+    const kept = withoutMissing(history, (id) => id === "b");
+    expect(kept).toEqual({ views: [start, open("b")], index: 1 });
+    const alone = withoutMissing(through(open("a"), open("b")), (id) => id === "b");
+    expect(withoutMissing(withView(withBack(alone), open("b")), () => false)).toEqual({
+      views: [start],
+      index: 0,
+    });
+  });
+
+  test("nothing changes when every session exists", () => {
+    const history = through(open("a"));
+    expect(withoutMissing(history, () => true)).toBe(history);
+  });
+});

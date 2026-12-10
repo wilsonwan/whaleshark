@@ -1,3 +1,4 @@
+import { canGoBack, canGoForward, goBack, goForward } from "../history/history";
 import { getAppearance, setAppearance } from "../theme/appearance";
 import { toggleBottom, toggleSidebar, toggleTools } from "../layout/layout";
 import { getOverlays, openPalette, openSettings } from "../shell/overlays";
@@ -48,6 +49,13 @@ export const commands: readonly Command[] = [
     run: () => openSettings("shortcuts"),
   },
   {
+    id: "settings.projects",
+    title: "Open projects",
+    words: ["settings", "folders", "workspace"],
+    available: always,
+    run: () => openSettings("projects"),
+  },
+  {
     id: "layout.sidebar",
     title: "Toggle sidebar",
     words: ["show", "hide", "left"],
@@ -70,6 +78,22 @@ export const commands: readonly Command[] = [
     shortcut: "Ctrl+`",
     available: always,
     run: toggleBottom,
+  },
+  {
+    id: "history.back",
+    title: "Go back",
+    words: ["history", "previous", "view"],
+    shortcut: "Alt+Left",
+    available: canGoBack,
+    run: goBack,
+  },
+  {
+    id: "history.forward",
+    title: "Go forward",
+    words: ["history", "next", "view"],
+    shortcut: "Alt+Right",
+    available: canGoForward,
+    run: goForward,
   },
   {
     id: "appearance.light",

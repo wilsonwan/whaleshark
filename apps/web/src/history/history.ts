@@ -1,0 +1,117 @@
+import { useSyncExternalStore } from "react";
+
+/*
+  The app's own history of the views in the centre area. It is app state only: it uses
+  neither the browser's history nor the URL, and it is not kept across restarts.
+*/
+
+export type View = { kind: "start" } | { kind: "session"; id: string };
+
+export interface ViewHistory {
+  views: readonly View[];
+  /** The view shown. */
+  index: number;
+}
+
+export const historyLimit = 50;
+
+const startView: View = { kind: "start" };
+
+export function sameView(a: View, b: View) {
+  return a.kind === b.kind && (a.kind === "start" || a.id === (b as typeof a).id);
+}
+
+export const initialHistory: ViewHistory = { views: [startView], index: 0 };
+
+export function currentView(history: ViewHistory): View {
+  return history.views[history.index]!;
+}
+
+/** Shows a view. The views ahead are dropped, and the oldest past the limit. */
+export function withView(history: ViewHistory, view: View): ViewHistory {
+  if (sameView(currentView(history), view)) return history;
+  const views = [...history.views.slice(0, history.index + 1), view].slice(-historyLimit);
+  return { views, index: views.length - 1 };
+}
+
+export function withBack(history: ViewHistory): ViewHistory {
+  return history.index > 0 ? { ...history, index: history.index - 1 } : history;
+}
+
+export function withForward(history: ViewHistory): ViewHistory {
+  return history.index < history.views.length - 1
+    ? { ...history, index: history.index + 1 }
+    : history;
+}
+
+/**
+  Drops the views of sessions that no longer exist. The view shown becomes the start view
+  when its session is gone. Neighbouring views left the same are merged into one.
+*/
+export function withoutMissing(history: ViewHistory, exists: (id: string) => boolean) {
+  const valid = (view: View) => view.kind === "start" || exists(view.id);
+  if (history.views.every(valid)) return history;
+  const views: View[] = [];
+  let index = 0;
+  history.views.forEach((view, position) => {
+    const current = position === history.index;
+    const kept = valid(view) ? view : current ? startView : null;
+    if (kept && !(views.length > 0 && sameView(views.at(-1)!, kept))) views.push(kept);
+    if (current) index = views.length - 1;
+  });
+  return { views, index };
+}
+
+let history: ViewHistory = initialHistory;
+const listeners = new Set<() => void>();
+
+function publish(next: ViewHistory) {
+  if (next === history) return;
+  history = next;
+  for (const listener of listeners) listener();
+}
+
+export function getHistory(): ViewHistory {
+  return history;
+}
+
+export function subscribeHistory(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function useHistory(): ViewHistory {
+  return useSyncExternalStore(subscribeHistory, getHistory, getHistory);
+}
+
+export function showView(view: View) {
+  publish(withView(history, view));
+}
+
+export function canGoBack() {
+  return history.index > 0;
+}
+
+export function canGoForward() {
+  return history.index < history.views.length - 1;
+}
+
+export function goBack() {
+  publish(withBack(history));
+}
+
+export function goForward() {
+  publish(withForward(history));
+}
+
+/** Drops the views of sessions the source no longer has. */
+export function dropMissingViews(exists: (id: string) => boolean) {
+  publish(withoutMissing(history, exists));
+}
+
+/** Starts again on the start view, as at start. */
+export function resetHistory() {
+  publish(initialHistory);
+}

@@ -1,0 +1,261 @@
+import type { SampleSet } from "./mock";
+import type { OpenRequest, Project, Session, SessionState } from "./model";
+
+/*
+  The mock source's sample set. Times are relative to the moment the app starts, so relative
+  times read correctly.
+*/
+
+const minute = 60_000;
+const hour = 60 * minute;
+const day = 24 * hour;
+
+const projects: readonly Project[] = [
+  { id: "whaleshark", name: "whaleshark", path: "/home/dev/code/whaleshark" },
+  { id: "api-gateway", name: "api-gateway", path: "/home/dev/code/api-gateway" },
+  { id: "docs-site", name: "docs-site", path: "/home/dev/code/docs-site" },
+];
+
+interface Draft {
+  id: string;
+  project: string;
+  title: string;
+  state: SessionState;
+  /** Ago, for a session that needs the user. */
+  request?: [kind: OpenRequest["kind"], ago: number];
+  /** Ago. */
+  activity: number;
+  unread?: boolean;
+  /** Ago. */
+  pinned?: number;
+  /** From now. */
+  snoozed?: number;
+  /** Ago. */
+  archived?: number;
+}
+
+const drafts: readonly Draft[] = [
+  {
+    id: "s01",
+    project: "whaleshark",
+    title: "Implement SSH tunnel reconnect",
+    state: "needs-you",
+    request: ["approval", 2 * minute],
+    activity: 11 * minute,
+    unread: true,
+  },
+  {
+    id: "s02",
+    project: "api-gateway",
+    title: "Fix rate-limit retry headers",
+    state: "needs-you",
+    request: ["question", 6 * minute],
+    activity: 20 * minute,
+  },
+  {
+    id: "s03",
+    project: "whaleshark",
+    title: "Sign release builds",
+    state: "needs-you",
+    request: ["secret", 25 * minute],
+    activity: 40 * minute,
+    unread: true,
+  },
+  {
+    id: "s04",
+    project: "api-gateway",
+    title: "Run the vendored migration scripts",
+    state: "needs-you",
+    request: ["trust", 50 * minute],
+    activity: 55 * minute,
+    pinned: 3 * day,
+  },
+  {
+    id: "s05",
+    project: "whaleshark",
+    title: "Release checklist v0.0.1",
+    state: "idle",
+    activity: 1 * hour,
+    pinned: 2 * hour,
+  },
+  {
+    id: "s06",
+    project: "api-gateway",
+    title: "Update OpenAPI spec",
+    state: "done",
+    activity: 3 * hour,
+    pinned: 1 * day,
+    unread: true,
+  },
+  {
+    id: "s07",
+    project: "whaleshark",
+    title: "Add virtualised diff scroll",
+    state: "working",
+    activity: 3 * minute,
+  },
+  {
+    id: "s08",
+    project: "api-gateway",
+    title: "Index repo search tokens",
+    state: "working",
+    activity: 30_000,
+  },
+  {
+    id: "s09",
+    project: "whaleshark",
+    title: "Audit WebSocket reconnects",
+    state: "done",
+    activity: 14 * minute,
+    unread: true,
+  },
+  {
+    id: "s10",
+    project: "api-gateway",
+    title: "Benchmark Postgres pooler",
+    state: "error",
+    activity: 22 * minute,
+    unread: true,
+  },
+  { id: "s11", project: "whaleshark", title: "", state: "idle", activity: 35 * minute },
+  {
+    id: "s12",
+    project: "whaleshark",
+    title:
+      "Investigate why the terminal worker drops output after a long-running build finishes on a slow machine",
+    state: "stopped",
+    activity: 2 * hour,
+  },
+  {
+    id: "s13",
+    project: "whaleshark",
+    title: "Tune CI cache keys",
+    state: "done",
+    activity: 5 * hour,
+  },
+  {
+    id: "s14",
+    project: "api-gateway",
+    title: "Review container memory limits",
+    state: "idle",
+    activity: 1 * day,
+  },
+  {
+    id: "s15",
+    project: "whaleshark",
+    title: "Draft the settings window copy",
+    state: "stopped",
+    activity: 3 * day,
+  },
+  {
+    id: "s16",
+    project: "api-gateway",
+    title: "Trace slow health checks",
+    state: "done",
+    activity: 9 * day,
+  },
+  {
+    id: "s17",
+    project: "whaleshark",
+    title: "Profile the sidebar render",
+    state: "idle",
+    activity: 2 * day,
+    snoozed: 4 * minute,
+  },
+  {
+    id: "s18",
+    project: "api-gateway",
+    title: "Follow up on the TLS renewal",
+    state: "done",
+    activity: 4 * day,
+    snoozed: 2 * day,
+    unread: true,
+  },
+  {
+    id: "s19",
+    project: "whaleshark",
+    title: "Prototype the command palette",
+    state: "done",
+    activity: 6 * day,
+    archived: 1 * hour,
+  },
+  {
+    id: "s20",
+    project: "whaleshark",
+    title: "Set up the workspace",
+    state: "done",
+    activity: 12 * day,
+    archived: 10 * day,
+  },
+  {
+    id: "s21",
+    project: "api-gateway",
+    title: "Rotate the staging keys",
+    state: "stopped",
+    activity: 8 * day,
+    archived: 5 * day,
+  },
+  {
+    id: "s22",
+    project: "api-gateway",
+    title: "Split the auth middleware",
+    state: "done",
+    activity: 15 * day,
+    archived: 14 * day,
+  },
+  {
+    id: "s23",
+    project: "whaleshark",
+    title: "Choose the icon set",
+    state: "idle",
+    activity: 20 * day,
+    archived: 18 * day,
+  },
+  {
+    id: "s24",
+    project: "whaleshark",
+    title: "Try a light theme palette",
+    state: "error",
+    activity: 25 * day,
+    archived: 2 * day,
+  },
+  {
+    id: "s25",
+    project: "api-gateway",
+    title: "Remove the legacy v1 routes",
+    state: "done",
+    activity: 30 * day,
+    archived: 29 * day,
+  },
+  {
+    id: "s26",
+    project: "whaleshark",
+    title: "Write the contributing guide",
+    state: "done",
+    activity: 40 * day,
+    archived: 35 * day,
+  },
+];
+
+function build(draft: Draft, start: number): Session {
+  const fields = {
+    id: draft.id,
+    project: draft.project,
+    title: draft.title,
+    unread: draft.unread ?? false,
+    pinnedAt: draft.pinned === undefined ? null : start - draft.pinned,
+    snoozedUntil: draft.snoozed === undefined ? null : start + draft.snoozed,
+    archivedAt: draft.archived === undefined ? null : start - draft.archived,
+    lastActivity: start - draft.activity,
+  };
+  if (draft.state === "needs-you") {
+    const [kind, ago] = draft.request!;
+    return { ...fields, state: "needs-you", request: { kind, at: start - ago } };
+  }
+  return { ...fields, state: draft.state };
+}
+
+/** The sample set, with its times relative to `start`. */
+export function sampleSet(start: number): SampleSet {
+  return { projects, sessions: drafts.map((draft) => build(draft, start)) };
+}
