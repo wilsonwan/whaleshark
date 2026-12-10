@@ -18,8 +18,6 @@ const modifiers = new Set(["ctrl", "alt", "shift"]);
 const namedKeys: Record<string, string> = {
   left: "arrowleft",
   right: "arrowright",
-  up: "arrowup",
-  down: "arrowdown",
 };
 
 export function parseShortcut(shortcut: string): KeyCombo {

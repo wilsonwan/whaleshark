@@ -332,6 +332,39 @@ describe("keyboard", () => {
     expect(document.activeElement).toBe(row("Second"));
   });
 
+  test("after the arrows, Shift+Tab leaves the lists for the Search button", async () => {
+    const { user } = start([
+      session("a", { title: "First", lastActivity: T0 }),
+      session("b", { title: "Second", lastActivity: T0 - minute }),
+      session("c", { title: "Third", lastActivity: T0 - 2 * minute }),
+    ]);
+    row("First").focus();
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(row("Second"));
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Search" }));
+  });
+
+  test("after the arrows, Tab leaves the lists, and coming back lands on the open session", async () => {
+    const { user } = start([
+      session("a", { title: "First", lastActivity: T0 }),
+      session("b", { title: "Second", lastActivity: T0 - minute }),
+      session("c", { title: "Third", lastActivity: T0 - 2 * minute }),
+    ]);
+    await user.click(row("Third"));
+    await user.keyboard("{ArrowUp}{ArrowUp}");
+    expect(document.activeElement).toBe(row("First"));
+    expect(row("First").tabIndex).toBe(0);
+    expect(row("Third").tabIndex).toBe(-1);
+    await user.tab();
+    const settings = screen.getByRole("button", { name: "Settings" });
+    expect(document.activeElement).toBe(settings);
+    expect(row("Third").tabIndex).toBe(0);
+    expect(row("First").tabIndex).toBe(-1);
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(row("Third"));
+  });
+
   test("Up, Down, Home and End move across the lists and the open drawer, with no wrap", async () => {
     const { user } = start(sessions());
     await user.click(screen.getByRole("button", { name: /^Snoozed/ }));
@@ -365,6 +398,21 @@ describe("keyboard", () => {
     await waitFor(() => expect(document.activeElement).toBe(row("Second")));
     await act(() => source.archive("b"));
     await waitFor(() => expect(document.activeElement).toBe(row("Asking")));
+  });
+
+  test("a row that no longer has focus does not pull focus back when it moves", async () => {
+    const { source } = start(sessions());
+    row("Second").focus();
+    act(() => row("Second").blur());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(document.activeElement).toBe(document.body);
+    act(() => source.put({ sessions: [needing("b", "secret", T0 - hour, { title: "Second" })] }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(document.activeElement).toBe(document.body);
   });
 
   test("with no rows left, focus goes to the Search button", async () => {

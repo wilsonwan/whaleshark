@@ -164,7 +164,7 @@ export function CommandPalette() {
         </div>
         <div className="flex shrink-0 items-center gap-4 border-t border-line bg-surface px-3.5 py-2 text-small text-muted">
           <Hint keys="↑↓">Navigate</Hint>
-          <Hint keys="↵">Open</Hint>
+          <Hint keys="↵">Run</Hint>
           <Hint keys="Esc">Close</Hint>
         </div>
       </Autocomplete.Root>

@@ -140,7 +140,15 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       ].map((session) => session.id),
     [arranged, shownDrawer],
   );
-  const tabbable = openId !== null && visible.includes(openId) ? openId : visible[0];
+  // While focus is on a row, that row is the tab stop. Otherwise it is the open session's
+  // row when it is visible, or else the first row.
+  const [activeRow, setActiveRow] = useState<string | null>(null);
+  const tabbable =
+    activeRow !== null && visible.includes(activeRow)
+      ? activeRow
+      : openId !== null && visible.includes(openId)
+        ? openId
+        : visible[0];
 
   const root = useRef<HTMLDivElement>(null);
   const latest = useRef({ visible, sessions, now });
@@ -255,12 +263,31 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         <li
           key={session.id}
           className="min-w-0"
+          data-row-item=""
           onFocus={(event) => {
             focused.current = {
               id: session.id,
               element: event.target,
               index: latest.current.visible.indexOf(session.id),
             };
+            setActiveRow(session.id);
+          }}
+          onBlur={(event) => {
+            const next = event.relatedTarget;
+            const toRow =
+              next instanceof Element &&
+              next.closest("li[data-row-item]") !== null &&
+              root.current?.contains(next) === true;
+            if (!toRow) setActiveRow(null);
+            // Focus that left a row still on the page went elsewhere on purpose: the row no
+            // longer has focus to hand on. A row that was removed keeps its record, so focus
+            // can follow it.
+            const element = event.target;
+            queueMicrotask(() => {
+              if (element.isConnected && focused.current?.element === element) {
+                focused.current = null;
+              }
+            });
           }}
         >
           {rename?.id === session.id && rename.section === section ? (
