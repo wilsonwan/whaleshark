@@ -15,13 +15,14 @@ All changes in this repository are made by AI coding agents. This file is the ro
 
 ## Hard rules
 
-- Sign every commit. `main` rejects a pull request that contains an unsigned commit. If signing is not set up on the machine, stop and report it.
+- Sign every commit, whatever branch it is for. `main` rejects a pull request that contains an unsigned commit. If signing is not set up on the machine, stop and report it.
 - Never bypass a Git hook or signing, for example with `--no-verify`.
 - Never make a check pass by turning off a lint rule, a type check or a test. Fix the cause.
 - Never copy code, tests, config or prose from another project. A library is installed as a dependency.
 - Never describe a suspected security vulnerability in an issue, a pull request or a commit. Report it to the owner in your session.
 - Merge a pull request only when the owner asks.
-- Do not push to `main` or change repository settings.
+- Do not push to `main`, and do not push to a target branch that an issue names. A change reaches either one only through a pull request.
+- Do not change repository settings.
 - Do not commit plans, notes or scratch files. Keep working material outside the checkout.
 - Do not run a command that generates or rewrites agent instruction files or installs Git hooks, such as `vp config`.
 
@@ -31,11 +32,13 @@ All changes in this repository are made by AI coding agents. This file is the ro
 - `pnpm check` must pass before you open a pull request.
 - Unless a change touches only Markdown files, also run `pnpm build` and then `pnpm smoke`. If `pnpm smoke` cannot start on the machine, say so in the pull request.
 - New behaviour comes with a test.
-- After you push, confirm that GitHub marks every commit in the pull request as Verified.
+- After you push, confirm that GitHub marks every commit in the pull request as Verified, whatever its target branch.
 
 ## Pull requests
 
-- Branch from `main`. Open one pull request per issue, and link the issue with `Closes #<number>`.
+- An issue may name a target branch. When it does, branch from that branch and open the pull request against it. When it names none, the target is `main`.
+- If the branch an issue names does not exist, stop and report it. Do not create the branch.
+- Open one pull request per issue, and link the issue with `Closes #<number>`.
 - Write commit and pull request titles as a plain sentence in the imperative.
 - Add no attribution or co-author lines to commits or pull requests.
 - The description says what changed, which open details you decided and why, what you ran to verify the change, and anything left undone.
