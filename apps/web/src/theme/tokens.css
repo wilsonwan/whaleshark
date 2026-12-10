@@ -1,0 +1,109 @@
+/*
+  The design tokens. This is the only file in the app that may hold colour literals.
+  Each colour token is defined once, with its light and its dark value, through light-dark().
+  The root's color-scheme picks the value: appearance.ts sets data-mode, and the rules
+  at the end of this file turn it into color-scheme.
+*/
+
+:root {
+  --bg-canvas: light-dark(#ffffff, #101216);
+  --bg-surface: light-dark(#f5f6f8, #16191f);
+  --bg-surface-2: light-dark(#edeff3, #1d222b);
+  --bg-elevated: light-dark(#ffffff, #151920);
+  --bg-hover: light-dark(#eceff4, #1e242e);
+  --bg-active: light-dark(#ffffff, #1c222d);
+
+  --border-subtle: light-dark(#e2e6ec, #242a35);
+  --border-strong: light-dark(#cbd2dc, #343d4c);
+
+  --text-primary: light-dark(#111318, #eceff4);
+  --text-muted: light-dark(#5a6270, #98a2b3);
+  --text-subtle: light-dark(#858e9d, #677182);
+
+  --accent: light-dark(#1d5bd6, #5b9bff);
+  --accent-hover: light-dark(#174bb4, #78adff);
+  --accent-fg: light-dark(#ffffff, #ffffff);
+  --accent-soft: light-dark(#ebf2ff, #16243d);
+  --accent-border: light-dark(#bfd6ff, #25406e);
+
+  --btn-primary-bg: light-dark(#1d5bd6, #3b82f6);
+  --btn-primary-fg: light-dark(#ffffff, #ffffff);
+
+  --status-appr-bg: light-dark(#fffaf0, #1f1910);
+  --status-appr-border: light-dark(#e9c580, #5c4318);
+  --status-appr-badge-bg: light-dark(#fef0d1, #33250d);
+  --status-appr-badge-fg: light-dark(#9a5404, #f6b84c);
+  --status-working: light-dark(#1d5bd6, #6ea8ff);
+  --status-done: light-dark(#157f4b, #4ade80);
+  --status-error: light-dark(#c93535, #f87171);
+
+  --diff-add-bg: light-dark(#ecfbf2, #11281d);
+  --diff-add-fg: light-dark(#146b3e, #6ee7a8);
+  --diff-del-bg: light-dark(#fef0f0, #2c1518);
+  --diff-del-fg: light-dark(#b42b2b, #fca5a5);
+  --diff-hunk-bg: light-dark(#f3f6fb, #161c28);
+  --diff-hunk-fg: light-dark(#5a6882, #7e92b5);
+
+  --user-msg-bg: light-dark(#f2f4f8, #1a1f28);
+  --user-msg-border: light-dark(#e1e5ed, #29303d);
+
+  --syn-kw: light-dark(#7c3aed, #c4b5fd);
+  --syn-fn: light-dark(#1d5bd6, #7dd3fc);
+  --syn-str: light-dark(#0f766e, #6ee7b7);
+  --syn-type: light-dark(#b45309, #fcd34d);
+  --syn-num: light-dark(#be185d, #f9a8d4);
+
+  /* light-dark() takes colours only, so the shadow switches its colour part. */
+  --shadow-float: 0 12px 36px light-dark(rgb(0 0 0 / 0.12), rgb(0 0 0 / 0.5));
+  --backdrop: light-dark(rgb(17 19 24 / 0.2), rgb(0 0 0 / 0.5));
+
+  /* Derived from tokens: the primary button's hover fill. */
+  --btn-primary-bg-hover: color-mix(in srgb, var(--btn-primary-bg) 86%, var(--text-primary));
+
+  /* Fonts. Each bundled family falls back to the System preset's stack for its role. */
+  --font-sans: "Geist Variable", system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
+
+  /* UI scale. It multiplies type, spacing, control and icon sizes. */
+  --ui-scale: 1;
+
+  /* Motion. */
+  --motion-fast: 140ms;
+  --motion-panel: 190ms;
+
+  color-scheme: light dark;
+}
+
+@theme static {
+  --radius-*: initial;
+  --radius-sm: 3px;
+  --radius-md: 4px;
+  --radius-lg: 5px;
+  --radius-full: 9999px;
+}
+
+:root[data-mode="light"] {
+  color-scheme: light;
+}
+
+:root[data-mode="dark"] {
+  color-scheme: dark;
+}
+
+:root[data-font="inter"] {
+  --font-sans: "Inter Variable", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+}
+
+:root[data-font="system"] {
+  --font-sans: system-ui, sans-serif;
+  --font-mono: ui-monospace, monospace;
+}
+
+:root[data-scale="compact"] {
+  --ui-scale: 0.92;
+}
+
+:root[data-scale="comfortable"] {
+  --ui-scale: 1.08;
+}

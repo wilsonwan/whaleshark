@@ -1,4 +1,5 @@
 import { ipcRenderer } from "electron";
+import { checkGallery } from "./smoke-page";
 
 if (process.argv.includes("--smoke")) {
   // Install the listener before the parser reaches the document's scripts.
@@ -6,12 +7,12 @@ if (process.argv.includes("--smoke")) {
     ipcRenderer.send("csp-violation", event.effectiveDirective, event.blockedURI);
   });
   window.addEventListener("load", () => {
-    function checkPlaceholder() {
-      const heading = document.querySelector("h1");
-      const toggle = document.querySelector("button[aria-pressed]");
-      if (heading?.textContent === "Whaleshark" && toggle) ipcRenderer.send("placeholder-loaded");
-      else requestAnimationFrame(checkPlaceholder);
-    }
-    requestAnimationFrame(checkPlaceholder);
+    checkGallery({
+      setColorScheme: (scheme) => ipcRenderer.invoke("smoke-color-scheme", scheme),
+    }).then(
+      () => ipcRenderer.send("smoke-passed"),
+      (error: unknown) =>
+        ipcRenderer.send("smoke-failed", error instanceof Error ? error.message : String(error)),
+    );
   });
 }

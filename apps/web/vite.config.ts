@@ -3,9 +3,15 @@ import tailwind from "@tailwindcss/vite";
 import { defineConfig } from "vite-plus";
 
 const productionPolicy =
-  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'";
+  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'";
 export default defineConfig({
   base: "./",
+  build: {
+    // The policy allows no data: URLs, so no asset, such as a font, is inlined.
+    assetsInlineLimit: 0,
+    // Browsers with native light-dark(), so the build keeps it instead of lowering it.
+    cssTarget: ["chrome123", "edge123", "firefox120", "safari17.5"],
+  },
   plugins: [
     react(),
     tailwind(),
