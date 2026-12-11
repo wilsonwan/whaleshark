@@ -301,7 +301,6 @@ function withAdapters(adapters: readonly AgentAdapter[]): ServerSetup {
   };
 }
 
-/** A model the fake lists and then refuses to switch to. */
 export const refusedModel = {
   id: `${refusedModelPrefix}fake`,
   name: "Refused",

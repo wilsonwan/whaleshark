@@ -69,11 +69,9 @@ export const agentsModelsParamsSchema = z.object({
   agent: agentIdSchema,
 });
 
-/** The most models one listing holds. */
 export const maxModels = 100;
 export const maxModelNameLength = 200;
 export const maxModelDescriptionLength = 1000;
-/** The most thinking levels one model offers. */
 export const maxThinkingLevels = 10;
 export const maxThinkingLevelNameLength = 100;
 
@@ -84,10 +82,7 @@ export const thinkingLevelSchema = z.object({
 
 export type ThinkingLevel = z.output<typeof thinkingLevelSchema>;
 
-/**
- * A model an agent offers. Its levels go from the least thinking to the most, with unique ids, and
- * its default level, when it has one, is one of them.
- */
+/** Its thinking levels go from the least thinking to the most. */
 export const agentModelSchema = z
   .object({
     id: modelIdSchema,
@@ -118,7 +113,6 @@ export const agentModelSchema = z
 
 export type AgentModel = z.output<typeof agentModelSchema>;
 
-/** At most 100 models with unique ids, at most one of them the default. */
 export const agentModelsSchema = z
   .array(agentModelSchema)
   .max(maxModels)

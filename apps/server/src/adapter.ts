@@ -98,9 +98,8 @@ export interface AdapterSession {
   /** Starts a turn with the user's text. The server calls it only when no turn runs. */
   startTurn(text: string): void | Promise<void>;
   /**
-   * Starts a turn in which the agent compacts its conversation, reported as a `compaction` item.
-   * The server calls it only for an adapter whose capabilities have `compact`, only when no turn
-   * runs.
+   * Starts a turn that compacts the conversation, reported as a `compaction` item. The server
+   * calls it only for an adapter whose capabilities have `compact`, only when no turn runs.
    */
   compact(): void | Promise<void>;
   /**

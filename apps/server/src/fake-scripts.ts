@@ -75,8 +75,7 @@ export interface Player {
   opened: { mode: string; trusted: boolean };
   mode(): string;
   model(): { model: string | null; thinkingLevel: string | null };
-  /** The tokens its conversation holds now. */
-  tokens(): number;
+  contextTokens(): number;
   /** Makes the conversation as small as a compaction leaves it. */
   compacted(): void;
 }
@@ -148,13 +147,12 @@ function compaction(trigger: "manual" | "auto"): Content {
 }
 
 async function compactFor(player: Player, item: Item, ms: number): Promise<void> {
-  const tokensBefore = player.tokens();
+  const tokensBefore = player.contextTokens();
   await player.sleep(ms);
   player.compacted();
-  await item.change({ status: "done", tokensBefore, tokensAfter: player.tokens() });
+  await item.change({ status: "done", tokensBefore, tokensAfter: player.contextTokens() });
 }
 
-/** What the fake plays when it is asked to compact its conversation. */
 export async function compactScript(player: Player): Promise<void> {
   await compactFor(player, await Item.add(player, compaction("manual")), 500);
   await player.emit(done);

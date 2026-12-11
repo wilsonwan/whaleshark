@@ -365,7 +365,7 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
       kind: z.literal("compaction"),
       trigger: z.enum(compactionTriggers),
       status: z.enum(compactionStatuses),
-      /** How many tokens the conversation held before, or null. */
+      /** Null when the agent did not report it, as `tokensAfter`. */
       tokensBefore: safeCount().nullable(),
       tokensAfter: safeCount().nullable(),
       /** Present only when the status is `failed`. */

@@ -20,7 +20,7 @@ export const listingFailedText =
   "Whaleshark could not list the agent's models. Try again in a moment.";
 
 export interface AgentModelsOptions {
-  /** The agent's check, as `sessions.start` runs it. It never rejects. */
+  /** It never rejects. */
   check: (adapter: AgentAdapter) => Promise<AgentCheck>;
   /** It never rejects. */
   environment: () => Promise<AgentEnvironment>;
@@ -141,7 +141,6 @@ export class AgentModels {
     }
   }
 
-  /** Keeps the first 100 models that pass their rules, and drops each that breaks one. */
   #read(agent: string, reported: unknown): AgentModel[] {
     if (!Array.isArray(reported)) throw new Error("the listing is not a list");
     const kept: AgentModel[] = [];

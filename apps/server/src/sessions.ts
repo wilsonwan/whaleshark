@@ -409,10 +409,9 @@ export class Sessions {
 
   /**
    * Switches a session's model and thinking level together, to a model in its agent's list and
-   * one of that model's levels, or null for a default, as `setMode` switches its mode: through
-   * the adapter within 10 seconds when an adapter session is open, stored at once when none is.
-   * Only a switch the agent made is stored. A refusal fails with `model_unavailable`. One model
-   * switch of a session runs at a time, and may run beside a mode switch.
+   * one of that model's levels, or null for a default, as `setMode` switches its mode. A refusal
+   * fails with `model_unavailable`. One model switch of a session runs at a time, and may run
+   * beside a mode switch.
    */
   async setModel(params: ParsedParams<"sessions.setModel">): Promise<Result<"sessions.setModel">> {
     const live = this.#get(params.session);

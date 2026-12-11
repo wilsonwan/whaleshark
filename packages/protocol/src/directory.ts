@@ -38,7 +38,6 @@ export const agentIdSchema = z
 export const maxModelIdLength = 100;
 export const maxThinkingLevelIdLength = 32;
 
-/** 1 to `max` characters from U+0021 to U+007E, other than `"` and `\`. */
 function printableId(max: number) {
   return z
     .string()
@@ -48,7 +47,6 @@ function printableId(max: number) {
     );
 }
 
-/** What an agent is told to run. */
 export const modelIdSchema = printableId(maxModelIdLength);
 export const thinkingLevelIdSchema = printableId(maxThinkingLevelIdLength);
 

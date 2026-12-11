@@ -106,7 +106,7 @@ async function play(name: string, script: Script | undefined): Promise<void> {
     opened,
     mode: () => mode,
     model: () => model,
-    tokens: () => contextUsed(items),
+    contextTokens: () => contextUsed(items),
     compacted: () => {
       items = 0;
     },
