@@ -820,7 +820,8 @@ export class Worktrees {
       });
     const first = await removeRecord();
     const madeHere = await isMadeFolder(folder, located.common);
-    const leftovers = madeHere && (await removeFolderTree(folder));
+    // The check at the end decides whether a folder that could not be removed is a failure.
+    const leftovers = madeHere && (await removeFolderTree(folder).catch(() => true));
     if (leftovers || first.code !== 0) await removeRecord();
     await budget.git({
       cwd: located.root,

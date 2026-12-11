@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -1324,6 +1325,40 @@ describe("rolling back a planned worktree", () => {
       commit: head(repo),
     });
     expect(readFileSync(join(decoy, "keep.txt"), "utf8")).toBe("mine\n");
+  });
+
+  test("a plan in another repository is refused, and its worktree left as it is", async () => {
+    const other = join(root, "other");
+    initRepository(env, other);
+    write(other, "o.txt", "o\n");
+    commitAll(env, other, "other");
+    const scene = open();
+    const made = await create(scene, { project: scene.add(other), hint: "elsewhere" });
+    expect(await failure(scene.worktrees.rollBack(scene.project, planOf(made)))).toEqual({
+      code: errorCode.notFound,
+      message: "This worktree is not of this project's repository.",
+    });
+    expect(existsSync(made.folder)).toBe(true);
+    expect(branches(other)).toEqual(["main", "ws/elsewhere"]);
+  });
+
+  test("a roll-back whose folder cannot be removed fails, and a later one finishes it", async () => {
+    const scene = open();
+    const made = await create(scene, { hint: "stuck" });
+    const parent = join(made.folder, "..");
+    chmodSync(parent, 0o555);
+    try {
+      expect(await failure(scene.worktrees.rollBack(scene.project, planOf(made)))).toEqual({
+        code: errorCode.gitFailed,
+        message: "The worktree's folder could not be removed.",
+      });
+    } finally {
+      chmodSync(parent, 0o755);
+    }
+    expect(existsSync(made.folder)).toBe(true);
+    await scene.worktrees.rollBack(scene.project, planOf(made));
+    expect(existsSync(made.folder)).toBe(false);
+    expect(worktreeList()).toEqual([repo]);
   });
 
   test("a roll-back that cannot run Git fails, and leaves the worktree for a later one", async () => {
