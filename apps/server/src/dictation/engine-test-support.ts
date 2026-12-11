@@ -137,6 +137,7 @@ export async function expectLimit(
   expect(harness.kills()).toHaveLength(1);
   await expect(call).rejects.toMatchObject({ name: "EngineError", code: "engine_timeout" });
   await waitGone(pid);
+  expect(harness.logs).toContain(`The speech engine process ${pid} ended with signal SIGKILL`);
 }
 
 export class StepServer {

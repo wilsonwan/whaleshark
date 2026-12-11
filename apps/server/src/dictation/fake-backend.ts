@@ -8,6 +8,8 @@ export type FakeScript =
   /** Every call waits for one byte from the Unix socket at `steps`, after writing one byte to it. */
   | { name: "slow"; steps: string; noGpu?: boolean }
   | { name: "hang" }
+  /** Answers like echo, and keeps its event loop busy with a timer. */
+  | { name: "timer" }
   | { name: "hang-on-start" }
   | { name: "ignore-close" }
   | { name: "crash-on-load" }
@@ -141,6 +143,9 @@ class FakeBackend implements EngineBackend {
 }
 
 export async function createFakeBackend(script: FakeScript): Promise<EngineBackend> {
+  // Only SIGKILL ends a fake child, so a test sees when the engine sends anything milder.
+  process.on("SIGTERM", () => {});
+  if (script.name === "timer") setInterval(() => {}, 60_000);
   if (script.name === "hang-on-start") await new Promise<void>(() => {});
   return new FakeBackend(script);
 }

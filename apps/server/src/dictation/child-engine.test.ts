@@ -1,4 +1,4 @@
-import { fork } from "node:child_process";
+import { fork, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import { engineProgramPath } from "./child-engine.ts";
@@ -196,11 +196,13 @@ describe("limits on what the child sends", () => {
     const whole = createHarness({ name: "lines", count: 1, length: 2000, to: "stderr" });
     await whole.engine.load(modelPaths, "cpu");
     await whole.engine.transcribe(tone(10), noWords);
+    await whole.engine.close();
     expect(whole.logs.filter((line) => / stderr: "x{2000}"$/.test(line))).toHaveLength(1);
 
     const cut = createHarness({ name: "lines", count: 1, length: 2001, to: "stdout" });
     await cut.engine.load(modelPaths, "cpu");
     await cut.engine.transcribe(tone(10), noWords);
+    await cut.engine.close();
     expect(cut.logs.filter((line) => / stdout: "x{2000}" \(line cut\)$/.test(line))).toHaveLength(
       1,
     );
@@ -475,12 +477,19 @@ describe("closing", () => {
 });
 
 describe("the child program", () => {
+  const programs: ChildProcess[] = [];
+
+  afterEach(() => {
+    for (const child of programs.splice(0)) child.kill("SIGKILL");
+  });
+
   test("it sends ready, and exits on its own when its channel closes", async () => {
-    const child = fork(engineProgramPath, ["fake", JSON.stringify({ name: "echo" })], {
+    const child = fork(engineProgramPath, ["fake", JSON.stringify({ name: "timer" })], {
       serialization: "advanced",
       stdio: ["ignore", "pipe", "pipe", "ipc"],
       execArgv: [],
     });
+    programs.push(child);
     const exited = once(child, "exit");
     const [ready] = await once(child, "message");
     expect(ready).toEqual({ type: "ready", system: { library: fakeLibraryVersion, gpu: fakeGpu } });
