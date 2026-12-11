@@ -11,7 +11,7 @@ import {
   type ViewHistory,
 } from "./history";
 
-const start: View = { kind: "start" };
+const fresh: View = { kind: "new" };
 const open = (id: string): View => ({ kind: "session", id });
 
 function through(...views: View[]): ViewHistory {
@@ -19,13 +19,13 @@ function through(...views: View[]): ViewHistory {
 }
 
 describe("history of views", () => {
-  test("starts with the start view", () => {
-    expect(initialHistory).toEqual({ views: [start], index: 0 });
+  test("starts with the New session view", () => {
+    expect(initialHistory).toEqual({ views: [fresh], index: 0 });
   });
 
   test("opening a view adds it, and the view already shown adds nothing", () => {
     const history = through(open("a"), open("b"));
-    expect(history).toEqual({ views: [start, open("a"), open("b")], index: 2 });
+    expect(history).toEqual({ views: [fresh, open("a"), open("b")], index: 2 });
     expect(withView(history, open("b"))).toBe(history);
   });
 
@@ -40,7 +40,7 @@ describe("history of views", () => {
 
   test("opening a view after going back drops the views ahead", () => {
     const history = withView(withBack(withBack(through(open("a"), open("b")))), open("c"));
-    expect(history).toEqual({ views: [start, open("c")], index: 1 });
+    expect(history).toEqual({ views: [fresh, open("c")], index: 1 });
   });
 
   test("holds at most 50 views, dropping the oldest", () => {
@@ -56,14 +56,14 @@ describe("history of views", () => {
       withBack(through(open("a"), open("gone"), open("b"), open("gone"), open("c"))),
     );
     const kept = withoutMissing(history, (id) => id !== "gone");
-    expect(kept).toEqual({ views: [start, open("a"), open("b"), open("c")], index: 2 });
+    expect(kept).toEqual({ views: [fresh, open("a"), open("b"), open("c")], index: 2 });
     expect(currentView(withBack(kept))).toEqual(open("a"));
   });
 
-  test("the view shown becomes the start view when its session is removed", () => {
+  test("the view shown becomes the New session view when its session is removed", () => {
     const history = through(open("a"), open("b"));
     expect(withoutMissing(history, (id) => id === "a")).toEqual({
-      views: [start, open("a"), start],
+      views: [fresh, open("a"), fresh],
       index: 2,
     });
   });
@@ -71,10 +71,10 @@ describe("history of views", () => {
   test("with every other view removed, there is nowhere to go", () => {
     const history = withBack(through(open("a"), open("b"), open("c")));
     const kept = withoutMissing(history, (id) => id === "b");
-    expect(kept).toEqual({ views: [start, open("b")], index: 1 });
+    expect(kept).toEqual({ views: [fresh, open("b")], index: 1 });
     const alone = withoutMissing(through(open("a"), open("b")), (id) => id === "b");
     expect(withoutMissing(withView(withBack(alone), open("b")), () => false)).toEqual({
-      views: [start],
+      views: [fresh],
       index: 0,
     });
   });

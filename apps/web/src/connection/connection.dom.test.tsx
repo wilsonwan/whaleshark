@@ -85,7 +85,11 @@ describe("the Connections button", () => {
   test("says the server needs an update when it does not know the directory", async () => {
     const { fake } = await renderOnServer(connectedState(1, "0.0.1"));
     await act(async () => {
-      fake.reply({ outcome: "error", code: "unknown_method", message: "No such method" });
+      fake.replyTo("directory.subscribe", {
+        outcome: "error",
+        code: "unknown_method",
+        message: "No such method",
+      });
     });
     await flush();
     expect(connectionButton().textContent).toBe("Server needs an update");

@@ -330,7 +330,7 @@ describe("tool calls in the timeline", () => {
     expect(button().getAttribute("aria-expanded")).toBe("true");
     expect(region.querySelector("[data-output]")!.textContent).toBe("ok\nmore");
 
-    await act(async () => showView({ kind: "start" }));
+    await act(async () => showView({ kind: "new" }));
     region = await open();
     expect(button().getAttribute("aria-expanded")).toBe("false");
   });

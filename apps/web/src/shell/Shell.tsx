@@ -9,6 +9,7 @@ import {
   PanelRight,
   Search,
   Settings,
+  SquarePen,
   Sun,
   X,
 } from "lucide-react";
@@ -27,6 +28,7 @@ import {
   toolsWidths,
   useLayout,
 } from "../layout/layout";
+import { NewSessionView } from "../new-session/NewSessionView";
 import { projectName, useSourceState } from "../sessions/data";
 import { newSessionTitle } from "../sessions/SessionRow";
 import { SessionLists } from "../sessions/SessionLists";
@@ -202,6 +204,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
   const palette = commandById("palette.open");
   const settings = commandById("settings.open");
   const addProject = commandById("project.add");
+  const newSession = commandById("session.new");
   const dark = useShowsDark();
   const search = useRef<HTMLButtonElement>(null);
   return (
@@ -234,6 +237,13 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
           variant="bordered"
           onClick={() => runCommand(addProject)}
         />
+        <IconButton
+          label={newSession.title}
+          icon={<SquarePen />}
+          variant="bordered"
+          shortcut={newSession.shortcut}
+          onClick={() => runCommand(newSession)}
+        />
       </div>
       <SessionLists fallbackFocus={() => search.current} />
       <div className="flex h-11.5 shrink-0 items-center gap-1 border-t border-line px-2">
@@ -254,7 +264,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
   );
 }
 
-/** The view the centre area shows: a session that exists, or else the start view. */
+/** The view the centre area shows: a session that exists, or else the New session view. */
 function useShownSession() {
   const history = useHistory();
   const state = useSourceState();
@@ -272,18 +282,6 @@ function SessionTitle({ project, title }: { project: string; title: string }) {
         /
       </span>
       <span className="min-w-0 truncate font-semibold">{title || newSessionTitle}</span>
-    </div>
-  );
-}
-
-function StartView() {
-  return (
-    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-4 text-center">
-      <p className="text-muted">No session open</p>
-      <p className="flex items-center gap-2 text-small text-muted">
-        <KeyHint>{commandById("palette.open").shortcut}</KeyHint>
-        Command palette
-      </p>
     </div>
   );
 }
@@ -349,11 +347,15 @@ export function Shell({ desktopWindow }: { desktopWindow?: DesktopWindow }) {
                   <HistoryButtons />
                 </>
               )}
-              {shown ? <SessionTitle project={shown.project} title={shown.session.title} /> : null}
+              {shown ? (
+                <SessionTitle project={shown.project} title={shown.session.title} />
+              ) : (
+                <span className="min-w-0 truncate px-1.5 font-semibold">New session</span>
+              )}
               <div className="flex-1" />
               {state.tools ? null : cluster}
             </TopBar>
-            {shown ? <SessionView session={shown.session} /> : <StartView />}
+            {shown ? <SessionView session={shown.session} /> : <NewSessionView />}
           </main>
           {state.tools ? (
             <ResizeHandle

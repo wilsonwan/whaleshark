@@ -1,5 +1,7 @@
 import { showFailure } from "../composer/failures";
-import { canGoBack, canGoForward, goBack, goForward } from "../history/history";
+import { composerOf, focusComposer } from "../composer/focus";
+import { canGoBack, canGoForward, goBack, goForward, showView } from "../history/history";
+import { newSessionKey } from "../new-session/memory";
 import { getAppearance, setAppearance } from "../theme/appearance";
 import { toggleBottom, toggleSidebar, toggleTools } from "../layout/layout";
 import { agentRunning, openedSession } from "../sessions/current";
@@ -22,6 +24,8 @@ export interface Command {
   /** Whether the command can run now. */
   available: () => boolean;
   run: () => void;
+  /** Where focus goes when the command ran from the palette, in place of where it was before. */
+  focusAfter?: () => HTMLElement | null;
 }
 
 const always = () => true;
@@ -63,6 +67,18 @@ export const commands: readonly Command[] = [
     words: ["new", "folder", "open", "workspace", "browse"],
     available: always,
     run: () => openAddProject(),
+  },
+  {
+    id: "session.new",
+    title: "New session",
+    words: ["start", "create", "chat", "task", "agent"],
+    shortcut: "Ctrl+N",
+    available: always,
+    run: () => {
+      showView({ kind: "new" });
+      focusComposer(newSessionKey);
+    },
+    focusAfter: () => composerOf(newSessionKey),
   },
   {
     id: "layout.sidebar",

@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { renderApp } from "../test/app";
+import { newSessionView, renderApp } from "../test/app";
 import { hour, minute, needing, project, session, T0, useFakeClock } from "../test/sessions";
 import { createMockSource } from "./mock";
 import type { Session } from "./model";
@@ -57,12 +57,12 @@ describe("opening a session", () => {
       session("a", { title: "Fix the build", project: "p2", unread: true }),
     ]);
     const markRead = vi.spyOn(source, "markRead");
-    expect(within(main()).getByText("No session open")).toBeTruthy();
+    expect(newSessionView()).toBeTruthy();
     await user.click(row("Fix the build"));
     expect(markRead).toHaveBeenCalledWith("a");
     expect(row("Fix the build").getAttribute("aria-current")).toBe("page");
     expect(row("Fix the build").getAttribute("aria-label")).not.toContain("unread");
-    expect(within(main()).queryByText("No session open")).toBeNull();
+    expect(newSessionView()).toBeNull();
     expect(within(main()).getByText("api-gateway")).toBeTruthy();
     expect(within(main()).getByText("Fix the build")).toBeTruthy();
   });
@@ -101,11 +101,11 @@ describe("opening a session", () => {
     expect(row("Keep").getAttribute("aria-current")).toBe("page");
   });
 
-  test("when the open session is removed, the start view shows", async () => {
+  test("when the open session is removed, the New session view shows", async () => {
     const { user, source } = start([session("a", { title: "Doomed" }), session("b")]);
     await user.click(row("Doomed"));
     act(() => source.remove({ sessions: ["a"] }));
-    expect(within(main()).getByText("No session open")).toBeTruthy();
+    expect(newSessionView()).toBeTruthy();
   });
 });
 
@@ -321,18 +321,18 @@ describe("keyboard", () => {
 
   test("the rows are one tab stop, entered at the first row or the open session's row", async () => {
     const { user } = start(sessions());
-    screen.getByRole("button", { name: "Add project" }).focus();
+    screen.getByRole("button", { name: "New session" }).focus();
     await user.tab();
     expect(document.activeElement).toBe(row("Asking"));
     await user.tab();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Snoozed/ }));
     await user.click(row("Second"));
-    screen.getByRole("button", { name: "Add project" }).focus();
+    screen.getByRole("button", { name: "New session" }).focus();
     await user.tab();
     expect(document.activeElement).toBe(row("Second"));
   });
 
-  test("after the arrows, Shift+Tab leaves the lists for the Add project button", async () => {
+  test("after the arrows, Shift+Tab leaves the lists for the New session button", async () => {
     const { user } = start([
       session("a", { title: "First", lastActivity: T0 }),
       session("b", { title: "Second", lastActivity: T0 - minute }),
@@ -342,7 +342,7 @@ describe("keyboard", () => {
     await user.keyboard("{ArrowDown}");
     expect(document.activeElement).toBe(row("Second"));
     await user.tab({ shift: true });
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add project" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "New session" }));
   });
 
   test("after the arrows, Tab leaves the lists, and coming back lands on the open session", async () => {
