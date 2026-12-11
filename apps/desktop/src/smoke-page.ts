@@ -3,8 +3,10 @@
   connected to a real server on a temporary data folder. It rejects when the shell does not
   render with its window controls, a bundled font does not load, the canvas does not follow the
   system colour scheme, the Connections button does not reach "Connected to" a machine name, the
-  sidebar does not show "No sessions yet", or a row from the web app's sample set shows. Then it
-  opens the Add project dialog from the sidebar, types the path of the smoke run's
+  sidebar does not show exactly one session row, the smoke session, or a row from the web app's
+  sample set shows. Then it opens the smoke session from the sidebar, sends `default` and checks
+  the finished turn, sends `slow`, stops it while the reply streams, and checks that the session
+  stops. Then it opens the Add project dialog from the sidebar, types the path of the smoke run's
   `smoke-project` folder, adds it, and rejects unless the Projects page then shows a row named
   `smoke-project`. The preload fails the run on any content security policy violation.
 */
@@ -19,6 +21,14 @@ export interface SmokeChannel {
 /** The name of the folder the smoke check adds as a project. */
 export const smokeProjectName = "smoke-project";
 
+/** The name of the folder the smoke run started a session in, before the page runs. */
+export const smokeSessionName = "smoke-session";
+
+const sessionStates = ["Idle", "Working", "Done", "Stopped", "Error"] as const;
+const sessionRowLabel = new RegExp(
+  `^New session, ${smokeSessionName}, (${sessionStates.join("|")})$`,
+);
+
 /** The canvas colour the app must show in each system scheme. */
 export const expectedCanvas = {
   light: "rgb(255, 255, 255)",
@@ -30,12 +40,13 @@ export const bundledFonts = ["Geist Variable", "Geist Mono Variable"] as const;
 /** A session row from the web app's sample set, which the desktop app must not show. */
 export const sampleRowTitle = "Release checklist v0.0.1";
 
-function until(condition: () => boolean, what: string, timeoutMs = 10_000) {
+function until(condition: () => boolean, what: string | (() => string), timeoutMs = 10_000) {
   return new Promise<void>((resolve, reject) => {
     const started = performance.now();
     function poll() {
       if (condition()) resolve();
-      else if (performance.now() - started > timeoutMs) reject(new Error(`Timed out: ${what}`));
+      else if (performance.now() - started > timeoutMs)
+        reject(new Error(`Timed out: ${typeof what === "string" ? what : what()}`));
       else requestAnimationFrame(poll);
     }
     poll();
@@ -68,19 +79,93 @@ export function connectedToMachine(root: ParentNode): boolean {
   return /^Connected to \S/.test(connectionText(root) ?? "");
 }
 
-/** Whether the sidebar's list area says there are no sessions. */
-export function noSessionsShown(root: ParentNode): boolean {
-  return (
-    root.querySelector('aside[aria-label="Sidebar"]')?.textContent?.includes("No sessions yet") ??
-    false
+/** How many session rows the sidebar shows, in any of its lists. */
+export function sessionRowCount(root: ParentNode): number {
+  return root.querySelectorAll(
+    'aside[aria-label="Sidebar"] ul[aria-label="Sessions"] li, aside[aria-label="Sidebar"] ul[aria-label="Needs you"] li',
+  ).length;
+}
+
+/** The smoke session's row button in the sidebar's Sessions list, if it shows. */
+export function smokeSessionRow(root: ParentNode): HTMLButtonElement | null {
+  const rows = root.querySelectorAll<HTMLButtonElement>(
+    'aside[aria-label="Sidebar"] ul[aria-label="Sessions"] button[aria-label]',
+  );
+  return [...rows].find((row) => sessionRowLabel.test(row.getAttribute("aria-label")!)) ?? null;
+}
+
+/** The smoke session's state as its row says it, or null while the row is missing. */
+export function smokeSessionState(root: ParentNode): string | null {
+  const label = smokeSessionRow(root)?.getAttribute("aria-label");
+  return label ? (sessionRowLabel.exec(label)?.[1] ?? null) : null;
+}
+
+export function onlySmokeSessionShown(root: ParentNode): boolean {
+  return sessionRowCount(root) === 1 && smokeSessionRow(root) !== null;
+}
+
+export function sampleRowShown(root: ParentNode): boolean {
+  const text = root.querySelector('aside[aria-label="Sidebar"]')?.textContent ?? "";
+  return text.includes(sampleRowTitle);
+}
+
+const conversationSelector = 'section[aria-label="Conversation"]';
+
+function conversationParts(root: ParentNode, selector: string): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>(`${conversationSelector} ${selector}`)];
+}
+
+function follows(later: Node, earlier: Node): boolean {
+  return (earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+}
+
+/** What the conversation lacks of a finished `default` turn, or null when it shows all of it. */
+export function defaultTurnMissing(root: ParentNode): string | null {
+  const user = conversationParts(root, 'article[aria-label="You"]').find((message) =>
+    message.textContent?.includes("default"),
+  );
+  if (!user) return "the user message `default`";
+  if (conversationParts(root, 'button[aria-label="Thought"]').length === 0)
+    return "a thinking line";
+  if (
+    !conversationParts(root, "button").some((line) =>
+      line.getAttribute("aria-label")?.startsWith("Ran pnpm test"),
+    )
+  ) {
+    return "a command tool line";
+  }
+  const edit = conversationParts(root, "article").find((card) =>
+    /^Edited \d+ files?$/.test(card.getAttribute("aria-label") ?? ""),
+  );
+  if (!edit) return "an edit card group";
+  const closing = conversationParts(root, 'article[aria-label="Fake agent"]').at(-1);
+  if (!closing || !follows(closing, edit)) return "the closing agent message after the edit";
+  return null;
+}
+
+/** Whether an agent message with the text "Working" follows the conversation's second user message. */
+export function replyStreaming(root: ParentNode): boolean {
+  const second = conversationParts(root, 'article[aria-label="You"]')[1];
+  if (!second) return false;
+  return conversationParts(root, 'article[aria-label="Fake agent"]').some(
+    (message) => follows(message, second) && message.textContent?.includes("Working"),
   );
 }
 
-/** Whether any session row shows, or the title of a row from the sample set. */
-export function sampleRowsShown(root: ParentNode): boolean {
-  const rows = root.querySelectorAll('ul[aria-label="Sessions"] li, ul[aria-label="Needs you"] li');
-  const text = root.querySelector('aside[aria-label="Sidebar"]')?.textContent ?? "";
-  return rows.length > 0 || text.includes(sampleRowTitle);
+export function stoppedShown(root: ParentNode): boolean {
+  return conversationParts(root, 'article[aria-label="Stopped"]').length > 0;
+}
+
+export function messageField(root: ParentNode): HTMLTextAreaElement | null {
+  return root.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]');
+}
+
+export function sendButton(root: ParentNode): HTMLButtonElement | null {
+  return root.querySelector<HTMLButtonElement>('button[aria-label="Send"]');
+}
+
+export function stopButton(root: ParentNode): HTMLButtonElement | null {
+  return root.querySelector<HTMLButtonElement>('button[aria-label="Stop"]');
 }
 
 /** The open dialog whose title is the given text, if any. */
@@ -125,7 +210,7 @@ export function projectRowShown(root: ParentNode, name: string): boolean {
   Types text into a field of the page. The check runs in the preload's isolated world, so the
   page's own handlers see the change as they see typing: an input event on a new value.
 */
-function typeInto(field: HTMLInputElement, text: string) {
+function typeInto(field: HTMLInputElement | HTMLTextAreaElement, text: string) {
   field.focus();
   field.value = text;
   field.dispatchEvent(new Event("input", { bubbles: true }));
@@ -161,6 +246,40 @@ export async function checkAddProject(channel: SmokeChannel) {
   }
 }
 
+async function sendFromComposer(text: string) {
+  await until(() => messageField(document) !== null, "the composer's message field");
+  typeInto(messageField(document)!, text);
+  await until(() => {
+    const send = sendButton(document);
+    return send !== null && !send.disabled;
+  }, `the Send button to take ${text}`);
+  sendButton(document)!.click();
+}
+
+const turnTimeoutMs = 30_000;
+
+export async function checkSession() {
+  await until(() => smokeSessionRow(document) !== null, "the smoke session's row");
+  smokeSessionRow(document)!.click();
+  await sendFromComposer("default");
+  await until(
+    () => smokeSessionState(document) === "Done",
+    "the smoke session to be done",
+    turnTimeoutMs,
+  );
+  await until(
+    () => defaultTurnMissing(document) === null,
+    () => `the conversation to show ${defaultTurnMissing(document)}`,
+    turnTimeoutMs,
+  );
+  await sendFromComposer("slow");
+  await until(() => replyStreaming(document), "the slow reply to start streaming", turnTimeoutMs);
+  await until(() => stopButton(document) !== null, "the Stop button");
+  stopButton(document)!.click();
+  await until(() => stoppedShown(document), 'the conversation to show "Stopped"');
+  await until(() => smokeSessionState(document) === "Stopped", "the smoke session to be stopped");
+}
+
 export async function checkShell(channel: SmokeChannel) {
   // The window controls show only when the web app accepts the preload's desktop interface.
   await until(() => shellRendered(document), "the shell and its window controls to render");
@@ -185,7 +304,8 @@ export async function checkShell(channel: SmokeChannel) {
     () => connectedToMachine(document),
     `the Connections button to say "Connected to" a machine, not "${connectionText(document)}"`,
   );
-  await until(() => noSessionsShown(document), 'the sidebar to show "No sessions yet"');
-  if (sampleRowsShown(document)) throw new Error("A row from the sample set is shown");
+  await until(() => onlySmokeSessionShown(document), "the sidebar to show only the smoke session");
+  if (sampleRowShown(document)) throw new Error("A row from the sample set is shown");
+  await checkSession();
   await checkAddProject(channel);
 }
