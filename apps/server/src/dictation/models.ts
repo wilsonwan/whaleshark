@@ -1,0 +1,136 @@
+export interface ModelFile {
+  repository: string;
+  file: string;
+  revision: string;
+  bytes: number;
+  /** 64 lowercase hex characters. */
+  sha256: string;
+}
+
+export interface ModelEntry extends ModelFile {
+  id: string;
+  name: string;
+  licence: string;
+  languages: string;
+  /** What the list claims. The loaded library's answer replaces it. */
+  wordList: boolean;
+  /** What the list claims. The loaded library's answer replaces it. */
+  liveText: boolean;
+}
+
+export interface ModelList {
+  /** The first is the default. */
+  models: readonly ModelEntry[];
+  voiceDetection: ModelFile;
+}
+
+/**
+ * The models, in order. Each revision is the newest commit of its repository on 2026-12-11, and
+ * each size and SHA-256 is the one that commit's file listing gives.
+ */
+export const modelList: ModelList = {
+  models: [
+    {
+      id: "cohere-2-nano",
+      name: "Cohere Transcribe 2 Nano",
+      repository: "handy-computer/cohere-transcribe-2.0-nano-gguf",
+      file: "cohere-transcribe-2.0-nano-Q8_0.gguf",
+      revision: "e964315c3683c5c767418452ccce0819f455ac11",
+      bytes: 527797280,
+      sha256: "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89",
+      licence: "Apache-2.0",
+      languages: "Multilingual",
+      wordList: false,
+      liveText: false,
+    },
+    {
+      id: "cohere-2",
+      name: "Cohere Transcribe 2",
+      repository: "handy-computer/cohere-transcribe-2.0-gguf",
+      file: "cohere-transcribe-2.0-Q8_0.gguf",
+      revision: "c5ee570b152bafdede71a08da15a10526d889209",
+      bytes: 2352361856,
+      sha256: "5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca",
+      licence: "Apache-2.0",
+      languages: "Multilingual",
+      wordList: false,
+      liveText: false,
+    },
+    {
+      id: "parakeet-unified-en",
+      name: "Parakeet Unified English",
+      repository: "handy-computer/parakeet-unified-en-0.6b-gguf",
+      file: "parakeet-unified-en-0.6b-Q8_0.gguf",
+      revision: "843b1b175ace04f5a89d379c79e2518c0d065b25",
+      bytes: 731357568,
+      sha256: "4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795",
+      licence: "NVIDIA Open Model Licence",
+      languages: "English",
+      wordList: true,
+      liveText: true,
+    },
+    {
+      id: "parakeet-tdt-v2",
+      name: "Parakeet TDT 0.6B v2",
+      repository: "handy-computer/parakeet-tdt-0.6b-v2-gguf",
+      file: "parakeet-tdt-0.6b-v2-Q8_0.gguf",
+      revision: "58239cf6d0ecb0af921e7936c1e5e0a8dba91dbb",
+      bytes: 729574912,
+      sha256: "f0d0e99cebb6d3b83f1f7069b82b5d3c2e39a54545b0da039cb4bafd9c4e5caa",
+      licence: "CC-BY-4.0",
+      languages: "English",
+      wordList: true,
+      liveText: false,
+    },
+    {
+      id: "parakeet-tdt-v3",
+      name: "Parakeet TDT 0.6B v3 (25 languages)",
+      repository: "handy-computer/parakeet-tdt-0.6b-v3-gguf",
+      file: "parakeet-tdt-0.6b-v3-Q8_0.gguf",
+      revision: "d8d8c32cb2017c57e5307767343e97870f8a7f53",
+      bytes: 739508576,
+      sha256: "5859f77944efcd8eafa23a6350731960b2b55b2203df51f319665c807d802cc7",
+      licence: "CC-BY-4.0",
+      languages: "25 languages",
+      wordList: true,
+      liveText: false,
+    },
+    {
+      id: "qwen3-asr-0.6b",
+      name: "Qwen3-ASR 0.6B",
+      repository: "handy-computer/Qwen3-ASR-0.6B-gguf",
+      file: "Qwen3-ASR-0.6B-Q8_0.gguf",
+      revision: "7e7c69a577fa2725dfedbe34b5e999336e30a19b",
+      bytes: 850423456,
+      sha256: "f081b2d5e23bd669d92cc331d722a8a0681943b8e6f34b48996fd5c319b5acd8",
+      licence: "Apache-2.0",
+      languages: "Multilingual",
+      wordList: true,
+      liveText: false,
+    },
+    {
+      id: "qwen3-asr-1.7b",
+      name: "Qwen3-ASR 1.7B",
+      repository: "handy-computer/Qwen3-ASR-1.7B-gguf",
+      file: "Qwen3-ASR-1.7B-Q8_0.gguf",
+      revision: "0e0a596e3959c3f3f2ab7d443a5b6f0f4a4bba6f",
+      bytes: 2185030624,
+      sha256: "9a0d81792dfea2d5f278b8a63deb3ea6e02139ce42c2301f32ea19c4f77526b7",
+      licence: "Apache-2.0",
+      languages: "Multilingual",
+      wordList: true,
+      liveText: false,
+    },
+  ],
+  voiceDetection: {
+    repository: "handy-computer/silero-vad-v6.2-gguf",
+    file: "silero-vad-v6.2-F32.gguf",
+    revision: "a9b2d61c20ae4ddf3644edb34969e8185a485448",
+    bytes: 1241056,
+    sha256: "0d871a800c420fdd5d1b17a3aea4296d1c39608f0ff4a9295eb76457eb1c88e6",
+  },
+};
+
+export function modelFileUrl(file: ModelFile): string {
+  return `https://huggingface.co/${file.repository}/resolve/${file.revision}/${file.file}`;
+}
