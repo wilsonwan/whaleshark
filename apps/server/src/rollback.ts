@@ -26,7 +26,7 @@ import {
 } from "./bundle/install.ts";
 import { readManifest, verifyBundle, type BundleManifest } from "./bundle/manifest.ts";
 import { compareVersions, parseVersion, type ServerVersion } from "./bundle/version.ts";
-import { databaseFileName, readNumber } from "./database.ts";
+import { busyTimeoutMs, databaseFileName, readNumber } from "./database.ts";
 import { ExitError, exitCode, isSystemError } from "./exit.ts";
 import { acquireLock } from "./lock.ts";
 import { defaultDataDir } from "./paths.ts";
@@ -43,6 +43,7 @@ export const rollbackSteps = [
   "remove-partial",
   "copy",
   "check",
+  "checkpoint",
   "keep",
   "remove-log",
   "replace",
@@ -349,8 +350,10 @@ function changeOver(
   }
   const restored =
     plan.backup !== undefined && !openableBy(dbPath, plan.toDatabase)
-      ? restore(plan, plan.backup, context, hooks)
+      ? restore(plan, plan.backup, hooks)
       : undefined;
+  hooks.beforeStep("prune");
+  pruneKept(plan.dataDir, restored?.kept, context);
   hooks.beforeStep("swap");
   try {
     swapCurrent(plan.program, plan.to);
@@ -360,12 +363,7 @@ function changeOver(
   return restored;
 }
 
-function restore(
-  plan: Plan,
-  backup: FoundBackup,
-  context: ServiceContext,
-  hooks: RollbackHooks,
-): Restored {
+function restore(plan: Plan, backup: FoundBackup, hooks: RollbackHooks): Restored {
   const { dataDir } = plan;
   const dbPath = join(dataDir, databaseFileName);
   const partial = `${dbPath}.partial`;
@@ -380,10 +378,14 @@ function restore(
         `The backup taken at ${backup.time} failed its check, so nothing was rolled back.`,
       );
     }
-    hooks.beforeStep("keep");
     const existing = statOrUndefined(dbPath);
+    if (existing !== undefined && !existing.isFile()) {
+      throw new Error("The database is not a regular file");
+    }
+    hooks.beforeStep("checkpoint");
+    if (existing !== undefined) checkpoint(dbPath, backup.time);
+    hooks.beforeStep("keep");
     if (existing !== undefined) {
-      if (!existing.isFile()) throw new Error("The database is not a regular file");
       const name = `${databaseFileName}.rolled-back-${timeStamp(hooks.now())}`;
       linkSync(dbPath, join(dataDir, name));
       kept = name;
@@ -410,9 +412,28 @@ function restore(
       `Restored the database backup taken at ${backup.time}, but cannot flush the data folder, so the current version was not moved.`,
     );
   }
-  hooks.beforeStep("prune");
-  if (kept !== undefined) pruneKept(dataDir, kept, context);
   return { time: backup.time, kept };
+}
+
+// A hard link takes the database file without its write-ahead log. SQLite's checkpoint writes
+// the log's commits into the file, and SQLite removes the emptied log when the connection closes.
+function checkpoint(dbPath: string, backupTime: string): void {
+  let db: DatabaseSync | undefined;
+  let busy: unknown;
+  try {
+    db = new DatabaseSync(dbPath, { timeout: busyTimeoutMs });
+    busy = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get()?.busy;
+  } catch {
+    busy = undefined;
+  } finally {
+    db?.close();
+  }
+  if (busy !== 0) {
+    throw new ExitError(
+      exitCode.unusable,
+      `Cannot write the newer database's log into its file, so the backup taken at ${backupTime} was not restored and nothing was rolled back.`,
+    );
+  }
 }
 
 /** In write-ahead-log mode the log may hold a newer header, so the answer is no. */
@@ -482,13 +503,25 @@ function backupSound(path: string, version: number): boolean {
   }
 }
 
-function pruneKept(dataDir: string, kept: string, context: ServiceContext): void {
-  for (const name of readdirSync(dataDir)) {
-    if (name === kept || !keptPattern.test(name)) continue;
-    const path = join(dataDir, name);
-    if (!statOrUndefined(path)?.isFile()) continue;
+function pruneKept(dataDir: string, kept: string | undefined, context: ServiceContext): void {
+  let entries: string[];
+  try {
+    entries = readdirSync(dataDir);
+  } catch (error) {
+    if (!isSystemError(error) || error.code !== "ENOENT") {
+      context.err("Cannot read the data folder to remove older kept databases.");
+    }
+    return;
+  }
+  const names = entries
+    .filter((name) => keptPattern.test(name) && statOrUndefined(join(dataDir, name))?.isFile())
+    .sort()
+    .reverse();
+  const keep = kept ?? names[0];
+  for (const name of names) {
+    if (name === keep) continue;
     try {
-      unlinkSync(path);
+      for (const suffix of ["", "-wal", "-shm"]) removeIfThere(join(dataDir, `${name}${suffix}`));
     } catch {
       context.err(`Cannot remove the older kept database ${name}.`);
     }

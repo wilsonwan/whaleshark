@@ -125,6 +125,38 @@ function markerOf(path: string): string {
   }
 }
 
+function makeUncleanDatabase(path: string, version: number, marker: string): void {
+  const live = join(root, "live", "server.db");
+  makeDatabase(live, version, marker, true);
+  const db = new DatabaseSync(live);
+  db.exec("PRAGMA wal_autocheckpoint = 0");
+  db.exec("CREATE TABLE late (text TEXT)");
+  db.exec("INSERT INTO late VALUES ('late')");
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  copyFileSync(live, path);
+  copyFileSync(`${live}-wal`, `${path}-wal`);
+  db.close();
+  rmSync(dirname(live), { recursive: true, force: true });
+}
+
+function contentOf(path: string): string {
+  const copy = join(root, "content-copy.db");
+  copyFileSync(path, copy);
+  if (existsSync(`${path}-wal`)) copyFileSync(`${path}-wal`, `${copy}-wal`);
+  const db = new DatabaseSync(copy);
+  try {
+    const marker = String(db.prepare("SELECT text FROM marker LIMIT 1").get()?.text);
+    const hasLate = db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'late'")
+      .get();
+    const late = hasLate ? String(db.prepare("SELECT text FROM late").get()?.text) : "none";
+    return `${marker}/${late}`;
+  } finally {
+    db.close();
+    for (const suffix of ["", "-wal", "-shm"]) rmSync(`${copy}${suffix}`, { force: true });
+  }
+}
+
 function addBackup(version: number, time: string, marker: string): string {
   mkdirSync(backups(), { recursive: true, mode: 0o700 });
   const name = backupName(version, new Date(time));
@@ -362,9 +394,23 @@ describe("a rollback", () => {
     expect(readdirSync(backups())).toHaveLength(4);
   });
 
+  test("keeps what only the newer database's write-ahead log holds", async () => {
+    migratedSetUp();
+    unlinkSync(dbPath());
+    makeUncleanDatabase(dbPath(), 3, "newer");
+    expect(contentOf(dbPath())).toBe("newer/late");
+    expect(await rollback()).toBe(0);
+    expect(fake.err).toEqual([]);
+    expect(contentOf(join(dataDir(), keptName))).toBe("newer/late");
+    expect(contentOf(dbPath())).toBe("newest at 2/none");
+    expect(readdirSync(dataDir()).sort()).toEqual(["backups", "server.db", keptName]);
+  });
+
   test("a second rollback removes the older kept database", async () => {
     migratedSetUp();
     expect(await rollback()).toBe(0);
+    writeFileSync(join(dataDir(), `${keptName}-wal`), "");
+    writeFileSync(join(dataDir(), `${keptName}-shm`), "");
     pointCurrent("0.0.2");
     unlinkSync(dbPath());
     makeDatabase(dbPath(), 3, "newer again");
@@ -382,6 +428,33 @@ describe("a rollback", () => {
     expect(readdirSync(dataDir()).sort()).toEqual(["backups", "server.db", laterKept]);
     expect(markerOf(join(dataDir(), laterKept))).toBe("newer again");
     expect(markerOf(dbPath())).toBe("second at 2");
+  });
+
+  test("a data folder it cannot list still rolls back and says the older kept databases stay", async () => {
+    addVersion("0.0.1", 3);
+    addVersion("0.0.2", 3);
+    pointCurrent("0.0.2");
+    makeDatabase(dbPath(), 3, "newer");
+    chmodSync(dataDir(), 0o300);
+    try {
+      expect(await rollback()).toBe(0);
+    } finally {
+      chmodSync(dataDir(), 0o700);
+    }
+    expect(fake.err).toEqual(["Cannot read the data folder to remove older kept databases."]);
+    expect(current()).toBe("0.0.1");
+  });
+
+  test("a newer database whose log cannot be written into it is left as it is", async () => {
+    migratedSetUp();
+    writeFileSync(dbPath(), "not a database ".repeat(100));
+    const before = snapshot();
+    expect(await rollback()).toBe(exitCode.unusable);
+    expect(fake.err).toEqual([
+      "Cannot write the newer database's log into its file, so the backup taken at 20260103T000000Z was not restored and nothing was rolled back.",
+    ]);
+    expect(snapshot()).toEqual(before);
+    expect(current()).toBe("0.0.2");
   });
 
   test("a held lock ends it with 3, starts the service again and changes nothing", async () => {
@@ -468,9 +541,20 @@ describe("a rollback", () => {
 
   test("a failure after the newer database was kept removes the kept name and changes nothing", async () => {
     migratedSetUp();
-    mkdirSync(`${dbPath()}-wal`);
     const before = snapshot();
-    expect(await rollback()).toBe(exitCode.unusable);
+    expect(
+      await runRollback(
+        entry(),
+        fake.context,
+        { dryRun: false, json: false },
+        {
+          now: () => now,
+          beforeStep: (step) => {
+            if (step === "remove-log") throw new Error("failed");
+          },
+        },
+      ),
+    ).toBe(exitCode.unusable);
     expect(fake.err).toEqual([
       "Cannot restore the database backup taken at 20260103T000000Z, so nothing was rolled back.",
     ]);
@@ -645,8 +729,21 @@ describe("a crash", () => {
     "before %s leaves the old or the restored database, and a second rollback finishes",
     async (step) => {
       migratedSetUp();
+      unlinkSync(dbPath());
+      makeUncleanDatabase(dbPath(), 3, "newer");
+      const olderKept = "server.db.rolled-back-20250101T000000Z";
+      makeDatabase(join(dataDir(), olderKept), 3, "older kept");
       await rollbackKilledBefore(step);
-      expect(["newer", "newest at 2"]).toContain(markerOf(dbPath()));
+      expect(["newer/late", "newest at 2/none"]).toContain(contentOf(dbPath()));
+      for (const name of readdirSync(dataDir())) {
+        if (
+          name.startsWith("server.db.rolled-back-") &&
+          name !== olderKept &&
+          !/-(?:wal|shm)$/.test(name)
+        ) {
+          expect(contentOf(join(dataDir(), name)), name).toBe("newer/late");
+        }
+      }
 
       const later = new Date("2026-03-05T00:00:00Z");
       expect(
@@ -662,7 +759,7 @@ describe("a crash", () => {
       expect(markerOf(dbPath())).toBe("newest at 2");
       const kept = readdirSync(dataDir()).filter((name) => name.startsWith("server.db."));
       expect(kept).toHaveLength(1);
-      expect(markerOf(join(dataDir(), kept[0] ?? ""))).toBe("newer");
+      expect(contentOf(join(dataDir(), kept[0] ?? ""))).toBe("newer/late");
       expect(readdirSync(dataDir()).sort()).toEqual(["backups", "server.db", kept[0]]);
     },
   );
