@@ -207,6 +207,8 @@ importers:
         specifier: 45.6.1
         version: 45.6.1
 
+  apps/server: {}
+
   apps/web:
     dependencies:
       '@base-ui/react':

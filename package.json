@@ -5,11 +5,13 @@
   "scripts": {
     "dev": "vp run @whaleshark/web#dev",
     "dev:desktop": "node scripts/dev-desktop.ts",
+    "dev:server": "node scripts/dev-server.ts",
     "build": "vp run -r build",
     "lint": "vp check --deny-warnings",
     "test": "vp test run",
     "check": "pnpm lint && pnpm test",
     "smoke": "node apps/desktop/smoke.ts",
+    "server": "node --disable-sigusr1 apps/server/src/main.ts",
     "fmt": "vp fmt"
   },
   "devDependencies": {

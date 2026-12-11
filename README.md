@@ -11,15 +11,22 @@ requires its desktop system libraries. On Linux without a display, install Xvfb
 
 Repository scripts run directly on the pinned Node version. CI runs
 `node scripts/changes.ts` before installing dependencies. The desktop commands
-run `node scripts/dev-desktop.ts` and `node apps/desktop/smoke.ts`.
+run `node scripts/dev-desktop.ts` and `node apps/desktop/smoke.ts`. The server runs from
+its TypeScript source on the same Node, with no build step.
+
+On a machine with a systemd user manager, `node scripts/check-user-service.ts` checks the
+real user service: install, status, restart after a crash, stop, start and uninstall. It
+refuses to run when the service is already installed, and is not part of `pnpm check` or CI.
 
 ## Commands
 
-| Command            | Purpose                                                                                                                                                      |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `pnpm dev`         | Open the web app in a browser with live reload.                                                                                                              |
-| `pnpm dev:desktop` | Open Electron against the web dev server.                                                                                                                    |
-| `pnpm build`       | Build the web app and the Electron main and preload bundles.                                                                                                 |
-| `pnpm check`       | Check formatting, lint, types and tests for the apps and repository scripts.                                                                                 |
-| `pnpm smoke`       | Launch the built desktop app, verify the gallery, its bundled fonts and light and dark, and quit. Run after building and before opening an app pull request. |
-| `pnpm fmt`         | Format the workspace.                                                                                                                                        |
+| Command                 | Purpose                                                                                                                                                                                                            |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `pnpm dev`              | Open the web app in a browser with live reload.                                                                                                                                                                    |
+| `pnpm dev:desktop`      | Open Electron against the web dev server.                                                                                                                                                                          |
+| `pnpm dev:server`       | Run this checkout's development server in the foreground, with its own data folder in `~/.whaleshark-dev/`. Ctrl+C stops it.                                                                                       |
+| `pnpm build`            | Build the web app and the Electron main and preload bundles.                                                                                                                                                       |
+| `pnpm check`            | Check formatting, lint, types and tests for the apps and repository scripts.                                                                                                                                       |
+| `pnpm smoke`            | Launch the built desktop app, verify the gallery, its bundled fonts and light and dark, and quit. Run after building and before opening an app pull request.                                                       |
+| `pnpm server <command>` | Run a server command: `run [--data-dir <path>]` runs the server in the foreground, `install` and `uninstall` add and remove the user service, and `status [--data-dir <path>]` reports the service and the socket. |
+| `pnpm fmt`              | Format the workspace.                                                                                                                                                                                              |
