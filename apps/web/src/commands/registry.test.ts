@@ -19,6 +19,12 @@ const issueCommands: ReadonlyArray<readonly [title: string, shortcut: string | u
   ["Use the system colour scheme", undefined],
   ["Stop the agent", undefined],
   ["Open dictation settings", undefined],
+  ["Show Git", "Ctrl+Shift+G"],
+  ["Git: Refresh", undefined],
+  ["Git: Fetch", undefined],
+  ["Git: Pull", undefined],
+  ["Git: Push", undefined],
+  ["Git: Commit", undefined],
 ];
 
 function key(init: Partial<KeyboardEvent> & { key: string; code: string }) {
