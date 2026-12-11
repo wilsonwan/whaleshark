@@ -19,9 +19,20 @@ export interface Overlays {
   addProject: AddProjectFrom | null;
   /** A project the Projects page brings into view once it lists it. */
   reveal: string | null;
+  /**
+    True when the settings window opens again because the Add project dialog it opened closed:
+    focus then goes back to the page's Add project button.
+  */
+  focusAddProject: boolean;
 }
 
-const closed: Overlays = { palette: false, settings: null, addProject: null, reveal: null };
+const closed: Overlays = {
+  palette: false,
+  settings: null,
+  addProject: null,
+  reveal: null,
+  focusAddProject: false,
+};
 let current: Overlays = closed;
 let returnFocus: HTMLElement | null = null;
 /**
@@ -109,7 +120,11 @@ export function openAddProject(from: AddProjectFrom = "elsewhere") {
 /** Closes the Add project dialog with nothing added. */
 export function closeAddProject() {
   if (current.addProject === null) return;
-  publish(current.addProject === "projects" ? { ...closed, settings: "projects" } : closed);
+  publish(
+    current.addProject === "projects"
+      ? { ...closed, settings: "projects", focusAddProject: true }
+      : closed,
+  );
 }
 
 /** Closes the Add project dialog after it added a project, and shows the project's row. */

@@ -53,6 +53,19 @@ export function rowName(entry: FolderEntry): string {
     .join(", ");
 }
 
+/** What the user had in the field and the list when a listing was asked for. */
+interface Snapshot {
+  field: string;
+  selected: string | null;
+}
+
+/** A listing on its way. */
+interface Pending {
+  path: string | undefined;
+  fill: boolean;
+  snapshot: Snapshot;
+}
+
 interface Shown {
   /** The folder the bar shows: the folder listed, or the path whose listing failed. */
   location: string;
@@ -84,8 +97,14 @@ function AddProject({ open }: { open: boolean }) {
   const [hidden, setHidden] = useState(false);
   const [loading, setLoading] = useState(false);
   const [showLoading, setShowLoading] = useState(false);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [field, setField] = useState("");
+  /** The path of the row selected. */
+  const [selected, setSelectedState] = useState<string | null>(null);
+  const [field, setFieldState] = useState("");
+  // The field and the selection as of the last change, for a reply that arrives later.
+  const fieldNow = useRef("");
+  const selectedNow = useRef<string | null>(null);
+  /** The listing on its way, if any. */
+  const pending = useRef<Pending | null>(null);
   const [adding, setAdding] = useState(false);
   const [addFailure, setAddFailure] = useState<string | null>(null);
   /** Counts listings asked for, so that a reply for a folder already left is ignored. */
@@ -109,26 +128,42 @@ function AddProject({ open }: { open: boolean }) {
   }, [loading]);
 
   const changeField = (text: string) => {
-    setField(text);
+    fieldNow.current = text;
+    setFieldState(text);
     setAddFailure(null);
+  };
+  const setSelected = (path: string | null) => {
+    selectedNow.current = path;
+    setSelectedState(path);
   };
 
   /**
     Lists a folder, or the home folder when no path is given. With `fill`, the folder field
-    takes the folder's real path once it lists.
+    takes the folder's real path once it lists. The reply fills the field and clears the
+    selection only while both are still what they were when the listing was asked for, so it
+    never undoes what the user did meanwhile.
   */
-  async function browse(path: string | undefined, fill = false, showHidden = hidden) {
+  async function browse(
+    path: string | undefined,
+    fill = false,
+    showHidden = hidden,
+    snapshot: Snapshot = { field: fieldNow.current, selected: selectedNow.current },
+  ) {
     const asked = ++generation.current;
+    pending.current = { path, fill, snapshot };
     setLoading(true);
     const outcome = await source.listFolder(
       path === undefined ? { hidden: showHidden } : { path, hidden: showHidden },
     );
     if (!mounted.current || asked !== generation.current) return;
+    pending.current = null;
     setLoading(false);
-    setSelected(null);
+    const untouched =
+      fieldNow.current === snapshot.field && selectedNow.current === snapshot.selected;
+    if (untouched) setSelected(null);
     if (outcome.ok) {
       setShown({ location: outcome.value.path, listing: outcome.value, failure: null });
-      if (fill) changeField(outcome.value.path);
+      if (fill && untouched) changeField(outcome.value.path);
     } else {
       setShown({ location: path ?? "~", listing: null, failure: outcome.failure.message });
     }
@@ -146,11 +181,11 @@ function AddProject({ open }: { open: boolean }) {
 
   const pathOf = (entry: FolderEntry) => entryPath(listing!.path, entry.name);
   const optionId = (index: number) => `${listId}-option-${index}`;
-  const selectedIndex = entries.findIndex((entry) => entry.name === selected);
+  const selectedIndex = entries.findIndex((entry) => pathOf(entry) === selected);
 
   function select(entry: FolderEntry) {
     if (!entry.readable) return;
-    setSelected(entry.name);
+    setSelected(pathOf(entry));
     changeField(pathOf(entry));
     const index = entries.indexOf(entry);
     document.getElementById(optionId(index))?.scrollIntoView?.({ block: "nearest" });
@@ -166,10 +201,17 @@ function AddProject({ open }: { open: boolean }) {
     if (up !== null) void browse(up);
   };
   const goHome = () => void browse(undefined);
-  const current = () => (failure === null && listing ? listing.path : location);
+
+  /** Lists again with hidden folders, or without: the folder on its way, or else the one shown. */
+  function switchHidden(next: boolean) {
+    setHidden(next);
+    const going = pending.current;
+    if (going) void browse(going.path, going.fill, next, going.snapshot);
+    else void browse(failure === null && listing ? listing.path : location, false, next);
+  }
 
   function onListKey(event: KeyboardEvent<HTMLDivElement>) {
-    const at = enabled.findIndex((entry) => entry.name === selected);
+    const at = enabled.findIndex((entry) => pathOf(entry) === selected);
     let next: FolderEntry | undefined;
     if ((event.key === "ArrowUp" && event.altKey) || event.key === "Backspace") {
       event.preventDefault();
@@ -230,14 +272,15 @@ function AddProject({ open }: { open: boolean }) {
       size="large"
       open={open}
       onOpenChange={(next) => {
-        if (!next) closeAddProject();
+        // While an add is on its way the dialog stays open, so its outcome is always shown.
+        if (!next && !adding) closeAddProject();
       }}
       initialFocus={list}
       finalFocus={focusAfterClose}
       footer={
         <>
           <DialogClose>
-            <Button>Cancel</Button>
+            <Button disabled={adding}>Cancel</Button>
           </DialogClose>
           <Button
             variant="primary"
@@ -267,7 +310,11 @@ function AddProject({ open }: { open: boolean }) {
             if (field !== "") void browse(field, true);
           }}
         />
-        <p id={`${fieldId}-failure`} role="alert" className="text-small text-error empty:hidden">
+        <p
+          id={`${fieldId}-failure`}
+          role="alert"
+          className="text-small text-error [overflow-wrap:anywhere] empty:hidden"
+        >
           {addFailure}
         </p>
       </div>
@@ -285,10 +332,7 @@ function AddProject({ open }: { open: boolean }) {
           <Switch
             label="Show hidden"
             checked={hidden}
-            onCheckedChange={(next) => {
-              setHidden(next);
-              void browse(current(), false, next);
-            }}
+            onCheckedChange={switchHidden}
             className="ml-1 text-small"
           />
         </div>
@@ -309,7 +353,7 @@ function AddProject({ open }: { open: boolean }) {
                 id={optionId(index)}
                 role="option"
                 aria-label={rowName(entry)}
-                aria-selected={entry.name === selected}
+                aria-selected={pathOf(entry) === selected}
                 aria-disabled={entry.readable ? undefined : true}
                 onClick={() => {
                   list.current?.focus();
@@ -322,7 +366,7 @@ function AddProject({ open }: { open: boolean }) {
                   entry.readable
                     ? "cursor-default hover:bg-hover"
                     : "cursor-not-allowed opacity-45",
-                  entry.name === selected && "bg-active font-medium",
+                  pathOf(entry) === selected && "bg-active font-medium",
                 )}
               >
                 <Folder className="text-subtle" />
@@ -338,7 +382,7 @@ function AddProject({ open }: { open: boolean }) {
           {message !== null ? (
             <p
               className={cx(
-                "pointer-events-none absolute inset-x-0 top-0 px-4 py-3 text-small",
+                "pointer-events-none absolute inset-x-0 top-0 px-4 py-3 text-small [overflow-wrap:anywhere]",
                 failure === null ? "text-muted" : "text-error",
               )}
             >

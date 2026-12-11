@@ -1,8 +1,9 @@
 import { Button } from "@base-ui/react/button";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   closeSettings,
   focusAfterClose,
+  getOverlays,
   showSettingsPage,
   useOverlays,
   type SettingsPage,
@@ -11,7 +12,7 @@ import { cx } from "../ui/classes";
 import { DialogCloseButton, DialogFrame, DialogTitle } from "../ui/Dialog";
 import { ConnectionsPage } from "./ConnectionsPage";
 import { GeneralPage } from "./GeneralPage";
-import { ProjectsPage } from "./ProjectsPage";
+import { addProjectButtonMark, ProjectsPage } from "./ProjectsPage";
 import { ShortcutsPage } from "./ShortcutsPage";
 
 interface PageEntry {
@@ -53,8 +54,16 @@ export function SettingsWindow() {
   const [lastPage, setLastPage] = useState<SettingsPage>(settings ?? "general");
   if (settings !== null && settings !== lastPage) setLastPage(settings);
   const page = pages.find((entry) => entry.id === (settings ?? lastPage)) ?? pages[0]!;
+  const popup = useRef<HTMLDivElement>(null);
+  // Back from the Add project dialog it opened, focus returns to the button that opened it.
+  const initialFocus = () =>
+    (getOverlays().focusAddProject &&
+      popup.current?.querySelector<HTMLElement>(`[${addProjectButtonMark}]`)) ||
+    true;
   return (
     <DialogFrame
+      ref={popup}
+      initialFocus={initialFocus}
       open={settings !== null}
       onOpenChange={(open) => {
         if (!open) closeSettings();

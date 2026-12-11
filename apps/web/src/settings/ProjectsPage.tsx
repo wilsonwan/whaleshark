@@ -11,10 +11,17 @@ function sessionCount(count: number) {
   return count === 1 ? "1 session" : `${count} sessions`;
 }
 
+/** Marks the Add project button, which takes focus when the dialog it opened closes. */
+export const addProjectButtonMark = "data-add-project";
+
 function AddProjectButton() {
   return (
     <div>
-      <Button icon={<FolderPlus />} onClick={() => openAddProject("projects")}>
+      <Button
+        {...{ [addProjectButtonMark]: "" }}
+        icon={<FolderPlus />}
+        onClick={() => openAddProject("projects")}
+      >
         Add project
       </Button>
     </div>
@@ -78,11 +85,25 @@ export function ProjectsPage() {
 function ProjectRow({ project, sessions }: { project: Project; sessions: number }) {
   const [renaming, setRenaming] = useState(false);
   const nameId = useId();
+  const rename = useRef<HTMLButtonElement>(null);
+  /** Whether the Rename button takes focus back once the field is gone. */
+  const refocus = useRef(false);
+  useLayoutEffect(() => {
+    if (renaming || !refocus.current) return;
+    refocus.current = false;
+    rename.current?.focus();
+  }, [renaming]);
   return (
     <div data-project-id={project.id} className="flex items-center gap-4 px-3.5 py-2.5">
       <div className="flex min-w-0 flex-1 flex-col">
         {renaming ? (
-          <NameField project={project} onDone={() => setRenaming(false)} />
+          <NameField
+            project={project}
+            onDone={(focusBack) => {
+              refocus.current = focusBack;
+              setRenaming(false);
+            }}
+          />
         ) : (
           <span id={nameId} className="min-w-0 truncate text-ui font-medium" title={project.name}>
             {project.name}
@@ -94,7 +115,12 @@ function ProjectRow({ project, sessions }: { project: Project; sessions: number 
       </div>
       <span className="shrink-0 text-small text-muted">{sessionCount(sessions)}</span>
       {renaming ? null : (
-        <Button aria-describedby={nameId} onClick={() => setRenaming(true)} className="shrink-0">
+        <Button
+          ref={rename}
+          aria-describedby={nameId}
+          onClick={() => setRenaming(true)}
+          className="shrink-0"
+        >
           Rename
         </Button>
       )}
@@ -105,8 +131,16 @@ function ProjectRow({ project, sessions }: { project: Project; sessions: number 
 /**
   The field that renames a project. Enter or leaving it saves, and Escape cancels. Text that is
   empty, or the same as before once trimmed, changes nothing. A failure keeps the field open.
+  When the field is done, focus goes back to the Rename button, unless the user moved it away.
 */
-function NameField({ project, onDone }: { project: Project; onDone: () => void }) {
+function NameField({
+  project,
+  onDone,
+}: {
+  project: Project;
+  /** Called once the field is done. `focusBack` is false when the user moved focus away. */
+  onDone: (focusBack: boolean) => void;
+}) {
   const source = useSource();
   const field = useRef<HTMLInputElement>(null);
   const failureId = useId();
@@ -118,18 +152,24 @@ function NameField({ project, onDone }: { project: Project; onDone: () => void }
     field.current?.select();
   }, []);
 
-  async function save() {
+  /** Whether focus is still in the field, or nowhere, so that it can go back to the button. */
+  const focusStayed = () => {
+    const active = document.activeElement;
+    return active === null || active === document.body || active === field.current;
+  };
+
+  async function save(leaving: boolean) {
     if (busy.current) return;
     const text = (field.current?.value ?? "").trim();
     if (text === "" || text === project.name) {
       busy.current = true;
-      onDone();
+      onDone(!leaving);
       return;
     }
     busy.current = true;
     const outcome = await source.renameProject(project.id, text);
     if (outcome.ok) {
-      onDone();
+      onDone(!leaving && focusStayed());
       return;
     }
     busy.current = false;
@@ -147,19 +187,23 @@ function NameField({ project, onDone }: { project: Project; onDone: () => void }
         onKeyDown={(event) => {
           if (event.key === "Enter") {
             event.preventDefault();
-            void save();
+            void save(false);
           } else if (event.key === "Escape") {
             // Escape leaves the field, not the settings window.
             event.preventDefault();
             event.stopPropagation();
             busy.current = true;
-            onDone();
+            onDone(true);
           }
         }}
-        onBlur={() => void save()}
+        onBlur={() => void save(true)}
         className="-my-px h-6 min-w-0 rounded-sm border border-line-strong bg-elevated px-1 text-ui font-medium text-primary outline-none"
       />
-      <p id={failureId} role="alert" className="text-small text-error empty:hidden">
+      <p
+        id={failureId}
+        role="alert"
+        className="text-small text-error [overflow-wrap:anywhere] empty:hidden"
+      >
         {failure}
       </p>
     </div>

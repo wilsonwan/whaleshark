@@ -173,4 +173,44 @@ describe("renaming a project", () => {
     expect(field.getAttribute("aria-describedby")).toBe(alert.id);
     expect(within(row).getByText("/code/a")).toBeTruthy();
   });
+
+  test("after Enter, Escape or an unchanged save, focus goes back to the row's Rename button", async () => {
+    const { source } = setUp();
+    const { user, row, field } = await startRename(source, "Alpha");
+    await user.clear(field);
+    await user.keyboard("Gamma{Enter}");
+    const button = () => within(row).getByRole("button", { name: "Rename" });
+    await waitFor(() => expect(document.activeElement).toBe(button()));
+    await user.click(button());
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(button()));
+    await user.click(button());
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(document.activeElement).toBe(button()));
+  });
+
+  test("when focus moves away, the save leaves it where the user put it", async () => {
+    const { source, rename } = setUp();
+    const { user, dialog, field } = await startRename(source, "Alpha");
+    await user.clear(field);
+    await user.type(field, "Gamma");
+    await user.tab();
+    const beta = within(dialog).getByText("Beta").closest<HTMLElement>("[data-project-id]")!;
+    const next = within(beta).getByRole("button", { name: "Rename" });
+    await waitFor(() => expect(rename).toHaveBeenCalledWith("a", "Gamma"));
+    await within(dialog).findByText("Gamma");
+    expect(document.activeElement).toBe(next);
+  });
+
+  test("a failure wraps long unbroken text", async () => {
+    const { source } = setUp();
+    const long = "y".repeat(255);
+    vi.spyOn(source, "renameProject").mockResolvedValue(failed(long));
+    const { user, row, field } = await startRename(source, "Alpha");
+    await user.clear(field);
+    await user.keyboard("Omega{Enter}");
+    const alert = await within(row).findByRole("alert");
+    await waitFor(() => expect(alert.textContent).toBe(long));
+    expect(alert.className).toContain("[overflow-wrap:anywhere]");
+  });
 });

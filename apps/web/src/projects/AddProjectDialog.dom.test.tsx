@@ -469,6 +469,131 @@ describe("adding", () => {
   });
 });
 
+/** Opens the dialog on a gated source, and lets the home folder's listing through. */
+async function openGated() {
+  const { gated, waiting } = gatedSource(testSource());
+  const result = renderApp({ source: gated });
+  await result.user.click(screen.getByRole("button", { name: "Add project" }));
+  await screen.findByRole("dialog", { name: "Add project" });
+  await waitFor(() => expect(waiting).toHaveLength(1));
+  act(() => waiting.shift()!.resolve());
+  await browsed("/home/u");
+  return { ...result, waiting };
+}
+
+describe("what the user does while a listing is on its way", () => {
+  test("a late reply does not overwrite text typed meanwhile", async () => {
+    const { user, waiting } = await openGated();
+    await user.dblClick(option("beta"));
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    await user.clear(field());
+    await user.type(field(), "/srv/typed");
+    act(() => waiting.shift()!.resolve());
+    await browsed("/home/u/beta");
+    expect(field().value).toBe("/srv/typed");
+  });
+
+  test("a late reply does not undo a row picked meanwhile", async () => {
+    const { user, waiting } = await openGated();
+    await user.dblClick(option("beta"));
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    await user.click(option(/^alpha/));
+    expect(field().value).toBe("/home/u/alpha");
+    act(() => waiting.shift()!.resolve());
+    await browsed("/home/u/beta");
+    expect(field().value).toBe("/home/u/alpha");
+  });
+
+  test("Show hidden lists again the folder on its way, and fills the field as it would have", async () => {
+    const { user, waiting } = await openGated();
+    await user.dblClick(option("beta"));
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    await user.click(within(dialog()).getByRole("switch", { name: "Show hidden" }));
+    await waitFor(() => expect(waiting).toHaveLength(2));
+    const [first, second] = waiting.splice(0, 2);
+    expect(first!.params).toEqual({ path: "/home/u/beta", hidden: false });
+    expect(second!.params).toEqual({ path: "/home/u/beta", hidden: true });
+    act(() => second!.resolve());
+    await browsed("/home/u/beta");
+    expect(field().value).toBe("/home/u/beta");
+    act(() => first!.resolve());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await browsed("/home/u/beta");
+  });
+});
+
+describe("closing", () => {
+  test("closing returns focus to the sidebar button that opened it", async () => {
+    const { user } = await openDialog();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add project" })).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add project" })),
+    );
+  });
+
+  test("closing returns focus to the Projects page button that opened it", async () => {
+    const { user } = renderApp({ source: testSource() });
+    await user.keyboard("{Control>}k{/Control}");
+    await screen.findByRole("dialog", { name: "Command palette" });
+    await user.keyboard("open projects{Enter}");
+    const before = await screen.findByRole("dialog", { name: "Projects" });
+    await user.click(within(before).getByRole("button", { name: "Add project" }));
+    await screen.findByRole("dialog", { name: "Add project" });
+    await browsed("/home/u");
+    await user.click(within(dialog()).getByRole("button", { name: "Cancel" }));
+    const projects = await screen.findByRole("dialog", { name: "Projects" });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(projects).getByRole("button", { name: "Add project" }),
+      ),
+    );
+  });
+
+  test("while an add is on its way the dialog cannot be closed, and its outcome is shown", async () => {
+    const source = testSource();
+    let release: () => void = () => {};
+    const slow: MockSource = {
+      ...source,
+      addProject: (path) =>
+        new Promise((resolve) => {
+          release = () => resolve(source.addProject(path));
+        }),
+    };
+    const { user } = await openDialog(slow);
+    await user.click(option(/^beta/));
+    await user.click(addButton());
+    const cancel = within(dialog()).getByRole("button", { name: "Cancel" });
+    expect(cancel.hasAttribute("disabled")).toBe(true);
+    await user.keyboard("{Escape}");
+    await user.click(cancel);
+    await user.click(within(dialog()).getByRole("button", { name: "Close" }));
+    await user.click(document.querySelector<HTMLElement>(".bg-backdrop")!);
+    expect(screen.getByRole("dialog", { name: "Add project" })).toBeTruthy();
+    expect(getOverlays().addProject).toBe("elsewhere");
+    await act(async () => release());
+    const projects = await screen.findByRole("dialog", { name: "Projects" });
+    expect(within(projects).getByText("/home/u/beta")).toBeTruthy();
+  });
+});
+
+describe("long messages", () => {
+  test("the add failure and the listing failure wrap long unbroken text", async () => {
+    const long = "x".repeat(255);
+    const { user } = await openDialog();
+    await user.click(field());
+    await user.keyboard(`/home/u/${long}{Enter}`);
+    const listingFailure = await within(dialog()).findByText(
+      `The folder /home/u/${long} does not exist`,
+    );
+    expect(listingFailure.className).toContain("[overflow-wrap:anywhere]");
+    await user.click(addButton());
+    const alert = await within(dialog()).findByRole("alert");
+    await waitFor(() => expect(alert.textContent).toContain(long));
+    expect(alert.className).toContain("[overflow-wrap:anywhere]");
+  });
+});
+
 describe("when the app is not connected", () => {
   test("the dialog opens, a listing fails with the app's own message, and works once connected", async () => {
     const fake = fakeServer({ state: "not-running", connectedBefore: true, socket });
