@@ -1,0 +1,226 @@
+package io.github.wilsonwan.whaleshark.protocol
+
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/** "I hold the directory as it was at this [seq] of this [epoch]." */
+data class Cursor(val epoch: String, val seq: Long)
+
+/** The pair that names an entity. */
+data class EntityKey(val kind: String, val id: String)
+
+/** [seq] is the `seq` of the entity's last change; [data] is its whole latest state. */
+data class Entity(val id: String, val seq: Long, val data: EntityData) {
+    val key: EntityKey
+        get() = EntityKey(data.kind, id)
+}
+
+sealed interface EntityData {
+    val kind: String
+
+    data class Machine(val name: String) : EntityData {
+        override val kind: String
+            get() = "machine"
+    }
+
+    /** [trust] is null when an older server sends none. */
+    data class Project(val name: String, val path: String, val trust: ProjectTrust?) : EntityData {
+        override val kind: String
+            get() = "project"
+    }
+
+    /**
+     * [created] and [lastActivity] are in milliseconds since the epoch. [request], [mode] and
+     * [queue] are null when absent; [mode] is an open string.
+     */
+    data class Session(
+        val project: String,
+        val agent: String,
+        val title: String,
+        val state: SessionState,
+        val created: Long,
+        val lastActivity: Long,
+        val request: SessionRequest?,
+        val mode: String?,
+        val queue: SessionQueue?,
+    ) : EntityData {
+        override val kind: String
+            get() = "session"
+    }
+
+    /** [defaultPermissionMode] is an open string. */
+    data class Settings(val defaultPermissionMode: String, val defaultProjectTrust: ProjectTrust) :
+        EntityData {
+        override val kind: String
+            get() = "settings"
+    }
+}
+
+/** A value this version does not know is read as [ASK]. */
+enum class ProjectTrust(val wire: String) {
+    ASK("ask"),
+    TRUSTED("trusted"),
+    UNTRUSTED("untrusted"),
+}
+
+/** A state this version does not know is read as [IDLE]. */
+enum class SessionState(val wire: String) {
+    IDLE("idle"),
+    WORKING("working"),
+    NEEDS_YOU("needs-you"),
+    DONE("done"),
+    STOPPED("stopped"),
+    ERROR("error"),
+}
+
+/** [kind] is an open set. [at] is in milliseconds since the epoch; [seq] is its timeline item's. */
+data class SessionRequest(val id: String, val kind: String, val at: Long, val seq: Long)
+
+data class SessionQueue(val count: Long, val version: Long)
+
+/** [entities] holds only kinds this version knows. */
+data class DirectorySubscribeResult(
+    val epoch: String,
+    val seq: Long,
+    val reset: Boolean,
+    val entities: List<Entity>,
+)
+
+/** [entities] holds only kinds this version knows. [seq] is above [previous]. */
+data class DirectoryChange(
+    val epoch: String,
+    val previous: Long,
+    val seq: Long,
+    val entities: List<Entity>,
+)
+
+private val agentId = Regex("[a-z][a-z0-9]*")
+private val requestId = Regex("[A-Za-z0-9-]{1,${ProtocolLimits.MAX_REQUEST_ID_LENGTH}}")
+
+private val entityDataReaders: Map<String, (Fields) -> EntityData> =
+    mapOf(
+        "machine" to
+            { data ->
+                EntityData.Machine(data.text("name", ProtocolLimits.MAX_MACHINE_NAME_LENGTH))
+            },
+        "project" to
+            { data ->
+                EntityData.Project(
+                    name = data.text("name", ProtocolLimits.MAX_PROJECT_NAME_LENGTH),
+                    path = data.text("path", ProtocolLimits.MAX_PATH_LENGTH),
+                    trust = data.optional("trust", ::readProjectTrust),
+                )
+            },
+        "session" to ::readSession,
+        "settings" to
+            { data ->
+                EntityData.Settings(
+                    defaultPermissionMode =
+                        data.text("defaultPermissionMode", ProtocolLimits.MAX_MODE_ID_LENGTH),
+                    defaultProjectTrust =
+                        readProjectTrust(
+                            data.required("defaultProjectTrust"),
+                            data.at("defaultProjectTrust"),
+                        ),
+                )
+            },
+    )
+
+private fun readSession(data: Fields): EntityData.Session {
+    val agent = data.string("agent")
+    if (!agentId.matches(agent) || agent.length > ProtocolLimits.MAX_AGENT_ID_LENGTH) {
+        invalid(
+            data.at("agent"),
+            "expected a lowercase ASCII word of at most ${ProtocolLimits.MAX_AGENT_ID_LENGTH} characters",
+        )
+    }
+    val state = data.string("state")
+    return EntityData.Session(
+        project = data.text("project", ProtocolLimits.MAX_ENTITY_ID_LENGTH),
+        agent = agent,
+        title = data.string("title"),
+        state = SessionState.entries.firstOrNull { it.wire == state } ?: SessionState.IDLE,
+        created = data.count("created"),
+        lastActivity = data.count("lastActivity"),
+        request = data.nullable("request", ::readSessionRequest),
+        mode =
+            data.optional("mode") { value, path ->
+                readText(value, path, ProtocolLimits.MAX_MODE_ID_LENGTH)
+            },
+        queue =
+            data.optional("queue") { value, path ->
+                val queue = Fields(readObject(value, path), path)
+                SessionQueue(queue.count("count"), queue.count("version"))
+            },
+    )
+}
+
+private fun readSessionRequest(value: JsonElement, path: String): SessionRequest {
+    val request = Fields(readObject(value, path), path)
+    val id = request.string("id")
+    if (!requestId.matches(id)) {
+        invalid(
+            request.at("id"),
+            "expected 1 to ${ProtocolLimits.MAX_REQUEST_ID_LENGTH} ASCII letters, digits and hyphens",
+        )
+    }
+    return SessionRequest(
+        id = id,
+        kind = request.text("kind", ProtocolLimits.MAX_REQUEST_KIND_LENGTH),
+        at = request.count("at"),
+        seq = request.count("seq"),
+    )
+}
+
+private fun readProjectTrust(value: JsonElement, path: String): ProjectTrust {
+    val trust = readText(value, path, ProtocolLimits.MAX_PROJECT_TRUST_LENGTH)
+    return ProjectTrust.entries.firstOrNull { it.wire == trust } ?: ProjectTrust.ASK
+}
+
+/**
+ * Every entity's `kind`, `id`, `seq` and `data` are checked. An entity of a kind this version does
+ * not know is left out; one of a known kind whose `data` fails makes the whole list fail.
+ */
+private fun readEntities(value: JsonElement, path: String): List<Entity> =
+    readArray(value, path).mapIndexedNotNull { index, element ->
+        val entity = Fields(readObject(element, "$path[$index]"), "$path[$index]")
+        val kind = entity.string("kind")
+        val id = entity.text("id", ProtocolLimits.MAX_ENTITY_ID_LENGTH)
+        val seq = entity.count("seq")
+        val data = entity.fields("data")
+        entityDataReaders[kind]?.let { read -> Entity(id, seq, read(data)) }
+    }
+
+internal fun readDirectorySubscribeResult(result: Fields) =
+    DirectorySubscribeResult(
+        epoch = result.text("epoch", ProtocolLimits.MAX_EPOCH_LENGTH),
+        seq = result.count("seq"),
+        reset = result.boolean("reset"),
+        entities = readEntities(result.required("entities"), result.at("entities")),
+    )
+
+internal fun readDirectoryChange(data: Fields): DirectoryChange {
+    val change =
+        DirectoryChange(
+            epoch = data.text("epoch", ProtocolLimits.MAX_EPOCH_LENGTH),
+            previous = data.count("previous"),
+            seq = data.count("seq"),
+            entities = readEntities(data.required("entities"), data.at("entities")),
+        )
+    if (change.seq <= change.previous) invalid(data.at("seq"), "expected seq to be above previous")
+    return change
+}
+
+internal fun directorySubscribeParams(cursor: Cursor?): JsonObject = buildJsonObject {
+    if (cursor != null) {
+        put(
+            "cursor",
+            buildJsonObject {
+                put("epoch", cursor.epoch)
+                put("seq", cursor.seq)
+            },
+        )
+    }
+}
