@@ -118,11 +118,191 @@ export const toolSchema = z.discriminatedUnion("kind", [
 export type Tool = z.output<typeof toolSchema>;
 export type ToolKind = Tool["kind"];
 
-export const toolStatuses = ["running", "done", "failed", "cancelled"] as const;
+/** `declined`: the tool did not run, because a person or a rule refused it before it started. */
+export const toolStatuses = ["running", "done", "failed", "declined", "cancelled"] as const;
 export type ToolStatus = (typeof toolStatuses)[number];
 
 export const turnOutcomes = ["stopped", "interrupted", "failed"] as const;
 export type TurnOutcome = (typeof turnOutcomes)[number];
+
+/** The longest request id, in characters. */
+export const maxRequestIdLength = 64;
+export const maxRequestTitleLength = 200;
+export const maxRequestReasonLength = 4000;
+export const minChoices = 2;
+export const maxChoices = 8;
+export const maxChoiceIdLength = 64;
+export const maxChoiceLabelLength = 100;
+export const maxToolNameLength = 200;
+export const maxQuestions = 8;
+export const maxQuestionTextLength = 4000;
+export const maxQuestionHeaderLength = 100;
+export const maxOptions = 16;
+export const maxOptionLabelLength = 200;
+export const maxOptionDescriptionLength = 4000;
+export const maxWrittenLength = 10_000;
+
+/** A request's id: 1 to 64 ASCII letters, digits and hyphens, made by the server. */
+export const requestIdSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9-]{1,64}$/, "expected 1 to 64 ASCII letters, digits and hyphens");
+
+/** What an approval is for. */
+export const approvalSubjectSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("command"), command: z.string() }),
+  z.object({
+    kind: z.literal("edit"),
+    changes: z.array(fileChangeSchema).min(1),
+    /** How many changes, from the end, the server dropped to keep the item within its limit. */
+    changesOmitted: safeCount(),
+  }),
+  z.object({
+    kind: z.literal("tool"),
+    /** The tool's name as the agent gives it. */
+    name: boundedText(maxToolNameLength),
+    input: z.string().nullable(),
+  }),
+]);
+
+export const approvalChoiceSchema = z.object({
+  id: boundedText(maxChoiceIdLength),
+  label: boundedText(maxChoiceLabelLength),
+  allows: z.boolean(),
+});
+
+/** An approval offers 2 to 8 choices, with unique ids: at least one allows and one denies. */
+export const approvalSchema = z
+  .object({
+    kind: z.literal("approval"),
+    /** What the agent wants to do, such as "Run a command". */
+    title: boundedText(maxRequestTitleLength),
+    /** Why it asks, as the agent gives it. */
+    reason: boundedText(maxRequestReasonLength).nullable(),
+    subject: approvalSubjectSchema,
+    choices: z.array(approvalChoiceSchema).min(minChoices).max(maxChoices),
+  })
+  .superRefine((approval, context) => {
+    const { choices } = approval;
+    if (!choices.some((choice) => choice.allows) || choices.every((choice) => choice.allows)) {
+      context.addIssue({
+        code: "custom",
+        path: ["choices"],
+        message: "expected a choice that allows and a choice that denies",
+      });
+    }
+    if (new Set(choices.map((choice) => choice.id)).size !== choices.length) {
+      context.addIssue({ code: "custom", path: ["choices"], message: "expected unique ids" });
+    }
+  });
+
+export const questionOptionSchema = z.object({
+  label: boundedText(maxOptionLabelLength),
+  description: boundedText(maxOptionDescriptionLength).nullable(),
+});
+
+/** Option labels are unique within the question. A question with no options takes a written answer. */
+export const questionSchema = z
+  .object({
+    text: boundedText(maxQuestionTextLength),
+    header: boundedText(maxQuestionHeaderLength).nullable(),
+    options: z.array(questionOptionSchema).max(maxOptions),
+    /** Whether more than one option may be chosen. */
+    multiple: z.boolean(),
+    /** Whether the user may write their own answer. */
+    written: z.boolean(),
+  })
+  .superRefine((question, context) => {
+    const labels = question.options.map((option) => option.label);
+    if (new Set(labels).size !== labels.length) {
+      context.addIssue({ code: "custom", path: ["options"], message: "expected unique labels" });
+    }
+    if (labels.length === 0 && !question.written) {
+      context.addIssue({
+        code: "custom",
+        path: ["written"],
+        message: "expected a written answer on a question with no options",
+      });
+    }
+  });
+
+export const questionsSchema = z.object({
+  kind: z.literal("question"),
+  questions: z.array(questionSchema).min(1).max(maxQuestions),
+});
+
+/** What an agent asks a person: its kind and the details of that kind. */
+export const requestDetailsSchema = z.discriminatedUnion("kind", [approvalSchema, questionsSchema]);
+
+export type ApprovalSubject = z.output<typeof approvalSubjectSchema>;
+export type Approval = z.output<typeof approvalSchema>;
+export type Question = z.output<typeof questionSchema>;
+export type RequestDetails = z.output<typeof requestDetailsSchema>;
+export type RequestKind = RequestDetails["kind"];
+
+/** A person's answer to one question: the labels of the options chosen, and a written answer. */
+export const questionAnswerSchema = z.object({
+  chosen: z.array(boundedText(maxOptionLabelLength)).max(maxOptions),
+  written: boundedText(maxWrittenLength).nullable(),
+});
+
+export type QuestionAnswer = z.output<typeof questionAnswerSchema>;
+
+/**
+ * `dismissed` is only for a question. `cancelled`: its turn ended before it was answered, or the
+ * agent withdrew it.
+ */
+export const requestOutcomes = ["open", "answered", "dismissed", "cancelled"] as const;
+export type RequestOutcome = (typeof requestOutcomes)[number];
+
+/**
+ * A request item: added `open`, and changed once, when it closes. An answered approval carries
+ * `choice` and an answered question `answers`, one per question; no other item carries either.
+ */
+export const requestItemSchema = z
+  .object({
+    kind: z.literal("request"),
+    request: requestIdSchema,
+    details: requestDetailsSchema,
+    outcome: z.enum(requestOutcomes),
+    choice: z.object({ label: boundedText(maxChoiceLabelLength), allows: z.boolean() }).optional(),
+    answers: z.array(questionAnswerSchema).optional(),
+  })
+  .superRefine((item, context) => {
+    const answered = item.outcome === "answered";
+    const approval = item.details.kind === "approval";
+    if ((answered && approval) !== (item.choice !== undefined)) {
+      context.addIssue({
+        code: "custom",
+        path: ["choice"],
+        message: "expected a choice on an answered approval, and only on one",
+      });
+    }
+    if ((answered && !approval) !== (item.answers !== undefined)) {
+      context.addIssue({
+        code: "custom",
+        path: ["answers"],
+        message: "expected answers on an answered question, and only on one",
+      });
+    }
+    if (
+      item.answers !== undefined &&
+      item.details.kind === "question" &&
+      item.answers.length !== item.details.questions.length
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["answers"],
+        message: "expected one answer per question",
+      });
+    }
+    if (approval && item.outcome === "dismissed") {
+      context.addIssue({
+        code: "custom",
+        path: ["outcome"],
+        message: "expected an approval to be answered or cancelled, never dismissed",
+      });
+    }
+  });
 
 /**
  * The item kinds: an item's content, without `id`, `seq`, `rev` and `time`. A later version adds
@@ -158,6 +338,7 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
       path: ["error"],
       message: "expected an error on a failed turn end, and only on one",
     }),
+  requestItemSchema,
 ]);
 
 export type ItemContent = z.output<typeof itemContentSchema>;

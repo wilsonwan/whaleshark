@@ -2,7 +2,7 @@
  * The one interface every agent is driven through. An adapter is code in the server; its agent
  * runs as a child process. The server's side, which every adapter shares, is in `sessions.ts`.
  */
-import type { AgentState } from "@whaleshark/protocol";
+import type { AgentState, Answer } from "@whaleshark/protocol";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 
@@ -68,6 +68,13 @@ export interface AdapterSession {
   /** Asks the running turn to end. The adapter reports the turn's end once the agent ended it. */
   interrupt(): void;
   /**
+   * Hands a person's answer to a request the adapter reported, by its key, to the agent. The
+   * server calls it at most once per request, only while the request is open, and only after the
+   * answer is committed. It never throws: when the agent can no longer take the answer, it does
+   * nothing, and the turn ends as it would. An adapter whose agent never asks is never called.
+   */
+  answer(key: string, answer: Answer): void;
+  /**
    * Ends the agent's process and frees what the session holds. It can be called at any time and
    * more than once, never fails, and resolves once the process has ended.
    */
@@ -109,5 +116,13 @@ export type AdapterEvent =
    * reference, fails the running turn and closes the adapter session.
    */
   | { type: "conversation-gone" }
+  /**
+   * The agent asks a person during the turn: `details` is an approval or a question, which the
+   * server checks against the protocol's schema. `key` is the adapter's own, unique within the
+   * session.
+   */
+  | { type: "request"; key: string; details: ReportedContent }
+  /** The agent no longer waits on the request with this key. */
+  | { type: "request-withdrawn"; key: string }
   /** The agent's process ended. The adapter session can do nothing more. */
   | { type: "exited"; code: number | null; signal: string | null };

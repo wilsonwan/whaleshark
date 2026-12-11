@@ -1,4 +1,10 @@
-import { maxItemBytes, type FileChange, type ItemContent, type Tool } from "@whaleshark/protocol";
+import {
+  maxItemBytes,
+  type ApprovalSubject,
+  type FileChange,
+  type ItemContent,
+  type Tool,
+} from "@whaleshark/protocol";
 
 /**
  * Room kept in every item for its `id`, `seq`, `rev` and `time`, which the server adds around the
@@ -102,8 +108,10 @@ export interface Fitted {
  * Keeps an item's content within `budget` bytes of JSON, by the size rules: strings other than a
  * message's text and a tool's output are cut to 65,536 characters; a message or thinking is
  * finished and its text goes on in a new item; output loses its oldest part; an edit loses lines
- * from the end of its hunks, change by change from the last, and then its last changes. When even
- * that is not enough, the longest of the cut strings is shortened until the item fits.
+ * from the end of its hunks, change by change from the last, and then its last changes, whether it
+ * is a tool or a request's subject. When even that is not enough, the longest of the cut strings is
+ * shortened until the item fits. A request's choice ids and labels and its options' labels are
+ * never shortened, because answers name them.
  */
 export function fitContent(content: ItemContent, budget = maxContentBytes): Fitted {
   let fitted = cutStrings(content);
@@ -118,7 +126,22 @@ export function fitContent(content: ItemContent, budget = maxContentBytes): Fitt
     return rest === "" ? { content: finished } : { content: finished, rest };
   }
   if (fitted.kind === "tool" && fitted.tool.kind === "edit") {
-    fitted = { ...fitted, tool: fitEdit(fitted, fitted.tool, budget) };
+    const content = fitted;
+    const tool = fitEdit(fitted.tool, (edit) => jsonBytes({ ...content, tool: edit }), budget);
+    fitted = { ...content, tool };
+  } else if (
+    fitted.kind === "request" &&
+    fitted.details.kind === "approval" &&
+    fitted.details.subject.kind === "edit"
+  ) {
+    const content = fitted;
+    const details = fitted.details;
+    const subject = fitEdit(
+      fitted.details.subject,
+      (edit) => jsonBytes({ ...content, details: { ...details, subject: edit } }),
+      budget,
+    );
+    fitted = { ...content, details: { ...details, subject } };
   } else if (fitted.kind === "tool" && "output" in fitted.tool && fitted.tool.output !== null) {
     const withoutOutput = (value: ToolContent) =>
       jsonBytes({ ...value, tool: { ...value.tool, output: "", outputTruncated: true } });
@@ -150,6 +173,24 @@ function cutStrings(content: ItemContent): ItemContent {
         : { ...content, error: cutString(content.error) };
     case "tool":
       return { ...content, tool: cutToolStrings(content.tool) };
+    case "request":
+      return content.details.kind === "approval"
+        ? {
+            ...content,
+            details: { ...content.details, subject: cutSubjectStrings(content.details.subject) },
+          }
+        : content;
+  }
+}
+
+function cutSubjectStrings(subject: ApprovalSubject): ApprovalSubject {
+  switch (subject.kind) {
+    case "command":
+      return { ...subject, command: cutString(subject.command) };
+    case "tool":
+      return { ...subject, input: cutNullable(subject.input) };
+    case "edit":
+      return { ...subject, changes: subject.changes.map(cutChangeStrings) };
   }
 }
 
@@ -191,7 +232,8 @@ function cutChangeStrings(change: FileChange): FileChange {
   return cut;
 }
 
-type EditTool = Extract<Tool, { kind: "edit" }>;
+type EditSubject = Extract<ApprovalSubject, { kind: "edit" }>;
+type Edit = Pick<EditSubject, "changes" | "changesOmitted">;
 type Hunk = NonNullable<FileChange["hunks"]>[number];
 
 /** The digits of a count, as JSON writes it. */
@@ -206,14 +248,14 @@ function digits(count: number): number {
  * always kept. It takes time in step with the size of the edit: each line and each change is
  * measured once, and the whole is measured again only a few times.
  */
-function fitEdit(content: ToolContent, tool: EditTool, budget: number): EditTool {
-  const changes: FileChange[] = tool.changes.map((change) =>
+function fitEdit<E extends Edit>(edit: E, bytesOf: (edit: E) => number, budget: number): E {
+  const changes: FileChange[] = edit.changes.map((change) =>
     change.hunks === undefined
       ? { ...change }
       : { ...change, hunks: change.hunks.map((hunk) => ({ ...hunk, lines: [...hunk.lines] })) },
   );
-  let changesOmitted = tool.changesOmitted;
-  const measure = () => jsonBytes({ ...content, tool: { ...tool, changes, changesOmitted } });
+  let changesOmitted = edit.changesOmitted;
+  const measure = () => bytesOf({ ...edit, changes, changesOmitted });
   let excess = measure() - budget;
   // Each line is taken off by its own size, with its comma and the growth of the change's count,
   // and each hunk left empty by its own. The whole is then measured again, in case the estimate
@@ -245,7 +287,7 @@ function fitEdit(content: ToolContent, tool: EditTool, budget: number): EditTool
   if (excess > 0 && changes.length > 1) {
     // Keeps the longest run of changes from the first that fits with the count of the rest, by
     // adding up the size of each change once.
-    const empty = jsonBytes({ ...content, tool: { ...tool, changes: [], changesOmitted: 0 } }) - 1;
+    const empty = bytesOf({ ...edit, changes: [], changesOmitted: 0 }) - 1;
     let total = empty;
     let keep = 1;
     for (let count = 1; count <= changes.length; count++) {
@@ -257,31 +299,54 @@ function fitEdit(content: ToolContent, tool: EditTool, budget: number): EditTool
     changesOmitted += changes.length - keep;
     changes.length = keep;
   }
-  return { ...tool, changes, changesOmitted };
+  return { ...edit, changes, changesOmitted };
 }
 
 /**
- * The last resort, for content whose cut strings alone are too large: halves the longest of them,
- * again and again, until the content fits or nothing is left to shorten.
+ * The last resort, for content whose cut strings alone are too large: cuts each of them to the
+ * longest length at which the content fits, so that the longest strings are shortened first. The
+ * length is found by halving its range, so the time grows in step with the content's size.
  */
 function shrinkUntil<T extends ItemContent>(content: T, fits: (value: T) => boolean): T {
-  let current = content;
-  while (!fits(current)) {
-    const next = shortenLongest(current);
-    if (next === undefined) return current;
-    current = next;
+  if (fits(content)) return content;
+  let longest = 0;
+  for (const { holder, key } of shrinkable(content)) {
+    longest = Math.max(longest, Array.from(holder[key] as string).length);
   }
-  return current;
+  let best = capped(content, 1);
+  let low = 2;
+  let high = longest - 1;
+  while (low <= high) {
+    const middle = Math.floor((low + high) / 2);
+    const candidate = capped(content, middle);
+    if (fits(candidate)) {
+      best = candidate;
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
+  }
+  return best;
 }
 
-/** The content with its longest cut string halved, or undefined when none is left to shorten. */
-function shortenLongest<T extends ItemContent>(content: T): T | undefined {
+/** The content with each of its cut strings cut to `max` characters. */
+function capped<T extends ItemContent>(content: T, max: number): T {
   const copy = structuredClone(content);
-  let longest: { holder: Record<string, unknown>; key: string; length: number } | undefined;
+  for (const { holder, key } of shrinkable(copy)) {
+    holder[key] = cutString(holder[key] as string, max);
+  }
+  return copy;
+}
+
+/**
+ * The strings the last resort may shorten: every cut string but a message's text, a tool's output
+ * and the ids and labels a request's answers name.
+ */
+function shrinkable(copy: ItemContent): { holder: Record<string, unknown>; key: string }[] {
+  const found: { holder: Record<string, unknown>; key: string }[] = [];
   const consider = (holder: object, key: string) => {
-    const value = (holder as Record<string, unknown>)[key];
-    if (typeof value === "string" && value.length > 1 && value.length > (longest?.length ?? 0)) {
-      longest = { holder: holder as Record<string, unknown>, key, length: value.length };
+    if (typeof (holder as Record<string, unknown>)[key] === "string") {
+      found.push({ holder: holder as Record<string, unknown>, key });
     }
   };
   if (copy.kind === "agent") {
@@ -299,12 +364,26 @@ function shortenLongest<T extends ItemContent>(content: T): T | undefined {
         consider(change, "oldPath");
       }
     }
+  } else if (copy.kind === "request") {
+    const { details } = copy;
+    if (details.kind === "approval") {
+      consider(details, "title");
+      consider(details, "reason");
+      for (const key of ["command", "name", "input"]) consider(details.subject, key);
+      if (details.subject.kind === "edit") {
+        for (const change of details.subject.changes) {
+          consider(change, "path");
+          consider(change, "oldPath");
+        }
+      }
+    } else {
+      for (const question of details.questions) {
+        consider(question, "text");
+        consider(question, "header");
+        for (const option of question.options) consider(option, "description");
+      }
+    }
+    for (const answer of copy.answers ?? []) consider(answer, "written");
   }
-  if (longest === undefined) return undefined;
-  const value = longest.holder[longest.key] as string;
-  longest.holder[longest.key] = cutString(
-    value,
-    Math.max(Math.floor(Array.from(value).length / 2), 1),
-  );
-  return copy;
+  return found;
 }

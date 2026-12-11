@@ -155,6 +155,7 @@ describe("starting and sending", () => {
       state: "idle",
       created: clock.time,
       lastActivity: clock.time,
+      request: null,
     });
     expect(directory.get("session", session.id)?.data).toEqual(session.data);
     // No process starts with the session.
@@ -746,7 +747,8 @@ describe("the directory's snapshot", () => {
     return path;
   }
 
-  test("1,000 projects and 20,000 sessions at their largest fit in one frame", () => {
+  test("1,000 projects and 2,000 sessions at their largest, each waiting on a request, fit in one frame", () => {
+    expect(maxSessions).toBe(2000);
     const max = Number.MAX_SAFE_INTEGER;
     const uuid = (index: number) => `3b9e1f4a-62c8-4d0e-a7b5-${String(index).padStart(12, "0")}`;
     for (const character of ["\\", '"', "🐋"]) {
@@ -772,9 +774,10 @@ describe("the directory's snapshot", () => {
             // The longest agent id; a title is empty in this version.
             agent: "a".repeat(64),
             title: "",
-            state: "working",
+            state: "needs-you",
             created: max,
             lastActivity: max,
+            request: { id: "r".repeat(64), kind: "question", at: max, seq: max },
           },
         });
       }
@@ -1291,5 +1294,472 @@ describe("closing an idle agent", () => {
     await sessions.close();
     clock.advance(idleCloseMs);
     expect(opened[0]?.closes).toBe(1);
+  });
+});
+
+describe("requests", () => {
+  const approval = (fields: Record<string, unknown> = {}) => ({
+    kind: "approval",
+    title: "Run a command",
+    reason: null,
+    subject: { kind: "command", command: "make" },
+    choices: [
+      { id: "yes", label: "Allow", allows: true },
+      { id: "no", label: "Deny", allows: false },
+    ],
+    ...fields,
+  });
+  const questions = {
+    kind: "question",
+    questions: [
+      {
+        text: "Which one?",
+        header: null,
+        options: [
+          { label: "first-option", description: null },
+          { label: "second-option", description: null },
+        ],
+        multiple: false,
+        written: true,
+      },
+      {
+        text: "Which ones?",
+        header: "Checks",
+        options: [
+          { label: "lint", description: null },
+          { label: "tests", description: "The fast ones" },
+        ],
+        multiple: true,
+        written: false,
+      },
+    ],
+  };
+  const allow = { kind: "approval", choice: "yes" } as const;
+
+  /** A session whose running turn asked the requests given, by key. */
+  async function asking(requests: Record<string, unknown>, options: { db?: DatabaseSync } = {}) {
+    const context = setup(options);
+    const id = await context.running();
+    for (const [key, details] of Object.entries(requests)) {
+      context.report({ type: "request", key, details: details as Record<string, unknown> });
+    }
+    const requestItems = () =>
+      context.items(id).filter((item) => item.kind === "request") as Extract<
+        KnownItem,
+        { kind: "request" }
+      >[];
+    const requestId = (index = 0) => requestItems()[index]?.request as string;
+    const data = () => context.directory.get("session", id)?.data;
+    const answer = (request: string, answer: unknown) =>
+      context.sessions.answer({ session: id, request, answer } as Parameters<
+        Sessions["answer"]
+      >[0]);
+    return { ...context, id, requestItems, requestId, data, answer };
+  }
+
+  test("a request is added open, and makes the session needs-you with its summary", async () => {
+    const { id, requestItems, data, sessions, clock, logs, state } = await asking({
+      r: approval(),
+    });
+    const [item] = requestItems();
+    expect(item).toMatchObject({ kind: "request", details: approval(), outcome: "open" });
+    expect(item?.request).toMatch(/^[A-Za-z0-9-]{1,64}$/);
+    expect(state(id)).toBe("needs-you");
+    expect(data()?.request).toEqual({
+      id: item?.request,
+      kind: "approval",
+      at: clock.time,
+      seq: item?.seq,
+    });
+    const page = sessions.fetch({ session: id, before: (item?.seq ?? 0) + 1 });
+    expect(page.items.at(-1)).toMatchObject({ kind: "request", request: item?.request });
+    expect(logs).toContain(`Opened the approval ${item?.request} in session ${id}`);
+  });
+
+  test("an answer closes the request with the choice, sets working, and reaches the adapter after the reply", async () => {
+    const { id, requestId, requestItems, answer, last, data, state, logs } = await asking({
+      r: approval(),
+    });
+    const request = requestId();
+    expect(answer(request, allow)).toEqual({});
+    expect(last().answers).toEqual([]);
+    expect(requestItems()[0]).toMatchObject({
+      outcome: "answered",
+      choice: { label: "Allow", allows: true },
+    });
+    expect(state(id)).toBe("working");
+    expect(data()?.request).toBeNull();
+    await tick();
+    expect(last().answers).toEqual([{ key: "r", answer: allow }]);
+    expect(logs).toContain(`Closed the approval ${request} in session ${id} as answered`);
+    expect(logs.join("\n")).not.toMatch(/Allow|make|yes/);
+  });
+
+  test("a question is answered with its answers, or dismissed", async () => {
+    const answered = await asking({ q: questions });
+    const answers = [
+      { chosen: ["first-option"], written: "and more" },
+      { chosen: ["lint", "tests"], written: null },
+    ];
+    answered.answer(answered.requestId(), { kind: "question", answers });
+    expect(answered.requestItems()[0]).toMatchObject({ outcome: "answered", answers });
+
+    const dismissed = await asking({ q: questions });
+    dismissed.answer(dismissed.requestId(), { kind: "question", answers: null });
+    const [item] = dismissed.requestItems();
+    expect(item).toMatchObject({ outcome: "dismissed" });
+    expect(item).not.toHaveProperty("answers");
+    expect(dismissed.state(dismissed.id)).toBe("working");
+    await tick();
+    expect(dismissed.last().answers).toEqual([
+      { key: "q", answer: { kind: "question", answers: null } },
+    ]);
+  });
+
+  test("a withdrawn request is cancelled, the adapter gets no answer, and the session works on", async () => {
+    const { id, report, requestItems, requestId, answer, last, state, dropped } = await asking({
+      r: approval(),
+    });
+    report({ type: "request-withdrawn", key: "r" });
+    expect(requestItems()[0]).toMatchObject({ outcome: "cancelled" });
+    expect(state(id)).toBe("working");
+    expect(refusalOf(() => answer(requestId(), allow))).toMatchObject({
+      code: "request_closed",
+    });
+    await tick();
+    expect(last().answers).toEqual([]);
+    expect(dropped(id)).toEqual([]);
+  });
+
+  test("requests answered in any order: the session's request names the oldest still open", async () => {
+    const { id, requestId, answer, data, state } = await asking({ a: approval(), b: approval() });
+    const [first, second] = [requestId(0), requestId(1)];
+    expect(data()?.request?.id).toBe(first);
+    answer(second, allow);
+    expect(state(id)).toBe("needs-you");
+    expect(data()?.request?.id).toBe(first);
+    answer(first, allow);
+    expect(state(id)).toBe("working");
+    expect(data()?.request).toBeNull();
+  });
+
+  test.each([
+    ["done", { type: "turn-ended", outcome: "done" }, "done"],
+    ["failed", { type: "turn-ended", outcome: "failed", error: "Broke" }, "error"],
+    ["interrupted", { type: "turn-ended", outcome: "interrupted" }, "stopped"],
+    ["exited", { type: "exited", code: 1, signal: null }, "error"],
+  ] as const)(
+    "a turn that ends %s cancels every open request in the settling's one commit",
+    async (_, end, endState) => {
+      const { id, report, requestItems, sessions, state, data } = await asking({
+        a: approval(),
+        b: questions,
+      });
+      const changes: TimelineItem[][] = [];
+      sessions.subscribe({ session: id }, (change) => changes.push(change.items));
+      report(end as AdapterEvent);
+      expect(requestItems().map((item) => item.outcome)).toEqual(["cancelled", "cancelled"]);
+      expect(state(id)).toBe(endState);
+      expect(data()?.request).toBeNull();
+      expect(changes).toHaveLength(1);
+      expect(changes[0]?.filter((item) => item.kind === "request")).toHaveLength(2);
+    },
+  );
+
+  test("a stop cancels the open requests at once, then interrupts, and a later answer is refused", async () => {
+    const { id, sessions, report, requestItems, requestId, answer, last, state, directory } =
+      await asking({ r: approval() });
+    const states: string[] = [];
+    directory.subscribe(undefined, (change) => {
+      for (const entity of change.entities) {
+        if (entity.kind === "session" && entity.id === id) states.push(entity.data.state);
+      }
+    });
+    const stopping = sessions.stop({ session: id });
+    expect(requestItems()[0]).toMatchObject({ outcome: "cancelled" });
+    expect(states).toEqual(["working"]);
+    expect(last().interrupts).toBe(1);
+    report({ type: "turn-ended", outcome: "interrupted" });
+    await stopping;
+    expect(state(id)).toBe("stopped");
+    expect(refusalOf(() => answer(requestId(), allow))).toMatchObject({
+      code: "request_closed",
+    });
+    await tick();
+    expect(last().answers).toEqual([]);
+  });
+
+  test("a request open when the server stops is cancelled at the next start, with an interrupted turn", async () => {
+    const first = await asking({ r: approval() });
+    const request = first.requestId();
+    await first.sessions.close();
+    expect(first.state(first.id)).toBe("needs-you");
+
+    const next = setup({ db: first.db, clock: first.clock });
+    expect(next.state(first.id)).toBe("stopped");
+    expect(next.directory.get("session", first.id)?.data.request).toBeNull();
+    const list = next.items(first.id);
+    expect(list.find((item) => item.kind === "request")).toMatchObject({ outcome: "cancelled" });
+    expect(list.at(-1)).toMatchObject({ kind: "turn-end", outcome: "interrupted" });
+    expect(next.logs).toContain(
+      `Closed the approval ${request} in session ${first.id} as cancelled`,
+    );
+  });
+
+  test("a session waiting on a request counts as running: a send is busy, and the idle close waits", async () => {
+    const { id, sessions, clock, last } = await asking({ r: approval() });
+    expect(refusalOf(() => sessions.send({ session: id, text: "again" }))).toMatchObject({
+      code: "session_busy",
+    });
+    clock.advance(idleCloseMs * 2);
+    expect(last().closes).toBe(0);
+  });
+
+  describe("checking an answer", () => {
+    test.each([
+      ["an answer of the other kind", allow],
+      ["a choice the approval does not offer", { kind: "approval", choice: "maybe" }],
+    ])("an approval refuses %s, and stays open", async (_, given) => {
+      const { requestId, requestItems, answer, last } = await asking({ r: approval() });
+      const refused = refusalOf(() =>
+        answer(requestId(), given === allow ? { kind: "question", answers: null } : given),
+      );
+      expect(refused.code).toBe("invalid_params");
+      expect(refused.message).not.toContain("maybe");
+      expect(requestItems()[0]).toMatchObject({ outcome: "open" });
+      await tick();
+      expect(last().answers).toEqual([]);
+    });
+
+    const fitting = [
+      { chosen: ["first-option"], written: null },
+      { chosen: ["lint"], written: null },
+    ];
+    test.each([
+      ["an approval's answer", allow],
+      ["too few entries", [fitting[0]]],
+      ["too many entries", [...fitting, fitting[1]]],
+      ["a label not among its options", [{ chosen: ["secret-label"], written: null }, fitting[1]]],
+      ["a label twice", [fitting[0], { chosen: ["lint", "lint"], written: null }]],
+      [
+        "two labels where one is allowed",
+        [{ chosen: ["first-option", "second-option"], written: null }, fitting[1]],
+      ],
+      [
+        "a written answer where none is allowed",
+        [fitting[0], { chosen: [], written: "secret text" }],
+      ],
+      ["an empty entry", [{ chosen: [], written: null }, fitting[1]]],
+    ])("a question refuses %s, without quoting it, and stays open", async (_, given) => {
+      const { requestId, requestItems, answer, last } = await asking({ q: questions });
+      const refused = refusalOf(() =>
+        answer(requestId(), Array.isArray(given) ? { kind: "question", answers: given } : given),
+      );
+      expect(refused.code).toBe("invalid_params");
+      expect(refused.message).not.toMatch(/secret|first-option|second-option|lint/);
+      expect(requestItems()[0]).toMatchObject({ outcome: "open" });
+      await tick();
+      expect(last().answers).toEqual([]);
+    });
+
+    test.each([
+      [
+        "one option and a written answer",
+        [{ chosen: ["first-option"], written: "also" }, fitting[1]],
+      ],
+      ["only a written answer", [{ chosen: [], written: "my own" }, fitting[1]]],
+      [
+        "several options where several are allowed",
+        [fitting[0], { chosen: ["lint", "tests"], written: null }],
+      ],
+    ])("a question takes %s", async (_, given) => {
+      const { requestId, requestItems, answer } = await asking({ q: questions });
+      answer(requestId(), { kind: "question", answers: given });
+      expect(requestItems()[0]).toMatchObject({ outcome: "answered", answers: given });
+    });
+
+    test("an unknown request, or one of another session, is not found; a closed one is request_closed", async () => {
+      const first = await asking({ r: approval() });
+      const other = first.sessions.start({ project: projectId, agent: "test" }).session.id;
+      expect(
+        refusalOf(() =>
+          first.sessions.answer({ session: other, request: first.requestId(), answer: allow }),
+        ),
+      ).toMatchObject({ code: "not_found" });
+      expect(refusalOf(() => first.answer("no-such-request", allow))).toMatchObject({
+        code: "not_found",
+      });
+      const userItem = first.items(first.id)[0]?.id as string;
+      expect(refusalOf(() => first.answer(userItem, allow))).toMatchObject({ code: "not_found" });
+      first.answer(first.requestId(), allow);
+      expect(refusalOf(() => first.answer(first.requestId(), allow))).toEqual({
+        code: "request_closed",
+        message: "The request is no longer open: it was answered, dismissed or cancelled",
+      });
+    });
+
+    test("two answers in the same tick: one commits, the other is request_closed, and the adapter is called once", async () => {
+      const { requestId, requestItems, answer, last } = await asking({ r: approval() });
+      const request = requestId();
+      const results = [
+        () => answer(request, allow),
+        () => answer(request, { kind: "approval", choice: "no" }),
+      ].map((call) => {
+        try {
+          return call();
+        } catch (error) {
+          return (error as MethodError).code;
+        }
+      });
+      expect(results).toEqual([{}, "request_closed"]);
+      expect(requestItems()[0]).toMatchObject({ choice: { label: "Allow", allows: true } });
+      await tick();
+      expect(last().answers).toEqual([{ key: "r", answer: allow }]);
+    });
+  });
+
+  describe("requests the server drops", () => {
+    test.each([
+      [
+        "details that fail the schema",
+        [{ type: "request", key: "r", details: { kind: "secret" } }],
+      ],
+      [
+        "nine choices",
+        [
+          {
+            type: "request",
+            key: "r",
+            details: approval({
+              choices: Array.from({ length: 9 }, (_, index) => ({
+                id: `c${index}`,
+                label: `Choice ${index}`,
+                allows: index === 0,
+              })),
+            }),
+          },
+        ],
+      ],
+      ["no key", [{ type: "request", details: approval() }]],
+      [
+        "a key already used",
+        [
+          { type: "request", key: "r", details: approval() },
+          { type: "request", key: "r", details: approval() },
+        ],
+      ],
+    ])("a request with %s is dropped, logged, and fails the turn", async (_, events) => {
+      const { running, report, items, state, last, dropped, logs } = setup();
+      const id = await running();
+      for (const event of events) report(event as AdapterEvent);
+      const requests = items(id).filter((item) => item.kind === "request");
+      expect(
+        requests.every((item) => item.kind === "request" && item.outcome === "cancelled"),
+      ).toBe(true);
+      expect(requests.length).toBe(events.length - 1);
+      expect(dropped(id)).toHaveLength(1);
+      expect(last().interrupts).toBe(1);
+      expect(state(id)).toBe("error");
+      expect(items(id).at(-1)).toMatchObject({
+        kind: "turn-end",
+        outcome: "failed",
+        error: "The agent asked something the server could not show",
+      });
+      expect(logs.join("\n")).not.toContain("Choice");
+    });
+
+    test("a request while no turn runs is dropped and logged", async () => {
+      const { running, report, items, state, dropped } = setup();
+      const id = await running();
+      report({ type: "turn-ended", outcome: "done" });
+      report({ type: "request", key: "r", details: approval() });
+      expect(items(id).some((item) => item.kind === "request")).toBe(false);
+      expect(state(id)).toBe("done");
+      expect(dropped(id)).toEqual([
+        `Dropped an event of session ${id}: a request while no turn runs`,
+      ]);
+    });
+
+    test("a withdrawal of an unknown key or of a closed request is dropped and logged, and changes nothing else", async () => {
+      const { id, report, answer, requestId, state, dropped, last } = await asking({
+        a: approval(),
+        b: approval(),
+      });
+      answer(requestId(0), allow);
+      report({ type: "request-withdrawn", key: "a" });
+      report({ type: "request-withdrawn", key: "never" });
+      expect(dropped(id)).toEqual([
+        `Dropped an event of session ${id}: a withdrawal of a request no longer open`,
+        `Dropped an event of session ${id}: a withdrawal of a key it does not know`,
+      ]);
+      expect(state(id)).toBe("needs-you");
+      expect(last().interrupts).toBe(0);
+    });
+
+    test("dropped withdrawals are logged within the limit of 10 a turn", async () => {
+      const { id, report, logs, dropped } = await asking({ r: approval() });
+      for (let index = 0; index < 15; index++) {
+        report({ type: "request-withdrawn", key: `never-${index}` });
+      }
+      expect(dropped(id)).toHaveLength(10);
+      report({ type: "turn-ended", outcome: "done" });
+      expect(logs).toContain(`Dropped 5 more events of session ${id}, past the first 10 it logged`);
+    });
+
+    test("a 17th open request is not shown: the turn fails and its 16 requests are cancelled", async () => {
+      const { running, report, items, state, last } = setup();
+      const id = await running();
+      for (let index = 1; index <= 17; index++) {
+        report({ type: "request", key: `r${index}`, details: approval() });
+        if (index === 16) expect(state(id)).toBe("needs-you");
+      }
+      const requests = items(id).filter((item) => item.kind === "request");
+      expect(requests).toHaveLength(16);
+      expect(
+        requests.every((item) => item.kind === "request" && item.outcome === "cancelled"),
+      ).toBe(true);
+      expect(last().interrupts).toBe(1);
+      expect(state(id)).toBe("error");
+      expect(items(id).at(-1)).toMatchObject({
+        kind: "turn-end",
+        outcome: "failed",
+        error: "The agent asked for more than 16 answers at once",
+      });
+    });
+  });
+
+  describe("database errors", () => {
+    test("a request whose commit fails is escalated, and the turn fails as for a request nobody can see", async () => {
+      const { running, report, items, state, last, failed, db } = setup();
+      const id = await running();
+      db.exec(
+        `CREATE TEMP TRIGGER refuse BEFORE INSERT ON timeline_items WHEN NEW.body LIKE '%"kind":"request"%' BEGIN SELECT RAISE(ABORT, 'refused'); END`,
+      );
+      report({ type: "request", key: "r", details: approval() });
+      expect(failed).toHaveLength(1);
+      expect(last().interrupts).toBe(1);
+      expect(state(id)).toBe("error");
+      expect(items(id).some((item) => item.kind === "request")).toBe(false);
+      expect(items(id).at(-1)).toMatchObject({
+        outcome: "failed",
+        error: "The agent asked something the server could not show",
+      });
+    });
+
+    test("an answer whose commit fails is escalated and thrown, the request stays open, and the adapter gets nothing", async () => {
+      const { id, requestId, requestItems, answer, failed, db, state, last } = await asking({
+        r: approval(),
+      });
+      db.exec(
+        "CREATE TEMP TRIGGER refuse BEFORE UPDATE ON timeline_items BEGIN SELECT RAISE(ABORT, 'refused'); END",
+      );
+      expect(() => answer(requestId(), allow)).toThrow("refused");
+      expect(failed).toHaveLength(1);
+      expect(state(id)).toBe("needs-you");
+      db.exec("DROP TRIGGER refuse");
+      expect(requestItems()[0]).toMatchObject({ outcome: "open" });
+      await tick();
+      expect(last().answers).toEqual([]);
+    });
   });
 });

@@ -34,6 +34,7 @@ export const maxWaitingBytes = 4 * 1024 * 1024;
 export function isOpen(content: ItemContent): boolean {
   if (content.kind === "agent" || content.kind === "thinking") return content.streaming;
   if (content.kind === "tool") return content.status === "running";
+  if (content.kind === "request") return content.outcome === "open";
   return false;
 }
 
@@ -44,6 +45,9 @@ export function closed(content: ItemContent, duration: number | null): ItemConte
   }
   if (content.kind === "tool" && content.status === "running") {
     return { ...content, status: "cancelled", duration: content.duration ?? duration };
+  }
+  if (content.kind === "request" && content.outcome === "open") {
+    return { ...content, outcome: "cancelled" };
   }
   return content;
 }
@@ -144,13 +148,42 @@ export class Timeline {
     this.#write([this.#version(this.#entry(undefined, { kind: "user", text }, now), now)]);
   }
 
+  /**
+   * Writes an item the server adds itself during a turn, with the id given, after every waiting
+   * version, so that it follows what was reported before it. The caller runs it through `commit`.
+   */
+  addNow(id: string, content: ItemContent, now: number): StoredItem {
+    const versions = this.#plan(now, true);
+    const entry = this.#entry(undefined, content, now);
+    entry.id = id;
+    const version = this.#version(entry, now);
+    this.#write([...versions, version]);
+    return version;
+  }
+
+  /**
+   * Writes a new version of an item that is not in the turn's batch, such as a request that
+   * closes. The caller runs it through `commit`.
+   */
+  rewrite(
+    item: { id: string; seq: number; time: number },
+    content: ItemContent,
+    now: number,
+  ): void {
+    const entry = this.#entry(undefined, content, now);
+    entry.id = item.id;
+    entry.seq = item.seq;
+    entry.time = item.time;
+    this.#write([this.#version(entry, now)]);
+  }
+
   /** A new item reported by the adapter. Returns why it was dropped, if it was. */
   add(key: string, reported: ReportedContent, now: number): string | undefined {
     if (this.#keys.has(key)) return "an item added with a key already in use";
     const parsed = itemContentSchema.safeParse(reported);
     if (!parsed.success) return "an item that fails its schema";
     const content = parsed.data;
-    if (content.kind === "user" || content.kind === "turn-end") {
+    if (content.kind === "user" || content.kind === "turn-end" || content.kind === "request") {
       return `an item of the kind ${content.kind}, which only the server adds`;
     }
     const entry = this.#entry(key, this.#withDuration(content, now, now), now);

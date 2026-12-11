@@ -177,6 +177,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     },
     "sessions.send": (params) => sessions.send(params),
     "sessions.stop": (params) => sessions.stop(params),
+    "sessions.answer": (params) => sessions.answer(params),
     "timeline.fetch": (params) => sessions.fetch(params),
     "timeline.subscribe": (params, call) => {
       sessions.check(params.session);

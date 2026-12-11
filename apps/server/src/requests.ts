@@ -1,0 +1,118 @@
+import type { Answer, QuestionAnswer, RequestDetails, RequestKind } from "@whaleshark/protocol";
+
+/** The most requests a session holds open at once. */
+export const maxOpenRequests = 16;
+
+export const tooManyRequestsText = `The agent asked for more than ${maxOpenRequests} answers at once`;
+
+export const unshownRequestText = "The agent asked something the server could not show";
+
+/** What an answer to a request is checked against: its choices or questions, without its text. */
+export type AnswerForm =
+  | {
+      kind: "approval";
+      choices: ReadonlyMap<string, { label: string; allows: boolean }>;
+    }
+  | {
+      kind: "question";
+      questions: readonly { labels: ReadonlySet<string>; multiple: boolean; written: boolean }[];
+    };
+
+export function answerForm(details: RequestDetails): AnswerForm {
+  if (details.kind === "approval") {
+    return {
+      kind: "approval",
+      choices: new Map(
+        details.choices.map((choice) => [
+          choice.id,
+          { label: choice.label, allows: choice.allows },
+        ]),
+      ),
+    };
+  }
+  return {
+    kind: "question",
+    questions: details.questions.map((question) => ({
+      labels: new Set(question.options.map((option) => option.label)),
+      multiple: question.multiple,
+      written: question.written,
+    })),
+  };
+}
+
+/** An open request of the running turn, as the server holds it. Its id is its item's id. */
+export interface OpenRequest {
+  id: string;
+  /** The adapter's key. */
+  key: string;
+  kind: RequestKind;
+  /** The `seq` of its item. */
+  seq: number;
+  /** When it arrived. */
+  at: number;
+  form: AnswerForm;
+}
+
+/** The fields a request item closes with. */
+export type Closing =
+  | { outcome: "cancelled" | "dismissed" }
+  | { outcome: "answered"; choice: { label: string; allows: boolean } }
+  | { outcome: "answered"; answers: QuestionAnswer[] };
+
+/**
+ * The closing a person's answer gives, or why the answer does not fit the request. The reason
+ * never quotes the answer.
+ */
+export function closingOf(form: AnswerForm, answer: Answer): Closing | string {
+  if (form.kind === "approval" && answer.kind === "approval") {
+    const choice = form.choices.get(answer.choice);
+    return choice === undefined
+      ? "The approval offers no choice with this id"
+      : { outcome: "answered", choice };
+  }
+  if (form.kind === "question" && answer.kind === "question") {
+    return answer.answers === null
+      ? { outcome: "dismissed" }
+      : questionsClosing(form.questions, answer.answers);
+  }
+  return `The answer is for ${article(answer.kind)}, and the request is ${article(form.kind)}`;
+}
+
+type QuestionForm = Extract<AnswerForm, { kind: "question" }>["questions"][number];
+
+function questionsClosing(
+  questions: readonly QuestionForm[],
+  answers: QuestionAnswer[],
+): Closing | string {
+  if (answers.length !== questions.length) {
+    return `The request asks ${count(questions.length, "question")}, and the answer gives ${count(answers.length, "answer")}`;
+  }
+  for (const [index, question] of questions.entries()) {
+    const problem = questionProblem(question, answers[index] as QuestionAnswer);
+    if (problem !== undefined) return `The answer to question ${index + 1} ${problem}`;
+  }
+  return { outcome: "answered", answers };
+}
+
+function questionProblem(question: QuestionForm, given: QuestionAnswer): string | undefined {
+  if (given.chosen.some((label) => !question.labels.has(label))) {
+    return "chooses a label that is not one of its options";
+  }
+  if (new Set(given.chosen).size !== given.chosen.length) return "chooses a label twice";
+  if (!question.multiple && given.chosen.length > 1) {
+    return "chooses more than one option, where one is allowed";
+  }
+  if (!question.written && given.written !== null) {
+    return "is written, where the question takes no written answer";
+  }
+  if (given.chosen.length === 0 && given.written === null) return "is empty";
+  return undefined;
+}
+
+function article(kind: RequestKind): string {
+  return kind === "approval" ? "an approval" : "a question";
+}
+
+function count(n: number, noun: string): string {
+  return `${n} ${noun}${n === 1 ? "" : "s"}`;
+}

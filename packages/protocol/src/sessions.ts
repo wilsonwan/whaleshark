@@ -1,6 +1,13 @@
 import { z } from "zod";
 import { agentIdSchema, entityIdSchema, entityKinds } from "./directory.ts";
-import { timelineItemSchema } from "./timeline.ts";
+import {
+  maxQuestions,
+  questionAnswerSchema,
+  requestIdSchema,
+  timelineItemSchema,
+  maxChoiceIdLength,
+} from "./timeline.ts";
+import { boundedText } from "./messages.ts";
 
 /** The longest message a user sends a session, in characters. */
 export const maxMessageLength = 100_000;
@@ -69,3 +76,28 @@ export const timelineFetchResultSchema = z.object({
 });
 
 export type TimelineFetchResult = z.output<typeof timelineFetchResultSchema>;
+
+/** A person's answer to a request. `answers` is null to dismiss the questions. */
+export const answerSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("approval"),
+    /** The id of one of the request's choices. */
+    choice: boundedText(maxChoiceIdLength),
+  }),
+  z.object({
+    kind: z.literal("question"),
+    answers: z.array(questionAnswerSchema).min(1).max(maxQuestions).nullable(),
+  }),
+]);
+
+export type Answer = z.output<typeof answerSchema>;
+
+export const sessionsAnswerParamsSchema = z.object({
+  /** The session's id. */
+  session: entityIdSchema,
+  /** The request's id. */
+  request: requestIdSchema,
+  answer: answerSchema,
+});
+
+export const sessionsAnswerResultSchema = z.object({});

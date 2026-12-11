@@ -19,6 +19,7 @@ function inProcess(
     open: async (options) => ({
       startTurn: (text) => play(options, text),
       interrupt: () => options.report({ type: "turn-ended", outcome: "interrupted" }),
+      answer: () => {},
       close: async () => {},
     }),
   };
@@ -76,7 +77,12 @@ export const missingAdapter: AgentAdapter = {
       onOutput: () => {},
       onExit: (exit) => report({ type: "exited", ...exit }),
     });
-    return { startTurn: () => {}, interrupt: () => {}, close: () => agent.close() };
+    return {
+      startTurn: () => {},
+      interrupt: () => {},
+      answer: () => {},
+      close: () => agent.close(),
+    };
   },
 };
 
@@ -168,6 +174,7 @@ export const strayAdapter: AgentAdapter = {
     return {
       startTurn: (text) => agent.write(`${JSON.stringify({ type: "turn", text })}\n`),
       interrupt: () => {},
+      answer: () => {},
       close: () => agent.close(),
     };
   },

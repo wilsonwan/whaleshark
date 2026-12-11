@@ -291,6 +291,82 @@ describe("edits", () => {
   });
 });
 
+describe("requests", () => {
+  const choices = [
+    { id: "yes", label: "Allow", allows: true },
+    { id: "no", label: "Deny", allows: false },
+  ];
+  const approval = (subject: unknown): ItemContent =>
+    itemContentSchema.parse({
+      kind: "request",
+      request: "r1",
+      details: { kind: "approval", title: "Edit files", reason: null, subject, choices },
+      outcome: "open",
+    });
+
+  test("an approval of 70,000 changes is fitted in under a second, keeping as many changes as fit", () => {
+    const content = approval({ kind: "edit", changes: manyChanges(70_000), changesOmitted: 0 });
+    const started = performance.now();
+    const fitted = fitContent(content).content;
+    const took = performance.now() - started;
+    checkFits(fitted);
+    expect(took).toBeLessThan(1000);
+    if (fitted.kind !== "request" || fitted.details.kind !== "approval") {
+      throw new Error("expected an approval");
+    }
+    const { subject } = fitted.details;
+    if (subject.kind !== "edit") throw new Error("expected an edit subject");
+    expect(subject.changes.length + subject.changesOmitted).toBe(70_000);
+    expect(subject.changesOmitted).toBeGreaterThan(0);
+    expect(fitted.details.choices).toEqual(choices);
+  });
+
+  test("a command and a tool's input are cut, and the choices are kept", () => {
+    const long = text("x", 200_000);
+    const cut = `${text("x", maxOtherStringLength - 1)}…`;
+    expect(fitContent(approval({ kind: "command", command: long })).content).toMatchObject({
+      details: { subject: { command: cut }, choices },
+    });
+    expect(
+      fitContent(approval({ kind: "tool", name: "deploy", input: long })).content,
+    ).toMatchObject({ details: { subject: { name: "deploy", input: cut }, choices } });
+  });
+
+  test("a question at its largest, answered, fits in 1 MiB with every label and choice kept", () => {
+    const labels = (question: number) =>
+      Array.from({ length: 16 }, (_, option) => `${question}-${option}-${text("🐋", 190)}`);
+    const questions = Array.from({ length: 8 }, (_, question) => ({
+      text: text("\u0001", 4000),
+      header: text("🐋", 100),
+      options: labels(question).map((label) => ({ label, description: text("\u0001", 4000) })),
+      multiple: true,
+      written: true,
+    }));
+    const answers = questions.map((_, question) => ({
+      chosen: labels(question),
+      written: text("\u0001", 10_000),
+    }));
+    const content = itemContentSchema.parse({
+      kind: "request",
+      request: "r1",
+      details: { kind: "question", questions },
+      outcome: "answered",
+      answers,
+    });
+    expect(jsonBytes(content)).toBeGreaterThan(maxContentBytes);
+    const fitted = fitContent(content).content;
+    checkFits(fitted);
+    expect(itemContentSchema.parse(fitted)).toEqual(fitted);
+    if (fitted.kind !== "request" || fitted.details.kind !== "question") {
+      throw new Error("expected a question");
+    }
+    expect(
+      fitted.details.questions.map((question) => question.options.map((o) => o.label)),
+    ).toEqual(questions.map((_, question) => labels(question)));
+    expect(fitted.answers?.map((answer) => answer.chosen)).toEqual(answers.map((a) => a.chosen));
+  });
+});
+
 describe("every version", () => {
   test("fits in 1 MiB with its id, seq, rev and time", () => {
     const fitted = fitContent(command(text("\u0001", 3 * mib))).content;
