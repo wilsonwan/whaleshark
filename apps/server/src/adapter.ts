@@ -6,6 +6,7 @@
  * reporting requests, steering, the model and the thinking level, and capabilities.
  */
 import type { AgentEnvironment } from "./agent-environment.ts";
+import type { AgentProcessRecorder } from "./agent-records.ts";
 
 /** An agent the server offers, described by its adapter. */
 export interface AgentAdapter {
@@ -37,6 +38,8 @@ export interface AdapterOpenOptions {
   /** Writes a line to the server's log. */
   log: (line: string) => void;
   env: AgentEnvironment;
+  /** The recorder to give every agent process the adapter starts. */
+  processes: AgentProcessRecorder;
 }
 
 /** A session as an adapter holds it. */

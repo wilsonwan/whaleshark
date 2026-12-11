@@ -19,7 +19,7 @@ import { maxSessions, noErrorGiven, Sessions, stopTimeoutMs } from "./sessions.t
 import { manyChanges } from "./test-adapters.ts";
 import { memoryDatabase } from "./test-connection.ts";
 import { batchMs, largeItemIntervalMs } from "./timeline.ts";
-import { TestClock, testAdapter } from "./test-sessions.ts";
+import { MemoryProcesses, TestClock, testAdapter } from "./test-sessions.ts";
 
 const projectId = "3b9e1f4a-62c8-4d0e-a7b5-8c1d2e3f4a5b";
 
@@ -54,6 +54,7 @@ function setup(options: { db?: DatabaseSync; clock?: TestClock; limit?: number }
     rawLog: { write: (_, text) => raw.push(text) },
     environment: () => Promise.resolve(agentEnvironment),
     fail: (error) => failed.push(error),
+    processes: new MemoryProcesses(),
     clock,
   });
   sessions.recover();
@@ -220,6 +221,7 @@ describe("starting and sending", () => {
       fail: (error) => {
         throw error;
       },
+      processes: new MemoryProcesses(),
       clock: first.clock,
     });
     other.recover();

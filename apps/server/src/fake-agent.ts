@@ -19,7 +19,7 @@ const eventTypes = new Set(["item-added", "item-changed", "text-appended", "turn
 export const fakeAdapter: AgentAdapter = {
   id: "fake",
   name: fakeAuthor,
-  async open({ sessionId, folder, report, drop, rawLog, log, env }) {
+  async open({ sessionId, folder, report, drop, rawLog, log, env, processes }) {
     const lines = new LineSplitter(
       maxLine,
       (line) => {
@@ -42,6 +42,7 @@ export const fakeAdapter: AgentAdapter = {
       sessionId,
       log,
       rawLog,
+      processes,
       onOutput: (text) => lines.push(text),
       onExit: (exit) => {
         lines.end();

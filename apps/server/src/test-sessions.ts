@@ -1,5 +1,19 @@
 import type { AdapterEvent, AdapterOpenOptions, AgentAdapter } from "./adapter.ts";
+import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { SessionClock } from "./timeline.ts";
+
+/** A recorder that keeps the pids it was given in memory, for tests that run no real server. */
+export class MemoryProcesses implements AgentProcessRecorder {
+  readonly pids = new Set<number>();
+
+  add(pid: number): void {
+    this.pids.add(pid);
+  }
+
+  remove(pid: number): void {
+    this.pids.delete(pid);
+  }
+}
 
 /** A clock whose time moves only when a test moves it, and that runs timers in time order. */
 export class TestClock implements SessionClock {

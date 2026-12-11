@@ -12,6 +12,7 @@ import {
 import type { AdapterEvent, AdapterSession, AgentAdapter } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { describeExit } from "./agent-process.ts";
+import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Directory } from "./directory.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
@@ -92,6 +93,8 @@ export interface SessionsOptions {
    * written. The server's escalation logs it and exits with the code it calls for.
    */
   fail: (error: unknown) => void;
+  /** The recorder every agent process the adapters start is given. */
+  processes: AgentProcessRecorder;
   clock?: SessionClock;
 }
 
@@ -390,6 +393,7 @@ export class Sessions {
           rawLog: (line) => this.#options.rawLog.write(id, line),
           log: this.#options.log,
           env,
+          processes: this.#options.processes,
         });
         live.opening = opening.then(
           (value) => value,

@@ -343,6 +343,7 @@ class ClaudeCodeSession implements AdapterSession {
       sessionId: open.sessionId,
       log: open.log,
       rawLog: (text) => this.#writeRaw(text),
+      processes: open.processes,
       onOutput: (text) => this.#lines.push(text),
       onExit: (exit) => this.#processEnded(exit),
     });

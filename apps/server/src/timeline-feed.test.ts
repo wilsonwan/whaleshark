@@ -16,7 +16,7 @@ import { Directory } from "./directory.ts";
 import { maxSessions, Sessions } from "./sessions.ts";
 import type { StoredItem } from "./session-store.ts";
 import { memoryDatabase, setupConnection, setupHandlers } from "./test-connection.ts";
-import { TestClock, testAdapter } from "./test-sessions.ts";
+import { MemoryProcesses, TestClock, testAdapter } from "./test-sessions.ts";
 import { batchMs } from "./timeline.ts";
 import { splitBatch } from "./timeline-feed.ts";
 
@@ -47,6 +47,7 @@ function setup() {
     fail: (error) => {
       throw error;
     },
+    processes: new MemoryProcesses(),
     clock,
   });
   sessions.load();

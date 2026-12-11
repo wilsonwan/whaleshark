@@ -10,6 +10,7 @@ import {
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAdapter } from "./adapter.ts";
 import { AgentEnvironments, type EnvironmentReader } from "./agent-environment.ts";
+import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Clock } from "./connection.ts";
 import type { Directory } from "./directory.ts";
 import { Folders, type FolderReader } from "./folders.ts";
@@ -62,6 +63,8 @@ export interface ServerParts {
    * turn runs: the server logs it and exits with the code it calls for.
    */
   fail: (error: unknown) => void;
+  /** The recorder of the agent processes the server's sessions start. */
+  processes: AgentProcessRecorder;
 }
 
 /** What the handlers are built with, apart from the running server's parts. */
@@ -142,6 +145,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     rawLog,
     environment: () => environments.get(),
     fail: parts.fail,
+    processes: parts.processes,
     clock: sessionClock,
   });
   sessions.recover();
