@@ -1,0 +1,265 @@
+package io.github.wilsonwan.whaleshark.protocol
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DirectoryTest {
+    private fun read(vararg entities: String): Result<List<Entity>> = runCatching {
+        val result =
+            """{"epoch":"e","seq":1,"reset":true,"entities":[${entities.joinToString(",")}]}"""
+        readDirectorySubscribeResult(Fields(Json.parseToJsonElement(result).jsonObject, "result"))
+            .entities
+    }
+
+    private fun entity(kind: String, data: String, id: String = "\"i\"") =
+        """{"kind":"$kind","id":$id,"seq":1,"data":$data}"""
+
+    private fun session(fields: String = "") =
+        entity(
+            "session",
+            """{"project":"p","agent":"fake","title":"","state":"idle","created":1,"lastActivity":2$fields}""",
+        )
+
+    private fun readSession(fields: String = "") =
+        read(session(fields)).getOrThrow().single().data as EntityData.Session
+
+    private fun assertFails(vararg entities: String) {
+        val result = read(*entities)
+        assertTrue(
+            "${entities.toList()} gave $result",
+            result.exceptionOrNull() is JsonReadException,
+        )
+    }
+
+    @Test
+    fun readsEachKind() {
+        val entities =
+            read(
+                    entity("machine", """{"name":"box"}"""),
+                    entity("project", """{"name":"api","path":"/a","trust":"trusted"}"""),
+                    session(
+                        ""","request":{"id":"r-1","kind":"approval","at":3,"seq":4},"mode":"ask","queue":{"count":2,"version":5}"""
+                    ),
+                    entity(
+                        "settings",
+                        """{"defaultPermissionMode":"full-access","defaultProjectTrust":"untrusted"}""",
+                        "\"machine\"",
+                    ),
+                )
+                .getOrThrow()
+        assertEquals(
+            listOf(
+                Entity("i", 1, EntityData.Machine("box")),
+                Entity("i", 1, EntityData.Project("api", "/a", ProjectTrust.TRUSTED)),
+                Entity(
+                    "i",
+                    1,
+                    EntityData.Session(
+                        "p",
+                        "fake",
+                        "",
+                        SessionState.IDLE,
+                        1,
+                        2,
+                        SessionRequest("r-1", "approval", 3, 4),
+                        "ask",
+                        SessionQueue(2, 5),
+                    ),
+                ),
+                Entity("machine", 1, EntityData.Settings("full-access", ProjectTrust.UNTRUSTED)),
+            ),
+            entities,
+        )
+        assertEquals(EntityKey("settings", "machine"), entities[3].key)
+    }
+
+    @Test
+    fun optionalFieldsMayBeAbsent() {
+        assertEquals(
+            null,
+            (read(entity("project", """{"name":"a","path":"/a"}""")).getOrThrow().single().data
+                    as EntityData.Project)
+                .trust,
+        )
+        val session = readSession()
+        assertEquals(listOf(null, null, null), listOf(session.request, session.mode, session.queue))
+    }
+
+    @Test
+    fun aSessionRequestMayBeNullButNoOtherOptionalField() {
+        assertEquals(null, readSession(""","request":null""").request)
+        assertFails(session(""","mode":null"""))
+        assertFails(session(""","queue":null"""))
+        assertFails(entity("project", """{"name":"a","path":"/a","trust":null}"""))
+    }
+
+    @Test
+    fun anEntityOfAnUnknownKindIsLeftOut() {
+        assertEquals(
+            listOf("machine"),
+            read(
+                    entity("worktree", """{"anything":[1]}"""),
+                    entity("machine", """{"name":"box"}"""),
+                )
+                .getOrThrow()
+                .map { it.data.kind },
+        )
+    }
+
+    @Test
+    fun everyEntityHasItsEnvelopeCheckedWhateverItsKind() {
+        assertFails(entity("worktree", "{}", id = "\"\""))
+        assertFails(entity("worktree", "[]"))
+        assertFails("""{"kind":"worktree","id":"i","seq":-1,"data":{}}""")
+        assertFails("""{"kind":1,"id":"i","seq":1,"data":{}}""")
+        assertFails("[]")
+    }
+
+    @Test
+    fun aKnownKindWithBadDataFailsTheWholeList() {
+        assertFails(entity("machine", """{"name":"box"}"""), entity("machine", """{"name":""}"""))
+    }
+
+    @Test
+    fun anUnknownStateIsReadAsIdle() {
+        assertEquals(SessionState.IDLE, readSession().state)
+        val state = { wire: String ->
+            (read(session().replace("\"state\":\"idle\"", "\"state\":\"$wire\""))
+                    .getOrThrow()
+                    .single()
+                    .data as EntityData.Session)
+                .state
+        }
+        assertEquals(SessionState.NEEDS_YOU, state("needs-you"))
+        assertEquals(SessionState.IDLE, state("paused"))
+        assertEquals(SessionState.IDLE, state(""))
+    }
+
+    @Test
+    fun anUnknownTrustIsReadAsAskWithinItsLength() {
+        val trust = { wire: String ->
+            read(entity("project", """{"name":"a","path":"/a","trust":"$wire"}""")).map {
+                (it.single().data as EntityData.Project).trust
+            }
+        }
+        assertEquals(ProjectTrust.ASK, trust("sometimes").getOrThrow())
+        assertEquals(ProjectTrust.ASK, trust("x".repeat(64)).getOrThrow())
+        assertTrue(trust("x".repeat(65)).isFailure)
+        assertTrue(trust("").isFailure)
+    }
+
+    @Test
+    fun anAgentIsALowercaseAsciiWordOfAtMost64Characters() {
+        val agent = { id: String ->
+            read(session().replace("\"agent\":\"fake\"", "\"agent\":\"$id\""))
+        }
+        assertTrue(agent("a1" + "b".repeat(62)).isSuccess)
+        for (bad in listOf("", "Fake", "1a", "fa-ke", "a" + "b".repeat(64), "fake\\n")) {
+            assertTrue(bad, agent(bad).isFailure)
+        }
+    }
+
+    @Test
+    fun aRequestIdIsUpTo64AsciiLettersDigitsAndHyphens() {
+        val request = { id: String ->
+            read(session(""","request":{"id":"$id","kind":"question","at":1,"seq":1}"""))
+        }
+        assertTrue(request("Ab-9".repeat(16)).isSuccess)
+        for (bad in listOf("", "a_b", "Ab-9".repeat(16) + "x", "a b", "a\\n")) assertTrue(
+            bad,
+            request(bad).isFailure,
+        )
+    }
+
+    @Test
+    fun aQueueCountIsAnyWholeNumberNotOnlyUpTo20() {
+        assertEquals(
+            SessionQueue(21, 0),
+            readSession(""","queue":{"count":21,"version":0}""").queue,
+        )
+        assertEquals(
+            SessionQueue(1000, 0),
+            readSession(""","queue":{"count":1000,"version":0}""").queue,
+        )
+        assertFails(session(""","queue":{"count":-1,"version":0}"""))
+    }
+
+    @Test
+    fun textsHaveTheirLengthsInCodePoints() {
+        val astral = "😀"
+        val cases =
+            listOf(
+                { n: Int -> entity("machine", """{"name":"${astral.repeat(n)}"}""") } to 255,
+                { n: Int ->
+                    entity("project", """{"name":"${astral.repeat(n)}","path":"/a"}""")
+                } to 100,
+                { n: Int ->
+                    entity("project", """{"name":"a","path":"${astral.repeat(n)}"}""")
+                } to 4096,
+                { n: Int ->
+                    entity("machine", """{"name":"m"}""", id = "\"${astral.repeat(n)}\"")
+                } to 200,
+                { n: Int -> session(""","mode":"${astral.repeat(n)}"""") } to 64,
+                { n: Int ->
+                    session().replace("\"project\":\"p\"", "\"project\":\"${astral.repeat(n)}\"")
+                } to 200,
+                { n: Int ->
+                    entity(
+                        "settings",
+                        """{"defaultPermissionMode":"${astral.repeat(n)}","defaultProjectTrust":"ask"}""",
+                    )
+                } to 64,
+                { n: Int ->
+                    session(""","request":{"id":"r","kind":"${astral.repeat(n)}","at":1,"seq":1}""")
+                } to 64,
+            )
+        for ((entity, max) in cases) {
+            assertTrue(entity(max), read(entity(max)).isSuccess)
+            assertTrue(entity(max + 1), read(entity(max + 1)).isFailure)
+            assertTrue(entity(0), read(entity(0)).isFailure)
+        }
+    }
+
+    @Test
+    fun anEpochIs1To100CodePoints() {
+        val result = { epoch: String ->
+            runCatching {
+                readDirectorySubscribeResult(
+                    Fields(
+                        Json.parseToJsonElement(
+                                """{"epoch":"$epoch","seq":1,"reset":false,"entities":[]}"""
+                            )
+                            .jsonObject,
+                        "result",
+                    )
+                )
+            }
+        }
+        assertTrue(result("e".repeat(100)).isSuccess)
+        assertTrue(result("e".repeat(101)).isFailure)
+        assertTrue(result("").isFailure)
+    }
+
+    @Test
+    fun aChangeHasItsSeqAbovePrevious() {
+        val change = { previous: Int, seq: Int ->
+            runCatching {
+                readDirectoryChange(
+                    Fields(
+                        Json.parseToJsonElement(
+                                """{"epoch":"e","previous":$previous,"seq":$seq,"entities":[]}"""
+                            )
+                            .jsonObject,
+                        "data",
+                    )
+                )
+            }
+        }
+        assertEquals(DirectoryChange("e", 3, 5, emptyList()), change(3, 5).getOrThrow())
+        assertTrue(change(3, 3).isFailure)
+        assertTrue(change(4, 3).isFailure)
+    }
+}
