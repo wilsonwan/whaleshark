@@ -2,6 +2,7 @@
  * With `WHALESHARK_FAKE_SINK` set to a Unix socket path, the fake reports to it the address, token
  * and pid it received, and how each tool call ended.
  */
+import { createHash } from "node:crypto";
 import { createConnection } from "node:net";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import {
@@ -10,6 +11,7 @@ import {
 } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { fakeAuthor, fakeModel, type Player } from "./fake-scripts.ts";
+import { secretRefusedText } from "./tools/ask-for-secret.ts";
 
 export const sinkVariable = "WHALESHARK_FAKE_SINK";
 
@@ -18,6 +20,18 @@ export const holdReason = "pnpm build in the background";
 export const findQuery = "look up a record";
 export const unmatchedQuery = "zebra quantum harmonica";
 export const floodCalls = 61;
+export const secretTool = "ask_for_secret";
+export const secretFindQuery = "ask the user for a secret";
+export const secretLabel = "Package registry token";
+export const secretReason = "The build publishes a package.";
+export const secretEchoPrefix = "The secret is ";
+export const secretRawPrefix = "raw-echo: ";
+export const secretOutputPrefix = "Token: ";
+export const secretCommand = "print-token";
+export const secretHashPrefix = "SHA-256 of the secret: ";
+export const secretRefusedMessage = "The person refused to give the secret.";
+export const secretCancelledMessage = "cancelled by the agent";
+export const secretCancelAfterMs = 1000;
 const floodInFlight = 4;
 
 /** What the fake tells the sink, one JSON object per line, each answered by one line. */
@@ -54,9 +68,18 @@ type CallOutcome =
   | { kind: "result"; text: string; isError: boolean }
   | { kind: "failed"; text: string };
 
-function describeOutcome(outcome: CallOutcome): string {
+/** With `redacted`, a result is described by its size, never by its text. */
+function describeOutcome(outcome: CallOutcome, redacted = false): string {
   if (outcome.kind === "failed") return `failed: ${outcome.text}`;
-  return outcome.isError ? `tool error: ${outcome.text}` : `result: ${outcome.text}`;
+  if (outcome.isError) return `tool error: ${outcome.text}`;
+  return redacted ? `result (${Buffer.byteLength(outcome.text)} bytes)` : `result: ${outcome.text}`;
+}
+
+export interface CallOptions {
+  /** Cancels the call when it fires. */
+  signal?: AbortSignal;
+  /** Tells the sink only the size of a result. */
+  redacted?: boolean;
 }
 
 export class FakeTools {
@@ -107,17 +130,27 @@ export class FakeTools {
   }
 
   /** Reports how the call ended to the sink. */
-  call(name: string, args: Record<string, unknown> = {}): Promise<CallOutcome> {
+  call(
+    name: string,
+    args: Record<string, unknown> = {},
+    options: CallOptions = {},
+  ): Promise<CallOutcome> {
     const outcome = (async (): Promise<CallOutcome> => {
       try {
-        const result = await (await this.client()).callTool({ name, arguments: args });
+        const result = await (
+          await this.client()
+        ).callTool(
+          { name, arguments: args },
+          undefined,
+          options.signal === undefined ? undefined : { signal: options.signal },
+        );
         const content = result.content as { type: string; text?: string }[];
         return { kind: "result", text: content[0]?.text ?? "", isError: result.isError === true };
       } catch (error) {
         return { kind: "failed", text: error instanceof Error ? error.message : String(error) };
       }
     })().then(async (ended) => {
-      await tell({ type: "call-ended", name, outcome: describeOutcome(ended) });
+      await tell({ type: "call-ended", name, outcome: describeOutcome(ended, options.redacted) });
       return ended;
     });
     this.#pending.add(outcome);
@@ -145,6 +178,74 @@ async function say(player: Player, text: string): Promise<void> {
 }
 
 const done = { type: "turn-ended", outcome: "done" };
+
+async function findSecretTool(tools: FakeTools): Promise<void> {
+  await tools.client();
+  const changed = tools.listChanged();
+  await tools.call("find_tools", { query: secretFindQuery });
+  await changed;
+}
+
+const askArguments = { label: secretLabel, reason: secretReason };
+
+/** Writes the value into a message, a tool's output and a line that is no event. */
+async function echoSecret(player: Player, value: string): Promise<void> {
+  await say(player, `${secretEchoPrefix}${value}`);
+  const key = player.key();
+  const command = {
+    kind: "command",
+    command: secretCommand,
+    output: null,
+    outputTruncated: false,
+    exitCode: null,
+  };
+  await player.emit({
+    type: "item-added",
+    key,
+    content: { kind: "tool", tool: command, status: "running", duration: null },
+  });
+  const text = `${secretOutputPrefix}${value}\n`;
+  await player.emit({ type: "text-appended", key, text });
+  await player.emit({
+    type: "item-changed",
+    key,
+    content: {
+      kind: "tool",
+      tool: { ...command, output: text, exitCode: 0 },
+      status: "done",
+      duration: null,
+    },
+  });
+  process.stdout.write(`${secretRawPrefix}${value}\n`);
+}
+
+/** Asks for the secret and ends the turn; `interrupted` is absent for a script deaf to a stop. */
+async function askAndEnd(
+  player: Player,
+  tools: FakeTools,
+  interrupted: Promise<void> | undefined,
+): Promise<void> {
+  await findSecretTool(tools);
+  const asking = tools.call(secretTool, askArguments, { redacted: true });
+  const outcome =
+    interrupted === undefined
+      ? await asking
+      : await Promise.race([asking, interrupted.then(() => undefined)]);
+  if (outcome === undefined) {
+    await player.emit({ type: "turn-ended", outcome: "interrupted" });
+    return;
+  }
+  if (outcome.kind === "result" && !outcome.isError) {
+    await echoSecret(player, outcome.text);
+    const hash = createHash("sha256").update(outcome.text, "utf8").digest("hex");
+    await say(player, `${secretHashPrefix}${hash}`);
+  } else if (outcome.kind === "result" && outcome.text === secretRefusedText) {
+    await say(player, secretRefusedMessage);
+  } else {
+    await say(player, `${secretTool} gave ${describeOutcome(outcome, true)}`);
+  }
+  await player.emit(done);
+}
 
 export type ToolScript = (
   player: Player,
@@ -274,6 +375,40 @@ export const toolScripts: Record<string, ToolScript> = {
   async "tools-large"(player, tools) {
     const large = await tools.call("test_large");
     await say(player, `test_large gave ${describeOutcome(large)}`);
+    await player.emit(done);
+  },
+
+  async "tools-secret"(player, tools, interrupted) {
+    await askAndEnd(player, tools, interrupted);
+  },
+
+  async "tools-secret-deaf"(player, tools) {
+    await askAndEnd(player, tools, undefined);
+  },
+
+  async "tools-secret-twice"(player, tools) {
+    await findSecretTool(tools);
+    const [first, second] = await Promise.all([
+      tools.call(secretTool, askArguments, { redacted: true }),
+      tools.call(secretTool, askArguments, { redacted: true }),
+    ]);
+    await say(
+      player,
+      `first: ${describeOutcome(first, true)}\nsecond: ${describeOutcome(second, true)}`,
+    );
+    await player.emit(done);
+  },
+
+  async "tools-secret-cancel"(player, tools) {
+    await findSecretTool(tools);
+    const controller = new AbortController();
+    const asking = tools.call(secretTool, askArguments, {
+      redacted: true,
+      signal: controller.signal,
+    });
+    await player.sleep(secretCancelAfterMs);
+    controller.abort(new Error(secretCancelledMessage));
+    await say(player, `${secretTool} gave ${describeOutcome(await asking, true)}`);
     await player.emit(done);
   },
 };
