@@ -1,4 +1,13 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { errorCode, type EventData, type EventName } from "@whaleshark/protocol";
@@ -8,7 +17,7 @@ import { systemSessionClock } from "../timeline.ts";
 import { hostLaunch } from "./launch.ts";
 import { changeIntervalMs, Terminals } from "./terminals.ts";
 import { writeTestShell } from "./test-shell.ts";
-import { terminalsSocketName, type HostTerminal } from "./host-protocol.ts";
+import { terminalsLogName, terminalsSocketName, type HostTerminal } from "./host-protocol.ts";
 import {
   HostClient,
   killProcessesWith,
@@ -302,6 +311,59 @@ describe("attaching and detaching", () => {
   });
 });
 
+/** Passes a server's connections on to a host's socket, and can hold back or drop them. */
+class SocketProxy {
+  /** The bytes from the host held back, as Latin-1 text. */
+  held = "";
+  #holding = false;
+  #sockets = new Set<Socket>();
+  #server = createServer((client) => {
+    const host = connect(this.#upstream);
+    for (const socket of [client, host]) {
+      this.#sockets.add(socket);
+      socket.on("error", () => {});
+      socket.once("close", () => {
+        this.#sockets.delete(socket);
+        client.destroy();
+        host.destroy();
+      });
+    }
+    client.on("data", (chunk: Buffer) => host.write(chunk));
+    host.on("data", (chunk: Buffer) => {
+      if (this.#holding) this.held += chunk.toString("latin1");
+      else client.write(chunk);
+    });
+  });
+
+  #upstream: string;
+
+  constructor(upstream: string) {
+    this.#upstream = upstream;
+  }
+
+  listen(path: string): Promise<void> {
+    return new Promise((resolve) => this.#server.listen(path, resolve));
+  }
+
+  hold(): void {
+    this.#holding = true;
+  }
+
+  drop(): void {
+    this.#holding = false;
+    for (const socket of this.#sockets) socket.destroy();
+  }
+
+  close(): void {
+    this.drop();
+    this.#server.close();
+  }
+}
+
+function hostLog(dataDir: string): string {
+  return readFileSync(join(dataDir, terminalsLogName), "latin1");
+}
+
 describe("a host the server lost its connection to", () => {
   test("is reached again by the next create, with its earlier terminal", async () => {
     const module = start();
@@ -323,7 +385,10 @@ describe("a host the server lost its connection to", () => {
     });
     await earlier.waitForText(terminal.number, "ws$ ");
     earlier.close();
-    await until(() => earlier.closed, "the earlier connection to close");
+    await until(
+      () => hostLog(join(root, "data")).includes("The server disconnected"),
+      "the host to see the earlier connection close",
+    );
 
     const next = await module.create({ project: "p1" }, { cols: 80, rows: 24 }, "user");
     expect(module.list().map(({ id }) => id)).toEqual([terminal.id, next.id]);
@@ -332,6 +397,50 @@ describe("a host the server lost its connection to", () => {
     expect(log.some((line) => line.startsWith("Started the terminal host"))).toBe(false);
     await module.input(terminal.id, "still here\r", "user");
     await module.waitFor(terminal.id, { kind: "text", text: "got still here", after: 0 }, 10_000);
+  });
+
+  test("gives back the terminals lost with the connection", async () => {
+    const hostData = join(root, "host");
+    mkdirSync(hostData, { mode: 0o700 });
+    const host = startHost(hostData, { HOME: join(root, "home"), PATH: "/usr/bin:/bin" });
+    await until(() => existsSync(join(hostData, terminalsSocketName)), "the host's socket");
+    const proxy = new SocketProxy(join(hostData, terminalsSocketName));
+    await proxy.listen(join(root, "data", terminalsSocketName));
+    try {
+      const module = start();
+      await module.settled();
+      const terminal = await module.create({ project: "p1" }, { cols: 80, rows: 24 }, "user");
+      await module.waitFor(terminal.id, { kind: "text", text: "ws$ ", after: 0 }, 10_000);
+      const port = new TestTransfers();
+      await attachOn(module, port, terminal.id, 1);
+
+      proxy.hold();
+      void module.input(terminal.id, "lines 50\r", "user").catch(() => {});
+      await until(() => proxy.held.includes("line 50"), "output the server does not see");
+      proxy.drop();
+      await until(() => module.list()[0]?.state === "lost", "the terminal to be lost");
+      await until(
+        () => hostLog(hostData).includes("The server disconnected"),
+        "the host to see the connection close",
+      );
+      expect(port.isOpen(1)).toBe(true);
+
+      await module.create({ project: "p1" }, { cols: 80, rows: 24 }, "user");
+      expect(log).toContain(`Adopted the terminal host, pid ${host.pid}, with 1 terminals`);
+      expect(log).toContain(`Terminal ${terminal.id} of project "p1" was found again`);
+      expect(module.list().find(({ id }) => id === terminal.id)?.state).toBe("running");
+      expect(port.isOpen(1)).toBe(false);
+      const quiet = await module.waitFor(terminal.id, { kind: "quiet", quietMs: 200 }, 10_000);
+      expect(quiet.offset).toBe(module.list().find(({ id }) => id === terminal.id)?.offset);
+      await module.input(terminal.id, "again\r", "user");
+      await module.waitFor(
+        terminal.id,
+        { kind: "text", text: "got again", after: quiet.offset },
+        10_000,
+      );
+    } finally {
+      proxy.close();
+    }
   });
 });
 

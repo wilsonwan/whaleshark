@@ -105,6 +105,11 @@ export class OutputWaits {
     }
   }
 
+  /** A terminal found again, whose output now starts at `offset`, after output not seen here. */
+  restart(terminal: string, offset: number): void {
+    this.#kept.set(terminal, { chunks: [], head: 0, bytes: 0, start: offset, end: offset });
+  }
+
   /**
    * Waits for a condition, or for `timeoutMs`. Rejects with `terminal_busy` when 16 waits are
    * running, and with `invalid_params` for text of other than 1 to 200 characters.

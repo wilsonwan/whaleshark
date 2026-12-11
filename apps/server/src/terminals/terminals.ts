@@ -382,6 +382,21 @@ export class Terminals {
     return entry;
   }
 
+  #revive(entry: Entry, record: HostTerminal): void {
+    for (const attachment of entry.attachments) {
+      this.#detach(attachment);
+      attachment.transfers.close(attachment.transfer);
+    }
+    const { number, ...terminal } = record;
+    entry.number = number;
+    this.#byNumber.set(number, entry);
+    if (terminal.exit === undefined) delete entry.terminal.exit;
+    Object.assign(entry.terminal, terminal);
+    this.#waits.restart(terminal.id, terminal.offset);
+    this.#options.log(`Terminal ${terminal.id} of ${targetText(terminal.target)} was found again`);
+    this.#broadcast(entry);
+  }
+
   #remove(entry: Entry): void {
     const { id } = entry.terminal;
     this.#entries.delete(id);
@@ -481,7 +496,9 @@ export class Terminals {
     }
     this.#host = { kind: "connected", connection, pid: hello.pid };
     for (const record of hello.terminals) {
-      if (!this.#entries.has(record.id)) this.#add(record);
+      const known = this.#entries.get(record.id);
+      if (known === undefined) this.#add(record);
+      else if (known.number === undefined) this.#revive(known, record);
     }
     this.#options.log(
       how === "adopted"
