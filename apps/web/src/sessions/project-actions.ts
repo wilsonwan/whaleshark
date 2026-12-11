@@ -46,6 +46,17 @@ export const appFailures = {
   invalid: "The app could not read the server's answer",
 } as const;
 
+export const queueFullText = "The queue is full. Wait for a reply, or remove a queued message.";
+export const alreadySentText = "That message was already sent to the agent.";
+export const unsupportedText = "The agent does not offer this.";
+
+/** The text people read for the server's codes whose own message the app replaces. */
+export const failureTexts: Readonly<Record<string, string>> = {
+  [errorCode.queueFull]: queueFullText,
+  [errorCode.alreadySent]: alreadySentText,
+  [errorCode.unsupported]: unsupportedText,
+};
+
 export const pathRule = "Type a full path: one that starts with / or ~";
 export const nameRule = "A project's name is 1 to 100 characters, with no control characters";
 

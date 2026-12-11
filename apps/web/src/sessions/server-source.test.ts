@@ -1,14 +1,28 @@
 import { describe, expect, test, vi } from "vite-plus/test";
-import { itemExamples, timelineItemSchema, type Entity } from "@whaleshark/protocol";
+import {
+  agentsListResultSchema,
+  itemExamples,
+  timelineItemSchema,
+  type Entity,
+} from "@whaleshark/protocol";
 import { requestClosedText } from "../requests/model";
 import type { RequestOutcome } from "../desktop/server";
 import { connectedState, fakeServer, machine, socket } from "../test/server";
 import { chooseSource } from "./choose";
+import { noCapabilities } from "./data";
 import { createMockSource } from "./mock";
-import { appFailures, nameRule, pathRule } from "./project-actions";
+import {
+  alreadySentText,
+  appFailures,
+  nameRule,
+  pathRule,
+  queueFullText,
+  unsupportedText,
+} from "./project-actions";
 import {
   createServerSource,
   maxDetailFetches,
+  modelCallTimeoutMs,
   noSecretsYet,
   requestMissingText,
   requestUnshowableText,
@@ -510,6 +524,7 @@ describe("agents and starting a session", () => {
           version: "2.1.0",
           message: null,
           modes: null,
+          capabilities: noCapabilities,
         },
         {
           id: "other",
@@ -518,6 +533,7 @@ describe("agents and starting a session", () => {
           version: null,
           message: "Sign in, then try again.",
           modes: null,
+          capabilities: noCapabilities,
         },
         {
           id: "future",
@@ -526,6 +542,7 @@ describe("agents and starting a session", () => {
           version: "9",
           message: "Hm.",
           modes: null,
+          capabilities: noCapabilities,
         },
       ],
     });
@@ -1012,6 +1029,330 @@ describe("answering and the other actions", () => {
     });
     const listed = await result;
     expect(listed.ok && listed.value.map((agent) => agent.modes)).toEqual([modes, null]);
+  });
+});
+
+describe("the queue, models, compaction and the session's new fields", () => {
+  async function call<T>(
+    act: (source: Awaited<ReturnType<typeof connected>>["source"]) => Promise<T>,
+  ) {
+    const { fake, source } = await connected();
+    fake.requests.length = 0;
+    const result = act(source);
+    return { fake, source, result };
+  }
+  const reply = (fake: Awaited<ReturnType<typeof connected>>["fake"], result: object = {}) =>
+    fake.reply({ outcome: "result", connection: 1, result: result as never });
+  const refuse = (
+    fake: Awaited<ReturnType<typeof connected>>["fake"],
+    code: string,
+    message = "The server's own text.",
+  ) => fake.reply({ outcome: "error", code, message });
+
+  test("a session's queue, model, thinking level and context come from the directory", async () => {
+    const { fake, source } = await connected();
+    fake.subscribed(1, {
+      epoch: "e1",
+      seq: 2,
+      reset: true,
+      entities: [
+        machine("forge", 1),
+        sessionEntity("s1", 2, {
+          queue: { count: 3, version: 7 },
+          model: "fake-large",
+          thinkingLevel: "high",
+          context: { used: 84_000, limit: 200_000 },
+        }),
+        sessionEntity("s2", 3),
+      ],
+    });
+    await flush();
+    const [first, second] = source.getState()!.sessions;
+    expect(first).toMatchObject({
+      queue: { count: 3, version: 7 },
+      model: "fake-large",
+      thinkingLevel: "high",
+      context: { used: 84_000, limit: 200_000 },
+    });
+    expect(second).toMatchObject({
+      queue: { count: 0, version: 0 },
+      model: null,
+      thinkingLevel: null,
+      context: null,
+    });
+  });
+
+  test("a change of only the queue version reaches the listener", async () => {
+    const { fake, source } = await connected();
+    fake.subscribed(1, {
+      epoch: "e1",
+      seq: 1,
+      reset: true,
+      entities: [sessionEntity("s1", 1, { queue: { count: 1, version: 1 } })],
+    });
+    await flush();
+    const listener = vi.fn();
+    source.subscribe(listener);
+    fake.changed(1, "e1", 1, 2, [sessionEntity("s1", 2, { queue: { count: 1, version: 2 } })]);
+    expect(listener).toHaveBeenCalledOnce();
+    expect(listener.mock.calls[0]![0].sessions[0].queue).toEqual({ count: 1, version: 2 });
+  });
+
+  test("listing agents maps the capabilities, and an agent with none or a missing key has them false", async () => {
+    const { fake, result } = await call((source) => source.listAgents());
+    const base = { state: "ready", version: null, message: null };
+    reply(
+      fake,
+      agentsListResultSchema.parse({
+        agents: [
+          {
+            ...base,
+            id: "a",
+            name: "A",
+            capabilities: { steer: true, models: true, compact: true, contextUsage: true },
+          },
+          { ...base, id: "b", name: "B", capabilities: { steer: true } },
+          { ...base, id: "c", name: "C" },
+        ],
+      }),
+    );
+    const listed = await result;
+    expect(listed.ok && listed.value.map((agent) => agent.capabilities)).toEqual([
+      { steer: true, models: true, compact: true, contextUsage: true },
+      { steer: true, models: false, compact: false, contextUsage: false },
+      noCapabilities,
+    ]);
+  });
+
+  test.each(["start", "steer", "queue"] as const)(
+    "send with %s calls sessions.send, leaving out the default delivery",
+    async (delivery) => {
+      const { fake, result } = await call((source) => source.send("s1", "Hello", delivery));
+      expect(fake.requests[0]).toMatchObject({ method: "sessions.send" });
+      expect(fake.requests[0]!.params).toEqual(
+        delivery === "start"
+          ? { session: "s1", text: "Hello" }
+          : { session: "s1", text: "Hello", delivery },
+      );
+      expect(fake.requests[0]!.options).toBeUndefined();
+      reply(fake);
+      expect(await result).toEqual({ ok: true, value: undefined });
+    },
+  );
+
+  test("the queue maps its entries, an unknown kind to unknown", async () => {
+    const { fake, result } = await call((source) => source.queue("s1"));
+    expect(fake.requests[0]).toMatchObject({ method: "sessions.queue", params: { session: "s1" } });
+    reply(fake, {
+      entries: [
+        { id: "q1", kind: "follow-up", text: "One", at: 10 },
+        { id: "q2", kind: "steer", text: "Two", at: 20 },
+        { id: "q3", kind: "a-kind-from-later", text: "Three", at: 30 },
+      ],
+    });
+    expect(await result).toEqual({
+      ok: true,
+      value: [
+        { id: "q1", kind: "follow-up", text: "One", at: 10 },
+        { id: "q2", kind: "steer", text: "Two", at: 20 },
+        { id: "q3", kind: "unknown", text: "Three", at: 30 },
+      ],
+    });
+  });
+
+  test("unqueue calls sessions.unqueue with the entry", async () => {
+    const { fake, result } = await call((source) => source.unqueue("s1", "q1"));
+    expect(fake.requests[0]).toMatchObject({
+      method: "sessions.unqueue",
+      params: { session: "s1", entry: "q1" },
+    });
+    reply(fake);
+    expect(await result).toEqual({ ok: true, value: undefined });
+  });
+
+  test("unqueue of an entry the server no longer holds says it was already sent", async () => {
+    const { fake, result } = await call((source) => source.unqueue("s1", "q1"));
+    refuse(fake, "not_found", "The session has no queued message with the id q1");
+    expect(await result).toEqual({
+      ok: false,
+      failure: { code: "not_found", message: alreadySentText },
+    });
+  });
+
+  test.each([
+    ["queue_full", queueFullText],
+    ["already_sent", alreadySentText],
+    ["unsupported", unsupportedText],
+  ])("a %s error carries the app's text and the server's code", async (code, text) => {
+    for (const act of [
+      (source: ReturnType<typeof createServerSource>) => source.send("s1", "Hi", "queue"),
+      (source: ReturnType<typeof createServerSource>) => source.unqueue("s1", "q1"),
+      (source: ReturnType<typeof createServerSource>) => source.compact("s1"),
+    ]) {
+      const { fake, result } = await call(act);
+      refuse(fake, code);
+      expect(await result).toEqual({ ok: false, failure: { code, message: text } });
+    }
+  });
+
+  test("a model_unavailable error and any other keep the server's message", async () => {
+    const { fake, result } = await call((source) => source.setModel("s1", "refuse-it", null));
+    refuse(fake, "model_unavailable", "The agent refused the model refuse-it.");
+    expect(await result).toEqual({
+      ok: false,
+      failure: { code: "model_unavailable", message: "The agent refused the model refuse-it." },
+    });
+    const busy = await call((source) => source.compact("s1"));
+    refuse(busy.fake, "session_busy", "The session is working on a turn.");
+    expect(await busy.result).toEqual({
+      ok: false,
+      failure: { code: "session_busy", message: "The session is working on a turn." },
+    });
+  });
+
+  test("listing models maps each model, with the slow-call timeout", async () => {
+    const { fake, result } = await call((source) => source.listModels("fake"));
+    expect(fake.requests[0]).toMatchObject({
+      method: "agents.models",
+      params: { agent: "fake" },
+      options: { timeoutMs: modelCallTimeoutMs },
+    });
+    reply(fake, {
+      models: [
+        {
+          id: "fake-small",
+          name: "Fake small",
+          description: null,
+          default: false,
+          thinkingLevels: [],
+          defaultThinkingLevel: null,
+        },
+        {
+          id: "fake-large",
+          name: "Fake large",
+          description: "The larger one",
+          default: true,
+          thinkingLevels: [
+            { id: "low", name: "Low" },
+            { id: "high", name: "High" },
+          ],
+          defaultThinkingLevel: "low",
+        },
+      ],
+    });
+    expect(await result).toEqual({
+      ok: true,
+      value: [
+        { id: "fake-small", name: "Fake small", description: null, isDefault: false, levels: [] },
+        {
+          id: "fake-large",
+          name: "Fake large",
+          description: "The larger one",
+          isDefault: true,
+          levels: [
+            { id: "low", name: "Low" },
+            { id: "high", name: "High" },
+          ],
+        },
+      ],
+    });
+  });
+
+  test("set model sends both values, null for a default, with the slow-call timeout", async () => {
+    const chosen = await call((source) => source.setModel("s1", "fake-large", "high"));
+    expect(chosen.fake.requests[0]).toMatchObject({
+      method: "sessions.setModel",
+      params: { session: "s1", model: "fake-large", thinkingLevel: "high" },
+      options: { timeoutMs: modelCallTimeoutMs },
+    });
+    reply(chosen.fake);
+    expect(await chosen.result).toEqual({ ok: true, value: undefined });
+    const unset = await call((source) => source.setModel("s1", null, null));
+    expect(unset.fake.requests[0]!.params).toEqual({
+      session: "s1",
+      model: null,
+      thinkingLevel: null,
+    });
+  });
+
+  test("compact calls sessions.compact with the default timeout", async () => {
+    const { fake, result } = await call((source) => source.compact("s1"));
+    expect(fake.requests[0]).toMatchObject({
+      method: "sessions.compact",
+      params: { session: "s1" },
+    });
+    expect(fake.requests[0]!.options).toBeUndefined();
+    reply(fake);
+    expect(await result).toEqual({ ok: true, value: undefined });
+  });
+
+  test("starting passes the model and the level, and leaves each out when null", async () => {
+    const both = await call((source) =>
+      source.startSession({
+        project: "p1",
+        agent: "fake",
+        text: "Hi",
+        mode: "ask",
+        model: "fake-large",
+        thinkingLevel: "high",
+      }),
+    );
+    expect(both.fake.requests[0]).toMatchObject({
+      method: "sessions.start",
+      params: {
+        project: "p1",
+        agent: "fake",
+        mode: "ask",
+        model: "fake-large",
+        thinkingLevel: "high",
+      },
+      options: { timeoutMs: modelCallTimeoutMs },
+    });
+    const modelOnly = await call((source) =>
+      source.startSession({
+        project: "p1",
+        agent: "fake",
+        text: "Hi",
+        mode: null,
+        model: "fake-small",
+        thinkingLevel: null,
+      }),
+    );
+    expect(modelOnly.fake.requests[0]!.params).toEqual({
+      project: "p1",
+      agent: "fake",
+      model: "fake-small",
+    });
+    const neither = await call((source) =>
+      source.startSession({
+        project: "p1",
+        agent: "fake",
+        text: "Hi",
+        mode: null,
+        model: null,
+        thinkingLevel: null,
+      }),
+    );
+    expect(neither.fake.requests[0]!.params).toEqual({ project: "p1", agent: "fake" });
+    expect(neither.fake.requests[0]!.options).toBeUndefined();
+  });
+
+  test("a start refused for its model reports no session, with the server's message", async () => {
+    const { fake, result } = await call((source) =>
+      source.startSession({
+        project: "p1",
+        agent: "fake",
+        text: "Hi",
+        mode: null,
+        model: "nope",
+        thinkingLevel: null,
+      }),
+    );
+    refuse(fake, "model_unavailable", "The agent does not list the model nope.");
+    expect(await result).toEqual({
+      outcome: "not-started",
+      failure: { code: "model_unavailable", message: "The agent does not list the model nope." },
+    });
   });
 });
 

@@ -51,7 +51,18 @@ export function timelineItem(item: ServerItem): TimelineItem {
         ...(trusted !== undefined && { trusted }),
       } as RequestItem;
     }
-    case "compaction":
+    case "compaction": {
+      const compaction = {
+        ...fields,
+        kind: "compaction" as const,
+        automatic: item.trigger === "auto",
+        tokensBefore: item.tokensBefore,
+        tokensAfter: item.tokensAfter,
+      };
+      return item.status === "failed"
+        ? { ...compaction, status: "failed", error: item.error ?? "" }
+        : { ...compaction, status: item.status };
+    }
     case "notice":
     case "unknown":
       return { ...fields, kind: "unknown" };

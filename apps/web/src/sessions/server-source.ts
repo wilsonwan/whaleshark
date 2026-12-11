@@ -9,7 +9,7 @@ import type {
   SessionEntity,
   TimelineChanged,
 } from "@whaleshark/protocol";
-import { settingsEntityId } from "@whaleshark/protocol";
+import { errorCode, settingsEntityId } from "@whaleshark/protocol";
 import type {
   DesktopServer,
   RequestOutcome,
@@ -31,7 +31,16 @@ import type {
 } from "./data";
 import { noCapabilities } from "./data";
 import type { Project, Session, SessionState } from "./model";
-import { appFailures, checkName, checkPath, failed, ok, type Outcome } from "./project-actions";
+import {
+  alreadySentText,
+  appFailures,
+  checkName,
+  checkPath,
+  failed,
+  failureTexts,
+  ok,
+  type Outcome,
+} from "./project-actions";
 import { requestDetails, timelineItem } from "./server-items";
 
 /*
@@ -52,6 +61,13 @@ export const requestUnshowableText = "This request needs a newer version of the 
 
 /** The most fetches of a request's details at once. */
 export const maxDetailFetches = 4;
+
+/**
+  How long the main process waits for a call that reads an agent's models, which the server may
+  take 30 seconds over, and for a switch of model, which may follow that listing with 10 seconds
+  more.
+*/
+export const modelCallTimeoutMs = 60_000;
 
 /** The wait before subscribing again after a subscription that failed on a live connection. */
 export const subscribeRetryMs = 5000;
@@ -389,19 +405,25 @@ export function createServerSource(server: DesktopServer): ServerSource {
   });
 
   const noSessions = () => Promise.reject(new Error(noSessionsYet));
-  const notYet = () => Promise.resolve(failed<never>("Not built yet"));
 
   /** Calls a method, and turns its outcome into the action's. */
   async function call<M extends MethodName, T>(
     method: M,
     params: Params<M>,
     value: (result: Result<M>) => T,
+    timeoutMs?: number,
   ): Promise<Outcome<T>> {
-    const outcome = await server.request(method, params);
+    const outcome = await server.request(
+      method,
+      params,
+      timeoutMs === undefined ? undefined : { timeoutMs },
+    );
     if (outcome.outcome === "result") return ok(value(outcome.result));
     if (outcome.outcome === "error") {
       return failed(
-        outcome.code === "request_closed" ? requestClosedText : outcome.message,
+        outcome.code === "request_closed"
+          ? requestClosedText
+          : (failureTexts[outcome.code] ?? outcome.message),
         outcome.code,
       );
     }
@@ -456,11 +478,25 @@ export function createServerSource(server: DesktopServer): ServerSource {
     return entry.result;
   }
 
-  async function startSession({ project, agent, text, mode }: StartRequest): Promise<StartOutcome> {
+  async function startSession({
+    project,
+    agent,
+    text,
+    mode,
+    model,
+    thinkingLevel,
+  }: StartRequest): Promise<StartOutcome> {
     const started = await call(
       "sessions.start",
-      mode === null ? { project, agent } : { project, agent, mode },
+      {
+        project,
+        agent,
+        ...(mode !== null && { mode }),
+        ...(model !== null && { model }),
+        ...(thinkingLevel !== null && { thinkingLevel }),
+      },
       (result) => result.session.id,
+      model === null ? undefined : modelCallTimeoutMs,
     );
     if (!started.ok) return { outcome: "not-started", failure: started.failure };
     const session = started.value;
@@ -507,12 +543,48 @@ export function createServerSource(server: DesktopServer): ServerSource {
     markRead: noSessions,
     markUnread: noSessions,
     send: (session, text, delivery) =>
-      call("sessions.send", { session, text, delivery }, () => undefined),
-    queue: notYet,
-    unqueue: notYet,
-    listModels: notYet,
-    setModel: notYet,
-    compact: notYet,
+      call(
+        "sessions.send",
+        delivery === "start" ? { session, text } : { session, text, delivery },
+        () => undefined,
+      ),
+    queue: (session) =>
+      call("sessions.queue", { session }, ({ entries }) =>
+        entries.map(({ id, kind, text, at }) => ({
+          id,
+          kind: kind === "steer" || kind === "follow-up" ? kind : "unknown",
+          text,
+          at,
+        })),
+      ),
+    unqueue: async (session, entry) => {
+      const outcome = await call("sessions.unqueue", { session, entry }, () => undefined);
+      return !outcome.ok && outcome.failure.code === errorCode.notFound
+        ? failed(alreadySentText, errorCode.notFound)
+        : outcome;
+    },
+    listModels: (agent) =>
+      call(
+        "agents.models",
+        { agent },
+        ({ models }) =>
+          models.map(({ id, name, description, default: isDefault, thinkingLevels }) => ({
+            id,
+            name,
+            description,
+            isDefault,
+            levels: thinkingLevels.map((level) => ({ id: level.id, name: level.name })),
+          })),
+        modelCallTimeoutMs,
+      ),
+    setModel: (session, model, thinkingLevel) =>
+      call(
+        "sessions.setModel",
+        { session, model, thinkingLevel },
+        () => undefined,
+        modelCallTimeoutMs,
+      ),
+    compact: (session) => call("sessions.compact", { session }, () => undefined),
     stop: (session) => call("sessions.stop", { session }, () => undefined),
     answer: (session, request, answer) => {
       if (answer.kind === "secret") return Promise.resolve(failed(noSecretsYet));
