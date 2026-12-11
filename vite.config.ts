@@ -15,6 +15,7 @@ export default defineConfig({
             "scripts/**/*.test.ts",
             "apps/*/src/**/*.test.{ts,tsx}",
             "packages/*/src/**/*.test.ts",
+            "tests/**/*.test.ts",
           ],
           exclude: [domTests],
         },

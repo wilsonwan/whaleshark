@@ -6,7 +6,7 @@ import {
   type ToolStatus,
 } from "../timeline/model";
 import { closeRecord, type Answer, type ClosedRecord, type Request } from "../requests/model";
-import type { SessionSource, SourceChange, SourceState } from "./data";
+import type { ConnectionStatus, SessionSource, SourceChange, SourceState } from "./data";
 import { mockAgent, type MockAgent, type ReplyContext } from "./mock-agent";
 import type { Project, Session, SessionState } from "./model";
 
@@ -88,6 +88,9 @@ export interface MockOptions {
   /** The agent that answers messages. The scripted mock agent unless a test gives its own. */
   agent?: MockAgent;
 }
+
+/** The mock source shows sample data, and is connected to no server. */
+const sampleConnection: ConnectionStatus = { source: "sample" };
 
 /** The author of a reply when the session has no agent message. */
 export const defaultAuthor = { author: "Mock agent", model: null } as const;
@@ -403,6 +406,9 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
 
   return {
     getState: () => state,
+    getConnection: () => sampleConnection,
+    subscribeConnection: () => () => {},
+    retryConnection: () => {},
     subscribe(listener) {
       listeners.add(listener);
       return () => {

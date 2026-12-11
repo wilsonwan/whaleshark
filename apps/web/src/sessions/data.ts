@@ -5,14 +5,16 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import type { ServerState } from "../desktop/server";
 import type { Answer } from "../requests/model";
 import type { TimelineItem, TimelinePage } from "../timeline/model";
 import type { Project, Session } from "./model";
 
 /*
-  The one data interface the UI reads projects, sessions and timelines through. A source fills it: in
-  this slice a mock source, later the server. The UI never changes its own copy of the
-  data. After an action it shows what the source reports.
+  The one data interface the UI reads projects, sessions and timelines through. A source fills
+  it: the server source in the desktop app, and the mock source in a plain browser and in tests.
+  The UI never changes its own copy of the data. After an action it shows what the source
+  reports.
 */
 
 export interface SourceState {
@@ -30,11 +32,33 @@ export interface SourceChange {
   removedSessions: readonly string[];
 }
 
+/** Where the data comes from, and the state of its connection. */
+export type ConnectionStatus =
+  /** Sample data, with no server: the mock source. */
+  | { source: "sample" }
+  | {
+      source: "server";
+      /** The state the main process reports. */
+      state: ServerState;
+      /** The machine's name, once the directory has given it. */
+      machine: string | null;
+      /** True while a subscription has replied on the current connection. */
+      live: boolean;
+      /** The server on the current connection does not know the directory. */
+      tooOld: boolean;
+    };
+
 export interface SessionSource {
   /** The current projects and sessions, or undefined while the source has delivered nothing. */
   getState: () => SourceState | undefined;
   /** Calls the listener after each change. Returns an unsubscribe. */
   subscribe: (listener: (change: SourceChange) => void) => () => void;
+  /** The state of the connection behind the data. */
+  getConnection: () => ConnectionStatus;
+  /** Calls the listener after each change of the connection's state. Returns an unsubscribe. */
+  subscribeConnection: (listener: () => void) => () => void;
+  /** Asks for a connection attempt now. */
+  retryConnection: () => void;
 
   pin: (id: string) => Promise<void>;
   unpin: (id: string) => Promise<void>;
@@ -95,6 +119,16 @@ export function useSource(): SessionSource {
 export function useSourceState(): SourceState | undefined {
   const source = useSource();
   return useSyncExternalStore(source.subscribe, source.getState, source.getState);
+}
+
+/** The state of the connection behind the source's data. */
+export function useConnection(): ConnectionStatus {
+  const source = useSource();
+  return useSyncExternalStore(
+    source.subscribeConnection,
+    source.getConnection,
+    source.getConnection,
+  );
 }
 
 /** A project's name, or "Unknown project" when the source does not list it. */

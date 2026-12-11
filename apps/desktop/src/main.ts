@@ -1,7 +1,12 @@
 import { app, BrowserWindow, ipcMain, screen, shell } from "electron";
+import { homedir } from "node:os";
 import { join } from "node:path";
+import { dataDirFromArgs, displayPath, socketPathFor } from "./data-dir";
 import { windowOpenHandler } from "./links";
+import { installServerBridge } from "./server-bridge";
+import { ServerConnection } from "./server-connection";
 import { installSmokeChecks } from "./smoke";
+import { socketCarrier } from "./socket-carrier";
 import { windowOptions } from "./window";
 import { installWindowControls } from "./window-controls";
 
@@ -9,6 +14,21 @@ const smoke = process.argv.includes("--smoke");
 // The smoke check starts from empty storage, so it sees the default appearance.
 const smokeUserData = app.commandLine.getSwitchValue("smoke-user-data");
 if (smoke && smokeUserData) app.setPath("userData", smokeUserData);
+
+// One connection to the server for the life of the app, opened before the window loads. The
+// app never starts a server, and never creates or removes the data folder or the socket.
+const home = homedir();
+const socketPath = socketPathFor(dataDirFromArgs(process.argv, process.cwd(), home));
+const shownSocket = displayPath(socketPath, home);
+const connection = new ServerConnection({
+  openCarrier: socketCarrier(socketPath, shownSocket),
+  socket: shownSocket,
+  app: { name: "whaleshark-desktop", version: app.getVersion() },
+  log: (line) => console.error(line),
+});
+connection.start();
+// Quitting never waits on the server.
+app.on("will-quit", () => connection.close());
 
 function fail(reason: unknown) {
   console.error(reason);
@@ -18,6 +38,7 @@ async function openWindow() {
   const workArea = screen.getPrimaryDisplay().workAreaSize;
   const window = new BrowserWindow(windowOptions(join(__dirname, "preload.cjs"), smoke, workArea));
   installWindowControls(ipcMain, window);
+  installServerBridge(ipcMain, window, connection);
   window.webContents.setWindowOpenHandler(windowOpenHandler((url) => shell.openExternal(url)));
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   if (smoke) installSmokeChecks(window, fail, () => app.exit(0));

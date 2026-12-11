@@ -1,0 +1,253 @@
+import { describe, expect, test, vi } from "vite-plus/test";
+import { connectedState, fakeServer, machine, socket } from "../test/server";
+import { chooseSource } from "./choose";
+import { createMockSource } from "./mock";
+import { createServerSource, noSessionsYet, subscribeRetryMs } from "./server-source";
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** A source on a fake server part that is connected as connection 1. */
+async function connected() {
+  const fake = fakeServer(connectedState(1));
+  const source = createServerSource(fake.server);
+  await flush();
+  return { fake, source };
+}
+
+function machineName(source: ReturnType<typeof createServerSource>) {
+  const status = source.getConnection();
+  return status.source === "server" ? status.machine : undefined;
+}
+
+describe("subscribing", () => {
+  test("reads the state, subscribes with no cursor, and reports an empty directory once it replies", async () => {
+    const { fake, source } = await connected();
+    expect(fake.requests).toHaveLength(1);
+    expect(fake.requests[0]).toMatchObject({ method: "directory.subscribe", params: {} });
+    expect(source.getState()).toBeUndefined();
+    const listener = vi.fn();
+    source.subscribe(listener);
+    fake.subscribed(1, { epoch: "e1", seq: 3, reset: true, entities: [machine("forge", 1)] });
+    await flush();
+    expect(source.getState()).toEqual({ projects: [], sessions: [] });
+    expect(listener).toHaveBeenCalledOnce();
+    expect(source.cursor).toEqual({ epoch: "e1", seq: 3 });
+    expect(source.getConnection()).toMatchObject({
+      source: "server",
+      machine: "forge",
+      live: true,
+      tooOld: false,
+    });
+  });
+
+  test("a reset replaces what the source holds", async () => {
+    const { fake, source } = await connected();
+    fake.subscribed(1, { epoch: "e1", seq: 1, reset: true, entities: [machine("old", 1, "a")] });
+    await flush();
+    fake.setState({ state: "not-running", connectedBefore: true, socket });
+    fake.setState(connectedState(2));
+    expect(fake.requests[0]).toMatchObject({ params: { cursor: { epoch: "e1", seq: 1 } } });
+    fake.subscribed(2, { epoch: "e2", seq: 1, reset: true, entities: [machine("new", 1, "b")] });
+    await flush();
+    expect(machineName(source)).toBe("new");
+    expect(source.cursor).toEqual({ epoch: "e2", seq: 1 });
+  });
+
+  test("a catch-up applies the entities it carries", async () => {
+    const { fake, source } = await connected();
+    fake.subscribed(1, { epoch: "e1", seq: 1, reset: true, entities: [machine("old", 1)] });
+    await flush();
+    fake.setState(connectedState(2));
+    fake.subscribed(2, { epoch: "e1", seq: 4, reset: false, entities: [machine("renamed", 4)] });
+    await flush();
+    expect(machineName(source)).toBe("renamed");
+    expect(source.cursor).toEqual({ epoch: "e1", seq: 4 });
+  });
+
+  test("an unknown kind is ignored", async () => {
+    const { fake, source } = await connected();
+    // The protocol's schemas leave out an unknown kind before the source sees it; the source
+    // keeps only machines in any case.
+    fake.subscribed(1, {
+      epoch: "e1",
+      seq: 2,
+      reset: true,
+      entities: [machine("forge", 1), { kind: "project", id: "p", seq: 2, data: {} } as never],
+    });
+    await flush();
+    expect(machineName(source)).toBe("forge");
+    expect(source.getState()).toEqual({ projects: [], sessions: [] });
+  });
+
+  test("unknown_method means the server is too old, and the call is not repeated on that connection", async () => {
+    const { fake, source } = await connected();
+    fake.reply({ outcome: "error", code: "unknown_method", message: "No such method" });
+    await flush();
+    expect(source.getConnection()).toMatchObject({ tooOld: true, live: false });
+    expect(source.getState()).toBeUndefined();
+    fake.changed(1, "e1", 0, 1);
+    await flush();
+    expect(fake.requests).toHaveLength(0);
+    // A new connection asks again.
+    fake.setState(connectedState(2));
+    expect(fake.requests).toHaveLength(1);
+    expect(source.getConnection()).toMatchObject({ tooOld: false });
+  });
+
+  test("a subscription cut by a lost connection is made again on the next connection", async () => {
+    const { fake, source } = await connected();
+    fake.reply({ outcome: "failure", reason: "connection_lost" });
+    await flush();
+    expect(fake.requests).toHaveLength(0);
+    fake.setState(connectedState(2));
+    expect(fake.requests).toHaveLength(1);
+    expect(source.getState()).toBeUndefined();
+  });
+
+  test("a subscription that times out is made again after a wait", async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = fakeServer(connectedState(1));
+      createServerSource(fake.server);
+      await vi.advanceTimersByTimeAsync(0);
+      fake.reply({ outcome: "failure", reason: "timeout" });
+      await vi.advanceTimersByTimeAsync(subscribeRetryMs - 1);
+      expect(fake.requests).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fake.requests).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("events", () => {
+  async function subscribedAt(seq: number) {
+    const context = await connected();
+    context.fake.subscribed(1, { epoch: "e1", seq, reset: true, entities: [machine("a", seq)] });
+    await flush();
+    return context;
+  }
+
+  test("an event that follows on applies, and the source then holds its seq", async () => {
+    const { fake, source } = await subscribedAt(2);
+    fake.changed(1, "e1", 2, 3, [machine("b", 3)]);
+    expect(machineName(source)).toBe("b");
+    expect(source.cursor).toEqual({ epoch: "e1", seq: 3 });
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  test("an event at or below the source's seq is ignored", async () => {
+    const { fake, source } = await subscribedAt(5);
+    fake.changed(1, "e1", 4, 5, [machine("stale", 5)]);
+    fake.changed(1, "e1", 2, 3, [machine("older", 3)]);
+    expect(machineName(source)).toBe("a");
+    expect(source.cursor).toEqual({ epoch: "e1", seq: 5 });
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  test("a gap subscribes again with the cursor", async () => {
+    const { fake, source } = await subscribedAt(2);
+    fake.changed(1, "e1", 3, 4, [machine("far", 4)]);
+    expect(machineName(source)).toBe("a");
+    expect(fake.requests).toHaveLength(1);
+    expect(fake.requests[0]!.params).toEqual({ cursor: { epoch: "e1", seq: 2 } });
+  });
+
+  test("an event of another epoch subscribes again", async () => {
+    const { fake } = await subscribedAt(2);
+    fake.changed(1, "e2", 2, 3);
+    expect(fake.requests).toHaveLength(1);
+  });
+
+  test("a malformed event is a failure: the source subscribes again", async () => {
+    const { fake, source } = await subscribedAt(2);
+    fake.emit({ kind: "invalid" });
+    expect(fake.requests).toHaveLength(1);
+    expect(source.cursor).toEqual({ epoch: "e1", seq: 2 });
+  });
+
+  test("an event for an earlier connection is ignored", async () => {
+    const { fake, source } = await subscribedAt(2);
+    fake.setState(connectedState(2));
+    fake.subscribed(2, { epoch: "e1", seq: 2, reset: false, entities: [] });
+    await flush();
+    fake.changed(1, "e1", 2, 3, [machine("from 1", 3)]);
+    fake.changed(1, "e1", 9, 10);
+    expect(machineName(source)).toBe("a");
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  test("events that arrive before the reply are held, then judged", async () => {
+    const { fake, source } = await connected();
+    fake.changed(1, "e1", 1, 2, [machine("b", 2)]);
+    fake.changed(1, "e1", 2, 3, [machine("c", 3)]);
+    fake.changed(1, "e1", 3, 4, [machine("d", 4)]);
+    fake.subscribed(1, { epoch: "e1", seq: 2, reset: true, entities: [machine("b", 2)] });
+    await flush();
+    // The first is already in the reply, the others follow on.
+    expect(machineName(source)).toBe("d");
+    expect(source.cursor).toEqual({ epoch: "e1", seq: 4 });
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  test("a held event that shows a gap subscribes again", async () => {
+    const { fake } = await connected();
+    fake.changed(1, "e1", 5, 6);
+    fake.subscribed(1, { epoch: "e1", seq: 2, reset: true, entities: [] });
+    await flush();
+    expect(fake.requests).toHaveLength(1);
+    expect(fake.requests[0]!.params).toEqual({ cursor: { epoch: "e1", seq: 2 } });
+  });
+});
+
+describe("the connection", () => {
+  test("a lost connection keeps the data and the cursor, and marks it not live", async () => {
+    const { fake, source } = await connected();
+    fake.subscribed(1, { epoch: "e1", seq: 2, reset: true, entities: [machine("forge", 2)] });
+    await flush();
+    fake.setState({ state: "not-running", connectedBefore: true, socket });
+    expect(source.getState()).toEqual({ projects: [], sessions: [] });
+    expect(source.cursor).toEqual({ epoch: "e1", seq: 2 });
+    expect(source.getConnection()).toMatchObject({ machine: "forge", live: false });
+    fake.setState(connectedState(2));
+    expect(source.getConnection()).toMatchObject({ live: false });
+    fake.subscribed(2, { epoch: "e1", seq: 2, reset: false, entities: [] });
+    await flush();
+    expect(source.getConnection()).toMatchObject({ live: true });
+  });
+
+  test("a state change reported while the first read is on its way wins", async () => {
+    const fake = fakeServer({ state: "not-running", connectedBefore: false, socket });
+    const source = createServerSource(fake.server);
+    fake.setState(connectedState(1));
+    await flush();
+    expect(source.getConnection()).toMatchObject({ state: { state: "connected" } });
+  });
+
+  test("try again asks the server part to retry", () => {
+    const fake = fakeServer();
+    createServerSource(fake.server).retryConnection();
+    expect(fake.retry).toHaveBeenCalledOnce();
+  });
+
+  test("every session action fails, because the server has no sessions yet", async () => {
+    const { source } = await connected();
+    await expect(source.pin("s")).rejects.toThrow(noSessionsYet);
+    await expect(source.send("s", "hello")).rejects.toThrow(noSessionsYet);
+    await expect(source.fetchTimeline("s")).rejects.toThrow(noSessionsYet);
+    await expect(source.answer("s", "r", { kind: "deny" } as never)).rejects.toThrow(noSessionsYet);
+  });
+});
+
+describe("choosing the source", () => {
+  test("uses the server source with a valid server part, and the mock source without one", () => {
+    const mock = vi.fn(() => createMockSource({ projects: [], sessions: [] }));
+    const server = chooseSource({ server: fakeServer().server }, mock);
+    expect(server.getConnection().source).toBe("server");
+    expect(mock).not.toHaveBeenCalled();
+    const sample = chooseSource({}, mock);
+    expect(sample.getConnection()).toEqual({ source: "sample" });
+    expect(mock).toHaveBeenCalledOnce();
+  });
+});

@@ -1,6 +1,10 @@
+// First, so that zod loads without generating code: see jitless.ts.
+import "./jitless";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { startupDesktop } from "./desktop/desktop";
 import { initLayout } from "./layout/layout";
+import { chooseSource } from "./sessions/choose";
 import { createMockSource } from "./sessions/mock";
 import { sampleSet } from "./sessions/sample";
 import { initAppearance } from "./theme/appearance";
@@ -8,8 +12,8 @@ import "./style.css";
 
 initAppearance();
 initLayout();
-// The only source in this slice, in the plain browser and in the desktop app. It delivers
+// The server in the desktop app, and sample data in a plain browser. The mock source delivers
 // its first state as it is made, before the first render.
-const source = createMockSource(sampleSet(Date.now()));
+const source = chooseSource(startupDesktop, () => createMockSource(sampleSet(Date.now())));
 const root = document.getElementById("root");
-if (root) createRoot(root).render(<App source={source} />);
+if (root) createRoot(root).render(<App desktop={startupDesktop} source={source} />);

@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { commandById, runCommand } from "../commands/registry";
+import { ConnectionButton } from "../connection/ConnectionButton";
 import type { DesktopWindow } from "../desktop/desktop";
 import { canGoBack, canGoForward, currentView, useHistory } from "../history/history";
 import {
@@ -227,13 +228,14 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
         </Button>
       </div>
       <SessionLists fallbackFocus={() => search.current} />
-      <div className="flex h-11.5 shrink-0 items-center justify-between border-t border-line px-2">
+      <div className="flex h-11.5 shrink-0 items-center gap-1 border-t border-line px-2">
         <IconButton
           label="Settings"
           icon={<Settings />}
           shortcut={settings.shortcut}
           onClick={() => runCommand(settings)}
         />
+        <ConnectionButton />
         <IconButton
           label={dark ? "Switch to light mode" : "Switch to dark mode"}
           icon={dark ? <Sun /> : <Moon />}

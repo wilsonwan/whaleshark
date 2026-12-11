@@ -6,7 +6,7 @@ import { useSyncExternalStore } from "react";
   focus goes back there when it closes, even when the palette hands over to settings.
 */
 
-export type SettingsPage = "general" | "shortcuts" | "projects";
+export type SettingsPage = "general" | "shortcuts" | "connections" | "projects";
 
 export interface Overlays {
   palette: boolean;

@@ -1,6 +1,35 @@
 import { contextBridge, ipcRenderer } from "electron";
+import { serverChannels } from "./server-channels";
 import { checkShell } from "./smoke-page";
 import { windowChannels } from "./window-channels";
+
+/** Subscribes a page listener to a channel. A listener that is not a function is ignored. */
+function listen(channel: string, listener: unknown): () => void {
+  if (typeof listener !== "function") return () => {};
+  const forward = (_event: unknown, value: unknown) => listener(value);
+  ipcRenderer.on(channel, forward);
+  return () => {
+    ipcRenderer.off(channel, forward);
+  };
+}
+
+/*
+  Events go to every listener the page added, and are then acknowledged, so the main process
+  knows how many the page still has to work through.
+*/
+const eventListeners = new Set<(event: unknown) => void>();
+ipcRenderer.on(serverChannels.event, (_event, value: unknown) => {
+  for (const listener of eventListeners) {
+    try {
+      listener(value);
+    } catch (error) {
+      queueMicrotask(() => {
+        throw error;
+      });
+    }
+  }
+  ipcRenderer.send(serverChannels.acknowledge, 1);
+});
 
 /*
   The desktop interface. The web app reads it from window.whaleshark. Only plain functions
@@ -18,6 +47,21 @@ contextBridge.exposeInMainWorld("whaleshark", {
       ipcRenderer.on(windowChannels.maximisedChanged, forward);
       return () => {
         ipcRenderer.off(windowChannels.maximisedChanged, forward);
+      };
+    },
+  },
+  server: {
+    getState: () => ipcRenderer.invoke(serverChannels.getState),
+    request: (method: unknown, params: unknown) =>
+      ipcRenderer.invoke(serverChannels.request, method, params),
+    retry: () => ipcRenderer.send(serverChannels.retry),
+    onStateChange: (listener: unknown) => listen(serverChannels.stateChanged, listener),
+    onEvent: (listener: unknown) => {
+      if (typeof listener !== "function") return () => {};
+      const added = (event: unknown) => listener(event);
+      eventListeners.add(added);
+      return () => {
+        eventListeners.delete(added);
       };
     },
   },

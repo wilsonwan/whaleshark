@@ -9,6 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { ConnectionNotice } from "../connection/ConnectionNotice";
 import { currentView, useHistory } from "../history/history";
 import { toggleDrawer, useLayout, type Drawer } from "../layout/layout";
 import { Badge } from "../ui/Badge";
@@ -327,6 +328,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         {/* The scroll content is as wide as its widest child. Containment keeps a long title
             from widening it, so the title is cut instead. */}
         <div className="[contain:inline-size]">
+          {state === undefined ? <ConnectionNotice /> : null}
           {empty ? <p className="px-4 py-2 text-muted">No sessions yet</p> : null}
           {needsYou.length > 0 ? (
             <section

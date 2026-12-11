@@ -1,6 +1,13 @@
 import { spawnSync } from "node:child_process";
+import { homedir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { createServer } from "vite-plus";
+import { devDataDir } from "./dev-instance.ts";
 import { runElectron } from "./electron-process.ts";
+
+// The app connects to this checkout's development instance, which `pnpm dev:server` runs. It
+// does not start it.
+const dataDir = devDataDir(fileURLToPath(new URL("..", import.meta.url)), homedir());
 
 const build = spawnSync("pnpm", ["--filter", "@whaleshark/desktop", "build"], {
   stdio: "inherit",
@@ -12,7 +19,11 @@ try {
   await server.listen();
   const url = server.resolvedUrls?.local[0];
   if (!url) throw new Error("The web dev server has no local URL");
-  process.exitCode = await runElectron([`--web-dev-port=${new URL(url).port}`]);
+  console.log(`Data folder: ${dataDir}`);
+  process.exitCode = await runElectron([
+    `--web-dev-port=${new URL(url).port}`,
+    `--data-dir=${dataDir}`,
+  ]);
 } finally {
   await server.close();
 }
