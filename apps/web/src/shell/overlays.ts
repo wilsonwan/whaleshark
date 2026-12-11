@@ -6,7 +6,7 @@ import { useSyncExternalStore } from "react";
   focus goes back there when it closes, even when the palette hands over to settings.
 */
 
-export type SettingsPage = "general" | "shortcuts" | "connections" | "projects";
+export type SettingsPage = "general" | "shortcuts" | "connections" | "projects" | "dictation";
 
 /** Where the Add project dialog was opened from: the Projects page, or anywhere else. */
 export type AddProjectFrom = "projects" | "elsewhere";

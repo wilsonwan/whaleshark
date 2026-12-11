@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { vi } from "vite-plus/test";
 import { App } from "../App";
 import type { Desktop, DesktopWindow } from "../desktop/desktop";
+import { createMockDictationSource } from "../dictation/mock-source";
+import { DictationProvider, type DictationSource } from "../dictation/source";
 import { resetHistory } from "../history/history";
 import { initLayout } from "../layout/layout";
 import { resetNewSession } from "../new-session/memory";
@@ -74,11 +76,13 @@ export function renderApp({
   width = 1440,
   height = 900,
   source = createMockSource({ projects: [], sessions: [] }),
+  dictation = createMockDictationSource({ ticker: () => () => {} }),
 }: {
   desktop?: Desktop;
   width?: number;
   height?: number;
   source?: SessionSource;
+  dictation?: DictationSource;
 } = {}) {
   setWindowSize(width, height, false);
   resetOverlays();
@@ -87,6 +91,10 @@ export function renderApp({
   initAppearance();
   initLayout();
   const user = userEvent.setup();
-  const result = render(<App desktop={desktop} source={source} />);
+  const result = render(
+    <DictationProvider source={dictation}>
+      <App desktop={desktop} source={source} />
+    </DictationProvider>,
+  );
   return { user, source, ...result };
 }
