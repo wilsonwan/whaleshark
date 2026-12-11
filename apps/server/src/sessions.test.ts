@@ -26,6 +26,7 @@ import {
   idleCloseMs,
   maxSessions,
   modeSwitchMs,
+  lateSwitchText,
   noErrorGiven,
   Sessions,
   stopTimeoutMs,
@@ -2168,11 +2169,106 @@ describe("switching a session's mode", () => {
     });
     expect(storedMode(db, id)).toBe("full-access");
     expect(directory.seq).toBe(seq);
-    pending[0]?.settle({ outcome: "switched" });
-    await tick();
-    expect(storedMode(db, id)).toBe("full-access");
-    expect(directory.seq).toBe(seq);
     expect(logs.some((line) => line.startsWith("Set the mode"))).toBe(false);
+  });
+
+  describe("a switch that finishes after the call gave up on it", () => {
+    const timedOut = async (context: ReturnType<typeof setup>, id: string) => {
+      const failure = failureOf(context.sessions.setMode({ session: id, mode: "full-access" }));
+      context.clock.advance(modeSwitchMs);
+      expect((await failure).code).toBe("timed_out");
+    };
+
+    test("one that switched closes the adapter session once, so the next send opens in the stored mode", async () => {
+      const context = setup({ defaultMode: "ask" });
+      const { sessions, running, manual, pending, db, opened, items, state, logs } = context;
+      manual.switches = true;
+      const id = await running();
+      await timedOut(context, id);
+      expect(opened[0]?.closes).toBe(0);
+      pending[0]?.settle({ outcome: "switched" });
+      await tick();
+      expect(opened[0]?.closes).toBe(1);
+      expect(storedMode(db, id)).toBe("ask");
+      expect(shownMode(context, id)).toBe("ask");
+      expect(logs).toContain(
+        `Closed the agent of session ${id}: its mode switch finished after the server gave up on it`,
+      );
+      expect(state(id)).toBe("error");
+      expect(items(id).at(-1)).toMatchObject({
+        kind: "turn-end",
+        outcome: "failed",
+        error: lateSwitchText,
+      });
+      sessions.send({ session: id, text: "again" });
+      await tick();
+      expect(opened.map((record) => record.options.mode)).toEqual(["ask", "ask"]);
+      expect(opened[0]?.closes).toBe(1);
+    });
+
+    test("one that switched an idle adapter session closes it, and the session stays as its turn ended", async () => {
+      const context = setup({ defaultMode: "ask" });
+      const { running, manual, pending, report, opened, state } = context;
+      manual.switches = true;
+      const id = await running();
+      report({ type: "turn-ended", outcome: "done" });
+      await timedOut(context, id);
+      pending[0]?.settle({ outcome: "switched" });
+      await tick();
+      expect(opened[0]?.closes).toBe(1);
+      expect(state(id)).toBe("done");
+    });
+
+    test("one that switched an adapter session that was replaced closes nothing", async () => {
+      const context = setup({ defaultMode: "ask" });
+      const { sessions, running, manual, pending, report, opened } = context;
+      manual.switches = true;
+      const id = await running();
+      await timedOut(context, id);
+      report({ type: "exited", code: 1, signal: null });
+      sessions.send({ session: id, text: "again" });
+      await tick();
+      pending[0]?.settle({ outcome: "switched" });
+      await tick();
+      expect(opened.map((record) => record.closes)).toEqual([0, 0]);
+    });
+
+    test("a refusal or a failure closes, narrows and stores nothing", async () => {
+      for (const result of [
+        { outcome: "refused", text: "No." },
+        { outcome: "failed", text: "Gone." },
+      ] as const) {
+        const context = setup({ defaultMode: "ask" });
+        const { running, manual, pending, db, opened, modes, directory, state } = context;
+        manual.switches = true;
+        const id = await running();
+        await timedOut(context, id);
+        const seq = directory.seq;
+        pending[0]?.settle(result);
+        await tick();
+        expect(opened[0]?.closes).toBe(0);
+        expect(modes.offers("test", "full-access")).toBe(true);
+        expect(storedMode(db, id)).toBe("ask");
+        expect(state(id)).toBe("working");
+        expect(directory.seq).toBe(seq);
+      }
+    });
+
+    test("a rejection closes and stores nothing, and escalates nothing", async () => {
+      const context = setup({ defaultMode: "ask" });
+      const { running, manual, pending, db, opened, failed, logs } = context;
+      manual.switches = true;
+      const id = await running();
+      await timedOut(context, id);
+      pending[0]?.reject(new Error("The pipe broke"));
+      await tick();
+      expect(opened[0]?.closes).toBe(0);
+      expect(storedMode(db, id)).toBe("ask");
+      expect(failed).toEqual([]);
+      expect(logs).toContain(
+        `The late mode switch of session ${id} to full-access failed: "The pipe broke"`,
+      );
+    });
   });
 
   test("a timed-out switch does not narrow the agent, and the session can switch again", async () => {

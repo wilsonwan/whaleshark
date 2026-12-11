@@ -15,7 +15,7 @@ import {
   type Session,
   type SessionState,
 } from "@whaleshark/protocol";
-import type { AdapterEvent, AdapterSession, AgentAdapter } from "./adapter.ts";
+import type { AdapterEvent, AdapterSession, AgentAdapter, ModeSwitch } from "./adapter.ts";
 import { chooseMode, type AgentModes } from "./agent-modes.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { describeExit } from "./agent-process.ts";
@@ -144,6 +144,11 @@ interface Turn {
 }
 
 const trustChangedReason = "the trust of its project changed";
+const lateSwitchReason = "its mode switch finished after the server gave up on it";
+
+/** The error of a turn cut by a mode switch that finished after the server gave up on it. */
+export const lateSwitchText =
+  "The agent switched its mode after the server gave up waiting for it, so the agent was closed. Send the message again.";
 
 function modeNotOffered(agent: string, mode: PermissionMode): string {
   return `The agent ${quote(agent, 64)} does not offer the mode ${mode}`;
@@ -302,7 +307,9 @@ export class Sessions {
    * the adapter session to open, and only a switch it reports is stored. With none open, the mode
    * is stored at once, and the next open uses it. A refusal narrows the agent's modes. A switch
    * that failed, or that resolves after its adapter session closed, stores and narrows nothing and
-   * fails with `agent_unavailable`. One switch of a session runs at a time.
+   * fails with `agent_unavailable`. A switch that outlasts the 10 seconds and then succeeds closes
+   * its adapter session, so that the agent never runs in a mode the server did not store. One
+   * switch of a session runs at a time.
    */
   async setMode(params: ParsedParams<"sessions.setMode">): Promise<Result<"sessions.setMode">> {
     const live = this.#get(params.session);
@@ -328,8 +335,12 @@ export class Sessions {
         this.#storeMode(live, params.mode);
         return {};
       }
-      const result = await Promise.race([adapter.setMode(params.mode), deadline.expired]);
-      if (result === "timed-out") throw this.#switchTimedOut(params.mode);
+      const switching = adapter.setMode(params.mode);
+      const result = await Promise.race([switching, deadline.expired]);
+      if (result === "timed-out") {
+        this.#closeOnLateSwitch(live, adapter, switching, params.mode);
+        throw this.#switchTimedOut(params.mode);
+      }
       if (live.adapter !== adapter) {
         throw this.#switchFailed(live, params.mode, "The agent ended before it switched");
       }
@@ -599,6 +610,34 @@ export class Sessions {
       errorCode.timedOut,
       `The agent did not switch to the mode ${mode} within ${modeSwitchMs / 1000} seconds`,
     );
+  }
+
+  /**
+   * A switch the call gave up on may still take effect in the agent. When it does, the stored mode
+   * no longer says what the agent runs in, so the adapter session is closed and the next send
+   * opens the agent in the stored mode. A late refusal or failure changes nothing.
+   */
+  #closeOnLateSwitch(
+    live: Live,
+    adapter: AdapterSession,
+    switching: Promise<ModeSwitch>,
+    mode: PermissionMode,
+  ): void {
+    switching.then(
+      (late) => {
+        if (late.outcome === "switched") this.#guard(() => this.#closeSwitched(live, adapter));
+      },
+      (error: unknown) =>
+        this.#options.log(
+          `The late mode switch of session ${live.record.id} to ${mode} failed: ${quote(describe(error), 256)}`,
+        ),
+    );
+  }
+
+  #closeSwitched(live: Live, adapter: AdapterSession): void {
+    if (this.#closed || live.adapter !== adapter) return;
+    this.#closeAgent(live, lateSwitchReason);
+    this.#settle(live, { kind: "failed", error: lateSwitchText });
   }
 
   #switchFailed(live: Live, mode: PermissionMode, text: string): MethodError {
