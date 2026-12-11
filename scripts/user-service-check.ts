@@ -1,24 +1,44 @@
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync, rmdirSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { readManifest } from "../apps/server/src/bundle/manifest.ts";
 import { defaultDataDir, serverArgs, socketPathFor } from "../apps/server/src/paths.ts";
-import { ServiceManager, unitPath, type ServiceContext } from "../apps/server/src/service.ts";
+import {
+  programDir,
+  ServiceManager,
+  unitPath,
+  type ServiceContext,
+} from "../apps/server/src/service.ts";
 import { checkServer } from "../apps/server/src/check.ts";
 import { unitName } from "../apps/server/src/unit.ts";
 
+/** The server the check installs: this checkout, or a built bundle in a folder. */
+export type CheckedServer = { kind: "checkout" } | { kind: "bundle"; dir: string };
+
 /**
  * Checks the real user service on this machine: install, status, restart after a crash, stop,
- * start and uninstall. It refuses to run when the unit is already installed, and leaves the
- * machine as it found it, apart from the data folder and lingering. It throws on the first
- * failure, after uninstalling what it installed.
+ * start and uninstall. From a bundle it also checks that `status` names the bundle and that a
+ * second install of the same bundle leaves the server running. It refuses to run when the unit is
+ * already installed, or, for a bundle, when the program folder exists, and leaves the machine as
+ * it found it, apart from the data folder and lingering. It throws on the first failure, after
+ * uninstalling what it installed and removing the program folder it made.
  */
 export async function checkUserService(
   context: ServiceContext,
   log: (line: string) => void,
+  server: CheckedServer = { kind: "checkout" },
 ): Promise<void> {
   const path = unitPath(context);
   if (existsSync(path)) {
     throw new Error(`${unitName} is already installed at ${path}, so the check does not run`);
   }
+  const program = programDir(context);
+  const madeFolders = [program, dirname(program)].filter((folder) => !exists(folder));
+  if (server.kind === "bundle" && !madeFolders.includes(program)) {
+    throw new Error(`The program folder ${program} exists, so the check does not run`);
+  }
+  const bundle =
+    server.kind === "bundle" ? { dir: server.dir, manifest: readManifest(server.dir) } : undefined;
   const manager = new ServiceManager(context);
   const problem = manager.unreachable();
   if (problem !== undefined) throw new Error(`No user service manager: ${problem}`);
@@ -31,7 +51,13 @@ export async function checkUserService(
 
   const socketPath = socketPathFor(defaultDataDir(context.home));
   const cli = (...args: string[]) => {
-    const result = spawnSync(process.execPath, serverArgs(args), {
+    const [command, commandArgs] = bundle
+      ? [
+          join(bundle.dir, "node"),
+          ["--disable-sigusr1", join(bundle.dir, bundle.manifest.entry), ...args],
+        ]
+      : [process.execPath, serverArgs(args)];
+    const result = spawnSync(command, commandArgs, {
       env: context.env,
       encoding: "utf8",
       timeout: 120_000,
@@ -67,6 +93,13 @@ export async function checkUserService(
       }
     }
     ok("installed, enabled, running and answering");
+    if (bundle) {
+      const expected = `Program: bundle ${bundle.manifest.version} at ${program}`;
+      if (!report.stdout.split("\n").includes(expected)) {
+        throw new Error(`status did not report "${expected}"`);
+      }
+      ok(`the unit runs the bundle through ${join(program, "current")}`);
+    }
 
     step("SIGKILL to the server");
     const killed = mainPid();
@@ -82,6 +115,18 @@ export async function checkUserService(
       "the service to start a new server that answers",
     );
     ok(`the service started pid ${mainPid()}, which answers`);
+
+    if (bundle) {
+      step("install of the same bundle");
+      const running = mainPid();
+      const again = cli("install");
+      expectEqual(again.code, 0, "the exit code of the second install");
+      if (!again.stdout.split("\n").includes("Service: left running")) {
+        throw new Error('The second install did not report "Service: left running"');
+      }
+      expectEqual(mainPid(), running, "the server's pid after the second install");
+      ok(`the server kept running as pid ${running}`);
+    }
 
     step("systemctl --user stop");
     systemctl("stop", unitName);
@@ -109,7 +154,16 @@ export async function checkUserService(
       log("- uninstalling after the failure");
       cli("uninstall");
     }
+    if (bundle) {
+      rmSync(program, { recursive: true, force: true });
+      if (madeFolders.includes(dirname(program))) rmdirSync(dirname(program));
+      log(`- removed the program folder ${program}`);
+    }
   }
+}
+
+function exists(path: string): boolean {
+  return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 }
 
 /** Whether a server exchanges hellos and answers `ping` on the socket. */
