@@ -13,7 +13,6 @@ private const val HEADER_LENGTH = 4
 
 internal const val BODY_BLOCK_LENGTH = 64 * 1024
 
-/** Why a stream cannot be read any further. */
 sealed interface StreamError {
     data object NoPreamble : StreamError
 
@@ -53,7 +52,6 @@ class FrameDecoder(limit: Int = ProtocolLimits.MAX_FRAME_LENGTH_BEFORE_HELLO) {
     private var blockFilled = 0
     private var failure: DecodeResult.Failure? = null
 
-    /** The bytes allocated for the body of the frame being read. */
     val allocatedBytes: Long
         get() = blocks.sumOf { it.size.toLong() } + (block?.size ?: 0)
 

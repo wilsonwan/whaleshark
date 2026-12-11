@@ -6,10 +6,6 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-/**
- * The deepest nesting of objects and arrays a message may have: far above the examples, which nest
- * at most 12 levels, and low enough that a hostile body cannot overflow a recursive parser's stack.
- */
 internal const val MAX_NESTING = 64
 
 /** 2^53 - 1, the largest integer a JavaScript reader holds exactly. */
@@ -124,14 +120,12 @@ internal fun readText(value: JsonElement, path: String, max: Int): String {
     return text
 }
 
-/** An integer from 0 to 2^53 - 1, however it is written (`3`, `3.0`, `3e0`). */
 internal fun readCount(value: JsonElement, path: String): Long {
     val number = readWholeNumber(value, path, "expected an integer from 0 to 2^53 - 1")
     if (number < 0) invalid(path, "expected an integer from 0 to 2^53 - 1")
     return number
 }
 
-/** An integer from -(2^53 - 1) to 2^53 - 1. */
 internal fun readInteger(value: JsonElement, path: String): Long =
     readWholeNumber(value, path, "expected an integer from -(2^53 - 1) to 2^53 - 1")
 

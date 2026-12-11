@@ -7,13 +7,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-/**
- * The most entities the store holds. The server holds at most 1 machine, 1 settings, 1,000 projects
- * and 2,000 sessions; more than three times that can only be a broken server.
- */
+/** The server holds at most 1 machine, 1 settings, 1,000 projects and 2,000 sessions. */
 const val MAX_ENTITIES = 10_000
 
-/** The most `directory.changed` events held while a subscribe is in flight. */
 const val MAX_HELD_EVENTS = 10_000
 
 /** [cursor] is null until a reply was applied. [entities] is read-only. */

@@ -5,12 +5,11 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-/** "I hold the directory as it was at this [seq] of this [epoch]." */
 data class Cursor(val epoch: String, val seq: Long)
 
 data class EntityKey(val kind: String, val id: String)
 
-/** [seq] is the `seq` of the entity's last change; [data] is its whole latest state. */
+/** [seq] is the `seq` of the entity's last change. */
 data class Entity(val id: String, val seq: Long, val data: EntityData) {
     val key: EntityKey
         get() = EntityKey(data.kind, id)
@@ -31,8 +30,7 @@ sealed interface EntityData {
     }
 
     /**
-     * [created] and [lastActivity] are in milliseconds since the epoch. [request], [mode] and
-     * [queue] are null when absent; [mode] is an open string.
+     * [created] and [lastActivity] are in milliseconds since the epoch. [mode] is an open string.
      */
     data class Session(
         val project: String,
@@ -178,10 +176,6 @@ private fun readProjectTrust(value: JsonElement, path: String): ProjectTrust {
     return ProjectTrust.entries.firstOrNull { it.wire == trust } ?: ProjectTrust.ASK
 }
 
-/**
- * Every entity's `kind`, `id`, `seq` and `data` are checked. An entity of a kind this version does
- * not know is left out; one of a known kind whose `data` fails makes the whole list fail.
- */
 private fun readEntities(value: JsonElement, path: String): List<Entity> =
     readArray(value, path).mapIndexedNotNull { index, element ->
         val entity = Fields(readObject(element, "$path[$index]"), "$path[$index]")

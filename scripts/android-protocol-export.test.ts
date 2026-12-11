@@ -82,9 +82,9 @@ test("a name without examples fails the export", () => {
       methods: { ...packageSource.methods, ping: { params: [{}], result: [] } },
     }),
   ).toThrow("ping has no examples");
-  expect(() => exportText({ ...packageSource, messages: { ...packageSource.messages, bye: [] } })).toThrow(
-    "bye has no examples",
-  );
+  expect(() =>
+    exportText({ ...packageSource, messages: { ...packageSource.messages, bye: [] } }),
+  ).toThrow("bye has no examples");
 });
 
 test("the script fails loudly without its argument", () => {

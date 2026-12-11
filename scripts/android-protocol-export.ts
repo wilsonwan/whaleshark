@@ -24,10 +24,8 @@ import {
   unknownItemExamples,
 } from "../packages/protocol/src/index.ts";
 
-/** The most bytes the export may hold. The examples are about 100 KiB. */
 export const maxExportBytes = 4 * 1024 * 1024;
 
-/** What the export holds, in the order it is written. */
 export interface ExportSource {
   protocolMajor: number;
   limits: Readonly<Record<string, number>>;

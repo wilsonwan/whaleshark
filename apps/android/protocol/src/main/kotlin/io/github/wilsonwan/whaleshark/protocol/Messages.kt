@@ -203,7 +203,6 @@ private fun readEvent(fields: Fields) = Event(fields.string("name"), fields.obj(
 
 private fun readBye(fields: Fields) = Bye(fields.string("reason"), fields.string("message"))
 
-/** Encodes a message as a frame of [MESSAGE_KIND], in compact JSON. */
 fun encodeMessage(message: Message): ByteArray {
     val json =
         when (message) {

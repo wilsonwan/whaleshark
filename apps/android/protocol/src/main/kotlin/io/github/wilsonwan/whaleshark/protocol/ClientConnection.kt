@@ -9,10 +9,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.JsonObject
 
-/** The most calls that wait for a reply at once, far above what the app sends. */
 const val MAX_WAITING_CALLS = 256
 
-/** The most code points of a server's `bye` message kept for display. */
 const val MAX_BYE_MESSAGE_LENGTH = 500
 
 sealed interface ConnectionState {
@@ -25,7 +23,6 @@ sealed interface ConnectionState {
 }
 
 sealed interface ConnectionEnd {
-    /** The server's major version differs; its hello says which version and app it is. */
     data class Incompatible(val serverHello: Hello) : ConnectionEnd
 
     /** The server sent `bye`. [message] is cut to [MAX_BYE_MESSAGE_LENGTH] code points. */
@@ -37,7 +34,6 @@ sealed interface ConnectionEnd {
     /** The stream did not start with the preamble. Nothing was sent. */
     data object NoPreamble : ConnectionEnd
 
-    /** The carrier closed, or this side closed the connection. */
     data object Closed : ConnectionEnd
 }
 
@@ -53,7 +49,6 @@ sealed interface CallFailure {
 
 class CallException(val failure: CallFailure) : Exception(failure.toString())
 
-/** An event of a name this version reads, with its data checked. */
 sealed interface KnownEvent {
     data class DirectoryChanged(val change: DirectoryChange) : KnownEvent
 }
@@ -64,9 +59,8 @@ private val eventReaders: Map<String, (Fields) -> KnownEvent> =
     mapOf("directory.changed" to { data -> KnownEvent.DirectoryChanged(readDirectoryChange(data)) })
 
 /**
- * The client side of a connection on any carrier. It writes through [write] and is fed the bytes
- * that arrive through [receive]. It holds no carrier and no timer: a caller that wants a time limit
- * closes the connection when it runs out.
+ * Writes through [write] and is fed the bytes that arrive through [receive]. It holds no timer: a
+ * caller that wants a time limit closes the connection when it runs out.
  *
  * [write] is called in stream order while the connection's lock is held, so it must not call back
  * into the connection. [receive], [streamClosed] and [close] may run on another thread than the
@@ -85,7 +79,6 @@ class ClientConnection(private val write: (ByteArray) -> Unit, appVersion: Strin
 
     val state: StateFlow<ConnectionState> = mutableState.asStateFlow()
 
-    /** Sends the preamble and the hello. */
     fun open() {
         synchronized(lock) {
             check(!opened) { "The connection is already open" }
@@ -167,7 +160,6 @@ class ClientConnection(private val write: (ByteArray) -> Unit, appVersion: Strin
     /** Ends the connection from this side. Every waiting call fails. */
     fun close() = finish(ConnectionEnd.Closed)
 
-    /** Sends `bye` with `protocol_error` and ends the connection, unless it already ended. */
     internal fun protocolError(problem: String): ConnectionEnd {
         synchronized(lock) { protocolErrorLocked(problem) }()
         return (mutableState.value as ConnectionState.Ended).end

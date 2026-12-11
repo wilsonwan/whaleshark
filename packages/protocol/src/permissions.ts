@@ -50,6 +50,7 @@ export const projectTrustSchema = z.enum(projectTrusts);
 export const maxProjectTrustLength = 64;
 
 /** A trust as a client reads it. A value this version does not know is read as `ask`. */
-export const projectTrustReadSchema = boundedText(maxProjectTrustLength).transform((trust): ProjectTrust =>
-  (projectTrusts as readonly string[]).includes(trust) ? (trust as ProjectTrust) : "ask",
+export const projectTrustReadSchema = boundedText(maxProjectTrustLength).transform(
+  (trust): ProjectTrust =>
+    (projectTrusts as readonly string[]).includes(trust) ? (trust as ProjectTrust) : "ask",
 );

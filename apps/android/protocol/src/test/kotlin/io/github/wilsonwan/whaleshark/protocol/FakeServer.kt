@@ -14,7 +14,6 @@ class FakeServer(appVersion: String = "1.2.3") {
     val bytesWritten: Int
         get() = output.size()
 
-    /** The messages the client wrote, after its preamble. */
     val sent: List<JsonObject>
         get() {
             val bytes = output.toByteArray()
@@ -39,13 +38,11 @@ class FakeServer(appVersion: String = "1.2.3") {
 
     fun open() = connection.open()
 
-    /** Opens the connection and answers with the server's preamble and [hello]. */
     fun accept(hello: String = SERVER_HELLO) {
         open()
         connection.receive(wirePreamble + messageFrame(hello))
     }
 
-    /** Sends the messages in one piece of the stream. */
     fun send(vararg messages: String) {
         val piece = ByteArrayOutputStream()
         messages.forEach { piece.write(messageFrame(it)) }
