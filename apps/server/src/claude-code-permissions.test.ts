@@ -368,6 +368,19 @@ describe("the choices", () => {
     expect(ids({ suggestions: [rule], autoModeUnchecked: true })).toEqual([allowOnceId, denyId]);
   });
 
+  test("a call whose only suggestion sets the mode offers no session choice", () => {
+    expect(ids({ suggestions: [mode] })).toEqual([allowOnceId, denyId]);
+  });
+
+  test("a suggestion of a type that is not known is dropped, and with it the session choice", () => {
+    const unknown = {
+      type: "grantEverything",
+      destination: "session",
+    } as unknown as PermissionUpdate;
+    expect(ids({ suggestions: [unknown] })).toEqual([allowOnceId, denyId]);
+    expect(ids({ suggestions: [unknown, rule] })).toEqual([allowOnceId, allowSessionId, denyId]);
+  });
+
   test("a call from a subagent offers the session choice as any other", () => {
     expect(ids({ suggestions: [rule], agentID: "agent-1" })).toEqual([
       allowOnceId,
@@ -388,18 +401,37 @@ describe("an answer to an approval", () => {
   });
 
   test("allow for this session carries each suggestion with the session as its destination", () => {
-    const { call } = describe1("Bash", input, { suggestions: [rule, mode] });
+    const directories: PermissionUpdate = {
+      type: "addDirectories",
+      directories: ["/tmp/more"],
+      destination: "projectSettings",
+    };
+    const { call } = describe1("Bash", input, { suggestions: [rule, directories] });
     const { result, refused } = resultOf(call, { kind: "approval", choice: allowSessionId });
     expect(result).toEqual({
       behavior: "allow",
       updatedInput: input,
       updatedPermissions: [
         { ...rule, destination: "session" },
-        { ...mode, destination: "session" },
+        { ...directories, destination: "session" },
       ],
     });
     expect(refused).toBe(false);
     expect(JSON.stringify(result)).not.toMatch(/userSettings|projectSettings|localSettings/);
+  });
+
+  test("allow for this session never hands back an update that sets the mode, or one of an unknown type", () => {
+    const unknown = {
+      type: "grantEverything",
+      destination: "session",
+    } as unknown as PermissionUpdate;
+    const { call } = describe1("Bash", input, { suggestions: [mode, rule, unknown] });
+    const { result } = resultOf(call, { kind: "approval", choice: allowSessionId });
+    expect(result).toEqual({
+      behavior: "allow",
+      updatedInput: input,
+      updatedPermissions: [{ ...rule, destination: "session" }],
+    });
   });
 
   test("the suggestions are not changed by the answer", () => {

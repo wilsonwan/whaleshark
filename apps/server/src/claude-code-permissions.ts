@@ -90,6 +90,19 @@ const unnamedTool = "(unnamed tool)";
 const noLabel = "(no label)";
 
 const maxSuggestions = 32;
+
+/**
+ * The permission updates that are handed back. Claude Code applies a `setMode` update it is given,
+ * so the session's mode would change behind the server's back: every type but that one is listed,
+ * and a type the SDK adds later is dropped.
+ */
+const handedBackTypes: ReadonlySet<string> = new Set([
+  "addRules",
+  "replaceRules",
+  "removeRules",
+  "addDirectories",
+  "removeDirectories",
+]);
 const maxSwitchTextLength = 500;
 
 type Fields = Readonly<Record<string, unknown>>;
@@ -171,13 +184,15 @@ function offeredSuggestions(options: CallOptions): PermissionUpdate[] | undefine
   const { suggestions } = options;
   if (
     !Array.isArray(suggestions) ||
-    suggestions.length === 0 ||
     options.suppressAlwaysAllowRule === true ||
     options.autoModeUnchecked === true
   ) {
     return undefined;
   }
-  return suggestions.slice(0, maxSuggestions);
+  const kept = suggestions.filter(
+    (update) => isObject(update) && handedBackTypes.has(String(update.type)),
+  );
+  return kept.length === 0 ? undefined : kept.slice(0, maxSuggestions);
 }
 
 function reasonOf(options: CallOptions): string | null {

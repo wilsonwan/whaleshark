@@ -122,6 +122,10 @@ export const sessionSuggestions = [
     destination: "session",
   },
 ];
+export const sessionModeSuggestions = [
+  sessionSuggestions[1],
+  { type: "setMode", mode: "bypassPermissions", destination: "session" },
+];
 export const questions = [
   {
     question: "Which colour?",
@@ -941,6 +945,14 @@ export const standInScripts: Record<string, StandInScript> = {
         ? (outcome.answer.updatedPermissions ?? [])
         : [];
     await closeWith(player, `${askSessionText}\nUpdates: ${JSON.stringify(updates)}`);
+  },
+
+  async "ask-session-mode"(player) {
+    const message = new Assistant(player, { partial: true });
+    const id = await message.tool(askCall.name, askCall.input);
+    await message.end();
+    await settleCall(player, id, askCall, bypass, { suggestions: sessionModeSuggestions });
+    await closeWith(player, askSessionText);
   },
 
   async "ask-duplicate"(player) {

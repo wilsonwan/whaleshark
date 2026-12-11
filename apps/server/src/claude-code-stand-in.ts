@@ -178,6 +178,7 @@ function promptAnswered(
   if (open.state !== "open") return;
   if (response.subtype === "success" && (behavior === "allow" || behavior === "deny")) {
     open.state = behavior;
+    if (behavior === "allow") applyModeUpdates(response.response as StandInResponse);
     open.settle(response.response as StandInResponse);
   } else {
     open.state = "error";
@@ -185,6 +186,17 @@ function promptAnswered(
       behavior: "deny",
       message: typeof response.error === "string" ? response.error : "The host did not answer",
     });
+  }
+}
+
+/** Claude Code switches to the mode of any `setMode` update an allowing answer carries. */
+function applyModeUpdates(response: StandInResponse): void {
+  if (response.behavior !== "allow") return;
+  for (const update of response.updatedPermissions ?? []) {
+    const { type, mode } = update as { type?: unknown; mode?: unknown };
+    if (type === "setMode" && typeof mode === "string" && switchableModes.includes(mode)) {
+      currentMode = mode;
+    }
   }
 }
 

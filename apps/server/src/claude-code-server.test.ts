@@ -1083,6 +1083,28 @@ describe("approvals", () => {
     );
   });
 
+  test("ask-session-mode: Allow for this session keeps the mode, and the next turn starts in it", async () => {
+    await start();
+    const client = await connect();
+    const session = await claude(client, undefined, "ask");
+    await client.client.call("sessions.send", { session, text: "ask-session-mode" });
+    const [open] = await waitForOpenRequests(client, session);
+    expect(approvalOf(open).choices.map((choice) => choice.id)).toEqual([
+      "allow-once",
+      "allow-session",
+      "deny",
+    ]);
+    await answerRequest(client, session, open as RequestItem, {
+      kind: "approval",
+      choice: "allow-session",
+    });
+    await waitForState(client, session, "done");
+    expect(await turn(client, session, "mode")).toBe("done");
+    const lines = lastAgentText(known(await timeline(client, session))).split("\n");
+    expect(lines).toContain("started: default");
+    expect(lines).toContain("now: default");
+  });
+
   test("a prompt auto mode could not check starts its reason with that, and offers no session choice", async () => {
     await start();
     const client = await connect();
