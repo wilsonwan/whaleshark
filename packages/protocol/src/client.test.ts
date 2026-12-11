@@ -418,7 +418,9 @@ describe("event table", () => {
     expect(seen).toEqual(["after the chunk: 2 event(s)", "reply at seq 4, after 2 event(s)"]);
     // The caller judges the held events against the reply's seq: the first is already in the
     // reply, and the second follows on from it.
-    const held = fake.events.map((event) => event.data);
+    const held = fake.events.flatMap((event) =>
+      event.name === "directory.changed" ? [event.data] : [],
+    );
     expect(held.filter((data) => data.seq <= result.seq).map((data) => data.seq)).toEqual([4]);
     expect(held.filter((data) => data.previous === result.seq).map((data) => data.seq)).toEqual([
       5,

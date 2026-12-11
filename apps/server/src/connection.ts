@@ -11,7 +11,7 @@ import {
   methods,
   preamble,
   protocolMajor,
-  supportedFeatures,
+  serverFeatures,
   type EventData,
   type EventName,
   type Hello,
@@ -120,7 +120,7 @@ export class ServerConnection {
     this.#hello = {
       type: "hello",
       protocol: protocolMajor,
-      features: [...supportedFeatures],
+      features: [...serverFeatures],
       app: { name: options.app.name, version: options.app.version },
     };
   }
