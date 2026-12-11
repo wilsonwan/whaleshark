@@ -12,7 +12,6 @@ export interface SelectItem<Value extends string> {
   detail?: string;
 }
 
-/** The label as drawn: its bidirectional control and zero-width characters made visible. */
 const drawn = <Value extends string>(item: SelectItem<Value>) => ({
   value: item.value,
   label: <Revealed text={item.label} />,
@@ -25,7 +24,6 @@ export interface SelectProps<Value extends string> {
   onValueChange?: (value: Value) => void;
   placeholder?: string;
   icon?: ReactNode;
-  /** Shown below the options in the open list, for what the options cannot say. */
   notice?: ReactNode;
   disabled?: boolean;
   id?: string;

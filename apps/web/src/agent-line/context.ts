@@ -1,6 +1,5 @@
 import type { ContextFigure } from "../sessions/model";
 
-/** From this share of the context used, in whole percent, the ring warns, and then shows danger. */
 export const warnFromPercent = 75;
 export const dangerFromPercent = 90;
 

@@ -73,15 +73,10 @@ export interface TimelineListener {
 /** `unknown` stands for any state this app does not know. Only `ready` can run. */
 export type AgentState = "ready" | "missing" | "outdated" | "signed-out" | "unknown";
 
-/** What an agent can do beyond what every agent does. */
 export interface AgentCapabilities {
-  /** It can take a message during a turn. */
   steer: boolean;
-  /** It offers a choice of model. */
   models: boolean;
-  /** It can compact its conversation on request. */
   compact: boolean;
-  /** It reports how full its context is. */
   contextUsage: boolean;
 }
 
@@ -132,7 +127,6 @@ export interface Model {
   id: string;
   name: string;
   description: string | null;
-  /** Whether the agent runs it when no model is chosen. */
   isDefault: boolean;
   /** From the least thinking to the most. */
   levels: readonly ThinkingLevel[];
@@ -183,11 +177,9 @@ export interface SessionSource {
   markRead: (id: string) => Promise<void>;
   markUnread: (id: string) => Promise<void>;
 
-  /** Sends the user's message to the session's agent, delivered as `delivery` says. */
   send: (session: string, text: string, delivery: Delivery) => Promise<Outcome<void>>;
   /** The session's queue, oldest first. */
   queue: (session: string) => Promise<Outcome<readonly QueueEntry[]>>;
-  /** Removes a follow-up from the session's queue. */
   unqueue: (session: string, entry: string) => Promise<Outcome<void>>;
   /** The agent's models, in the agent's order. */
   listModels: (agent: string) => Promise<Outcome<readonly Model[]>>;

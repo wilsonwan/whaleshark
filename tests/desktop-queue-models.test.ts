@@ -17,12 +17,6 @@ import type { Session } from "../apps/web/src/sessions/model";
 import type { TimelineItem } from "../apps/web/src/timeline/model";
 import { connectDesktop, live, until, type Desktop } from "./desktop-support";
 
-/*
-  The fake agent offers steering, models, compaction and the context figure. Each test starts
-  the real server with it, and drives the real server source through the main process's
-  connection code. A change is seen where the UI sees it: in the directory and the timeline.
-*/
-
 let folder: { path: string; remove: () => Promise<void> };
 let desktop: Desktop | undefined;
 
@@ -39,7 +33,6 @@ afterAll(removeIsolatedEnvironment);
 
 const wait = 60_000;
 
-/** Starts the server with the fake agent, connects the desktop and adds a trusted project. */
 async function setUp() {
   const home = join(folder.path, "home");
   const dataDir = join(folder.path, "data");

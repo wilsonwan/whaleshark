@@ -16,12 +16,6 @@ import { renderApp } from "./app";
 import { connectedState } from "./server";
 import { project, T0 } from "./sessions";
 
-/*
-  A mock source whose queue, models, switch and compact actions are made here, for the tests
-  of the controls of a running conversation. A test changes what they report with `setQueue`
-  and `put`, as a server would, and reads what they were asked through the spies.
-*/
-
 export const allCapabilities: AgentCapabilities = {
   steer: true,
   models: true,
@@ -70,7 +64,6 @@ export function queueEntry(
 export interface AgentSourceOptions {
   sessions: Session[];
   agents?: readonly Agent[];
-  /** The models each agent lists, by agent id. */
   models?: Record<string, readonly Model[]>;
   timelines?: SampleSet["timelines"];
 }
@@ -83,13 +76,10 @@ export interface AgentSource extends MockSource {
   listAgents: ReturnType<typeof vi.fn<MockSource["listAgents"]>>;
   setModel: ReturnType<typeof vi.fn<MockSource["setModel"]>>;
   compact: ReturnType<typeof vi.fn<MockSource["compact"]>>;
-  /** Makes the session's queue these entries, and reports a new version of the session. */
   setQueue: (session: string, entries: readonly QueueEntry[]) => void;
-  /** Ends the connection to the server and connects again, as the main process does. */
   reconnect: () => void;
 }
 
-/** A promise a test settles itself, for an action that must still be on its way. */
 export function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((done) => (resolve = done));
@@ -157,13 +147,11 @@ export function createAgentSource({
   };
 }
 
-/** Renders the app on a source made with `createAgentSource`. */
 export function startApp(options: AgentSourceOptions) {
   const source = createAgentSource(options);
   return { ...renderApp({ source }), source };
 }
 
-/** Shows a session in the centre area. */
 export async function openSession(id = "a") {
   await act(async () => {
     showView({ kind: "session", id });

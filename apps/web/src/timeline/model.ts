@@ -130,7 +130,6 @@ export type RequestItem = ItemFields & {
 export const compactionStatuses = ["running", "done", "failed", "cancelled"] as const;
 export type CompactionStatus = (typeof compactionStatuses)[number];
 
-/** A compaction of the conversation. `automatic` when the agent did it on its own. */
 export type Compaction = ItemFields & {
   kind: "compaction";
   automatic: boolean;

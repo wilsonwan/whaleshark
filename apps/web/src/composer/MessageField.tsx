@@ -14,7 +14,6 @@ import { registerComposer } from "./focus";
 
 export const composerColumn = "mx-auto w-full max-w-[calc(780px+32px)] shrink-0 px-[16px]";
 
-/** What Enter does while a turn runs: "Steer" or "Queue". The button says it, with its shortcut. */
 export type SendLabel = "Send" | "Steer" | "Queue";
 
 export function SendButton({

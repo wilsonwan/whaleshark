@@ -75,7 +75,6 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
     field.current?.focus();
   };
 
-  /** Puts the text of a message taken out of the queue into the field, before what is there. */
   const putInField = (taken: string) => {
     const typed = getDraft(id);
     caretAtEnd.current = true;
@@ -83,7 +82,6 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
     field.current?.focus();
   };
 
-  /** Takes the entry out of the queue, once at a time per entry, and goes on when it is out. */
   const take = (entry: QueueEntry, then?: () => void) => {
     if (inFlight.current.has(entry.id)) return;
     inFlight.current.add(entry.id);

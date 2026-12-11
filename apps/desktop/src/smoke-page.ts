@@ -536,8 +536,6 @@ async function checkModelStart() {
 /** Steers `steps` with "left", and checks the row, the message, the reply and the row going. */
 async function checkSteering() {
   await sendFromComposer("steps");
-  // The fake takes steered messages after each step, so the row is shown for about a second
-  // when the message comes just after one.
   await until(
     () => ranCount(document, "pnpm run step-1") === 1,
     "the first step to run",

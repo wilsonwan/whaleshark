@@ -11,11 +11,7 @@ export interface Queue {
 
 const nothing: Queue = { entries: [], failure: null };
 
-/**
-  The open session's queue, as the source reports it: read when the composer is shown and each
-  time the session's queue version changes. A reply the session or a newer version has passed
-  is dropped. A read that fails keeps the entries shown. Nothing is shown for an empty queue.
-*/
+/** A read that fails keeps the entries shown. */
 export function useQueue(session: Session): Queue {
   const source = useSource();
   const [queue, setQueue] = useState<Queue>(nothing);

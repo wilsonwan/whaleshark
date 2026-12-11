@@ -8,7 +8,6 @@ import { Revealed } from "../ui/Revealed";
 import type { Compaction, CompactionStatus } from "./model";
 import { StatusIcon } from "./ToolLine";
 
-/** Most of a failed compaction's error that is drawn. */
 export const errorLimit = 2000;
 
 const words: Record<CompactionStatus, string> = {
@@ -18,7 +17,6 @@ const words: Record<CompactionStatus, string> = {
   cancelled: "Compaction cancelled",
 };
 
-/** "84,000 → 12,000 tokens", when the agent reported both figures. */
 export function tokensChange(item: Compaction): string | null {
   if (item.status !== "done" || item.tokensBefore === null || item.tokensAfter === null) {
     return null;
@@ -38,10 +36,6 @@ function Icon({ status }: { status: CompactionStatus }) {
   );
 }
 
-/**
-  A compaction of the conversation as one line, like a tool line. A failed one is a disclosure
-  button that opens to its error. Nothing is announced for it.
-*/
 export function CompactionLine({ item }: { item: Compaction }) {
   const [open, setOpen] = useState(false);
   const keepInPlace = useKeepInPlace();

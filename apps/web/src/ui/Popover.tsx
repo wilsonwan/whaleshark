@@ -4,7 +4,6 @@ import type { ReactElement, ReactNode } from "react";
 export interface PopoverProps {
   /** The control that opens the popover. It must spread the props it receives onto its element. */
   trigger: ReactElement;
-  /** The popover's accessible name. */
   label: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -12,7 +11,6 @@ export interface PopoverProps {
   children: ReactNode;
 }
 
-/** A floating layer opened from a control, for a few figures and an action. */
 export function Popover({
   trigger,
   label,

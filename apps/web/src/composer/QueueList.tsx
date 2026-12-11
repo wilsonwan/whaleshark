@@ -6,7 +6,6 @@ import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
 import { Tooltip } from "../ui/Tooltip";
 
-/** What a queued message draws in its row, and in its tooltip and description. */
 export const rowTextLimit = 300;
 export const fullTextLimit = 2000;
 
@@ -19,11 +18,8 @@ const kindLabels: Record<QueueEntry["kind"], string> = {
 };
 
 interface Actions {
-  /** Whether the field holds text, which Edit would replace. */
   fieldHasText: boolean;
-  /** Whether a turn runs, when Send now is not offered. */
   turnRuns: boolean;
-  /** The entries whose action is on its way. */
   pending: ReadonlySet<string>;
   onEdit: (entry: QueueEntry) => void;
   onSendNow: (entry: QueueEntry) => void;
@@ -79,10 +75,6 @@ function EntryRow({ entry, ...actions }: { entry: QueueEntry } & Actions) {
   );
 }
 
-/**
-  The queued messages above the composer, oldest first, at most five rows high before the list
-  scrolls. With `waiting`, a line above them says they wait for a reply to finish.
-*/
 export function QueueList({
   entries,
   failure,
@@ -90,7 +82,6 @@ export function QueueList({
   ...actions
 }: {
   entries: readonly QueueEntry[];
-  /** Why the entries could not be read, drawn above them. */
   failure: string | null;
   waiting: boolean;
 } & Actions) {

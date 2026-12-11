@@ -23,7 +23,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** A reply of two messages a second apart, then done. */
 const twoSteps: MockOptions = {
   agent: {
     reply: (_text, context) => [
@@ -53,7 +52,6 @@ const twoSteps: MockOptions = {
   },
 };
 
-/** A reply that ends in an error at once. */
 const failing: MockOptions = {
   agent: {
     reply: () => [{ delay: 100, state: "error" }],

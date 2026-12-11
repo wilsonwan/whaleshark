@@ -36,7 +36,6 @@ function FailedList({ message, onRetry }: { message: string; onRetry: () => void
   );
 }
 
-/** The model picker: the agent's models in the listing, shown by the current id until it is there. */
 export function ModelPicker({
   list,
   value,
@@ -75,7 +74,6 @@ export function ModelPicker({
   );
 }
 
-/** The thinking picker: Default, and the model's levels. */
 export function ThinkingPicker({
   model,
   value,
@@ -106,7 +104,6 @@ export function ThinkingPicker({
   );
 }
 
-/** The open session's model and thinking pickers, when its agent offers models. */
 export function SessionModelPickers({ session }: { session: Session }) {
   const source = useSource();
   const capabilities = useCapabilities(source, session.agent);

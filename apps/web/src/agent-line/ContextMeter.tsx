@@ -41,10 +41,6 @@ function Ring({ share, level }: { share: number; level: ContextLevel }) {
   );
 }
 
-/**
-  The context meter at the right end of the agent line: a ring that shows how full the agent's
-  context is, which opens to the figures and a Compact button. Shown when the agent offers it.
-*/
 export function ContextMeter({ session }: { session: Session }) {
   const source = useSource();
   const capabilities = useCapabilities(source, session.agent);

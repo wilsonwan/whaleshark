@@ -239,14 +239,9 @@ const drafts: readonly Draft[] = [
 interface Figures {
   model: string | null;
   thinkingLevel: string | null;
-  /** The tokens of context in use. */
   used: number | null;
 }
 
-/**
-  The model, thinking level and context of the sessions whose agent offers them. One session is
-  past 90% of its context, one over the limit, and one has a model its agent no longer lists.
-*/
 const figures: Readonly<Record<string, Figures>> = {
   s01: { model: "sample-large", thinkingLevel: "medium", used: 152_000 },
   s02: { model: "sample-small", thinkingLevel: null, used: 41_000 },
@@ -260,7 +255,6 @@ const figures: Readonly<Record<string, Figures>> = {
   s13: { model: "retired-model", thinkingLevel: null, used: 30_000 },
 };
 
-/** The queues of some sample sessions: each message with how long ago it was sent. */
 const queues: Readonly<
   Record<string, readonly [kind: QueueEntry["kind"], text: string, ago: number][]>
 > = {

@@ -17,10 +17,8 @@ export interface Project {
 
 export { requestKinds, type RequestKind, type RequestSummary } from "../requests/model";
 
-/** A session's follow-up queue as the directory reports it. The entries are read on their own. */
 export interface QueueSummary {
   count: number;
-  /** Changes with every change of the queue. */
   version: number;
 }
 

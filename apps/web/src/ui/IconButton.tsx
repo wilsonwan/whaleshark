@@ -17,7 +17,6 @@ export interface IconButtonProps extends Omit<
   variant?: IconButtonVariant;
   /** The keyboard shortcut of what the button does, shown in its tooltip. */
   shortcut?: string;
-  /** Shown as the tooltip in place of the label, to say more than the name does. */
   tooltip?: ReactNode;
   /** Passing any of these makes the button a toggle that can be pressed. */
   pressed?: boolean;

@@ -6,13 +6,8 @@ export type ModelList =
   | { status: "failed"; message: string }
   | { status: "listed"; models: readonly Model[] };
 
-/*
-  The models of each agent of a source. A listing is asked for when a view that offers the
-  choice is shown, when the agent it shows changes, and when the app connects.
-*/
 interface ModelStore {
   lists: Map<string, ModelList>;
-  /** The number of the newest listing of each agent. A reply to an older one is dropped. */
   latest: Map<string, number>;
   listeners: Set<() => void>;
 }
@@ -51,11 +46,6 @@ function listModels(source: SessionSource, agent: string) {
   });
 }
 
-/**
-  The agent's models as the latest listing left them, and a way to list them again. Lists them
-  when `offered` and the agent are set, as a view that shows the choice is shown, and again each
-  time the app connects.
-*/
 export function useModelList(
   source: SessionSource,
   agent: string,

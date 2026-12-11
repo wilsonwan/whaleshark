@@ -106,7 +106,6 @@ export interface SampleSet {
   timelines?: Readonly<Record<string, readonly ItemDraft[]>>;
   /** Scripts the source plays once, from when it is made. */
   scripts?: readonly Script[];
-  /** Each session's queue, oldest first. Each session's `queue` field says how many it holds. */
   queues?: Readonly<Record<string, readonly QueueEntry[]>>;
   /** The folders the folder browser lists. An empty home folder when missing. */
   folders?: FolderTree;
@@ -136,20 +135,16 @@ export interface MockOptions {
   agent?: MockAgent;
   /** The agents a session can be started with. The sample agents unless a test gives its own. */
   agents?: readonly Agent[];
-  /** The models each agent offers, by agent id. The sample models unless a test gives its own. */
   models?: Readonly<Record<string, readonly Model[]>>;
 }
 
-/** The most messages a session's queue holds. */
 export const maxQueuedMessages = 20;
 
-/** The size of the context window the mock's agents report, in tokens. */
+/** In tokens. */
 export const contextLimit = 200_000;
 
-/** How many tokens a reply adds to the context the mock's agents report. */
 export const replyContextTokens = 6_000;
 
-/** The share of the context that stays after a compaction. */
 const compactedShare = 0.15;
 
 export const sampleModels: Readonly<Record<string, readonly Model[]>> = {
@@ -305,14 +300,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   const timelines = new Map<string, StoredTimeline>();
   /** The script each session plays. */
   const players = new Map<string, Player>();
-  /** Each session's queue, oldest first. */
   const queues = new Map<string, readonly QueueEntry[]>(Object.entries(sample.queues ?? {}));
-  /**
-    The sessions that run a compaction turn, each with the figure the context drops to when it
-    is done, or null when the session has no figure.
-  */
   const compacting = new Map<string, number | null>();
-  /** The number of messages queued so far, which keeps the ids of entries apart. */
   let queued = 0;
   /** The number of messages sent so far, which keeps the ids of replies apart. */
   let sent = 0;
@@ -366,7 +355,6 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
 
   const queueOf = (session: string): readonly QueueEntry[] => queues.get(session) ?? [];
 
-  /** The session with a new queue, and a new queue version. */
   function withQueue(session: Session, entries: readonly QueueEntry[]): Session {
     queues.set(session.id, entries);
     return { ...session, queue: { count: entries.length, version: session.queue.version + 1 } };
@@ -382,7 +370,6 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     } else endTurn({ ...session, state: next });
   }
 
-  /** The context figure after a turn: dropped by a compaction that is done, otherwise grown. */
   function contextAfterTurn(session: Session): ContextFigure | null {
     const dropsTo = compacting.get(session.id);
     compacting.delete(session.id);
@@ -396,11 +383,6 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return { used: used + replyContextTokens, limit };
   }
 
-  /**
-    Ends a turn: the steered messages the agent did not take become follow-ups at the front of
-    the queue, the context figure moves, and after a turn that ends normally the oldest follow-up
-    runs as the next turn.
-  */
   function endTurn(ended: Session) {
     const held = queueOf(ended.id);
     const untaken = held.filter((entry) => entry.kind === "steer");
@@ -420,10 +402,6 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     }
   }
 
-  /**
-    Hands every steer entry of a session to the agent, which takes it at its next step: the entry
-    goes, its text joins the timeline, and the agent replies. Returns the steps of the replies.
-  */
   function takeSteers(session: string): ScriptStep[] {
     const held = queueOf(session);
     const entry = find(session);
@@ -602,7 +580,6 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   const noSuchSession = <T>(session: string) =>
     refusal<T>(`No session has the id ${JSON.stringify(session)}`, errorCode.notFound);
 
-  /** Starts a turn on a session that runs none: its message joins the timeline, and the agent replies. */
   function beginTurn(entry: Session, text: string, fields: Partial<Session>) {
     const context = replyContext(entry.id);
     write(entry.id, {
@@ -667,7 +644,6 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return done;
   }
 
-  /** What stops the agent from running the model at the level, or undefined when it can. */
   function modelRefusal(
     agent: string,
     capabilities: AgentCapabilities,

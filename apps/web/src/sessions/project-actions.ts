@@ -50,7 +50,6 @@ export const queueFullText = "The queue is full. Wait for a reply, or remove a q
 export const alreadySentText = "That message was already sent to the agent.";
 export const unsupportedText = "The agent does not offer this.";
 
-/** The text people read for the server's codes whose own message the app replaces. */
 export const failureTexts: Readonly<Record<string, string>> = {
   [errorCode.queueFull]: queueFullText,
   [errorCode.alreadySent]: alreadySentText,
