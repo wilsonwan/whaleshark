@@ -15,21 +15,21 @@ import { startNewSession } from "./start";
 function Shortcut({ commandId }: { commandId: string }) {
   const command = commandById(commandId);
   return (
-    <div className="flex items-center justify-between gap-6 text-small text-muted">
-      <span>{command.title}</span>
-      <KeyHint>{command.shortcut}</KeyHint>
+    <div className="flex min-w-0 items-center justify-between gap-3 text-small text-muted">
+      <span className="min-w-0 truncate">{command.title}</span>
+      <KeyHint className="shrink-0">{command.shortcut}</KeyHint>
     </div>
   );
 }
 
 function StartContent() {
   return (
-    <div className="flex flex-col items-center gap-5">
+    <div className="flex w-full min-w-0 flex-col items-center gap-5">
       <span className="flex size-14 items-center justify-center rounded-xl bg-btn-primary text-btn-primary-fg">
         <Fish aria-hidden className="size-7" strokeWidth={1.5} />
       </span>
-      <p className="text-title tracking-[0.08em] uppercase">Whaleshark</p>
-      <div className="flex w-56 flex-col gap-2">
+      <p className="max-w-full truncate text-title tracking-[0.08em] uppercase">Whaleshark</p>
+      <div className="flex w-56 max-w-full flex-col gap-2">
         <Shortcut commandId="session.new" />
         <Shortcut commandId="palette.open" />
       </div>
@@ -66,7 +66,7 @@ function AgentPicker({
   }
   const listed = list.status === "listed";
   return (
-    <div className="w-56 max-w-full min-w-0">
+    <div className="@container w-56 max-w-full min-w-0">
       <Select
         aria-label="Agent"
         items={listed ? agentItems(list.agents) : []}
@@ -97,13 +97,13 @@ export function NewSessionView() {
     if (!canStart) return;
     clearFailure(newSessionKey);
     void startNewSession(source, { project, agent, text: message }).then((outcome) => {
-      if (outcome.outcome === "not-started") reload();
+      if (outcome?.outcome === "not-started") reload();
     });
   };
 
   return (
     <div data-view="new-session" className="flex min-h-0 flex-1 flex-col">
-      <div className="flex min-h-0 flex-1 items-center justify-center p-4">
+      <div className="flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden p-4">
         <StartContent />
       </div>
       <div className="flex shrink-0 flex-col overflow-hidden [scrollbar-gutter:stable_both-edges]">
@@ -133,8 +133,8 @@ export function NewSessionView() {
               <Button onClick={() => runCommand(commandById("project.add"))}>Add project</Button>
             </div>
           ) : (
-            <div className="flex items-start justify-between gap-3">
-              <div className="w-56 max-w-full min-w-0">
+            <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+              <div className="@container w-56 max-w-full min-w-0">
                 <Select
                   aria-label="Project"
                   icon={<Folder aria-hidden />}

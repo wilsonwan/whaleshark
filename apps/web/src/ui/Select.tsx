@@ -57,7 +57,11 @@ export function Select<Value extends string>({
           className,
         )}
       >
-        {icon ? <span className="flex shrink-0 text-muted [&_svg]:size-3.5">{icon}</span> : null}
+        {icon ? (
+          <span className="flex shrink-0 text-muted @max-[6rem]:hidden [&_svg]:size-3.5">
+            {icon}
+          </span>
+        ) : null}
         <BaseSelect.Value
           placeholder={placeholder}
           className="min-w-0 flex-1 truncate data-placeholder:text-subtle"
