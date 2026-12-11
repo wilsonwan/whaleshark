@@ -321,18 +321,18 @@ describe("keyboard", () => {
 
   test("the rows are one tab stop, entered at the first row or the open session's row", async () => {
     const { user } = start(sessions());
-    screen.getByRole("button", { name: "Search" }).focus();
+    screen.getByRole("button", { name: "Add project" }).focus();
     await user.tab();
     expect(document.activeElement).toBe(row("Asking"));
     await user.tab();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Snoozed/ }));
     await user.click(row("Second"));
-    screen.getByRole("button", { name: "Search" }).focus();
+    screen.getByRole("button", { name: "Add project" }).focus();
     await user.tab();
     expect(document.activeElement).toBe(row("Second"));
   });
 
-  test("after the arrows, Shift+Tab leaves the lists for the Search button", async () => {
+  test("after the arrows, Shift+Tab leaves the lists for the Add project button", async () => {
     const { user } = start([
       session("a", { title: "First", lastActivity: T0 }),
       session("b", { title: "Second", lastActivity: T0 - minute }),
@@ -342,7 +342,7 @@ describe("keyboard", () => {
     await user.keyboard("{ArrowDown}");
     expect(document.activeElement).toBe(row("Second"));
     await user.tab({ shift: true });
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Search" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add project" }));
   });
 
   test("after the arrows, Tab leaves the lists, and coming back lands on the open session", async () => {

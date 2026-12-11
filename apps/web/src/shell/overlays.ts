@@ -1,20 +1,28 @@
 import { useSyncExternalStore } from "react";
 
 /*
-  The layers that open over the window: the command palette and the settings window.
-  At most one is open. Each remembers the element that had focus before it opened, so
+  The layers that open over the window: the command palette, the settings window and the Add
+  project dialog. At most one is open. Each remembers the element that had focus before it opened, so
   focus goes back there when it closes, even when the palette hands over to settings.
 */
 
 export type SettingsPage = "general" | "shortcuts" | "connections" | "projects";
 
+/** Where the Add project dialog was opened from: the Projects page, or anywhere else. */
+export type AddProjectFrom = "projects" | "elsewhere";
+
 export interface Overlays {
   palette: boolean;
   /** The settings page shown, or null when the settings window is closed. */
   settings: SettingsPage | null;
+  /** Where the Add project dialog was opened from, or null when it is closed. */
+  addProject: AddProjectFrom | null;
+  /** A project the Projects page brings into view once it lists it. */
+  reveal: string | null;
 }
 
-let current: Overlays = { palette: false, settings: null };
+const closed: Overlays = { palette: false, settings: null, addProject: null, reveal: null };
+let current: Overlays = closed;
 let returnFocus: HTMLElement | null = null;
 /**
   Where focus goes when the palette closes, in place of where it was before it opened. It holds
@@ -48,16 +56,16 @@ export function useOverlays(): Overlays {
   return useSyncExternalStore(subscribeOverlays, getOverlays, getOverlays);
 }
 
-/** True while the palette or the settings window is open. */
+/** True while the palette, the settings window or the Add project dialog is open. */
 export function overlayOpen() {
-  return current.palette || current.settings !== null;
+  return current.palette || current.settings !== null || current.addProject !== null;
 }
 
 export function openPalette() {
   if (overlayOpen()) return;
   returnFocus = focused();
   focusNext = null;
-  publish({ palette: true, settings: null });
+  publish({ ...closed, palette: true });
 }
 
 /** Closes the palette. With `focus`, focus goes where it points, not back where it was. */
@@ -69,11 +77,11 @@ export function closePalette({ focus }: { focus?: () => HTMLElement | null } = {
 
 /** Opens settings on a page. Opened from the palette, it closes the palette first. */
 export function openSettings(page: SettingsPage) {
-  if (!current.palette && current.settings === null) {
+  if (!overlayOpen()) {
     returnFocus = focused();
     focusNext = null;
   }
-  publish({ palette: false, settings: page });
+  publish({ ...closed, settings: page });
 }
 
 export function showSettingsPage(page: SettingsPage) {
@@ -82,7 +90,37 @@ export function showSettingsPage(page: SettingsPage) {
 }
 
 export function closeSettings() {
-  if (current.settings !== null) publish({ ...current, settings: null });
+  if (current.settings !== null) publish({ ...current, settings: null, reveal: null });
+}
+
+/**
+  Opens the Add project dialog in place of any other layer. Opened from the Projects page, it
+  shows that page again when it closes.
+*/
+export function openAddProject(from: AddProjectFrom = "elsewhere") {
+  if (current.addProject !== null) return;
+  if (!overlayOpen()) {
+    returnFocus = focused();
+    focusNext = null;
+  }
+  publish({ ...closed, addProject: from });
+}
+
+/** Closes the Add project dialog with nothing added. */
+export function closeAddProject() {
+  if (current.addProject === null) return;
+  publish(current.addProject === "projects" ? { ...closed, settings: "projects" } : closed);
+}
+
+/** Closes the Add project dialog after it added a project, and shows the project's row. */
+export function showAddedProject(id: string) {
+  if (current.addProject === null) return;
+  publish({ ...closed, settings: "projects", reveal: id });
+}
+
+/** Called once the Projects page has brought the project into view. */
+export function revealed() {
+  if (current.reveal !== null) publish({ ...current, reveal: null });
 }
 
 /**
@@ -99,5 +137,5 @@ export function focusAfterClose(): HTMLElement | boolean {
 export function resetOverlays() {
   returnFocus = null;
   focusNext = null;
-  publish({ palette: false, settings: null });
+  publish(closed);
 }

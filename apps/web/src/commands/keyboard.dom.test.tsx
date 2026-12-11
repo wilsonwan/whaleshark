@@ -74,7 +74,7 @@ describe("shortcuts", () => {
     await screen.findByRole("dialog", { name: "Command palette" });
     for (const key of [sidebar, tools, bottom, settings]) await user.keyboard(key);
     expect(getLayout().state).toMatchObject({ sidebar: true, tools: false, bottom: false });
-    expect(getOverlays()).toEqual({ palette: true, settings: null });
+    expect(getOverlays()).toMatchObject({ palette: true, settings: null, addProject: null });
     await user.keyboard(palette);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
@@ -85,7 +85,7 @@ describe("shortcuts", () => {
     await screen.findByRole("dialog", { name: "General" });
     for (const key of [sidebar, tools, bottom, palette, settings]) await user.keyboard(key);
     expect(getLayout().state).toMatchObject({ sidebar: true, tools: false, bottom: false });
-    expect(getOverlays()).toEqual({ palette: false, settings: "general" });
+    expect(getOverlays()).toMatchObject({ palette: false, settings: "general", addProject: null });
     expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
   });
 });

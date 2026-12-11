@@ -1,3 +1,4 @@
+import { errorCode } from "@whaleshark/protocol";
 import {
   pageSize,
   type TimelineItem,
@@ -8,12 +9,15 @@ import {
 import { closeRecord, type Answer, type ClosedRecord, type Request } from "../requests/model";
 import type { ConnectionStatus, SessionSource, SourceChange, SourceState } from "./data";
 import { mockAgent, type MockAgent, type ReplyContext } from "./mock-agent";
+import { folder, maxProjects, mockFolders, projectNameFor, type FolderTree } from "./mock-folders";
 import type { Project, Session, SessionState } from "./model";
+import { checkName, failed, ok } from "./project-actions";
 
 /*
   A source held in memory. It starts from a sample set and keeps its changes until the page
   reloads. Nothing is stored. Tests make their own, and change entities in it to drive the UI.
-  A scripted agent answers each message the user sends.
+  A scripted agent answers each message the user sends. The folder browser lists a folder tree
+  held in memory, by the server's rules.
 */
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
@@ -65,6 +69,8 @@ export interface SampleSet {
   timelines?: Readonly<Record<string, readonly ItemDraft[]>>;
   /** Scripts the source plays once, from when it is made. */
   scripts?: readonly Script[];
+  /** The folders the folder browser lists. An empty home folder when missing. */
+  folders?: FolderTree;
 }
 
 export interface MockSource extends SessionSource {
@@ -87,6 +93,11 @@ export interface MockSource extends SessionSource {
 export interface MockOptions {
   /** The agent that answers messages. The scripted mock agent unless a test gives its own. */
   agent?: MockAgent;
+}
+
+/** The folder tree of a sample set that gives none: an empty home folder. */
+export function emptyFolderTree(): FolderTree {
+  return { home: "/home/user", root: folder({ home: folder({ user: folder() }) }) };
 }
 
 /** The mock source shows sample data, and is connected to no server. */
@@ -145,6 +156,12 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   const players = new Map<string, Player>();
   /** The number of messages sent so far, which keeps the ids of replies apart. */
   let sent = 0;
+  /** The number of projects added so far, which keeps their ids apart. */
+  let added = 0;
+  const folders = mockFolders(
+    sample.folders ?? emptyFolderTree(),
+    (realPath) => state.projects.find((project) => project.path === realPath)?.id,
+  );
 
   function publish(change: Partial<SourceChange>) {
     const full: SourceChange = {
@@ -446,6 +463,45 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       return () => {
         stored.listeners.delete(entry);
       };
+    },
+    listFolder: (params) => Promise.resolve(folders.list(params)),
+    addProject(path) {
+      const checked = folders.checkProjectFolder(path);
+      if (!checked.ok) return Promise.resolve(checked);
+      const real = checked.value;
+      const existing = state.projects.find((project) => project.path === real);
+      if (existing) {
+        return Promise.resolve(
+          failed(`${real} is already the project ${existing.name}`, errorCode.alreadyAdded),
+        );
+      }
+      if (state.projects.length >= maxProjects) {
+        return Promise.resolve(
+          failed(
+            `The server already holds ${maxProjects} projects, its most, so ${real} cannot be added`,
+            errorCode.tooManyProjects,
+          ),
+        );
+      }
+      let id: string;
+      do id = `added-${++added}`;
+      while (state.projects.some((project) => project.id === id));
+      const project = { id, name: projectNameFor(real), path: real };
+      publish({ projects: [project] });
+      return Promise.resolve(ok(project));
+    },
+    renameProject(id, name) {
+      const checked = checkName(name);
+      if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });
+      const project = state.projects.find((candidate) => candidate.id === id);
+      if (!project) {
+        return Promise.resolve(
+          failed(`No project has the id ${JSON.stringify(id)}`, errorCode.notFound),
+        );
+      }
+      if (project.name !== checked.name)
+        publish({ projects: [{ ...project, name: checked.name }] });
+      return Promise.resolve(ok(undefined));
     },
     put: ({ projects = [], sessions = [] }) => publish({ projects, sessions }),
     remove: ({ projects = [], sessions = [] }) => {

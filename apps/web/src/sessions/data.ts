@@ -9,6 +9,7 @@ import type { ServerState } from "../desktop/server";
 import type { Answer } from "../requests/model";
 import type { TimelineItem, TimelinePage } from "../timeline/model";
 import type { Project, Session } from "./model";
+import type { FolderListing, ListFolderParams, Outcome } from "./project-actions";
 
 /*
   The one data interface the UI reads projects, sessions and timelines through. A source fills
@@ -95,6 +96,17 @@ export interface SessionSource {
     that talks to a server fills any gap itself, and delivers only items through this.
   */
   subscribeTimeline: (session: string, listener: (item: TimelineItem) => void) => () => void;
+
+  /*
+    The project actions. None changes the source's projects itself: a new or renamed project
+    reaches the UI through a change, as every change does.
+  */
+  /** Lists the folders inside a folder of the server's machine, for the folder browser. */
+  listFolder: (params: ListFolderParams) => Promise<Outcome<FolderListing>>;
+  /** Adds a folder as a project. */
+  addProject: (path: string) => Promise<Outcome<Project>>;
+  /** Changes a project's name. */
+  renameProject: (id: string, name: string) => Promise<Outcome<void>>;
 }
 
 const SourceContext = createContext<SessionSource | null>(null);

@@ -85,6 +85,12 @@ export interface DialogProps {
   open?: boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** Where focus starts. The first control in the body when missing. */
+  initialFocus?: FocusTarget;
+  /** Where focus goes when the dialog closes. Back to the trigger when missing. */
+  finalFocus?: FocusTarget;
+  /** Large is wider, for a dialog that holds a list to browse. */
+  size?: "default" | "large";
 }
 
 const tabbable =
@@ -99,13 +105,17 @@ export function Dialog({
   open,
   defaultOpen,
   onOpenChange,
+  initialFocus: givenFocus,
+  finalFocus,
+  size = "default",
 }: DialogProps) {
   const popup = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   // Focus starts on the first control in the body, so the close button's tooltip stays shut.
   // A dialog with no control in its body takes focus itself.
-  const initialFocus = () =>
-    body.current?.querySelector<HTMLElement>(tabbable) ?? popup.current ?? true;
+  const initialFocus =
+    givenFocus ??
+    (() => body.current?.querySelector<HTMLElement>(tabbable) ?? popup.current ?? true);
   return (
     <DialogFrame
       trigger={trigger}
@@ -114,7 +124,11 @@ export function Dialog({
       onOpenChange={onOpenChange}
       ref={popup}
       initialFocus={initialFocus}
-      className="top-1/2 left-1/2 max-h-[calc(100dvh-48px)] w-130 max-w-[calc(100vw-48px)] -translate-1/2"
+      finalFocus={finalFocus}
+      className={cx(
+        "top-1/2 left-1/2 max-h-[calc(100dvh-48px)] max-w-[calc(100vw-48px)] -translate-1/2",
+        size === "large" ? "w-160" : "w-130",
+      )}
     >
       <div className="flex items-center gap-3 border-b border-line py-2.5 pr-2.5 pl-5">
         <DialogTitle className="min-w-0 flex-1 truncate text-title">{title}</DialogTitle>

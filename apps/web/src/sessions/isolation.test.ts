@@ -18,10 +18,12 @@ test("only the place that creates the source, and tests, import the mock source 
     .filter((path) => !/\.test\.tsx?$/.test(path) && !path.includes("/test/"))
     .filter(
       (path) =>
-        !/\/sessions\/(mock|mock-agent|sample|sample-timelines|sample-tools)\.ts$/.test(path),
+        !/\/sessions\/(mock|mock-agent|mock-folders|sample|sample-folders|sample-timelines|sample-tools)\.ts$/.test(
+          path,
+        ),
     )
     .filter((path) =>
-      /from\s+["'][^"']*\/(mock|mock-agent|sample|sample-timelines|sample-tools)["']/.test(
+      /from\s+["'][^"']*\/(mock|mock-agent|mock-folders|sample|sample-folders|sample-timelines|sample-tools)["']/.test(
         readFileSync(path, "utf8"),
       ),
     )

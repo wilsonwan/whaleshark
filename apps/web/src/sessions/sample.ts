@@ -1,5 +1,6 @@
 import type { SampleSet } from "./mock";
 import type { Project, Session, SessionState } from "./model";
+import { sampleFolderTree } from "./sample-folders";
 import { sampleRequests, sampleScripts, sampleTimelines } from "./sample-timelines";
 
 /*
@@ -11,7 +12,8 @@ const minute = 60_000;
 const hour = 60 * minute;
 const day = 24 * hour;
 
-const projects: readonly Project[] = [
+/** The sample projects. Their folders are in the sample folder tree. */
+export const sampleProjects: readonly Project[] = [
   { id: "whaleshark", name: "whaleshark", path: "/home/dev/code/whaleshark" },
   { id: "api-gateway", name: "api-gateway", path: "/home/dev/code/api-gateway" },
   { id: "docs-site", name: "docs-site", path: "/home/dev/code/docs-site" },
@@ -256,9 +258,10 @@ function build(draft: Draft, start: number): Session {
 */
 export function sampleSet(start: number): SampleSet {
   return {
-    projects,
+    projects: sampleProjects,
     sessions: drafts.map((draft) => build(draft, start)),
     timelines: sampleTimelines(start),
     scripts: sampleScripts(),
+    folders: sampleFolderTree(),
   };
 }

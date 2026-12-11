@@ -1,7 +1,9 @@
 import { describe, expect, test, vi } from "vite-plus/test";
+import type { Entity } from "@whaleshark/protocol";
 import { connectedState, fakeServer, machine, socket } from "../test/server";
 import { chooseSource } from "./choose";
 import { createMockSource } from "./mock";
+import { appFailures, nameRule, pathRule } from "./project-actions";
 import { createServerSource, noSessionsYet, subscribeRetryMs } from "./server-source";
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -67,12 +69,12 @@ describe("subscribing", () => {
   test("an unknown kind is ignored", async () => {
     const { fake, source } = await connected();
     // The protocol's schemas leave out an unknown kind before the source sees it; the source
-    // keeps only machines in any case.
+    // keeps only machines and projects in any case.
     fake.subscribed(1, {
       epoch: "e1",
       seq: 2,
       reset: true,
-      entities: [machine("forge", 1), { kind: "project", id: "p", seq: 2, data: {} } as never],
+      entities: [machine("forge", 1), { kind: "worktree", id: "w", seq: 2, data: {} } as never],
     });
     await flush();
     expect(machineName(source)).toBe("forge");
@@ -237,6 +239,214 @@ describe("the connection", () => {
     await expect(source.send("s", "hello")).rejects.toThrow(noSessionsYet);
     await expect(source.fetchTimeline("s")).rejects.toThrow(noSessionsYet);
     await expect(source.answer("s", "r", { kind: "deny" } as never)).rejects.toThrow(noSessionsYet);
+  });
+});
+
+function projectEntity(id: string, name: string, seq: number, extra: object = {}): Entity {
+  return { kind: "project", id, seq, data: { name, path: `/code/${id}`, ...extra } } as Entity;
+}
+
+describe("projects", () => {
+  test("a project in a reset becomes a project, and the first state reports it", async () => {
+    const { fake, source } = await connected();
+    const listener = vi.fn();
+    source.subscribe(listener);
+    fake.subscribed(1, {
+      epoch: "e1",
+      seq: 2,
+      reset: true,
+      entities: [machine("forge", 1), projectEntity("p1", "One", 2)],
+    });
+    await flush();
+    expect(source.getState()).toEqual({
+      projects: [{ id: "p1", name: "One", path: "/code/p1" }],
+      sessions: [],
+    });
+    expect(listener).toHaveBeenCalledWith({
+      projects: [{ id: "p1", name: "One", path: "/code/p1" }],
+      sessions: [],
+      removedProjects: [],
+      removedSessions: [],
+    });
+  });
+
+  test("a catch-up and an event add projects, and a rename event changes one as a whole", async () => {
+    const { fake, source } = await connected();
+    fake.subscribed(1, { epoch: "e1", seq: 1, reset: true, entities: [machine("forge", 1)] });
+    await flush();
+    fake.setState(connectedState(2));
+    fake.subscribed(2, {
+      epoch: "e1",
+      seq: 2,
+      reset: false,
+      entities: [projectEntity("p1", "One", 2)],
+    });
+    await flush();
+    expect(source.getState()?.projects).toEqual([{ id: "p1", name: "One", path: "/code/p1" }]);
+    const listener = vi.fn();
+    source.subscribe(listener);
+    fake.changed(2, "e1", 2, 3, [projectEntity("p2", "Two", 3)]);
+    expect(source.getState()?.projects.map((project) => project.id)).toEqual(["p1", "p2"]);
+    fake.changed(2, "e1", 3, 4, [projectEntity("p1", "Renamed", 4)]);
+    expect(source.getState()?.projects).toEqual([
+      { id: "p1", name: "Renamed", path: "/code/p1" },
+      { id: "p2", name: "Two", path: "/code/p2" },
+    ]);
+    expect(listener).toHaveBeenLastCalledWith({
+      projects: [{ id: "p1", name: "Renamed", path: "/code/p1" }],
+      sessions: [],
+      removedProjects: [],
+      removedSessions: [],
+    });
+    // A machine's change alone changes no project, and reports nothing.
+    listener.mockClear();
+    fake.changed(2, "e1", 4, 5, [machine("other", 5)]);
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  test("fields of a project's data that the source does not know are ignored", async () => {
+    const { fake, source } = await connected();
+    fake.subscribed(1, {
+      epoch: "e1",
+      seq: 1,
+      reset: true,
+      entities: [projectEntity("p1", "One", 1, { icon: "whale", trust: "full" })],
+    });
+    await flush();
+    expect(source.getState()?.projects).toEqual([{ id: "p1", name: "One", path: "/code/p1" }]);
+  });
+
+  test("a reset that leaves out a project removes it", async () => {
+    const { fake, source } = await connected();
+    fake.subscribed(1, {
+      epoch: "e1",
+      seq: 2,
+      reset: true,
+      entities: [projectEntity("p1", "One", 1), projectEntity("p2", "Two", 2)],
+    });
+    await flush();
+    const listener = vi.fn();
+    source.subscribe(listener);
+    fake.setState(connectedState(2));
+    fake.subscribed(2, {
+      epoch: "e2",
+      seq: 1,
+      reset: true,
+      entities: [projectEntity("p2", "Two", 1)],
+    });
+    await flush();
+    expect(source.getState()?.projects).toEqual([{ id: "p2", name: "Two", path: "/code/p2" }]);
+    expect(listener).toHaveBeenCalledWith(expect.objectContaining({ removedProjects: ["p1"] }));
+  });
+});
+
+describe("project actions", () => {
+  const listingResult = {
+    path: "/home/u",
+    parent: "/home",
+    home: "/home/u",
+    entries: [{ name: "a", git: true, link: false, readable: true }],
+    truncated: false,
+  };
+
+  test("listing a folder sends folders.list, with or without a path", async () => {
+    const { fake, source } = await connected();
+    fake.requests.length = 0;
+    const home = source.listFolder({ hidden: false });
+    expect(fake.requests[0]).toMatchObject({ method: "folders.list", params: { hidden: false } });
+    expect(fake.requests[0]?.params).not.toHaveProperty("path");
+    fake.reply({ outcome: "result", connection: 1, result: listingResult });
+    expect(await home).toEqual({ ok: true, value: listingResult });
+    void source.listFolder({ path: "~/code", hidden: true });
+    expect(fake.requests[0]).toMatchObject({
+      method: "folders.list",
+      params: { path: "~/code", hidden: true },
+    });
+  });
+
+  test("adding a project sends projects.add, and gives the new project", async () => {
+    const { fake, source } = await connected();
+    fake.requests.length = 0;
+    const added = source.addProject("~/code/a");
+    expect(fake.requests[0]).toMatchObject({
+      method: "projects.add",
+      params: { path: "~/code/a" },
+    });
+    fake.reply({
+      outcome: "result",
+      connection: 1,
+      result: { project: { id: "p1", name: "a", path: "/home/u/code/a" } },
+    });
+    expect(await added).toEqual({
+      ok: true,
+      value: { id: "p1", name: "a", path: "/home/u/code/a" },
+    });
+    // The source's projects change only through the directory.
+    expect(source.getState()).toBeUndefined();
+  });
+
+  test("renaming a project sends projects.rename with the trimmed name", async () => {
+    const { fake, source } = await connected();
+    fake.requests.length = 0;
+    const renamed = source.renameProject("p1", "  New  ");
+    expect(fake.requests[0]).toMatchObject({
+      method: "projects.rename",
+      params: { id: "p1", name: "New" },
+    });
+    fake.reply({
+      outcome: "result",
+      connection: 1,
+      result: { project: { id: "p1", name: "New", path: "/code/p1" } },
+    });
+    expect(await renamed).toEqual({ ok: true, value: undefined });
+  });
+
+  test("a server error becomes a failure with the server's message and code", async () => {
+    const { fake, source } = await connected();
+    fake.requests.length = 0;
+    const added = source.addProject("/code/a");
+    fake.reply({
+      outcome: "error",
+      code: "already_added",
+      message: "/code/a is already the project a",
+    });
+    expect(await added).toEqual({
+      ok: false,
+      failure: { code: "already_added", message: "/code/a is already the project a" },
+    });
+  });
+
+  test.each(["not_connected", "connection_lost", "timeout", "invalid"] as const)(
+    "a %s failure becomes a failure with the app's own message",
+    async (reason) => {
+      const { fake, source } = await connected();
+      fake.requests.length = 0;
+      const listed = source.listFolder({ hidden: false });
+      fake.reply({ outcome: "failure", reason });
+      expect(await listed).toEqual({ ok: false, failure: { message: appFailures[reason] } });
+    },
+  );
+
+  test("the not-connected message says the app is not connected to the server", () => {
+    expect(appFailures.not_connected).toMatch(/not connected to the server/);
+  });
+
+  test("a path or a name the server would refuse fails with no request", async () => {
+    const { fake, source } = await connected();
+    fake.requests.length = 0;
+    expect(await source.listFolder({ path: "code", hidden: false })).toEqual({
+      ok: false,
+      failure: { code: "invalid_params", message: pathRule },
+    });
+    expect(await source.addProject("")).toMatchObject({
+      ok: false,
+      failure: { message: pathRule },
+    });
+    expect(await source.renameProject("p1", "   ")).toEqual({
+      ok: false,
+      failure: { code: "invalid_params", message: nameRule },
+    });
+    expect(fake.requests).toHaveLength(0);
   });
 });
 

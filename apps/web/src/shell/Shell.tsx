@@ -2,6 +2,7 @@ import { Button } from "@base-ui/react/button";
 import {
   ArrowLeft,
   ArrowRight,
+  FolderPlus,
   Moon,
   PanelBottom,
   PanelLeft,
@@ -200,6 +201,7 @@ function HistoryButtons() {
 function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
   const palette = commandById("palette.open");
   const settings = commandById("settings.open");
+  const addProject = commandById("project.add");
   const dark = useShowsDark();
   const search = useRef<HTMLButtonElement>(null);
   return (
@@ -211,13 +213,13 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
         </span>
         <HistoryButtons />
       </TopBar>
-      <div className="px-3 pb-2">
+      <div className="flex items-center gap-1.5 px-3 pb-2">
         <Button
           ref={search}
           aria-label="Search"
           onClick={() => runCommand(palette)}
           className={cx(
-            "flex h-7 w-full items-center gap-2 rounded-md border border-line bg-elevated px-2",
+            "flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md border border-line bg-elevated px-2",
             "text-left text-small text-subtle transition-colors hover:border-line-strong",
             "[&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]",
           )}
@@ -226,6 +228,12 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
           <span className="min-w-0 flex-1 truncate">Search</span>
           <KeyHint>{palette.shortcut}</KeyHint>
         </Button>
+        <IconButton
+          label="Add project"
+          icon={<FolderPlus />}
+          variant="bordered"
+          onClick={() => runCommand(addProject)}
+        />
       </div>
       <SessionLists fallbackFocus={() => search.current} />
       <div className="flex h-11.5 shrink-0 items-center gap-1 border-t border-line px-2">

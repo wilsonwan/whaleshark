@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, expect, test } from "vite-plus/test";
@@ -9,7 +9,7 @@ import {
   removeIsolatedEnvironment,
   withTimeout,
 } from "../apps/server/src/test-support.ts";
-import { runSmoke, type SignalSource } from "./smoke-server.ts";
+import { runSmoke, smokeProjectName, type SignalSource } from "./smoke-server.ts";
 
 let root: string;
 let signals: EventEmitter & SignalSource;
@@ -30,10 +30,16 @@ const options = () => ({
 });
 
 test("runs the check against a listening server, stops it and removes the folders", async () => {
-  const code = await runSmoke(async ({ dataDir, userData }) => {
+  const code = await runSmoke(async ({ dataDir, userData, project }) => {
+    const projects = project.slice(0, -smokeProjectName.length - 1);
     expect(readdirSync(root).sort()).toEqual(
-      [dataDir, userData].map((folder) => folder.slice(root.length + 1)).sort(),
+      [dataDir, userData, projects].map((folder) => folder.slice(root.length + 1)).sort(),
     );
+    // The project's folder is named smoke-project, is empty, and is outside the data folder.
+    expect(project.endsWith(`/${smokeProjectName}`)).toBe(true);
+    expect(statSync(project).isDirectory()).toBe(true);
+    expect(readdirSync(project)).toEqual([]);
+    expect(project.startsWith(`${dataDir}/`)).toBe(false);
     const client = await connectProtocolClient(join(dataDir, "server.sock"));
     client.close();
     return 0;

@@ -52,7 +52,10 @@ async function openWindow() {
   installServerBridge(ipcMain, window, connection);
   window.webContents.setWindowOpenHandler(windowOpenHandler((url) => shell.openExternal(url)));
   window.webContents.on("will-navigate", (event) => event.preventDefault());
-  if (smoke) installSmokeChecks(window, fail, () => app.exit(0));
+  if (smoke) {
+    const project = app.commandLine.getSwitchValue("smoke-project");
+    installSmokeChecks(window, { project, fail, pass: () => app.exit(0) });
+  }
   const port = app.commandLine.getSwitchValue("web-dev-port");
   if (!smoke && /^\d{1,5}$/.test(port)) await window.loadURL(`http://127.0.0.1:${port}/`);
   else await window.loadFile(join(__dirname, "../../web/dist/index.html"));
