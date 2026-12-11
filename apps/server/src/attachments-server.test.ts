@@ -110,6 +110,12 @@ function stateById(): Record<string, string> {
   }
 }
 
+const escaped = (line: string) => line.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Waits until stderr holds the line: a reply on the socket can arrive before it. */
+const logged = (server: ServerProcess, line: string | RegExp) =>
+  server.waitForLog(typeof line === "string" ? new RegExp(`^${escaped(line)}$`, "m") : line);
+
 const uploadLogs = (server: ServerProcess) =>
   server
     .stderr()
@@ -145,6 +151,7 @@ describe("uploading", () => {
       expect(statSync(join(attachmentsFolder(), attachment.id)).mode & 0o777).toBe(0o700);
       expect(statSync(storedFile(attachment)).mode & 0o777).toBe(0o600);
     }
+    await logged(server, `Stored the attachment ${odd.id}: file, 10 bytes`);
     expect(uploadLogs(server)).toEqual([
       `Stored the attachment ${notes.id}: image, 2048 bytes`,
       `Stored the attachment ${photo.id}: file, 100 bytes`,
@@ -171,6 +178,7 @@ describe("uploading", () => {
     });
     expect(empty.attachment).toMatchObject({ kind: "file", size: 0, mediaType: null });
     expect(statSync(storedFile(empty.attachment)).size).toBe(0);
+    await logged(server, `Stored the attachment ${empty.attachment.id}: file, 0 bytes`);
     expect(uploadLogs(server)).toEqual([
       expect.stringMatching(/^The upload of attachment \S+ failed: it is an image over the limit$/),
       `Stored the attachment ${big.id}: file, ${6 * mebibyte} bytes`,
@@ -214,6 +222,10 @@ describe("uploading", () => {
     await client.client.call("ping", {});
     expect(readdirSync(attachmentsFolder())).toEqual([]);
     expect(stateById()).toEqual({});
+    await logged(
+      server,
+      /^The upload of attachment \S+ failed: it sent more bytes than it declared$/m,
+    );
     expect(uploadLogs(server)).toEqual([
       expect.stringMatching(
         /^The upload of attachment \S+ failed: it sent more bytes than it declared$/,
@@ -245,6 +257,9 @@ describe("uploading", () => {
       "4.txt",
     ]);
     expect(Object.keys(stateById())).toHaveLength(4);
+    for (const { attachment } of stored) {
+      await logged(server, `Stored the attachment ${attachment.id}: file, 10 bytes`);
+    }
     expect(uploadLogs(server).filter((entry) => !entry.startsWith("Stored "))).toEqual([]);
   });
 
@@ -254,8 +269,17 @@ describe("uploading", () => {
     const before = server.stderr().length;
     client.socket.write(encodeDataFrame(77, text(100)));
     await client.client.call("ping", {});
-    expect(server.stderr().slice(before)).toBe("");
     expect(existsSync(attachmentsFolder())).toBe(false);
+    const after = await upload(client, "after.txt", text(1));
+    const line = `Stored the attachment ${after.id}: file, 1 bytes`;
+    await logged(server, line);
+    expect(
+      server
+        .stderr()
+        .slice(before)
+        .split("\n")
+        .filter((entry) => entry !== "" && !entry.startsWith("Created the attachments folder ")),
+    ).toEqual([line]);
   });
 
   test("a connection lost during an upload leaves no partial file, and the server goes on", async () => {
@@ -316,6 +340,7 @@ describe("uploading", () => {
     expect(stateById()).toEqual({});
     await other.client.call("ping", {});
     await client.client.call("ping", {});
+    await logged(server, /^The upload of attachment \S+ failed: writing its file failed: /m);
     expect(uploadLogs(server)).toEqual([
       expect.stringMatching(
         /^The upload of attachment \S+ failed: writing its file failed: .*no space left on device/i,
