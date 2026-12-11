@@ -96,6 +96,7 @@ export class Dictation {
   #holds = 0;
   #calls = 0;
   #closeOnRelease = false;
+  #dictating = false;
   #idleTimer: unknown;
   #listeners = new Set<(state: DictationState) => void>();
 
@@ -148,6 +149,32 @@ export class Dictation {
       engine: this.#engineState,
       using: this.#loaded?.device ?? null,
       gpu: this.#gpuState(),
+      dictating: this.#dictating,
+    };
+  }
+
+  /** Says whether a dictation runs, to every subscriber. */
+  setDictating(dictating: boolean): void {
+    if (this.#dictating === dictating) return;
+    this.#dictating = dictating;
+    this.#emit();
+  }
+
+  /**
+   * The model the next `open` holds: the one loaded or loading, else the chosen one. `present` is
+   * whether its file and the voice detection file are downloaded.
+   */
+  nextModel(): { offer: ModelOffer; name: string; present: boolean } {
+    const entry = this.#entry(this.#loaded?.id ?? this.#loading?.id ?? this.#settings.model);
+    const offered = this.#offers.get(entry.id);
+    return {
+      offer: {
+        id: entry.id,
+        liveText: offered?.liveText ?? entry.liveText,
+        wordList: offered?.wordList ?? entry.wordList,
+      },
+      name: entry.name,
+      present: this.#presence(entry).state === "ready",
     };
   }
 

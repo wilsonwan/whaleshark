@@ -145,6 +145,7 @@ export class StepServer {
   #server: Server;
   #folder: string;
   #waiting: Socket[] = [];
+  #calls = new WeakMap<Socket, string>();
   #watchers: ((socket: Socket) => void)[] = [];
 
   private constructor(folder: string, server: Server) {
@@ -153,7 +154,8 @@ export class StepServer {
     this.path = join(folder, "steps");
     server.on("connection", (socket) => {
       socket.on("error", () => {});
-      socket.once("data", () => {
+      socket.once("data", (data: Buffer) => {
+        this.#calls.set(socket, data.toString("utf8"));
         const watcher = this.#watchers.shift();
         if (watcher) watcher(socket);
         else this.#waiting.push(socket);
@@ -173,6 +175,11 @@ export class StepServer {
     const socket = this.#waiting.shift();
     if (socket) return Promise.resolve(socket);
     return new Promise((resolve) => this.#watchers.push(resolve));
+  }
+
+  /** The name of the call a waiting socket stands for, such as `detectVoice`. */
+  callOf(socket: Socket): string {
+    return this.#calls.get(socket) ?? "";
   }
 
   release(socket: Socket): void {
