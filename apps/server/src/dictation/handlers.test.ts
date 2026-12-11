@@ -59,8 +59,8 @@ describe("the dictation methods", () => {
 
   test("nothing to cancel and no GPU failure to forget are not errors", () => {
     const { sent, request } = connect();
-    request(1, "dictation.canceldownload", { model: "cohere-2" });
-    request(2, "dictation.resetgpu", {});
+    request(1, "dictation.cancelDownload", { model: "cohere-2" });
+    request(2, "dictation.resetGpu", {});
     expect(sent.slice(1)).toEqual([
       { type: "reply", id: 1, result: {} },
       { type: "reply", id: 2, result: {} },

@@ -18,9 +18,9 @@ export type DictationHandlers = Pick<
   | "dictation.subscribe"
   | "dictation.configure"
   | "dictation.download"
-  | "dictation.canceldownload"
-  | "dictation.deletemodel"
-  | "dictation.resetgpu"
+  | "dictation.cancelDownload"
+  | "dictation.deleteModel"
+  | "dictation.resetGpu"
 >;
 
 export function createDictationHandlers(
@@ -47,15 +47,15 @@ export function createDictationHandlers(
         await dictation.download(params.model);
         return {};
       },
-      "dictation.canceldownload": (params) => {
+      "dictation.cancelDownload": (params) => {
         dictation.cancelDownload(params.model);
         return {};
       },
-      "dictation.deletemodel": async (params) => {
+      "dictation.deleteModel": async (params) => {
         await dictation.deleteModel(params.model);
         return {};
       },
-      "dictation.resetgpu": () => {
+      "dictation.resetGpu": () => {
         dictation.resetGpu();
         return {};
       },

@@ -1259,9 +1259,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("dictation.subscribe", 610, dictationSubscribe.params),
     ...requests("dictation.configure", 620, dictationConfigure.params),
     ...requests("dictation.download", 630, dictationDownload.params),
-    ...requests("dictation.canceldownload", 640, dictationCancelDownload.params),
-    ...requests("dictation.deletemodel", 650, dictationDeleteModel.params),
-    ...requests("dictation.resetgpu", 660, dictationResetGpu.params),
+    ...requests("dictation.cancelDownload", 640, dictationCancelDownload.params),
+    ...requests("dictation.deleteModel", 650, dictationDeleteModel.params),
+    ...requests("dictation.resetGpu", 660, dictationResetGpu.params),
   ],
   reply: [
     { type: "reply", id: 0, result: {} },
@@ -1366,9 +1366,9 @@ export const methodExamples: Record<
   "dictation.subscribe": dictationSubscribe,
   "dictation.configure": dictationConfigure,
   "dictation.download": dictationDownload,
-  "dictation.canceldownload": dictationCancelDownload,
-  "dictation.deletemodel": dictationDeleteModel,
-  "dictation.resetgpu": dictationResetGpu,
+  "dictation.cancelDownload": dictationCancelDownload,
+  "dictation.deleteModel": dictationDeleteModel,
+  "dictation.resetGpu": dictationResetGpu,
 };
 
 /** Example data of each event in the event table. */

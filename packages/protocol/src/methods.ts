@@ -130,17 +130,17 @@ export const methods = {
     result: dictationDownloadResultSchema,
   },
   /** Stops a model's download and deletes what it received. */
-  "dictation.canceldownload": {
+  "dictation.cancelDownload": {
     params: dictationCancelDownloadParamsSchema,
     result: dictationCancelDownloadResultSchema,
   },
   /** Deletes a downloaded model's file. */
-  "dictation.deletemodel": {
+  "dictation.deleteModel": {
     params: dictationDeleteModelParamsSchema,
     result: dictationDeleteModelResultSchema,
   },
   /** Forgets a remembered GPU failure, so that the next load tries the GPU again. */
-  "dictation.resetgpu": {
+  "dictation.resetGpu": {
     params: dictationResetGpuParamsSchema,
     result: dictationResetGpuResultSchema,
   },
