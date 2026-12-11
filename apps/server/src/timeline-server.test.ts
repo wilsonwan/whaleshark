@@ -492,9 +492,9 @@ const slowClientMemoryBound = 256 * mib;
 
 /**
  * The most the server's resident memory may grow while four sessions flood and twenty clients
- * stall. When this was written it grew by 463 to 476 MiB: the flood's own 140 MiB or so, and the
+ * stall. When this was written it grew by 439 to 476 MiB: the flood's own 140 MiB or so, and the
  * 256 MiB the stalled clients may hold together, with the copies made to join their writes. With
- * the total limit doubled to 512 MiB it grew by 730 to 764 MiB, which this bound refuses.
+ * the total limit doubled to 512 MiB it grew by 704 to 764 MiB, which this bound refuses.
  */
 const manySlowClientsMemoryBound = 600 * mib;
 

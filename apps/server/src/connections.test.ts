@@ -1,6 +1,6 @@
 import type { Socket } from "node:net";
 import { describe, expect, test } from "vite-plus/test";
-import { maxTotalUnsentBytes, maxUnsentBytes, Output } from "./connections.ts";
+import { maxTotalUnsentBytes, maxUnsentBytes, Output, outputChunkBytes } from "./connections.ts";
 
 /** A socket that records its writes and holds them all as unsent until the test says. */
 function fakeSocket() {
@@ -9,6 +9,7 @@ function fakeSocket() {
     destroyed: false,
     paused: false,
     writableLength: 0,
+    writableNeedDrain: false,
     write(bytes: Uint8Array) {
       writes.push(Buffer.from(bytes));
       socket.writableLength += bytes.length;
@@ -49,6 +50,35 @@ describe("output", () => {
     output.write(new Uint8Array(1));
     output.flush();
     expect(socket.paused).toBe(true);
+  });
+
+  test("while the socket waits to drain, output waits in pieces of 64 KiB and goes out on the drain", async () => {
+    const { socket, writes, output } = fakeSocket();
+    socket.writableNeedDrain = true;
+    const message = new Uint8Array(1024).fill(1);
+    for (let index = 0; index < 200; index++) {
+      output.write(message);
+      if (index % 10 === 9) await nextTurn();
+    }
+    expect(writes).toEqual([]);
+    expect(output.unsent).toBe(200 * 1024);
+    socket.writableNeedDrain = false;
+    output.flush();
+    expect(writes.map((chunk) => chunk.length)).toEqual([
+      outputChunkBytes,
+      outputChunkBytes,
+      outputChunkBytes,
+      200 * 1024 - 3 * outputChunkBytes,
+    ]);
+    expect(Buffer.concat(writes).equals(Buffer.alloc(200 * 1024, 1))).toBe(true);
+  });
+
+  test("a forced flush writes at once, even while the socket waits to drain", () => {
+    const { socket, writes, output } = fakeSocket();
+    socket.writableNeedDrain = true;
+    output.write(Buffer.from("bye"));
+    output.flush(true);
+    expect(writes.map(String)).toEqual(["bye"]);
   });
 
   test("dropped output is not written, and nothing is written to a destroyed socket", async () => {

@@ -27,16 +27,24 @@ export interface PoolOptions {
   escalate?: (error: unknown) => void;
 }
 
+/** The size of the pieces in which output waits while the socket does not take it. */
+export const outputChunkBytes = 64 * 1024;
+
 /**
  * What a connection writes, joined into one write per turn of the event loop. Each message is its
  * own small buffer: written one by one to a socket that does not drain, each would stay a buffer
- * and a write request of its own. Joined, what is held for a stalled connection stays close to
- * its bytes: at most the bytes waiting here, a copy of them while they are joined, and the
- * socket's buffer.
+ * and a write request of its own. So while the socket waits to drain, output waits here instead,
+ * joined into pieces of 64 KiB, and goes out when the socket drains. What is held for a stalled
+ * connection stays close to its bytes: at most the bytes waiting here, a copy of the last piece
+ * while it is joined, and the socket's buffer.
  */
 export class Output {
   #socket: Socket;
-  #queued: Uint8Array[] = [];
+  /** Pieces joined already, in order. */
+  #chunks: Uint8Array[] = [];
+  /** Messages after the pieces, not yet joined. */
+  #tail: Uint8Array[] = [];
+  #tailBytes = 0;
   #queuedBytes = 0;
   #scheduled = false;
 
@@ -51,33 +59,57 @@ export class Output {
 
   write(bytes: Uint8Array): void {
     if (this.#socket.destroyed) return;
-    this.#queued.push(bytes);
+    this.#tail.push(bytes);
+    this.#tailBytes += bytes.length;
     this.#queuedBytes += bytes.length;
+    if (this.#tailBytes >= outputChunkBytes) this.#join();
     if (this.#scheduled) return;
     this.#scheduled = true;
-    setImmediate(() => this.flush());
+    setImmediate(() => {
+      this.#scheduled = false;
+      this.flush();
+    });
   }
 
-  /** Writes what waits to the socket, as one write. */
-  flush(): void {
-    this.#scheduled = false;
-    if (this.#queuedBytes === 0) return;
-    const parts = this.#queued;
-    const bytes = this.#queuedBytes;
-    this.#queued = [];
-    this.#queuedBytes = 0;
+  /**
+   * Writes what waits to the socket, unless the socket waits to drain: then it goes out on the
+   * drain. With `force` it goes out at once, for a connection that closes.
+   */
+  flush(force = false): void {
     const socket = this.#socket;
-    if (socket.destroyed) return;
-    socket.write(parts.length === 1 ? (parts[0] as Uint8Array) : Buffer.concat(parts, bytes));
+    if (socket.destroyed) {
+      this.drop();
+      return;
+    }
+    if (this.#queuedBytes > 0 && (force || !socket.writableNeedDrain)) {
+      this.#join();
+      const chunks = this.#chunks;
+      this.#chunks = [];
+      this.#queuedBytes = 0;
+      for (const chunk of chunks) socket.write(chunk);
+    }
     // Stop reading until the output drains, so that a client that does not read stalls only
     // itself.
-    if (socket.writableLength > maxUnsentBytes) socket.pause();
+    if (this.unsent > maxUnsentBytes) socket.pause();
   }
 
   /** Drops what waits, for a connection that is cut. */
   drop(): void {
-    this.#queued = [];
+    this.#chunks = [];
+    this.#tail = [];
+    this.#tailBytes = 0;
     this.#queuedBytes = 0;
+  }
+
+  /** Joins the messages not yet joined into one piece. */
+  #join(): void {
+    const tail = this.#tail;
+    if (tail.length === 0) return;
+    this.#chunks.push(
+      tail.length === 1 ? (tail[0] as Uint8Array) : Buffer.concat(tail, this.#tailBytes),
+    );
+    this.#tail = [];
+    this.#tailBytes = 0;
   }
 }
 
@@ -120,7 +152,7 @@ export class ConnectionPool {
         },
         unsentBytes: () => output.unsent,
         close: () => {
-          output.flush();
+          output.flush(true);
           closeSocket(socket);
         },
         destroy: () => {
@@ -144,7 +176,8 @@ export class ConnectionPool {
     }
     socket.on("data", (chunk: Buffer) => connection.receive(chunk));
     socket.on("drain", () => {
-      if (connection.state !== "closed") socket.resume();
+      output.flush();
+      if (connection.state !== "closed" && output.unsent <= maxUnsentBytes) socket.resume();
     });
     connection.open();
   }
@@ -183,8 +216,9 @@ export class ConnectionPool {
   stop(): void {
     for (const [socket, { connection, output }] of this.#sockets) {
       output.flush();
-      connection.stop(!socket.destroyed && socket.writableLength === 0);
-      output.flush();
+      const canWrite = !socket.destroyed && output.unsent === 0;
+      connection.stop(canWrite);
+      if (canWrite) output.flush(true);
       socket.destroy();
     }
     this.#sockets.clear();
