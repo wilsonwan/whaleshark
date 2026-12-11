@@ -1,0 +1,373 @@
+import { EventEmitter } from "node:events";
+import type { Socket } from "node:net";
+import { encodeMessage, MessageReader, preamble, type Message } from "@whaleshark/protocol";
+import { describe, expect, test } from "vite-plus/test";
+import {
+  ConnectionPool,
+  HeldOutput,
+  maxTotalHeldBytes,
+  maxUnsentBytes,
+  Output,
+  outputChunkBytes,
+} from "./connections.ts";
+import { Directory } from "./directory.ts";
+import { setupHandlers } from "./test-connection.ts";
+import { clientHello, ping } from "./test-support.ts";
+
+/**
+ * A socket that records its writes and holds them all as unsent until the test sends them. Each
+ * output has its own held output unless one is given.
+ */
+function fakeSocket(held = new HeldOutput()) {
+  const writes: Buffer[] = [];
+  const written: Uint8Array[] = [];
+  const callbacks: (() => void)[] = [];
+  const socket = {
+    destroyed: false,
+    paused: false,
+    writableLength: 0,
+    writableNeedDrain: false,
+    write(bytes: Uint8Array, callback: () => void) {
+      writes.push(Buffer.from(bytes));
+      written.push(bytes);
+      callbacks.push(callback);
+      socket.writableLength += bytes.length;
+      return true;
+    },
+    pause() {
+      socket.paused = true;
+    },
+  };
+  /** Sends everything written so far, as the socket would once the client read it. */
+  const send = () => {
+    socket.writableLength = 0;
+    for (const callback of callbacks.splice(0)) callback();
+  };
+  return {
+    socket,
+    writes,
+    written,
+    send,
+    held,
+    output: new Output(socket as unknown as Socket, held),
+  };
+}
+
+/** Lets the turn of the event loop end, so that joined writes go out. */
+const nextTurn = () => new Promise((resolve) => setImmediate(resolve));
+
+describe("output", () => {
+  test("what is written in one turn of the event loop goes out as one write, in order", async () => {
+    const { writes, output } = fakeSocket();
+    output.write(Buffer.from("one,"));
+    output.write(Buffer.from("two,"));
+    output.write(Buffer.from("three"));
+    expect(writes).toEqual([]);
+    expect(output.unsent).toBe(13);
+    await nextTurn();
+    expect(writes.map(String)).toEqual(["one,two,three"]);
+    expect(output.unsent).toBe(13);
+    output.write(Buffer.from("four"));
+    await nextTurn();
+    expect(writes.map(String)).toEqual(["one,two,three", "four"]);
+  });
+
+  test("a flush writes what waits at once, and reading stops past 1 MiB unsent", () => {
+    const { socket, writes, output } = fakeSocket();
+    output.write(new Uint8Array(maxUnsentBytes));
+    output.flush();
+    expect(writes).toHaveLength(1);
+    expect(socket.paused).toBe(false);
+    output.write(new Uint8Array(1));
+    output.flush();
+    expect(socket.paused).toBe(true);
+  });
+
+  test("while the socket waits to drain, output waits in pieces of 64 KiB and goes out on the drain", async () => {
+    const { socket, writes, output } = fakeSocket();
+    socket.writableNeedDrain = true;
+    const message = new Uint8Array(1024).fill(1);
+    for (let index = 0; index < 200; index++) {
+      output.write(message);
+      if (index % 10 === 9) await nextTurn();
+    }
+    expect(writes).toEqual([]);
+    expect(output.unsent).toBe(200 * 1024);
+    socket.writableNeedDrain = false;
+    output.flush();
+    expect(writes.map((chunk) => chunk.length)).toEqual([
+      outputChunkBytes,
+      outputChunkBytes,
+      outputChunkBytes,
+      200 * 1024 - 3 * outputChunkBytes,
+    ]);
+    expect(Buffer.concat(writes).equals(Buffer.alloc(200 * 1024, 1))).toBe(true);
+  });
+
+  test("a forced flush writes at once, even while the socket waits to drain", () => {
+    const { socket, writes, output } = fakeSocket();
+    socket.writableNeedDrain = true;
+    output.write(Buffer.from("bye"));
+    output.flush(true);
+    expect(writes.map(String)).toEqual(["bye"]);
+  });
+
+  test("discarded output is not written, and nothing is written to a destroyed socket", async () => {
+    const { writes, output, held } = fakeSocket();
+    output.write(Buffer.from("lost"));
+    output.discard();
+    expect(output.unsent).toBe(0);
+    expect(held.bytes).toBe(0);
+    output.write(Buffer.from("late"));
+    await nextTurn();
+    expect(writes).toEqual([]);
+
+    const other = fakeSocket();
+    other.socket.destroyed = true;
+    other.output.write(Buffer.from("late"));
+    await nextTurn();
+    expect(other.writes).toEqual([]);
+    expect(other.output.unsent).toBe(0);
+    expect(other.held.bytes).toBe(0);
+  });
+
+  test("a message of 64 KiB or more is written as it is, after the small ones before it", () => {
+    const { writes, written, output } = fakeSocket();
+    const large = new Uint8Array(outputChunkBytes).fill(2);
+    output.write(Buffer.from("a"));
+    output.write(Buffer.from("b"));
+    output.write(large);
+    output.write(Buffer.from("c"));
+    output.flush();
+    expect(writes.map((chunk) => chunk.length)).toEqual([2, outputChunkBytes, 1]);
+    expect(String(writes[0])).toBe("ab");
+    expect(written[1]).toBe(large);
+    expect(String(writes[2])).toBe("c");
+  });
+});
+
+describe("held output", () => {
+  test("bytes are held from their write until the socket has sent them", async () => {
+    const { send, held, output } = fakeSocket();
+    output.write(Buffer.from("one,"));
+    output.write(Buffer.from("two"));
+    expect(held.bytes).toBe(7);
+    await nextTurn();
+    // Joined into one piece, still waiting in the socket.
+    expect(held.bytes).toBe(7);
+    send();
+    expect(held.bytes).toBe(0);
+  });
+
+  test("the same bytes written to many connections are held once, until the last has sent them", () => {
+    const held = new HeldOutput();
+    const sockets = Array.from({ length: 200 }, () => fakeSocket(held));
+    const event = new Uint8Array(outputChunkBytes);
+    for (const { output } of sockets) output.write(event);
+    expect(held.bytes).toBe(event.length);
+    for (const { output } of sockets) output.flush();
+    for (const { written } of sockets) {
+      expect(written).toHaveLength(1);
+      expect(written[0]).toBe(event);
+    }
+    for (const { send } of sockets.slice(0, 199)) send();
+    expect(held.bytes).toBe(event.length);
+    sockets[199]?.send();
+    expect(held.bytes).toBe(0);
+  });
+
+  test("a connection that is cut lets go of its share, waiting or in its socket", () => {
+    const held = new HeldOutput();
+    const [first, second] = [fakeSocket(held), fakeSocket(held)];
+    const event = new Uint8Array(outputChunkBytes);
+    const later = new Uint8Array(outputChunkBytes);
+    first?.output.write(event);
+    second?.output.write(event);
+    first?.output.flush();
+    first?.output.write(later);
+    expect(held.bytes).toBe(2 * outputChunkBytes);
+    first?.output.discard();
+    expect(held.bytes).toBe(outputChunkBytes);
+    // The socket's callback after the cut changes nothing.
+    first?.send();
+    expect(held.bytes).toBe(outputChunkBytes);
+    second?.output.discard();
+    second?.output.discard();
+    expect(held.bytes).toBe(0);
+  });
+
+  test("small messages joined for a connection are its own bytes, and count for it alone", () => {
+    const held = new HeldOutput();
+    const sockets = [fakeSocket(held), fakeSocket(held)];
+    const messages = [Buffer.from("one,"), Buffer.from("two")];
+    for (const { output } of sockets) for (const message of messages) output.write(message);
+    expect(held.bytes).toBe(7);
+    for (const { output } of sockets) output.flush();
+    expect(held.bytes).toBe(14);
+    for (const { send } of sockets) send();
+    expect(held.bytes).toBe(0);
+  });
+
+  test("the same bytes written twice to one connection are held until both are sent", () => {
+    const { send, held, output } = fakeSocket();
+    const bytes = new Uint8Array(outputChunkBytes);
+    output.write(bytes);
+    output.flush();
+    output.write(bytes);
+    send();
+    expect(held.bytes).toBe(outputChunkBytes);
+    output.flush();
+    send();
+    expect(held.bytes).toBe(0);
+  });
+
+  test("the total limit is 256 MiB", () => {
+    expect(maxTotalHeldBytes).toBe(256 * 1024 * 1024);
+  });
+});
+
+/**
+ * A socket for a pool: whatever the pool writes waits in it until the test sends it, and it never
+ * drains on its own. The test's client side reads what was sent.
+ */
+class PoolSocket extends EventEmitter {
+  destroyed = false;
+  writableLength = 0;
+  writableNeedDrain = false;
+  #callbacks: (() => void)[] = [];
+  #reader = new MessageReader();
+  received: Message[] = [];
+
+  constructor() {
+    super();
+    this.#reader.helloAccepted();
+  }
+
+  write(bytes: Uint8Array, callback: () => void): boolean {
+    this.#reader.push(bytes);
+    for (let result = this.#reader.next(); result; result = this.#reader.next()) {
+      if (result.kind === "message") this.received.push(result.message);
+    }
+    this.writableLength += bytes.length;
+    this.#callbacks.push(callback);
+    this.writableNeedDrain = true;
+    return false;
+  }
+
+  /** The client reads everything: the socket's buffer empties, and it drains. */
+  send(): void {
+    this.writableLength = 0;
+    this.writableNeedDrain = false;
+    for (const callback of this.#callbacks.splice(0)) callback();
+    this.emit("drain");
+  }
+
+  /** The client sends bytes to the server. */
+  receive(bytes: Uint8Array): void {
+    this.emit("data", Buffer.from(bytes));
+  }
+
+  pause(): void {}
+  resume(): void {}
+  end(): void {}
+  destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.writableLength = 0;
+    setImmediate(() => this.emit("close"));
+  }
+}
+
+describe("the pool's total", () => {
+  /** Lets the pool write what waits, and the sockets close that were cut. */
+  const settle = () => new Promise((resolve) => setImmediate(() => setImmediate(resolve)));
+
+  function setupPool(maxHeldBytes?: number) {
+    const directory = new Directory();
+    const logs: string[] = [];
+    const pool = new ConnectionPool({
+      app: { name: "whaleshark-server", version: "1.2.3" },
+      log: (line) => logs.push(line),
+      handlers: setupHandlers({ directory }),
+      ...(maxHeldBytes === undefined ? {} : { maxHeldBytes }),
+    });
+    /** A client that has had its hello, with nothing left unsent. */
+    const connect = async () => {
+      const socket = new PoolSocket();
+      pool.accept(socket as unknown as Socket);
+      socket.receive(preamble);
+      socket.receive(encodeMessage(clientHello()));
+      await settle();
+      socket.send();
+      return socket;
+    };
+    return { pool, directory, logs, connect };
+  }
+
+  test("an event sent to many connections is held once, and goes when the last has sent it", async () => {
+    const { pool, directory, logs, connect } = setupPool(64 * 1024);
+    const sockets = await Promise.all(Array.from({ length: 200 }, connect));
+    let id = 1;
+    for (const socket of sockets)
+      socket.receive(
+        encodeMessage({ type: "request", id: id++, method: "directory.subscribe", params: {} }),
+      );
+    await settle();
+    for (const socket of sockets) socket.send();
+    expect(pool.heldBytes).toBe(0);
+    directory.put({ kind: "machine", id: "m1", data: { name: "x".repeat(1000) } });
+    await settle();
+    const event = sockets[0]?.received.at(-1);
+    expect(event).toMatchObject({ type: "event", name: "directory.changed" });
+    const size = encodeMessage(event as Message).length;
+    // Two hundred connections wait for the event, past the limit if each counted it: it is held
+    // once, and no connection is cut.
+    expect(200 * size).toBeGreaterThan(64 * 1024);
+    expect(pool.heldBytes).toBe(size);
+    expect(logs).toEqual([]);
+    for (const socket of sockets.slice(1)) socket.send();
+    expect(pool.heldBytes).toBe(size);
+    sockets[0]?.send();
+    expect(pool.heldBytes).toBe(0);
+  });
+
+  test("past the limit the connection with the most unsent output is cut, not the one writing", async () => {
+    const reply = encodeMessage({ type: "reply", id: 1000, result: {} }).length;
+    const { pool, logs, connect } = setupPool(450 * reply);
+    const [small, most, writer] = [await connect(), await connect(), await connect()];
+    let id = 1000;
+    const pings = (socket: PoolSocket, count: number) => {
+      for (let index = 0; index < count; index++) socket.receive(ping(id++));
+    };
+    pings(small as PoolSocket, 100);
+    pings(most as PoolSocket, 300);
+    expect(pool.heldBytes).toBe(400 * reply);
+    pings(writer as PoolSocket, 100);
+    expect(most?.destroyed).toBe(true);
+    expect(small?.destroyed).toBe(false);
+    expect(writer?.destroyed).toBe(false);
+    expect(logs).toEqual([
+      `Closed a connection: its unsent output of ${300 * reply} bytes was the most, the next being ${100 * reply} bytes, when the output held for all connections, ${451 * reply} bytes, passed ${450 * reply} bytes; the client is "test-client" version "1.0.0" on protocol 1`,
+    ]);
+    // Its share went at once, and the others still hold theirs.
+    expect(pool.heldBytes).toBe(200 * reply);
+    await settle();
+    expect(pool.heldBytes).toBe(200 * reply);
+  });
+
+  test("a connection whose socket closes lets go of what it held, and the count comes back to zero", async () => {
+    const { pool, connect } = setupPool();
+    const [first, second] = [await connect(), await connect()];
+    let id = 1;
+    for (let index = 0; index < 50; index++) {
+      first?.receive(ping(id++));
+      second?.receive(ping(id++));
+    }
+    await settle();
+    expect(pool.heldBytes).toBeGreaterThan(0);
+    first?.destroy();
+    await settle();
+    second?.send();
+    expect(pool.heldBytes).toBe(0);
+  });
+});

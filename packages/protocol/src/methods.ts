@@ -21,6 +21,13 @@ import {
   timelineFetchParamsSchema,
   timelineFetchResultSchema,
 } from "./sessions.ts";
+import {
+  timelineChangedSchema,
+  timelineSubscribeParamsSchema,
+  timelineSubscribeResultSchema,
+  timelineUnsubscribeParamsSchema,
+  timelineUnsubscribeResultSchema,
+} from "./timeline-sync.ts";
 
 /** One entry of the method table: the schema of the method's params and of its result. */
 export interface MethodSpec {
@@ -58,6 +65,19 @@ export const methods = {
   "sessions.stop": { params: sessionsStopParamsSchema, result: sessionsStopResultSchema },
   /** Reads a page of a session's timeline. */
   "timeline.fetch": { params: timelineFetchParamsSchema, result: timelineFetchResultSchema },
+  /**
+   * Gives a session's newest page, or what changed since the client's cursor, and starts sending
+   * every later version of its items as a `timeline.changed` event.
+   */
+  "timeline.subscribe": {
+    params: timelineSubscribeParamsSchema,
+    result: timelineSubscribeResultSchema,
+  },
+  /** Ends the connection's subscription to a session's timeline. */
+  "timeline.unsubscribe": {
+    params: timelineUnsubscribeParamsSchema,
+    result: timelineUnsubscribeResultSchema,
+  },
 } as const satisfies Record<string, MethodSpec>;
 
 export type MethodName = keyof typeof methods;
@@ -88,6 +108,8 @@ export interface EventSpec {
 export const events = {
   /** One or more changes to the directory, sent to a connection that subscribed to it. */
   "directory.changed": { data: directoryChangedSchema },
+  /** New versions of a session's items, sent to a connection that subscribed to its timeline. */
+  "timeline.changed": { data: timelineChangedSchema },
 } as const satisfies Record<string, EventSpec>;
 
 export type EventName = keyof typeof events;

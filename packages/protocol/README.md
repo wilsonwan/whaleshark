@@ -37,22 +37,23 @@ Every message is a JSON object with a string `type`. Unknown fields are ignored 
 
 `error.code` is an open set. A reader that meets a code it does not know treats it as a failure with no further meaning, and shows its `message`.
 
-| `code`              | When                                                                                                                                                                                                         |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `unknown_method`    | The method is not in the server's method table.                                                                                                                                                              |
-| `invalid_params`    | The params do not match the method's schema. The message names the first path.                                                                                                                               |
-| `internal`          | The method failed in the server.                                                                                                                                                                             |
-| `too_large`         | The reply would not fit in one frame.                                                                                                                                                                        |
-| `not_found`         | The path, or a folder on the way to it, does not exist. For `projects.rename` and `sessions.start`, no project has the id. For `sessions.send`, `sessions.stop` and `timeline.fetch`, no session has the id. |
-| `not_a_folder`      | The path is a file or anything else that is not a folder.                                                                                                                                                    |
-| `permission_denied` | The user cannot list the folder, or cannot reach it.                                                                                                                                                         |
-| `not_allowed`       | The folder's real path is not valid UTF-8. For `projects.add`, it also holds a control character, or is the server's data folder or inside it.                                                               |
-| `already_added`     | A project already has the folder's real path.                                                                                                                                                                |
-| `too_many_projects` | The server already holds its most projects, 1,000.                                                                                                                                                           |
-| `timed_out`         | A listing, or the checks of `projects.add`, were not finished 10 seconds after the request arrived.                                                                                                          |
-| `unknown_agent`     | No agent on this server has the id. For `sessions.send`, this includes a stored session whose agent this server does not offer.                                                                              |
-| `session_busy`      | A `sessions.send` while the session is `working`.                                                                                                                                                            |
-| `too_many_sessions` | The server already holds its most sessions, 20,000.                                                                                                                                                          |
+| `code`                   | When                                                                                                                                                                                                                               |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `unknown_method`         | The method is not in the server's method table.                                                                                                                                                                                    |
+| `invalid_params`         | The params do not match the method's schema. The message names the first path.                                                                                                                                                     |
+| `internal`               | The method failed in the server.                                                                                                                                                                                                   |
+| `too_large`              | The reply would not fit in one frame.                                                                                                                                                                                              |
+| `not_found`              | The path, or a folder on the way to it, does not exist. For `projects.rename` and `sessions.start`, no project has the id. For `sessions.send`, `sessions.stop`, `timeline.fetch` and `timeline.subscribe`, no session has the id. |
+| `not_a_folder`           | The path is a file or anything else that is not a folder.                                                                                                                                                                          |
+| `permission_denied`      | The user cannot list the folder, or cannot reach it.                                                                                                                                                                               |
+| `not_allowed`            | The folder's real path is not valid UTF-8. For `projects.add`, it also holds a control character, or is the server's data folder or inside it.                                                                                     |
+| `already_added`          | A project already has the folder's real path.                                                                                                                                                                                      |
+| `too_many_projects`      | The server already holds its most projects, 1,000.                                                                                                                                                                                 |
+| `timed_out`              | A listing, or the checks of `projects.add`, were not finished 10 seconds after the request arrived.                                                                                                                                |
+| `unknown_agent`          | No agent on this server has the id. For `sessions.send`, this includes a stored session whose agent this server does not offer.                                                                                                    |
+| `session_busy`           | A `sessions.send` while the session is `working`.                                                                                                                                                                                  |
+| `too_many_sessions`      | The server already holds its most sessions, 20,000.                                                                                                                                                                                |
+| `too_many_subscriptions` | A `timeline.subscribe` for a new session on a connection that already follows 100 timelines.                                                                                                                                       |
 
 Every `message` is written for people, and names the folder where there is one.
 
@@ -97,21 +98,24 @@ The server also treats any message of a known type other than `hello` before the
 
 ## Methods and events
 
-| Method                | Params                                                                           | Result                                                                                             |
-| --------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `ping`                | None.                                                                            | An empty object. It checks that the connection is alive and that the server answers.               |
-| `directory.subscribe` | `cursor`, optional: `epoch` and `seq`.                                           | `epoch` and `seq`: the directory's current cursor. `reset`: a boolean. `entities`: an array.       |
-| `folders.list`        | `path`, optional: a path. `hidden`, optional: a boolean, `false` when absent.    | `path`, `parent`, `home`, `project`, optional, `entries` and `truncated`. See [Folders](#folders). |
-| `projects.add`        | `path`: a path.                                                                  | `project`: the new project's `id`, `name` and `path`. See [Projects](#projects).                   |
-| `projects.rename`     | `id`: a project's id. `name`: the new name.                                      | `project`: the project's `id`, `name` and `path`, after the change.                                |
-| `sessions.start`      | `project`: a project's id. `agent`: an agent's id.                               | `session`: the new session's `id` and `data`, as in the directory. See [Sessions](#sessions).      |
-| `sessions.send`       | `session`: a session's id. `text`: the user's message.                           | An empty object.                                                                                   |
-| `sessions.stop`       | `session`: a session's id.                                                       | An empty object.                                                                                   |
-| `timeline.fetch`      | `session`: a session's id. `before`, optional: a `seq`, an integer of 1 or more. | `items` and `older`. See [Fetching a timeline](#fetching-a-timeline).                              |
+| Method                 | Params                                                                           | Result                                                                                                                            |
+| ---------------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `ping`                 | None.                                                                            | An empty object. It checks that the connection is alive and that the server answers.                                              |
+| `directory.subscribe`  | `cursor`, optional: `epoch` and `seq`.                                           | `epoch` and `seq`: the directory's current cursor. `reset`: a boolean. `entities`: an array.                                      |
+| `folders.list`         | `path`, optional: a path. `hidden`, optional: a boolean, `false` when absent.    | `path`, `parent`, `home`, `project`, optional, `entries` and `truncated`. See [Folders](#folders).                                |
+| `projects.add`         | `path`: a path.                                                                  | `project`: the new project's `id`, `name` and `path`. See [Projects](#projects).                                                  |
+| `projects.rename`      | `id`: a project's id. `name`: the new name.                                      | `project`: the project's `id`, `name` and `path`, after the change.                                                               |
+| `sessions.start`       | `project`: a project's id. `agent`: an agent's id.                               | `session`: the new session's `id` and `data`, as in the directory. See [Sessions](#sessions).                                     |
+| `sessions.send`        | `session`: a session's id. `text`: the user's message.                           | An empty object.                                                                                                                  |
+| `sessions.stop`        | `session`: a session's id.                                                       | An empty object.                                                                                                                  |
+| `timeline.fetch`       | `session`: a session's id. `before`, optional: a `seq`, an integer of 1 or more. | `items` and `older`. See [Fetching a timeline](#fetching-a-timeline).                                                             |
+| `timeline.subscribe`   | `session`: a session's id. `cursor`, optional: `epoch` and `seq`.                | `epoch` and `seq`: the session's current cursor. `reset`, `items` and `older`. See [Following a timeline](#following-a-timeline). |
+| `timeline.unsubscribe` | `session`: a session's id.                                                       | An empty object.                                                                                                                  |
 
-| Event               | Data                                                                                                                        |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `directory.changed` | `epoch`: the directory's epoch. `previous`: the `seq` the receiver must hold. `seq`: the `seq` after. `entities`: an array. |
+| Event               | Data                                                                                                                                     |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `directory.changed` | `epoch`: the directory's epoch. `previous`: the `seq` the receiver must hold. `seq`: the `seq` after. `entities`: an array.              |
+| `timeline.changed`  | `session`: the session's id. `epoch`. `previous`: the `seq` the receiver must hold. `seq`: the session's `seq` after. `items`: an array. |
 
 The client connection checks each event's `data` against the event table in `src/methods.ts`. A known event whose `data` fails its schema is a broken server: the client sends `bye` with `protocol_error` and closes. An event of a name it does not know is ignored.
 
@@ -157,7 +161,7 @@ The directory is the latest state of each entity the server owns. A client subsc
 
 ### A client that does not read
 
-The server sends events whether or not a client reads them. When a connection's unsent output passes 32 MiB, the server closes it at once, without a `bye`. The client reconnects with its cursor and catches up.
+The server sends events whether or not a client reads them. When a connection's unsent output passes 32 MiB, the server closes it at once, without a `bye`. The client reconnects with its cursor and catches up. The same rule holds for timeline events, and the server also bounds the output of all connections together: see [A client that does not read a timeline](#a-client-that-does-not-read-a-timeline).
 
 ### Growth of the directory
 
@@ -319,6 +323,59 @@ A client that meets an item whose `kind` it does not know, or whose fields do no
 - A session with no items, or `before` set to 1, gives an empty list and `older` `false`.
 - Every version is committed before any client can read it, so a fetch is the truth about a timeline.
 
+## Following a timeline
+
+A client follows a session's timeline as it is written by subscribing to it. A timeline syncs on its own, apart from the directory: it has its own subscription, one per session, its own cursor and its own event. The directory's cursor does not cover it. The live stream is for speed; `timeline.fetch` stays the truth.
+
+### The cursor
+
+- A timeline cursor is a pair of an epoch and a `seq`. It says "I hold this session's timeline as it was at this `seq`".
+- The epoch is the directory's epoch, made fresh each time the server starts. A cursor from before a restart is never trusted, and the client starts over, even after a database was restored from a backup and the sequence numbers went back. Cursors are not kept across restarts.
+- The `seq` is the session's sequence number: the highest `rev` written to its timeline. It starts at 0 for a session with no items.
+
+### Subscribing
+
+`timeline.subscribe` takes `session` and an optional `cursor`, an object with `epoch`, a string of 1 to 100 characters, and `seq`, an integer from 0 to 2^53 - 1. It replies with the server's `epoch`, the session's current `seq`, `reset`, `items` and `older`:
+
+- **Reset.** With no cursor, with a cursor from another epoch, with a cursor whose `seq` is above the session's, or with one so far behind that catching up would take more than 500 items or more than 8 MiB of encoded items, `reset` is `true`. `items` is then the newest page, as `timeline.fetch` with no `before` gives it, and `older` says whether items before it exist. The client drops everything it holds for this timeline and starts from this page.
+- **Catch-up.** Otherwise `reset` is `false`, and `items` holds every item whose `rev` is above the cursor's `seq`, once, in its latest version, in `rev` order. `older` is `false`. A cursor equal to the session's `seq` gets an empty array. However many versions an item got while the client was away, it comes once.
+- After the reply, the connection receives every later version of the session's items as `timeline.changed` events, with none missing and none repeated. The reply is built and the subscription starts in one step, so no version falls between them, and the reply comes before any event for a version after its `seq`.
+- A second `timeline.subscribe` for the same session on the same connection replaces the first, by the same rules. One whose params are invalid gets `invalid_params` and changes nothing.
+- A connection follows at most 100 timelines. A subscription to one more session fails with `too_many_subscriptions`, and the others stay. The directory's subscription does not count.
+- An unknown session fails with `not_found`.
+
+`timeline.unsubscribe` takes `session` and ends this connection's subscription to it. It replies with an empty object, and succeeds when there is no such subscription, or no such session. Every subscription also ends with its connection.
+
+### Changes
+
+- `timeline.changed` carries `session`, `epoch`, `previous`, `seq` and `items`: the items that changed, each whole, in its latest version, in `rev` order.
+- The server sends one event per committed batch of a session's versions, after the commit. An event holds at most 8 MiB of encoded items; a larger batch is sent as several events, each following on from the one before.
+- `seq` is above `previous`. A receiver relies only on `previous` and `seq`: it never counts items.
+- An event never carries a text delta. Each item in it is a whole version, which replaces any version of the same `id` with a lower or equal `rev`.
+
+### What a client does
+
+- **Subscribe, then page back.** A client subscribes to a timeline it shows, and reads older pages with `timeline.fetch` and `before`. An item that arrives on the stream and an item that arrives in a page are merged by the same rule: for each `id`, the version with the higher `rev` wins.
+- **On a reset,** it drops what it holds for the timeline and starts from the reply's page.
+- **On each event,** it judges the event by the `seq` it holds, as for the directory. An event whose `seq` is not above the held `seq` is already held, and is dropped. An event whose `previous` is the held `seq` follows on: its items are merged, and the client then holds its `seq`. Any other event, or one of another epoch, is a gap.
+- **On a gap,** it subscribes again with the cursor it holds.
+- **After a reconnect,** it subscribes again with the cursor it holds, for each timeline it still shows.
+- **Unknown items** are kept by their `id`, `seq` and `rev`, as [Unknown items](#unknown-items) says, and merged by the same rule.
+- **Events of each session follow on by their own `previous` and `seq`.** Each event names its session, and the `seq` of one session says nothing about another's.
+
+### Ordering with the directory
+
+A session's state lives in the directory, and its items in its timeline: they are separate streams. The server commits a turn's settling and its change of state together, then sends the `timeline.changed` event of the settling before the `directory.changed` event of the state, on every connection that has both. A client that shows the state never sees a session leave `working` before it has been sent the turn's last items.
+
+### A client that does not read a timeline
+
+- A connection whose unsent output passes 32 MiB is closed at once, without a `bye`, and the server logs one line. The client reconnects and catches up with its cursor.
+- An item is at most 1 MiB, and gets at most one new version a second once it is over 256 KiB, so a streaming item cannot by itself flood a client that reads.
+- The server also bounds the output of all connections together: when the bytes it holds for unsent output pass 256 MiB, it closes the connection with the most unsent output, logs one line, and repeats until the total no longer passes the limit.
+- The total counts the bytes the server holds, not the sum of what each connection waits for. An event that goes to many connections is encoded once, and its bytes are held once however many connections still wait for them, so they count once. Sending one event to many readers never trips the total limit, and never multiplies the server's memory. The 32 MiB rule still counts everything its own connection has not sent.
+- A reading connection can still be cut by the total limit when more than 256 MiB of different events wait at once. The client reconnects and catches up with its cursor.
+- Small messages written to one connection in the same turn of the server's event loop are joined into one write, so the memory held for a stalled connection stays within twice its unsent bytes.
+
 ## Growth
 
 - A change an older peer can ignore safely is made by growth alone: a new optional field, a new message type, a new method, a new event or a new error code or `bye` reason.
@@ -340,9 +397,9 @@ An event is added the same way: an entry in `events` in `src/methods.ts` with th
 
 ### The order a caller sees
 
-On the wire, a reply comes before every event that follows it. A caller of `ClientConnection` does not see quite that order. A reply settles the promise that `call` returned, and the code after `await call(...)` runs later, in a microtask. `onEvent` is called at once, for each event, as its frame is read. So when a reply and later events arrive in the same chunk of bytes, `onEvent` sees those events before the code after `await` runs. Events of an earlier subscription can also arrive while a new `directory.subscribe` is in flight.
+On the wire, a reply comes before every event that follows it. A caller of `ClientConnection` does not see quite that order. A reply settles the promise that `call` returned, and the code after `await call(...)` runs later, in a microtask. `onEvent` is called at once, for each event, as its frame is read. So when a reply and later events arrive in the same chunk of bytes, `onEvent` sees those events before the code after `await` runs. Events of an earlier subscription can also arrive while a new `directory.subscribe` or `timeline.subscribe` is in flight.
 
-A client therefore holds the `directory.changed` events that arrive while a `directory.subscribe` is in flight. Once the reply has been applied, it judges each held event, then each later one, against the `seq` it holds, by `previous` and `seq`:
+A client therefore holds the `directory.changed` events that arrive while a `directory.subscribe` is in flight, and a session's `timeline.changed` events while a `timeline.subscribe` for that session is in flight. Once the reply has been applied, it judges each held event, then each later one, against the `seq` it holds, by `previous` and `seq`:
 
 - An event whose `seq` is not above the held `seq` is already in what the client holds. It is dropped.
 - An event whose `previous` is the held `seq` follows on. It is applied, and the client then holds its `seq`.

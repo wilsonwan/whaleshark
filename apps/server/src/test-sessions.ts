@@ -1,0 +1,87 @@
+import type { AdapterEvent, AdapterOpenOptions, AgentAdapter } from "./adapter.ts";
+import type { SessionClock } from "./timeline.ts";
+
+/** A clock whose time moves only when a test moves it, and that runs timers in time order. */
+export class TestClock implements SessionClock {
+  time = 1_765_450_800_000;
+  #timers = new Map<number, { at: number; callback: () => void }>();
+  #next = 1;
+
+  now(): number {
+    return this.time;
+  }
+
+  setTimeout(callback: () => void, ms: number): unknown {
+    const id = this.#next++;
+    this.#timers.set(id, { at: this.time + ms, callback });
+    return id;
+  }
+
+  clearTimeout(handle: unknown): void {
+    this.#timers.delete(handle as number);
+  }
+
+  /** Moves time on, running each timer that falls due, in the order they fall due. */
+  advance(ms: number): void {
+    const end = this.time + ms;
+    for (;;) {
+      let due: [number, { at: number; callback: () => void }] | undefined;
+      for (const entry of this.#timers) {
+        if (entry[1].at <= end && (due === undefined || entry[1].at < due[1].at)) due = entry;
+      }
+      if (due === undefined) break;
+      this.#timers.delete(due[0]);
+      this.time = Math.max(this.time, due[1].at);
+      due[1].callback();
+    }
+    this.time = end;
+  }
+}
+
+/** One adapter session a test adapter opened, as the test sees it. */
+export interface Opened {
+  options: AdapterOpenOptions;
+  turns: string[];
+  interrupts: number;
+  closes: number;
+}
+
+/** An adapter whose events the test reports by hand. */
+export function testAdapter(id = "test") {
+  const opened: Opened[] = [];
+  const failures: { open?: Error; turn?: Error; hold?: Promise<void> } = {};
+  const adapter: AgentAdapter = {
+    id,
+    name: "Test agent",
+    async open(options) {
+      if (failures.hold) await failures.hold;
+      if (failures.open) throw failures.open;
+      const record: Opened = { options, turns: [], interrupts: 0, closes: 0 };
+      opened.push(record);
+      return {
+        startTurn(text) {
+          if (failures.turn) throw failures.turn;
+          record.turns.push(text);
+        },
+        interrupt() {
+          record.interrupts++;
+        },
+        async close() {
+          record.closes++;
+        },
+      };
+    },
+  };
+  const last = () => {
+    const record = opened.at(-1);
+    if (!record) throw new Error("No adapter session is open");
+    return record;
+  };
+  return {
+    adapter,
+    opened,
+    failures,
+    last,
+    report: (event: AdapterEvent) => last().options.report(event),
+  };
+}

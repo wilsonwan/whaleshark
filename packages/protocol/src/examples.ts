@@ -460,6 +460,92 @@ const timelineFetch = {
   ],
 };
 
+/** A streaming message, as the `timeline.subscribe` and `timeline.changed` examples carry it. */
+const streamingMessage = (rev: number, text: string, streaming = true) => ({
+  ...envelope(50, rev),
+  kind: "agent",
+  author,
+  model,
+  text,
+  streaming,
+});
+
+/** Example params and results of `timeline.subscribe`. */
+const timelineSubscribe = {
+  params: [
+    { session: sessionId },
+    { session: sessionId, cursor: { epoch, seq: 52 } },
+    { session: otherSessionId, cursor: { epoch: "an epoch from before a restart", seq: 120 } },
+  ],
+  result: [
+    // A reset with no cursor: the newest page, with items before it.
+    { epoch, seq: 30, reset: true, items: itemExamples.slice(3), older: true },
+    // A reset of a session with no items.
+    { epoch, seq: 0, reset: true, items: [], older: false },
+    // A catch-up: the message streamed on, a command started, and the user's next message is in.
+    {
+      epoch,
+      seq: 56,
+      reset: false,
+      items: [
+        streamingMessage(54, "Reading the folder listing, then"),
+        {
+          ...envelope(55),
+          kind: "tool",
+          tool: { kind: "read", path: "src/folders.ts", lines: null },
+          status: "running",
+          duration: null,
+        },
+        { ...envelope(56), kind: "user", text: "Also check the hidden folders" },
+      ],
+      older: false,
+    },
+    // A catch-up from the current cursor: nothing changed.
+    { epoch, seq: 56, reset: false, items: [], older: false },
+  ],
+};
+
+/** Example params and results of `timeline.unsubscribe`. */
+const timelineUnsubscribe = { params: [{ session: sessionId }], result: [{}] };
+
+/** Example data of `timeline.changed`. */
+const timelineChanged = [
+  // One batch with one new version of a streaming message.
+  {
+    session: sessionId,
+    epoch,
+    previous: 56,
+    seq: 57,
+    items: [streamingMessage(57, "Reading the folder listing, then the tests")],
+  },
+  // One batch with several items: the message finished, the read done, and the turn stopped.
+  {
+    session: sessionId,
+    epoch,
+    previous: 57,
+    seq: 60,
+    items: [
+      streamingMessage(58, "Reading the folder listing, then the tests.", false),
+      {
+        ...envelope(55, 59),
+        kind: "tool",
+        tool: { kind: "read", path: "src/folders.ts", lines: null },
+        status: "cancelled",
+        duration: 840,
+      },
+      { ...envelope(60), kind: "turn-end", outcome: "stopped" },
+    ],
+  },
+  // The first event of another session: the user's message.
+  {
+    session: otherSessionId,
+    epoch,
+    previous: 0,
+    seq: 1,
+    items: [{ ...envelope(1), kind: "user", text: "Run the tests" }],
+  },
+];
+
 /** A reply with an error, for the examples. */
 const refusal = (id: number, code: string, message: string) => ({
   type: "reply",
@@ -520,6 +606,16 @@ const sessionRefusals = [
     "invalid_params",
     "Invalid params for sessions.send at params.text: expected 1 to 100000 characters, not only white space",
   ),
+  refusal(
+    406,
+    "too_many_subscriptions",
+    "This connection already follows 100 timelines, its most, so it cannot follow another",
+  ),
+  refusal(
+    407,
+    "invalid_params",
+    "Invalid params for timeline.subscribe at params.cursor.epoch: expected 1 to 100 characters",
+  ),
 ];
 
 function requests(method: MethodName, firstId: number, params: readonly unknown[]) {
@@ -571,6 +667,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.send", 270, sessionsSend.params),
     ...requests("sessions.stop", 280, sessionsStop.params),
     ...requests("timeline.fetch", 290, timelineFetch.params),
+    ...requests("timeline.subscribe", 500, timelineSubscribe.params),
+    ...requests("timeline.unsubscribe", 520, timelineUnsubscribe.params),
   ],
   reply: [
     { type: "reply", id: 0, result: {} },
@@ -586,6 +684,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(270, sessionsSend.result),
     ...replies(280, sessionsStop.result),
     ...replies(290, timelineFetch.result),
+    ...replies(500, timelineSubscribe.result),
+    ...replies(520, timelineUnsubscribe.result),
     ...projectRefusals,
     ...sessionRefusals,
     {
@@ -615,7 +715,10 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       },
     },
   ],
-  event: directoryChanged.map((data) => ({ type: "event", name: "directory.changed", data })),
+  event: [
+    ...directoryChanged.map((data) => ({ type: "event", name: "directory.changed", data })),
+    ...timelineChanged.map((data) => ({ type: "event", name: "timeline.changed", data })),
+  ],
   bye: [
     {
       type: "bye",
@@ -647,9 +750,12 @@ export const methodExamples: Record<
   "sessions.send": sessionsSend,
   "sessions.stop": sessionsStop,
   "timeline.fetch": timelineFetch,
+  "timeline.subscribe": timelineSubscribe,
+  "timeline.unsubscribe": timelineUnsubscribe,
 };
 
 /** Example data of each event in the event table. */
 export const eventExamples: Record<EventName, readonly unknown[]> = {
   "directory.changed": directoryChanged,
+  "timeline.changed": timelineChanged,
 };

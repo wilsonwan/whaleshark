@@ -143,6 +143,8 @@ export const errorCode = {
   sessionBusy: "session_busy",
   /** The server already holds its most sessions. */
   tooManySessions: "too_many_sessions",
+  /** The connection already holds its most timeline subscriptions. */
+  tooManySubscriptions: "too_many_subscriptions",
 } as const;
 
 /** The `bye` reasons of this version. The set is open: a reader treats any other as a closing. */

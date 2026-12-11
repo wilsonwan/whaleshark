@@ -77,6 +77,15 @@ export const migrations: readonly Migration[] = [
       `);
     },
   },
+  {
+    number: 4,
+    name: "index the timeline by rev",
+    run(db) {
+      // A catch-up reads the items whose latest version is above a cursor, in `rev` order, and
+      // stops after a few hundred: the index finds them without reading the rest of the timeline.
+      db.exec("CREATE INDEX timeline_items_rev ON timeline_items (session_id, rev)");
+    },
+  },
 ];
 
 /**

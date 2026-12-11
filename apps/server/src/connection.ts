@@ -33,6 +33,26 @@ export const helloTimeoutMs = 30_000;
  */
 export const maxHeldOutputBytes = 32 * 1024 * 1024;
 
+/** Each event's encoded message, by its name, while the event's data is in use. */
+const encodedEvents = new WeakMap<object, Map<string, Uint8Array>>();
+
+/**
+ * Encodes an event's message once, however many connections it goes to, so that the same bytes
+ * are written to each of them and held once.
+ */
+function encodeEvent<N extends EventName>(name: N, data: EventData<N>): Uint8Array {
+  let byName = encodedEvents.get(data);
+  let bytes = byName?.get(name);
+  if (bytes !== undefined) return bytes;
+  bytes = encodeMessage({ type: "event", name, data });
+  if (byName === undefined) {
+    byName = new Map();
+    encodedEvents.set(data, byName);
+  }
+  byName.set(name, bytes);
+  return bytes;
+}
+
 /** Where a connection writes, and how it closes, so that its logic runs without a socket. */
 export interface ConnectionIo {
   write(bytes: Uint8Array): void;
@@ -180,6 +200,15 @@ export class ServerConnection {
     this.#closed();
   }
 
+  /**
+   * Cuts the connection at once, without a bye, and logs one line with the problem: the server
+   * does this to the connection that holds the most unsent output when all of them hold too much.
+   */
+  cut(problem: string): void {
+    if (this.#state === "closed") return;
+    this.#fail(problem, true);
+  }
+
   /** Tells the connection that its socket closed, normally or not. */
   closed(): void {
     this.#closed();
@@ -256,6 +285,11 @@ export class ServerConnection {
         started.push({ stream, entry });
         this.#subscribe(stream, entry);
       },
+      unsubscribe: (stream) => {
+        const entry = this.#subscriptions.get(stream);
+        if (entry) this.#unsubscribe(stream, entry);
+      },
+      subscriptions: () => this.subscriptions,
     };
     const failed = (error?: unknown) => {
       abandon();
@@ -326,7 +360,14 @@ export class ServerConnection {
 
   #sendEvent<N extends EventName>(name: N, data: EventData<N>): void {
     if (this.#state !== "open") return;
-    this.#send({ type: "event", name, data });
+    let bytes: Uint8Array;
+    try {
+      bytes = encodeEvent(name, data);
+    } catch {
+      this.#fail("a message to the client could not be encoded");
+      return;
+    }
+    this.#write(bytes);
   }
 
   #replyError(id: number, error: ReplyError): void {
@@ -366,6 +407,8 @@ export class ServerConnection {
       this.#fail("writing to the client failed");
       return false;
     }
+    // Writing may have cut this connection, when the output of every connection passed its limit.
+    if (this.#failed) return false;
     const unsent = this.#io.unsentBytes();
     if (unsent > maxHeldOutputBytes) {
       this.#fail(

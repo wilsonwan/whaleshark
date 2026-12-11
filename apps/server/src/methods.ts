@@ -1,9 +1,18 @@
-import type { EventData, EventName, MethodName, ParsedParams, Result } from "@whaleshark/protocol";
+import {
+  errorCode,
+  maxTimelineSubscriptions,
+  type EventData,
+  type EventName,
+  type MethodName,
+  type ParsedParams,
+  type Result,
+} from "@whaleshark/protocol";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAdapter } from "./adapter.ts";
 import type { Clock } from "./connection.ts";
 import type { Directory } from "./directory.ts";
 import { Folders, type FolderReader } from "./folders.ts";
+import { MethodError } from "./method-error.ts";
 import { Projects } from "./projects.ts";
 import { RawLog } from "./raw-log.ts";
 import { Sessions } from "./sessions.ts";
@@ -20,6 +29,10 @@ export interface Call {
    * written before any event the subscription sends.
    */
   subscribe(stream: string, unsubscribe: () => void): void;
+  /** Ends the connection's subscription to a stream, if it has one. */
+  unsubscribe(stream: string): void;
+  /** The streams this connection is subscribed to. */
+  subscriptions(): readonly string[];
 }
 
 /** A handler for each method in the protocol's method table, given its parsed params. */
@@ -135,7 +148,44 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     "sessions.send": (params) => sessions.send(params),
     "sessions.stop": (params) => sessions.stop(params),
     "timeline.fetch": (params) => sessions.fetch(params),
+    "timeline.subscribe": (params, call) => {
+      sessions.check(params.session);
+      const stream = timelineStream(params.session);
+      const held = call.subscriptions();
+      if (
+        !held.includes(stream) &&
+        held.filter(isTimelineStream).length >= maxTimelineSubscriptions
+      ) {
+        parts.log(
+          `Refused a subscription to the timeline of session ${params.session}: the connection already follows ${maxTimelineSubscriptions} timelines`,
+        );
+        throw new MethodError(
+          errorCode.tooManySubscriptions,
+          `This connection already follows ${maxTimelineSubscriptions} timelines, its most, so it cannot follow another`,
+        );
+      }
+      const subscription = sessions.subscribe(params, (change) =>
+        call.sendEvent("timeline.changed", change),
+      );
+      call.subscribe(stream, subscription.unsubscribe);
+      return subscription.result;
+    },
+    "timeline.unsubscribe": (params, call) => {
+      call.unsubscribe(timelineStream(params.session));
+      return {};
+    },
   };
+}
+
+const timelinePrefix = "timeline:";
+
+/** The name of the stream of a session's timeline, apart from the directory's. */
+function timelineStream(session: string): string {
+  return `${timelinePrefix}${session}`;
+}
+
+function isTimelineStream(stream: string): boolean {
+  return stream.startsWith(timelinePrefix);
 }
 
 /** The handlers of the methods that read only the directory. */
