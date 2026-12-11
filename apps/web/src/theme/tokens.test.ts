@@ -228,6 +228,12 @@ const iconPairs = ["--accent", "--status-working", "--status-done", "--status-er
     ),
 );
 
+/** The switch's thumb against its track, off and on, needs 3:1 like an icon. */
+const thumbPairs = [
+  ["--text-muted", "--border-strong"],
+  ["--accent-fg", "--accent"],
+] as const;
+
 describe("contrast", () => {
   test("WCAG contrast is computed correctly", () => {
     expect(contrast(hexChannels("#000000"), hexChannels("#ffffff"))).toBeCloseTo(21, 5);
@@ -263,6 +269,13 @@ describe("contrast", () => {
         4.5,
       );
     });
+
+    test.each(thumbPairs)(
+      `${mode}: switch thumb %s on its track %s is at least 3:1`,
+      (thumb, track) => {
+        expect(contrast(colour(thumb, mode), colour(track, mode))).toBeGreaterThanOrEqual(3);
+      },
+    );
 
     test.each(iconPairs)(`${mode}: icon %s on %s is at least 3:1`, (foreground, background) => {
       expect(contrast(colour(foreground, mode), colour(background, mode))).toBeGreaterThanOrEqual(

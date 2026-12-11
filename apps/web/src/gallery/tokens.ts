@@ -25,7 +25,7 @@ export const colourTokenGroups: ReadonlyArray<{
     group: "Text",
     tokens: [
       ["--text-primary", "Main text, titles, code"],
-      ["--text-muted", "Secondary labels, descriptions, inactive tabs"],
+      ["--text-muted", "Secondary labels, descriptions, inactive tabs, an off switch's thumb"],
       ["--text-subtle", "Timestamps, machine names, key hints"],
     ],
   },
@@ -34,7 +34,7 @@ export const colourTokenGroups: ReadonlyArray<{
     tokens: [
       ["--accent", "Links, focus rings, selection, checked controls"],
       ["--accent-hover", "Accent on hover"],
-      ["--accent-fg", "Text or icon on a solid accent or error fill"],
+      ["--accent-fg", "Text or icon on a solid accent or error fill, an on switch's thumb"],
       ["--accent-soft", "Tinted accent fill"],
       ["--accent-border", "Border of tinted accent elements"],
       ["--btn-primary-bg", "Primary button fill"],
