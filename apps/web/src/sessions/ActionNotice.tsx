@@ -106,7 +106,6 @@ function NoticeBody({
   );
 }
 
-/** The notice of a failed row action, and a live region that announces it once. */
 export function ActionNotice({
   notice,
   onTimeout,

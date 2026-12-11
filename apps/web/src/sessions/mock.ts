@@ -162,7 +162,6 @@ export interface MockOptions {
 /** The most sessions that are not archived, as the server holds. */
 export const maxSessions = 2000;
 
-/** The most archived sessions one page gives. */
 export const mockArchivedPageSize = 20;
 
 export const maxQueuedMessages = 20;
@@ -323,11 +322,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     session.agentName === nameOf(session.agent)
       ? session
       : { ...session, agentName: nameOf(session.agent) };
-  /** The archived sessions held in memory that the source has not given out. */
   const hidden = new Map<string, Session>();
-  /** The sessions the user marked unread themselves. */
   const userMarks = new Set<string>();
-  /** Where the drawer's last page ended: undefined before a page loads, null after the last one. */
   let end: ArchivedPlace | null | undefined;
   let pagesLoading = false;
   let pagesFailure: Failure | null = null;
@@ -723,7 +719,6 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       errorCode.tooManySessions,
     );
 
-  /** Runs the gate, then the action unless the gate refused it. */
   function gated(
     action: RowAction | "mark seen",
     session: string,
@@ -738,7 +733,6 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return verdict instanceof Promise ? verdict.then(act) : act(verdict);
   }
 
-  /** Reports the session with the fields changed, unless none of them changes. */
   function change(entry: Session, fields: Partial<Session>): Promise<Outcome<void>> {
     const next = { ...entry, ...fields } as Session;
     if (JSON.stringify(next) !== JSON.stringify(entry)) publish({ sessions: [next] });
@@ -815,7 +809,6 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     );
   }
 
-  /** Every archived session in memory, newest archived first. */
   function allArchived(): Session[] {
     return [
       ...hidden.values(),
@@ -823,7 +816,6 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     ].sort((a, b) => compareArchived(placeOf(a), placeOf(b)));
   }
 
-  /** Reports archived sessions as given out, so that they are in the state from then on. */
   function giveOut(sessions: readonly Session[]) {
     publish(
       { sessions },

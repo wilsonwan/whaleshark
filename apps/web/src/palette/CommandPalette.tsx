@@ -71,10 +71,6 @@ interface Found {
   sessions: readonly Session[];
 }
 
-/**
-  Searches the server's archived sessions for the field's text while it has words. A result is
-  kept only while the field still holds the text it was for.
-*/
 function useArchivedSearch(source: SessionSource, open: boolean, query: string) {
   const [found, setFound] = useState<Found | null>(null);
   if (!open && found !== null) setFound(null);

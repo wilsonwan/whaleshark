@@ -7,13 +7,10 @@ export interface ArchivedPlace {
   id: string;
 }
 
-/** The most archived sessions a source holds. */
 export const maxHeldArchived = 1000;
 
-/** The most empty pages that a load follows in a row before it stops. */
 export const maxEmptyPages = 5;
 
-/** The most archived sessions a search gives. */
 export const maxSearchResults = 10;
 
 export function placeOf(session: Session): ArchivedPlace {
@@ -43,7 +40,6 @@ export function drawerSessions(
   return shown.sort((a, b) => compareArchived(placeOf(a), placeOf(b)));
 }
 
-/** The earlier list when nothing in it changed, so that it keeps its identity. */
 export function keepIdentity(before: ArchivedList, next: ArchivedList): ArchivedList {
   const same =
     before.loaded === next.loaded &&

@@ -27,10 +27,6 @@ export const snoozeChoices: ReadonlyArray<{ label: string; until: (now: number) 
 
 export type RunAction = (action: RowAction, call: () => Promise<Outcome<void>>) => void;
 
-/**
-  The items of a row's menu. Which items show depends on where the row is. All are disabled while
-  an action on the session is on its way.
-*/
 export function RowMenuItems({
   session,
   section,

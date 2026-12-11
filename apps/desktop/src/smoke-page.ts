@@ -205,13 +205,11 @@ export function smokeSessionPinned(root: ParentNode): boolean {
   return smokeSessionRow(root)?.querySelector("[data-pinned]") != null;
 }
 
-/** The button that opens or closes a drawer of the sidebar. */
 export function drawerButton(root: ParentNode, drawer: "Snoozed" | "Archived") {
   const buttons = root.querySelectorAll<HTMLButtonElement>('aside[aria-label="Sidebar"] button');
   return [...buttons].find((button) => button.firstElementChild?.textContent === drawer) ?? null;
 }
 
-/** The number a drawer's button shows, or null while it shows none or is missing. */
 export function drawerCount(root: ParentNode, drawer: "Snoozed" | "Archived"): string | null {
   const count = drawerButton(root, drawer)?.children[1];
   return count?.tagName === "SPAN" ? count.textContent : null;
@@ -222,7 +220,6 @@ export function menuItem(root: ParentNode, text: string): HTMLElement | null {
   return [...items].find((item) => item.textContent === text) ?? null;
 }
 
-/** The sidebar's notice of a failed row action, as text, or null while there is none. */
 export function failureNotice(root: ParentNode): string | null {
   return root.querySelector('aside[aria-label="Sidebar"] [data-notice]')?.textContent ?? null;
 }
@@ -749,7 +746,6 @@ async function chooseFromRowMenu(row: HTMLElement, text: string) {
   );
 }
 
-/** Waits for a row action's change, and fails at once with the notice of a failed one. */
 function rowActionSeen(condition: () => boolean, what: string) {
   return seenOnAnyChange(
     () => {
@@ -762,7 +758,6 @@ function rowActionSeen(condition: () => boolean, what: string) {
   );
 }
 
-/** Renames, pins, archives and unarchives the smoke session from its row. */
 async function checkSessionList() {
   const editing = seenOnAnyChange(() => titleField(document) !== null, "the title field", 10_000);
   pressKey(smokeSessionRow(document)!, "F2");

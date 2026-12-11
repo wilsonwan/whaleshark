@@ -125,7 +125,6 @@ function DrawerPart({
   );
 }
 
-/** The drawer's last row while a page loads, or after a load failed. */
 function ArchivedEnd({ archived, onRetry }: { archived: ArchivedList; onRetry: () => void }) {
   if (archived.loading) return <li className="px-2.5 py-1.5 text-muted">Loading…</li>;
   if (!archived.failure) return null;
@@ -139,10 +138,6 @@ function ArchivedEnd({ archived, onRetry }: { archived: ArchivedList; onRetry: (
   );
 }
 
-/**
-  Loads the drawer's first page while it is open and holds none, and the next page once its last
-  row comes into view while more may follow.
-*/
 function useArchivedPages(
   load: () => void,
   archived: ArchivedList,

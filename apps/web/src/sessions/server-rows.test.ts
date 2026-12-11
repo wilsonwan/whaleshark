@@ -56,7 +56,6 @@ const machineWith = (seq: number, archivedSessions?: number): Entity => ({
   data: archivedSessions === undefined ? { name: "forge" } : { name: "forge", archivedSessions },
 });
 
-/** A source connected as connection 1, with its agents listed and the directory subscribed. */
 async function live({
   entities = [] as Entity[],
   agents = [agent("fake", "Fake agent")],
@@ -89,7 +88,6 @@ const page = (
   epoch = "e1",
 ) => fake.replyTo("sessions.archived", result({ epoch, sessions, next }));
 
-/** Connects again with a reset of a new epoch that holds the entities. */
 async function restart(fake: FakeServer, entities: Entity[] = [], epoch = "e2") {
   fake.setState(connectedState(2));
   fake.subscribed(2, { epoch, seq: 1, reset: true, entities: [machine("forge", 1), ...entities] });

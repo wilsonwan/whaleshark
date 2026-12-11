@@ -237,7 +237,6 @@ const drafts: readonly Draft[] = [
   ...archivedDrafts(),
 ];
 
-/** Older archived sessions, enough that the Archived drawer takes more than one page. */
 function archivedDrafts(): Draft[] {
   const titles = [
     "Bump the Electron version",

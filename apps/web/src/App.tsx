@@ -36,7 +36,6 @@ function useDropMissing(source: SessionSource) {
   }, [source]);
 }
 
-/** Tells the source which sessions the history of views may show again. */
 function useRetainHistory(source: SessionSource) {
   useEffect(() => {
     const retain = () => {

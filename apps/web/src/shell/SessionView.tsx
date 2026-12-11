@@ -32,11 +32,6 @@ function useRequestArrivals(session: Session) {
   return said;
 }
 
-/**
-  Marks the shown session seen while it is unread and the window has focus: when it becomes
-  unread, when the window gains focus, and when an item of its timeline arrives. A failure is
-  not shown: the next of these tries again.
-*/
 function useMarkSeen(source: SessionSource, session: Session) {
   const { id, unread } = session;
   const unreadNow = useRef(unread);

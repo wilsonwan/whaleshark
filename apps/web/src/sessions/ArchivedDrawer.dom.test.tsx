@@ -9,7 +9,6 @@ import type { Failure } from "./project-actions";
 
 const projects = [project("p1", "whaleshark")];
 
-/** The observers the drawer made, newest last, with a way to bring their target into view. */
 let observers: Array<{ target: Element; show: (shown?: boolean) => void; live: boolean }> = [];
 
 beforeEach(() => {
@@ -48,7 +47,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** Archived sessions, newest archived first, titled by their place. */
 function archivedSessions(count: number): Session[] {
   return Array.from({ length: count }, (_, index) =>
     session(`x${String(index).padStart(3, "0")}`, {

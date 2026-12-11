@@ -137,7 +137,6 @@ describe("sessions in the palette", () => {
 });
 
 describe("archived sessions from the server in the palette", () => {
-  /** Three sessions that are not archived and twelve archived, by last activity in turn. */
   function reconnect() {
     const listed = [0, 1, 2].map((index) =>
       session(`n${index}`, { title: `Reconnect n${index}`, lastActivity: T0 - 2 * index * minute }),
@@ -152,7 +151,6 @@ describe("archived sessions from the server in the palette", () => {
     return [...listed, ...archived];
   }
 
-  /** Holds every search until `release`, which can make them fail. */
   function heldSearches() {
     let release: (failure?: { message: string }) => void = () => {};
     const opened = new Promise<{ message: string } | undefined>((resolve) => {

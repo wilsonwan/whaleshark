@@ -22,10 +22,7 @@ export const newSessionTitle = "New session";
 export const titleBound = 200;
 const agentNameBound = 100;
 
-/**
-  A session's title as it is, or New session for an empty one. The isolate keeps a bidirectional
-  control in a title from reordering the rest of its line.
-*/
+/** The isolate keeps a bidirectional control in a title from reordering the rest of its line. */
 export function TitleText({ title }: { title: string }) {
   return <bdi>{cut(title || newSessionTitle, titleBound)}</bdi>;
 }
@@ -37,9 +34,6 @@ export function stateText(session: Session): string {
     : stateLabels[session.state];
 }
 
-/**
-  The row's accessible name: title, project, agent, state, and unread and pinned when they apply.
-*/
 export function rowName(session: Session, project: string): string {
   return [
     session.title || newSessionTitle,

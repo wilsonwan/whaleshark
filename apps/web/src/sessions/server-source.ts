@@ -89,10 +89,8 @@ export const modelCallTimeoutMs = 60_000;
 /** The wait before subscribing again after a subscription that failed on a live connection. */
 export const subscribeRetryMs = 5000;
 
-/** The shortest wait between two listings of the agents asked for by a session of an unknown agent. */
 export const unknownAgentRetryMs = 10_000;
 
-/** The most started sessions the source waits for at once. */
 export const maxAwaitedStarts = 8;
 
 export const archivedChangedText = "The server's sessions changed while it answered. Try again.";
@@ -189,7 +187,6 @@ function agentOf({
 
 type SearchResult = Outcome<readonly Session[]> | null;
 
-/** A failure's message: the app's own text, or the server's message for an error it sent. */
 function failureOf(outcome: Exclude<RequestOutcome, { outcome: "result" }>): Failure {
   if (outcome.outcome === "failure") return { message: appFailures[outcome.reason] };
   const message =
@@ -199,7 +196,6 @@ function failureOf(outcome: Exclude<RequestOutcome, { outcome: "result" }>): Fai
   return { message, code: outcome.code };
 }
 
-/** The text cut to the longest query the server takes. */
 function cutQuery(text: string): string {
   return Array.from(text).slice(0, maxArchivedQueryLength).join("");
 }
@@ -221,24 +217,19 @@ export function createServerSource(server: DesktopServer): ServerSource {
   let machines = new Map<string, MachineEntity>();
   let projects = new Map<string, Project>();
   let sessions = new Map<string, Session>();
-  /** The epoch and `seq` of the version of each session held. */
   const versions = new Map<string, { epoch: string; seq: number }>();
   /** The sessions held, the one that arrived or was retained longest ago first. */
   const used = new Set<string>();
   let retained = new Set<string>();
-  /** Sessions this source started and has not held yet, oldest first. */
   let awaited: string[] = [];
   let settings: MachineSettings | null = null;
   let archivedCount: number | null = null;
-  /** Where the drawer's last page ended: undefined before a page loads, null after the last page. */
   let end: ArchivedPlace | null | undefined;
   let pagesLoading = false;
   let pagesFailure: Failure | null = null;
-  /** Counts resets of the drawer, so that a page asked for before one is ignored. */
   let pagesGeneration = 0;
   let archived: ArchivedList = noArchived;
   let askingArchived = false;
-  /** The `sessions.archived` calls waiting for the one on its way, oldest first. */
   const archivedTurns: (() => void)[] = [];
   let searching = false;
   let searchToken = 0;
@@ -248,7 +239,6 @@ export function createServerSource(server: DesktopServer): ServerSource {
   let getQueue: string[] = [];
   let getting = false;
   let getGeneration = 0;
-  /** The epoch of a reply that made the source subscribe again, so that it does so once. */
   let epochAsked: string | undefined;
   let names = new Map<string, string>();
   let listing: { on: number | undefined; result: Promise<Outcome<readonly Agent[]>> } | undefined;
@@ -300,7 +290,6 @@ export function createServerSource(server: DesktopServer): ServerSource {
     details.delete(id);
   }
 
-  /** Holds a version of a session unless a newer one of the epoch is held. Returns it when it changed. */
   function hold(entity: SessionEntity, epoch: string): Session | undefined {
     const version = versions.get(entity.id);
     if (version?.epoch === epoch && version.seq > entity.seq) return undefined;
@@ -352,11 +341,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
     };
   }
 
-  /**
-    Lets go of the archived sessions longest unused past the bound, keeping those retained and
-    those in the drawer. When those alone pass it, the drawer gives up its last sessions.
-  */
-  function bound(): string[] {
+  function letGoOfLongestUnused(): string[] {
     let count = 0;
     for (const session of sessions.values()) if (session.archivedAt !== null) count++;
     if (count <= maxHeldArchived) return [];
@@ -390,7 +375,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
   }
 
   function report(change: Omit<SourceChange, "archivedCount" | "archived">, first = false) {
-    const evicted = bound();
+    const evicted = letGoOfLongestUnused();
     const machine = machines.values().next().value;
     const count = machine?.data.archivedSessions ?? null;
     const list = keepIdentity(archived, {
@@ -564,10 +549,6 @@ export function createServerSource(server: DesktopServer): ServerSource {
     });
   }
 
-  /**
-    Starts over from a reset: the drawer's pages go, and of the sessions the reset leaves out
-    only those retained stay, to be asked for again with the starts still awaited.
-  */
   function reset(entities: readonly Entity[]) {
     const given = new Set(
       entities.flatMap((entity) => (entity.kind === "session" ? entity.id : [])),
@@ -594,7 +575,6 @@ export function createServerSource(server: DesktopServer): ServerSource {
     getQueue = [...kept.keys(), ...awaited.filter((id) => !given.has(id))];
   }
 
-  /** Drops a reply of another epoch, and subscribes again, once, when the server has a new one. */
   function staleReply(epoch: string, sentOn: string | undefined) {
     if (cursor === undefined || sentOn !== cursor.epoch || epoch === epochAsked) return;
     epochAsked = epoch;
@@ -633,7 +613,6 @@ export function createServerSource(server: DesktopServer): ServerSource {
     report({ ...noChange, sessions: changed, removedSessions: gone });
   }
 
-  /** Calls `sessions.archived` once the call before it has its answer. */
   async function askArchived(params: Params<"sessions.archived">) {
     if (askingArchived) await new Promise<void>((resume) => archivedTurns.push(resume));
     else askingArchived = true;

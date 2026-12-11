@@ -12,6 +12,7 @@ import {
   temporaryFolder,
   type ServerProcess,
 } from "../apps/server/src/test-support";
+import { noArchived } from "../apps/web/src/sessions/data";
 import { connectDesktop, live, status, until, type Desktop } from "./desktop-support";
 
 let folder: { path: string; remove: () => Promise<void> };
@@ -47,6 +48,8 @@ describe("the desktop app and a real server", () => {
       projects: [],
       sessions: [],
       settings: { defaultPermissionMode: "full-access", defaultProjectTrust: "ask" },
+      archivedCount: 0,
+      archived: noArchived,
     });
     const firstEpoch = desktop.source.cursor?.epoch;
 
@@ -61,6 +64,8 @@ describe("the desktop app and a real server", () => {
       projects: [],
       sessions: [],
       settings: { defaultPermissionMode: "full-access", defaultProjectTrust: "ask" },
+      archivedCount: 0,
+      archived: noArchived,
     });
 
     // A new server on the same folder: connected again, with a reset of a new epoch.

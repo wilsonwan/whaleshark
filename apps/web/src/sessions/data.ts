@@ -29,7 +29,6 @@ export type SettingsChange =
   | { defaultPermissionMode: PermissionMode; defaultProjectTrust?: ProjectTrust }
   | { defaultPermissionMode?: PermissionMode; defaultProjectTrust: ProjectTrust };
 
-/** The archived sessions the source holds for the Archived drawer. */
 export interface ArchivedList {
   /** Newest archived first: the pages loaded since the last reset, with no gap between them. */
   sessions: readonly Session[];
@@ -72,13 +71,11 @@ export interface SourceChange {
   removedSessions: readonly string[];
   /** The settings, when they changed. Null when the source no longer has any. */
   settings?: MachineSettings | null;
-  /** The archived count, when it changed. */
   archivedCount?: number | null;
-  /** The drawer's list, when it changed. */
   archived?: ArchivedList;
 }
 
-/** The row actions, by the words a failure notice uses. */
+/** The row actions, named by the words a failure notice uses. */
 export type RowAction =
   | "pin"
   | "unpin"

@@ -22,7 +22,6 @@ function start(sessions: Session[], gate: Gate) {
   return { ...renderApp({ source }), source };
 }
 
-/** A gate that fails the named actions with the message. */
 function failing(message: string, ...actions: RowAction[]): Gate {
   return (action) => (actions.includes(action as RowAction) ? { message } : undefined);
 }
@@ -38,7 +37,6 @@ async function choose(title: string, item: string, user: ReturnType<typeof rende
   await user.click(screen.getByRole("menuitem", { name: item }));
 }
 
-/** Renames by F2 with events alone, so it runs under fake timers. */
 async function renameByKeys(title: string, text: string) {
   fireEvent.keyDown(row(title), { key: "F2" });
   const field = screen.getByRole("textbox", { name: "Session title" });

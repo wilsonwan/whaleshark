@@ -41,7 +41,6 @@ const emptyState = {
 
 const fakeAgent = { id: "fake", name: "Fake agent", state: "ready", version: null, message: null };
 
-/** Answers the listing of agents the source makes on each connection. */
 async function listAgentsOnConnect(fake: FakeServer, connection = 1) {
   fake.replyTo("agents.list", {
     outcome: "result",
@@ -51,7 +50,6 @@ async function listAgentsOnConnect(fake: FakeServer, connection = 1) {
   await flush();
 }
 
-/** A source on a fake server part that is connected as connection 1, with its agents listed. */
 async function connected() {
   const fake = fakeServer(connectedState(1));
   const source = createServerSource(fake.server);
@@ -60,7 +58,6 @@ async function connected() {
   return { fake, source };
 }
 
-/** The requests still waiting, apart from listings of agents. */
 const directoryRequests = (fake: FakeServer) =>
   fake.requests.filter((request) => request.method !== "agents.list");
 
