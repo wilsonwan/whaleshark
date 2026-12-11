@@ -8,7 +8,7 @@ import { checkCacheMs } from "./agent-checks.ts";
 import { serverEnvironmentReader } from "./agent-environment.ts";
 import { claudeCodeAdapter, type ClaudeCodeProgram } from "./claude-code.ts";
 import { createDictationHandlers } from "./dictation/handlers.ts";
-import { fakeDictation } from "./dictation/test-dictation.ts";
+import { fakeDictation, testDictation } from "./dictation/test-dictation.ts";
 import { fakeAdapter } from "./fake-agent.ts";
 import { createHandlers, directoryHandlers, type Handlers, type ServerParts } from "./methods.ts";
 import { migrations, type Migration } from "./migrations.ts";
@@ -417,6 +417,21 @@ export const testSetups: Record<string, ServerSetup> = {
         adapters: testAgents,
         environment: serverEnvironmentReader,
         dictation: fakeDictation,
+      }),
+    hostName: systemHostName,
+  },
+  // The real migrations and handlers, with the test models on the fake engine that streams.
+  dictation: {
+    migrations,
+    handlers: (parts) =>
+      createHandlers(parts, {
+        maxProjects,
+        maxSessions,
+        idleCloseMs,
+        checkCacheMs,
+        adapters: [],
+        environment: serverEnvironmentReader,
+        dictation: testDictation({ name: "stream" }),
       }),
     hostName: systemHostName,
   },
