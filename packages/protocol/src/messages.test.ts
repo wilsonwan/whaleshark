@@ -114,6 +114,8 @@ describe("examples", () => {
       "dictation_busy",
       "engine_failed",
       "engine_timeout",
+      "model_missing",
+      "audio_out_of_order",
       "not_a_file",
       "outside_folder",
       "files_busy",

@@ -1212,6 +1212,7 @@ const dictationStates = [
     engine: { state: "stopped" },
     using: null,
     gpu: { state: "available" },
+    dictating: false,
   },
   {
     models: dictationModels({ state: "downloading", received: 104857600, total: 529038336 }),
@@ -1220,6 +1221,7 @@ const dictationStates = [
     engine: { state: "stopped" },
     using: null,
     gpu: { state: "available" },
+    dictating: false,
   },
   {
     models: dictationModels(
@@ -1235,6 +1237,7 @@ const dictationStates = [
     engine: { state: "ready" },
     using: "cpu",
     gpu: { state: "failed", message: "Loading on the GPU failed: out of device memory" },
+    dictating: false,
   },
   {
     models: dictationModels({ state: "ready" }),
@@ -1243,6 +1246,7 @@ const dictationStates = [
     engine: { state: "failed", message: "The speech engine ended with exit code 9" },
     using: null,
     gpu: { state: "none" },
+    dictating: false,
   },
   {
     models: dictationModels({ state: "ready" }, { state: "ready" }),
@@ -1251,6 +1255,7 @@ const dictationStates = [
     engine: { state: "loading" },
     using: null,
     gpu: { state: "available" },
+    dictating: true,
   },
   {
     models: dictationModels({ state: "ready" }),
@@ -1259,6 +1264,7 @@ const dictationStates = [
     engine: { state: "starting" },
     using: null,
     gpu: { state: "available" },
+    dictating: false,
   },
 ];
 
@@ -1275,6 +1281,48 @@ const dictationDownload = { params: [{ model: "cohere-2-nano" }], result: [{}] }
 const dictationCancelDownload = { params: [{ model: "cohere-2-nano" }], result: [{}] };
 const dictationDeleteModel = { params: [{ model: "qwen3-asr-1.7b" }], result: [{}] };
 const dictationResetGpu = { params: [{}], result: [{}] };
+
+const dictationId = "5d2f6a3e-8c1b-4e7a-9b04-1f3c2a6d7e90";
+const dictationBegin = {
+  params: [{}],
+  result: [
+    { dictation: dictationId, model: "cohere-2-nano", liveText: false },
+    { dictation: dictationId, model: "parakeet-unified-en", liveText: true },
+  ],
+};
+const dictationAudio = {
+  params: [
+    { dictation: dictationId, seq: 0, pcm: "AAA=" },
+    { dictation: dictationId, seq: 1, pcm: "AQD//wIA/f8=" },
+  ],
+  result: [{}],
+};
+const dictationFinish = { params: [{ dictation: dictationId }], result: [{}] };
+const dictationCancel = { params: [{ dictation: dictationId }], result: [{}] };
+const dictationText = [
+  { dictation: dictationId, piece: 0, text: "Open the settings and turn on dark mode." },
+  { dictation: dictationId, piece: 1, text: "Then restart." },
+];
+const dictationPreview = [
+  { dictation: dictationId, piece: 0, committed: "Open the settings", tentative: " and turn" },
+  { dictation: dictationId, piece: 1, committed: "", tentative: "" },
+];
+const dictationEnded = [
+  { dictation: dictationId, reason: "finished", message: null },
+  { dictation: dictationId, reason: "cancelled", message: null },
+  { dictation: dictationId, reason: "limit", message: "Dictation stops after 10 minutes" },
+  {
+    dictation: dictationId,
+    reason: "too_slow",
+    message:
+      "The model Cohere Transcribe 2 is too slow for this machine. Choose a smaller model, such as Cohere Transcribe 2 Nano",
+  },
+  {
+    dictation: dictationId,
+    reason: "failed",
+    message: "The speech engine ended with signal SIGSEGV",
+  },
+];
 
 const dictationRefusals = [
   refusal(600, "invalid_params", "This server has no dictation model with the id whisper-large"),
@@ -1293,6 +1341,19 @@ const dictationRefusals = [
     "The file cohere-transcribe-2.0-nano-Q8_0.gguf is larger than its pinned 527797280 bytes",
   ),
   refusal(607, "download_failed", "The model folder cannot be made: permission denied"),
+  refusal(608, "dictation_busy", "A dictation is already running on this machine"),
+  refusal(609, "model_missing", "The model Cohere Transcribe 2 Nano is not downloaded"),
+  refusal(
+    670,
+    "audio_out_of_order",
+    "The chunk has the number 4, and the number 3 was expected, so the dictation is cancelled",
+  ),
+  refusal(671, "not_found", `No dictation of this connection has the id ${dictationId}`),
+  refusal(
+    672,
+    "invalid_params",
+    "Invalid params for dictation.audio at params.pcm: expected 1 to 16000 samples of 16-bit PCM in base64",
+  ),
 ];
 
 function requests(method: MethodName, firstId: number, params: readonly unknown[]) {
@@ -1357,6 +1418,10 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("dictation.cancelDownload", 640, dictationCancelDownload.params),
     ...requests("dictation.deleteModel", 650, dictationDeleteModel.params),
     ...requests("dictation.resetGpu", 660, dictationResetGpu.params),
+    ...requests("dictation.begin", 680, dictationBegin.params),
+    ...requests("dictation.audio", 690, dictationAudio.params),
+    ...requests("dictation.finish", 700, dictationFinish.params),
+    ...requests("dictation.cancel", 710, dictationCancel.params),
   ],
   reply: [
     { type: "reply", id: 0, result: {} },
@@ -1385,6 +1450,10 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(640, dictationCancelDownload.result),
     ...replies(650, dictationDeleteModel.result),
     ...replies(660, dictationResetGpu.result),
+    ...replies(680, dictationBegin.result),
+    ...replies(690, dictationAudio.result),
+    ...replies(700, dictationFinish.result),
+    ...replies(710, dictationCancel.result),
     ...dictationRefusals,
     ...projectRefusals,
     ...sessionRefusals,
@@ -1421,6 +1490,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...directoryChanged.map((data) => ({ type: "event", name: "directory.changed", data })),
     ...timelineChanged.map((data) => ({ type: "event", name: "timeline.changed", data })),
     ...dictationStates.map((data) => ({ type: "event", name: "dictation.changed", data })),
+    ...dictationText.map((data) => ({ type: "event", name: "dictation.text", data })),
+    ...dictationPreview.map((data) => ({ type: "event", name: "dictation.preview", data })),
+    ...dictationEnded.map((data) => ({ type: "event", name: "dictation.ended", data })),
   ],
   bye: [
     {
@@ -1976,6 +2048,10 @@ export const methodExamples: Record<
   "dictation.cancelDownload": dictationCancelDownload,
   "dictation.deleteModel": dictationDeleteModel,
   "dictation.resetGpu": dictationResetGpu,
+  "dictation.begin": dictationBegin,
+  "dictation.audio": dictationAudio,
+  "dictation.finish": dictationFinish,
+  "dictation.cancel": dictationCancel,
 };
 
 /** Example data of each event in the event table. */
@@ -1983,4 +2059,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "directory.changed": directoryChanged,
   "timeline.changed": timelineChanged,
   "dictation.changed": dictationStates,
+  "dictation.text": dictationText,
+  "dictation.preview": dictationPreview,
+  "dictation.ended": dictationEnded,
 };

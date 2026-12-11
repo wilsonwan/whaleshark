@@ -193,6 +193,10 @@ export const errorCode = {
   engineFailed: "engine_failed",
   /** The speech engine did not answer within its time limit, and was ended. */
   engineTimeout: "engine_timeout",
+  /** The chosen dictation model, or the voice detection file, is not downloaded. */
+  modelMissing: "model_missing",
+  /** A `dictation.audio` chunk's `seq` is not the one after the last: the dictation is cancelled. */
+  audioOutOfOrder: "audio_out_of_order",
   /** A `files.read` of a folder, a named pipe, a socket or a device. */
   notAFile: "not_a_file",
   /** The path's real path leads outside the working folder, or into a `.git` folder. */

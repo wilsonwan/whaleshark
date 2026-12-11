@@ -12,8 +12,7 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const withDictation = (connection: number) => connectedState(connection, "0.0.0", ["dictation"]);
 
 function machineState(change: Partial<DictationState> = {}): DictationState {
-  const { dictating: _dictating, ...state } = sampleDictation();
-  return { ...state, ...change };
+  return { ...sampleDictation(), ...change };
 }
 
 async function subscribed(state = machineState()) {
@@ -109,13 +108,13 @@ describe("subscribing", () => {
     expect(source.state()).toMatchObject({ state: { device: "gpu" } });
   });
 
-  test("reads dictating only when the state has it", async () => {
+  test("reads dictating from the state", async () => {
     const { fake, source } = await subscribed();
     fake.emit({
       kind: "event",
       connection: 1,
       name: "dictation.changed",
-      data: { ...machineState(), dictating: { since: 1 } } as DictationState,
+      data: machineState({ dictating: true }),
     });
     expect(source.state()).toMatchObject({ state: { dictating: true } });
     fake.emit({ kind: "event", connection: 1, name: "dictation.changed", data: machineState() });
