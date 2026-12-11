@@ -24,7 +24,8 @@ import { FakeTools, toolScripts } from "./fake-tool-scripts.ts";
   stdout, as JSON, in the shape of the adapter interface's events, and one `mode-reply` line for
   each `mode` command. An agent given Whaleshark's tools first gets `tools`, with the endpoint's
   address and its token, before any turn. It ends when its input closes, so it never outlives the
-  server.
+  server. Given tools, it ends on SIGTERM too, and either way only once its tool calls still
+  running were answered, or after 1.5 seconds.
   Its arguments are the session's id, the mode it opens in, `trusted` or `untrusted`, and, when it
   was opened with one, the reference.
 */
@@ -41,7 +42,7 @@ const waiting = new Map<string, (answer: Answer) => void>();
 const answered = new Map<string, Answer>();
 let kept: { key: string; text: string }[] = [];
 let tools: Promise<FakeTools> | undefined;
-const settleToolsMs = 3000;
+const settleToolsMs = 1500;
 
 process.stdout.on("error", () => process.exit(0));
 
@@ -150,6 +151,7 @@ input.on("line", (line) => {
     tools === undefined
   ) {
     tools = FakeTools.received({ url: command.url, token: command.token });
+    process.once("SIGTERM", exitAfterToolCalls);
   } else if (command.type === "turn" && typeof command.text === "string" && running === undefined) {
     void play(command.text);
   } else if (command.type === "interrupt" && running !== undefined && !running.deaf) {
@@ -175,9 +177,11 @@ input.on("line", (line) => {
     else if (running !== undefined) answered.set(command.key, command.answer as Answer);
   }
 });
-input.on("close", () => {
+function exitAfterToolCalls(): void {
   void (async () => {
     await (await tools)?.settle(settleToolsMs);
     process.exit(0);
   })();
-});
+}
+
+input.on("close", exitAfterToolCalls);

@@ -13,6 +13,7 @@
 import type { SessionHold } from "@whaleshark/protocol";
 import { z } from "zod";
 import { ExitError, exitCode } from "../exit.ts";
+import { cutString } from "../item-size.ts";
 
 export const maxNameLength = 40;
 export const maxTitleLength = 60;
@@ -162,8 +163,8 @@ function entryProblem(entry: ToolEntry): string | undefined {
 /** Why the entries cannot be served, naming the first entry that breaks a rule, or undefined. */
 export function catalogueProblem(entries: readonly ToolEntry[]): string | undefined {
   const names = new Set<string>();
-  for (const [index, entry] of entries.entries()) {
-    const label = namePattern.test(entry.name) ? `The tool ${entry.name}` : `The tool at ${index}`;
+  for (const entry of entries) {
+    const label = `The tool ${namePattern.test(entry.name) ? entry.name : JSON.stringify(cutString(entry.name, maxNameLength))}`;
     const problem = entryProblem(entry);
     if (problem !== undefined) return `${label} is not valid: ${problem}`;
     if (names.has(entry.name)) return `${label} is not valid: another tool has its name`;

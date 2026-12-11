@@ -82,6 +82,15 @@ describe("the catalogue check", () => {
     expect(catalogueProblem([entry({ name: "sample-tool" })])).toMatch(/its name/);
   });
 
+  test("a name that breaks the rule is named quoted, cut and with its control characters escaped", () => {
+    expect(catalogueProblem([entry({ name: "Bad\nName" })])).toMatch(
+      /^The tool "Bad\\nName" is not valid: /,
+    );
+    expect(catalogueProblem([entry({ name: "B".repeat(100) })])).toMatch(
+      /^The tool "B{39}…" is not valid: /,
+    );
+  });
+
   test("a name is unique", () => {
     expect(catalogueProblem([entry(), entry()])).toBe(
       "The tool sample_tool is not valid: another tool has its name",

@@ -1,0 +1,688 @@
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { request } from "node:http";
+import { connect as connectTcp, type Socket } from "node:net";
+import { networkInterfaces } from "node:os";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { errorCode, maxNoticeLength, type KnownItem } from "@whaleshark/protocol";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { serverApp } from "../app.ts";
+import { floodCalls, holdReason, sinkVariable, toolsMessageText } from "../fake-tool-scripts.ts";
+import {
+  addProject,
+  agentPids,
+  checkOrder,
+  connect,
+  dataDir,
+  entityData,
+  home,
+  isRunning,
+  known,
+  root,
+  sleep,
+  start,
+  startSession,
+  stop,
+  timeline,
+  turn,
+  useSessionServers,
+  waitForState,
+  waitUntilGone,
+} from "../test-session-server.ts";
+import {
+  startTestServer,
+  withTimeout,
+  type ProtocolClient,
+  type ServerProcess,
+} from "../test-support.ts";
+import {
+  agentClosedText,
+  stoppingText,
+  tooLargeText,
+  tooManyRunningText,
+  turnStoppedText,
+  waitText,
+} from "./calls.ts";
+import { maxResultBytes } from "./catalogue.ts";
+import { maxConnections, serverName, unauthorizedBody } from "./endpoint.ts";
+import { noMatchText } from "./find-tools.ts";
+import {
+  holdEndedText,
+  maxNoticesPerMinute,
+  shownText,
+  tooManyNoticesText,
+} from "./first-tools.ts";
+import { badToolName, largeResultBytes, lookupResult, waitingText } from "./test-catalogue.ts";
+import { FakeSink } from "./test-sink.ts";
+
+vi.setConfig({ testTimeout: 60_000 });
+useSessionServers();
+
+let sink: FakeSink;
+const mcpClients: Client[] = [];
+
+beforeEach(async () => {
+  sink = await FakeSink.open(join(root, "sink.sock"));
+});
+
+afterEach(async () => {
+  for (const client of mcpClients.splice(0)) await client.close().catch(() => {});
+  await sink.close();
+});
+
+const coreNames = ["find_tools", "show_message", "keep_working"];
+const testOnlyNames = ["test_lookup", "test_wait", "test_turn_wait", "test_large"];
+
+async function startWithSink(): Promise<{ server: ServerProcess; url: string; port: number }> {
+  const server = await start("sessions", { [sinkVariable]: sink.path });
+  const match = /^Serving tools to agents at (http:\/\/127\.0\.0\.1:(\d+)\/mcp)$/m.exec(
+    server.stderr(),
+  );
+  if (match?.[1] === undefined || match[2] === undefined) {
+    throw new Error("The server did not say where it serves tools");
+  }
+  return { server, url: match[1], port: Number(match[2]) };
+}
+
+/** Sends a message and waits until the session's newest agent message is a new one. */
+async function said(client: ProtocolClient, session: string, text: string): Promise<string> {
+  const before = agentTexts(await timeline(client, session)).length;
+  await client.client.call("sessions.send", { session, text });
+  const start = Date.now();
+  for (;;) {
+    const texts = agentTexts(await timeline(client, session));
+    if (texts.length > before) return texts.at(-1) as string;
+    if (Date.now() - start > 30_000) throw new Error(`No agent message came for ${text}`);
+    await sleep(20);
+  }
+}
+
+function agentTexts(items: readonly unknown[]): string[] {
+  return known(items as KnownItem[]).flatMap((item) => (item.kind === "agent" ? [item.text] : []));
+}
+
+function notices(items: readonly unknown[]): string[] {
+  return known(items as KnownItem[]).flatMap((item) => (item.kind === "notice" ? [item.text] : []));
+}
+
+async function waitForNotices(
+  client: ProtocolClient,
+  session: string,
+  text: string,
+  count: number,
+): Promise<void> {
+  const start = Date.now();
+  while (notices(await timeline(client, session)).filter((each) => each === text).length < count) {
+    if (Date.now() - start > 20_000) throw new Error(`Fewer than ${count} notices came`);
+    await sleep(20);
+  }
+}
+
+/** Sends once the session's turn has ended, while a hold may still show it working. */
+async function sendWhenFree(client: ProtocolClient, session: string, text: string): Promise<void> {
+  const start = Date.now();
+  for (;;) {
+    const sent = await client.client.call("sessions.send", { session, text }).then(
+      () => true,
+      (error: unknown) => {
+        const code = (error as { failure?: { code?: string } }).failure?.code;
+        if (code !== errorCode.sessionBusy) throw error;
+        return false;
+      },
+    );
+    if (sent) return;
+    if (Date.now() - start > 30_000) throw new Error("The turn did not end");
+    await sleep(20);
+  }
+}
+
+/** A session whose agent ran `tools-message`, and the token and pid its fake received. */
+async function messaged(client: ProtocolClient, project?: string) {
+  const session = await startSession(client, "fake", project);
+  expect(await turn(client, session, "tools-message")).toBe("done");
+  const received = sink.received().at(-1);
+  if (received === undefined) throw new Error("The fake received no tools");
+  return { session, ...received };
+}
+
+interface Answer {
+  status: number;
+  headers: Record<string, string | string[] | undefined>;
+  body: string;
+}
+
+function send(
+  port: number,
+  options: { method?: string; path?: string; headers?: Record<string, string>; body?: string },
+): Promise<Answer> {
+  return new Promise((resolve, reject) => {
+    const req = request(
+      {
+        host: "127.0.0.1",
+        port,
+        method: options.method ?? "POST",
+        path: options.path ?? "/mcp",
+        headers: { host: `127.0.0.1:${port}`, ...options.headers },
+        agent: false,
+      },
+      (res) => {
+        let body = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk: string) => (body += chunk));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }));
+      },
+    );
+    req.on("error", reject);
+    req.end(options.body);
+  });
+}
+
+const initialize = JSON.stringify({
+  jsonrpc: "2.0",
+  id: 1,
+  method: "initialize",
+  params: {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "whaleshark-test", version: "1.0.0" },
+  },
+});
+
+const json = (token: string) => ({
+  authorization: `Bearer ${token}`,
+  "content-type": "application/json",
+  accept: "application/json, text/event-stream",
+});
+
+async function mcpClient(
+  url: string,
+  token: string,
+): Promise<{ client: Client; sessionId: string }> {
+  const client = new Client({ name: "whaleshark-test", version: "1.0.0" });
+  const transport = new StreamableHTTPClientTransport(new URL(url), {
+    requestInit: { headers: { Authorization: `Bearer ${token}` } },
+  });
+  await client.connect(transport);
+  mcpClients.push(client);
+  return { client, sessionId: transport.sessionId ?? "" };
+}
+
+/** Resolves when the socket closes, with what it received before. */
+function closed(socket: Socket): Promise<string> {
+  return new Promise((resolve) => {
+    let received = "";
+    socket.setEncoding("utf8");
+    socket.on("data", (chunk: string) => (received += chunk));
+    socket.on("error", () => {});
+    socket.on("close", () => resolve(received));
+  });
+}
+
+function opened(host: string, port: number): Promise<Socket> {
+  return new Promise((resolve, reject) => {
+    const socket = connectTcp({ host, port });
+    socket.once("connect", () => resolve(socket));
+    socket.once("error", reject);
+  });
+}
+
+describe("the listener", () => {
+  test("listens on 127.0.0.1 only: the machine's other addresses refuse the same port", async () => {
+    const { port } = await startWithSink();
+    const others = [
+      "127.0.0.2",
+      "::1",
+      ...Object.entries(networkInterfaces()).flatMap(([name, addresses]) =>
+        (addresses ?? []).map((each) =>
+          each.family === "IPv6" && each.scopeid !== 0 && each.scopeid !== undefined
+            ? `${each.address}%${name}`
+            : each.address,
+        ),
+      ),
+    ].filter((address) => address !== "127.0.0.1");
+    for (const address of new Set(others)) {
+      await expect(opened(address, port), address).rejects.toMatchObject({ code: "ECONNREFUSED" });
+    }
+    const socket = await opened("127.0.0.1", port);
+    socket.destroy();
+  });
+
+  test("a catalogue entry that breaks a rule stops the server at start with code 1 and a line naming it", async () => {
+    const server = startTestServer("bad-catalogue", ["run", "--data-dir", dataDir], {
+      env: { HOME: home },
+    });
+    const { code } = await withTimeout(server.exited, 20_000, "the server to exit");
+    expect(code).toBe(1);
+    expect(server.stderr()).toContain(`"${badToolName}"`);
+    expect(server.stderr()).not.toMatch(/^Listening on /m);
+  });
+});
+
+describe("the checks", () => {
+  test("each row of the checks table gives its answer", async () => {
+    const { port, url } = await startWithSink();
+    const client = await connect();
+    const project = await addProject(client);
+    const first = await messaged(client, project);
+    const second = await messaged(client, project);
+    expect(first.token).not.toBe(second.token);
+    const live = json(first.token);
+
+    expect(
+      (await send(port, { headers: { ...live, host: `localhost:${port}` }, body: initialize }))
+        .status,
+    ).toBe(403);
+    expect(
+      (await send(port, { headers: { ...live, origin: "null" }, body: initialize })).status,
+    ).toBe(403);
+    expect((await send(port, { path: "/other", headers: live, body: initialize })).status).toBe(
+      404,
+    );
+    const put = await send(port, { method: "PUT", headers: live, body: initialize });
+    expect(put.status).toBe(405);
+    expect(put.headers.allow).toBe("POST, GET, DELETE");
+
+    const { authorization: _, ...noToken } = live;
+    const refusedTokens = [
+      await send(port, { headers: noToken, body: initialize }),
+      await send(port, { headers: json(first.token.slice(1)), body: initialize }),
+      await send(port, { headers: json(`${first.token.slice(1)}A`), body: initialize }),
+    ];
+    for (const answer of refusedTokens) {
+      expect(answer.status).toBe(401);
+      expect(answer.body).toBe(unauthorizedBody);
+      expect(answer.headers["www-authenticate"]).toBe("Bearer");
+    }
+
+    const { sessionId } = await mcpClient(url, second.token);
+    const otherSession = await send(port, {
+      headers: { ...live, "mcp-session-id": sessionId },
+      body: initialize,
+    });
+    expect(otherSession.status).toBe(404);
+
+    expect(
+      (await send(port, { headers: { ...live, "content-type": "text/plain" }, body: initialize }))
+        .status,
+    ).toBe(415);
+    expect((await send(port, { headers: live, body: "{" })).status).toBe(400);
+    const initialised = await send(port, { headers: live, body: initialize });
+    expect(initialised.status).toBe(200);
+    expect(initialised.headers["mcp-session-id"]).toMatch(/^[0-9a-f-]{36}$/);
+
+    await client.client.call("projects.setTrust", { project, trust: "untrusted" });
+    for (const pid of [first.pid, second.pid]) await waitUntilGone(pid);
+    const ended = await send(port, { headers: live, body: initialize });
+    expect(ended.status).toBe(401);
+    expect(ended.body).toBe(unauthorizedBody);
+  });
+
+  test("a body declared over 256 KiB gets 413 before it is read", async () => {
+    const { port } = await startWithSink();
+    const client = await connect();
+    const { token } = await messaged(client);
+    const socket = await opened("127.0.0.1", port);
+    const answer = closed(socket);
+    socket.write(
+      [
+        "POST /mcp HTTP/1.1",
+        `Host: 127.0.0.1:${port}`,
+        `Authorization: Bearer ${token}`,
+        "Content-Type: application/json",
+        `Content-Length: ${300 * 1024}`,
+        "",
+        "",
+      ].join("\r\n"),
+    );
+    expect(await withTimeout(answer, 20_000, "the connection to close")).toMatch(
+      /^HTTP\/1\.1 413 /,
+    );
+  });
+
+  test("a body over 256 KiB gets 413 once 256 KiB was read, and its connection closes", async () => {
+    const { port } = await startWithSink();
+    const client = await connect();
+    const { token } = await messaged(client);
+    const socket = await opened("127.0.0.1", port);
+    const answer = closed(socket);
+    socket.write(
+      [
+        "POST /mcp HTTP/1.1",
+        `Host: 127.0.0.1:${port}`,
+        `Authorization: Bearer ${token}`,
+        "Content-Type: application/json",
+        "Transfer-Encoding: chunked",
+        "",
+        "",
+      ].join("\r\n"),
+    );
+    const piece = Buffer.alloc(300 * 1024, "a");
+    socket.write(`${piece.length.toString(16)}\r\n`);
+    socket.write(piece);
+    expect(await withTimeout(answer, 20_000, "the connection to close")).toMatch(
+      /^HTTP\/1\.1 413 /,
+    );
+  });
+
+  test(`${maxConnections + 1} connections at once: the last is closed at once and the others are served`, async () => {
+    const { port } = await startWithSink();
+    const sockets = await Promise.all(
+      Array.from({ length: maxConnections }, () => opened("127.0.0.1", port)),
+    );
+    const ask = (socket: Socket) =>
+      new Promise<string>((resolve) => {
+        socket.setEncoding("utf8");
+        socket.once("data", resolve);
+        socket.write(`GET /other HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n\r\n`);
+      });
+    for (const answer of await Promise.all(sockets.map(ask)))
+      expect(answer).toMatch(/^HTTP\/1\.1 404 /);
+    const extra = await opened("127.0.0.1", port);
+    expect(await withTimeout(closed(extra), 5000, "the extra connection to close")).toBe("");
+    expect(await ask(sockets[0] as Socket)).toMatch(/^HTTP\/1\.1 404 /);
+    for (const socket of sockets) socket.destroy();
+  });
+
+  test("a connection that sends half its headers is closed after 10 seconds", async () => {
+    const { port } = await startWithSink();
+    const socket = await opened("127.0.0.1", port);
+    const answer = closed(socket);
+    const sent = Date.now();
+    socket.write(`POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n`);
+    await withTimeout(answer, 30_000, "the connection to close");
+    const waited = Date.now() - sent;
+    expect(waited).toBeGreaterThanOrEqual(9_000);
+    expect(waited).toBeLessThan(20_000);
+  });
+});
+
+describe("the scripts", () => {
+  test("tools-message lists the core and adds the message as a notice", async () => {
+    await startWithSink();
+    const client = await connect();
+    const { session } = await messaged(client);
+    const items = known(await timeline(client, session));
+    expect(items.map((item) => item.kind)).toEqual(["user", "notice", "agent"]);
+    expect(notices(items)).toEqual([toolsMessageText]);
+    expect(agentTexts(items)).toEqual([
+      `Listed ${coreNames.join(", ")}. show_message gave result: ${shownText}`,
+    ]);
+  });
+
+  test("tools-find loads a matching tool with a list change, and it can be called", async () => {
+    await startWithSink();
+    const client = await connect();
+    const session = await startSession(client);
+    const [found, listed, called] = (await said(client, session, "tools-find")).split(
+      /\n(?=Listed |test_lookup gave )/,
+    );
+    const matches = [...(found ?? "").matchAll(/^(?:find_tools gave result: )?(\w+): /gm)].map(
+      (match) => match[1],
+    );
+    expect(matches[0]).toBe("test_lookup");
+    expect(listed).toBe(`Listed ${[...coreNames, ...matches].join(", ")}.`);
+    expect(called).toBe(`test_lookup gave result: ${lookupResult}`);
+  });
+
+  test("tools-find-none: a result that says so, and the list unchanged", async () => {
+    await startWithSink();
+    const client = await connect();
+    const session = await startSession(client);
+    const text = await said(client, session, "tools-find-none");
+    expect(text).toBe(`find_tools gave result: ${noMatchText}\nListed ${coreNames.join(", ")}.`);
+  });
+
+  test("tools-flood: 60 calls pass the call limit, the 61st gets the wait error, and one more passes after the wait", async () => {
+    await startWithSink();
+    const client = await connect();
+    const session = await startSession(client);
+    const lines = (await said(client, session, "tools-flood")).split("\n");
+    const outcomes = lines.slice(0, floodCalls).map((line) => line.replace(/^\d+: /, ""));
+    const shown = `result: ${shownText}`;
+    const tooMany = `tool error: ${tooManyNoticesText}`;
+    const wait = `tool error: ${waitText(1)}`;
+    expect(outcomes.filter((outcome) => outcome === shown)).toHaveLength(maxNoticesPerMinute);
+    expect(outcomes.filter((outcome) => outcome === tooMany)).toHaveLength(
+      60 - maxNoticesPerMinute,
+    );
+    expect(outcomes.filter((outcome) => outcome === wait)).toHaveLength(1);
+    expect(lines[floodCalls]).toMatch(/^after the wait: result: test_lookup: /);
+    expect(notices(await timeline(client, session))).toHaveLength(maxNoticesPerMinute);
+  });
+
+  test("tools-bad-input: three tool errors that echo no text, and the session unharmed", async () => {
+    await startWithSink();
+    const client = await connect();
+    const session = await startSession(client);
+    const text = await said(client, session, "tools-bad-input");
+    const lines = text.split("\n");
+    expect(lines).toEqual([
+      "tool error: The input does not fit the tool's schema at: text.",
+      "tool error: The input does not fit the tool's schema at: text.",
+      "failed: MCP error -32602: Unknown tool: no_such_tool",
+    ]);
+    expect(text).not.toContain("yyyy");
+    expect(await turn(client, session, "tools-message")).toBe("done");
+  });
+
+  test("tools-stale: the kept token gets 401 after the agent was closed and opened again", async () => {
+    await startWithSink();
+    const client = await connect();
+    const project = await addProject(client);
+    const session = await startSession(client, "fake", project);
+    expect(await said(client, session, "tools-stale")).toBe("Kept the token.");
+    const [pid] = sink.received().map((each) => each.pid);
+    await client.client.call("projects.setTrust", { project, trust: "untrusted" });
+    await waitUntilGone(pid as number);
+    expect(await said(client, session, "tools-stale")).toBe("The kept token was refused with 401.");
+  });
+
+  test("five calls of the waiting tool at once: the fifth gets the error for too many running", async () => {
+    await startWithSink();
+    const client = await connect();
+    const session = await startSession(client);
+    expect(await said(client, session, "tools-wait-five")).toBe(
+      `The first to end gave tool error: ${tooManyRunningText}`,
+    );
+  });
+
+  test("a call that works only during a turn is ended when the turn is stopped, and other calls run on", async () => {
+    await startWithSink();
+    const client = await connect();
+    const session = await startSession(client);
+    await client.client.call("sessions.send", { session, text: "tools-turn-wait" });
+    await waitForNotices(client, session, waitingText, 2);
+    await client.client.call("sessions.stop", { session });
+    const [ended] = await sink.waitFor(
+      () => (sink.ended("test_turn_wait").length > 0 ? sink.ended("test_turn_wait") : undefined),
+      "the call to end",
+    );
+    expect(ended?.outcome).toBe(`tool error: ${turnStoppedText}`);
+    expect(sink.ended("test_wait")).toEqual([]);
+    expect((await entityData(client, "session", session)).state).toBe("stopped");
+  });
+
+  test("a result of 9 KiB: a tool error and one log line", async () => {
+    const { server } = await startWithSink();
+    const client = await connect();
+    const session = await startSession(client);
+    expect(await said(client, session, "tools-large")).toBe(
+      `test_large gave tool error: ${tooLargeText}`,
+    );
+    const lines = server
+      .stderr()
+      .split("\n")
+      .filter((line) => line.includes("test_large"));
+    expect(lines).toEqual([
+      expect.stringMatching(
+        new RegExp(
+          `^Tool call in session ${session}: test_large, error in \\d+ ms: its result was ${largeResultBytes} bytes, over ${maxResultBytes}$`,
+        ),
+      ),
+    ]);
+  });
+});
+
+/** The session's data in every directory change a client saw from its `from`-th event on. */
+function sessionChanges(client: ProtocolClient, session: string, from = 0) {
+  return client.events
+    .slice(from)
+    .flatMap((event) =>
+      event.name === "directory.changed"
+        ? event.data.entities.flatMap((entity) =>
+            entity.kind === "session" && entity.id === session ? [entity.data] : [],
+          )
+        : [],
+    );
+}
+
+/** Holds the session working through the token its fake received, as the agent would. */
+async function holdThrough(url: string, token: string): Promise<string> {
+  const { client } = await mcpClient(url, token);
+  const result = await client.callTool({
+    name: "keep_working",
+    arguments: { reason: holdReason, minutes: 1 },
+  });
+  return (result.content as { text: string }[])[0]?.text ?? "";
+}
+
+describe("the hold", () => {
+  test("tools-hold holds the session; a turn sent during it ends with the session still working; tools-release ends it", async () => {
+    await startWithSink();
+    const client = await connect();
+    const session = await startSession(client);
+    const from = client.events.length;
+    expect(await said(client, session, "tools-hold")).toMatch(
+      /^keep_working gave result: The session is held working until \d\d:\d\d, local time\.$/,
+    );
+    const held = await entityData(client, "session", session);
+    expect(held).toMatchObject({ state: "working", hold: { reason: holdReason } });
+    expect(held.hold?.until).toBeGreaterThan(Date.now());
+    expect(held.hold?.until).toBeLessThanOrEqual(Date.now() + 60_000);
+    await sendWhenFree(client, session, "tools-find-none");
+    await sendWhenFree(client, session, "tools-release");
+    await waitForState(client, session, "done", from);
+    expect(await entityData(client, "session", session)).toMatchObject({
+      state: "done",
+      hold: null,
+    });
+    expect(agentTexts(await timeline(client, session)).at(-1)).toBe(
+      `keep_working gave result: ${holdEndedText}`,
+    );
+    const changes = sessionChanges(client, session, from);
+    const released = changes.findIndex((data, index) => index > 0 && data.hold === null);
+    const whileHeld = changes.slice(0, released).filter((data) => data.hold !== null);
+    expect(whileHeld.length).toBeGreaterThanOrEqual(3);
+    expect(new Set(whileHeld.map((data) => data.state))).toEqual(new Set(["working"]));
+  });
+
+  test("a stop of a held session with no turn ends its agent's process and leaves it stopped, with no item", async () => {
+    const { server } = await startWithSink();
+    const client = await connect();
+    const { session, token, url } = await messaged(client);
+    const [pid] = agentPids(server, session);
+    expect(await holdThrough(url, token)).toMatch(/^The session is held working until /);
+    expect(await entityData(client, "session", session)).toMatchObject({ state: "working" });
+    const before = (await timeline(client, session)).length;
+    await client.client.call("sessions.stop", { session });
+    await waitUntilGone(pid as number);
+    expect(await entityData(client, "session", session)).toMatchObject({
+      state: "stopped",
+      hold: null,
+    });
+    expect(await timeline(client, session)).toHaveLength(before);
+  });
+});
+
+describe("revoking", () => {
+  test("a stop that closes the agent ends the waiting call with its tool error, and the token gets 401 after", async () => {
+    const { port } = await startWithSink();
+    const client = await connect();
+    const session = await startSession(client);
+    expect(await turn(client, session, "tools-wait")).toBe("done");
+    await waitForNotices(client, session, waitingText, 1);
+    const { token, url } = sink.received()[0] as { token: string; url: string };
+    await holdThrough(url, token);
+    await client.client.call("sessions.stop", { session });
+    const [ended] = await sink.waitFor(
+      () => (sink.ended("test_wait").length > 0 ? sink.ended("test_wait") : undefined),
+      "the waiting call to end",
+    );
+    expect(ended?.outcome).toBe(`tool error: ${agentClosedText}`);
+    const after = await send(port, { headers: json(token), body: initialize });
+    expect(after.status).toBe(401);
+    expect(after.body).toBe(unauthorizedBody);
+  });
+
+  test("SIGTERM during a call of the waiting tool: the call gets its error before the server exits", async () => {
+    const { server } = await startWithSink();
+    const client = await connect();
+    const session = await startSession(client);
+    expect(await turn(client, session, "tools-wait")).toBe("done");
+    await waitForNotices(client, session, waitingText, 1);
+    await stop(server);
+    const [ended] = await sink.waitFor(
+      () => (sink.ended("test_wait").length > 0 ? sink.ended("test_wait") : undefined),
+      "the waiting call to end",
+    );
+    expect(ended?.outcome).toBe(`tool error: ${stoppingText}`);
+  });
+});
+
+describe("the token", () => {
+  test("is found in no file, log, process argument or environment after tools-message", async () => {
+    const { server } = await startWithSink();
+    const client = await connect();
+    const { token, pid } = await messaged(client);
+    const hash = createHash("sha256").update(token).digest();
+    const needles = [
+      Buffer.from(token),
+      Buffer.from(hash.toString("hex")),
+      Buffer.from(hash.toString("base64url")),
+      hash,
+    ];
+    const holds = (bytes: Buffer) => needles.some((needle) => bytes.includes(needle));
+    const files = (folder: string): string[] =>
+      readdirSync(folder, { recursive: true, encoding: "utf8" })
+        .map((name) => join(folder, name))
+        .filter((path) => statSync(path, { throwIfNoEntry: false })?.isFile() === true);
+    const scanned = [...files(dataDir), ...files(home)];
+    expect(scanned.length).toBeGreaterThan(0);
+    for (const path of scanned) expect(holds(readFileSync(path)), path).toBe(false);
+    expect(holds(Buffer.from(server.stdout() + server.stderr()))).toBe(false);
+    expect(isRunning(pid)).toBe(true);
+    for (const owner of [pid, server.child.pid as number]) {
+      for (const part of ["cmdline", "environ"]) {
+        expect(holds(readFileSync(`/proc/${owner}/${part}`)), `${owner} ${part}`).toBe(false);
+      }
+    }
+  });
+});
+
+describe("the largest messages", () => {
+  test("a tools/list with every test tool loaded and the largest find_tools result each fit in 8 KiB; the largest notice fits an item", async () => {
+    await startWithSink();
+    const client = await connect();
+    const { session, token, url } = await messaged(client);
+    const { client: mcp } = await mcpClient(url, token);
+    expect(mcp.getServerVersion()).toMatchObject({ name: serverName, version: serverApp.version });
+    const found = await mcp.callTool({
+      name: "find_tools",
+      arguments: { query: "only tests serve it" },
+    });
+    const foundText = (found.content as { text: string }[])[0]?.text ?? "";
+    for (const name of testOnlyNames) expect(foundText).toContain(`${name}: `);
+    expect(Buffer.byteLength(foundText)).toBeLessThanOrEqual(maxResultBytes);
+    const listed = await mcp.listTools();
+    expect(listed.tools.map((tool) => tool.name)).toEqual([...coreNames, ...testOnlyNames]);
+    expect(Buffer.byteLength(JSON.stringify(listed))).toBeLessThanOrEqual(maxResultBytes);
+    const largest = "🐋".repeat(maxNoticeLength);
+    const shown = await mcp.callTool({ name: "show_message", arguments: { text: largest } });
+    expect(shown.isError).not.toBe(true);
+    const items = await timeline(client, session);
+    expect(notices(items).at(-1)).toBe(largest);
+    checkOrder(items);
+  });
+});

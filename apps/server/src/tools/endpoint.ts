@@ -12,7 +12,6 @@ import {
   CallToolRequestSchema,
   ErrorCode,
   ListToolsRequestSchema,
-  McpError,
   type CallToolResult,
 } from "@modelcontextprotocol/sdk/types.js";
 import { ExitError, exitCode, osReason } from "../exit.ts";
@@ -408,7 +407,9 @@ export class ToolsEndpoint {
           },
         });
         if ("unknownTool" in result) {
-          throw new McpError(ErrorCode.InvalidParams, `Unknown tool: ${result.unknownTool}`);
+          throw Object.assign(new Error(`Unknown tool: ${result.unknownTool}`), {
+            code: ErrorCode.InvalidParams,
+          });
         }
         return "error" in result
           ? { content: [{ type: "text", text: result.error }], isError: true }
