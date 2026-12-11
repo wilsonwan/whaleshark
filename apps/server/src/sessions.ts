@@ -586,7 +586,6 @@ export class Sessions {
     return mode;
   }
 
-  /** A deadline of `modeSwitchMs` from now, on the server's clock. */
   #deadline(): { expired: Promise<"timed-out">; cancel: () => void } {
     let timer: unknown;
     const expired = new Promise<"timed-out">((resolve) => {

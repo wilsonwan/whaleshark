@@ -746,7 +746,6 @@ async function slow(player: Player): Promise<void> {
   await player.emit(done);
 }
 
-/** The script whose program ends when it is asked to switch its mode, with no reply. */
 export const exitOnSwitchScript = "switch-exit";
 
 /** The scripts that ignore an interrupt. */

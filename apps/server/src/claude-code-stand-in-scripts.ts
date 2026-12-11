@@ -1,6 +1,5 @@
 import { maxItemBytes } from "@whaleshark/protocol";
 
-/** What the stand-in was started with, as Claude Code's arguments and initialize request give it. */
 export interface StandInStart {
   mode: string;
   settingSources: readonly string[];
@@ -10,7 +9,6 @@ export interface StandInStart {
   askWhenAutoModeCannotCheck: boolean;
 }
 
-/** A `can_use_tool` control request, as the stand-in writes it. */
 export interface StandInPrompt {
   tool: string;
   input: Record<string, unknown>;
@@ -23,13 +21,11 @@ export interface StandInPrompt {
   decisionReason?: string;
 }
 
-/** What the host's control response to a prompt held. */
 export type StandInResponse =
   | { behavior: "allow"; updatedInput?: Record<string, unknown>; updatedPermissions?: unknown[] }
   | { behavior: "deny"; message: string };
 
 export interface StandInAsked {
-  /** The control request's id. */
   id: string;
   /** Settles with the host's answer, and rejects as `sleep` does when the turn is interrupted. */
   answer: Promise<StandInResponse>;
@@ -53,13 +49,10 @@ export interface StandInPlayer {
   readonly resumed: string | undefined;
   readonly environmentNames: readonly string[];
   readonly started: StandInStart;
-  /** The permission mode Claude Code runs in now, after any switch. */
   mode(): string;
   /** Writes a prompt to the host. The prompt is cancelled when the turn is interrupted. */
   ask(prompt: StandInPrompt): Promise<StandInAsked>;
-  /** Cancels a prompt, as Claude Code does when it no longer needs the answer. */
   cancel(id: string): Promise<void>;
-  /** Every prompt of the program with where it stands: `open`, `allow`, `deny`, `cancelled` or `error`. */
   prompts(): readonly { tool: string; state: string }[];
 }
 
@@ -317,7 +310,6 @@ function subagentEnvelope(player: StandInPlayer, parent: string | null) {
   return { parent_tool_use_id: parent, ...envelope(player) };
 }
 
-/** The scripts whose `init` names `default` whatever mode was asked for. */
 export const modeRefusingScripts: ReadonlySet<string> = new Set(["mode-refused"]);
 
 /** The `system` `init` message that starts every turn. */

@@ -14,7 +14,6 @@ export interface MappingSink {
    * fails the turn with it and discards the rest of the turn.
    */
   init(version: string, permissionMode: unknown): string | undefined;
-  /** A turn that failed at startup, with the reason Claude Code gave, before the failed turn end. */
   startupFailed(reason: string, text: string): void;
 }
 

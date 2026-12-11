@@ -113,7 +113,6 @@ export type PendingCall =
   | {
       kind: "approval";
       input: Fields;
-      /** The updates "Allow for this session" hands back, or undefined when it is not offered. */
       suggestions: PermissionUpdate[] | undefined;
     }
   | {
@@ -249,7 +248,6 @@ function editSubject(
   };
 }
 
-/** Splits on `\n`: an empty text has no lines, and a final line break does not start another. */
 function diffLines(kind: DiffLine["kind"], value: string): DiffLine[] {
   if (value === "") return [];
   const lines = value.split("\n");
@@ -272,7 +270,6 @@ interface ReadQuestion {
   multiple: boolean;
 }
 
-/** The questions of the question tool's input, or undefined when it holds none the app could show. */
 function readQuestions(input: Fields): ReadQuestion[] | undefined {
   const list = input.questions;
   if (!Array.isArray(list) || list.length === 0 || list.length > maxQuestions) return undefined;
@@ -428,10 +425,6 @@ function reportedName(reported: unknown): string | undefined {
   return reported === "manual" ? "default" : reported;
 }
 
-/**
- * The text of a turn that fails because Claude Code runs in a mode other than the session's, or
- * undefined when it runs in the session's.
- */
 export function modeMismatch(mode: PermissionMode, reported: unknown): string | undefined {
   const name = reportedName(reported);
   if (name === claudeCodeModes[mode]) return undefined;

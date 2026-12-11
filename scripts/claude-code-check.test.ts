@@ -9,6 +9,7 @@ import type {
   TimelineItem,
 } from "../packages/protocol/src/index.ts";
 import {
+  approvedCommand,
   CheckView,
   ServerLog,
   answerFor,
@@ -465,11 +466,8 @@ interface Helpers {
 }
 
 interface Extras {
-  /** One reaction to each `sessions.answer`, in order. */
   reactions?: ((params: { request: string; answer: Answer }, helpers: Helpers) => void)[];
-  /** Makes `sessions.setMode` fail. */
   setModeFails?: boolean;
-  /** Lets a session start in a project that is not trusted. */
   anyTrust?: boolean;
 }
 
@@ -803,7 +801,7 @@ const choices = [
   { id: "allow-session", label: "Allow for this session", allows: true },
   { id: "deny", label: "Deny", allows: false },
 ];
-const commandApproval = (command = "echo ok"): Details => ({
+const commandApproval = (command = approvedCommand): Details => ({
   kind: "approval",
   title: "Run a command",
   reason: null,
@@ -877,7 +875,7 @@ describe("finding and answering a request", () => {
 
 describe("the checks of the modes", () => {
   const allowed = approved(requestItem(commandApproval(), "r1"), "Allow once", true);
-  const denied = approved(requestItem(commandApproval("echo ok"), "r2"), "Deny", false);
+  const denied = approved(requestItem(commandApproval(), "r2"), "Deny", false);
 
   test("an approval passes with an allowed request, a done command and the reply done", () => {
     expect(checkApproval([allowed, commandTool(), agent("done")], "done").passed).toBe(true);

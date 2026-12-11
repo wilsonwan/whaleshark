@@ -25,18 +25,20 @@ export const claudeCodeAgent = "claudecode";
 export const notesFileName = "notes.txt";
 export const notesText = "one\ntwo\nthree\n";
 
+/** Claude Code 2.1.345 runs a read-only command such as `echo` without asking, so this one writes. */
+export const approvedCommand = "touch approved.txt";
+
 export const prompts = {
   reply: "Reply with the single word ok.",
   tools: `Use your Read tool once on ${notesFileName}, then your Bash tool once to run \`echo ok\`, then reply with one word.`,
   list: "Write the numbers from 1 to 300, one per line, and nothing else.",
   edit: `Use your Edit tool once to change the word two to 2 in ${notesFileName}, then reply with one word.`,
   resume: "What single word did you reply with first?",
-  approve: "Run the command `echo ok`, then reply with the single word done.",
+  approve: `Run the command \`${approvedCommand}\`, then reply with the single word done.`,
   question:
     "Use your question tool to ask me one question with the options red and blue, then reply with the colour I chose.",
 } as const;
 
-export const approvedCommand = "echo ok";
 export const chosenColour = "blue";
 export const trustedWord = "kumquat";
 export const probeName = "wsprobe";
@@ -259,7 +261,6 @@ export function summariseOrder(messages: readonly LoggedMessage[]): string {
   return runs.map(({ label, count }) => (count > 1 ? `${label}×${count}` : label)).join(", ");
 }
 
-/** The permission mode names in the `system` `init` messages, with how many named each. */
 export function permissionModesSeen(messages: readonly LoggedMessage[]): Map<string, number> {
   const modes = new Map<string, number>();
   for (const { message } of messages) {
@@ -269,7 +270,6 @@ export function permissionModesSeen(messages: readonly LoggedMessage[]): Map<str
   return modes;
 }
 
-/** The `subtype` of each `control_request` in the raw log, with how many there were of each. */
 export function controlRequestTypes(messages: readonly LoggedMessage[]): Map<string, number> {
   const types = new Map<string, number>();
   for (const { message } of messages) {
@@ -281,7 +281,6 @@ export function controlRequestTypes(messages: readonly LoggedMessage[]): Map<str
 }
 
 export interface ProbeListing {
-  /** How many `init` messages were read. */
   inits: number;
   slashCommands: boolean;
   skills: boolean;
@@ -295,10 +294,6 @@ function listsProbe(value: unknown): boolean {
   );
 }
 
-/**
- * Whether the `init` messages of one session, from the `from`-th on, list the probe in their
- * commands, skills or subagents.
- */
 export function probesListed(
   messages: readonly LoggedMessage[],
   session: string,
@@ -325,7 +320,6 @@ export function claudeCodeVersionFromLog(line: string): string | undefined {
   return /^Starting Claude Code (\S+) at /.exec(line)?.[1];
 }
 
-/** The setting sources in the line the server logs when it starts Claude Code. */
 export function settingSourcesFromLog(line: string): string | undefined {
   const sources =
     /^Starting Claude Code \S+ at .* for session \S+ in the mode \S+, with the setting sources (.*)$/.exec(
@@ -338,7 +332,6 @@ export function settingSourcesFromLog(line: string): string | undefined {
 export class ServerLog {
   listening = false;
   claudeCodeVersion: string | undefined;
-  /** The setting sources of each start of Claude Code, with how many starts used them. */
   readonly settingSources = new Map<string, number>();
   #lines: string[] = [];
   #partial = "";
@@ -498,7 +491,6 @@ function requestsOf(items: readonly TimelineItem[]): RequestItem[] {
   return items.filter((item): item is RequestItem => item.kind === "request");
 }
 
-/** The first open approval or question that has not been answered yet, oldest first. */
 export function nextRequestToAnswer(
   items: readonly TimelineItem[],
   answered: ReadonlySet<string>,
@@ -513,7 +505,6 @@ export function nextRequestToAnswer(
     );
 }
 
-/** An approval that asks to run the command the check allows. */
 function asksForCommand(request: RequestItem): boolean {
   const { details } = request;
   return (
@@ -642,9 +633,7 @@ export function checkSwitch(
 }
 
 export interface TrustObservation {
-  /** The project's hook ran, so its file exists. */
   hookFile: boolean;
-  /** The project's MCP server ran, so its file exists. */
   mcpFile: boolean;
   listing: ProbeListing;
 }
@@ -661,7 +650,6 @@ function listed(listing: ProbeListing): string[] {
   ];
 }
 
-/** Passes when nothing of the untrusted project ran, was listed or was followed. */
 export function checkUntrusted(
   items: readonly TimelineItem[],
   state: SessionState | undefined,
@@ -684,7 +672,6 @@ export function checkUntrusted(
   );
 }
 
-/** Passes when the project's hook ran. */
 export function checkTrusted(
   items: readonly TimelineItem[],
   state: SessionState | undefined,
@@ -698,7 +685,6 @@ export function checkTrusted(
 
 const yesNo = (value: boolean) => (value ? "yes" : "no");
 
-/** What the trusted turn showed, for people to read: it passes or fails nothing. */
 export function trustNotes(items: readonly TimelineItem[], seen: TrustObservation): string[] {
   const { listing } = seen;
   return [
@@ -714,11 +700,6 @@ function shellQuote(text: string): string {
   return `'${text.replaceAll("'", "'\\''")}'`;
 }
 
-/**
- * The files of the project the trust step uses: a hook and an MCP server that each write a file,
- * and a command, a skill, a subagent and an instruction file that Claude Code loads only when it
- * trusts the project.
- */
 export function trustProjectFiles(hookFile: string, mcpFile: string): Record<string, string> {
   const writer = (path: string) => `printf ran > ${shellQuote(path)}`;
   return {
@@ -922,7 +903,6 @@ function turnTools(
   return { settledAfter, begin, recover, failed, plain, driven };
 }
 
-/** Starts a session, watches it and its timeline, and waits until the directory shows it. */
 async function openSession(
   client: Pick<ClientConnection, "call">,
   view: CheckView,
@@ -949,7 +929,6 @@ async function openSession(
 export interface ChecksRun {
   results: CheckResult[];
   session: string;
-  /** The id of the trusted project the session runs in. */
   project: string;
 }
 
@@ -1086,14 +1065,11 @@ export async function runModeChecks(
 }
 
 export interface TrustProbes {
-  /** Whether a file exists. */
   exists: (path: string) => Promise<boolean>;
-  /** The raw log's files' text, the rotated one first. */
   rawLog: () => Promise<readonly string[]>;
 }
 
 export interface TrustFixture {
-  /** The folder of the project that holds the files of `trustProjectFiles`. */
   project: string;
   hookFile: string;
   mcpFile: string;
@@ -1101,7 +1077,6 @@ export interface TrustFixture {
 
 export interface TrustRun {
   results: CheckResult[];
-  /** What the trusted turn showed, which passes or fails nothing. */
   notes: string[];
 }
 
@@ -1158,13 +1133,9 @@ export interface Report {
   order: string;
   reading: Pick<RawLogReading, "messages" | "stderrLines" | "cutEntries" | "otherEntries">;
   tally: DroppedTally;
-  /** The permission mode names in the `init` messages. */
   modes: ReadonlyMap<string, number>;
-  /** The setting sources in the server's start lines. */
   settingSources: ReadonlyMap<string, number>;
-  /** The control request types Claude Code sent. */
   controlRequests: ReadonlyMap<string, number>;
-  /** Lines of the trust step that pass or fail nothing. */
   notes: readonly string[];
 }
 
@@ -1235,7 +1206,6 @@ function addCounts(into: Map<string, number>, from: ReadonlyMap<string, number>)
   for (const [name, count] of from) bump(into, name, count);
 }
 
-/** Writes the trust project's files, and the folder the hook and the MCP server write to. */
 async function writeTrustProject(fixture: TrustFixture): Promise<void> {
   const files = trustProjectFiles(fixture.hookFile, fixture.mcpFile);
   for (const [relative, text] of Object.entries(files)) {
