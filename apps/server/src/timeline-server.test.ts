@@ -111,6 +111,30 @@ async function settled(client: ProtocolClient, session: string, from: number): P
   }
 }
 
+async function settledAnswering(
+  client: ProtocolClient,
+  session: string,
+  from: number,
+): Promise<void> {
+  const started = Date.now();
+  for (;;) {
+    const last = states(client, session, from).at(-1);
+    if (last !== undefined && last !== "working" && last !== "needs-you") return;
+    if (last === "needs-you") {
+      for (const item of await fetchAll(client, session)) {
+        if (item.kind !== "request" || item.outcome !== "open") continue;
+        const answer =
+          item.details.kind === "approval"
+            ? ({ kind: "approval", choice: "once" } as const)
+            : ({ kind: "question", answers: null } as const);
+        await client.client.call("sessions.answer", { session, request: item.request, answer });
+      }
+    }
+    if (Date.now() - started > 60_000) throw new Error(`The turn did not end: ${String(last)}`);
+    await sleep(20);
+  }
+}
+
 /** The `timeline.changed` events of a session a client received, from its `from`-th event on. */
 function changes(client: ProtocolClient, session: string, from = 0): TimelineChanged[] {
   return client.events
@@ -294,7 +318,7 @@ describe("before the state", () => {
         );
         await client.client.call("sessions.stop", { session });
       }
-      await settled(client, session, from);
+      await settledAnswering(client, session, from);
       const final = await fetchAll(client, session);
       const seq = Math.max(...final.map((item) => item.rev));
       // The index, among this turn's events, of the change that ended the turn's `working`.
@@ -304,7 +328,10 @@ describe("before the state", () => {
           event.name === "directory.changed" &&
           event.data.entities.some(
             (entity) =>
-              entity.kind === "session" && entity.id === session && entity.data.state !== "working",
+              entity.kind === "session" &&
+              entity.id === session &&
+              entity.data.state !== "working" &&
+              entity.data.state !== "needs-you",
           ),
       );
       expect(ended, script).toBeGreaterThan(-1);
