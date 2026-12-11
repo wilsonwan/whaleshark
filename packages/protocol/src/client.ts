@@ -93,6 +93,11 @@ export interface ClientOptions {
    * protocol error.
    */
   onEvent?(event: KnownEvent): void;
+  /**
+   * Called with each data frame, in order with events. Without it, data frames are skipped. An
+   * invalid data frame ends the connection with a protocol error.
+   */
+  onData?(transfer: number, data: Uint8Array): void;
   /** Reports how the connection ended. Called once. */
   onEnd?(end: ConnectionEnd): void;
 }
@@ -121,7 +126,7 @@ export class ClientConnection {
   readonly ended: Promise<ConnectionEnd>;
 
   #options: ClientOptions;
-  #reader = new MessageReader();
+  #reader: MessageReader;
   #pending = new Map<number, PendingCall>();
   #nextId = 1;
   #opened = false;
@@ -134,6 +139,9 @@ export class ClientConnection {
 
   constructor(options: ClientOptions) {
     this.#options = options;
+    this.#reader = new MessageReader(
+      options.onData ? { onData: (transfer, data) => options.onData?.(transfer, data) } : {},
+    );
     this.hello = {
       type: "hello",
       protocol: protocolMajor,

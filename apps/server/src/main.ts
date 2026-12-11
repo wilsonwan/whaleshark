@@ -20,6 +20,7 @@ await runCli(process.argv.slice(2), {
       adapters: agents,
       environment: loginShellReader,
       dictation: { list: modelList, program: () => ({ backend: "real" }) },
+      serviceManager: true,
     }),
   hostName: systemHostName,
 });

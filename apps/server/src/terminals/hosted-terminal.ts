@@ -1,0 +1,268 @@
+import { constants } from "node:os";
+import serializeAddon from "@xterm/addon-serialize";
+import headless from "@xterm/headless";
+import { spawn, type IPty } from "node-pty";
+import { maxTerminalFrameBytes, maxTerminalSnapshotBytes } from "@whaleshark/protocol";
+import { killGraceMs, killProcessGroup } from "../agent-process.ts";
+import type { SessionClock } from "../timeline.ts";
+import { maxReadLines, type HostTerminal, type ReadResult } from "./host-protocol.ts";
+import { PtyInput } from "./pty-input.ts";
+import { terminalTitle } from "./title.ts";
+
+export const scrollbackLines = maxReadLines;
+/** While more output than this waits for the headless terminal or the server, the pty is not read. */
+export const maxWaitingOutput = 1024 * 1024;
+export const resumeOutputBelow = 256 * 1024;
+export const maxWaitingInput = 1024 * 1024;
+/** The scrollback lines a snapshot tries, in order, until one fits in 4 MiB. */
+export const snapshotScrollback = [scrollbackLines, 250, 0] as const;
+
+const signalNames = new Map<number, string>(
+  Object.entries(constants.signals).map(([name, number]) => [number, name]),
+);
+
+const encoder = new TextEncoder();
+
+export interface HostedTerminalOptions {
+  record: HostTerminal;
+  shell: string;
+  env: Record<string, string>;
+  clock: SessionClock;
+  /** Output the headless terminal has read, in order. */
+  onOutput: (terminal: HostedTerminal) => void;
+  /** The title changed, or the shell exited and its output is all read. */
+  onChanged: (terminal: HostedTerminal) => void;
+}
+
+export class HostedTerminal {
+  readonly record: HostTerminal;
+  #options: HostedTerminalOptions;
+  #pty: IPty | undefined;
+  #screen: headless.Terminal;
+  #serializer: serializeAddon.SerializeAddon;
+  #input: PtyInput;
+  #waiting = 0;
+  #paused = false;
+  #outbox: Uint8Array[] = [];
+  #outboxBytes = 0;
+  #unacked = 0;
+  #killTimer: unknown;
+  #closed = false;
+
+  constructor(options: HostedTerminalOptions) {
+    this.#options = options;
+    this.record = options.record;
+    const { cols, rows } = this.record;
+    this.#screen = new headless.Terminal({
+      cols,
+      rows,
+      scrollback: scrollbackLines,
+      allowProposedApi: true,
+    });
+    this.#serializer = new serializeAddon.SerializeAddon();
+    this.#screen.loadAddon(this.#serializer);
+    this.#screen.onTitleChange((text) => {
+      const title = terminalTitle(text);
+      if (title === this.record.title) return;
+      this.record.title = title;
+      options.onChanged(this);
+    });
+    const pty = spawn(options.shell, [], {
+      name: "xterm-256color",
+      cols,
+      rows,
+      cwd: this.record.folder,
+      env: options.env,
+      encoding: null,
+    });
+    this.#pty = pty;
+    // node-pty exposes no descriptor to write to, nor what waits in its own queue.
+    this.#input = new PtyInput((pty as unknown as { _fd: number })._fd, options.clock);
+    pty.onData((data) => this.#read(data as unknown as Uint8Array));
+    pty.onExit(({ exitCode, signal }) => this.#exited(exitCode, signal ?? 0));
+  }
+
+  get pid(): number | undefined {
+    return this.#pty?.pid;
+  }
+
+  get waitingOutput(): number {
+    return this.#waiting;
+  }
+
+  get waitingInput(): number {
+    return this.#input.waiting;
+  }
+
+  get paused(): boolean {
+    return this.#paused;
+  }
+
+  /** Takes the output read so far, joined into chunks of at most 64 KiB, and counts it as sent. */
+  takeOutput(): Uint8Array[] {
+    if (this.#outboxBytes === 0) return [];
+    const chunks: Uint8Array[] = [];
+    let chunk = new Uint8Array(Math.min(this.#outboxBytes, maxTerminalFrameBytes));
+    let filled = 0;
+    for (const piece of this.#outbox) {
+      let offset = 0;
+      while (offset < piece.length) {
+        const take = Math.min(piece.length - offset, chunk.length - filled);
+        chunk.set(piece.subarray(offset, offset + take), filled);
+        offset += take;
+        filled += take;
+        this.#outboxBytes -= take;
+        if (filled === chunk.length) {
+          chunks.push(chunk);
+          chunk = new Uint8Array(Math.min(this.#outboxBytes, maxTerminalFrameBytes));
+          filled = 0;
+        }
+      }
+    }
+    this.#outbox = [];
+    for (const each of chunks) this.record.offset += each.length;
+    return chunks;
+  }
+
+  /** Output given to the server, which it acknowledges when it has handled it. */
+  sent(bytes: number): void {
+    this.#unacked += bytes;
+  }
+
+  acknowledged(bytes: number): void {
+    const released = Math.min(bytes, this.#unacked);
+    this.#unacked -= released;
+    this.release(released);
+  }
+
+  /** The server went away: what it did not acknowledge is no longer waited for. */
+  disconnected(): void {
+    this.release(this.#unacked);
+    this.#unacked = 0;
+  }
+
+  /** Output that no longer waits: acknowledged, or dropped with no server to take it. */
+  release(bytes: number): void {
+    this.#waiting -= bytes;
+    if (this.#paused && this.#waiting < resumeOutputBelow && this.#pty) {
+      this.#paused = false;
+      this.#pty.resume();
+    }
+  }
+
+  /** Runs `callback` once the headless terminal has read every byte read so far, and no more. */
+  afterRead(callback: () => void): void {
+    this.#screen.write("", callback);
+  }
+
+  /**
+   * The terminal as it looks now, as bytes that draw it, with as much scrollback as fits in 4 MiB.
+   * Call it from `afterRead`.
+   */
+  snapshot(): Uint8Array {
+    for (const scrollback of snapshotScrollback) {
+      const bytes = encoder.encode(this.#serializer.serialize({ scrollback }));
+      if (bytes.length <= maxTerminalSnapshotBytes) return bytes;
+    }
+    return new Uint8Array();
+  }
+
+  /**
+   * The last lines of the scrollback and screen, down to the cursor or the last line with text,
+   * whichever is lower. Call it from `afterRead`.
+   */
+  read(lines: number): ReadResult {
+    const buffer = this.#screen.buffer.active;
+    let end = buffer.baseY + buffer.cursorY + 1;
+    for (let index = buffer.length - 1; index >= end; index--) {
+      if (buffer.getLine(index)?.translateToString(true).trim()) {
+        end = index + 1;
+        break;
+      }
+    }
+    const text: string[] = [];
+    for (let index = Math.max(0, end - lines); index < end; index++) {
+      text.push(buffer.getLine(index)?.translateToString(true).replace(/ +$/, "") ?? "");
+    }
+    return {
+      lines: text,
+      cursor: { row: buffer.cursorY, col: buffer.cursorX },
+      alternate: buffer.type === "alternate",
+      offset: this.record.offset,
+    };
+  }
+
+  /** Queues input, unless the input already waiting and this would pass 1 MiB. */
+  input(data: Uint8Array): boolean {
+    if (this.#input.waiting + data.length > maxWaitingInput) return false;
+    this.#input.push(data);
+    return true;
+  }
+
+  resize(cols: number, rows: number): void {
+    this.#pty?.resize(cols, rows);
+    this.#screen.resize(cols, rows);
+    this.record.cols = cols;
+    this.record.rows = rows;
+  }
+
+  /**
+   * Hangs up the shell's process group and closes the pseudo-terminal, then gives the group
+   * `SIGKILL` after `killGraceMs`.
+   */
+  close(): void {
+    const pty = this.#pty;
+    this.#pty = undefined;
+    this.#closed = true;
+    this.#input.close();
+    this.#screen.dispose();
+    this.#outbox = [];
+    this.#outboxBytes = 0;
+    if (pty === undefined) return;
+    const group = pty.pid;
+    try {
+      process.kill(-group, "SIGHUP");
+    } catch {
+      // The group has ended already.
+    }
+    // node-pty closes the pseudo-terminal only in `destroy`, which its types leave out.
+    (pty as unknown as { destroy(): void }).destroy();
+    this.#killTimer = this.#options.clock.setTimeout(() => killProcessGroup(group), killGraceMs);
+  }
+
+  /** Clears the timer of a close. */
+  stopTimers(): void {
+    this.#options.clock.clearTimeout(this.#killTimer);
+  }
+
+  #read(data: Uint8Array): void {
+    if (this.#closed || this.#pty === undefined) return;
+    this.#waiting += data.length;
+    if (!this.#paused && this.#waiting > maxWaitingOutput) {
+      this.#paused = true;
+      this.#pty.pause();
+    }
+    this.#screen.write(data, () => {
+      if (this.#closed) return;
+      this.#outbox.push(data);
+      this.#outboxBytes += data.length;
+      this.#options.onOutput(this);
+    });
+  }
+
+  #exited(code: number, signal: number): void {
+    const pty = this.#pty;
+    if (pty === undefined) return;
+    this.#input.close();
+    this.#screen.write("", () => {
+      if (this.#closed) return;
+      this.#pty = undefined;
+      this.record.state = "exited";
+      this.record.exit =
+        signal === 0
+          ? { code, signal: null }
+          : { code: null, signal: signalNames.get(signal) ?? `SIG${signal}` };
+      this.#options.onChanged(this);
+    });
+  }
+}

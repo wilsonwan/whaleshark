@@ -1,7 +1,12 @@
 export function jobsForPaths(paths: readonly string[] | undefined) {
-  if (!paths) return { lint: true, test: true, build: true, bundle: true };
-  const jobs = { lint: false, test: false, build: false, bundle: false };
+  if (!paths) return { lint: true, test: true, build: true, bundle: true, android: true };
+  const jobs = { lint: false, test: false, build: false, bundle: false, android: false };
   for (const path of paths) {
+    if (path.startsWith("apps/android/")) {
+      jobs.android = true;
+      continue;
+    }
+    jobs.android ||= affectsAndroid(path);
     if (path.endsWith(".md") || path === "LICENSE") continue;
     jobs.lint = true;
     const config =
@@ -11,4 +16,22 @@ export function jobsForPaths(paths: readonly string[] | undefined) {
     jobs.bundle ||= config || path.startsWith("apps/server/");
   }
   return jobs;
+}
+
+const androidScripts = new Set([
+  "scripts/check-gradle-wrapper.ts",
+  "scripts/gradle-wrapper-check.ts",
+  "scripts/gradle-wrapper-check.test.ts",
+]);
+
+function affectsAndroid(path: string) {
+  return (
+    path.startsWith("packages/protocol/src/") ||
+    path === "apps/web/src/theme/tokens.css" ||
+    path === ".node-version" ||
+    path === ".github/workflows/check.yml" ||
+    path.startsWith(".github/actions/install/") ||
+    path.startsWith("scripts/android-") ||
+    androidScripts.has(path)
+  );
 }
