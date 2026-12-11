@@ -1,11 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import {
-  errorCode,
-  maxTerminalFrameBytes,
-  maxTerminalInputBytes,
-  type Terminal,
-} from "@whaleshark/protocol";
+import { errorCode, maxTerminalInputBytes, type Terminal } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { folder, refusal, root } from "../test-session-server.ts";
 import {
@@ -26,6 +21,8 @@ useTerminalServers();
 const maxTerminalsPerTarget = 8;
 const maxTerminals = 32;
 const maxConnectionAttachments = 16;
+const maxServerAttachments = 256;
+const maxTerminalFrameBytes = 64 * 1024;
 const maxWaitingInput = 1024 * 1024;
 const maxHeldTerminalOutput = 1024 * 1024;
 
@@ -91,6 +88,42 @@ describe("the limits of terminals", () => {
     await attach(other, terminal.id, 1);
     await client.client.call("terminals.detach", { transfer: 1 });
     await attach(client, terminal.id, maxConnectionAttachments + 1);
+  });
+
+  test(`the server holds ${maxServerAttachments} terminal transfers`, async () => {
+    await startTerminalServer();
+    const first = await terminalClient();
+    const project = await addProject(first, folder);
+    const terminal = await createTerminal(first, { project });
+    const clients = [first];
+    while (clients.length < maxServerAttachments / maxConnectionAttachments) {
+      clients.push(await terminalClient());
+    }
+    for (const client of clients) {
+      for (let transfer = 1; transfer <= maxConnectionAttachments; transfer++) {
+        await client.client.call("terminals.attach", { terminal: terminal.id, transfer });
+      }
+    }
+    const last = await terminalClient();
+    expect(
+      await refusal(last.client.call("terminals.attach", { terminal: terminal.id, transfer: 1 })),
+    ).toEqual({
+      code: errorCode.tooManyAttachments,
+      message: `The server already has ${maxServerAttachments} terminal transfers, its most.`,
+    });
+    first.close();
+    const freedBy = Date.now() + 10_000;
+    for (;;) {
+      const attached = await last.client
+        .call("terminals.attach", { terminal: terminal.id, transfer: 1 })
+        .then(
+          () => true,
+          () => false,
+        );
+      if (attached) break;
+      if (Date.now() > freedBy) throw new Error("No transfer came free");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
   });
 
   test("a terminal whose shell takes no input holds 1 MiB of it, then refuses more", async () => {
@@ -168,5 +201,7 @@ describe("the limits of terminals", () => {
     );
     await ping();
     expect(slowest).toBeLessThan(2000);
+    expect(slow.largestFrame).toBeLessThanOrEqual(maxTerminalFrameBytes);
+    expect(slow.largestFrame).toBeGreaterThan(maxTerminalFrameBytes / 2);
   });
 });

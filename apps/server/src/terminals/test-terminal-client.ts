@@ -23,6 +23,7 @@ export class TerminalClient {
   #chunks = new Map<number, Buffer[]>();
   #received = new Map<number, number>();
   #dataBytes = 0;
+  largestFrame = 0;
 
   private constructor(socket: Socket) {
     this.socket = socket;
@@ -36,6 +37,7 @@ export class TerminalClient {
       onEvent: (event) => this.events.push({ event, dataBefore: this.#dataBytes }),
       onData: (transfer, data) => {
         this.#dataBytes += data.length;
+        this.largestFrame = Math.max(this.largestFrame, data.length);
         this.#received.set(transfer, (this.#received.get(transfer) ?? 0) + data.length);
         if (this.counted.has(transfer)) return;
         const chunks = this.#chunks.get(transfer) ?? [];

@@ -92,7 +92,7 @@ function shellPid(connection: HostClient, terminal: HostTerminal): number {
 }
 
 async function restore(snapshot: string, cols: number, rows: number): Promise<headless.Terminal> {
-  const screen = new headless.Terminal({ cols, rows, scrollback: 1000, allowProposedApi: true });
+  const screen = new headless.Terminal({ cols, rows, scrollback: 5000, allowProposedApi: true });
   await new Promise<void>((resolve) => screen.write(Buffer.from(snapshot, "base64"), resolve));
   return screen;
 }
@@ -235,6 +235,19 @@ describe("the terminal host", () => {
       alternate: true,
       lines: ["on the alternate screen", "ws$"],
     });
+  });
+
+  test("a snapshot keeps the last 1,000 lines of scrollback", async () => {
+    const connection = await connectHost();
+    const terminal = await create(connection);
+    await input(connection, terminal, "lines 1500\n");
+    await connection.waitForText(terminal.number, "line 1500\r\nws$ ");
+    const { snapshot } = await connection.result<{ snapshot: string }>({
+      op: "snapshot",
+      terminal: terminal.id,
+    });
+    const screen = await restore(snapshot, 80, 24);
+    expect(screen.buffer.active.length).toBe(1000 + 24);
   });
 
   test("a snapshot over 4 MiB keeps fewer lines of scrollback", async () => {
