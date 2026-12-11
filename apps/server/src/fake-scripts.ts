@@ -518,6 +518,10 @@ export const scripts: Record<string, Script> = {
     await slow(player);
   },
 
+  async "switch-exit"(player) {
+    await slow(player);
+  },
+
   async crash(player) {
     await Item.add(player, agent("Starting the build", true));
     const command = await Item.add(
@@ -741,6 +745,9 @@ async function slow(player: Player): Promise<void> {
   await message.change({ streaming: false });
   await player.emit(done);
 }
+
+/** The script whose program ends when it is asked to switch its mode, with no reply. */
+export const exitOnSwitchScript = "switch-exit";
 
 /** The scripts that ignore an interrupt. */
 export const deafScripts: ReadonlySet<string> = new Set(["deaf"]);

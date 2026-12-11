@@ -2329,6 +2329,134 @@ describe("switching a session's mode", () => {
     await sessions.setMode({ session: id, mode: "ask" });
     expect(storedMode(db, id)).toBe("ask");
   });
+
+  test("a switch the adapter reports as failed fails with agent_unavailable and its text, cut, and stores and narrows nothing", async () => {
+    const context = setup();
+    const { sessions, running, manual, pending, db, directory, modes, logs } = context;
+    manual.switches = true;
+    const id = await running();
+    const seq = directory.seq;
+    const failure = failureOf(sessions.setMode({ session: id, mode: "ask" }));
+    await tick();
+    pending[0]?.settle({ outcome: "failed", text: "🐋".repeat(2000) });
+    const { code, message } = await failure;
+    expect(code).toBe("agent_unavailable");
+    expect(Array.from(message)).toHaveLength(1024);
+    expect(message.endsWith("…")).toBe(true);
+    expect(storedMode(db, id)).toBe("full-access");
+    expect(shownMode(context, id)).toBe("full-access");
+    expect(directory.seq).toBe(seq);
+    expect(modes.offers("test", "ask")).toBe(true);
+    expect(logs.filter((line) => line.startsWith(`Could not switch session ${id}`))).toHaveLength(
+      1,
+    );
+    expect(logs.some((line) => line.startsWith("Set the mode"))).toBe(false);
+    expect(logs.some((line) => line.startsWith("Stopped offering"))).toBe(false);
+    manual.switches = false;
+    await sessions.setMode({ session: id, mode: "ask" });
+    expect(storedMode(db, id)).toBe("ask");
+  });
+
+  test("a switch that resolves after its adapter session ended stores and narrows nothing, whatever it says", async () => {
+    for (const result of [
+      { outcome: "switched" },
+      { outcome: "refused", text: "No." },
+      { outcome: "failed", text: "Gone." },
+    ] as const) {
+      const context = setup();
+      const { sessions, running, manual, pending, report, db, modes } = context;
+      manual.switches = true;
+      const id = await running();
+      const failure = failureOf(sessions.setMode({ session: id, mode: "ask" }));
+      await tick();
+      report({ type: "exited", code: 1, signal: null });
+      pending[0]?.settle(result);
+      expect((await failure).code).toBe("agent_unavailable");
+      expect(storedMode(db, id)).toBe("full-access");
+      expect(shownMode(context, id)).toBe("full-access");
+      expect(modes.offers("test", "ask")).toBe(true);
+    }
+  });
+
+  test("a switch that resolves after its adapter session was replaced stores nothing", async () => {
+    const { sessions, running, manual, pending, report, db } = setup();
+    manual.switches = true;
+    const id = await running();
+    const failure = failureOf(sessions.setMode({ session: id, mode: "ask" }));
+    await tick();
+    report({ type: "exited", code: 1, signal: null });
+    sessions.send({ session: id, text: "again" });
+    await tick();
+    pending[0]?.settle({ outcome: "switched" });
+    expect((await failure).code).toBe("agent_unavailable");
+    expect(storedMode(db, id)).toBe("full-access");
+  });
+
+  test("the 10 seconds count from the call and cover the wait for an adapter session being opened", async () => {
+    const { sessions, failures, manual, pending, clock, db } = setup();
+    let release = () => {};
+    failures.hold = new Promise<void>((resolve) => (release = resolve));
+    const { id } = sessions.start({ project: projectId, agent: "test" }).session;
+    sessions.send({ session: id, text: "go" });
+    await tick();
+    manual.switches = true;
+    let ended = false;
+    const failure = failureOf(sessions.setMode({ session: id, mode: "ask" })).then((result) => {
+      ended = true;
+      return result;
+    });
+    clock.advance(modeSwitchMs - 1);
+    await tick();
+    expect(ended).toBe(false);
+    clock.advance(1);
+    expect(await failure).toEqual({
+      code: "timed_out",
+      message: "The agent did not switch to the mode ask within 10 seconds",
+    });
+    release();
+    await tick();
+    expect(pending).toHaveLength(0);
+    expect(storedMode(db, id)).toBe("full-access");
+  });
+
+  test("a wait for an opening adapter session shorter than 10 seconds leaves the rest of them for the switch", async () => {
+    const { sessions, failures, manual, pending, clock, db } = setup();
+    let release = () => {};
+    failures.hold = new Promise<void>((resolve) => (release = resolve));
+    const { id } = sessions.start({ project: projectId, agent: "test" }).session;
+    sessions.send({ session: id, text: "go" });
+    await tick();
+    manual.switches = true;
+    const switching = sessions.setMode({ session: id, mode: "ask" });
+    clock.advance(6000);
+    release();
+    await tick();
+    await tick();
+    expect(pending.map((call) => call.mode)).toEqual(["ask"]);
+    clock.advance(3999);
+    pending[0]?.settle({ outcome: "switched" });
+    await switching;
+    expect(storedMode(db, id)).toBe("ask");
+  });
+
+  test("a switch begun after a wait of 6 seconds for an opening adapter session times out 4 seconds later", async () => {
+    const { sessions, failures, manual, pending, clock, db } = setup();
+    let release = () => {};
+    failures.hold = new Promise<void>((resolve) => (release = resolve));
+    const { id } = sessions.start({ project: projectId, agent: "test" }).session;
+    sessions.send({ session: id, text: "go" });
+    await tick();
+    manual.switches = true;
+    const failure = failureOf(sessions.setMode({ session: id, mode: "ask" }));
+    clock.advance(6000);
+    release();
+    await tick();
+    await tick();
+    expect(pending).toHaveLength(1);
+    clock.advance(4000);
+    expect((await failure).code).toBe("timed_out");
+    expect(storedMode(db, id)).toBe("full-access");
+  });
 });
 
 describe("an agent's refusal of a mode during a session", () => {

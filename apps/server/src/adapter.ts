@@ -91,7 +91,9 @@ export interface AdapterSession {
   /**
    * Switches the agent to a mode. The server calls it only with a mode the adapter offers, waits
    * at most 10 seconds for the result, and never calls it again for the session while it runs.
-   * It never rejects: an agent that does not switch gives `refused`.
+   * It never rejects: an agent that refuses the mode gives `refused`, and a switch that could
+   * not be made, because the agent's process ended or is closing or because the call failed for
+   * a reason other than the agent refusing, gives `failed`, which narrows nothing.
    */
   setMode(mode: PermissionMode): Promise<ModeSwitch>;
   /**
@@ -101,7 +103,10 @@ export interface AdapterSession {
   close(): Promise<void>;
 }
 
-export type ModeSwitch = { outcome: "switched" } | { outcome: "refused"; text: string };
+export type ModeSwitch =
+  | { outcome: "switched" }
+  | { outcome: "refused"; text: string }
+  | { outcome: "failed"; text: string };
 
 /**
  * An item's content as an adapter reports it: a kind and its fields, without `id`, `seq`, `rev`
