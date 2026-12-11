@@ -1,0 +1,779 @@
+import { spawn } from "node:child_process";
+import { lstatSync, unlinkSync } from "node:fs";
+import { join } from "node:path";
+import {
+  errorCode,
+  maxConnectionAttachments,
+  maxServerAttachments,
+  maxTerminalFrameBytes,
+  maxTerminals,
+  maxTerminalsPerTarget,
+  type EventData,
+  type EventName,
+  type Result,
+  type Terminal,
+  type TerminalStartedBy,
+} from "@whaleshark/protocol";
+import type { AgentEnvironment } from "../agent-environment.ts";
+import { killProcessGroup } from "../agent-process.ts";
+import type { Transfers } from "../connection.ts";
+import { quote } from "../log.ts";
+import { MethodError } from "../method-error.ts";
+import { maxSocketPathBytes } from "../paths.ts";
+import type { SessionClock } from "../timeline.ts";
+import { HostConnection, unavailable, type HostEvents, type HostHello } from "./host-connection.ts";
+import {
+  maxReadLines,
+  parseHostTerminal,
+  parseReadResult,
+  parseSnapshotResult,
+  terminalsSocketName,
+  type HostResults,
+  type HostTerminal,
+  type ReadResult,
+  type TerminalSize,
+} from "./host-protocol.ts";
+import type { HostLaunch } from "./launch.ts";
+import { OutputWaits, type WaitCondition, type WaitOutcome } from "./output-waits.ts";
+
+/** How long a new host has to answer on its socket. */
+export const hostStartLimitMs = 10_000;
+/** While a connection holds more unsent output than this, it gets no terminal output. */
+export const maxHeldTerminalOutput = 1024 * 1024;
+/** A connection that fell behind is caught up once its unsent output is below this. */
+export const resumeTerminalOutputBelow = 256 * 1024;
+/** Changes made by a title or an agent's input go out at most once in this time, per terminal. */
+export const changeIntervalMs = 1000;
+const behindCheckMs = 50;
+const startCheckMs = 50;
+
+export type Target = Terminal["target"];
+
+/** Something that sends events to one connection: a `Call`'s `sendEvent`. */
+export type EventSender = <N extends EventName>(name: N, data: EventData<N>) => void;
+
+export interface TerminalsOptions {
+  /** The data folder, by its real path. */
+  dataDir: string;
+  log: (line: string) => void;
+  clock: SessionClock;
+  /** The working folder of a target, by its real path, or the MethodError of #55's function. */
+  folder: (target: Target) => Promise<string>;
+  environment: () => Promise<AgentEnvironment>;
+  shell: () => string;
+  launch: () => HostLaunch;
+  startLimitMs?: number;
+}
+
+interface Entry {
+  terminal: Terminal;
+  /** The number the current host's output frames carry, while it holds the terminal. */
+  number: number | undefined;
+  attachments: Set<Attachment>;
+  lastChangeAt: number | undefined;
+  changeTimer: unknown;
+}
+
+/**
+ * One transfer of a terminal on one connection. `starting` waits for its snapshot, `pending` has
+ * it and queues output until the reply is written, `live` sends output, `behind` sends nothing
+ * until it is caught up with a new snapshot.
+ */
+interface Attachment {
+  entry: Entry;
+  transfers: Transfers;
+  transfer: number;
+  sendEvent: EventSender;
+  state: "starting" | "pending" | "live" | "behind" | "resyncing";
+  queued: Uint8Array[];
+  queuedBytes: number;
+}
+
+interface Peer {
+  attachments: Map<number, Attachment>;
+  behind: boolean;
+}
+
+type HostState =
+  | { kind: "none" }
+  | { kind: "connecting"; ready: Promise<HostConnection | undefined> }
+  | { kind: "connected"; connection: HostConnection; pid: number }
+  | { kind: "unavailable"; reason: string }
+  | { kind: "stopped" };
+
+/**
+ * The server's terminals: the ones its terminal host holds, and those lost with an earlier host,
+ * with the connections attached to each.
+ */
+export class Terminals {
+  #options: TerminalsOptions;
+  #socketPath: string;
+  #host: HostState = { kind: "none" };
+  #entries = new Map<string, Entry>();
+  #byNumber = new Map<number, Entry>();
+  #peers = new Map<Transfers, Peer>();
+  #attachments = 0;
+  #watchers = new Set<EventSender>();
+  #waits: OutputWaits;
+  #creating: Promise<unknown> = Promise.resolve();
+  #behindTimer: unknown;
+
+  constructor(options: TerminalsOptions) {
+    this.#options = options;
+    this.#waits = new OutputWaits(options.clock);
+    this.#socketPath = join(options.dataDir, terminalsSocketName);
+    if (Buffer.byteLength(this.#socketPath) > maxSocketPathBytes) {
+      this.#host = {
+        kind: "unavailable",
+        reason: `The data folder's path is too long for the terminal host's socket, which Linux keeps to ${maxSocketPathBytes} bytes, so this server has no terminals.`,
+      };
+      return;
+    }
+    const ready = this.#adopt();
+    this.#host = { kind: "connecting", ready };
+  }
+
+  /** Resolves once the server has adopted the host it found at its start, or found none. */
+  async settled(): Promise<void> {
+    if (this.#host.kind === "connecting") await this.#host.ready;
+  }
+
+  /** Every terminal, or a target's, oldest first. */
+  list(target?: Target): Terminal[] {
+    return [...this.#entries.values()]
+      .filter(({ terminal }) => target === undefined || sameTarget(terminal.target, target))
+      .map(({ terminal }) => ({ ...terminal }));
+  }
+
+  /** Sends every later change to a terminal as an event, until the returned function is called. */
+  watch(send: EventSender): () => void {
+    this.#watchers.add(send);
+    return () => this.#watchers.delete(send);
+  }
+
+  create(target: Target, size: TerminalSize, startedBy: TerminalStartedBy): Promise<Terminal> {
+    const created = this.#creating.then(() => this.#create(target, size, startedBy));
+    this.#creating = created.catch(() => {});
+    return created;
+  }
+
+  /** Types into a terminal. An agent's input sets `agentInputAt`. */
+  async input(id: string, data: string, from: TerminalStartedBy): Promise<void> {
+    const entry = this.#running(id);
+    const { terminal } = await this.#connection().request<HostResults["input"]>({
+      op: "input",
+      terminal: id,
+      data,
+      from,
+    });
+    if (from === "agent") this.#update(entry, terminal, false);
+  }
+
+  async resize(id: string, size: TerminalSize): Promise<Terminal> {
+    const entry = this.#running(id);
+    const { terminal } = await this.#connection().request<HostResults["resize"]>({
+      op: "resize",
+      terminal: id,
+      ...size,
+    });
+    this.#update(entry, terminal, true);
+    return { ...entry.terminal };
+  }
+
+  /** Hangs up a terminal's shell and removes it; an exited or lost one is only removed. */
+  async close(id: string): Promise<void> {
+    const entry = this.#get(id);
+    if (entry.number !== undefined && this.#host.kind === "connected") {
+      await this.#host.connection.request({ op: "close", terminal: id }).catch((error: unknown) => {
+        if (!(error instanceof MethodError && error.code === errorCode.notFound)) throw error;
+      });
+    }
+    if (this.#entries.get(id) !== entry) return;
+    this.#remove(entry);
+    this.#options.log(`Closed terminal ${id} of ${targetText(entry.terminal.target)}`);
+  }
+
+  /** The last `lines` lines of a terminal's scrollback and screen, as text. */
+  async read(id: string, lines: number): Promise<ReadResult> {
+    if (!Number.isInteger(lines) || lines < 1 || lines > maxReadLines) {
+      throw new MethodError(errorCode.invalidParams, `Read 1 to ${maxReadLines} lines.`);
+    }
+    const entry = this.#get(id);
+    if (entry.number === undefined) throw lost();
+    const result = parseReadResult(
+      await this.#connection().request({ op: "read", terminal: id, lines }),
+    );
+    if (result === undefined) throw unavailable("The terminal host sent an invalid reply.");
+    return result;
+  }
+
+  async waitFor(id: string, condition: WaitCondition, timeoutMs: number): Promise<WaitOutcome> {
+    const entry = this.#get(id);
+    return this.#waits.wait(id, condition, timeoutMs, entry.terminal.state);
+  }
+
+  /**
+   * Attaches a transfer of a connection to a terminal: the reply gives the snapshot's offset and
+   * size, then the snapshot and the output after it follow in data frames.
+   */
+  async attach(
+    id: string,
+    transfer: number,
+    call: { transfers: Transfers; sendEvent: EventSender; afterReply(callback: () => void): void },
+  ): Promise<Result<"terminals.attach">> {
+    const entry = this.#get(id);
+    if (entry.number === undefined) throw lost();
+    const connection = this.#connection();
+    const peer = this.#peers.get(call.transfers) ?? { attachments: new Map(), behind: false };
+    if (peer.attachments.size >= maxConnectionAttachments) {
+      throw new MethodError(
+        errorCode.tooManyAttachments,
+        `This connection already has ${maxConnectionAttachments} terminal transfers, its most.`,
+      );
+    }
+    if (this.#attachments >= maxServerAttachments) {
+      throw new MethodError(
+        errorCode.tooManyAttachments,
+        `The server already has ${maxServerAttachments} terminal transfers, its most.`,
+      );
+    }
+    const attachment: Attachment = {
+      entry,
+      transfers: call.transfers,
+      transfer,
+      sendEvent: call.sendEvent,
+      state: "starting",
+      queued: [],
+      queuedBytes: 0,
+    };
+    if (!call.transfers.open(transfer, () => this.#detach(attachment))) {
+      throw new MethodError(
+        errorCode.invalidParams,
+        `This connection already has an open transfer numbered ${transfer}.`,
+      );
+    }
+    this.#peers.set(call.transfers, peer);
+    peer.attachments.set(transfer, attachment);
+    entry.attachments.add(attachment);
+    this.#attachments++;
+    let snapshot: Uint8Array;
+    let offset: number;
+    try {
+      ({ snapshot, offset } = await this.#snapshot(connection, attachment, "pending"));
+    } catch (error) {
+      this.#detach(attachment);
+      call.transfers.close(transfer);
+      throw error;
+    }
+    call.afterReply(() => this.#begin(attachment, snapshot));
+    return { terminal: { ...entry.terminal }, offset, snapshotBytes: snapshot.length };
+  }
+
+  /** Ends a transfer of a connection. One it does not have is ignored. */
+  detach(transfers: Transfers, transfer: number): void {
+    const attachment = this.#peers.get(transfers)?.attachments.get(transfer);
+    if (attachment === undefined) return;
+    this.#detach(attachment);
+    transfers.close(transfer);
+  }
+
+  /** Lets go of the host, which goes on with every terminal. */
+  stop(): void {
+    const host = this.#host;
+    this.#host = { kind: "stopped" };
+    if (host.kind === "connected") host.connection.close();
+    this.#options.clock.clearTimeout(this.#behindTimer);
+    for (const entry of this.#entries.values()) this.#options.clock.clearTimeout(entry.changeTimer);
+  }
+
+  #get(id: string): Entry {
+    const entry = this.#entries.get(id);
+    if (entry === undefined) throw new MethodError(errorCode.notFound, "No terminal has this id.");
+    return entry;
+  }
+
+  #running(id: string): Entry {
+    const entry = this.#get(id);
+    if (entry.terminal.state === "lost") throw lost();
+    if (entry.terminal.state !== "running") {
+      throw new MethodError(errorCode.terminalExited, "The terminal's shell has exited.");
+    }
+    return entry;
+  }
+
+  #connection(): HostConnection {
+    if (this.#host.kind !== "connected") throw unavailable("The terminal host is not running.");
+    return this.#host.connection;
+  }
+
+  async #create(
+    target: Target,
+    size: TerminalSize,
+    startedBy: TerminalStartedBy,
+  ): Promise<Terminal> {
+    await this.settled();
+    if (this.#host.kind === "unavailable") throw unavailable(this.#host.reason);
+    const folder = await this.#options.folder(target);
+    const entries = [...this.#entries.values()];
+    const ofTarget = entries.filter(({ terminal }) => sameTarget(terminal.target, target));
+    if (entries.length >= maxTerminals) {
+      throw new MethodError(
+        errorCode.tooManyTerminals,
+        `The machine already has ${maxTerminals} terminals, its most. Close one first.`,
+      );
+    }
+    if (ofTarget.length >= maxTerminalsPerTarget) {
+      throw new MethodError(
+        errorCode.tooManyTerminals,
+        `This ${targetKind(target)} already has ${maxTerminalsPerTarget} terminals, its most. Close one first.`,
+      );
+    }
+    const names = new Set(ofTarget.map(({ terminal }) => terminal.name));
+    let n = 1;
+    while (names.has(`Terminal ${n}`)) n++;
+    const env = { ...(await this.#options.environment()) };
+    const connection = await this.#ensureHost();
+    const reply = await connection.request<HostResults["create"]>({
+      op: "create",
+      target,
+      name: `Terminal ${n}`,
+      folder,
+      shell: this.#options.shell(),
+      env,
+      startedBy,
+      ...size,
+    });
+    const record = parseHostTerminal(reply.terminal);
+    if (record === undefined) throw unavailable("The terminal host sent an invalid reply.");
+    const entry = this.#add(record);
+    this.#options.log(`Created terminal ${record.id} for ${targetText(target)}`);
+    this.#broadcast(entry);
+    return { ...entry.terminal };
+  }
+
+  #add(record: HostTerminal): Entry {
+    const { number, ...terminal } = record;
+    const entry: Entry = {
+      terminal,
+      number,
+      attachments: new Set(),
+      lastChangeAt: undefined,
+      changeTimer: undefined,
+    };
+    this.#entries.set(terminal.id, entry);
+    this.#byNumber.set(number, entry);
+    this.#waits.track(terminal.id, terminal.offset);
+    return entry;
+  }
+
+  #remove(entry: Entry): void {
+    const { id } = entry.terminal;
+    this.#entries.delete(id);
+    if (entry.number !== undefined) this.#byNumber.delete(entry.number);
+    this.#options.clock.clearTimeout(entry.changeTimer);
+    for (const attachment of entry.attachments) {
+      this.#detach(attachment);
+      attachment.transfers.close(attachment.transfer);
+    }
+    this.#waits.ended(id, "closed");
+    for (const send of this.#watchers) send("terminals.removed", { terminal: id });
+  }
+
+  /** Takes in a terminal's new record from the host, and tells the watchers. */
+  #update(entry: Entry, record: HostTerminal, now: boolean): void {
+    const { number: _, offset: __, ...fields } = record;
+    Object.assign(entry.terminal, fields);
+    if (now) this.#broadcast(entry);
+    else this.#broadcastLater(entry);
+  }
+
+  #broadcast(entry: Entry): void {
+    this.#options.clock.clearTimeout(entry.changeTimer);
+    entry.changeTimer = undefined;
+    entry.lastChangeAt = this.#options.clock.now();
+    for (const send of this.#watchers)
+      send("terminals.changed", { terminal: { ...entry.terminal } });
+  }
+
+  #broadcastLater(entry: Entry): void {
+    if (entry.changeTimer !== undefined) return;
+    const since =
+      entry.lastChangeAt === undefined ? Infinity : this.#options.clock.now() - entry.lastChangeAt;
+    if (since >= changeIntervalMs) return this.#broadcast(entry);
+    entry.changeTimer = this.#options.clock.setTimeout(() => {
+      if (this.#entries.get(entry.terminal.id) === entry) this.#broadcast(entry);
+    }, changeIntervalMs - since);
+  }
+
+  #events(how: "adopted" | "started"): HostEvents {
+    return {
+      hello: (hello, connection) => this.#connected(hello, connection, how),
+      output: (number, data) => this.#output(number, data),
+      changed: (record) => this.#changed(record),
+      closed: (connection) => this.#hostClosed(connection),
+    };
+  }
+
+  async #adopt(): Promise<HostConnection | undefined> {
+    const { log, clock } = this.#options;
+    let probe;
+    try {
+      probe = await HostConnection.probe(this.#socketPath, this.#events("adopted"), clock, log);
+    } catch {
+      probe = { kind: "silent" as const };
+    }
+    if (this.#host.kind === "stopped") {
+      if (probe.kind === "answered") probe.connection.close();
+      return undefined;
+    }
+    switch (probe.kind) {
+      case "answered":
+        return probe.connection;
+      case "absent":
+        this.#host = { kind: "none" };
+        return undefined;
+      case "refused":
+        this.#removeSocket();
+        log("Removed the terminal host's socket, which no host answered on");
+        this.#host = { kind: "none" };
+        return undefined;
+      case "other":
+        probe.connection.stop();
+        log(
+          `Stopped the terminal host${probe.pid === undefined ? "" : `, pid ${probe.pid},`} of version ${probe.version}; ${probe.terminals} terminals ended`,
+        );
+        this.#host = { kind: "none" };
+        return undefined;
+      case "silent":
+        this.#removeSocket();
+        log(
+          `The terminal host did not answer within 5 seconds, so it is left alone and its socket removed`,
+        );
+        this.#host = { kind: "none" };
+        return undefined;
+    }
+  }
+
+  /** A host of this version answered: it is the server's host, with its terminals. */
+  #connected(hello: HostHello, connection: HostConnection, how: "adopted" | "started"): void {
+    if (this.#host.kind === "stopped") {
+      connection.close();
+      return;
+    }
+    this.#host = { kind: "connected", connection, pid: hello.pid };
+    for (const record of hello.terminals) {
+      if (!this.#entries.has(record.id)) this.#add(record);
+    }
+    this.#options.log(
+      how === "adopted"
+        ? `Adopted the terminal host, pid ${hello.pid}, with ${hello.terminals.length} terminals`
+        : `Started the terminal host, pid ${hello.pid}`,
+    );
+  }
+
+  #ensureHost(): Promise<HostConnection> {
+    const host = this.#host;
+    switch (host.kind) {
+      case "connected":
+        return Promise.resolve(host.connection);
+      case "unavailable":
+        return Promise.reject(unavailable(host.reason));
+      case "stopped":
+        return Promise.reject(unavailable("The server is stopping."));
+      case "connecting":
+        return host.ready.then((connection) => connection ?? this.#ensureHost());
+      case "none": {
+        const ready = this.#start().catch((error: unknown) => {
+          if (this.#host.kind === "connecting") this.#host = { kind: "none" };
+          throw error;
+        });
+        this.#host = { kind: "connecting", ready };
+        return ready as Promise<HostConnection>;
+      }
+    }
+  }
+
+  /** Starts a host, and waits up to 10 seconds for it to answer. */
+  async #start(): Promise<HostConnection> {
+    const { log, clock } = this.#options;
+    const limitMs = this.#options.startLimitMs ?? hostStartLimitMs;
+    const launch = this.#options.launch();
+    const started = await this.#launch(launch);
+    const deadline = clock.now() + limitMs;
+    for (;;) {
+      const remaining = deadline - clock.now();
+      if (started.exited) throw unavailable("The terminal host ended as it started.");
+      if (remaining <= 0) break;
+      const probe = await HostConnection.probe(
+        this.#socketPath,
+        this.#events("started"),
+        clock,
+        log,
+        remaining,
+      );
+      if (probe.kind === "answered") {
+        if (this.#host.kind === "stopped") {
+          probe.connection.close();
+          throw unavailable("The server is stopping.");
+        }
+        return probe.connection;
+      }
+      if (probe.kind === "other") probe.connection.close();
+      if (probe.kind === "silent") break;
+      await new Promise((resolve) => clock.setTimeout(() => resolve(undefined), startCheckMs));
+    }
+    if (launch.kind === "detached" && started.pid !== undefined) killProcessGroup(started.pid);
+    if (launch.kind === "unit") stopUnit(launch.unit);
+    log(
+      `The terminal host did not answer within ${limitMs / 1000} seconds of its start, so it was ended`,
+    );
+    throw unavailable(`The terminal host did not start within ${limitMs / 1000} seconds.`);
+  }
+
+  #launch(launch: HostLaunch): Promise<{ pid: number | undefined; exited: boolean }> {
+    this.#removeSocket();
+    return new Promise((resolve, reject) => {
+      const child = spawn(launch.command, launch.args, {
+        detached: launch.kind === "detached",
+        stdio: "ignore",
+        cwd: "/",
+      });
+      const started = { pid: child.pid, exited: false };
+      child.once("error", () => reject(unavailable("The terminal host could not be started.")));
+      child.once("exit", (code) => {
+        started.exited = launch.kind === "detached" || code !== 0;
+        if (launch.kind === "unit") {
+          if (code === 0) resolve(started);
+          else reject(unavailable("The service manager could not start the terminal host."));
+        }
+      });
+      if (launch.kind === "detached") {
+        child.unref();
+        child.once("spawn", () => resolve(started));
+      }
+    });
+  }
+
+  #removeSocket(): void {
+    try {
+      if (lstatSync(this.#socketPath).isSocket()) unlinkSync(this.#socketPath);
+    } catch {
+      // Nothing to remove.
+    }
+  }
+
+  #output(number: number, data: Uint8Array): void {
+    const entry = this.#byNumber.get(number);
+    if (entry !== undefined) {
+      entry.terminal.offset += data.length;
+      this.#waits.output(entry.terminal.id, data);
+      for (const attachment of entry.attachments) this.#forward(attachment, data);
+    }
+    if (this.#host.kind === "connected") this.#host.connection.ack(number, data.length);
+  }
+
+  #forward(attachment: Attachment, data: Uint8Array): void {
+    const peer = this.#peers.get(attachment.transfers);
+    if (peer === undefined) return;
+    switch (attachment.state) {
+      case "starting":
+      case "behind":
+      case "resyncing":
+        return;
+      case "pending":
+        if (peer.behind) return;
+        attachment.queued.push(data);
+        attachment.queuedBytes += data.length;
+        if (attachment.queuedBytes + attachment.transfers.unsentBytes() > maxHeldTerminalOutput) {
+          this.#fallBehind(peer);
+        }
+        return;
+      case "live":
+        if (peer.behind) return;
+        if (attachment.transfers.unsentBytes() > maxHeldTerminalOutput) {
+          this.#fallBehind(peer);
+          return;
+        }
+        attachment.transfers.write(attachment.transfer, data);
+    }
+  }
+
+  #fallBehind(peer: Peer): void {
+    peer.behind = true;
+    for (const attachment of peer.attachments.values()) {
+      clearQueue(attachment);
+      if (attachment.state === "live") attachment.state = "behind";
+    }
+    this.#checkBehind();
+  }
+
+  /**
+   * Catches up the connections that fell behind, each once its unsent output is below 256 KiB, one
+   * transfer at a time, so that a connection holds at most one resync's snapshot at once.
+   */
+  #checkBehind(): void {
+    if (this.#behindTimer !== undefined) return;
+    this.#behindTimer = this.#options.clock.setTimeout(() => {
+      this.#behindTimer = undefined;
+      let waiting = false;
+      for (const [transfers, peer] of this.#peers) {
+        const attachments = [...peer.attachments.values()];
+        const lagging = attachments.filter(({ state }) => state === "behind");
+        const resyncing = attachments.some(({ state }) => state === "resyncing");
+        if (lagging.length === 0 && !resyncing) continue;
+        waiting = true;
+        if (transfers.unsentBytes() >= resumeTerminalOutputBelow) continue;
+        peer.behind = false;
+        const next = lagging[0];
+        if (next !== undefined && !resyncing) this.#resync(next);
+      }
+      if (waiting) this.#checkBehind();
+    }, behindCheckMs);
+  }
+
+  #resync(attachment: Attachment): void {
+    if (this.#host.kind !== "connected" || attachment.entry.number === undefined) return;
+    attachment.state = "resyncing";
+    this.#snapshot(this.#host.connection, attachment, "live").catch(() => {
+      if (attachment.state === "resyncing") attachment.state = "behind";
+    });
+  }
+
+  /**
+   * Asks the host for a terminal's snapshot. As the reply is read, before any output after it, the
+   * attachment moves to `next`: for a resync, the event and the snapshot are sent there and then.
+   */
+  async #snapshot(
+    connection: HostConnection,
+    attachment: Attachment,
+    next: "pending" | "live",
+  ): Promise<{ snapshot: Uint8Array; offset: number }> {
+    let taken: { snapshot: Uint8Array; offset: number } | undefined;
+    await connection.request({ op: "snapshot", terminal: attachment.entry.terminal.id }, (raw) => {
+      const result = parseSnapshotResult(raw);
+      if (result === undefined || !this.#isAttached(attachment)) return;
+      taken = { snapshot: Buffer.from(result.snapshot, "base64"), offset: result.offset };
+      if (next === "pending") {
+        attachment.state = "pending";
+        return;
+      }
+      if (attachment.state !== "resyncing") return;
+      attachment.sendEvent("terminals.resync", {
+        transfer: attachment.transfer,
+        offset: taken.offset,
+        snapshotBytes: taken.snapshot.length,
+      });
+      this.#writeFrames(attachment, taken.snapshot);
+      attachment.state = "live";
+    });
+    if (taken === undefined) {
+      if (!this.#isAttached(attachment))
+        throw new MethodError(errorCode.notFound, "No terminal has this id.");
+      throw unavailable("The terminal host sent an invalid reply.");
+    }
+    return taken;
+  }
+
+  /** Writes the snapshot and the output queued after it, once the attach's reply is written. */
+  #begin(attachment: Attachment, snapshot: Uint8Array): void {
+    if (!this.#isAttached(attachment) || attachment.state !== "pending") return;
+    this.#writeFrames(attachment, snapshot);
+    const peer = this.#peers.get(attachment.transfers);
+    if (peer?.behind) {
+      attachment.state = "behind";
+      clearQueue(attachment);
+      return;
+    }
+    for (const data of attachment.queued) attachment.transfers.write(attachment.transfer, data);
+    clearQueue(attachment);
+    attachment.state = "live";
+  }
+
+  #writeFrames(attachment: Attachment, bytes: Uint8Array): void {
+    for (let offset = 0; offset < bytes.length; offset += maxTerminalFrameBytes) {
+      attachment.transfers.write(
+        attachment.transfer,
+        bytes.subarray(offset, offset + maxTerminalFrameBytes),
+      );
+    }
+  }
+
+  #isAttached(attachment: Attachment): boolean {
+    return (
+      this.#peers.get(attachment.transfers)?.attachments.get(attachment.transfer) === attachment
+    );
+  }
+
+  #detach(attachment: Attachment): void {
+    const peer = this.#peers.get(attachment.transfers);
+    if (peer?.attachments.get(attachment.transfer) !== attachment) return;
+    peer.attachments.delete(attachment.transfer);
+    if (peer.attachments.size === 0) this.#peers.delete(attachment.transfers);
+    attachment.entry.attachments.delete(attachment);
+    clearQueue(attachment);
+    this.#attachments--;
+  }
+
+  #changed(record: HostTerminal): void {
+    const entry = this.#entries.get(record.id);
+    if (entry === undefined || entry.number !== record.number) return;
+    const exited = entry.terminal.state === "running" && record.state === "exited";
+    this.#update(entry, record, exited);
+    if (!exited) return;
+    const exit = record.exit;
+    this.#options.log(
+      `Terminal ${record.id} of ${targetText(record.target)} exited with ${exit?.signal ? `signal ${exit.signal}` : `code ${exit?.code}`}`,
+    );
+    this.#waits.ended(record.id, "exited");
+  }
+
+  #hostClosed(connection: HostConnection): void {
+    const host = this.#host;
+    if (host.kind !== "connected" || host.connection !== connection) return;
+    this.#host = { kind: "none" };
+    const held = [...this.#byNumber.values()];
+    this.#byNumber.clear();
+    this.#options.log(`The terminal host, pid ${host.pid}, ended; ${held.length} terminals lost`);
+    for (const entry of held) {
+      entry.number = undefined;
+      entry.terminal.state = "lost";
+      delete entry.terminal.exit;
+      for (const attachment of entry.attachments) clearQueue(attachment);
+      this.#options.log(
+        `Terminal ${entry.terminal.id} of ${targetText(entry.terminal.target)} was lost`,
+      );
+      this.#waits.ended(entry.terminal.id, "lost");
+      this.#broadcast(entry);
+    }
+  }
+}
+
+function lost(): MethodError {
+  return new MethodError(
+    errorCode.terminalExited,
+    "The terminal was lost with its host, so it has no screen.",
+  );
+}
+
+function clearQueue(attachment: Attachment): void {
+  attachment.queued = [];
+  attachment.queuedBytes = 0;
+}
+
+function sameTarget(a: Target, b: Target): boolean {
+  return a.project === b.project && a.session === b.session;
+}
+
+function targetKind(target: Target): "project" | "session" {
+  return target.project === undefined ? "session" : "project";
+}
+
+function targetText(target: Target): string {
+  return `${targetKind(target)} ${quote(target.project ?? target.session ?? "", 64)}`;
+}
+
+function stopUnit(unit: string): void {
+  const child = spawn("systemctl", ["--user", "stop", "--no-block", unit], { stdio: "ignore" });
+  child.once("error", () => {});
+  child.unref();
+}

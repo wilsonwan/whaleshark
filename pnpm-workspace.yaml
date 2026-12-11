@@ -7,5 +7,6 @@ overrides:
 allowBuilds:
   electron: true
   koffi: false
+  node-pty: false
 ignoredOptionalDependencies:
   - "@anthropic-ai/claude-agent-sdk-*"

@@ -8,13 +8,14 @@ import {
   type ProjectTrust,
   type Result,
 } from "@whaleshark/protocol";
+import { userInfo } from "node:os";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAdapter } from "./adapter.ts";
 import { AgentChecks } from "./agent-checks.ts";
 import { AgentModes, checkAdapterModes } from "./agent-modes.ts";
-import { AgentEnvironments, type EnvironmentReader } from "./agent-environment.ts";
+import { AgentEnvironments, userShell, type EnvironmentReader } from "./agent-environment.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
-import type { Clock } from "./connection.ts";
+import type { Clock, Transfers } from "./connection.ts";
 import { createDictationHandlers, type DictationHandlerOptions } from "./dictation/handlers.ts";
 import type { Directory } from "./directory.ts";
 import { Folders, type FolderReader } from "./folders.ts";
@@ -25,6 +26,9 @@ import { Projects } from "./projects.ts";
 import { RawLog } from "./raw-log.ts";
 import { Sessions } from "./sessions.ts";
 import { Settings } from "./settings.ts";
+import { createTerminalHandlers } from "./terminals/handlers.ts";
+import { hostLaunch } from "./terminals/launch.ts";
+import { Terminals } from "./terminals/terminals.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 
 /** What a handler can do on the connection its request came from. */
@@ -42,6 +46,10 @@ export interface Call {
   unsubscribe(stream: string): void;
   /** The streams this connection is subscribed to. */
   subscriptions(): readonly string[];
+  /** The connection's data transfers, the same object for every call on it. */
+  transfers: Transfers;
+  /** Runs `callback` right after this call's reply is written, and never if it is not. */
+  afterReply(callback: () => void): void;
 }
 
 /** A handler for each method in the protocol's method table, given its parsed params. */
@@ -91,6 +99,11 @@ export interface HandlerOptions {
   checkCacheMs: number;
   environment: EnvironmentReader;
   dictation: DictationHandlerOptions;
+  /**
+   * Whether the server may start its terminal host as a user unit when it runs under the service
+   * manager. Only the production entry sets it.
+   */
+  serviceManager?: boolean;
 }
 
 /** The handlers of the project methods, with the projects they serve. */
@@ -179,11 +192,27 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     projects,
     log: parts.log,
   });
+  const terminals = new Terminals({
+    dataDir: parts.dataDir,
+    log: parts.log,
+    clock: sessionClock,
+    folder: (target) => git.folder(target),
+    environment: () => environments.get(),
+    shell: () => userShell(process.env, () => userInfo().shell ?? undefined),
+    launch: () =>
+      hostLaunch({
+        serviceManager: options.serviceManager ?? false,
+        env: process.env,
+        dataDir: parts.dataDir,
+        nodePath: process.execPath,
+      }),
+  });
   settings.load();
   sessions.recover();
   projects.load();
   sessions.load();
   parts.onStop(async () => {
+    terminals.stop();
     await sessions.close();
     rawLog.close();
   });
@@ -192,6 +221,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     ...directoryHandlers(parts.directory),
     ...handlers,
     ...dictation.handlers,
+    ...createTerminalHandlers(terminals),
     "agents.list": async () => ({ agents: await checks.list() }),
     "sessions.start": async (params) => {
       const { adapter } = sessions.checkStart(params);

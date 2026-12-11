@@ -320,7 +320,7 @@ describe("connections", () => {
     const client = await connectClient(join(dataDir, "server.sock"));
     client.write(concatBytes(preamble, encodeMessage(clientHello())));
     // Frames of a kind the server does not know are read and skipped.
-    const frame = encodeFrame(0x02, new Uint8Array(1024 * 1024 - 1).fill(7));
+    const frame = encodeFrame(0x7f, new Uint8Array(1024 * 1024 - 1).fill(7));
     const send = async (megabytes: number) => {
       for (let sent = 0; sent < megabytes; sent++) {
         if (!client.write(frame)) await new Promise((resolve) => client.once("drain", resolve));

@@ -116,9 +116,12 @@ export interface ConnectionSetupOptions {
  */
 export function setupConnection(options: ConnectionSetupOptions = {}) {
   const clock = options.clock ?? new FakeClock();
-  const reader = new MessageReader();
-  reader.helloAccepted();
+  const data: { transfer: number; bytes: Uint8Array; after: number }[] = [];
   const sent: Message[] = [];
+  const reader = new MessageReader({
+    onData: (transfer, bytes) => data.push({ transfer, bytes, after: sent.length }),
+  });
+  reader.helloAccepted();
   const logs: string[] = [];
   let closes = 0;
   let destroys = 0;
@@ -148,6 +151,8 @@ export function setupConnection(options: ConnectionSetupOptions = {}) {
     connection,
     directory,
     sent,
+    /** The data frames it sends, each with how many messages came before it. */
+    data,
     logs,
     closes: () => closes,
     destroys: () => destroys,

@@ -1,0 +1,135 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { errorCode, type EventData, type EventName } from "@whaleshark/protocol";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { systemSessionClock } from "../timeline.ts";
+import { hostLaunch } from "./launch.ts";
+import { changeIntervalMs, Terminals } from "./terminals.ts";
+import { writeTestShell } from "./test-shell.ts";
+import { killProcessesWith, processesWith, until } from "./test-terminals.ts";
+
+vi.setConfig({ testTimeout: 60_000 });
+
+let root: string;
+let terminals: Terminals | undefined;
+let log: string[];
+
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "ws-")));
+  mkdirSync(join(root, "data"), { mode: 0o700 });
+  mkdirSync(join(root, "home"), { mode: 0o700 });
+  log = [];
+});
+
+afterEach(async () => {
+  terminals?.stop();
+  terminals = undefined;
+  killProcessesWith(root);
+  await until(() => processesWith(root).length === 0, "every process of the test to end");
+  rmSync(root, { recursive: true, force: true });
+});
+
+function start(): Terminals {
+  const dataDir = join(root, "data");
+  const shell = writeTestShell(join(root, "bin"));
+  terminals = new Terminals({
+    dataDir,
+    log: (line) => log.push(line),
+    clock: systemSessionClock,
+    folder: async () => root,
+    environment: async () => ({ HOME: join(root, "home"), PATH: "/usr/bin:/bin" }),
+    shell: () => shell,
+    launch: () =>
+      hostLaunch({
+        serviceManager: false,
+        env: { PATH: "/usr/bin:/bin", HOME: join(root, "home") },
+        dataDir,
+        nodePath: process.execPath,
+      }),
+  });
+  return terminals;
+}
+
+describe("the terminals module, for the agent's tools", () => {
+  test("an agent creates a terminal, types into it, waits on its output and reads it", async () => {
+    const module = start();
+    const changes: EventData<"terminals.changed">[] = [];
+    module.watch(<N extends EventName>(name: N, data: EventData<N>) => {
+      if (name === "terminals.changed") changes.push(data as EventData<"terminals.changed">);
+    });
+
+    const terminal = await module.create({ project: "p1" }, { cols: 80, rows: 24 }, "agent");
+    expect(terminal).toMatchObject({ startedBy: "agent", agentInputAt: null, folder: root });
+    const prompt = await module.waitFor(
+      terminal.id,
+      { kind: "text", text: "ws$ ", after: 0 },
+      10_000,
+    );
+    expect(prompt.kind).toBe("text");
+
+    const typedAt = Date.now();
+    await module.input(terminal.id, "lines 3\r", "agent");
+    const printed = await module.waitFor(
+      terminal.id,
+      { kind: "text", text: "line 3\nws$ ", after: prompt.offset },
+      10_000,
+    );
+    expect(printed.kind).toBe("text");
+    const read = await module.read(terminal.id, 3);
+    expect(read).toMatchObject({
+      lines: ["line 2", "line 3", "ws$"],
+      cursor: { col: 4 },
+      alternate: false,
+    });
+    expect(read.offset).toBeGreaterThanOrEqual(printed.offset);
+
+    const changed = await until(
+      () => changes.find((change) => change.terminal.agentInputAt !== null),
+      "the agent's input to be told",
+      changeIntervalMs * 5,
+    );
+    expect(changed.terminal.agentInputAt).toBeGreaterThanOrEqual(typedAt);
+
+    expect((await module.waitFor(terminal.id, { kind: "quiet", quietMs: 100 }, 10_000)).kind).toBe(
+      "quiet",
+    );
+    expect(
+      (await module.waitFor(terminal.id, { kind: "output", after: printed.offset }, 100)).kind,
+    ).toBe("timed_out");
+
+    for (const lines of [0, 1001]) {
+      await expect(module.read(terminal.id, lines)).rejects.toMatchObject({
+        code: errorCode.invalidParams,
+      });
+    }
+
+    const exit = module.waitFor(terminal.id, { kind: "exit" }, 10_000);
+    await module.input(terminal.id, "exit 4\r", "user");
+    expect((await exit).kind).toBe("exited");
+    expect(log).toContain(`Terminal ${terminal.id} of project "p1" exited with code 4`);
+    await expect(module.waitFor("missing", { kind: "exit" }, 100)).rejects.toMatchObject({
+      code: errorCode.notFound,
+    });
+  });
+
+  test("a terminal is lost with its host, and a new terminal starts a new host", async () => {
+    const module = start();
+    const terminal = await module.create({ session: "s1" }, { cols: 80, rows: 24 }, "user");
+    const lost = module.waitFor(terminal.id, { kind: "exit" }, 10_000);
+    const hostPid = Number(/Started the terminal host, pid (\d+)/.exec(log.join("\n"))?.[1]);
+    process.kill(hostPid, "SIGKILL");
+    expect((await lost).kind).toBe("lost");
+    expect(module.list()).toMatchObject([{ id: terminal.id, state: "lost" }]);
+    expect(log).toContain(`The terminal host, pid ${hostPid}, ended; 1 terminals lost`);
+    await expect(module.read(terminal.id, 1)).rejects.toMatchObject({
+      code: errorCode.terminalExited,
+      message: "The terminal was lost with its host, so it has no screen.",
+    });
+
+    const next = await module.create({ session: "s1" }, { cols: 80, rows: 24 }, "user");
+    expect(next.name).toBe("Terminal 2");
+    await module.close(terminal.id);
+    expect(module.list().map(({ id }) => id)).toEqual([next.id]);
+  });
+});
