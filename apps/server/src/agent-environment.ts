@@ -1,0 +1,211 @@
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { homedir, userInfo } from "node:os";
+import { describeExit, killProcessGroup } from "./agent-process.ts";
+import { osReason } from "./exit.ts";
+import { systemSessionClock, type SessionClock } from "./timeline.ts";
+
+/** The environment variables an agent's process starts with. */
+export type AgentEnvironment = Readonly<Record<string, string>>;
+
+/** Reads the environment that agents start with. It rejects with a reason for people. */
+export type EnvironmentReader = () => Promise<AgentEnvironment>;
+
+/** Variables Claude Code sets for the programs it starts, as Claude Code 2.1.345 does. */
+export const inheritedAgentVariables: readonly string[] = [
+  "CLAUDECODE",
+  "CLAUDE_CODE_ENTRYPOINT",
+  "CLAUDE_CODE_EXECPATH",
+  "CLAUDE_CODE_SESSION_ID",
+  "CLAUDE_CODE_CHILD_SESSION",
+  "CLAUDE_CODE_CHILD_NOTES_DIR",
+  "CLAUDE_CODE_MESSAGING_SOCKET",
+  "CLAUDE_CODE_MESSAGING_TOKEN",
+  "CLAUDE_CODE_SESSION_ATTENDED",
+  "CLAUDE_CODE_TASK_LIST_ID",
+  "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS",
+  "CLAUDE_EFFORT",
+  "CLAUDE_PID",
+  "CLAUDE_AGENT_SDK_VERSION",
+  "CLAUDE_PROJECT_DIR",
+  "CLAUDE_ENV_FILE",
+];
+
+const readLimitMs = 10_000;
+const retryAfterMs = 60_000;
+const maxOutputBytes = 4 * 1024 * 1024;
+
+/** The user's shell: `SHELL` when set, else the account's shell, else `/bin/sh`. */
+export function userShell(env: NodeJS.ProcessEnv, accountShell: () => string | undefined): string {
+  if (env.SHELL) return env.SHELL;
+  try {
+    return accountShell() || "/bin/sh";
+  } catch {
+    return "/bin/sh";
+  }
+}
+
+export interface LoginShellOptions {
+  shell: string;
+  /** The environment the shell itself starts with. */
+  env: NodeJS.ProcessEnv;
+  /** The folder the shell runs in. */
+  home: string;
+  clock: SessionClock;
+  /** How long the shell has, 10 seconds unless given. */
+  timeoutMs?: number;
+}
+
+/**
+ * Runs the shell as a login shell with no terminal and no input, and reads the environment it
+ * ends up with, without the variables of `inheritedAgentVariables`. Whatever the shell's start
+ * files print before it is ignored, and values keep their line breaks. It rejects with a reason
+ * for people that holds no environment value and no command line.
+ */
+export function readLoginShellEnvironment(options: LoginShellOptions): Promise<AgentEnvironment> {
+  const { clock, timeoutMs = readLimitMs } = options;
+  const marker = `whaleshark-${randomUUID()}`;
+  return new Promise((resolve, reject) => {
+    const child = spawn(options.shell, ["-l", "-c", `printf '%s' ${marker}; exec env -0`], {
+      cwd: options.home,
+      env: options.env,
+      detached: true,
+      shell: false,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    let settled = false;
+    let exit: { code: number | null; signal: NodeJS.Signals | null } | undefined;
+    const killGroup = () => {
+      killProcessGroup(child.pid as number);
+    };
+    const timer = clock.setTimeout(() => {
+      fail("the login shell did not finish within 10 seconds", true);
+    }, timeoutMs);
+    const fail = (reason: string, kill: boolean) => {
+      if (settled) return;
+      settled = true;
+      clock.clearTimeout(timer);
+      if (kill && child.pid !== undefined) killGroup();
+      reject(new Error(reason));
+    };
+    child.once("error", (error) => {
+      fail(`the login shell could not be started: ${osReason(error)}`, false);
+    });
+    child.stdout.on("error", () => fail("the login shell's output could not be read", true));
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (settled) return;
+      bytes += chunk.length;
+      if (bytes > maxOutputBytes) fail("the login shell printed more than 4 MiB", true);
+      else chunks.push(chunk);
+    });
+    child.once("exit", (code, signal) => {
+      exit = { code, signal };
+    });
+    child.once("close", () => {
+      if (settled) return;
+      if (exit === undefined || exit.code !== 0) {
+        fail(
+          `the login shell exited with ${describeExit(exit ?? { code: null, signal: null })}`,
+          false,
+        );
+        return;
+      }
+      const environment = parseEnvironment(Buffer.concat(chunks).toString("utf8"), marker);
+      if (environment === undefined) {
+        fail("the login shell's output could not be read", false);
+        return;
+      }
+      settled = true;
+      clock.clearTimeout(timer);
+      resolve(withoutInherited(environment));
+    });
+  });
+}
+
+function parseEnvironment(output: string, marker: string): Record<string, string> | undefined {
+  const start = output.indexOf(marker);
+  if (start === -1) return undefined;
+  const entries = output.slice(start + marker.length).split("\0");
+  entries.pop();
+  const environment: Record<string, string> = {};
+  for (const entry of entries) {
+    const equals = entry.indexOf("=");
+    if (equals > 0) environment[entry.slice(0, equals)] = entry.slice(equals + 1);
+  }
+  return environment;
+}
+
+function withoutInherited(
+  environment: Readonly<Record<string, string | undefined>>,
+): AgentEnvironment {
+  const kept: Record<string, string> = {};
+  for (const [name, value] of Object.entries(environment)) {
+    if (value !== undefined && !inheritedAgentVariables.includes(name)) kept[name] = value;
+  }
+  return kept;
+}
+
+/** Reads the environment of the user's login shell. */
+export const loginShellReader: EnvironmentReader = () =>
+  readLoginShellEnvironment({
+    shell: userShell(process.env, () => userInfo().shell ?? undefined),
+    env: process.env,
+    home: homedir(),
+    clock: systemSessionClock,
+  });
+
+/** The server's own environment, for tests. */
+export const serverEnvironmentReader: EnvironmentReader = () =>
+  Promise.resolve(withoutInherited(process.env));
+
+export interface AgentEnvironmentsOptions {
+  read: EnvironmentReader;
+  /** The environment to use when a read fails. */
+  fallback: () => NodeJS.ProcessEnv;
+  clock: SessionClock;
+  log: (line: string) => void;
+}
+
+/**
+ * The environment agents start with. A read that succeeds is kept for the life of the object. One
+ * that fails is logged once and gives the fallback, and the next read waits for 60 seconds after
+ * it. `get` never rejects, and calls that overlap share one read.
+ */
+export class AgentEnvironments {
+  #options: AgentEnvironmentsOptions;
+  #kept: AgentEnvironment | undefined;
+  #reading: Promise<AgentEnvironment> | undefined;
+  #failedAt: number | undefined;
+
+  constructor(options: AgentEnvironmentsOptions) {
+    this.#options = options;
+  }
+
+  get(): Promise<AgentEnvironment> {
+    if (this.#kept !== undefined) return Promise.resolve(this.#kept);
+    if (this.#reading !== undefined) return this.#reading;
+    if (this.#failedAt !== undefined && this.#options.clock.now() - this.#failedAt < retryAfterMs) {
+      return Promise.resolve(withoutInherited(this.#options.fallback()));
+    }
+    this.#reading = this.#read().finally(() => {
+      this.#reading = undefined;
+    });
+    return this.#reading;
+  }
+
+  async #read(): Promise<AgentEnvironment> {
+    try {
+      this.#kept = withoutInherited(await this.#options.read());
+      return this.#kept;
+    } catch (error) {
+      this.#failedAt = this.#options.clock.now();
+      const reason = error instanceof Error ? error.message : String(error);
+      this.#options.log(
+        `Cannot read the environment of the login shell, so agents start with the server's own: ${reason}`,
+      );
+      return withoutInherited(this.#options.fallback());
+    }
+  }
+}

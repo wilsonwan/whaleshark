@@ -43,6 +43,7 @@ function setup() {
     projectFolder: (id) => (id === projectId ? "/srv/api" : undefined),
     log: () => {},
     rawLog: { write: () => {} },
+    environment: () => Promise.resolve({}),
     fail: (error) => {
       throw error;
     },

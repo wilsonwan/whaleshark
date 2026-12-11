@@ -5,6 +5,7 @@
  * The interface grows later without changing what is here: resume and history, answering and
  * reporting requests, steering, the model and the thinking level, and capabilities.
  */
+import type { AgentEnvironment } from "./agent-environment.ts";
 
 /** An agent the server offers, described by its adapter. */
 export interface AgentAdapter {
@@ -35,6 +36,8 @@ export interface AdapterOpenOptions {
   rawLog: (text: string) => void;
   /** Writes a line to the server's log. */
   log: (line: string) => void;
+  /** The environment the agent's process starts with. */
+  env: AgentEnvironment;
 }
 
 /** A session as an adapter holds it. */

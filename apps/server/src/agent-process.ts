@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { statSync } from "node:fs";
 import { basename } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import type { AgentEnvironment } from "./agent-environment.ts";
 import { isSystemError, osReason } from "./exit.ts";
 
 /** How long a closed agent has after `SIGTERM` before its process group gets `SIGKILL`. */
@@ -22,10 +23,21 @@ export function describeExit(exit: ProcessExit): string {
   return exit.signal === null ? "no exit code" : `signal ${exit.signal}`;
 }
 
+/** Sends `SIGKILL` to the process group of a detached child. It does nothing when none is left. */
+export function killProcessGroup(pid: number): void {
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    return;
+  }
+}
+
 export interface AgentProcessOptions {
   /** The program, run without a shell. */
   command: string;
   args: readonly string[];
+  /** The environment the process starts with. */
+  env: AgentEnvironment;
   /** The session's folder, where the process runs. */
   folder: string;
   sessionId: string;
@@ -39,7 +51,7 @@ export interface AgentProcessOptions {
 
 /**
  * Starts an agent's process the way the server runs every agent: without a shell, in the
- * session's folder, in a process group of its own, with the server's environment and pipes for
+ * session's folder, in a process group of its own, with the environment it is given and pipes for
  * its input and output. What it writes to stderr goes to the raw log. It rejects with a message
  * for people when the process cannot be started.
  */
@@ -53,6 +65,7 @@ export async function startAgentProcess(options: AgentProcessOptions): Promise<A
   const child = spawn(command, options.args, {
     cwd: folder,
     detached: true,
+    env: options.env,
     shell: false,
     stdio: ["pipe", "pipe", "pipe"],
   });

@@ -10,6 +10,7 @@ import {
   type SessionState,
 } from "@whaleshark/protocol";
 import type { AdapterEvent, AdapterSession, AgentAdapter } from "./adapter.ts";
+import type { AgentEnvironment } from "./agent-environment.ts";
 import { describeExit } from "./agent-process.ts";
 import type { Directory } from "./directory.ts";
 import { quote } from "./log.ts";
@@ -84,6 +85,8 @@ export interface SessionsOptions {
   projectFolder: (id: string) => string | undefined;
   log: (line: string) => void;
   rawLog: RawLogWriter;
+  /** The environment an agent's process starts with. It never rejects. */
+  environment: () => Promise<AgentEnvironment>;
   /**
    * Escalates an error that the server cannot go on from, such as a database that cannot be
    * written. The server's escalation logs it and exits with the code it calls for.
@@ -375,6 +378,8 @@ export class Sessions {
         const folder = this.#options.projectFolder(live.record.project);
         if (folder === undefined) throw new Error("The session's project no longer exists");
         const { id } = live.record;
+        const env = await this.#options.environment();
+        if (this.#closed || generation !== live.generation) return;
         const opening = adapter.open({
           sessionId: id,
           folder,
@@ -384,6 +389,7 @@ export class Sessions {
           },
           rawLog: (line) => this.#options.rawLog.write(id, line),
           log: this.#options.log,
+          env,
         });
         live.opening = opening.then(
           (value) => value,

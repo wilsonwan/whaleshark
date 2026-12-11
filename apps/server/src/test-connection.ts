@@ -6,6 +6,7 @@ import type { FolderReader } from "./folders.ts";
 import { createHandlers, type Handlers } from "./methods.ts";
 import { migrations } from "./migrations.ts";
 import type { AgentAdapter } from "./adapter.ts";
+import { serverEnvironmentReader } from "./agent-environment.ts";
 import { maxProjects } from "./projects.ts";
 import { maxSessions } from "./sessions.ts";
 import { clientHello } from "./test-support.ts";
@@ -52,6 +53,7 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
       maxProjects: options.maxProjects ?? maxProjects,
       maxSessions,
       adapters: options.adapters ?? [],
+      environment: serverEnvironmentReader,
       ...(options.reader ? { reader: options.reader } : {}),
       ...(options.clock ? { clock: options.clock } : {}),
     },
