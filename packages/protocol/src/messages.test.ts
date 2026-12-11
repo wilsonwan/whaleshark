@@ -122,6 +122,9 @@ describe("examples", () => {
       "queue_full",
       "unsupported",
       "already_sent",
+      "fetch_failed",
+      "invalid_branch",
+      "branch_exists",
     ]);
     expect(Object.values(byeReason)).toEqual([
       "incompatible",

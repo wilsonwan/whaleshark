@@ -69,6 +69,9 @@ Every message is a JSON object with a string `type`. Unknown fields are ignored 
 | `audio_out_of_order`     | A `dictation.audio` whose `seq` is not the one after the last chunk's. It cancels the dictation.                                                                                                                                                                                                                                                                                         |
 | `engine_failed`          | The speech engine failed, or its process ended.                                                                                                                                                                                                                                                                                                                                          |
 | `engine_timeout`         | The speech engine passed its time limit for a call, and was ended.                                                                                                                                                                                                                                                                                                                       |
+| `fetch_failed`           | The fetch before a worktree's creation failed or did not end within 2 minutes. See [Worktrees](#worktrees).                                                                                                                                                                                                                                                                              |
+| `invalid_branch`         | A new worktree's given branch name is not valid as Git checks it.                                                                                                                                                                                                                                                                                                                        |
+| `branch_exists`          | A new worktree's given branch name is already a local branch, or a formed one is taken with every suffix up to `-99`.                                                                                                                                                                                                                                                                    |
 
 Every `message` is written for people, and names the folder where there is one.
 
@@ -396,10 +399,15 @@ The machine's default settings are one entity of the kind `settings`, with the i
 | ----------------------- | --------------------------------------------------------- |
 | `defaultPermissionMode` | The mode a new session starts in. `full-access` at first. |
 | `defaultProjectTrust`   | The trust a new project starts with. `ask` at first.      |
+| `worktreeFolder`        | Where new worktrees go. `null` at first.                  |
+| `branchPrefix`          | The prefix of formed branch names. `ws/` at first.        |
 
 - `settings.update` takes one or more settings by name and replies with an empty object. A name this version does not know, a value that is not allowed, and an empty object each fail with `invalid_params` and change nothing. It is one directory change, made before the reply.
 - The `data` of the entity takes at most 64 KiB encoded, `maxSettingsBytes`, and later settings keep to it.
 - A client reads `defaultPermissionMode` as an open string, and a `defaultProjectTrust` it does not know as `ask`.
+- `worktreeFolder` is an absolute path of at most 4,096 bytes with no control character, or `null` for `worktrees` in the data folder. A change applies to new worktrees only.
+- `branchPrefix` is at most 50 bytes that form a valid branch name with a slug after them, and may be empty.
+- `worktreeFolder` and `branchPrefix` are absent from older servers.
 
 ## Timeline items
 
@@ -800,6 +808,50 @@ No message holds a path, a URL or anything the client sent beyond the names stat
 `gitStatusResultSchema` rejects an entry `kind`, a `staged` or `unstaged` value, a `conflict` or an `operation` it does not know, and `gitDiffResultSchema` rejects a `shown` value it does not know. So a server adds such a value only together with a feature flag the client announced, and sends it only on a connection where the flag is in use. Until then, a client that meets one treats the reply as failed. A new field is added by growth, and an older reader drops it.
 
 A client that calls a Git method on a server that does not have it gets `unknown_method`.
+
+## Worktrees
+
+A project's new worktrees start from a base, on a new branch, in a folder of the worktree folder named after the repository and the branch. `worktrees.bases` lists the bases, and `projects.setWorktreeSettings` changes a project's worktree settings. Neither changes the repository.
+
+| Method                         | Params                                                                                                                                  | Result           |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| `worktrees.bases`              | `project`: a project's id.                                                                                                              | Below.           |
+| `projects.setWorktreeSettings` | `project`: a project's id, and one or more of `copyIgnored`, `worktreeByDefault` and `defaultBase`. It is one change, and needs no Git. | An empty object. |
+
+A base is one of:
+
+| `kind`    | Fields                                     | Meaning                                                                                                                                           |
+| --------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `current` | None.                                      | The commit checked out in the project's folder.                                                                                                   |
+| `local`   | `branch`.                                  | A local branch.                                                                                                                                   |
+| `remote`  | `remote`, `branch`, and `fetch`, optional. | A remote's branch. Unless `fetch` is `false`, that one branch is fetched first; with `fetch` `false`, the remote-tracking branch as last fetched. |
+
+A `branch` or `remote` a client sends is 1 to 255 bytes and a valid branch name as Git checks it, not starting with `-`.
+
+### `worktrees.bases`
+
+The result reads only what the repository has. It never fetches.
+
+- `current`: `branch`, the branch checked out in the project's folder or `null` when the HEAD is detached, and `commit`, its short id or `null` with no commit yet.
+- `local`: up to 200 local branches, each as `branch`, newest commit first.
+- `remote`: up to 500 remote-tracking branches, each as `remote` and `branch`, newest commit first, without the remotes' `HEAD` entries.
+- `default`: the base used when the user picks none: the project's `defaultBase` when it is set and still exists; else the branch `refs/remotes/<remote>/HEAD` names for `origin`, or for the only remote, as a `remote` base with `fetch` `true`; else `current`.
+- `truncated`: whether either list was cut or left a name out. `omitted`: how many names were left out because they are longer than 255 bytes, hold a control character or are not UTF-8.
+- `defaults`: the project's `copyIgnored`, `worktreeByDefault` and `defaultBase`.
+
+A project folder that is not in a Git working tree, or is in a bare repository, fails with `not_a_repository`, "This project's folder is not in a Git repository". Git missing or older than 2.34.0 gives `git_unavailable`, too many waiting Git commands `git_busy`, and 30 seconds after the request's arrival `timed_out`.
+
+### Per-project settings
+
+| Setting             | Values                                                                                                                                                                                                                                                | Default          |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| `copyIgnored`       | Up to 30 paths relative to the project's folder, each 1 to 200 bytes with `/` between parts. A part may use `*` and `?` to match within it. `**`, a `.` or `..` part, a leading `/`, an empty part, a `.git` part and control characters are refused. | `.env`, `.env.*` |
+| `worktreeByDefault` | Whether a new session starts with a worktree chosen.                                                                                                                                                                                                  | `false`          |
+| `defaultBase`       | A base, or `null` for the default rule above. It is stored as given.                                                                                                                                                                                  | `null`           |
+
+Only the files Git ignores in the project's repository are copied into a new worktree, never through a link, at most 1,000 files and 100 MiB. The settings are kept out of the directory. An unknown project fails with `not_found`, and invalid params with `invalid_params`, changing nothing.
+
+`projects.add` refuses a folder that is the worktree folder or inside it with `not_allowed`, "This folder is a worktree Whaleshark made for a session".
 
 ## Files
 

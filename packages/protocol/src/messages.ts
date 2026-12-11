@@ -209,6 +209,12 @@ export const errorCode = {
   unsupported: "unsupported",
   /** A `sessions.unqueue` of an entry already handed to the agent. */
   alreadySent: "already_sent",
+  /** The fetch before a worktree's creation failed or passed its time limit. */
+  fetchFailed: "fetch_failed",
+  /** A new branch's given name is not valid as Git checks it. */
+  invalidBranch: "invalid_branch",
+  /** A new branch's name is already taken. */
+  branchExists: "branch_exists",
 } as const;
 
 /** The `bye` reasons of this version. The set is open: a reader treats any other as a closing. */

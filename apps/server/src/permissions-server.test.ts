@@ -225,6 +225,8 @@ describe("settings", () => {
     expect(await entityData(one, "settings", "machine")).toEqual({
       defaultPermissionMode: "full-access",
       defaultProjectTrust: "ask",
+      worktreeFolder: null,
+      branchPrefix: "ws/",
     });
     const fromOne = one.events.length;
     const fromTwo = two.events.length;
@@ -243,7 +245,12 @@ describe("settings", () => {
         expect.objectContaining({
           kind: "settings",
           id: "machine",
-          data: { defaultPermissionMode: "ask", defaultProjectTrust: "ask" },
+          data: {
+            defaultPermissionMode: "ask",
+            defaultProjectTrust: "ask",
+            worktreeFolder: null,
+            branchPrefix: "ws/",
+          },
         }),
       ]);
     }
@@ -255,6 +262,8 @@ describe("settings", () => {
     expect(await entityData(later, "settings", "machine")).toEqual({
       defaultPermissionMode: "ask",
       defaultProjectTrust: "ask",
+      worktreeFolder: null,
+      branchPrefix: "ws/",
     });
   });
 
@@ -328,9 +337,11 @@ describe("migration 6", () => {
     expect(await entityData(client, "settings", "machine")).toEqual({
       defaultPermissionMode: "full-access",
       defaultProjectTrust: "ask",
+      worktreeFolder: null,
+      branchPrefix: "ws/",
     });
     const migrated = new DatabaseSync(dbPath, { readOnly: true });
-    expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(7);
+    expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(8);
     expect(migrated.prepare("SELECT trust FROM projects").all()).toEqual([{ trust: "ask" }]);
     expect(migrated.prepare("SELECT mode FROM sessions").all()).toEqual([{ mode: "full-access" }]);
     expect(migrated.prepare("SELECT count(*) AS count FROM settings").get()?.count).toBe(0);

@@ -28,6 +28,8 @@ import { Projects } from "./projects.ts";
 import { RawLog } from "./raw-log.ts";
 import { maxQueued, Sessions } from "./sessions.ts";
 import { Settings } from "./settings.ts";
+import { systemFiles } from "./files-system.ts";
+import { worktreeFolder, Worktrees } from "./worktrees.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 
 /** What a handler can do on the connection its request came from. */
@@ -103,6 +105,7 @@ export function createProjectHandlers(
   parts: ServerParts,
   options: Pick<HandlerOptions, "maxProjects" | "reader" | "clock"> & {
     defaultTrust: () => ProjectTrust;
+    worktreeFolder?: () => string;
   },
 ): {
   projects: Projects;
@@ -119,6 +122,7 @@ export function createProjectHandlers(
     home: parts.home,
     dataDir: parts.dataDir,
     projectAt: (path) => projects.at(path)?.id,
+    ...(options.worktreeFolder ? { worktreeFolder: options.worktreeFolder } : {}),
     ...(options.reader ? { reader: options.reader } : {}),
     ...(options.clock ? { clock: options.clock } : {}),
   });
@@ -144,6 +148,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
   const { projects, handlers } = createProjectHandlers(parts, {
     ...options,
     defaultTrust: () => settings.values.defaultProjectTrust,
+    worktreeFolder: () => worktreeFolder(settings.values.worktreeFolder, parts.dataDir),
   });
   const rawLog = new RawLog({ dataDir: parts.dataDir, uid: parts.uid, log: parts.log });
   const sessionClock = options.sessionClock ?? systemSessionClock;
@@ -192,6 +197,17 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     clock: sessionClock,
     targets: gitTargets,
     slots: gitSlots,
+    log: parts.log,
+  });
+  const worktrees = new Worktrees({
+    runGit,
+    clock: sessionClock,
+    targets: gitTargets,
+    slots: gitSlots,
+    files: systemFiles,
+    projects,
+    settings: () => settings.values,
+    dataDir: parts.dataDir,
     log: parts.log,
   });
   const files = new Files({
@@ -271,6 +287,11 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     "git.push": (params) => gitWriter.push(params),
     "files.list": (params) => files.list(params),
     "files.read": (params) => files.read(params),
+    "worktrees.bases": (params) => worktrees.bases(params),
+    "projects.setWorktreeSettings": (params) => {
+      projects.setWorktreeSettings(params);
+      return {};
+    },
   };
 }
 

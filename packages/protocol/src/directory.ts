@@ -125,6 +125,10 @@ export const entityKinds = {
       /** The mode a new session starts in when its agent offers it. */
       defaultPermissionMode: boundedText(maxModeIdLength),
       defaultProjectTrust: projectTrustReadSchema,
+      /** The folder new worktrees go into, or null for the default. Absent from older servers. */
+      worktreeFolder: boundedText(maxPathLength).nullable().optional(),
+      /** The prefix of the branch names the server forms. Absent from older servers. */
+      branchPrefix: z.string().max(maxPathLength).optional(),
     }),
   },
 } as const satisfies Record<string, { data: z.ZodType<Record<string, unknown>> }>;

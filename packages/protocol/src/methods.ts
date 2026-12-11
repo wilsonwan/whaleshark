@@ -79,6 +79,12 @@ import {
 } from "./sessions.ts";
 import { settingsUpdateParamsSchema, settingsUpdateResultSchema } from "./settings.ts";
 import {
+  projectsSetWorktreeSettingsParamsSchema,
+  projectsSetWorktreeSettingsResultSchema,
+  worktreesBasesParamsSchema,
+  worktreesBasesResultSchema,
+} from "./worktrees.ts";
+import {
   timelineChangedSchema,
   timelineSubscribeParamsSchema,
   timelineSubscribeResultSchema,
@@ -224,6 +230,12 @@ export const methods = {
   "dictation.cancel": {
     params: dictationCancelParamsSchema,
     result: dictationCancelResultSchema,
+  },
+  /** Lists the bases a project's new worktree can start from, and the project's worktree defaults. */
+  "worktrees.bases": { params: worktreesBasesParamsSchema, result: worktreesBasesResultSchema },
+  "projects.setWorktreeSettings": {
+    params: projectsSetWorktreeSettingsParamsSchema,
+    result: projectsSetWorktreeSettingsResultSchema,
   },
 } as const satisfies Record<string, MethodSpec>;
 
