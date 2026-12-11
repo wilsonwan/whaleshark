@@ -162,7 +162,7 @@ describe("outside a Git work tree", () => {
       system: (base): FilesSystem => ({
         ...base,
         openFolder: (path) => {
-          if (path.toString().endsWith("/sub") || path.toString().endsWith("/top/deep")) swap();
+          if (path.toString().endsWith("/sub") || path.toString().endsWith("/deep")) swap();
           return base.openFolder(path);
         },
       }),

@@ -177,34 +177,47 @@ function forEachRecord(output: Buffer, collector: Collector, each: (record: Buff
 
 async function walkListing(call: FileCall, root: OpenFolder): Promise<FileListing> {
   const collector = new Collector();
-  const pending: string[] = [];
+  let below: string[];
   try {
-    await readFolder(call, root, "", pending, collector);
+    below = await readFolder(call, root, "", collector);
   } catch (error) {
     throw pathRefusal(error, "folder");
   }
-  for (let next = pending.pop(); next !== undefined && collector.complete; next = pending.pop()) {
-    await readBelow(call, next, pending, collector);
-  }
+  await enterEach(call, root, "", below, collector);
   return collector.listing();
 }
 
-async function readBelow(
+async function enterEach(
   call: FileCall,
+  parent: OpenFolder,
+  folder: string,
+  names: readonly string[],
+  collector: Collector,
+): Promise<void> {
+  for (const name of names) {
+    if (!collector.complete) return;
+    await enter(call, parent, name, folder === "" ? name : `${folder}/${name}`, collector);
+  }
+}
+
+async function enter(
+  call: FileCall,
+  parent: OpenFolder,
+  name: string,
   path: string,
-  pending: string[],
   collector: Collector,
 ): Promise<void> {
   let opened: OpenFolder;
   try {
-    opened = await call.fs((system) => system.openFolder(call.entryPath(call.root, path)));
+    opened = await call.fs((system) => system.openFolder(call.entryPath(parent.path, name)));
   } catch (error) {
     if (error instanceof Abandoned) throw error;
     return;
   }
   try {
-    const real = decode(await call.checkOpened(opened));
-    if (real !== undefined) await readFolder(call, opened, real, pending, collector);
+    await call.checkOpened(opened);
+    const below = await readFolder(call, opened, path, collector);
+    await enterEach(call, opened, path, below, collector);
   } catch (error) {
     if (error instanceof Abandoned) throw error;
   } finally {
@@ -216,12 +229,12 @@ async function readFolder(
   call: FileCall,
   opened: OpenFolder,
   folder: string,
-  pending: string[],
   collector: Collector,
-): Promise<void> {
+): Promise<string[]> {
+  const below: string[] = [];
   for await (const entry of opened.entries()) {
     if (call.abandoned) throw new Abandoned("The call timed out");
-    if (!collector.read()) return;
+    if (!collector.read()) break;
     const name = decode(entry.name);
     if (name === undefined) continue;
     const path = folder === "" ? name : `${folder}/${name}`;
@@ -231,10 +244,11 @@ async function readFolder(
       kind === "file" || (kind === "link" && (await linksToFile(call, opened.path, name)));
     const entered = kind === "folder" && name !== "node_modules";
     if (!listed && !entered) continue;
-    if (!collector.hold(Buffer.byteLength(path))) return;
+    if (!collector.hold(Buffer.byteLength(path))) break;
     if (listed) collector.paths.push(path);
-    else pending.push(path);
+    else below.push(name);
   }
+  return below;
 }
 
 async function kindOf(
