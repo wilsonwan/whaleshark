@@ -20,6 +20,12 @@ import {
   directorySubscribeParamsSchema,
   directorySubscribeResultSchema,
 } from "./directory.ts";
+import {
+  filesListParamsSchema,
+  filesListResultSchema,
+  filesReadParamsSchema,
+  filesReadResultSchema,
+} from "./files.ts";
 import { foldersListParamsSchema, foldersListResultSchema } from "./folders.ts";
 import {
   gitCommitParamsSchema,
@@ -143,6 +149,10 @@ export const methods = {
   "git.pull": { params: gitTargetParamsSchema, result: gitPullResultSchema },
   /** Pushes the current branch to the branch of the same name on its remote. */
   "git.push": { params: gitTargetParamsSchema, result: gitPushResultSchema },
+  /** Lists one folder of a project's or a session's working folder. */
+  "files.list": { params: filesListParamsSchema, result: filesListResultSchema },
+  /** Reads a page of one file of a project's or a session's working folder. */
+  "files.read": { params: filesReadParamsSchema, result: filesReadResultSchema },
   /** Gives the dictation state, and starts sending each later one as a `dictation.changed` event. */
   "dictation.subscribe": {
     params: dictationSubscribeParamsSchema,

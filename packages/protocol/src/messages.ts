@@ -193,6 +193,12 @@ export const errorCode = {
   engineFailed: "engine_failed",
   /** The speech engine did not answer within its time limit, and was ended. */
   engineTimeout: "engine_timeout",
+  /** A `files.read` of a folder, a named pipe, a socket or a device. */
+  notAFile: "not_a_file",
+  /** The path's real path leads outside the working folder, or into a `.git` folder. */
+  outsideFolder: "outside_folder",
+  /** The server already holds its most waiting file calls. */
+  filesBusy: "files_busy",
 } as const;
 
 /** The `bye` reasons of this version. The set is open: a reader treats any other as a closing. */

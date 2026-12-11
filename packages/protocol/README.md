@@ -747,6 +747,98 @@ No message holds a path, a URL or anything the client sent beyond the names stat
 
 A client that calls a Git method on a server that does not have it gets `unknown_method`.
 
+## Files
+
+`files.list` and `files.read` browse a working folder and read its files. Neither writes, creates, renames, deletes or locks anything.
+
+### The root and the paths
+
+Both methods take `target`, as the [Git methods](#the-target) do, with the same refusals: `invalid_params`, `not_found` and `permission_denied`.
+
+- **The root** is the working folder's real path. Every path in these methods' params and results is relative to the root, with `/` between parts. This differs from the Git methods, whose paths are relative to the repository's top-level folder; the two differ when a project's folder is a subfolder of a repository.
+- A `path` a client sends follows the rules in [Paths](#paths): 1 to 4,096 characters, no NUL, relative, no empty part, no part `.` or `..`, no part named `.git` in any case, no `/` at the end. `files.list` also takes no `path`, for the root. Anything else fails with `invalid_params`, with a message that does not hold the path.
+- **Staying inside.** Before anything is read, the server takes the real path of the asked path, following every link, and checks that it is the root or inside it. A real path outside the root, or with a part named `.git` in any case below the root, fails with `outside_folder`. It then opens that real path, without following a link as its last part, and checks the open handle's own real path the same way, so that a folder on the way that became a link after the first check is refused too. A listing reads its entries, their sizes and their links through that handle, not through the path again. This is checked on every call; nothing is remembered between calls.
+
+### `files.list`
+
+It takes `target` and `path`, the folder to list, or no `path` for the root. It lists only that folder's own entries, never below it.
+
+| Field       | Meaning                                                                                                                                                                                |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `path`      | The folder listed, as the client named it, `""` for the root.                                                                                                                          |
+| `entries`   | The entries, below, at most 5,000.                                                                                                                                                     |
+| `truncated` | `true` when some entries of the folder are not in `entries`.                                                                                                                           |
+| `total`     | How many entries were read, at most 20,000.                                                                                                                                            |
+| `complete`  | `false` when the folder held more than 20,000 entries, so that the folder holds at least `total`.                                                                                      |
+| `unlisted`  | How many entries were left out because their names are not valid UTF-8, which no method can name.                                                                                      |
+| `ignored`   | `marked`: the folder is in a Git working tree and the marks are Git's. `none`: it is not, so nothing is marked. `unknown`: it is in one, or could be, but the marks could not be read. |
+
+An entry:
+
+| Field     | Meaning                                                                                                                                                                                                                                                                                                       |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`    | The entry's name, 1 to 4,096 characters, never `.git`.                                                                                                                                                                                                                                                        |
+| `kind`    | `folder`, `file`, `link`, or `other`: a named pipe, a socket or a device.                                                                                                                                                                                                                                     |
+| `size`    | For a `file` only: its size in bytes.                                                                                                                                                                                                                                                                         |
+| `ignored` | `true` when Git ignores the entry. Absent otherwise.                                                                                                                                                                                                                                                          |
+| `link`    | For a `link` only. `to`: what its real path is, `file`, `folder` or `other` inside the root; `outside`, outside the root or inside a `.git` folder; or `broken`, no real path or a loop. `target`: that real path relative to the root, for `file`, `folder` and `other` when it is valid UTF-8; else `null`. |
+
+- **What is listed.** Every entry, hidden names included, except one named `.git` in any case, in a repository or not.
+- **Links are shown as links.** A listing never follows one. A client opens a link to a file by the link's own path, and lists a link to a folder by its `target`.
+- **Order.** Folders first, then every other kind, each sorted by name ignoring case, with ties in byte order.
+- **Limits.** At most 20,000 entries are read and sorted. At most 5,000 are returned, fewer when one more would bring the encoded `entries` past 8 MiB; `truncated` is then `true`. The largest result fits one frame. A folder with more entries is searched rather than browsed.
+- **Ignored files.** In a Git working tree, the server runs `git ls-files --others --ignored --exclude-standard --directory -z` in the listed folder, once per listing, with an output limit of 4 MiB. Entries Git ignores are listed and marked, not hidden, and every entry is marked when the listed folder itself is ignored. A folder that holds only ignored files is marked. When Git is missing or too old, is busy, fails, or passes its output limit, the entries are still listed, with no marks, and `ignored` is `unknown`. A listing never fails because Git did.
+- **Time.** A listing has 10 seconds from its request's arrival, or it fails with `timed_out`.
+
+### `files.read`
+
+| Param    | Meaning                                                                                                    |
+| -------- | ---------------------------------------------------------------------------------------------------------- |
+| `target` | The working folder.                                                                                        |
+| `path`   | The file.                                                                                                  |
+| `offset` | The byte to start at, an integer from 0. 0 when absent.                                                    |
+| `known`  | A `version` from an earlier read, 1 to 200 characters. When it is the file's version now, nothing is read. |
+
+| Field     | Meaning                                                                                                                                                           |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `version` | At most 200 characters that change when the file changes, made from the file's device, inode, size and modification time in nanoseconds. Clients only compare it. |
+| `size`    | The file's size in bytes when it was read.                                                                                                                        |
+| `start`   | The byte the page starts at: `offset`, moved forward past at most 3 bytes when `offset` falls inside a UTF-8 character. For `unchanged`, `offset`.                |
+| `next`    | The byte the next page starts at, or `null` when this page reaches the end of the file, and for `unchanged`.                                                      |
+| `content` | `{ "kind": "text", "text": ... }`, `{ "kind": "binary" }`, `{ "kind": "not-utf8" }` or `{ "kind": "unchanged" }`.                                                 |
+
+- **Opening.** The server opens the checked real path read-only with `O_NONBLOCK` and `O_NOFOLLOW`, checks the handle's own real path as above, then reads the open file's type, size, device and inode from the handle. Anything that is not a regular file is closed unread and fails with `not_a_file`. So a read never waits on a named pipe, a device or a socket. A link whose real path is a regular file inside the root is read like that file.
+- **Pages.** A page is at most 1 MiB of the file, from `start`. A text page ends after its last line end (`\n`), so that lines are never split between pages, unless it reaches the end of the file. A line longer than 1 MiB is split after its last whole UTF-8 character. A client asks for the pages it wants, at `next`; the file may be any size.
+- **Content.** A page with a NUL byte is `binary`, the test Git uses. A page that is not valid UTF-8, apart from a character cut at its end, is `not-utf8`. Neither has text. Otherwise the page is `text`, as it is: line ends, a byte order mark, tabs and control characters are kept. An image is not decoded: it is `binary` when it holds a NUL byte, and text otherwise.
+- **Unchanged.** When `known` is the file's `version` now, the content is `unchanged`, and nothing past the file's type and version is read.
+- **Changes.** The `version`, `size` and every byte of a page come from one open handle. A file replaced between two pages gives the second page another `version`. A file cut below `offset` gives an empty text page with `next` `null`. A read that comes short of `size` ends the page where the bytes ended.
+- **Time.** A read has 10 seconds from its request's arrival, or it fails with `timed_out`. The largest page, 1 MiB of control characters, is about 6 MiB of JSON and fits one frame.
+
+### How many run at once
+
+At most 8 `files.list` and `files.read` calls run at once over all connections, and at most 64 wait, within their own time limits. One more fails at once with `files_busy`. The server sends no file event and runs no watcher; a client asks again when it needs to, and `known` makes that cheap for an open file.
+
+### Errors
+
+| `code`              | When                                                                          |
+| ------------------- | ----------------------------------------------------------------------------- |
+| `not_a_file`        | `files.read` of a folder, a named pipe, a socket or a device.                 |
+| `outside_folder`    | The path's real path leads outside the root, or into a `.git` folder.         |
+| `files_busy`        | 64 files calls are already waiting. The client tries again in a moment.       |
+| `invalid_params`    | The params do not match the schema.                                           |
+| `not_found`         | The project, the session, the working folder or the path does not exist.      |
+| `not_a_folder`      | `files.list` of anything that is not a folder.                                |
+| `permission_denied` | The server cannot enter the working folder, list the folder or read the file. |
+| `timed_out`         | The call was not finished 10 seconds after its request arrived.               |
+| `too_large`         | The reply would not fit in one frame.                                         |
+| `internal`          | The method failed in the server.                                              |
+
+No message holds a path or anything else the client sent.
+
+### Newer values
+
+`filesListResultSchema` rejects an entry `kind`, a `link.to` or an `ignored` value it does not know, and `filesReadResultSchema` rejects a `content.kind` it does not know. So a server adds such a value only together with a feature flag the client announced, and sends it only on a connection where the flag is in use. Until then, a client that meets one treats the reply as failed. A client that calls a files method on a server that does not have it gets `unknown_method`.
+
 ## Dictation
 
 A server that announces the `dictation` feature transcribes speech on its machine, with models it downloads on a person's request. This version has the methods that read and change the dictation state; dictating comes in a later version.
