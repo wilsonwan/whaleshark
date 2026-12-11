@@ -1177,6 +1177,29 @@ describe("the worktree of a session", () => {
     expect(scene.data(id).worktree).toEqual({ branch: "ws/held", state: "removed" });
   });
 
+  test("a session whose worktree is missing or removed takes no message and no compaction", async () => {
+    const scene = setup();
+    const { sessions } = scene;
+    const id = inWorktree(scene);
+    await sessions.checkWorktrees();
+    expect(scene.data(id).worktree).toEqual({ branch: "ws/held", state: "missing" });
+    expect(scene.logs).toContain(`The worktree of session ${id} is gone: "${worktree.folder}"`);
+    const missing = {
+      code: "worktree_missing",
+      message: `This session's worktree is gone: ${worktree.folder}. Remove it to clear Git's record of it, or start a new session`,
+    };
+    expect(refusalOf(() => sessions.send({ session: id, text: "go" }))).toEqual(missing);
+    expect(refusalOf(() => sessions.compact({ session: id }))).toEqual(missing);
+    await sessions.removeWorktree(id, async () => ({ removed: true }));
+    const removed = {
+      code: "worktree_removed",
+      message: "This session's worktree was removed. Start a new session to keep working",
+    };
+    expect(refusalOf(() => sessions.send({ session: id, text: "go" }))).toEqual(removed);
+    expect(refusalOf(() => sessions.compact({ session: id }))).toEqual(removed);
+    expect(scene.opened).toEqual([]);
+  });
+
   test("a removal that fails changes nothing", async () => {
     const scene = setup();
     const id = inWorktree(scene);
