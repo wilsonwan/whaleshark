@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -6,6 +7,7 @@ import {
   query,
   type Options,
   type Query,
+  type SDKMessage,
   type SDKUserMessage,
   type SpawnedProcess,
   type SpawnOptions,
@@ -59,6 +61,12 @@ export function tooOldText(found: string, minimum: string): string {
 
 /** Claude Code reads this variable: when set, it turns off background commands and subagents. */
 const backgroundTasksVariable = "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS";
+
+/**
+ * Claude Code 2.1.345 writes this to stderr, followed by the id, and exits 1 when `--resume` names a
+ * conversation it cannot find.
+ */
+const conversationGoneLine = "No conversation found with session ID:";
 
 const maxLine = 8 * 1024 * 1024;
 
@@ -258,6 +266,9 @@ class ClaudeCodeSession implements AdapterSession {
   #closing: Promise<void> | undefined;
   #loopEnded = false;
   #abandoned = false;
+  #conversation: string;
+  #referenceReported = false;
+  #gone = false;
   #exitReported = false;
   #draining = false;
   #finished: Promise<void>;
@@ -280,7 +291,10 @@ class ClaudeCodeSession implements AdapterSession {
       init: (version) =>
         open.log(`Claude Code in session ${open.sessionId} reports version ${quote(version, 40)}`),
     });
-    const environment = { ...open.env, [backgroundTasksVariable]: "1" };
+    // Claude Code reads CLAUDE_CODE_RESUME_INTERRUPTED_TURN to re-run an interrupted turn by itself.
+    const { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: _rerun, ...inherited } = open.env;
+    const environment = { ...inherited, [backgroundTasksVariable]: "1" };
+    this.#conversation = open.reference ?? randomUUID();
     const options: Options = {
       cwd: open.folder,
       pathToClaudeCodeExecutable: program.command,
@@ -293,6 +307,9 @@ class ClaudeCodeSession implements AdapterSession {
       extraArgs: { "thinking-display": "summarized" },
       systemPrompt: { type: "preset", preset: "claude_code" },
       settingSources: ["user", "project", "local"],
+      ...(open.reference === undefined
+        ? { sessionId: this.#conversation }
+        : { resume: this.#conversation }),
       spawnClaudeCodeProcess: (spawn) => this.#spawn(program, environment, spawn),
     };
     this.#query = query({ prompt: this.#input, options });
@@ -344,6 +361,7 @@ class ClaudeCodeSession implements AdapterSession {
       log: open.log,
       rawLog: (text) => this.#writeRaw(text),
       processes: open.processes,
+      onStderr: (line) => this.#stderrLine(line),
       onOutput: (text) => this.#lines.push(text),
       onExit: (exit) => this.#processEnded(exit),
     });
@@ -352,6 +370,12 @@ class ClaudeCodeSession implements AdapterSession {
     this.#process = sdkProcess;
     agent.started.catch((error: unknown) => sdkProcess.failToStart(toError(error)));
     return sdkProcess;
+  }
+
+  #stderrLine(line: string): void {
+    if (this.#gone || !line.startsWith(conversationGoneLine)) return;
+    this.#report({ type: "conversation-gone" });
+    this.#gone = true;
   }
 
   #processEnded(exit: ProcessExit): void {
@@ -372,6 +396,7 @@ class ClaudeCodeSession implements AdapterSession {
     try {
       for await (const message of this.#query) {
         if (this.#abandoned) break;
+        this.#reportReference(message);
         this.#mapping.message(message);
       }
     } catch (error) {
@@ -380,6 +405,15 @@ class ClaudeCodeSession implements AdapterSession {
     this.#loopEnded = true;
     await this.#agent?.close();
     this.#reportExited();
+  }
+
+  /** Claude Code has called the model by its first main-thread stream event or reply, so the user's message is in its transcript. */
+  #reportReference(message: SDKMessage): void {
+    if (this.#referenceReported) return;
+    if (message.type !== "stream_event" && message.type !== "assistant") return;
+    if (message.parent_tool_use_id != null || message.session_id !== this.#conversation) return;
+    this.#referenceReported = true;
+    this.#report({ type: "reference", reference: this.#conversation });
   }
 
   #queryFailed(error: unknown): void {
@@ -399,7 +433,7 @@ class ClaudeCodeSession implements AdapterSession {
   }
 
   #report(event: AdapterEvent): void {
-    if (this.#closed || this.#abandoned) return;
+    if (this.#closed || this.#abandoned || this.#gone) return;
     if (event.type === "turn-ended") this.#turnRunning = false;
     this.#open.report(event);
   }

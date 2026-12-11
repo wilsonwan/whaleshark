@@ -87,7 +87,7 @@ function withoutRunFields(items: TimelineItem[]): unknown[] {
   );
 }
 
-async function recorded(name: string): Promise<unknown[]> {
+async function recorded(name: string, conversation: string): Promise<unknown[]> {
   const written: unknown[] = [];
   let counter = 0;
   const player: StandInPlayer = {
@@ -101,6 +101,8 @@ async function recorded(name: string): Promise<unknown[]> {
     uuid: () => `00000000-0000-4000-8000-${String(++counter).padStart(12, "0")}`,
     version: standInVersion,
     folder,
+    conversation,
+    resumed: undefined,
     environmentNames: [],
   };
   await player.write(init(player));
@@ -278,7 +280,10 @@ describe("a turn", () => {
       return Array.isArray(parsed) ? parsed : [parsed];
     });
     const stream = (message: unknown) => (message as { type: string }).type;
-    const written = await recorded("default");
+    const conversation = (
+      messages.find((message) => stream(message) === "system") as { session_id: string }
+    ).session_id;
+    const written = await recorded("default", conversation);
     expect(messages.filter((message) => !stream(message).startsWith("control_"))).toEqual(written);
     const batched = entries.filter((text) => text.startsWith("[")).length;
     const partial = written.filter((message) => stream(message) === "stream_event").length;

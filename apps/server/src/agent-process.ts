@@ -46,6 +46,8 @@ export interface AgentProcessOptions {
   rawLog: (text: string) => void;
   /** Told of the process once it runs, and again once it has ended. */
   processes: AgentProcessRecorder;
+  /** Each line the process writes to stderr, as the raw log also gets it. */
+  onStderr?: (line: string) => void;
   /** Each piece of text the process writes to stdout, in order, decoded as UTF-8. */
   onOutput: (text: string) => void;
   /** Called once, when the process has ended and its output has been read. */
@@ -139,7 +141,10 @@ export class AgentProcess {
     child.stdout?.setEncoding("utf8").on("data", (text: string) => options.onOutput(text));
     const stderr = new LineSplitter(
       maxStderrLine,
-      (line) => options.rawLog(`stderr: ${line}`),
+      (line) => {
+        options.rawLog(`stderr: ${line}`);
+        options.onStderr?.(line);
+      },
       () => options.rawLog("stderr: (a line over 64 KiB was left out)"),
     );
     child.stderr?.setEncoding("utf8").on("data", (text: string) => stderr.push(text));

@@ -14,13 +14,16 @@ export interface StandInPlayer {
   uuid(): string;
   readonly version: string;
   readonly folder: string;
+  /** The id of the conversation, from `--session-id` or `--resume`. */
+  readonly conversation: string;
+  /** The id `--resume` named, or undefined when the process started a new conversation. */
+  readonly resumed: string | undefined;
   readonly environmentNames: readonly string[];
 }
 
 export type StandInScript = (player: StandInPlayer) => Promise<void>;
 
 export const standInModel = "claude-stand-in";
-const sessionId = "stand-in-session";
 const usage = { input_tokens: 1, output_tokens: 1 };
 
 export const defaultThinking = [
@@ -212,7 +215,7 @@ const toolCalls: ToolCall[] = [
 ];
 
 function envelope(player: StandInPlayer) {
-  return { uuid: player.uuid(), session_id: sessionId };
+  return { uuid: player.uuid(), session_id: player.conversation };
 }
 
 function subagentEnvelope(player: StandInPlayer, parent: string | null) {
@@ -236,7 +239,7 @@ export function init(player: StandInPlayer) {
     skills: [],
     plugins: [],
     uuid: player.uuid(),
-    session_id: sessionId,
+    session_id: player.conversation,
   };
 }
 
@@ -628,6 +631,16 @@ export const standInScripts: Record<string, StandInScript> = {
 
   deaf: playSlow,
 
+  linger: playSlow,
+
+  async recall(player) {
+    const text = `Asked to resume ${player.resumed ?? "none"}`;
+    const message = new Assistant(player, { partial: true });
+    await message.text([text]);
+    await message.end();
+    await success(player, text);
+  },
+
   async crash(player) {
     const message = new Assistant(player, { partial: true });
     await message.text([crashText], false);
@@ -692,6 +705,9 @@ export const standInScripts: Record<string, StandInScript> = {
 };
 
 export const deafScripts: ReadonlySet<string> = new Set(["deaf"]);
+
+/** Scripts whose process goes on when its input closes, until the script ends. */
+export const lingerScripts: ReadonlySet<string> = new Set(["linger"]);
 
 /** The name of the script a message plays: its first word, or `default`. */
 export function standInScriptName(text: string): string {
