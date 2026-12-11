@@ -10,14 +10,18 @@ import {
 import { timelineItem } from "./server-items";
 
 const read = (raw: unknown): ServerItem => timelineItemSchema.parse(raw);
-const examples = itemExamples.map(read).filter((item) => item.kind !== "compaction");
+const secretRequest = (item: ServerItem) =>
+  item.kind === "request" && item.details.kind === "secret";
+const examples = itemExamples
+  .map(read)
+  .filter((item) => item.kind !== "compaction" && !secretRequest(item));
 
 describe("the UI's items for the server's", () => {
   test("the examples hold every item kind and every tool kind", () => {
     const kinds = new Set(examples.map((item) => item.kind));
     expect([...kinds].sort()).toEqual(
       itemContentSchema.options
-        .map((o) => o.shape.kind.value)
+        .map((o) => ("shape" in o ? o.shape : o.in.shape).kind.value)
         .filter((kind) => kind !== "compaction")
         .sort(),
     );
@@ -47,6 +51,20 @@ describe("the UI's items for the server's", () => {
     for (const item of requests) expect(timelineItem(item)).toMatchObject({ kind: "request" });
     const declined = examples.find((item) => item.kind === "tool" && item.status === "declined");
     expect(timelineItem(declined!)).toMatchObject({ kind: "tool", status: "declined" });
+  });
+
+  test("a secret request is an unknown item until the app draws it", () => {
+    const secrets = itemExamples.map(read).filter(secretRequest);
+    expect(secrets.length).toBeGreaterThan(0);
+    for (const item of secrets) {
+      expect(timelineItem(item)).toStrictEqual({
+        id: item.id,
+        seq: item.seq,
+        rev: item.rev,
+        time: item.time,
+        kind: "unknown",
+      });
+    }
   });
 
   test("a notice is an unknown item until the app draws it", () => {

@@ -105,6 +105,17 @@ export interface TimelineOptions {
    * the `seq` after it, and its versions in `rev` order.
    */
   publish?: (batch: CommittedBatch) => void;
+  /**
+   * Replaces what no stored or published version may hold. It runs on an item's whole content
+   * before fitting and again on every version, so it must leave content it has already scrubbed
+   * unchanged.
+   */
+  scrub?: (content: ItemContent) => ItemContent;
+  /**
+   * Leaves out of a version of an item that is still growing what could be the start of a value
+   * `scrub` replaces. It runs on a copy, so that the timeline keeps the whole text.
+   */
+  withhold?: (content: ItemContent) => ItemContent;
 }
 
 /** A batch of versions, committed together. */
@@ -206,7 +217,7 @@ export class Timeline {
     }
     const parsed = itemContentSchema.safeParse(reported);
     if (!parsed.success) return "an item that fails its schema";
-    let content = parsed.data;
+    let content = this.#scrubbed(parsed.data);
     const current = entry.content;
     if (
       content.kind !== current.kind ||
@@ -247,8 +258,18 @@ export class Timeline {
       entry.content = { ...content, tool: { ...tool, output } };
       if (entry.size > 2 * maxContentBytes) {
         // The oldest part goes now, so that what is held stays bounded however fast it grows.
-        const kept = keepEnd(output, maxContentBytes);
-        entry.content = { ...content, tool: { ...tool, output: kept, outputTruncated: true } };
+        const scrubbed = this.#scrubbed(entry.content) as typeof content;
+        const scrubbedTool = scrubbed.tool as typeof tool;
+        const whole = scrubbedTool.output ?? "";
+        const kept = keepEnd(whole, maxContentBytes);
+        entry.content = {
+          ...scrubbed,
+          tool: {
+            ...scrubbedTool,
+            output: kept,
+            outputTruncated: tool.outputTruncated || kept !== whole,
+          },
+        };
         entry.size = jsonBytes(entry.content);
       }
     } else {
@@ -353,6 +374,10 @@ export class Timeline {
     };
   }
 
+  #scrubbed(content: ItemContent): ItemContent {
+    return this.#options.scrub?.(content) ?? content;
+  }
+
   /** A tool call that left `running` without a duration gets one, from when it was added. */
   #withDuration(content: ItemContent, added: number, now: number): ItemContent {
     if (content.kind !== "tool" || content.status === "running" || content.duration !== null) {
@@ -390,6 +415,7 @@ export class Timeline {
   #plan(now: number, all: boolean): StoredItem[] {
     const versions: StoredItem[] = [];
     for (const entry of this.#pending) {
+      entry.content = this.#scrubbed(entry.content);
       const streaming = isOpen(entry.content);
       const fitted = fitContent(entry.content);
       const ending = !isOpen(fitted.content);
@@ -441,13 +467,21 @@ export class Timeline {
    * or thinking was already split by `#plan`, so fitting it again only checks it.
    */
   #version(entry: Entry, now: number): StoredItem {
-    entry.content = fitContent(entry.content).content;
+    entry.content = fitContent(this.#scrubbed(entry.content)).content;
     entry.open = isOpen(entry.content);
     const rev = ++this.#seq;
     entry.seq ??= rev;
     entry.lastWritten = now;
     entry.size = jsonBytes(entry.content);
-    const item = { id: entry.id, seq: entry.seq, rev, time: entry.time, ...entry.content };
+    const growing =
+      entry.open &&
+      (entry.content.kind === "agent" ||
+        entry.content.kind === "thinking" ||
+        entry.content.kind === "tool");
+    const shown = growing
+      ? (this.#options.withhold?.(entry.content) ?? entry.content)
+      : entry.content;
+    const item = { id: entry.id, seq: entry.seq, rev, time: entry.time, ...shown };
     return {
       seq: entry.seq,
       id: entry.id,
