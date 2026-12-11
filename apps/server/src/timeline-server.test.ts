@@ -75,9 +75,10 @@ async function connect(): Promise<ProtocolClient> {
   return client;
 }
 
-/** Adds the test's project folder once, and starts `count` sessions in it. */
+/** Adds the test's project folder once, trusts it, and starts `count` sessions in it. */
 async function startSessions(client: ProtocolClient, count = 1): Promise<string[]> {
   const project = (await client.client.call("projects.add", { path: folder })).project.id;
+  await client.client.call("projects.setTrust", { project, trust: "trusted" });
   const sessions: string[] = [];
   for (let index = 0; index < count; index++) {
     sessions.push(

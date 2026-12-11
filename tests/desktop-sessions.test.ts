@@ -72,6 +72,7 @@ describe("sessions through a real server", () => {
     const { project } = await client.client.call("projects.add", {
       path: await realpath(projectFolder),
     });
+    await client.client.call("projects.setTrust", { project: project.id, trust: "trusted" });
     const { session: started } = await client.client.call("sessions.start", {
       project: project.id,
       agent: "fake",
