@@ -132,7 +132,6 @@ function addBackup(version: number, time: string, marker: string): string {
   return name;
 }
 
-/** Every file and link under the program and data folders, with its content's hash. */
 function snapshot(): string[] {
   const lines: string[] = [];
   for (const folder of [program(), dataDir()]) {
@@ -167,7 +166,6 @@ function rollback(options: Partial<RollbackOptions> = {}, at = entry()): Promise
   );
 }
 
-/** Two versions, the newer one current with database 3 and the older with database 2. */
 function migratedSetUp(): void {
   addVersion("0.0.1", 2);
   addVersion("0.0.2", 3);

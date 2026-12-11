@@ -64,7 +64,6 @@ interface Plan {
   to: string;
   toDatabase: number;
   dataDir: string;
-  /** The backup to restore, when the newer version migrated the database. */
   backup: FoundBackup | undefined;
 }
 
@@ -192,7 +191,6 @@ function readCurrentVersion(program: string, uid: number): BundleManifest {
   return manifest;
 }
 
-/** The newest version folder older than `current` whose manifest names it and whose files match. */
 function previousVersion(program: string, current: BundleManifest): BundleManifest {
   const currentVersion = parseVersion(current.version) as ServerVersion;
   let names: string[];
@@ -333,7 +331,6 @@ async function takeLock(uid: number, dataDir: string): Promise<Server> {
   }
 }
 
-/** The steps taken under the lock: the database goes back when it must, then `current` moves. */
 function changeOver(
   plan: Plan,
   context: ServiceContext,
@@ -350,8 +347,6 @@ function changeOver(
       "Cannot remove the partial copy a rollback left, so nothing was rolled back.",
     );
   }
-  // After a rollback that stopped between restoring the database and moving `current`, the
-  // database is already back: restoring it again would push out the kept newer database.
   const restored =
     plan.backup !== undefined && !openableBy(dbPath, plan.toDatabase)
       ? restore(plan, plan.backup, context, hooks)
@@ -420,11 +415,7 @@ function restore(
   return { time: backup.time, kept };
 }
 
-/**
- * Whether the database's header says it is at schema `version` or lower, in rollback-journal
- * mode as a restored backup is. In write-ahead-log mode the log may hold a newer header, so the
- * answer is no. It reads the header only, so it creates no file beside the database.
- */
+/** In write-ahead-log mode the log may hold a newer header, so the answer is no. */
 function openableBy(dbPath: string, version: number): boolean {
   let fd: number;
   try {
@@ -528,9 +519,7 @@ function removeIfThere(path: string): void {
 function removeQuietly(path: string): void {
   try {
     unlinkSync(path);
-  } catch {
-    // The failure being reported is the one that started the clean-up.
-  }
+  } catch {}
 }
 
 function syncFolder(path: string): void {

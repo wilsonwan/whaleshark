@@ -16,13 +16,11 @@ export interface ServerReleaseFile {
   sha256: string;
 }
 
-/** The checksum list of one version's release files, as `server-release.json` holds it. */
 export interface ServerRelease {
   version: string;
   files: Record<ServerPlatform, ServerReleaseFile>;
 }
 
-/** The release file's name, used only inside a URL that percent-encodes it, so `+` stays as it is. */
 export function serverReleaseFileName(version: string, arch: BundleArch): string {
   return `whaleshark-server-${version}-linux-${arch}.tar.gz`;
 }

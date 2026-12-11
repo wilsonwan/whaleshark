@@ -19,7 +19,6 @@ export function statusLine(connection: Connection): string {
   return `WHALESHARK-ATTACH 1 ${reason}\n`;
 }
 
-/** What a failure to connect means for the status line. */
 export function failedConnection(error: unknown): Exclude<Connection, { kind: "ok" }> {
   const code = (error as { code?: unknown } | undefined)?.code;
   if (code === "ENOENT" || code === "ECONNREFUSED") return { kind: "not-running" };
@@ -87,7 +86,6 @@ function parseAttachArgs(args: readonly string[]): ParsedArgs {
   return { dataDir };
 }
 
-/** Runs `attach [--data-dir <path>]` on the process's standard input and output. */
 export async function runAttach(args: readonly string[]): Promise<void> {
   let socket: Socket | undefined;
   const stop = () => {
