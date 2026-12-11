@@ -1363,12 +1363,18 @@ describe("modes", () => {
   ];
 
   test.each(modes)("every script of the first adapter issue still plays in %s", async (mode) => {
-    await start();
+    const server = await start();
     const client = await connect();
     const session = await claude(client, undefined, mode);
     for (const [script, state] of scripts) {
       const from = (await timeline(client, session)).length;
       expect(await turn(client, session, script), script).toBe(state);
+      if (["exit", "crash", "startup"].includes(script)) {
+        const pid = agentPids(server, session).at(-1);
+        await server.waitForLog(
+          new RegExp(`^The agent process ${pid} of session ${session} ended with`, "m"),
+        );
+      }
       const items = known((await timeline(client, session)).slice(from));
       if (script === "default") {
         expect(kinds(items)).toHaveLength(14);

@@ -77,7 +77,6 @@ export const dismissedMessage = "The user dismissed the questions and did not an
 export const subagentReason = "From a subagent.";
 export const uncheckedReason = "Auto mode could not check this action.";
 
-/** What a call of a tool Claude Code does not name in its title gets. */
 const defaultTitle = "Use a tool";
 const titles = new Map([
   ["Bash", "Run a command"],
@@ -90,7 +89,6 @@ const questionTool = "AskUserQuestion";
 const unnamedTool = "(unnamed tool)";
 const noLabel = "(no label)";
 
-/** Most permission updates kept to hand back for "Allow for this session". */
 const maxSuggestions = 32;
 const maxSwitchTextLength = 500;
 
@@ -107,7 +105,6 @@ export interface CallOptions {
 }
 
 export interface CallFiles {
-  /** The session's folder, which a relative path resolves against. */
   folder: string;
   exists(path: string): boolean;
 }
@@ -142,7 +139,6 @@ function filled(value: unknown): value is string {
   return typeof value === "string" && /\S/u.test(value);
 }
 
-/** The request a call of Claude Code's permission callback becomes, and what answers it. */
 export function describeCall(
   toolName: string,
   input: Record<string, unknown>,
@@ -335,7 +331,6 @@ function describeQuestions(input: Fields, read: ReadQuestion[]): Described {
   };
 }
 
-/** A label within the protocol's limit and not yet taken, so that every shown label names one option. */
 function uniqueLabel(label: string, taken: ReadonlyMap<string, string>): string {
   const base = cutString(label, maxOptionLabelLength);
   let shown = base;

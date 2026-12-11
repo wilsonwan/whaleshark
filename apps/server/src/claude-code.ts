@@ -338,7 +338,6 @@ export class StreamBatch {
 const abortError = () =>
   Object.assign(new Error("Claude Code no longer needs the answer"), { name: "AbortError" });
 
-/** A prompt of Claude Code that waits for a person's answer. */
 interface PendingPrompt {
   call: PendingCall;
   resolve: (result: PermissionResult) => void;

@@ -624,7 +624,6 @@ async function playSlow(player: StandInPlayer): Promise<void> {
   await success(player, text);
 }
 
-/** The modes in which a call is run without a prompt. */
 type Free = readonly string[];
 
 const bypass: Free = ["bypassPermissions"];
@@ -632,11 +631,6 @@ const editsFree: Free = ["bypassPermissions", "acceptEdits"];
 
 type Outcome = { kind: "ran" } | { kind: "refused" } | { kind: "asked"; answer: StandInResponse };
 
-/**
- * What Claude Code does with a call: runs it in a mode that allows it, refuses it where auto
- * mode's check cannot run and the host did not ask to be asked, or asks the host and runs it or
- * writes its refusal as the host answered.
- */
 async function settleCall(
   player: StandInPlayer,
   id: string,
@@ -692,7 +686,6 @@ async function closeWith(player: StandInPlayer, text: string): Promise<void> {
   await success(player, text);
 }
 
-/** A message with one call, which is asked about and settled. */
 async function playOneCall(
   player: StandInPlayer,
   call: ToolCall,

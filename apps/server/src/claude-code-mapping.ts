@@ -39,7 +39,6 @@ interface ToolCall {
 
 const maxIdLength = 256;
 
-/** The most tool calls a person refused that the mapping remembers for one turn. */
 const maxRefusedCalls = 1024;
 
 /** The most messages whose complete form has not arrived that the mapping keeps state for. */
