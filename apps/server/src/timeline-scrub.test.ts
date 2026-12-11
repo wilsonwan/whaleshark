@@ -5,7 +5,7 @@ import { keepEnd, maxContentBytes } from "./item-size.ts";
 import { SessionStore } from "./session-store.ts";
 import { memoryDatabase } from "./test-connection.ts";
 import { TestClock } from "./test-sessions.ts";
-import { Timeline } from "./timeline.ts";
+import { largeItemIntervalMs, Timeline } from "./timeline.ts";
 
 const value = "tok-4f9a2c7e";
 
@@ -30,6 +30,7 @@ function setup(given: readonly string[] = [value]) {
     },
     publish: (batch) => published.push(...batch.versions.map((version) => version.body)),
     scrub: (content) => secrets.scrubContent(content),
+    withhold: (content) => secrets.withheld(content),
   });
   const now = () => clock.now();
   const stored = () =>
@@ -188,6 +189,118 @@ describe("what the timeline stores and publishes", () => {
     expect(item.tool.outputTruncated).toBe(true);
     expect(item.tool.output).not.toContain("q9q9");
     expect(everythingHeld(fixture)).not.toContain("q9q9");
+  });
+});
+
+function texts(fixture: ReturnType<typeof setup>): string[] {
+  return fixture.published.map((body) => {
+    const item = JSON.parse(body) as ItemContent;
+    if (item.kind === "agent" || item.kind === "thinking") return item.text;
+    if (item.kind === "tool" && "output" in item.tool) return item.tool.output ?? "";
+    return "";
+  });
+}
+
+function endsWithStart(text: string, given: string): boolean {
+  for (let length = given.length - 1; length >= 2; length--) {
+    if (text.endsWith(given.slice(0, length))) return true;
+  }
+  return false;
+}
+
+describe("a version of an item that is still growing", () => {
+  test("holds back the start of a value that the next piece completes", () => {
+    const fixture = setup();
+    const { timeline, now } = fixture;
+    timeline.add("a", agentText("The token is tok-4f9a"), now());
+    timeline.flush();
+    expect(fixture.parsed()[0]).toMatchObject({ text: "The token is " });
+    timeline.append("a", "2c7e, thanks", now());
+    timeline.commit(() => timeline.settle(now(), undefined));
+    expect(texts(fixture)).toEqual(["The token is ", `The token is ${secretMark}, thanks`]);
+    for (const text of texts(fixture)) expect(endsWithStart(text, value)).toBe(false);
+    expect(fixture.parsed()[0]).toMatchObject({ text: `The token is ${secretMark}, thanks` });
+  });
+
+  test("does the same for a tool's output", () => {
+    const fixture = setup();
+    const { timeline, now } = fixture;
+    timeline.add("t", toolOutput("TOKEN=tok-4f9a"), now());
+    timeline.flush();
+    expect(texts(fixture)).toEqual(["TOKEN="]);
+    timeline.append("t", "2c7e\n", now());
+    timeline.commit(() => timeline.settle(now(), undefined));
+    expect(fixture.parsed()[0]).toMatchObject({ tool: { output: `TOKEN=${secretMark}\n` } });
+  });
+
+  test("shows a held tail whole in the next version when it turns out not to be a value", () => {
+    const fixture = setup();
+    const { timeline, now } = fixture;
+    timeline.add("a", agentText("see tok-4f"), now());
+    timeline.flush();
+    timeline.append("a", "zz", now());
+    timeline.flush();
+    expect(texts(fixture)).toEqual(["see ", "see tok-4fzz"]);
+  });
+
+  test("shows a held tail in the last version of the item, when it stops streaming", () => {
+    const fixture = setup();
+    const { timeline, now } = fixture;
+    timeline.add("a", agentText("a tok-4f"), now());
+    timeline.add("b", agentText("b tok-4f"), now());
+    timeline.flush();
+    expect(texts(fixture)).toEqual(["a ", "b "]);
+    expect(timeline.change("a", { ...agentText("a tok-4f"), streaming: false }, now())).toBe(
+      undefined,
+    );
+    timeline.commit(() => timeline.settle(now(), undefined));
+    expect(texts(fixture).slice(2)).toEqual(["a tok-4f", "b tok-4f"]);
+    expect(fixture.parsed().map((item) => (item.kind === "agent" ? item.text : ""))).toEqual([
+      "a tok-4f",
+      "b tok-4f",
+    ]);
+  });
+
+  test("keeps the whole text, so that a piece that completes the value is found", () => {
+    const fixture = setup();
+    const { timeline, now } = fixture;
+    timeline.add("a", agentText("tok"), now());
+    timeline.flush();
+    for (const piece of ["-4f", "9a2", "c7e"]) {
+      timeline.append("a", piece, now());
+      timeline.flush();
+    }
+    expect(texts(fixture)).toEqual(["", "", "", secretMark]);
+  });
+
+  test("leaves a tool output cut for its length without part of a value, however it ends", () => {
+    const long = "q9".repeat(200);
+    const fixture = setup([long]);
+    const { timeline, now } = fixture;
+    const output = `${"a".repeat(maxContentBytes + 10)}${long}${"b".repeat(maxContentBytes - 300)}`;
+    timeline.add("t", toolOutput(null), now());
+    timeline.append("t", `${output}${long.slice(0, 150)}`, now());
+    timeline.flush();
+    fixture.clock.time += largeItemIntervalMs;
+    timeline.append("t", long.slice(150), now());
+    timeline.flush();
+    timeline.commit(() => timeline.settle(now(), undefined));
+    expect(fixture.published).toHaveLength(3);
+    expect(everythingHeld(fixture)).not.toContain("q9q9");
+    const [item] = fixture.parsed();
+    if (item?.kind !== "tool" || !("output" in item.tool)) throw new Error("expected output");
+    expect(item.tool.outputTruncated).toBe(true);
+    expect(item.tool.output?.endsWith(`b${secretMark}`)).toBe(true);
+  });
+
+  test("with nothing given, holds nothing back", () => {
+    const fixture = setup([]);
+    const { timeline, now } = fixture;
+    timeline.add("a", agentText("tok-4f9a"), now());
+    timeline.flush();
+    timeline.append("a", "2c7e", now());
+    timeline.flush();
+    expect(texts(fixture)).toEqual(["tok-4f9a", "tok-4f9a2c7e"]);
   });
 });
 

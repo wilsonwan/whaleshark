@@ -111,6 +111,11 @@ export interface TimelineOptions {
    * unchanged.
    */
   scrub?: (content: ItemContent) => ItemContent;
+  /**
+   * Leaves out of a version of an item that is still growing what could be the start of a value
+   * `scrub` replaces. It runs on a copy, so that the timeline keeps the whole text.
+   */
+  withhold?: (content: ItemContent) => ItemContent;
 }
 
 /** A batch of versions, committed together. */
@@ -468,7 +473,15 @@ export class Timeline {
     entry.seq ??= rev;
     entry.lastWritten = now;
     entry.size = jsonBytes(entry.content);
-    const item = { id: entry.id, seq: entry.seq, rev, time: entry.time, ...entry.content };
+    const growing =
+      entry.open &&
+      (entry.content.kind === "agent" ||
+        entry.content.kind === "thinking" ||
+        entry.content.kind === "tool");
+    const shown = growing
+      ? (this.#options.withhold?.(entry.content) ?? entry.content)
+      : entry.content;
+    const item = { id: entry.id, seq: entry.seq, rev, time: entry.time, ...shown };
     return {
       seq: entry.seq,
       id: entry.id,

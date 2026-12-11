@@ -958,6 +958,7 @@ export class Sessions implements ToolSessions {
       fail: this.#escalate,
       publish: (batch) => feed.publish(batch),
       scrub: (content) => secrets.scrubContent(content),
+      withhold: (content) => secrets.withheld(content),
     });
     return {
       record,

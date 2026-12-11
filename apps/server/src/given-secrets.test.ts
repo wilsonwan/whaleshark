@@ -74,7 +74,8 @@ describe("scrubbing text", () => {
     expect(holding("abcd", "abcdef").scrub("xabcdefg")).toBe(`x${secretMark}g`);
   });
 
-  test("counts matches that overlap or run into each other as one, so no end of a value stays", () => {
+  test("counts matches that overlap as one, so no end of a value stays, and keeps matches that touch apart", () => {
+    expect(holding("abcd").scrub("abcdabcd")).toBe(`${secretMark}${secretMark}`);
     expect(holding("abcdef", "cdefgh").scrub("abcdefgh")).toBe(secretMark);
     expect(holding("aaaa").scrub("xaaaaaay")).toBe(`x${secretMark}y`);
     expect(holding("alpha-1234", "1234-beta").scrub("alpha-1234-beta")).toBe(secretMark);
@@ -178,6 +179,73 @@ describe("scrubbing an item's content", () => {
       expect(itemContentSchema.safeParse(approval).success).toBe(true);
     },
   );
+});
+
+describe("the end of a text that could be the start of a value", () => {
+  test.each([
+    ["the whole text, when it is the start", "tok-4f", 6],
+    ["only the longest suffix that is a start", "see tok-4f9a", 8],
+    ["nothing, when no suffix is a start", "see tok-4fzz", 0],
+    ["nothing, for the whole value", `see ${value}`, 0],
+    ["one character", "see t", 1],
+    ["nothing, for an empty text", "", 0],
+  ])("is %s", (_name, text, held) => {
+    expect(holding(value).heldTail(text)).toBe(held);
+  });
+
+  test("finds a start that overlaps itself, as the longest suffix", () => {
+    expect(holding("aaab").heldTail("xaa")).toBe(2);
+    expect(holding("abababc").heldTail("xababab")).toBe(6);
+    expect(holding("abababc").heldTail("xabababab")).toBe(6);
+  });
+
+  test("covers the value as written inside a JSON string and as quote writes it", () => {
+    expect(holding(awkward).heldTail("x pa")).toBe(2);
+    expect(holding(awkward).heldTail('x pa\\"ss')).toBe(6);
+    expect(holding(awkward).heldTail(`x ${quote(awkward).slice(1, 8)}`)).toBeGreaterThanOrEqual(6);
+  });
+
+  test("takes the longest start of any of the values", () => {
+    expect(holding(value, "other-value").heldTail("x tok-4 oth")).toBe(3);
+    expect(holding(value, "other-value").heldTail("x oth tok-4")).toBe(5);
+  });
+
+  test("holds nothing when nothing is given or the values were forgotten", () => {
+    const secrets = holding(value);
+    secrets.forget(1);
+    expect(secrets.heldTail("tok-4f")).toBe(0);
+    expect(new GivenSecrets().heldTail("tok-4f")).toBe(0);
+  });
+
+  test("is left out of every string of the content, except a kind, a state or an id", () => {
+    const content: ItemContent = {
+      kind: "tool",
+      tool: {
+        kind: "command",
+        command: "echo tok-",
+        output: "TOKEN=tok-4f",
+        outputTruncated: false,
+        exitCode: null,
+      },
+      status: "running",
+      duration: null,
+    };
+    const secrets = holding(value);
+    expect(secrets.withheld(content)).toEqual({
+      ...content,
+      tool: { ...content.tool, command: "echo ", output: "TOKEN=" },
+    });
+    expect(holding("toolbox", "running-late").withheld(content)).toMatchObject({
+      kind: "tool",
+      status: "running",
+    });
+    expect((content as { tool: { output: string } }).tool.output).toBe("TOKEN=tok-4f");
+  });
+
+  test("returns the content itself when nothing is held", () => {
+    const content: ItemContent = { kind: "notice", text: "tok-4f" };
+    expect(new GivenSecrets().withheld(content)).toBe(content);
+  });
 });
 
 describe("what the holder shows", () => {

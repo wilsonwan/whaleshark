@@ -22,6 +22,7 @@ const structural: ReadonlySet<string> = new Set([
 export class GivenSecrets {
   #values = new Map<number, string[]>();
   #forms: string[] = [];
+  #failures: number[][] = [];
 
   count(adapter: number): number {
     return this.#values.get(adapter)?.length ?? 0;
@@ -29,17 +30,22 @@ export class GivenSecrets {
 
   add(adapter: number, value: string): void {
     this.#values.set(adapter, [...(this.#values.get(adapter) ?? []), value]);
-    this.#forms = formsOf([...this.#values.values()].flat());
+    this.#rebuild();
   }
 
   forget(adapter: number): void {
     if (!this.#values.delete(adapter)) return;
+    this.#rebuild();
+  }
+
+  #rebuild(): void {
     this.#forms = formsOf([...this.#values.values()].flat());
+    this.#failures = this.#forms.map(failureOf);
   }
 
   /**
    * The text with each held value, as written raw, inside a JSON string or by `quote` in `log.ts`,
-   * replaced by `[secret]`. Overlapping or adjacent matches become one `[secret]`, and scrubbing
+   * replaced by `[secret]`. Overlapping matches become one `[secret]`, and scrubbing
    * text a second time changes nothing. Takes time in step with the text times the number of forms:
    * at most 3 for each of at most 8 values in each adapter session.
    */
@@ -93,17 +99,50 @@ export class GivenSecrets {
    */
   scrubContent(content: ItemContent): ItemContent {
     if (this.#forms.length === 0) return content;
-    return this.#scrubValue(content) as ItemContent;
+    return this.#mapStrings(content, (text) => this.scrub(text)) as ItemContent;
   }
 
-  #scrubValue(value: unknown): unknown {
-    if (typeof value === "string") return this.scrub(value);
-    if (Array.isArray(value)) return value.map((each) => this.#scrubValue(each));
+  /**
+   * How many characters at the end of the text could be the start of a held value: the longest
+   * suffix that is a proper, non-empty prefix of a value, as written raw, inside a JSON string or
+   * by `quote`. Takes time in step with the number of forms times their lengths.
+   */
+  heldTail(text: string): number {
+    let held = 0;
+    for (const [index, form] of this.#forms.entries()) {
+      if (form.length < 2) continue;
+      const failure = this.#failures[index] as number[];
+      const tail = text.slice(-(form.length - 1));
+      let matched = 0;
+      for (let at = 0; at < tail.length; at++) {
+        while (matched > 0 && form[matched] !== tail[at]) matched = failure[matched - 1] as number;
+        if (form[matched] === tail[at]) matched++;
+      }
+      held = Math.max(held, matched);
+    }
+    return held;
+  }
+
+  /**
+   * The content with the end of every string that could be the start of a held value left out,
+   * except keys and fields that name a kind, a state or an id. The text left out is the text
+   * `heldTail` counts.
+   */
+  withheld(content: ItemContent): ItemContent {
+    if (this.#forms.length === 0) return content;
+    return this.#mapStrings(content, (text) =>
+      text.slice(0, text.length - this.heldTail(text)),
+    ) as ItemContent;
+  }
+
+  #mapStrings(value: unknown, change: (text: string) => string): unknown {
+    if (typeof value === "string") return change(value);
+    if (Array.isArray(value)) return value.map((each) => this.#mapStrings(each, change));
     if (typeof value !== "object" || value === null) return value;
     return Object.fromEntries(
       Object.entries(value).map(([key, each]) => [
         key,
-        typeof each === "string" && structural.has(key) ? each : this.#scrubValue(each),
+        typeof each === "string" && structural.has(key) ? each : this.#mapStrings(each, change),
       ]),
     );
   }
@@ -118,4 +157,14 @@ function formsOf(values: readonly string[]): string[] {
     forms.add(quote(value, Infinity).slice(1, -1));
   }
   return [...forms];
+}
+
+function failureOf(form: string): number[] {
+  const failure: number[] = [0];
+  for (let at = 1, matched = 0; at < form.length; at++) {
+    while (matched > 0 && form[at] !== form[matched]) matched = failure[matched - 1] as number;
+    if (form[at] === form[matched]) matched++;
+    failure.push(matched);
+  }
+  return failure;
 }
