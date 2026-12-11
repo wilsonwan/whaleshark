@@ -331,6 +331,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     "git.push": (params) => gitWriter.push(params),
     "files.list": (params) => files.list(params),
     "files.read": (params) => files.read(params),
+    "files.find": (params) => files.find(params),
     "files.search": async (params, call) => {
       const search = new AbortController();
       call.subscribe(searchStream, () =>

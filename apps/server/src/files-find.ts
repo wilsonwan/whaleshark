@@ -1,0 +1,329 @@
+import { errorCode, isGitPath, maxPathLength } from "@whaleshark/protocol";
+import { Abandoned, pathRefusal, type FileCall } from "./files-call.ts";
+import type { EntryKind, OpenFolder } from "./files-system.ts";
+import type { GitOutput } from "./git-run.ts";
+import { MethodError } from "./method-error.ts";
+import type { SessionClock } from "./timeline.ts";
+
+export const maxListedPaths = 200_000;
+/** Counted in UTF-8 bytes: Git's output, or the paths of files and folders a walk read. */
+export const maxListedBytes = 32 * 1024 * 1024;
+/** Listings held at once, being made or kept. */
+export const maxHeldListings = 8;
+/** From when a listing is made. */
+export const listingKeptMs = 10_000;
+
+export interface FileListing {
+  readonly paths: readonly string[];
+  /** False when the listing stopped at a limit. */
+  readonly complete: boolean;
+}
+
+const gitlinkMode = "160000";
+const outsideWorkTree = /not a git repository|must be run in a work tree/;
+const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+function decode(bytes: Uint8Array): string | undefined {
+  try {
+    return strictUtf8.decode(bytes);
+  } catch {
+    return undefined;
+  }
+}
+
+function withinCharacters(text: string, max: number): boolean {
+  if (text.length <= max) return true;
+  let count = 0;
+  for (const _ of text) {
+    if (++count > max) return false;
+  }
+  return true;
+}
+
+function isListable(path: string): boolean {
+  return isGitPath(path) && withinCharacters(path, maxPathLength);
+}
+
+class Collector {
+  readonly paths: string[] = [];
+  complete = true;
+  #read = 0;
+  #bytes = 0;
+
+  /** Counts one more path read, or stops the listing at the limit. */
+  read(): boolean {
+    if (this.#read === maxListedPaths) {
+      this.complete = false;
+      return false;
+    }
+    this.#read++;
+    return true;
+  }
+
+  /** Holds `bytes` more of paths, or stops the listing at the limit. */
+  hold(bytes: number): boolean {
+    if (this.#bytes + bytes > maxListedBytes) {
+      this.complete = false;
+      return false;
+    }
+    this.#bytes += bytes;
+    return true;
+  }
+
+  listing(): FileListing {
+    return { paths: this.paths, complete: this.complete };
+  }
+}
+
+/**
+ * Lists the files below the root: the ones Git reports as tracked or as untracked and not ignored
+ * when the root is in a Git work tree, otherwise every file found by walking the folders. A Git
+ * that fails, is missing or is busy gives the walk instead, after `fellBack` is told why.
+ */
+export async function listFiles(
+  call: FileCall,
+  fellBack: (reason: string) => void,
+): Promise<FileListing> {
+  let opened: OpenFolder;
+  try {
+    opened = await call.fs((system) => system.openFolder(call.root));
+  } catch (error) {
+    throw pathRefusal(error, "folder");
+  }
+  try {
+    await call.checkOpened(opened);
+    const fromGit = await gitListing(call, opened.path.toString());
+    if (fromGit.kind === "listed") return fromGit.listing;
+    if (fromGit.kind === "failed") fellBack(fromGit.reason);
+    return await walkListing(call, opened);
+  } finally {
+    await opened.close().catch(() => {});
+  }
+}
+
+type GitListing =
+  | { kind: "listed"; listing: FileListing }
+  | { kind: "outside" }
+  | { kind: "failed"; reason: string };
+
+type GitRun = { kind: "ran"; output: GitOutput } | Exclude<GitListing, { kind: "listed" }>;
+
+async function runListing(
+  call: FileCall,
+  cwd: string,
+  args: readonly string[],
+  maxStdout: number,
+): Promise<GitRun> {
+  let output: GitOutput;
+  try {
+    output = await call.git(cwd, args, maxStdout, { overflow: "cut" });
+  } catch (error) {
+    if (
+      error instanceof MethodError &&
+      (error.code === errorCode.gitUnavailable || error.code === errorCode.gitBusy)
+    ) {
+      return { kind: "failed", reason: error.code };
+    }
+    throw error;
+  }
+  if (output.code === 0 || output.cut) return { kind: "ran", output };
+  if (outsideWorkTree.test(output.stderr)) return { kind: "outside" };
+  return { kind: "failed", reason: errorCode.gitFailed };
+}
+
+async function gitListing(call: FileCall, cwd: string): Promise<GitListing> {
+  const collector = new Collector();
+  const tracked = await runListing(
+    call,
+    cwd,
+    ["ls-files", "-z", "--stage", "--cached"],
+    maxListedBytes,
+  );
+  if (tracked.kind !== "ran") return tracked;
+  let previous: string | undefined;
+  forEachRecord(tracked.output.stdout, collector, (record) => {
+    const tab = record.indexOf(0x09);
+    if (tab === -1 || record.toString("latin1", 0, record.indexOf(0x20)) === gitlinkMode) return;
+    const path = decode(record.subarray(tab + 1));
+    if (path === undefined || path === previous || !isListable(path)) return;
+    previous = path;
+    collector.paths.push(path);
+  });
+  if (tracked.output.cut) collector.complete = false;
+  if (!collector.complete) return { kind: "listed", listing: collector.listing() };
+  const room = maxListedBytes - tracked.output.stdout.length;
+  const untracked = await runListing(
+    call,
+    cwd,
+    ["ls-files", "-z", "--others", "--exclude-standard"],
+    room,
+  );
+  if (untracked.kind !== "ran") return untracked;
+  forEachRecord(untracked.output.stdout, collector, (record) => {
+    const path = decode(record);
+    if (path !== undefined && isListable(path)) collector.paths.push(path);
+  });
+  if (untracked.output.cut) collector.complete = false;
+  return { kind: "listed", listing: collector.listing() };
+}
+
+/** Each whole record of NUL-ended output, until the collector stops; a cut last one is left. */
+function forEachRecord(output: Buffer, collector: Collector, each: (record: Buffer) => void): void {
+  for (let at = 0, end = output.indexOf(0); end !== -1; at = end + 1, end = output.indexOf(0, at)) {
+    if (!collector.read()) return;
+    each(output.subarray(at, end));
+  }
+}
+
+async function walkListing(call: FileCall, root: OpenFolder): Promise<FileListing> {
+  const collector = new Collector();
+  const pending: string[] = [];
+  try {
+    await readFolder(call, root, "", pending, collector);
+  } catch (error) {
+    throw pathRefusal(error, "folder");
+  }
+  for (let next = pending.pop(); next !== undefined && collector.complete; next = pending.pop()) {
+    await readBelow(call, next, pending, collector);
+  }
+  return collector.listing();
+}
+
+async function readBelow(
+  call: FileCall,
+  path: string,
+  pending: string[],
+  collector: Collector,
+): Promise<void> {
+  let opened: OpenFolder;
+  try {
+    opened = await call.fs((system) => system.openFolder(call.entryPath(call.root, path)));
+  } catch (error) {
+    if (error instanceof Abandoned) throw error;
+    return;
+  }
+  try {
+    const real = decode(await call.checkOpened(opened));
+    if (real !== undefined) await readFolder(call, opened, real, pending, collector);
+  } catch (error) {
+    if (error instanceof Abandoned) throw error;
+  } finally {
+    await opened.close().catch(() => {});
+  }
+}
+
+async function readFolder(
+  call: FileCall,
+  opened: OpenFolder,
+  folder: string,
+  pending: string[],
+  collector: Collector,
+): Promise<void> {
+  for await (const entry of opened.entries()) {
+    if (call.abandoned) throw new Abandoned("The call timed out");
+    if (!collector.read()) return;
+    const name = decode(entry.name);
+    if (name === undefined) continue;
+    const path = folder === "" ? name : `${folder}/${name}`;
+    if (!isListable(path)) continue;
+    const kind = entry.kind ?? (await kindOf(call, opened.path, name));
+    const listed =
+      kind === "file" || (kind === "link" && (await linksToFile(call, opened.path, name)));
+    const entered = kind === "folder" && name !== "node_modules";
+    if (!listed && !entered) continue;
+    if (!collector.hold(Buffer.byteLength(path))) return;
+    if (listed) collector.paths.push(path);
+    else pending.push(path);
+  }
+}
+
+async function kindOf(
+  call: FileCall,
+  folder: Buffer,
+  name: string,
+): Promise<EntryKind | undefined> {
+  try {
+    return (await call.fs((system) => system.lstat(call.entryPath(folder, name)))).kind;
+  } catch (error) {
+    if (error instanceof Abandoned) throw error;
+    return undefined;
+  }
+}
+
+async function linksToFile(call: FileCall, folder: Buffer, name: string): Promise<boolean> {
+  try {
+    const real = await call.fs((system) => system.realPath(call.entryPath(folder, name)));
+    return (await call.fs((system) => system.lstat(real))).kind === "file";
+  } catch (error) {
+    if (error instanceof Abandoned) throw error;
+    return false;
+  }
+}
+
+interface Held {
+  listing: Promise<FileListing>;
+  owner: FileCall;
+  timer?: unknown;
+}
+
+/**
+ * The listings of folders by their real paths: one is shared by the requests for its folder while
+ * it is made, and kept for 10 seconds after. When one more is needed while 8 are held, the oldest
+ * kept one is let go.
+ */
+export class FileListings {
+  #clock: SessionClock;
+  #held = new Map<string, Held>();
+
+  constructor(clock: SessionClock) {
+    this.#clock = clock;
+  }
+
+  get size(): number {
+    return this.#held.size;
+  }
+
+  /**
+   * The listing of the call's root, made with the call when none is held. A request that shared a
+   * listing whose own call timed out makes a new one with its own call.
+   */
+  async get(call: FileCall, fellBack: (reason: string) => void): Promise<FileListing> {
+    const key = call.root.toString("latin1");
+    for (;;) {
+      const held = this.#held.get(key) ?? this.#start(key, call, fellBack);
+      try {
+        return await held.listing;
+      } catch (error) {
+        if (error instanceof Abandoned && held.owner !== call && !call.abandoned) continue;
+        throw error;
+      }
+    }
+  }
+
+  #start(key: string, call: FileCall, fellBack: (reason: string) => void): Held {
+    if (this.#held.size >= maxHeldListings) this.#letGoOldestKept();
+    const held: Held = { listing: listFiles(call, fellBack), owner: call };
+    this.#held.set(key, held);
+    held.listing.then(
+      () => {
+        if (this.#held.get(key) !== held) return;
+        held.timer = this.#clock.setTimeout(() => {
+          if (this.#held.get(key) === held) this.#held.delete(key);
+        }, listingKeptMs);
+      },
+      () => {
+        if (this.#held.get(key) === held) this.#held.delete(key);
+      },
+    );
+    return held;
+  }
+
+  #letGoOldestKept(): void {
+    for (const [key, held] of this.#held) {
+      if (held.timer === undefined) continue;
+      this.#clock.clearTimeout(held.timer);
+      this.#held.delete(key);
+      return;
+    }
+  }
+}

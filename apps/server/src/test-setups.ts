@@ -158,6 +158,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => ({
   "terminals.resize": noProjects,
   "terminals.close": noProjects,
   "files.search": noProjects,
+  "files.find": noProjects,
 });
 
 const [first] = migrations;
