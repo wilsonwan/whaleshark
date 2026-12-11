@@ -21,6 +21,7 @@ describe("usage errors exit with code 2 and print the usage text", () => {
     const { code } = await withTimeout(command.exited, 10_000, "the command to exit");
     expect(code).toBe(2);
     expect(command.stderr()).toContain("Usage: pnpm server <command> [options]");
+    expect(command.stderr()).toContain("Exiting with code 2");
   });
 });
 
