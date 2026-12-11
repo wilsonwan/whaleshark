@@ -5,7 +5,9 @@ import { Directory } from "./directory.ts";
 import type { FolderReader } from "./folders.ts";
 import { createHandlers, type Handlers } from "./methods.ts";
 import { migrations } from "./migrations.ts";
+import type { AgentAdapter } from "./adapter.ts";
 import { maxProjects } from "./projects.ts";
+import { maxSessions } from "./sessions.ts";
 import { clientHello } from "./test-support.ts";
 
 /** A database in memory, brought to the real migrations' version. */
@@ -23,6 +25,7 @@ export interface HandlerSetupOptions {
   home?: string;
   dataDir?: string;
   maxProjects?: number;
+  adapters?: readonly AgentAdapter[];
   log?: (line: string) => void;
 }
 
@@ -37,10 +40,18 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
       db: options.db ?? memoryDatabase(),
       dataDir: options.dataDir ?? "/nonexistent/home/.whaleshark",
       home: options.home ?? "/nonexistent/home",
+      uid: process.getuid?.() ?? 0,
       log: options.log ?? (() => {}),
+      onStop: () => {},
+      // A test that meets an error the server would exit for fails with it.
+      fail: (error) => {
+        throw error;
+      },
     },
     {
       maxProjects: options.maxProjects ?? maxProjects,
+      maxSessions,
+      adapters: options.adapters ?? [],
       ...(options.reader ? { reader: options.reader } : {}),
       ...(options.clock ? { clock: options.clock } : {}),
     },

@@ -1,0 +1,164 @@
+import type { DatabaseSync, StatementSync } from "node:sqlite";
+import { maxPageBytes, maxPageItems, type SessionState } from "@whaleshark/protocol";
+
+/** A session as it is stored. */
+export interface SessionRecord {
+  id: string;
+  project: string;
+  agent: string;
+  title: string;
+  state: SessionState;
+  created: number;
+  lastActivity: number;
+  /** The session's sequence number: the last `seq` or `rev` it gave. It only grows. */
+  seq: number;
+}
+
+/** A stored item: its JSON, with what the server reads without parsing it. */
+export interface StoredItem {
+  seq: number;
+  id: string;
+  rev: number;
+  /** Whether it is still streaming or running. */
+  open: boolean;
+  /** The whole item, encoded as JSON. */
+  body: string;
+}
+
+/** A page of a timeline, as stored: each item's JSON, oldest first. */
+export interface StoredPage {
+  bodies: string[];
+  older: boolean;
+}
+
+/**
+ * Runs a change in one transaction, started with `BEGIN IMMEDIATE`. When it or its commit fails,
+ * nothing is kept and the error goes on.
+ */
+export function inTransaction<T>(db: DatabaseSync, change: () => T): T {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = change();
+    db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    try {
+      if (db.isTransaction) db.exec("ROLLBACK");
+    } catch {
+      // The error that ended the change is the one to report.
+    }
+    throw error;
+  }
+}
+
+/** The SQL of sessions and their timelines. It holds no state of its own. */
+export class SessionStore {
+  readonly db: DatabaseSync;
+  #insertSession: StatementSync;
+  #updateSession: StatementSync;
+  #insertItem: StatementSync;
+  #updateItem: StatementSync;
+  #page: StatementSync;
+
+  constructor(db: DatabaseSync) {
+    this.db = db;
+    this.#insertSession = db.prepare(
+      "INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    );
+    this.#updateSession = db.prepare(
+      "UPDATE sessions SET state = ?, last_activity = ?, seq = ? WHERE id = ?",
+    );
+    this.#insertItem = db.prepare(
+      "INSERT INTO timeline_items (session_id, seq, id, rev, open, body) VALUES (?, ?, ?, ?, ?, ?)",
+    );
+    this.#updateItem = db.prepare(
+      "UPDATE timeline_items SET rev = ?, open = ?, body = ? WHERE session_id = ? AND seq = ?",
+    );
+    this.#page = db.prepare(
+      "SELECT body FROM timeline_items WHERE session_id = ? AND seq < ? ORDER BY seq DESC",
+    );
+  }
+
+  /** Every stored session, in the order they started. */
+  sessions(): SessionRecord[] {
+    return this.db
+      .prepare(
+        "SELECT id, project_id, agent, title, state, created, last_activity, seq FROM sessions ORDER BY rowid",
+      )
+      .all()
+      .map((row) => ({
+        id: String(row.id),
+        project: String(row.project_id),
+        agent: String(row.agent),
+        title: String(row.title),
+        state: String(row.state) as SessionState,
+        created: Number(row.created),
+        lastActivity: Number(row.last_activity),
+        seq: Number(row.seq),
+      }));
+  }
+
+  insertSession(session: SessionRecord): void {
+    this.#insertSession.run(
+      session.id,
+      session.project,
+      session.agent,
+      session.title,
+      session.state,
+      session.created,
+      session.lastActivity,
+      session.seq,
+    );
+  }
+
+  updateSession(session: SessionRecord): void {
+    this.#updateSession.run(session.state, session.lastActivity, session.seq, session.id);
+  }
+
+  insertItem(sessionId: string, item: StoredItem): void {
+    this.#insertItem.run(sessionId, item.seq, item.id, item.rev, item.open ? 1 : 0, item.body);
+  }
+
+  updateItem(sessionId: string, item: StoredItem): void {
+    this.#updateItem.run(item.rev, item.open ? 1 : 0, item.body, sessionId, item.seq);
+  }
+
+  /** The items of a session that are still streaming or running. */
+  openItems(sessionId: string): StoredItem[] {
+    return this.db
+      .prepare(
+        "SELECT seq, id, rev, body FROM timeline_items WHERE session_id = ? AND open = 1 ORDER BY seq",
+      )
+      .all(sessionId)
+      .map((row) => ({
+        seq: Number(row.seq),
+        id: String(row.id),
+        rev: Number(row.rev),
+        open: true,
+        body: String(row.body),
+      }));
+  }
+
+  /**
+   * The newest items whose `seq` is below `before`, oldest first: at most 50, and at most 8 MiB of
+   * encoded items, but always one when there is any. Rows are read one at a time, newest first,
+   * so that no more than the page is held.
+   */
+  page(sessionId: string, before = Number.MAX_SAFE_INTEGER): StoredPage {
+    const bodies: string[] = [];
+    let bytes = 0;
+    let older = false;
+    for (const row of this.#page.iterate(sessionId, before)) {
+      const body = String(row.body);
+      // The commas between items count too.
+      const size = Buffer.byteLength(body) + 1;
+      if (bodies.length === maxPageItems || (bodies.length > 0 && bytes + size > maxPageBytes)) {
+        older = true;
+        break;
+      }
+      bodies.push(body);
+      bytes += size;
+    }
+    return { bodies: bodies.reverse(), older };
+  }
+}

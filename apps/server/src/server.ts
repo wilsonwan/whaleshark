@@ -8,7 +8,7 @@ import { prepareDataDir } from "./data-dir.ts";
 import { ExitError, exitCode, exitWith } from "./exit.ts";
 import { acquireLock } from "./lock.ts";
 import { log } from "./log.ts";
-import { isDamageError } from "./database.ts";
+import { isDamageError, isStorageError } from "./database.ts";
 import { Directory } from "./directory.ts";
 import { Machine, type HostNameSetup } from "./machine.ts";
 import type { Handlers, ServerParts } from "./methods.ts";
@@ -22,10 +22,21 @@ import {
   socketIdentity,
   type Listener,
 } from "./socket.ts";
-import { damagedDatabaseFailure, openStorage, stopSeen } from "./storage.ts";
+import {
+  damagedDatabaseFailure,
+  openStorage,
+  stopSeen,
+  unwritableDatabaseFailure,
+} from "./storage.ts";
 
 /** How often the server checks that its socket file is still the one it created. */
 const socketCheckMs = 1000;
+
+/**
+ * How long a stopping server waits for the work registered to finish when it stops, such as
+ * closing agents, so that it stops within its 5 seconds.
+ */
+const stopWorkMs = 3500;
 
 /**
  * What a server is built from. The production entry gives the real migrations, handlers and host
@@ -68,10 +79,14 @@ export async function runServer(dataDir: string, setup: ServerSetup): Promise<ne
 
 /**
  * Logs a failure and exits with its code: an ExitError's own, 7 for an error that says the
- * database is damaged, wherever it was found, and 1 for anything else.
+ * database is damaged and 4 for one that says it cannot be written, such as a full disk, wherever
+ * it was found, and 1 for anything else.
  */
 export function fail(error: unknown): never {
-  const failure = error instanceof ExitError ? error : damagedDatabaseFailure(error);
+  const failure =
+    error instanceof ExitError
+      ? error
+      : (damagedDatabaseFailure(error) ?? unwritableDatabaseFailure(error));
   if (failure) {
     log(failure.message);
     exitWith(failure.exitCode);
@@ -120,14 +135,26 @@ async function start(
   });
   machine.start();
   const stopWatchingMachine = machine.watch(hostName.checkIntervalMs);
+  const stopWork: (() => Promise<void>)[] = [];
   const pool = new ConnectionPool({
     app: serverApp,
     log,
-    // Building the handlers puts every stored project in the directory, after the machine.
-    handlers: handlers({ directory, db, dataDir: realDataDir, home: homedir(), log }),
-    // A damaged database ends the server with code 7, even when a method found it.
+    // Building the handlers settles the turns a stop or crash cut, and puts every stored project
+    // and then every stored session in the directory, after the machine.
+    handlers: handlers({
+      directory,
+      db,
+      dataDir: realDataDir,
+      home: homedir(),
+      uid,
+      log,
+      onStop: (close) => stopWork.push(close),
+      fail,
+    }),
+    // A damaged database ends the server with code 7, and one that cannot be written with code
+    // 4, even when a method found it.
     escalate: (error) => {
-      if (isDamageError(error)) fail(error);
+      if (isDamageError(error) || isStorageError(error)) fail(error);
     },
   });
   const listener = await listen(socketPath, (socket) => pool.accept(socket));
@@ -156,12 +183,36 @@ async function start(
       log(`Stopping after ${signal}`);
       clearInterval(watch);
       stopWatchingMachine();
-      stopListener(listener, pool, socketPath, isOurs, () => closeDatabase(db, storage.path));
-      lock.close();
-      log("Stopped");
-      process.exit(exitCode.stopped);
+      stopListener(listener, pool, socketPath, isOurs);
+      // The lock is kept until the agents are closed, so that no other server starts meanwhile.
+      void finishWork(stopWork).then(() => {
+        closeDatabase(db, storage.path);
+        lock.close();
+        log("Stopped");
+        process.exit(exitCode.stopped);
+      });
     },
   };
+}
+
+/** Runs the work registered for a stop, and waits for it within the time a stop has. */
+async function finishWork(work: readonly (() => Promise<void>)[]): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const all = Promise.all(
+    work.map((close) =>
+      close().catch((error: unknown) => {
+        log(`Stopping failed in part: ${error instanceof Error ? error.message : String(error)}`);
+      }),
+    ),
+  );
+  const late = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      log(`The work of the stop did not finish within ${stopWorkMs / 1000} seconds`);
+      resolve();
+    }, stopWorkMs);
+  });
+  await Promise.race([all, late]);
+  clearTimeout(timer);
 }
 
 /**
@@ -178,15 +229,14 @@ function closeDatabase(db: DatabaseSync, path: string): void {
 
 /**
  * Stops accepting connections, says `bye` to every client that can take it, closes every open
- * connection, closes the database and removes the socket file if it is still the one this server
- * created. It all runs in one turn of the event loop, so no connection is accepted once it begins.
+ * connection and removes the socket file if it is still the one this server created. It all runs
+ * in one turn of the event loop, so no connection is accepted once it begins.
  */
 function stopListener(
   listener: Listener,
   pool: ConnectionPool,
   socketPath: string,
   isOurs: () => boolean,
-  closeStorage: () => void,
 ): void {
   let ours = false;
   try {
@@ -195,7 +245,6 @@ function stopListener(
     log(`Cannot check the socket file ${socketPath}: ${String(error)}`);
   }
   pool.stop();
-  closeStorage();
   if (!ours) {
     log(
       `The socket file ${socketPath} is no longer the one this server created, so it is left alone`,

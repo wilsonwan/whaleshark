@@ -11,6 +11,16 @@ import {
   projectsRenameParamsSchema,
   projectsRenameResultSchema,
 } from "./projects.ts";
+import {
+  sessionsSendParamsSchema,
+  sessionsSendResultSchema,
+  sessionsStartParamsSchema,
+  sessionsStartResultSchema,
+  sessionsStopParamsSchema,
+  sessionsStopResultSchema,
+  timelineFetchParamsSchema,
+  timelineFetchResultSchema,
+} from "./sessions.ts";
 
 /** One entry of the method table: the schema of the method's params and of its result. */
 export interface MethodSpec {
@@ -40,6 +50,14 @@ export const methods = {
   "projects.add": { params: projectsAddParamsSchema, result: projectsAddResultSchema },
   /** Changes a project's name. */
   "projects.rename": { params: projectsRenameParamsSchema, result: projectsRenameResultSchema },
+  /** Starts a session in a project, with an agent. It starts no process. */
+  "sessions.start": { params: sessionsStartParamsSchema, result: sessionsStartResultSchema },
+  /** Sends a message to a session, which starts a turn. */
+  "sessions.send": { params: sessionsSendParamsSchema, result: sessionsSendResultSchema },
+  /** Stops a session's running turn. */
+  "sessions.stop": { params: sessionsStopParamsSchema, result: sessionsStopResultSchema },
+  /** Reads a page of a session's timeline. */
+  "timeline.fetch": { params: timelineFetchParamsSchema, result: timelineFetchResultSchema },
 } as const satisfies Record<string, MethodSpec>;
 
 export type MethodName = keyof typeof methods;

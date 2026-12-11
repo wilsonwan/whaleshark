@@ -17,6 +17,23 @@ const project = (seq: number, id: string, name: string, path: string) => ({
   data: { name, path },
 });
 
+const sessionId = "8e2d4c6a-1f3b-4a5c-9d7e-0b1c2d3e4f5a";
+const otherSessionId = "f1e2d3c4-b5a6-4978-8a9b-0c1d2e3f4a5b";
+const sessionData = (state: string, lastActivity = 1765450800000) => ({
+  project: apiId,
+  agent: "fake",
+  title: "",
+  state,
+  created: 1765450800000,
+  lastActivity,
+});
+const session = (seq: number, id: string, state: string, lastActivity?: number) => ({
+  kind: "session",
+  id,
+  seq,
+  data: sessionData(state, lastActivity),
+});
+
 /** Example params and results of `directory.subscribe`. */
 const directorySubscribe = {
   params: [
@@ -39,6 +56,19 @@ const directorySubscribe = {
         project(3, webId, "Payments", "/srv/build/web"),
       ],
     },
+    // A reset after a start with sessions: the machine, the projects, then every stored session.
+    {
+      epoch,
+      seq: 5,
+      reset: true,
+      entities: [
+        machine(1, "workstation"),
+        project(2, apiId, "api", "/home/ada/code/api"),
+        project(3, webId, "Payments", "/srv/build/web"),
+        session(4, sessionId, "done", 1765451100000),
+        session(5, otherSessionId, "stopped"),
+      ],
+    },
     // A catch-up: the machine was renamed after the client's cursor.
     { epoch, seq: 4, reset: false, entities: [machine(4, "workstation.lan")] },
     // A catch-up from the current cursor: nothing changed.
@@ -53,6 +83,14 @@ const directoryChanged = [
   { epoch, previous: 4, seq: 5, entities: [project(5, apiId, "api", "/home/ada/code/api")] },
   // A project was renamed: the change carries the whole entity.
   { epoch, previous: 5, seq: 6, entities: [project(6, apiId, "API server", "/home/ada/code/api")] },
+  // A session was started in a project.
+  { epoch, previous: 6, seq: 7, entities: [session(7, sessionId, "idle")] },
+  // The user sent it a message, so a turn runs.
+  { epoch, previous: 7, seq: 8, entities: [session(8, sessionId, "working", 1765451100000)] },
+  // The turn ended normally.
+  { epoch, previous: 8, seq: 9, entities: [session(9, sessionId, "done", 1765451100000)] },
+  // A turn failed.
+  { epoch, previous: 9, seq: 10, entities: [session(10, otherSessionId, "error")] },
 ];
 
 /** Example params and results of `folders.list`. */
@@ -139,6 +177,289 @@ const projectsRename = {
   result: [{ project: { id: apiId, name: "API server", path: "/home/ada/code/api" } }],
 };
 
+/** Example params and results of `sessions.start`. */
+const sessionsStart = {
+  params: [{ project: apiId, agent: "fake" }],
+  result: [{ session: { id: sessionId, data: sessionData("idle") } }],
+};
+
+/** Example params and results of `sessions.send`. */
+const sessionsSend = {
+  params: [
+    { session: sessionId, text: "Add a test for the folder browser" },
+    { session: sessionId, text: "default" },
+  ],
+  result: [{}],
+};
+
+/** Example params and results of `sessions.stop`. */
+const sessionsStop = { params: [{ session: sessionId }], result: [{}] };
+
+const at = 1765451100000;
+const author = "Fake agent";
+const model = "scripted";
+
+/** An item's id, `seq`, `rev` and `time`. */
+const envelope = (seq: number, rev = seq, time = at + seq) => ({
+  id: `item-${seq}`,
+  seq,
+  rev,
+  time,
+});
+
+/**
+ * Example items, one or more of every kind and tool kind, as `timeline.fetch` returns them. Each
+ * parses to itself.
+ */
+export const itemExamples: readonly unknown[] = [
+  { ...envelope(1), kind: "user", text: "Add a test for the folder browser" },
+  { ...envelope(2, 4), kind: "thinking", text: "The browser lists folders.", streaming: false },
+  {
+    ...envelope(3, 9),
+    kind: "agent",
+    author,
+    model,
+    text: 'I will add a test.\n\n```ts\nexpect(names).toEqual(["api"]);\n```',
+    streaming: false,
+  },
+  // A message still streaming in.
+  { ...envelope(5, 8), kind: "agent", author, model: null, text: "Running", streaming: true },
+  {
+    ...envelope(6, 12),
+    kind: "tool",
+    tool: {
+      kind: "command",
+      command: "pnpm test",
+      output: "✓ 12 tests passed\n",
+      outputTruncated: false,
+      exitCode: 0,
+    },
+    status: "done",
+    duration: 1042,
+  },
+  // A command whose output lost its oldest part to keep the item within 1 MiB.
+  {
+    ...envelope(7, 30),
+    kind: "tool",
+    tool: {
+      kind: "command",
+      command: "yes",
+      output: "y\ny\ny\n",
+      outputTruncated: true,
+      exitCode: null,
+    },
+    status: "cancelled",
+    duration: 61000,
+  },
+  {
+    ...envelope(10, 11),
+    kind: "tool",
+    tool: { kind: "read", path: "src/folders.ts", lines: { first: 10, last: 42 } },
+    status: "done",
+    duration: 3,
+  },
+  {
+    ...envelope(13),
+    kind: "tool",
+    tool: { kind: "read", path: "README.md", lines: null },
+    status: "running",
+    duration: null,
+  },
+  {
+    ...envelope(14, 15),
+    kind: "tool",
+    tool: {
+      kind: "search",
+      query: "FolderEntry",
+      path: "src",
+      results: 2,
+      output: "src/folders.ts:30\nsrc/client.ts:12\n",
+      outputTruncated: false,
+    },
+    status: "done",
+    duration: 18,
+  },
+  {
+    ...envelope(16, 17),
+    kind: "tool",
+    tool: {
+      kind: "search",
+      query: "unused",
+      path: null,
+      results: 0,
+      output: null,
+      outputTruncated: false,
+    },
+    status: "done",
+    duration: 9,
+  },
+  {
+    ...envelope(18, 19),
+    kind: "tool",
+    tool: {
+      kind: "fetch",
+      url: "https://example.com/docs",
+      output: "# Docs\n",
+      outputTruncated: false,
+    },
+    status: "done",
+    duration: 210,
+  },
+  {
+    ...envelope(20, 21),
+    kind: "tool",
+    tool: {
+      kind: "other",
+      name: "lookup_issue",
+      summary: "Look up issue 36",
+      input: '{"number":36}',
+      output: '{"state":"open"}',
+      outputTruncated: false,
+    },
+    status: "failed",
+    duration: 95,
+  },
+  {
+    ...envelope(22, 23),
+    kind: "tool",
+    tool: {
+      kind: "other",
+      name: "noop",
+      summary: null,
+      input: null,
+      output: null,
+      outputTruncated: false,
+    },
+    status: "cancelled",
+    duration: 4,
+  },
+  // An edit of every kind of change.
+  {
+    ...envelope(24, 25),
+    kind: "tool",
+    tool: {
+      kind: "edit",
+      changes: [
+        {
+          change: "added",
+          path: "src/new.ts",
+          binary: false,
+          hunks: [
+            {
+              oldStart: 0,
+              newStart: 1,
+              lines: [{ kind: "added", text: "export const answer = 42;" }],
+            },
+          ],
+          linesOmitted: 0,
+        },
+        {
+          change: "modified",
+          path: "src/folders.ts",
+          binary: false,
+          hunks: [
+            {
+              oldStart: 10,
+              newStart: 10,
+              lines: [
+                { kind: "context", text: "function list() {" },
+                { kind: "removed", text: "  return [];" },
+                { kind: "added", text: "  return entries;" },
+              ],
+            },
+          ],
+          linesOmitted: 0,
+        },
+        {
+          change: "deleted",
+          path: "src/old.ts",
+          binary: false,
+          hunks: [{ oldStart: 1, newStart: 0, lines: [{ kind: "removed", text: "old();" }] }],
+          linesOmitted: 0,
+        },
+        {
+          change: "renamed",
+          path: "src/after.ts",
+          oldPath: "src/before.ts",
+          binary: false,
+          hunks: [],
+          linesOmitted: 0,
+        },
+        { change: "modified", path: "assets/logo.png", binary: true, linesOmitted: 0 },
+      ],
+      changesOmitted: 0,
+    },
+    status: "done",
+    duration: 12,
+  },
+  // An edit that passed 1 MiB: lines were dropped from the end, and then whole changes.
+  {
+    ...envelope(26, 27),
+    kind: "tool",
+    tool: {
+      kind: "edit",
+      changes: [
+        {
+          change: "modified",
+          path: "data/large.json",
+          binary: false,
+          hunks: [{ oldStart: 1, newStart: 1, lines: [{ kind: "added", text: "[" }] }],
+          linesOmitted: 24999,
+        },
+      ],
+      changesOmitted: 2,
+    },
+    status: "done",
+    duration: 40,
+  },
+  { ...envelope(28), kind: "turn-end", outcome: "stopped" },
+  { ...envelope(29), kind: "turn-end", outcome: "interrupted" },
+  {
+    ...envelope(31),
+    kind: "turn-end",
+    outcome: "failed",
+    error: "The agent stopped unexpectedly with exit code 1",
+  },
+];
+
+/**
+ * Items this version cannot show, as a newer server might send them, and how they are read: by
+ * their `id`, `seq`, `rev` and `time` alone, as an unknown item.
+ */
+export const unknownItemExamples: readonly { item: unknown; read: unknown }[] = [
+  {
+    item: { ...envelope(40), kind: "request", request: "r1", question: "Continue?" },
+    read: { ...envelope(40), kind: "unknown" },
+  },
+  {
+    item: {
+      ...envelope(41, 42),
+      kind: "tool",
+      tool: { kind: "read", path: "a.ts", lines: null },
+      status: "declined",
+      duration: null,
+    },
+    read: { ...envelope(41, 42), kind: "unknown" },
+  },
+];
+
+/** Example params and results of `timeline.fetch`. */
+const timelineFetch = {
+  params: [
+    { session: sessionId },
+    { session: sessionId, before: 24 },
+    { session: sessionId, before: 1 },
+  ],
+  result: [
+    // The newest page of a short timeline: every item, with none before.
+    { items: itemExamples, older: false },
+    // A page with older items before it.
+    { items: itemExamples.slice(0, 3), older: true },
+    // A session with no items, or no items before `before`.
+    { items: [], older: false },
+  ],
+};
+
 /** A reply with an error, for the examples. */
 const refusal = (id: number, code: string, message: string) => ({
   type: "reply",
@@ -181,6 +502,24 @@ const projectRefusals = [
     "Invalid params for projects.rename at params.name: expected 1 to 100 characters, with no control character, once trimmed",
   ),
   refusal(310, "not_found", "No project has the id 3b9e1f4a-0000-4000-8000-000000000000"),
+];
+
+/** Example refusals of the session methods. */
+const sessionRefusals = [
+  refusal(400, "not_found", "No project has the id 3b9e1f4a-0000-4000-8000-000000000000"),
+  refusal(401, "unknown_agent", 'This server has no agent with the id "claude"'),
+  refusal(
+    402,
+    "too_many_sessions",
+    "The server already holds 20000 sessions, its most, so no session can be started",
+  ),
+  refusal(403, "not_found", "No session has the id 8e2d4c6a-0000-4000-8000-000000000000"),
+  refusal(404, "session_busy", "The session is working on a turn, so it cannot take a message"),
+  refusal(
+    405,
+    "invalid_params",
+    "Invalid params for sessions.send at params.text: expected 1 to 100000 characters, not only white space",
+  ),
 ];
 
 function requests(method: MethodName, firstId: number, params: readonly unknown[]) {
@@ -228,6 +567,10 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("folders.list", 200, foldersList.params),
     ...requests("projects.add", 220, projectsAdd.params),
     ...requests("projects.rename", 240, projectsRename.params),
+    ...requests("sessions.start", 260, sessionsStart.params),
+    ...requests("sessions.send", 270, sessionsSend.params),
+    ...requests("sessions.stop", 280, sessionsStop.params),
+    ...requests("timeline.fetch", 290, timelineFetch.params),
   ],
   reply: [
     { type: "reply", id: 0, result: {} },
@@ -239,7 +582,12 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(200, foldersList.result),
     ...replies(220, projectsAdd.result),
     ...replies(240, projectsRename.result),
+    ...replies(260, sessionsStart.result),
+    ...replies(270, sessionsSend.result),
+    ...replies(280, sessionsStop.result),
+    ...replies(290, timelineFetch.result),
     ...projectRefusals,
+    ...sessionRefusals,
     {
       type: "reply",
       id: 42,
@@ -295,6 +643,10 @@ export const methodExamples: Record<
   "folders.list": foldersList,
   "projects.add": projectsAdd,
   "projects.rename": projectsRename,
+  "sessions.start": sessionsStart,
+  "sessions.send": sessionsSend,
+  "sessions.stop": sessionsStop,
+  "timeline.fetch": timelineFetch,
 };
 
 /** Example data of each event in the event table. */

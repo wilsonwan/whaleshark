@@ -37,19 +37,22 @@ Every message is a JSON object with a string `type`. Unknown fields are ignored 
 
 `error.code` is an open set. A reader that meets a code it does not know treats it as a failure with no further meaning, and shows its `message`.
 
-| `code`              | When                                                                                                                                           |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `unknown_method`    | The method is not in the server's method table.                                                                                                |
-| `invalid_params`    | The params do not match the method's schema. The message names the first path.                                                                 |
-| `internal`          | The method failed in the server.                                                                                                               |
-| `too_large`         | The reply would not fit in one frame.                                                                                                          |
-| `not_found`         | The path, or a folder on the way to it, does not exist. For `projects.rename`, no project has the id.                                          |
-| `not_a_folder`      | The path is a file or anything else that is not a folder.                                                                                      |
-| `permission_denied` | The user cannot list the folder, or cannot reach it.                                                                                           |
-| `not_allowed`       | The folder's real path is not valid UTF-8. For `projects.add`, it also holds a control character, or is the server's data folder or inside it. |
-| `already_added`     | A project already has the folder's real path.                                                                                                  |
-| `too_many_projects` | The server already holds its most projects, 1,000.                                                                                             |
-| `timed_out`         | A listing, or the checks of `projects.add`, were not finished 10 seconds after the request arrived.                                            |
+| `code`              | When                                                                                                                                                                                                         |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `unknown_method`    | The method is not in the server's method table.                                                                                                                                                              |
+| `invalid_params`    | The params do not match the method's schema. The message names the first path.                                                                                                                               |
+| `internal`          | The method failed in the server.                                                                                                                                                                             |
+| `too_large`         | The reply would not fit in one frame.                                                                                                                                                                        |
+| `not_found`         | The path, or a folder on the way to it, does not exist. For `projects.rename` and `sessions.start`, no project has the id. For `sessions.send`, `sessions.stop` and `timeline.fetch`, no session has the id. |
+| `not_a_folder`      | The path is a file or anything else that is not a folder.                                                                                                                                                    |
+| `permission_denied` | The user cannot list the folder, or cannot reach it.                                                                                                                                                         |
+| `not_allowed`       | The folder's real path is not valid UTF-8. For `projects.add`, it also holds a control character, or is the server's data folder or inside it.                                                               |
+| `already_added`     | A project already has the folder's real path.                                                                                                                                                                |
+| `too_many_projects` | The server already holds its most projects, 1,000.                                                                                                                                                           |
+| `timed_out`         | A listing, or the checks of `projects.add`, were not finished 10 seconds after the request arrived.                                                                                                          |
+| `unknown_agent`     | No agent on this server has the id. For `sessions.send`, this includes a stored session whose agent this server does not offer.                                                                              |
+| `session_busy`      | A `sessions.send` while the session is `working`.                                                                                                                                                            |
+| `too_many_sessions` | The server already holds its most sessions, 20,000.                                                                                                                                                          |
 
 Every `message` is written for people, and names the folder where there is one.
 
@@ -94,13 +97,17 @@ The server also treats any message of a known type other than `hello` before the
 
 ## Methods and events
 
-| Method                | Params                                                                        | Result                                                                                             |
-| --------------------- | ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `ping`                | None.                                                                         | An empty object. It checks that the connection is alive and that the server answers.               |
-| `directory.subscribe` | `cursor`, optional: `epoch` and `seq`.                                        | `epoch` and `seq`: the directory's current cursor. `reset`: a boolean. `entities`: an array.       |
-| `folders.list`        | `path`, optional: a path. `hidden`, optional: a boolean, `false` when absent. | `path`, `parent`, `home`, `project`, optional, `entries` and `truncated`. See [Folders](#folders). |
-| `projects.add`        | `path`: a path.                                                               | `project`: the new project's `id`, `name` and `path`. See [Projects](#projects).                   |
-| `projects.rename`     | `id`: a project's id. `name`: the new name.                                   | `project`: the project's `id`, `name` and `path`, after the change.                                |
+| Method                | Params                                                                           | Result                                                                                             |
+| --------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `ping`                | None.                                                                            | An empty object. It checks that the connection is alive and that the server answers.               |
+| `directory.subscribe` | `cursor`, optional: `epoch` and `seq`.                                           | `epoch` and `seq`: the directory's current cursor. `reset`: a boolean. `entities`: an array.       |
+| `folders.list`        | `path`, optional: a path. `hidden`, optional: a boolean, `false` when absent.    | `path`, `parent`, `home`, `project`, optional, `entries` and `truncated`. See [Folders](#folders). |
+| `projects.add`        | `path`: a path.                                                                  | `project`: the new project's `id`, `name` and `path`. See [Projects](#projects).                   |
+| `projects.rename`     | `id`: a project's id. `name`: the new name.                                      | `project`: the project's `id`, `name` and `path`, after the change.                                |
+| `sessions.start`      | `project`: a project's id. `agent`: an agent's id.                               | `session`: the new session's `id` and `data`, as in the directory. See [Sessions](#sessions).      |
+| `sessions.send`       | `session`: a session's id. `text`: the user's message.                           | An empty object.                                                                                   |
+| `sessions.stop`       | `session`: a session's id.                                                       | An empty object.                                                                                   |
+| `timeline.fetch`      | `session`: a session's id. `before`, optional: a `seq`, an integer of 1 or more. | `items` and `older`. See [Fetching a timeline](#fetching-a-timeline).                              |
 
 | Event               | Data                                                                                                                        |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------- |
@@ -119,10 +126,11 @@ The directory is the latest state of each entity the server owns. A client subsc
 - `data` is the entity's whole latest state. A change always carries the whole entity, never a part of it.
 - A reader validates `kind`, `id`, `seq` and `data` on every entity, whatever its kind, and validates `data` against the schema of its kind.
 
-| `kind`    | `data`                                                                                                  | Notes                                                                                                                                                                                                                                                                                                                                                                                 |
-| --------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `machine` | `name`: the machine's host name, a string of 1 to 255 characters.                                       | Exactly one, the machine the server runs on. Its `id` is random and made at each start. It is never removed.                                                                                                                                                                                                                                                                          |
-| `project` | `name`: the project's name, 1 to 100 characters. `path`: the folder's real path, 1 to 4,096 characters. | A folder on the server's machine, added by the user. Its `id` is random, made when it is added, and never changes. No two projects have the same `path`, and a `path` holds no character from U+0000 to U+001F or U+007F; two may have the same `name`. None is removed in this version. At most 1,000 exist, which with the rule on `path` keeps the snapshot below the frame limit. |
+| `kind`    | `data`                                                                                                                                                                                                                                                                                           | Notes                                                                                                                                                                                                                                                                                                                                                                                      |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `machine` | `name`: the machine's host name, a string of 1 to 255 characters.                                                                                                                                                                                                                                | Exactly one, the machine the server runs on. Its `id` is random and made at each start. It is never removed.                                                                                                                                                                                                                                                                               |
+| `project` | `name`: the project's name, 1 to 100 characters. `path`: the folder's real path, 1 to 4,096 characters.                                                                                                                                                                                          | A folder on the server's machine, added by the user. Its `id` is random, made when it is added, and never changes. No two projects have the same `path`, and a `path` holds no character from U+0000 to U+001F or U+007F; two may have the same `name`. None is removed in this version. At most 1,000 exist, which with the rule on `path` keeps the snapshot below the frame limit.      |
+| `session` | `project`: the project's id. `agent`: the agent's id. `title`: a string, empty in this version. `state`: `idle`, `working`, `done`, `stopped` or `error`. `created`: when it started, in milliseconds since the epoch. `lastActivity`: when the user last sent it a message, or when it started. | A conversation with an agent in a project. Its `id` is random, made when it starts, and never changes. None is removed in this version. At most 20,000 exist, which with the limits on projects keeps the snapshot below the frame limit. A client that meets a `state` it does not know treats the session as `idle`; the package's schema reads it as `idle`. See [Sessions](#sessions). |
 
 ### Epoch, sequence numbers and cursors
 
@@ -228,6 +236,88 @@ A project is a folder on the server's machine, stored by its real path. The serv
 `projects.rename` changes a project's name. The name is trimmed, and must then be 1 to 100 characters with no control character, or the request fails with `invalid_params`. An unknown id fails with `not_found`. A name equal to the current one changes nothing: there is no new `seq`, and the reply is the same as for a change.
 
 Adding a project, and renaming one to a different name, are each one change to the directory. The change is made before the reply is sent, so a subscriber on the same connection receives `directory.changed` before the reply.
+
+## Sessions
+
+A session is a conversation with one agent, in one project's folder. The server owns it, runs its agent, and keeps its timeline. A client sees sessions only through the directory, as entities of the kind `session`, and reads a timeline with `timeline.fetch`. Closing a client stops nothing.
+
+| `state`   | Meaning                                                                      |
+| --------- | ---------------------------------------------------------------------------- |
+| `idle`    | Started, and no turn has run yet.                                            |
+| `working` | A turn is running.                                                           |
+| `done`    | The last turn ended normally.                                                |
+| `stopped` | The last turn was stopped by the user, or cut by a server stop or crash.     |
+| `error`   | The last turn failed, or the agent could not start or ended during the turn. |
+
+A later version adds a state by growth. A client that meets a `state` it does not know treats the session as `idle`, and `sessionStateSchema` reads it as `idle`.
+
+- `sessions.start` creates a session as `idle`, with no items. It starts no agent. It fails with `not_found` for an unknown project, `unknown_agent` for an agent the server does not offer, and `too_many_sessions` when the server already holds 20,000 sessions.
+- `sessions.send` takes `text` of 1 to 100,000 characters, counted as Unicode code points, that is not only white space; other text fails with `invalid_params`. It adds a `user` item with the text, sets `lastActivity` to now and the state to `working`, and then starts the turn. A send while the session is `working` fails with `session_busy`, so only one turn runs at a time.
+- `sessions.stop` on a `working` session asks the agent to end its turn. The reply comes once the turn has ended, as `stopped`, which is within 6 seconds. On a session that is not `working` it changes nothing and succeeds.
+- Each change to a session is one directory change, made before the reply, so a subscriber on the same connection sees it first.
+- A turn cut by a server stop or crash is settled when the server next starts: its open items close, an `interrupted` turn end is added, and the session is `stopped`. Nothing resumes on its own; the next send starts a new turn.
+
+## Timeline items
+
+A session's timeline is a list of items. Every item has these fields:
+
+| Field  | Meaning                                                                                                  |
+| ------ | -------------------------------------------------------------------------------------------------------- |
+| `id`   | A string of 1 to 100 characters, made by the server, unique within its session.                          |
+| `seq`  | The session's sequence number when the item was added. It places the item, which never moves.            |
+| `rev`  | The session's sequence number when this version was written. The first version has `rev` equal to `seq`. |
+| `time` | When the item was added, in milliseconds since the epoch.                                                |
+| `kind` | One of the kinds below.                                                                                  |
+
+An item is never removed, and its `seq` never changes. A newer version of it has a higher `rev`, and the higher `rev` wins.
+
+| `kind`     | Fields                                                                                                                                                                          |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `user`     | `text`.                                                                                                                                                                         |
+| `agent`    | `author`: the agent's display name. `model`: a model label, or `null`. `text`. `streaming`: a boolean.                                                                          |
+| `thinking` | `text`: the agent's thinking, as it reports it. `streaming`: a boolean.                                                                                                         |
+| `tool`     | `tool`: an object described below. `status`: `running`, `done`, `failed` or `cancelled`. `duration`: how long it ran, in milliseconds, once it is no longer running, or `null`. |
+| `turn-end` | `outcome`: `stopped`, `interrupted` or `failed`. `error`: a string, present only when `outcome` is `failed`.                                                                    |
+
+A turn that ends normally has no `turn-end` item.
+
+| `tool.kind` | Fields                                                                                                                          |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `command`   | `command`. `output`, or `null`. `outputTruncated`: a boolean. `exitCode`: an integer, or `null`.                                |
+| `edit`      | `changes`: one or more file changes. `changesOmitted`: how many changes were left out, 0 or more.                               |
+| `read`      | `path`. `lines`: an object with `first` and `last`, or `null` for the whole file.                                               |
+| `search`    | `query`. `path`, or `null`. `results`: an integer, or `null`. `output`, or `null`. `outputTruncated`.                           |
+| `fetch`     | `url`. `output`, or `null`. `outputTruncated`.                                                                                  |
+| `other`     | `name`: the tool's name as the agent gave it. `summary`, or `null`. `input`, or `null`. `output`, or `null`. `outputTruncated`. |
+
+A file change has `change`: `added`, `modified`, `deleted` or `renamed`; `path`; `oldPath`, present only for `renamed`; `binary`, a boolean; `hunks`, present only when `binary` is `false`, each with `oldStart`, `newStart` and `lines`, each line with `kind`, which is `context`, `added` or `removed`, and `text`; and `linesOmitted`, how many of its lines were left out, 0 or more.
+
+- Every field listed is present, with `null` where the table allows it, except `error` and `oldPath`, which are present only where the tables say.
+- The schemas reject `error` on an outcome other than `failed` and its absence on `failed`, `oldPath` on a change that is not a rename and its absence on one, and `hunks` on a binary change or their absence on a change that is not binary.
+- `src/examples.ts` has an example of every kind and tool kind, in `itemExamples`.
+
+### Unknown items
+
+A client that meets an item whose `kind` it does not know, or whose fields do not match the schema of its kind, such as a `status` value added later, keeps the item by its `id`, `seq`, `rev` and `time`, and treats it as an item it cannot show. It never fails the message that carried it. `timelineItemSchema` yields such an item as a distinct case, with `kind` set to `"unknown"`. An item whose `id`, `seq`, `rev` or `time` is missing or wrong is broken, and fails the message. `unknownItemExamples` in `src/examples.ts` shows what each example reads as.
+
+### Sizes
+
+- Every item, encoded as JSON, is at most 1 MiB (1,048,576 bytes). The server keeps every version within this limit:
+  - An `agent` or `thinking` item whose text would pass the limit is finished, with `streaming` set to `false`, and the text goes on in a new item of the same kind, author and model. No text is lost: a client joins the two by their order.
+  - Output that would pass the limit loses its oldest part, and `outputTruncated` becomes `true`.
+  - Changes that would pass the limit lose lines from the end of their hunks, change by change from the last, and each change's `linesOmitted` says how many of its lines went. When they still do not fit with no hunks at all, the last changes go, and `changesOmitted` says how many.
+  - Any other string, such as a command line, a path, an input or an error, is cut to 65,536 characters, ending with `…`.
+- `sessions.send` takes at most 100,000 characters, so a user message always fits.
+
+## Fetching a timeline
+
+`timeline.fetch` reads a session's timeline, newest first, a page at a time. With no `before`, it returns the newest items; with `before`, the newest items whose `seq` is below it.
+
+- `items` are oldest first, each in its latest version.
+- A page holds at most 50 items and at most 8 MiB of encoded items, and always at least one item when there are any.
+- `older` is `true` when items before the first one exist. A client reads further back by passing the first item's `seq` as the next `before`.
+- A session with no items, or `before` set to 1, gives an empty list and `older` `false`.
+- Every version is committed before any client can read it, so a fetch is the truth about a timeline.
 
 ## Growth
 

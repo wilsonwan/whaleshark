@@ -19,6 +19,29 @@ export const maxProjectNameLength = 100;
 /** An entity's `id`: 1 to 200 characters, opaque to clients. */
 export const entityIdSchema = boundedText(maxEntityIdLength);
 
+/** The longest agent id, in characters. */
+export const maxAgentIdLength = 64;
+
+/** An agent's id: a lowercase ASCII word of 1 to 64 characters, such as `fake`. */
+export const agentIdSchema = z
+  .string()
+  .regex(/^[a-z][a-z0-9]*$/, "expected a lowercase ASCII word")
+  .max(maxAgentIdLength);
+
+/** The states of a session this version knows. A later version adds a state by growth. */
+export const sessionStates = ["idle", "working", "done", "stopped", "error"] as const;
+export type SessionState = (typeof sessionStates)[number];
+
+/**
+ * A session's state as a client reads it. A state this version does not know is read as `idle`,
+ * so that an older client meets a newer server's states without failing.
+ */
+export const sessionStateSchema = z
+  .string()
+  .transform((state): SessionState =>
+    (sessionStates as readonly string[]).includes(state) ? (state as SessionState) : "idle",
+  );
+
 /**
  * The entity kinds: the schema of each kind's `data`. A later version adds a kind by adding an
  * entry, and a field to a kind's `data` by growth. Kinds are lowercase ASCII words.
@@ -33,6 +56,23 @@ export const entityKinds = {
       name: boundedText(maxProjectNameLength),
       /** The folder's real path. No two projects have the same path. */
       path: boundedText(maxPathLength),
+    }),
+  },
+  /** A session: one agent at work in one project. None is removed in this version. */
+  session: {
+    data: z.object({
+      /** The id of the project it belongs to. */
+      project: entityIdSchema,
+      /** The id of its agent. */
+      agent: agentIdSchema,
+      /** Its title, for people. Empty in this version. */
+      title: z.string(),
+      /** Where its last turn stands. */
+      state: sessionStateSchema,
+      /** When it started, in milliseconds since the epoch. */
+      created: safeCount(),
+      /** When the user last sent it a message, or when it started. */
+      lastActivity: safeCount(),
     }),
   },
 } as const satisfies Record<string, { data: z.ZodType<Record<string, unknown>> }>;
@@ -54,6 +94,7 @@ export type Entity = {
 
 export type MachineEntity = Extract<Entity, { kind: "machine" }>;
 export type ProjectEntity = Extract<Entity, { kind: "project" }>;
+export type SessionEntity = Extract<Entity, { kind: "session" }>;
 
 /** The schema of a kind's `data`, or undefined for a kind this version does not know. */
 export function entityDataSchema(kind: string): z.ZodType<Record<string, unknown>> | undefined {

@@ -1,0 +1,402 @@
+import { randomUUID } from "node:crypto";
+import { itemContentSchema, type ItemContent } from "@whaleshark/protocol";
+import type { ReportedContent } from "./adapter.ts";
+import { fitContent, jsonBytes, jsonTextBytes, keepEnd, maxContentBytes } from "./item-size.ts";
+import { inTransaction, type SessionStore, type StoredItem } from "./session-store.ts";
+
+/** The clock a timeline and its session use, so that tests can give a fake one. */
+export interface SessionClock {
+  now(): number;
+  setTimeout(callback: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+export const systemSessionClock: SessionClock = {
+  now: () => Date.now(),
+  setTimeout: (callback, ms) => setTimeout(callback, ms),
+  clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
+/** How long reported versions wait, at most, before they are committed together. */
+export const batchMs = 100;
+/** The size above which an item gets at most one new version a second. */
+export const largeItemBytes = 256 * 1024;
+/** How often a large item gets a new version, at most. */
+export const largeItemIntervalMs = 1000;
+/**
+ * The most bytes of versions that wait for a batch and are not held back by the rule for large
+ * items. Past it the batch is committed at once, so that a fast adapter cannot make the server
+ * hold more.
+ */
+export const maxWaitingBytes = 4 * 1024 * 1024;
+
+/** Whether an item is still streaming or running, so that it can change. */
+export function isOpen(content: ItemContent): boolean {
+  if (content.kind === "agent" || content.kind === "thinking") return content.streaming;
+  if (content.kind === "tool") return content.status === "running";
+  return false;
+}
+
+/** The content of an item once its turn has ended: no longer streaming, and no longer running. */
+export function closed(content: ItemContent, duration: number | null): ItemContent {
+  if (content.kind === "agent" || content.kind === "thinking") {
+    return content.streaming ? { ...content, streaming: false } : content;
+  }
+  if (content.kind === "tool" && content.status === "running") {
+    return { ...content, status: "cancelled", duration: content.duration ?? duration };
+  }
+  return content;
+}
+
+/** An item of the turn, in memory, while it can still change or has a version to write. */
+interface Entry {
+  id: string;
+  key: string | undefined;
+  /** Its `seq`, once its first version is written. */
+  seq: number | undefined;
+  time: number;
+  content: ItemContent;
+  /** The bytes of its content as JSON: exact after each write, kept up to date on appends. */
+  size: number;
+  open: boolean;
+  /**
+   * For a message or thinking that goes on from earlier items: the length of the text those items
+   * hold, which the adapter's whole text starts with.
+   */
+  textBefore: number;
+  lastWritten: number | undefined;
+  pending: boolean;
+  /** The bytes this entry counts in the waiting versions that a batch writes at once. */
+  waiting: number;
+}
+
+/** What a key names once its item has stopped streaming or running and has been written. */
+const finished = Symbol("finished");
+
+export interface TimelineOptions {
+  sessionId: string;
+  store: SessionStore;
+  clock: SessionClock;
+  /** The session's sequence number. */
+  seq: number;
+  /** Stores the session's sequence number. Called inside each transaction the timeline runs. */
+  save: (seq: number) => void;
+  /** Escalates an error of a batch the timer commits, such as a database that cannot be written. */
+  fail: (error: unknown) => void;
+}
+
+/**
+ * The server's side of one session's timeline: it turns what an adapter reports into versions of
+ * items, gives them their `seq` and `rev`, keeps each version within the size rules and commits
+ * them in batches. Every version is committed before any client can read it.
+ */
+export class Timeline {
+  #options: TimelineOptions;
+  #seq: number;
+  /** The items of the running turn, by the adapter's key. */
+  #keys = new Map<string, Entry | typeof finished>();
+  /** The items with a version to write, in the order of their first report since the last write. */
+  #pending = new Set<Entry>();
+  #waitingBytes = 0;
+  #timer: unknown;
+  #timerAt = 0;
+
+  constructor(options: TimelineOptions) {
+    this.#options = options;
+    this.#seq = options.seq;
+  }
+
+  /** The session's sequence number: the last `seq` or `rev` it gave. */
+  get seq(): number {
+    return this.#seq;
+  }
+
+  /** Adds the user's message. The caller runs it inside its transaction, while no turn runs. */
+  addUser(text: string, now: number): void {
+    this.#write([this.#version(this.#entry(undefined, { kind: "user", text }, now), now)]);
+  }
+
+  /** A new item reported by the adapter. Returns why it was dropped, if it was. */
+  add(key: string, reported: ReportedContent, now: number): string | undefined {
+    if (this.#keys.has(key)) return "an item added with a key already in use";
+    const parsed = itemContentSchema.safeParse(reported);
+    if (!parsed.success) return "an item that fails its schema";
+    const content = parsed.data;
+    if (content.kind === "user" || content.kind === "turn-end") {
+      return `an item of the kind ${content.kind}, which only the server adds`;
+    }
+    const entry = this.#entry(key, this.#withDuration(content, now, now), now);
+    this.#keys.set(key, entry);
+    this.#mark(entry, now);
+    return undefined;
+  }
+
+  /** The whole new content of an item. Returns why it was dropped, if it was. */
+  change(key: string, reported: ReportedContent, now: number): string | undefined {
+    const entry = this.#keys.get(key);
+    if (entry === undefined) return "a change for a key it does not know";
+    if (entry === finished || !entry.open) {
+      return "a change to an item that is no longer running or streaming";
+    }
+    const parsed = itemContentSchema.safeParse(reported);
+    if (!parsed.success) return "an item that fails its schema";
+    let content = parsed.data;
+    const current = entry.content;
+    if (
+      content.kind !== current.kind ||
+      (content.kind === "tool" &&
+        current.kind === "tool" &&
+        content.tool.kind !== current.tool.kind)
+    ) {
+      return "a change to another kind of item";
+    }
+    if ((content.kind === "agent" || content.kind === "thinking") && entry.textBefore > 0) {
+      // The text before went to earlier items, which are finished.
+      if (content.text.length < entry.textBefore) return "a change that takes back finished text";
+      content = { ...content, text: content.text.slice(entry.textBefore) };
+    }
+    entry.content = this.#withDuration(content, entry.time, now);
+    entry.open = isOpen(entry.content);
+    entry.size = jsonBytes(entry.content);
+    this.#mark(entry, now);
+    return undefined;
+  }
+
+  /** Text added to the end of an item's growing text. Returns why it was dropped, if it was. */
+  append(key: string, text: string, now: number): string | undefined {
+    const entry = this.#keys.get(key);
+    if (entry === undefined) return "text appended for a key it does not know";
+    if (entry === finished || !entry.open) {
+      return "text appended to an item that is no longer running or streaming";
+    }
+    const content = entry.content;
+    if (content.kind === "agent" || content.kind === "thinking") {
+      entry.content = { ...content, text: content.text + text };
+      entry.size += jsonTextBytes(text);
+    } else if (content.kind === "tool" && "output" in content.tool) {
+      const tool = content.tool;
+      // `null` takes two bytes more than the empty string it becomes.
+      entry.size += jsonTextBytes(text) - (tool.output === null ? 2 : 0);
+      const output = (tool.output ?? "") + text;
+      entry.content = { ...content, tool: { ...tool, output } };
+      if (entry.size > 2 * maxContentBytes) {
+        // The oldest part goes now, so that what is held stays bounded however fast it grows.
+        const kept = keepEnd(output, maxContentBytes);
+        entry.content = { ...content, tool: { ...tool, output: kept, outputTruncated: true } };
+        entry.size = jsonBytes(entry.content);
+      }
+    } else {
+      return "text appended to an item with no growing text";
+    }
+    this.#mark(entry, now);
+    return undefined;
+  }
+
+  /** Commits the waiting versions, but holds back a large item's version within its second. */
+  flush(): void {
+    this.#clearTimer();
+    const now = this.#options.clock.now();
+    const versions = this.#plan(now, false);
+    if (versions.length > 0) inTransaction(this.#options.store.db, () => this.#write(versions));
+    this.#schedule(now);
+  }
+
+  /**
+   * Ends the turn's items: every item still streaming stops streaming, and every tool call still
+   * running becomes `cancelled`. It writes them with every waiting version and, when given, the
+   * turn's end. The caller runs it inside the transaction that changes the session's state.
+   */
+  settle(now: number, turnEnd: ItemContent | undefined): void {
+    this.#clearTimer();
+    for (const entry of this.#keys.values()) {
+      if (entry === finished || !entry.open) continue;
+      entry.content = closed(entry.content, Math.max(now - entry.time, 0));
+      entry.open = false;
+      this.#mark(entry, now, false);
+    }
+    const versions = this.#plan(now, true);
+    if (turnEnd !== undefined)
+      versions.push(this.#version(this.#entry(undefined, turnEnd, now), now));
+    this.#write(versions);
+    this.#keys.clear();
+    this.#pending.clear();
+    this.#waitingBytes = 0;
+  }
+
+  /** Commits every waiting version, large or not, for a server that stops. */
+  flushAll(): void {
+    this.#clearTimer();
+    const now = this.#options.clock.now();
+    const versions = this.#plan(now, true);
+    if (versions.length > 0) inTransaction(this.#options.store.db, () => this.#write(versions));
+  }
+
+  /** Stops the batch timer, for a server that stops. */
+  dispose(): void {
+    this.#clearTimer();
+  }
+
+  #entry(key: string | undefined, content: ItemContent, now: number): Entry {
+    return {
+      id: randomUUID(),
+      key,
+      seq: undefined,
+      time: now,
+      content,
+      size: jsonBytes(content),
+      open: isOpen(content),
+      textBefore: 0,
+      lastWritten: undefined,
+      pending: false,
+      waiting: 0,
+    };
+  }
+
+  /** A tool call that left `running` without a duration gets one, from when it was added. */
+  #withDuration(content: ItemContent, added: number, now: number): ItemContent {
+    if (content.kind !== "tool" || content.status === "running" || content.duration !== null) {
+      return content;
+    }
+    return { ...content, duration: Math.max(now - added, 0) };
+  }
+
+  /** Puts an entry in the batch, and commits at once when what waits passes its bounds. */
+  #mark(entry: Entry, now: number, pressure = true): void {
+    if (!entry.pending) {
+      entry.pending = true;
+      this.#pending.add(entry);
+    }
+    // What a write takes at once: a new item, or one that has stopped changing.
+    const waiting = entry.seq === undefined || !entry.open ? entry.size : 0;
+    this.#waitingBytes += waiting - entry.waiting;
+    entry.waiting = waiting;
+    if (!pressure) return;
+    const tooLong =
+      (entry.content.kind === "agent" || entry.content.kind === "thinking") &&
+      entry.size > maxContentBytes;
+    if (tooLong || this.#waitingBytes > maxWaitingBytes) {
+      this.flush();
+      return;
+    }
+    this.#scheduleAt(now + batchMs);
+  }
+
+  /**
+   * Fits the waiting versions and gives them their `seq` and `rev`, in the order of their first
+   * report. Unless `all` is set, a large item that had a version within the last second is held
+   * back, except for the version that ends it.
+   */
+  #plan(now: number, all: boolean): StoredItem[] {
+    const versions: StoredItem[] = [];
+    for (const entry of this.#pending) {
+      const streaming = isOpen(entry.content);
+      const fitted = fitContent(entry.content);
+      const ending = !isOpen(fitted.content);
+      if (
+        !all &&
+        !ending &&
+        entry.lastWritten !== undefined &&
+        now - entry.lastWritten < largeItemIntervalMs &&
+        jsonBytes(fitted.content) > largeItemBytes
+      ) {
+        continue;
+      }
+      this.#pending.delete(entry);
+      entry.pending = false;
+      this.#waitingBytes -= entry.waiting;
+      entry.waiting = 0;
+      entry.content = fitted.content;
+      entry.open = isOpen(fitted.content);
+      versions.push(this.#version(entry, now));
+      let last = entry;
+      let rest = fitted.rest;
+      while (rest !== undefined) {
+        // The text goes on in a new item of the same kind, author and model.
+        const original = last.content as Extract<ItemContent, { kind: "agent" | "thinking" }>;
+        const next = this.#entry(entry.key, { ...original, text: rest, streaming: true }, now);
+        next.textBefore = last.textBefore + original.text.length;
+        const part = fitContent(next.content);
+        // The last part keeps the streaming of the version it came from.
+        next.content = {
+          ...(part.content as typeof original),
+          streaming: part.rest === undefined && streaming,
+        };
+        next.open = isOpen(next.content);
+        next.size = jsonBytes(next.content);
+        versions.push(this.#version(next, now));
+        last = next;
+        rest = part.rest;
+      }
+      if (entry.key !== undefined) {
+        this.#keys.set(entry.key, last.open ? last : finished);
+      }
+    }
+    return versions;
+  }
+
+  /**
+   * The next version of an entry: a new `rev`, and a `seq` for its first version. Every version
+   * that is stored passes here, and is fitted to the size rules here, whatever its kind. A message
+   * or thinking was already split by `#plan`, so fitting it again only checks it.
+   */
+  #version(entry: Entry, now: number): StoredItem {
+    entry.content = fitContent(entry.content).content;
+    entry.open = isOpen(entry.content);
+    const rev = ++this.#seq;
+    entry.seq ??= rev;
+    entry.lastWritten = now;
+    entry.size = jsonBytes(entry.content);
+    const item = { id: entry.id, seq: entry.seq, rev, time: entry.time, ...entry.content };
+    return {
+      seq: entry.seq,
+      id: entry.id,
+      rev,
+      open: entry.open,
+      body: JSON.stringify(item),
+    };
+  }
+
+  #write(versions: readonly StoredItem[]): void {
+    const { store, sessionId } = this.#options;
+    for (const version of versions) {
+      if (version.seq === version.rev) store.insertItem(sessionId, version);
+      else store.updateItem(sessionId, version);
+    }
+    this.#options.save(this.#seq);
+  }
+
+  /** Sets the timer for what is still waiting: a held-back large item, or nothing. */
+  #schedule(now: number): void {
+    let at: number | undefined;
+    for (const entry of this.#pending) {
+      const due =
+        entry.lastWritten === undefined ? now + batchMs : entry.lastWritten + largeItemIntervalMs;
+      at = at === undefined ? due : Math.min(at, due);
+    }
+    if (at !== undefined) this.#scheduleAt(Math.max(at, now));
+  }
+
+  #scheduleAt(at: number): void {
+    if (this.#timer !== undefined && this.#timerAt <= at) return;
+    this.#clearTimer();
+    const { clock } = this.#options;
+    this.#timerAt = at;
+    this.#timer = clock.setTimeout(
+      () => {
+        this.#timer = undefined;
+        try {
+          this.flush();
+        } catch (error) {
+          this.#options.fail(error);
+        }
+      },
+      Math.max(at - clock.now(), 0),
+    );
+  }
+
+  #clearTimer(): void {
+    if (this.#timer === undefined) return;
+    this.#options.clock.clearTimeout(this.#timer);
+    this.#timer = undefined;
+  }
+}

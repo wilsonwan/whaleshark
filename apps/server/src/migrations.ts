@@ -43,6 +43,40 @@ export const migrations: readonly Migration[] = [
       `);
     },
   },
+  {
+    number: 3,
+    name: "add the sessions and timeline tables",
+    run(db) {
+      // A session belongs to one project and keeps its own sequence number, which only grows. The
+      // rowid keeps the order in which sessions started. A timeline holds each item once, in its
+      // latest version, as its JSON; `open` marks an item still streaming or running, so that a
+      // start can close the items of a turn a crash cut.
+      db.exec(`
+        CREATE TABLE sessions (
+          id TEXT NOT NULL PRIMARY KEY,
+          project_id TEXT NOT NULL REFERENCES projects (id),
+          agent TEXT NOT NULL,
+          title TEXT NOT NULL,
+          state TEXT NOT NULL,
+          created INTEGER NOT NULL,
+          last_activity INTEGER NOT NULL,
+          seq INTEGER NOT NULL
+        ) STRICT;
+        CREATE INDEX sessions_project ON sessions (project_id);
+        CREATE TABLE timeline_items (
+          session_id TEXT NOT NULL REFERENCES sessions (id),
+          seq INTEGER NOT NULL,
+          id TEXT NOT NULL,
+          rev INTEGER NOT NULL,
+          open INTEGER NOT NULL,
+          body TEXT NOT NULL,
+          PRIMARY KEY (session_id, seq),
+          UNIQUE (session_id, id)
+        ) STRICT;
+        CREATE INDEX timeline_items_open ON timeline_items (session_id) WHERE open = 1;
+      `);
+    },
+  },
 ];
 
 /**

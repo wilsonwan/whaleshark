@@ -1,9 +1,13 @@
 import type { EventData, EventName, MethodName, ParsedParams, Result } from "@whaleshark/protocol";
 import type { DatabaseSync } from "node:sqlite";
+import type { AgentAdapter } from "./adapter.ts";
 import type { Clock } from "./connection.ts";
 import type { Directory } from "./directory.ts";
 import { Folders, type FolderReader } from "./folders.ts";
 import { Projects } from "./projects.ts";
+import { RawLog } from "./raw-log.ts";
+import { Sessions } from "./sessions.ts";
+import type { SessionClock } from "./timeline.ts";
 
 /** What a handler can do on the connection its request came from. */
 export interface Call {
@@ -31,7 +35,19 @@ export interface ServerParts {
   dataDir: string;
   /** The home folder, as the operating system gives it to the server process. */
   home: string;
+  /** The user the server runs as. */
+  uid: number;
   log: (line: string) => void;
+  /**
+   * Registers work to finish when the server stops, after its connections closed and before its
+   * database closes. The server waits for it, within its time to stop.
+   */
+  onStop: (close: () => Promise<void>) => void;
+  /**
+   * Escalates an error found outside a method, such as a database that cannot be written while a
+   * turn runs: the server logs it and exits with the code it calls for.
+   */
+  fail: (error: unknown) => void;
 }
 
 /** What the handlers are built with, apart from the running server's parts. */
@@ -42,21 +58,28 @@ export interface HandlerOptions {
   reader?: FolderReader;
   /** The clock that times a listing. The system's unless a test gives a fake. */
   clock?: Clock;
+  /** The agents the server offers. */
+  adapters: readonly AgentAdapter[];
+  /** The most sessions the server holds. */
+  maxSessions: number;
+  /** The clock of the sessions. The system's unless a test gives a fake. */
+  sessionClock?: SessionClock;
 }
 
-/**
- * Builds the method handlers on the parts of a running server. It reads every stored project and
- * puts each in the directory.
- */
-export function createHandlers(parts: ServerParts, options: HandlerOptions): Handlers {
-  const { directory } = parts;
+/** The handlers of the project methods, with the projects they serve. */
+export function createProjectHandlers(
+  parts: ServerParts,
+  options: Pick<HandlerOptions, "maxProjects" | "reader" | "clock">,
+): {
+  projects: Projects;
+  handlers: Pick<Handlers, "folders.list" | "projects.add" | "projects.rename">;
+} {
   const projects = new Projects({
     db: parts.db,
-    directory,
+    directory: parts.directory,
     log: parts.log,
     limit: options.maxProjects,
   });
-  projects.load();
   const folders = new Folders({
     home: parts.home,
     dataDir: parts.dataDir,
@@ -65,15 +88,53 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     ...(options.clock ? { clock: options.clock } : {}),
   });
   return {
-    ...directoryHandlers(directory),
-    "folders.list": (params) => folders.list(params),
-    "projects.add": async (params) => {
-      const path = await folders.checkProjectFolder(params.path);
-      // The directory changes before this returns, so a subscriber receives the change before
-      // the reply.
-      return { project: projects.add(path) };
+    projects,
+    handlers: {
+      "folders.list": (params) => folders.list(params),
+      "projects.add": async (params) => {
+        const path = await folders.checkProjectFolder(params.path);
+        // The directory changes before this returns, so a subscriber receives the change before
+        // the reply.
+        return { project: projects.add(path) };
+      },
+      "projects.rename": (params) => ({ project: projects.rename(params.id, params.name) }),
     },
-    "projects.rename": (params) => ({ project: projects.rename(params.id, params.name) }),
+  };
+}
+
+/**
+ * Builds the method handlers on the parts of a running server. It settles every session a server
+ * stop or crash cut, then puts every stored project and then every stored session in the
+ * directory.
+ */
+export function createHandlers(parts: ServerParts, options: HandlerOptions): Handlers {
+  const { projects, handlers } = createProjectHandlers(parts, options);
+  const rawLog = new RawLog({ dataDir: parts.dataDir, uid: parts.uid, log: parts.log });
+  const sessions = new Sessions({
+    db: parts.db,
+    directory: parts.directory,
+    adapters: options.adapters,
+    limit: options.maxSessions,
+    projectFolder: (id) => projects.get(id)?.path,
+    log: parts.log,
+    rawLog,
+    fail: parts.fail,
+    ...(options.sessionClock ? { clock: options.sessionClock } : {}),
+  });
+  sessions.recover();
+  projects.load();
+  sessions.load();
+  parts.onStop(async () => {
+    await sessions.close();
+    rawLog.close();
+  });
+  return {
+    ...directoryHandlers(parts.directory),
+    ...handlers,
+    "sessions.start": (params) => sessions.start(params),
+    "sessions.send": (params) => sessions.send(params),
+    "sessions.stop": (params) => sessions.stop(params),
+    "timeline.fetch": (params) => sessions.fetch(params),
   };
 }
 

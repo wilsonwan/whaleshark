@@ -1,0 +1,306 @@
+import { itemContentSchema, maxItemBytes, type ItemContent } from "@whaleshark/protocol";
+import { describe, expect, test } from "vite-plus/test";
+import {
+  cutString,
+  fitContent,
+  jsonBytes,
+  jsonTextBytes,
+  keepEnd,
+  maxContentBytes,
+  maxOtherStringLength,
+  takeStart,
+} from "./item-size.ts";
+import { manyChanges } from "./test-adapters.ts";
+
+const mib = 1024 * 1024;
+
+/** Text of `length` code points made of one character. */
+const text = (character: string, length: number) => character.repeat(length);
+
+function agent(body: string, streaming = true): ItemContent {
+  return { kind: "agent", author: "Fake agent", model: "scripted", text: body, streaming };
+}
+
+function command(output: string | null): ItemContent {
+  return {
+    kind: "tool",
+    tool: { kind: "command", command: "yes", output, outputTruncated: false, exitCode: null },
+    status: "running",
+    duration: null,
+  };
+}
+
+/** Every fitted content is valid and within the budget. */
+function checkFits(content: ItemContent): void {
+  expect(itemContentSchema.safeParse(content).success).toBe(true);
+  expect(jsonBytes(content)).toBeLessThanOrEqual(maxContentBytes);
+}
+
+describe("JSON sizes", () => {
+  test.each(["a", '"', "\\", "\n", "\u0001", "\u007f", "é", "€", "🐋", "\ud800", " "])(
+    "%j is measured as JSON.stringify writes it",
+    (character) => {
+      const value = `x${character}y${character}`;
+      expect(jsonTextBytes(value) + 2).toBe(Buffer.byteLength(JSON.stringify(value)));
+    },
+  );
+
+  test("a start and an end are cut at code points, within their budget", () => {
+    const value = "ab🐋cd";
+    expect(takeStart(value, 3)).toBe("ab");
+    expect(takeStart(value, 6)).toBe("ab🐋");
+    expect(keepEnd(value, 5)).toBe("cd");
+    expect(keepEnd(value, 6)).toBe("🐋cd");
+    expect(keepEnd(value, 100)).toBe(value);
+    expect(takeStart('""', 3)).toBe('"');
+  });
+});
+
+describe("other strings", () => {
+  test("are cut to 65,536 characters, counted as code points, ending with …", () => {
+    expect(cutString(text("a", maxOtherStringLength))).toBe(text("a", maxOtherStringLength));
+    const cut = cutString(text("🐋", maxOtherStringLength + 10));
+    expect(Array.from(cut)).toHaveLength(maxOtherStringLength);
+    expect(cut.endsWith("🐋…")).toBe(true);
+  });
+
+  test("a command line, a path, an input and an error are cut", () => {
+    const long = text("c", 100_000);
+    const fitted = fitContent({
+      kind: "tool",
+      tool: {
+        kind: "other",
+        name: long,
+        summary: long,
+        input: long,
+        output: null,
+        outputTruncated: false,
+      },
+      status: "running",
+      duration: null,
+    }).content;
+    if (fitted.kind !== "tool" || fitted.tool.kind !== "other") throw new Error("expected a tool");
+    for (const value of [fitted.tool.name, fitted.tool.summary, fitted.tool.input]) {
+      expect(Array.from(value ?? "")).toHaveLength(maxOtherStringLength);
+    }
+    const error = fitContent({ kind: "turn-end", outcome: "failed", error: long }).content;
+    expect(error).toMatchObject({ error: `${text("c", maxOtherStringLength - 1)}…` });
+    const read = fitContent({
+      kind: "tool",
+      tool: { kind: "read", path: long, lines: null },
+      status: "done",
+      duration: 1,
+    }).content;
+    expect(read).toMatchObject({ tool: { path: `${text("c", maxOtherStringLength - 1)}…` } });
+  });
+
+  test("strings that still pass the limit once cut are shortened until the item fits", () => {
+    // Control characters take six bytes each in JSON.
+    const wide = text("\u0001", 100_000);
+    const fitted = fitContent({
+      kind: "tool",
+      tool: {
+        kind: "other",
+        name: wide,
+        summary: wide,
+        input: wide,
+        output: "out",
+        outputTruncated: false,
+      },
+      status: "running",
+      duration: null,
+    }).content;
+    checkFits(fitted);
+  });
+});
+
+describe("messages and thinking", () => {
+  test("a message within the limit is left as it is", () => {
+    const content = agent(text("a", 1000));
+    expect(fitContent(content)).toEqual({ content });
+  });
+
+  test.each([
+    ["ASCII", "a"],
+    ["four-byte characters", "🐋"],
+    ["control characters", "\u0001"],
+  ])(
+    "a message of %s past the limit is finished, and the rest goes on with no text lost",
+    (_, character) => {
+      const body = text(character, Math.ceil((1.6 * mib) / jsonTextBytes(character)));
+      const parts: string[] = [];
+      let content: ItemContent = agent(body);
+      for (;;) {
+        const fitted = fitContent(content);
+        checkFits(fitted.content);
+        if (fitted.content.kind !== "agent") throw new Error("expected a message");
+        parts.push(fitted.content.text);
+        if (fitted.rest === undefined) {
+          expect(fitted.content.streaming).toBe(true);
+          break;
+        }
+        expect(fitted.content.streaming).toBe(false);
+        content = agent(fitted.rest);
+      }
+      expect(parts.length).toBeGreaterThan(1);
+      expect(parts.join("")).toBe(body);
+    },
+  );
+
+  test("thinking past the limit is finished the same way", () => {
+    const body = text("t", 2 * mib);
+    const fitted = fitContent({ kind: "thinking", text: body, streaming: true });
+    checkFits(fitted.content);
+    expect(fitted.content).toMatchObject({ kind: "thinking", streaming: false });
+    expect((fitted.content as { text: string }).text + (fitted.rest ?? "")).toBe(body);
+  });
+});
+
+describe("output", () => {
+  test("output past the limit loses its oldest part, keeps its end, and is marked truncated", () => {
+    const output = Array.from({ length: 200_000 }, (_, index) => `line ${index}\n`).join("");
+    const fitted = fitContent(command(output)).content;
+    checkFits(fitted);
+    if (fitted.kind !== "tool" || fitted.tool.kind !== "command")
+      throw new Error("expected a command");
+    expect(fitted.tool.outputTruncated).toBe(true);
+    expect(output.endsWith(fitted.tool.output ?? "")).toBe(true);
+    // Only a little room is left unused.
+    expect(jsonBytes(fitted)).toBeGreaterThan(maxContentBytes - 16);
+  });
+
+  test("output within the limit is kept whole", () => {
+    expect(fitContent(command("ok\n")).content).toEqual(command("ok\n"));
+  });
+
+  test("search, fetch and other tools keep the end of their output too", () => {
+    const output = text("o", 2 * mib);
+    for (const tool of [
+      { kind: "search", query: "q", path: null, results: 1, output, outputTruncated: false },
+      { kind: "fetch", url: "https://example.com", output, outputTruncated: false },
+      { kind: "other", name: "n", summary: null, input: null, output, outputTruncated: false },
+    ] as const) {
+      const fitted = fitContent({ kind: "tool", tool, status: "done", duration: 1 }).content;
+      checkFits(fitted);
+      expect(fitted).toMatchObject({ tool: { outputTruncated: true } });
+    }
+  });
+});
+
+describe("edits", () => {
+  const lines = (count: number, file: string) =>
+    Array.from({ length: count }, (_, index) => ({
+      kind: "added" as const,
+      text: `${file} line ${index}: ${text("x", 60)}`,
+    }));
+  const change = (path: string, count: number) => ({
+    change: "modified" as const,
+    path,
+    binary: false,
+    hunks: [
+      { oldStart: 1, newStart: 1, lines: lines(count / 2, path) },
+      { oldStart: 500, newStart: 500, lines: lines(count / 2, path) },
+    ],
+    linesOmitted: 0,
+  });
+  const edit = (changes: unknown[]): ItemContent =>
+    itemContentSchema.parse({
+      kind: "tool",
+      tool: { kind: "edit", changes, changesOmitted: 0 },
+      status: "running",
+      duration: null,
+    });
+
+  test("lines are dropped from the end, change by change from the last, and counted", () => {
+    // Three changes of about 800 KB each: the last two lose lines, the first keeps all of them.
+    const content = edit([change("a.ts", 10_000), change("b.ts", 10_000), change("c.ts", 10_000)]);
+    const fitted = fitContent(content).content;
+    checkFits(fitted);
+    if (fitted.kind !== "tool" || fitted.tool.kind !== "edit") throw new Error("expected an edit");
+    const [a, b, c] = fitted.tool.changes;
+    expect(fitted.tool.changesOmitted).toBe(0);
+    // The last change lost every line, and its hunks.
+    expect(c?.linesOmitted).toBe(10_000);
+    expect(c?.hunks).toEqual([]);
+    expect(b?.linesOmitted).toBeGreaterThan(0);
+    expect(a?.linesOmitted).toBe(0);
+    const kept = (b?.hunks ?? []).reduce((sum, hunk) => sum + hunk.lines.length, 0);
+    expect(kept + (b?.linesOmitted ?? 0)).toBe(10_000);
+    // The lines kept are the first ones.
+    expect(b?.hunks?.[0]?.lines[0]?.text).toBe(`b.ts line 0: ${text("x", 60)}`);
+  });
+
+  test("when the changes do not fit with no hunks at all, the last changes are dropped", () => {
+    const path = (index: number) => `${index}/${text("p", 60_000)}`;
+    const changes = Array.from({ length: 40 }, (_, index) => ({
+      change: "added",
+      path: path(index),
+      binary: false,
+      hunks: [{ oldStart: 0, newStart: 1, lines: [{ kind: "added", text: "x" }] }],
+      linesOmitted: 0,
+    }));
+    const fitted = fitContent(edit(changes)).content;
+    checkFits(fitted);
+    if (fitted.kind !== "tool" || fitted.tool.kind !== "edit") throw new Error("expected an edit");
+    expect(fitted.tool.changes.length + fitted.tool.changesOmitted).toBe(40);
+    expect(fitted.tool.changesOmitted).toBeGreaterThan(20);
+    expect(
+      fitted.tool.changes.every((each) => each.hunks?.length === 0 && each.linesOmitted === 1),
+    ).toBe(true);
+  });
+
+  test("an edit of 70,000 changes is fitted in under a second, keeping as many changes as fit", () => {
+    const content = edit(manyChanges(70_000));
+    const started = performance.now();
+    const fitted = fitContent(content).content;
+    const took = performance.now() - started;
+    checkFits(fitted);
+    expect(took).toBeLessThan(1000);
+    if (fitted.kind !== "tool" || fitted.tool.kind !== "edit") throw new Error("expected an edit");
+    const { changes, changesOmitted } = fitted.tool;
+    expect(changes.length + changesOmitted).toBe(70_000);
+    expect(changesOmitted).toBeGreaterThan(0);
+    // Every change lost its lines, and one more change would not fit.
+    expect(changes.every((each) => each.hunks?.length === 0 && each.linesOmitted === 4)).toBe(true);
+    const next = { ...changes[0], path: `src/module-${changes.length}/index.ts` };
+    const longer = {
+      ...fitted,
+      tool: { ...fitted.tool, changes: [...changes, next], changesOmitted: changesOmitted - 1 },
+    };
+    expect(jsonBytes(longer)).toBeGreaterThan(maxContentBytes);
+  });
+
+  test("a binary change keeps no hunks, and a rename keeps its old path", () => {
+    const fitted = fitContent(
+      edit([
+        change("big.ts", 30_000),
+        { change: "renamed", path: "b", oldPath: "a", binary: false, hunks: [], linesOmitted: 0 },
+        { change: "modified", path: "logo.png", binary: true, linesOmitted: 0 },
+      ]),
+    ).content;
+    checkFits(fitted);
+    expect(fitted).toMatchObject({
+      tool: {
+        changes: [
+          { path: "big.ts" },
+          { change: "renamed", oldPath: "a", hunks: [] },
+          { binary: true, linesOmitted: 0 },
+        ],
+      },
+    });
+  });
+});
+
+describe("every version", () => {
+  test("fits in 1 MiB with its id, seq, rev and time", () => {
+    const fitted = fitContent(command(text("\u0001", 3 * mib))).content;
+    const item = {
+      id: text("🐋", 100),
+      seq: Number.MAX_SAFE_INTEGER,
+      rev: Number.MAX_SAFE_INTEGER,
+      time: Number.MAX_SAFE_INTEGER,
+      ...fitted,
+    };
+    expect(jsonBytes(item)).toBeLessThanOrEqual(maxItemBytes);
+  });
+});

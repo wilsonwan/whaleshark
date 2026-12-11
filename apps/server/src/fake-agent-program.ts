@@ -1,0 +1,70 @@
+import { once } from "node:events";
+import { createInterface } from "node:readline";
+import { setTimeout as sleep } from "node:timers/promises";
+import { deafScripts, scriptName, scripts, type Player } from "./fake-scripts.ts";
+
+/*
+  The scripted fake agent: a program its adapter starts as a child process, as a real agent's
+  adapter starts its agent. It reads one command per line on stdin, as JSON: `turn`, with the
+  user's text, and `interrupt`. It writes one event per line on stdout, as JSON, in the shape of
+  the adapter interface's events. It ends when its input closes, so it never outlives the server.
+*/
+
+let keys = 0;
+let running: { controller: AbortController; deaf: boolean } | undefined;
+
+process.stdout.on("error", () => process.exit(0));
+
+async function emit(event: Record<string, unknown>): Promise<void> {
+  if (!process.stdout.write(`${JSON.stringify(event)}\n`)) await once(process.stdout, "drain");
+}
+
+async function play(text: string): Promise<void> {
+  const name = scriptName(text);
+  const controller = new AbortController();
+  const deaf = deafScripts.has(name);
+  running = { controller, deaf };
+  const signal = deaf ? undefined : controller.signal;
+  const player: Player = {
+    emit,
+    sleep: (ms) => sleep(ms, undefined, signal ? { signal } : {}),
+    check: () => signal?.throwIfAborted(),
+    exit: async (code) => {
+      // Pipes are written synchronously on Linux, so every event is out before the exit.
+      process.exit(code);
+    },
+    key: () => `${process.pid}-${++keys}`,
+  };
+  try {
+    await scripts[name]?.(player);
+  } catch (error) {
+    if (controller.signal.aborted) {
+      await emit({ type: "turn-ended", outcome: "interrupted" });
+    } else {
+      const message = error instanceof Error ? error.message : String(error);
+      await emit({
+        type: "turn-ended",
+        outcome: "failed",
+        error: `The fake agent broke: ${message}`,
+      });
+    }
+  } finally {
+    running = undefined;
+  }
+}
+
+const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+input.on("line", (line) => {
+  let command: { type?: unknown; text?: unknown };
+  try {
+    command = JSON.parse(line) as typeof command;
+  } catch {
+    return;
+  }
+  if (command.type === "turn" && typeof command.text === "string" && running === undefined) {
+    void play(command.text);
+  } else if (command.type === "interrupt" && running !== undefined && !running.deaf) {
+    running.controller.abort();
+  }
+});
+input.on("close", () => process.exit(0));

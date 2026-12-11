@@ -195,6 +195,18 @@ export function damagedDatabaseFailure(error: unknown): ExitError | undefined {
   return new ExitError(exitCode.damaged, `${where}\n${stack}`);
 }
 
+/**
+ * The exit code and message for an error that says the database cannot be written or read, such
+ * as a full disk or a read-only file system, found while the server runs: code 4, with the
+ * reason, as at the start. Undefined for any other error.
+ */
+export function unwritableDatabaseFailure(error: unknown): ExitError | undefined {
+  if (!isStorageError(error)) return undefined;
+  const what = current ? `use the database ${current.path}` : "use the database";
+  if (isBusyError(error)) return new ExitError(exitCode.unusable, lockedMessage(what));
+  return new ExitError(exitCode.unusable, `Cannot ${what}: ${osReason(error)}`);
+}
+
 function openFailure(
   error: unknown,
   path: string,
