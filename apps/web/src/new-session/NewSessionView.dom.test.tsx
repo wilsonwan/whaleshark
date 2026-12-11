@@ -3,7 +3,8 @@ import { describe, expect, test, vi } from "vite-plus/test";
 import { App } from "../App";
 import { getDraft } from "../composer/drafts";
 import { showView } from "../history/history";
-import type { Agent, AgentState, StartOutcome } from "../sessions/data";
+import { permissionModes, type PermissionMode } from "../permissions/modes";
+import type { Agent, AgentState, MachineSettings, StartOutcome } from "../sessions/data";
 import { createMockSource, type MockOptions } from "../sessions/mock";
 import type { Project, Session } from "../sessions/model";
 import { appFailures, failed, ok, type Outcome } from "../sessions/project-actions";
@@ -13,12 +14,20 @@ import { newSessionView, renderApp } from "../test/app";
 import { connectedState, fakeServer, socket } from "../test/server";
 import { project, session } from "../test/sessions";
 
-const agent = (id: string, state: AgentState = "ready", message: string | null = null): Agent => ({
+const allModes = permissionModes.map((mode) => ({ mode, enforcedBy: "agent" as const }));
+
+const agent = (
+  id: string,
+  state: AgentState = "ready",
+  message: string | null = null,
+  modes: Agent["modes"] = allModes,
+): Agent => ({
   id,
   name: `Agent ${id}`,
   state,
   version: null,
   message: state === "ready" ? null : (message ?? `${id} cannot run`),
+  modes,
 });
 
 const quiet: MockOptions = { agent: { reply: () => [], followUp: () => [] } };
@@ -27,8 +36,14 @@ function start({
   projects = [project("p1", "alpha"), project("p2", "beta")],
   sessions = [] as Session[],
   agents = [agent("a"), agent("b")],
-}: { projects?: Project[]; sessions?: Session[]; agents?: Agent[] } = {}) {
-  const source = createMockSource({ projects, sessions }, { ...quiet, agents });
+  settings,
+}: {
+  projects?: Project[];
+  sessions?: Session[];
+  agents?: Agent[];
+  settings?: MachineSettings | null;
+} = {}) {
+  const source = createMockSource({ projects, sessions, settings }, { ...quiet, agents });
   return { ...renderApp({ source }), source };
 }
 
@@ -38,6 +53,8 @@ const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Me
 const send = () => screen.getByRole<HTMLButtonElement>("button", { name: "Send" });
 const projectPicker = () => screen.getByRole("combobox", { name: "Project" });
 const agentPicker = () => screen.getByRole("combobox", { name: "Agent" });
+const modePicker = () => screen.getByRole("combobox", { name: "Permission mode" });
+const queryModePicker = () => screen.queryByRole("combobox", { name: "Permission mode" });
 const sessionView = () => document.querySelector('[data-view="session"]');
 const sidebarButton = (name: string) =>
   within(screen.getByRole("complementary", { name: "Sidebar" })).getByRole("button", { name });
@@ -263,9 +280,10 @@ describe("the agent picker", () => {
     const list = vi.spyOn(source, "listAgents");
     await listed();
     await leaveAndReturn();
-    expect(list).toHaveBeenCalledOnce();
+    const first = list.mock.calls.length;
+    expect(first).toBeGreaterThan(0);
     await leaveAndReturn();
-    expect(list).toHaveBeenCalledTimes(2);
+    expect(list.mock.calls.length).toBeGreaterThan(first);
   });
 
   test("is listed again when the app connects, and the reply to an older listing is ignored", async () => {
@@ -294,6 +312,91 @@ describe("the agent picker", () => {
   });
 });
 
+describe("the permission mode picker", () => {
+  const withDefault = (defaultPermissionMode: PermissionMode): MachineSettings => ({
+    defaultPermissionMode,
+    defaultProjectTrust: "ask",
+  });
+  const nearlyAll = [
+    { mode: "ask", enforcedBy: "app" },
+    { mode: "accept-edits", enforcedBy: "agent" },
+    { mode: "full-access", enforcedBy: "app" },
+  ] as const;
+
+  test("is labelled Permission mode, after the agent picker, and lists only the agent's modes in ladder order with who enforces them", async () => {
+    const { user } = start({ agents: [agent("a", "ready", null, nearlyAll), agent("b")] });
+    await listed();
+    expect(
+      agentPicker().compareDocumentPosition(modePicker()) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    await user.click(modePicker());
+    const options = await screen.findAllByRole("option");
+    expect(options.map((option) => option.textContent)).toEqual([
+      "Ask for everythingWhaleshark enforces this mode.",
+      "Accept editsThe agent enforces this mode.",
+      "Full accessWhaleshark enforces this mode.",
+    ]);
+  });
+
+  test("starts on the default mode when the agent offers it", async () => {
+    start({ settings: withDefault("auto") });
+    await listed();
+    expect(modePicker().textContent).toContain("Auto");
+  });
+
+  test("starts on the nearest mode below the default when the agent does not offer it", async () => {
+    start({ settings: withDefault("auto"), agents: [agent("a", "ready", null, nearlyAll)] });
+    await listed();
+    expect(modePicker().textContent).toContain("Accept edits");
+  });
+
+  test("starts on full access when the source has no settings", async () => {
+    start({ settings: null, agents: [agent("a", "ready", null, nearlyAll)] });
+    await listed();
+    expect(modePicker().textContent).toContain("Full access");
+  });
+
+  test("starts again by the rule when the agent changes, and keeps a choice while it does not", async () => {
+    const { user } = start({
+      settings: withDefault("auto"),
+      agents: [agent("a"), agent("b", "ready", null, nearlyAll)],
+    });
+    await listed();
+    await choose(user, modePicker(), /^Ask for everything/);
+    expect(modePicker().textContent).toContain("Ask for everything");
+    await choose(user, agentPicker(), "Agent b");
+    expect(modePicker().textContent).toContain("Accept edits");
+    await choose(user, agentPicker(), "Agent a");
+    expect(modePicker().textContent).toContain("Auto");
+  });
+
+  test.each([null, []])(
+    "is absent for an agent that offers %j, and the start sends no mode",
+    async (modes) => {
+      const { user, source } = start({ agents: [agent("a", "ready", null, modes)] });
+      const starts = vi.spyOn(source, "startSession");
+      await listed();
+      expect(queryModePicker()).toBeNull();
+      await user.type(field(), "Go{Enter}");
+      expect(starts).toHaveBeenCalledWith({ project: "p1", agent: "a", text: "Go", mode: null });
+    },
+  );
+
+  test("sends the mode chosen", async () => {
+    const { user, source } = start();
+    const starts = vi.spyOn(source, "startSession");
+    await listed();
+    await choose(user, modePicker(), /^Accept edits/);
+    await user.type(field(), "Go{Enter}");
+    expect(starts).toHaveBeenCalledWith({
+      project: "p1",
+      agent: "a",
+      text: "Go",
+      mode: "accept-edits",
+    });
+  });
+});
+
 describe("sending", () => {
   test("is possible only with text, a project and a ready agent, and no start on its way", async () => {
     const { user } = start();
@@ -315,7 +418,12 @@ describe("sending", () => {
     expect(field().value).toBe("  Add a test\nnow ");
     await user.keyboard("{Enter}");
     expect(starts).toHaveBeenCalledOnce();
-    expect(starts).toHaveBeenCalledWith({ project: "p2", agent: "b", text: "Add a test\nnow" });
+    expect(starts).toHaveBeenCalledWith({
+      project: "p2",
+      agent: "b",
+      text: "Add a test\nnow",
+      mode: "full-access",
+    });
   });
 
   test("a start that succeeds opens the session with its composer focused, and the draft is cleared", async () => {

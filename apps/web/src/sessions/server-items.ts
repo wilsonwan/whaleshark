@@ -1,10 +1,12 @@
 import type {
   FileChange as ServerFileChange,
+  RequestDetails as ServerRequestDetails,
   TimelineItem as ServerItem,
   Tool as ServerTool,
 } from "@whaleshark/protocol";
 import type { FileChange } from "../diff/model";
-import type { TimelineItem, Tool } from "../timeline/model";
+import { approvalChoices, type QuestionDetails, type RequestDetails } from "../requests/model";
+import type { RequestItem, TimelineItem, Tool } from "../timeline/model";
 
 export function timelineItem(item: ServerItem): TimelineItem {
   const fields = { id: item.id, seq: item.seq, rev: item.rev, time: item.time };
@@ -34,9 +36,56 @@ export function timelineItem(item: ServerItem): TimelineItem {
       return item.outcome === "failed"
         ? { ...fields, kind: "turn-end", outcome: "failed", error: item.error ?? "" }
         : { ...fields, kind: "turn-end", outcome: item.outcome };
-    case "request":
+    case "request": {
+      const details = requestDetails(item.details);
+      if (!details) return { ...fields, kind: "unknown" };
+      const { choice, answers, trusted } = item;
+      return {
+        ...fields,
+        kind: "request",
+        request: item.request,
+        details,
+        outcome: item.outcome,
+        ...(choice && { choice }),
+        ...(answers && { answers }),
+        ...(trusted !== undefined && { trusted }),
+      } as RequestItem;
+    }
     case "unknown":
       return { ...fields, kind: "unknown" };
+  }
+}
+
+/** A request's details as the UI shows them, or undefined for details the UI cannot show. */
+export function requestDetails(server: ServerRequestDetails): RequestDetails | undefined {
+  switch (server.kind) {
+    case "approval": {
+      const { choices } = server;
+      if (!choices.some((choice) => choice.allows) || !choices.some((choice) => !choice.allows))
+        return undefined;
+      const subject =
+        server.subject.kind === "edit"
+          ? {
+              kind: "edit" as const,
+              changes: server.subject.changes.map(fileChange),
+              changesOmitted: server.subject.changesOmitted,
+            }
+          : server.subject;
+      return {
+        kind: "approval",
+        title: server.title,
+        reason: server.reason,
+        subject,
+        choices: approvalChoices(choices),
+      };
+    }
+    case "question":
+      return {
+        kind: "question",
+        questions: server.questions as unknown as QuestionDetails["questions"],
+      };
+    case "trust":
+      return server;
   }
 }
 
