@@ -88,7 +88,7 @@ describe("panes", () => {
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
     await user.click(toggle);
     const tools = region("Tools")!;
-    expect(within(tools).getByText("No tools open")).toBeTruthy();
+    expect(within(tools).getByText("Open a session to see its Git status")).toBeTruthy();
     expect(button("Tools pane", tools).getAttribute("aria-pressed")).toBe("true");
     await user.keyboard("{Control>}{Alt>}b{/Alt}{/Control}");
     expect(region("Tools")).toBeNull();

@@ -115,7 +115,10 @@ describe("reading the server part", () => {
       connection: 1,
       result,
     });
-    expect(raw.request).toHaveBeenLastCalledWith("directory.subscribe", {});
+    expect(raw.request).toHaveBeenLastCalledWith("directory.subscribe", {}, undefined);
+    raw.request.mockResolvedValueOnce({ outcome: "result", connection: 1, result });
+    await server.request("directory.subscribe", {}, { timeoutMs: 60_000 });
+    expect(raw.request).toHaveBeenLastCalledWith("directory.subscribe", {}, { timeoutMs: 60_000 });
     const invalid = { outcome: "failure", reason: "invalid" };
     for (const outcome of [
       { outcome: "result", connection: 1, result: { epoch: "e" } },

@@ -5,6 +5,8 @@ import { App } from "../App";
 import type { Desktop, DesktopWindow } from "../desktop/desktop";
 import { createMockDictationSource } from "../dictation/mock-source";
 import { DictationProvider, type DictationSource } from "../dictation/source";
+import { createMockGitSource } from "../git/mock-source";
+import type { GitSource } from "../git/source";
 import { resetHistory } from "../history/history";
 import { initLayout } from "../layout/layout";
 import { resetNewSession } from "../new-session/memory";
@@ -77,12 +79,14 @@ export function renderApp({
   height = 900,
   source = createMockSource({ projects: [], sessions: [] }),
   dictation = createMockDictationSource({ ticker: () => () => {} }),
+  git = createMockGitSource({ repositories: {} }),
 }: {
   desktop?: Desktop;
   width?: number;
   height?: number;
   source?: SessionSource;
   dictation?: DictationSource;
+  git?: GitSource;
 } = {}) {
   setWindowSize(width, height, false);
   resetOverlays();
@@ -93,8 +97,8 @@ export function renderApp({
   const user = userEvent.setup();
   const result = render(
     <DictationProvider source={dictation}>
-      <App desktop={desktop} source={source} />
+      <App desktop={desktop} source={source} git={git} />
     </DictationProvider>,
   );
-  return { user, source, ...result };
+  return { user, source, git, ...result };
 }
