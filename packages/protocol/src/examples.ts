@@ -418,7 +418,13 @@ const agentsList = {
           state: "ready",
           version: "2.1.4",
           message: null,
-          capabilities: { models: false, compact: false, contextUsage: false, steer: false },
+          capabilities: {
+            models: false,
+            compact: false,
+            contextUsage: false,
+            steer: false,
+            commands: false,
+          },
         },
         {
           id: "fake",
@@ -426,7 +432,13 @@ const agentsList = {
           state: "ready",
           version: null,
           message: null,
-          capabilities: { models: false, compact: false, contextUsage: false, steer: true },
+          capabilities: {
+            models: false,
+            compact: false,
+            contextUsage: false,
+            steer: true,
+            commands: false,
+          },
         },
       ],
     },
@@ -439,7 +451,13 @@ const agentsList = {
           state: "ready",
           version: "2.1.4",
           message: null,
-          capabilities: { models: false, compact: false, contextUsage: false, steer: false },
+          capabilities: {
+            models: false,
+            compact: false,
+            contextUsage: false,
+            steer: false,
+            commands: false,
+          },
         },
         {
           id: "fake",
@@ -447,7 +465,46 @@ const agentsList = {
           state: "ready",
           version: null,
           message: null,
-          capabilities: { models: true, compact: true, contextUsage: true, steer: true },
+          capabilities: {
+            models: true,
+            compact: true,
+            contextUsage: true,
+            steer: true,
+            commands: false,
+          },
+        },
+      ],
+    },
+    // Agents with and without slash commands.
+    {
+      agents: [
+        {
+          id: "claudecode",
+          name: "Claude Code",
+          state: "ready",
+          version: "2.1.4",
+          message: null,
+          capabilities: {
+            models: false,
+            compact: false,
+            contextUsage: false,
+            steer: false,
+            commands: false,
+          },
+        },
+        {
+          id: "fake",
+          name: "Fake agent",
+          state: "ready",
+          version: null,
+          message: null,
+          capabilities: {
+            models: true,
+            compact: true,
+            contextUsage: true,
+            steer: true,
+            commands: true,
+          },
         },
       ],
     },
@@ -536,6 +593,22 @@ const sessionsSetModel = {
 
 /** Example params and results of `sessions.compact`. */
 const sessionsCompact = { params: [{ session: sessionId }], result: [{}] };
+
+/** Example params and results of `sessions.commands`: a reported list, and none known yet. */
+const sessionsCommands = {
+  params: [{ session: sessionId }],
+  result: [
+    {
+      commands: [
+        { name: "review", description: "Review the last change", hint: "<path>" },
+        { name: "summary", description: "Summarise the conversation", hint: null },
+        { name: "release-notes", description: null, hint: null },
+      ],
+      known: true,
+    },
+    { commands: [], known: false },
+  ],
+};
 
 /** Example params and results of `projects.setTrust`. */
 const projectsSetTrust = {
@@ -2621,6 +2694,20 @@ const filesSearch = {
   ],
 };
 
+const filesFind = {
+  params: [
+    { target: { project: apiId }, query: "rdme" },
+    { target: { session: sessionId }, query: "src/cli" },
+    { target: { project: apiId }, query: "" },
+  ],
+  result: [
+    { paths: ["README.md", "docs/readme-old/notes.txt"], complete: true },
+    { paths: ["src/client.ts", "src/server/cli.ts", "src/server/client test.ts"], complete: true },
+    { paths: [], complete: true },
+    { paths: ["Makefile", "README.md", "src/index.ts"], complete: false },
+  ],
+};
+
 /** Example params and results of each method in the method table. */
 export const methodExamples: Record<
   MethodName,
@@ -2639,6 +2726,7 @@ export const methodExamples: Record<
   "sessions.setMode": sessionsSetMode,
   "sessions.setModel": sessionsSetModel,
   "sessions.compact": sessionsCompact,
+  "sessions.commands": sessionsCommands,
   "projects.setTrust": projectsSetTrust,
   "settings.update": settingsUpdate,
   "sessions.answer": sessionsAnswer,
@@ -2658,6 +2746,7 @@ export const methodExamples: Record<
   "files.list": filesList,
   "files.read": filesRead,
   "files.search": filesSearch,
+  "files.find": filesFind,
   "dictation.subscribe": dictationSubscribe,
   "dictation.configure": dictationConfigure,
   "dictation.download": dictationDownload,

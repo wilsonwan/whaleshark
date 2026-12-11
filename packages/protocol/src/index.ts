@@ -1,5 +1,6 @@
 export * from "./agents.ts";
 export * from "./client.ts";
+export * from "./commands.ts";
 export * from "./dictation.ts";
 export * from "./directory.ts";
 export * from "./examples.ts";
