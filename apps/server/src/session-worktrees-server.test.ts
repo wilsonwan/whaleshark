@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { errorCode, type SessionEntity } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
-import { commitAll, git, initRepository, testGitEnvironment, write } from "./git-test-support.ts";
+import { commitAll, initRepository, testGitEnvironment, write } from "./git-test-support.ts";
 import {
   connect,
   dataDir,
