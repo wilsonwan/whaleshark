@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { systemHostName, type HostNameSetup } from "./machine.ts";
 import type { AgentAdapter } from "./adapter.ts";
+import { checkCacheMs } from "./agent-checks.ts";
 import { serverEnvironmentReader } from "./agent-environment.ts";
 import { claudeCodeAdapter, type ClaudeCodeProgram } from "./claude-code.ts";
 import { fakeAdapter } from "./fake-agent.ts";
@@ -40,6 +41,7 @@ const realHandlers = (parts: ServerParts): Handlers =>
     maxProjects,
     maxSessions,
     idleCloseMs,
+    checkCacheMs,
     adapters: [],
     environment: serverEnvironmentReader,
   });
@@ -73,6 +75,8 @@ export const testAgents: readonly AgentAdapter[] = [
 ];
 
 export const shortIdleMs = 300;
+
+export const shortCheckCacheMs = 300;
 
 /** How many pages the database of the `full-disk` setup can grow by. */
 export const fullDiskPages = 64;
@@ -242,6 +246,7 @@ export function programChangedFile(dataDir: string): string {
 
 function onlyClaudeCode(
   locateIn: (dataDir: string) => () => ClaudeCodeProgram | undefined,
+  cacheMs = checkCacheMs,
 ): ServerSetup {
   return {
     migrations,
@@ -250,6 +255,7 @@ function onlyClaudeCode(
         maxProjects,
         maxSessions,
         idleCloseMs,
+        checkCacheMs: cacheMs,
         adapters: [claudeCodeAdapter({ locate: locateIn(parts.dataDir) })],
         environment: serverEnvironmentReader,
       }),
@@ -257,10 +263,14 @@ function onlyClaudeCode(
   };
 }
 
-function onlyClaudeCodeChanging(changed: () => ClaudeCodeProgram | undefined): ServerSetup {
+function onlyClaudeCodeChanging(
+  changed: () => ClaudeCodeProgram | undefined,
+  cacheMs?: number,
+): ServerSetup {
   return onlyClaudeCode(
     (dataDir) => () =>
       existsSync(programChangedFile(dataDir)) ? changed() : standIn(standInVersion),
+    cacheMs,
   );
 }
 
@@ -311,6 +321,7 @@ export const testSetups: Record<string, ServerSetup> = {
         maxProjects: fewProjects,
         maxSessions,
         idleCloseMs,
+        checkCacheMs,
         adapters: [],
         environment: serverEnvironmentReader,
       }),
@@ -330,6 +341,7 @@ export const testSetups: Record<string, ServerSetup> = {
         maxProjects,
         maxSessions,
         idleCloseMs,
+        checkCacheMs,
         adapters: testAgents,
         environment: serverEnvironmentReader,
       }),
@@ -342,6 +354,7 @@ export const testSetups: Record<string, ServerSetup> = {
         maxProjects,
         maxSessions,
         idleCloseMs: shortIdleMs,
+        checkCacheMs,
         adapters: testAgents,
         environment: serverEnvironmentReader,
       }),
@@ -355,6 +368,7 @@ export const testSetups: Record<string, ServerSetup> = {
         maxProjects,
         maxSessions,
         idleCloseMs,
+        checkCacheMs,
         adapters: testAgents,
         environment: serverEnvironmentReader,
       });
@@ -374,6 +388,7 @@ export const testSetups: Record<string, ServerSetup> = {
         maxProjects,
         maxSessions,
         idleCloseMs,
+        checkCacheMs,
         adapters: testAgents,
         environment: serverEnvironmentReader,
       });
@@ -393,6 +408,7 @@ export const testSetups: Record<string, ServerSetup> = {
         maxProjects,
         maxSessions: fewSessions,
         idleCloseMs,
+        checkCacheMs,
         adapters: testAgents,
         environment: serverEnvironmentReader,
       }),
@@ -407,6 +423,10 @@ export const testSetups: Record<string, ServerSetup> = {
   ),
   "claude-code-hanging-status": onlyClaudeCode(() => () => standIn(standInVersion, "hang")),
   "claude-code-missing-later": onlyClaudeCodeChanging(() => undefined),
+  "claude-code-missing-later-short-cache": onlyClaudeCodeChanging(
+    () => undefined,
+    shortCheckCacheMs,
+  ),
   "claude-code-old-later": onlyClaudeCodeChanging(() => standIn(oldStandInVersion)),
   "claude-code-unreadable-later": onlyClaudeCodeChanging(() => standIn("unreadable")),
 };

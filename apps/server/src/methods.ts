@@ -82,6 +82,7 @@ export interface HandlerOptions {
   /** The clock of the sessions. The system's unless a test gives a fake. */
   sessionClock?: SessionClock;
   idleCloseMs: number;
+  checkCacheMs: number;
   environment: EnvironmentReader;
 }
 
@@ -153,6 +154,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
   const checks = new AgentChecks({
     adapters: options.adapters,
     environment: () => environments.get(),
+    cacheMs: options.checkCacheMs,
     clock: sessionClock,
     log: parts.log,
   });

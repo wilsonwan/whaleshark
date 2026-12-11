@@ -158,7 +158,7 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
 }
 
 /** The `loggedIn` field of `claude auth status --json`, the only part of its output that is read. */
-function readSignedIn(stdout: string): boolean | undefined {
+export function readSignedIn(stdout: string): boolean | undefined {
   let status: unknown;
   try {
     status = JSON.parse(stdout);
@@ -461,7 +461,7 @@ class ClaudeCodeSession implements AdapterSession {
     this.#reportExited();
   }
 
-  /** Claude Code has called the model by its first main-thread stream event or reply, so the user's message is in its transcript. */
+  /** By its first main-thread stream event or reply, Claude Code has written the user's message to its transcript. */
   #reportReference(message: SDKMessage): void {
     if (this.#referenceReported) return;
     if (message.type !== "stream_event" && message.type !== "assistant") return;

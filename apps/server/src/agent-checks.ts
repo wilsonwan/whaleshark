@@ -6,6 +6,7 @@ import { quote } from "./log.ts";
 import type { SessionClock } from "./timeline.ts";
 
 export const checkMs = 10_000;
+export const checkCacheMs = 10_000;
 
 export const checkFailedMessage = "Whaleshark could not check this agent. Try again in a moment.";
 export const checkTimedOutMessage = `Whaleshark could not check this agent within ${checkMs / 1000} seconds. Try again in a moment.`;
@@ -14,6 +15,7 @@ export interface AgentChecksOptions {
   adapters: readonly AgentAdapter[];
   /** Never rejects. */
   environment: () => Promise<AgentEnvironment>;
+  cacheMs: number;
   clock: SessionClock;
   log: (line: string) => void;
 }
@@ -24,8 +26,8 @@ interface Held {
 }
 
 /**
- * Runs the adapters' checks. One check of an agent runs at a time, its result is kept for 10
- * seconds, and a check that passes 10 seconds is aborted and read as `unknown`. A check that
+ * Runs the adapters' checks. One check of an agent runs at a time, its result is kept for
+ * `cacheMs`, and a check that passes 10 seconds is aborted and read as `unknown`. A check that
  * throws is read as `unknown` too. Every text it gives is cut to the protocol's limit.
  */
 export class AgentChecks {
@@ -67,7 +69,7 @@ export class AgentChecks {
   }
 
   #fresh(settled: number): boolean {
-    return this.#options.clock.now() - settled < checkMs;
+    return this.#options.clock.now() - settled < this.#options.cacheMs;
   }
 
   async #run(adapter: AgentAdapter): Promise<AgentCheck> {

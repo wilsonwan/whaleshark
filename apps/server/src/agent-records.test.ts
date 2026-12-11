@@ -1,22 +1,26 @@
 import {
   chmodSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import {
   AgentRecords,
   endLeftoverAgents,
-  parseStartTime,
+  parseProcessStat,
   prepareRecordsFolder,
   type KillFunction,
 } from "./agent-records.ts";
+import { withTimeout } from "./test-support.ts";
 import { TestClock } from "./test-sessions.ts";
 
 let root: string;
@@ -34,10 +38,10 @@ afterEach(() => {
 const stat = (name: string, start: string) =>
   `1234 (${name}) S 1 1234 1234 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 ${start} 1000 100 18446744073709551615`;
 
-test("the start time is field 22, counted after the last parenthesis of the command name", () => {
-  expect(parseStartTime(stat("node", "98765"))).toBe("98765");
-  expect(parseStartTime(stat("a b) S 1 (c", "4242"))).toBe("4242");
-  expect(parseStartTime("garbage")).toBeUndefined();
+test("the group is field 5 and the start time field 22, counted after the last parenthesis of the command name", () => {
+  expect(parseProcessStat(stat("node", "98765"))).toEqual({ start: "98765", group: 1234 });
+  expect(parseProcessStat(stat("a b) S 1 (c", "4242"))).toEqual({ start: "4242", group: 1234 });
+  expect(parseProcessStat("garbage")).toBeUndefined();
 });
 
 test("records are files of mode 0600 in a folder of mode 0700, holding the pid, group and start", () => {
@@ -45,7 +49,7 @@ test("records are files of mode 0600 in a folder of mode 0700, holding the pid, 
   const records = new AgentRecords({
     folder,
     log: (line) => log.push(line),
-    readStart: () => "555",
+    readProcess: () => ({ start: "555", group: 4321 }),
   });
   expect(statSync(folder).mode & 0o777).toBe(0o700);
   records.add(4321);
@@ -59,7 +63,7 @@ test("records are files of mode 0600 in a folder of mode 0700, holding the pid, 
 });
 
 test("a record cannot be added for a process with no start time", () => {
-  const records = new AgentRecords({ folder, log: () => {}, readStart: () => undefined });
+  const records = new AgentRecords({ folder, log: () => {}, readProcess: () => undefined });
   expect(() => records.add(99)).toThrow(/no start time/);
   expect(readdirSync(folder)).toEqual([]);
 });
@@ -79,7 +83,7 @@ test("remove logs, and does not throw, when it cannot remove a record", () => {
 });
 
 interface World {
-  starts: Map<number, string>;
+  processes: Map<number, { start: string; group: number }>;
   signals: [number, string][];
   alive: Set<number>;
 }
@@ -103,7 +107,7 @@ function endWith(
   const ended = endLeftoverAgents({
     folder,
     log: (line) => log.push(line),
-    readStart: (pid) => world.starts.get(pid),
+    readProcess: (pid) => world.processes.get(pid),
     kill,
     clock,
   });
@@ -111,13 +115,13 @@ function endWith(
 }
 
 const world = (starts: [number, string][]): World => ({
-  starts: new Map(starts),
+  processes: new Map(starts.map(([pid, start]) => [pid, { start, group: pid }])),
   signals: [],
   alive: new Set(starts.map(([pid]) => pid)),
 });
 
 function record(pid: number, start: string) {
-  new AgentRecords({ folder, log: () => {}, readStart: () => start }).add(pid);
+  new AgentRecords({ folder, log: () => {}, readProcess: () => ({ start, group: pid }) }).add(pid);
 }
 
 test("a record whose process lives with the same start time gets SIGTERM to its group, and no SIGKILL when the group ends", async () => {
@@ -184,4 +188,100 @@ test("one line is logged for each group ended, and every record is removed", asy
     ]),
   );
   expect(readdirSync(folder)).toEqual([]);
+});
+
+function writeRecord(name: string, record: object, padding = 0) {
+  writeFileSync(join(folder, name), JSON.stringify(record) + " ".repeat(padding));
+}
+
+async function endAll(w: World, log: string[] = []) {
+  const { ended } = endWith(w, () => false, log);
+  await ended;
+}
+
+test("a record whose group is not its pid is not signalled", async () => {
+  const w = world([[300, "10"]]);
+  w.processes.set(300, { start: "10", group: 301 });
+  writeRecord("300", { pid: 300, group: 301, start: "10" });
+  w.alive.add(301);
+  await endAll(w);
+  expect(w.signals).toEqual([]);
+  expect(readdirSync(folder)).toEqual([]);
+});
+
+test("a record in a file not named after its pid is not signalled", async () => {
+  const w = world([[17, "10"]]);
+  writeRecord("777", { pid: 17, group: 17, start: "10" });
+  await endAll(w);
+  expect(w.signals).toEqual([]);
+  expect(readdirSync(folder)).toEqual([]);
+});
+
+test("a record whose process has the same start time but another process group is not signalled", async () => {
+  const w = world([[300, "10"]]);
+  w.processes.set(300, { start: "10", group: 1 });
+  record(300, "10");
+  await endAll(w);
+  expect(w.signals).toEqual([]);
+  expect(readdirSync(folder)).toEqual([]);
+});
+
+test.each([0, 1, -5, 2.5])(
+  "a record with the process and group %s is not signalled",
+  async (id) => {
+    const w = world([]);
+    w.processes.set(id, { start: "10", group: id });
+    w.alive.add(id);
+    writeRecord(String(id), { pid: id, group: id, start: "10" });
+    await endAll(w);
+    expect(w.signals).toEqual([]);
+    expect(readdirSync(folder)).toEqual([]);
+  },
+);
+
+test("a record of more than 4 KiB is not acted on, and one of exactly 4 KiB is", async () => {
+  const w = world([
+    [300, "10"],
+    [400, "20"],
+  ]);
+  const base = JSON.stringify({ pid: 300, group: 300, start: "10" }).length;
+  writeRecord("300", { pid: 300, group: 300, start: "10" }, 4097 - base);
+  writeRecord("400", { pid: 400, group: 400, start: "20" }, 4096 - base);
+  const log: string[] = [];
+  const { ended, clock } = endWith(w, () => false, log);
+  clock.advance(2000);
+  await ended;
+  expect(w.signals).toEqual([[-400, "SIGTERM"]]);
+  expect(readdirSync(folder)).toEqual([]);
+});
+
+test("a named pipe in the folder is removed and does not hold up the start", async () => {
+  const made = spawnSync("mkfifo", [join(folder, "pipe")]);
+  if (made.error !== undefined) {
+    console.warn("Skipping the named pipe test: mkfifo is not on this machine");
+    return;
+  }
+  const w = world([[300, "10"]]);
+  record(300, "10");
+  const { ended, clock } = endWith(w, () => false);
+  clock.advance(2000);
+  await withTimeout(ended, 2000, "the leftover agents to end");
+  expect(w.signals).toEqual([[-300, "SIGTERM"]]);
+  expect(readdirSync(folder)).toEqual([]);
+});
+
+test("a link is removed without reading what it points at, and a folder is left alone with one line logged", async () => {
+  const target = join(root, "target");
+  writeFileSync(target, JSON.stringify({ pid: 300, group: 300, start: "10" }));
+  symlinkSync(target, join(folder, "300"));
+  mkdirSync(join(folder, "sub"));
+  const w = world([[300, "10"]]);
+  const log: string[] = [];
+  await endAll(w, log);
+  expect(w.signals).toEqual([]);
+  expect(readdirSync(folder)).toEqual(["sub"]);
+  expect(readFileSync(target, "utf8")).toContain('"pid":300');
+  expect(log).toEqual([
+    `Leaving the folder ${join(folder, "sub")} in the records of agent processes alone`,
+  ]);
 });

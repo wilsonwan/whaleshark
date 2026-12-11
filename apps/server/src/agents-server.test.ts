@@ -1,3 +1,5 @@
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
 import {
@@ -9,12 +11,15 @@ import {
 import {
   addProject,
   connect,
+  dataDir,
+  home,
   refusal,
+  root,
   start,
   startSession,
   useSessionServers,
 } from "./test-session-server.ts";
-import { oldStandInVersion, standInVersion } from "./test-setups.ts";
+import { oldStandInVersion, programChangedFile, standInVersion } from "./test-setups.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -147,6 +152,23 @@ describe("starting a session with an agent that is not ready", () => {
     expect(snapshot.entities.filter((entity) => entity.kind === "session")).toEqual([]);
   });
 
+  test("a program removed after a session started is missing once the check is no longer kept", async () => {
+    await start("claude-code-missing-later-short-cache");
+    const client = await connect();
+    await startSession(client, "claudecode");
+    expect((await client.client.call("agents.list", {})).agents[0]).toMatchObject({
+      state: "ready",
+    });
+    writeFileSync(programChangedFile(dataDir), "");
+    await vi.waitFor(
+      async () => {
+        const { agents } = await client.client.call("agents.list", {});
+        expect(agents[0]).toMatchObject({ id: "claudecode", state: "missing" });
+      },
+      { timeout: 10_000, interval: 50 },
+    );
+  });
+
   test("an agent that is ready still starts", async () => {
     await start("sessions");
     const client = await connect();
@@ -155,9 +177,36 @@ describe("starting a session with an agent that is not ready", () => {
   });
 });
 
+function executable(path: string, text: string): void {
+  writeFileSync(path, text);
+  chmodSync(path, 0o755);
+}
+
+/** A login shell whose environment is exactly a HOME and a PATH to an empty folder. */
+function bareLoginShell(): string {
+  const tools = join(root, "tools");
+  const empty = join(root, "empty");
+  const agentHome = join(root, "agent-home");
+  for (const folder of [tools, empty, agentHome]) mkdirSync(folder);
+  executable(
+    join(tools, "env"),
+    `#!/bin/sh\nexec /usr/bin/env -i HOME=${agentHome} PATH=${empty} /usr/bin/env "$@"\n`,
+  );
+  const shell = join(root, "login-shell");
+  executable(shell, `#!/bin/sh\nPATH=${tools} exec /bin/sh -c "$3"\n`);
+  return shell;
+}
+
 describe("the production server on a machine without Claude Code", () => {
   test("lists claudecode as missing and refuses to start a session with it", async () => {
-    await start("production", { PATH: "/usr/bin:/bin" });
+    const serverBin = join(root, "server-bin");
+    mkdirSync(serverBin);
+    executable(join(serverBin, "claude"), "#!/bin/sh\nexit 1\n");
+    await start("production", {
+      SHELL: bareLoginShell(),
+      PATH: `${serverBin}:/usr/bin:/bin`,
+      HOME: home,
+    });
     const client = await connect();
     const { agents } = await client.client.call("agents.list", {});
     expect(agents).toEqual([

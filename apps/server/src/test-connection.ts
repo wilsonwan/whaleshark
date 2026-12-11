@@ -8,6 +8,7 @@ import { migrations } from "./migrations.ts";
 import type { AgentAdapter } from "./adapter.ts";
 import { serverEnvironmentReader } from "./agent-environment.ts";
 import { maxProjects } from "./projects.ts";
+import { checkCacheMs } from "./agent-checks.ts";
 import { idleCloseMs, maxSessions } from "./sessions.ts";
 import { MemoryProcesses } from "./test-sessions.ts";
 import { clientHello } from "./test-support.ts";
@@ -55,6 +56,7 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
       maxProjects: options.maxProjects ?? maxProjects,
       maxSessions,
       idleCloseMs,
+      checkCacheMs,
       adapters: options.adapters ?? [],
       environment: serverEnvironmentReader,
       ...(options.reader ? { reader: options.reader } : {}),

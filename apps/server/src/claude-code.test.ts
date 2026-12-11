@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
-import { installedClaudeCode, StreamBatch } from "./claude-code.ts";
+import { installedClaudeCode, readSignedIn, StreamBatch } from "./claude-code.ts";
 import { entryText, maxEntryTextBytes } from "./raw-log.ts";
 
 let root: string;
@@ -74,4 +74,18 @@ describe("StreamBatch", () => {
     expect(entries).toHaveLength(1);
     expect(entryText(entries[0]!)).toBe(entries[0]);
   });
+});
+
+describe("readSignedIn", () => {
+  test("a boolean loggedIn is the answer", () => {
+    expect(readSignedIn('{"loggedIn":true}')).toBe(true);
+    expect(readSignedIn('{"loggedIn":false}')).toBe(false);
+  });
+
+  test.each(["{}", '{"loggedIn":"yes"}', '{"loggedIn":0}', "null", "[]", "not json"])(
+    "%s is unknown",
+    (output) => {
+      expect(readSignedIn(output)).toBeUndefined();
+    },
+  );
 });

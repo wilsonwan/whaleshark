@@ -1,3 +1,4 @@
+import { checkCacheMs } from "./agent-checks.ts";
 import { loginShellReader } from "./agent-environment.ts";
 import { agents } from "./agents.ts";
 import { runCli } from "./cli.ts";
@@ -14,6 +15,7 @@ await runCli(process.argv.slice(2), {
       maxProjects,
       maxSessions,
       idleCloseMs,
+      checkCacheMs,
       adapters: agents,
       environment: loginShellReader,
     }),

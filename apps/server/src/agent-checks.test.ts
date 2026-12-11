@@ -1,7 +1,7 @@
 import { agentStates, maxAgentTextLength, maxAgents } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
 import type { AgentAdapter, AgentCheck, CheckOptions } from "./adapter.ts";
-import { AgentChecks, checkMs } from "./agent-checks.ts";
+import { AgentChecks, checkCacheMs, checkMs } from "./agent-checks.ts";
 import { TestClock } from "./test-sessions.ts";
 
 interface Pending {
@@ -34,6 +34,7 @@ function setup(adapters: readonly AgentAdapter[]) {
       environmentReads++;
       return { PATH: "/usr/bin" };
     },
+    cacheMs: checkCacheMs,
     clock,
     log: (line) => logs.push(line),
   });

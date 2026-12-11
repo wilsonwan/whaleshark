@@ -172,6 +172,22 @@ describe("the next send resumes Claude Code's conversation", () => {
     expect(await recalled(client, session)).toBe("Asked to resume none");
   });
 
+  test("a message from a subagent does not store a reference", async () => {
+    const server = await start();
+    const client = await connect();
+    const session = await claude(client);
+    expect(await turn(client, session, "subagentfirst")).toBe("error");
+    const [pid] = agentPids(server, session);
+    await waitUntilGone(pid as number);
+    await stop(server);
+    expect(storedReference(session)).toBeNull();
+    expect(server.stderr()).not.toContain("Stored the agent's reference");
+
+    await start();
+    const again = await connect();
+    expect(await recalled(again, session)).toBe("Asked to resume none");
+  });
+
   test("the environment Claude Code gets has no CLAUDE_CODE_RESUME_INTERRUPTED_TURN", async () => {
     await start("sessions", { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: "1" });
     const client = await connect();

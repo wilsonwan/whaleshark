@@ -625,6 +625,16 @@ export const standInScripts: Record<string, StandInScript> = {
     await player.exit(1);
   },
 
+  async subagentfirst(player) {
+    const speaking = new Assistant(player, {
+      partial: true,
+      parent: "toolu_without_a_parent_call",
+    });
+    await speaking.text([subagentSecretText]);
+    await speaking.end();
+    await player.exit(1);
+  },
+
   slow: playSlow,
 
   deaf: playSlow,

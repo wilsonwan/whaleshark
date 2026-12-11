@@ -1,8 +1,13 @@
 import {
   chmodSync,
+  closeSync,
+  constants,
+  lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
+  readSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -22,30 +27,33 @@ export interface AgentProcessRecorder {
   remove(pid: number): void;
 }
 
-/** The start time of a process as `/proc/<pid>/stat` gives it, or undefined when there is none. */
-export type StartReader = (pid: number) => string | undefined;
+/** The start time and process group of a process as `/proc/<pid>/stat` gives them, or undefined when there is none. */
+export type ProcessReader = (pid: number) => { start: string; group: number } | undefined;
 
 /** Sends a signal to a process or, with a negative id, to a group. Signal 0 only checks. It throws when it cannot. */
 export type KillFunction = (pid: number, signal: NodeJS.Signals | 0) => void;
 
 /**
- * Field 22 of a `/proc/<pid>/stat` text. The command name, field 2, may hold spaces and
+ * Fields 5 and 22 of a `/proc/<pid>/stat` text. The command name, field 2, may hold spaces and
  * parentheses, so the fields are counted from after the last closing parenthesis.
  */
-export function parseStartTime(stat: string): string | undefined {
+export function parseProcessStat(stat: string): { start: string; group: number } | undefined {
   const end = stat.lastIndexOf(")");
   if (end === -1) return undefined;
   const fields = stat
     .slice(end + 1)
     .trim()
     .split(/\s+/);
+  const group = fields[2];
   const start = fields[19];
-  return start !== undefined && /^\d+$/.test(start) ? start : undefined;
+  if (group === undefined || !/^-?\d+$/.test(group)) return undefined;
+  if (start === undefined || !/^\d+$/.test(start)) return undefined;
+  return { start, group: Number(group) };
 }
 
-export const readProcessStart: StartReader = (pid) => {
+export const readProcess: ProcessReader = (pid) => {
   try {
-    return parseStartTime(readFileSync(`/proc/${pid}/stat`, "utf8"));
+    return parseProcessStat(readFileSync(`/proc/${pid}/stat`, "utf8"));
   } catch (error) {
     if (isSystemError(error) && (error.code === "ENOENT" || error.code === "ESRCH")) {
       return undefined;
@@ -74,7 +82,7 @@ interface AgentRecord {
 export interface AgentRecordsOptions {
   folder: string;
   log: (line: string) => void;
-  readStart?: StartReader;
+  readProcess?: ProcessReader;
 }
 
 export class AgentRecords implements AgentProcessRecorder {
@@ -85,9 +93,9 @@ export class AgentRecords implements AgentProcessRecorder {
   }
 
   add(pid: number): void {
-    const start = (this.#options.readStart ?? readProcessStart)(pid);
-    if (start === undefined) throw new Error(`the process ${pid} has no start time`);
-    const record: AgentRecord = { pid, group: pid, start };
+    const found = (this.#options.readProcess ?? readProcess)(pid);
+    if (found === undefined) throw new Error(`the process ${pid} has no start time`);
+    const record: AgentRecord = { pid, group: pid, start: found.start };
     writeFileSync(join(this.#options.folder, String(pid)), JSON.stringify(record), {
       mode: 0o600,
     });
@@ -107,34 +115,34 @@ export class AgentRecords implements AgentProcessRecorder {
 export interface EndLeftoverOptions {
   folder: string;
   log: (line: string) => void;
-  readStart?: StartReader;
+  readProcess?: ProcessReader;
   kill?: KillFunction;
   clock?: SessionClock;
 }
 
 /**
  * Ends the agent processes an earlier server left behind when it was killed without running its
- * stop code. For each record whose process still exists with the same start time, the process
- * group gets `SIGTERM`, and what is left of it after 2 seconds gets `SIGKILL`. Records whose
- * process is gone, or whose process id now belongs to another process, signal nothing. Every
- * record is removed. It resolves once the groups ended.
+ * stop code. For each record whose process still exists with the same start time and process
+ * group, the group gets `SIGTERM`, and what is left of it after 2 seconds gets `SIGKILL`.
+ * Records whose process is gone, or whose process id now belongs to another process, signal
+ * nothing. Every record that is not a folder is removed. It resolves once the groups ended.
  */
 export async function endLeftoverAgents(options: EndLeftoverOptions): Promise<void> {
   const { folder, log } = options;
-  const readStart = options.readStart ?? readProcessStart;
+  const readOne = options.readProcess ?? readProcess;
   const kill = options.kill ?? ((pid, signal) => void process.kill(pid, signal));
   const clock = options.clock ?? systemSessionClock;
   const groups = new Set<number>();
   for (const name of recordNames(folder, log)) {
-    const record = readRecord(join(folder, name), log);
+    const record = readRecord(folder, name, log);
     if (record === undefined) continue;
-    let current: string | undefined;
+    let current: ReturnType<ProcessReader>;
     try {
-      current = readStart(record.pid);
+      current = readOne(record.pid);
     } catch (error) {
       log(`Cannot read the start time of the process ${record.pid}: ${osReason(error)}`);
     }
-    if (current !== record.start) continue;
+    if (current?.start !== record.start || current.group !== record.group) continue;
     try {
       kill(-record.group, "SIGTERM");
       groups.add(record.group);
@@ -161,6 +169,7 @@ export async function endLeftoverAgents(options: EndLeftoverOptions): Promise<vo
   }
   for (const name of recordNames(folder, log)) {
     try {
+      if (lstatSync(join(folder, name)).isDirectory()) continue;
       unlinkSync(join(folder, name));
     } catch (error) {
       if (isSystemError(error) && error.code === "ENOENT") continue;
@@ -187,10 +196,21 @@ function recordNames(folder: string, log: (line: string) => void): string[] {
   }
 }
 
-function readRecord(file: string, log: (line: string) => void): AgentRecord | undefined {
+function readRecord(
+  folder: string,
+  name: string,
+  log: (line: string) => void,
+): AgentRecord | undefined {
+  const file = join(folder, name);
   try {
-    const text = readFileSync(file, "utf8");
-    if (text.length > maxRecordBytes) return undefined;
+    const status = lstatSync(file);
+    if (status.isDirectory()) {
+      log(`Leaving the folder ${file} in the records of agent processes alone`);
+      return undefined;
+    }
+    if (!status.isFile()) return undefined;
+    const text = readText(file);
+    if (text === undefined) return undefined;
     const value: unknown = JSON.parse(text);
     if (typeof value !== "object" || value === null) return undefined;
     const { pid, group, start } = value as Record<string, unknown>;
@@ -198,17 +218,32 @@ function readRecord(file: string, log: (line: string) => void): AgentRecord | un
       typeof pid === "number" &&
       Number.isSafeInteger(pid) &&
       pid > 1 &&
-      typeof group === "number" &&
-      Number.isSafeInteger(group) &&
-      group > 1 &&
+      name === String(pid) &&
+      group === pid &&
       typeof start === "string"
     ) {
       return { pid, group, start };
     }
   } catch (error) {
-    if (!(error instanceof SyntaxError)) {
+    if (!(error instanceof SyntaxError) && !(isSystemError(error) && error.code === "ENOENT")) {
       log(`Cannot read the record ${file} of an agent process: ${osReason(error)}`);
     }
   }
   return undefined;
+}
+
+function readText(file: string): string | undefined {
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const buffer = Buffer.alloc(maxRecordBytes + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const read = readSync(fd, buffer, length, buffer.length - length, null);
+      if (read === 0) break;
+      length += read;
+    }
+    return length > maxRecordBytes ? undefined : buffer.toString("utf8", 0, length);
+  } finally {
+    closeSync(fd);
+  }
 }

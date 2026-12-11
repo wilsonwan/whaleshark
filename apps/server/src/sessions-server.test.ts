@@ -17,7 +17,7 @@ import {
   largeMessageText,
   largeOutputText,
 } from "./fake-scripts.ts";
-import { parseStartTime } from "./agent-records.ts";
+import { parseProcessStat } from "./agent-records.ts";
 import { claudeCodeId } from "./claude-code.ts";
 import { latestVersion, migrations } from "./migrations.ts";
 import { maxRawLogBytes } from "./raw-log.ts";
@@ -835,7 +835,8 @@ describe("agent processes left by a killed server", () => {
     });
     leftovers.push(child);
     const pid = child.pid as number;
-    const start = parseStartTime(readFileSync(`/proc/${pid}/stat`, "utf8")) as string;
+    const start = (parseProcessStat(readFileSync(`/proc/${pid}/stat`, "utf8")) as { start: string })
+      .start;
     const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
     return { child, pid, start, exited };
   }
