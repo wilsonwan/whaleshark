@@ -109,6 +109,8 @@ export class AcpLink {
   #ended = false;
   #waiting: string[] = [];
   #holding = false;
+  #answerPulled = false;
+  #gone = false;
   #endFinished = false;
   #encoder = new TextEncoder();
   #decoder = new TextDecoder();
@@ -232,6 +234,32 @@ export class AcpLink {
   }
 
   #recording(stream: Stream): Stream {
+    const reader = stream.readable.getReader();
+    const readable = new ReadableStream<AnyMessage>(
+      {
+        pull: async (controller) => {
+          if (this.#answerPulled) {
+            this.#answerPulled = false;
+            this.#holding = false;
+            this.#drain();
+          }
+          const { value, done } = await reader.read();
+          if (done) {
+            controller.close();
+            return;
+          }
+          if (!("method" in value)) this.#answerPulled = true;
+          controller.enqueue(value);
+        },
+        cancel: (reason) => {
+          this.#gone = true;
+          this.#holding = false;
+          this.#drain();
+          return reader.cancel(reason);
+        },
+      },
+      { highWaterMark: 0 },
+    );
     const writable = new WritableStream<AnyMessage>({
       write: async (message) => {
         if ("method" in message && "id" in message && isId(message.id)) this.#sent.add(message.id);
@@ -243,7 +271,7 @@ export class AcpLink {
         }
       },
     });
-    return { readable: stream.readable, writable };
+    return { readable, writable };
   }
 
   #tooLong(): void {
@@ -258,20 +286,16 @@ export class AcpLink {
 
   /**
    * Handles the waiting lines in order. The answer to a request of the adapter's own reaches the
-   * adapter after the library has handled it, so the lines behind it wait one turn of the event
-   * loop: an update that comes after the answer is not taken for one before it.
+   * adapter after the library has handled it, so the lines behind it wait until the library asks
+   * for the message after the answer: the library asks only once the answer has been handled and
+   * the code that awaited it has run. An update that comes after the answer is not taken for one
+   * before it, however many messages the library has ahead of the answer.
    */
   #drain(): void {
     while (!this.#holding && !this.#closed) {
       const next = this.#waiting.shift();
       if (next === undefined) break;
-      if (this.#handle(next)) {
-        this.#holding = true;
-        setImmediate(() => {
-          this.#holding = false;
-          this.#drain();
-        });
-      }
+      if (this.#handle(next)) this.#holding = !this.#gone;
     }
     if (this.#ended && !this.#holding && this.#waiting.length === 0) this.#finishEnd();
   }
@@ -318,7 +342,7 @@ export class AcpLink {
       this.#options.drop("a response to a request that was not sent or is answered already");
     } else {
       this.writeRaw(line);
-      this.#input?.enqueue(this.#encoder.encode(`${line}\n`));
+      if (!this.#gone) this.#input?.enqueue(this.#encoder.encode(`${line}\n`));
       return message.kind === "response";
     }
     return false;

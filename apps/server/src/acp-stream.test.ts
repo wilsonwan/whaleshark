@@ -286,6 +286,53 @@ describe("requests of the adapter's own", () => {
     await vi.waitFor(() => expect(order).toEqual(["answer", "update"]));
   });
 
+  test("an update behind an answer is mapped after the answer, though more permission requests than one event-loop turn dispatches are queued ahead of it", async () => {
+    const order: string[] = [];
+    const made = harness({
+      onUpdate: () => order.push("update"),
+      onPermission: () => {
+        order.push("permission");
+        return { outcome: { outcome: "cancelled" } };
+      },
+    });
+    // Node's message ports dispatch up to 1,000 queued messages in one turn of the event loop.
+    const queuedRequests = 1200;
+    const result = made.link.request("session/prompt", {}).then(() => order.push("answer"));
+    const [request] = await sent(made, 1);
+    const permission = (id: number) =>
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: `p${id}`,
+        method: "session/request_permission",
+        params: { sessionId: "s", toolCall: { toolCallId: "c1" }, options: [] },
+      });
+    const queued = Array.from({ length: queuedRequests }, (_, index) => permission(index)).join(
+      "\n",
+    );
+    made.link.push(`${queued}\n${response(request?.id as number)}${update()}\n`);
+    await result;
+    await vi.waitFor(() => expect(order.at(-1)).toBe("update"));
+    expect(order).toEqual([
+      ...Array<string>(queuedRequests).fill("permission"),
+      "answer",
+      "update",
+    ]);
+  });
+
+  test("updates behind two answers wait for each answer in turn", async () => {
+    const order: string[] = [];
+    const made = harness({ onUpdate: () => order.push("update") });
+    const first = made.link.request("session/new", {}).then(() => order.push("first"));
+    const second = made.link.request("session/prompt", {}).then(() => order.push("second"));
+    const [one, two] = await sent(made, 2);
+    made.link.push(
+      `${response(one?.id as number)}${update()}\n${response(two?.id as number)}${update()}\n`,
+    );
+    await Promise.all([first, second]);
+    await vi.waitFor(() => expect(order).toHaveLength(4));
+    expect(order).toEqual(["first", "update", "second", "update"]);
+  });
+
   test("an answer resolves its request, and a second answer to the same id is dropped", async () => {
     const made = harness();
     const result = made.link.request("initialize", { protocolVersion: 1 });

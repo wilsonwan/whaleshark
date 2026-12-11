@@ -546,7 +546,9 @@ describe.each(hookSets)("a turn of $name", (hooks) => {
     );
     expect(agentTexts(run).join("")).not.toContain("Late chunk");
     expect(run.logs.filter((line) => line.includes("came after the turn ended"))).toEqual([
-      "2 updates came after the turn ended and were dropped",
+      expect.stringMatching(
+        /^2 updates came after the turn ended and were dropped in session s\d+$/u,
+      ),
     ]);
   });
 

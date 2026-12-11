@@ -219,7 +219,7 @@ class AcpSession implements AdapterSession {
     this.#mapping = new AcpMapping(hooks, {
       report: (event) => open.report(event),
       drop: (reason) => open.drop(reason),
-      log: (line) => open.log(line),
+      log: (line) => open.log(`${line} in session ${open.sessionId}`),
     });
   }
 
@@ -523,7 +523,9 @@ class AcpSession implements AdapterSession {
     if (this.#phase.type !== "prompting") return;
     this.#phase = { type: "ready" };
     this.#mapping.endTurn(
-      promptAnswerEnd(this.#hooks.name, answer, (line) => this.#open.log(line)),
+      promptAnswerEnd(this.#hooks.name, answer, (line) =>
+        this.#open.log(`${line} in session ${this.#open.sessionId}`),
+      ),
     );
   }
 

@@ -426,6 +426,29 @@ function onlyAcp(program: AcpProgram | undefined): ServerSetup {
   return withAdapters(acpAgents(() => program));
 }
 
+function onlyAcpChanging(
+  changed: () => AcpProgram | undefined,
+  cacheMs = checkCacheMs,
+): ServerSetup {
+  return {
+    migrations,
+    handlers: (parts) =>
+      createHandlers(parts, {
+        maxProjects,
+        maxSessions,
+        idleCloseMs,
+        checkCacheMs: cacheMs,
+        adapters: acpAgents(() =>
+          existsSync(programChangedFile(parts.dataDir)) ? changed() : acpStandIn(),
+        ),
+        environment: serverEnvironmentReader,
+        dictation: fakeDictation,
+        tools: firstTools(),
+      }),
+    hostName: systemHostName,
+  };
+}
+
 export const testSetups: Record<string, ServerSetup> = {
   // Only the real migration 1: a database as a server before projects left it.
   one: withMigrations([first]),
@@ -658,6 +681,11 @@ export const testSetups: Record<string, ServerSetup> = {
   "acp-signed-out": onlyAcp(acpStandIn(acpStandInVersion, "1")),
   "acp-unknown-sign-in": onlyAcp(acpStandIn(acpStandInVersion, "2")),
   "acp-hanging-sign-in": onlyAcp(acpStandIn(acpStandInVersion, "hang")),
+  "acp-missing-later": onlyAcpChanging(() => undefined),
+  "acp-missing-later-short-cache": onlyAcpChanging(() => undefined, shortCheckCacheMs),
+  "acp-old-later": onlyAcpChanging(() => acpStandIn(acpOldStandInVersion)),
+  "acp-unreadable-later": onlyAcpChanging(() => acpStandIn("unreadable")),
+  "acp-hanging-version-later": onlyAcpChanging(() => acpStandIn("hang")),
   "claude-code-missing": onlyClaudeCode(() => () => undefined),
   "claude-code-old": onlyClaudeCode(() => () => standIn(oldStandInVersion)),
   "claude-code-unreadable": onlyClaudeCode(() => () => standIn("unreadable")),

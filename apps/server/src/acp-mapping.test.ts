@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { itemContentSchema, maxItemBytes, maxNoticeLength, type Tool } from "@whaleshark/protocol";
@@ -1208,23 +1208,16 @@ describe("the generic files", () => {
     "acp-stream.ts",
     "acp-texts.ts",
     "acp-hooks.ts",
+    "acp-answers.ts",
   ];
 
   test.each(generic)("%s names neither hook set's id, name nor program", (file) => {
-    const url = new URL(`./${file}`, import.meta.url);
-    if (!existsSync(url)) return;
-    const source = readFileSync(url, "utf8");
+    const source = readFileSync(new URL(`./${file}`, import.meta.url), "utf8");
     for (const [, hooks] of hookSets) {
       for (const word of [hooks.id, hooks.name, hooks.program.file]) {
         expect(source.includes(word), `${file} holds ${word}`).toBe(false);
       }
     }
-  });
-
-  test("the files that were read are the ones that exist", () => {
-    expect(generic.filter((file) => existsSync(new URL(`./${file}`, import.meta.url)))).toEqual(
-      expect.arrayContaining(["acp-mapping.ts", "acp-diff.ts", "acp-texts.ts", "acp-hooks.ts"]),
-    );
   });
 });
 
