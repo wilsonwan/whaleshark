@@ -18,7 +18,7 @@ if (smoke && smokeUserData) app.setPath("userData", smokeUserData);
 // One connection to the server for the life of the app, opened before the window loads. The
 // app never starts a server, and never creates or removes the data folder or the socket.
 const home = homedir();
-const socketPath = socketPathFor(dataDirFromArgs(process.argv, process.cwd(), home));
+const socketPath = socketPathFor(dataDirOrQuit());
 const shownSocket = displayPath(socketPath, home);
 const connection = new ServerConnection({
   openCarrier: socketCarrier(socketPath, shownSocket),
@@ -29,6 +29,17 @@ const connection = new ServerConnection({
 connection.start();
 // Quitting never waits on the server.
 app.on("will-quit", () => connection.close());
+
+/** The data folder from the command line. A switch with no path ends the app with code 2. */
+function dataDirOrQuit(): string {
+  try {
+    return dataDirFromArgs(process.argv, process.cwd(), home);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    app.exit(2);
+    return process.exit(2);
+  }
+}
 
 function fail(reason: unknown) {
   console.error(reason);

@@ -12,6 +12,7 @@ import {
   helloTimeoutMs,
   longestWaitMs,
   maxUnackedBytes,
+  maxTimedOutRequests,
   maxUnackedEvents,
   requestTimeoutMs,
   ServerConnection,
@@ -193,6 +194,27 @@ describe("hello and states", () => {
 });
 
 describe("connect failures", () => {
+  test("an unexpected error shows its code and the shortened path, never the system's message", () => {
+    const { connection, last } = setup();
+    last().events.failed({
+      code: "EPROTOTYPE",
+      message: "connect EPROTOTYPE /home/someone/.whaleshark/server.sock",
+    });
+    expect(connection.state).toMatchObject({
+      state: "unavailable",
+      message: "Cannot connect to ~/.whaleshark/server.sock (EPROTOTYPE)",
+    });
+    expect(JSON.stringify(connection.state)).not.toContain("/home/");
+  });
+
+  test("an error with no code says only that it cannot connect", () => {
+    const { connection, last } = setup();
+    last().events.failed({ message: "Something at /home/someone failed" });
+    expect(connection.state).toMatchObject({
+      message: "Cannot connect to ~/.whaleshark/server.sock",
+    });
+  });
+
   test.each(["ENOENT", "ECONNREFUSED"])("%s gives not-running", (code) => {
     const { connection, last } = setup();
     last().events.failed({ code, message: `connect ${code}` });
@@ -203,7 +225,7 @@ describe("connect failures", () => {
     ["EACCES", "Permission denied"],
     ["ENOTSOCK", "is not a socket"],
     ["ENAMETOOLONG", "too long"],
-    ["EIO", "Cannot connect to ~/.whaleshark/server.sock: something broke (EIO)"],
+    ["EIO", "Cannot connect to ~/.whaleshark/server.sock (EIO)"],
   ])("%s gives unavailable with a message", (code, words) => {
     const { connection, last } = setup();
     last().events.failed({
@@ -451,6 +473,38 @@ describe("requests", () => {
     await settle();
     last().send({ type: "reply", id: last().requests()[1]!.id, result: {} });
     expect(await next).toMatchObject({ outcome: "result" });
+  });
+
+  test("a late reply to a request that timed out is ignored", async () => {
+    const { connection, last } = await connected();
+    const outcome = connection.request("ping", {});
+    await vi.advanceTimersByTimeAsync(requestTimeoutMs);
+    expect(await outcome).toEqual({ outcome: "failure", reason: "timeout" });
+    last().send({ type: "reply", id: last().requests()[0]!.id, result: {} });
+    await settle();
+    expect(connection.state).toMatchObject({ state: "connected", connection: 1 });
+    expect(last().closed).toBe(false);
+  });
+
+  test("past 100 requests that timed out and still wait, the connection closes and reconnects", async () => {
+    const { connection, last, sockets } = await connected();
+    // Replies that come late free their place.
+    const late = connection.request("ping", {});
+    await vi.advanceTimersByTimeAsync(requestTimeoutMs);
+    await late;
+    last().send({ type: "reply", id: last().requests()[0]!.id, result: {} });
+    const outcomes = Array.from({ length: maxTimedOutRequests }, () =>
+      connection.request("ping", {}),
+    );
+    await vi.advanceTimersByTimeAsync(requestTimeoutMs);
+    expect(await Promise.all(outcomes)).toHaveLength(maxTimedOutRequests);
+    expect(last().closed).toBe(false);
+    const one = connection.request("ping", {});
+    await vi.advanceTimersByTimeAsync(requestTimeoutMs);
+    expect(await one).toEqual({ outcome: "failure", reason: "timeout" });
+    expect(last().closed).toBe(true);
+    await vi.advanceTimersByTimeAsync(firstWaitMs);
+    expect(sockets).toHaveLength(2);
   });
 
   test("closing on quit closes the socket at once and drops waiting requests", async () => {

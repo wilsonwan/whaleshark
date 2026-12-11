@@ -42,7 +42,10 @@ export type ConnectionState = StateBody & {
 export interface ConnectFailure {
   /** The operating system's error code, such as `ENOENT`, when there is one. */
   code?: string;
-  /** The reason, for people. */
+  /**
+    The reason, for people. It is shown only for `ENAMETOOLONG`, whose message the carrier
+    writes with the socket's path as people see it.
+  */
   message: string;
 }
 
@@ -71,8 +74,11 @@ export function connectFailureState(
     case "ENAMETOOLONG":
       return unavailable(failure.message);
     default:
+      // Only the code: the operating system's message names the socket's real path.
       return unavailable(
-        `Cannot connect to ${socket}: ${failure.message}${failure.code ? ` (${failure.code})` : ""}`,
+        failure.code
+          ? `Cannot connect to ${socket} (${failure.code})`
+          : `Cannot connect to ${socket}`,
       );
   }
 }

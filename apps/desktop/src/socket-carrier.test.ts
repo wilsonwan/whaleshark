@@ -87,6 +87,15 @@ describe("the data folder", () => {
     expect(socketPathFor("/srv/ws")).toBe("/srv/ws/server.sock");
   });
 
+  test("a --data-dir switch with no path is an error, never the default folder", () => {
+    for (const arg of ["--data-dir=", "--data-dir=  ", "--data-dir"]) {
+      expect(() => dataDirFromArgs([arg], "/work", "/home/u")).toThrow("--data-dir= needs a path");
+    }
+    expect(() =>
+      dataDirFromArgs(["--data-dir=/srv/ws", "--data-dir="], "/work", "/home/u"),
+    ).toThrow();
+  });
+
   test("shows the home folder as ~", () => {
     expect(displayPath("/home/u/.whaleshark/server.sock", "/home/u")).toBe(
       "~/.whaleshark/server.sock",

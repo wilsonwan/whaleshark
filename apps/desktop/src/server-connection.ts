@@ -38,6 +38,13 @@ export const longestWaitMs = 5_000;
 export const waitSpread = 0.2;
 /** A connection open this long resets the wait to the first. */
 export const stableMs = 10_000;
+/**
+  The most requests that timed out and still wait for a reply. The protocol package's client
+  connection keeps a waiting request until its reply or the end of the connection, and has no way
+  to drop one, so past this the connection is closed, which drops them all, and the app
+  reconnects.
+*/
+export const maxTimedOutRequests = 100;
 /** The page may hold at most this many events, or this many bytes of them, unacknowledged. */
 export const maxUnackedEvents = 1000;
 export const maxUnackedBytes = 8 * 1024 * 1024;
@@ -102,6 +109,8 @@ interface Attempt {
   helloTimer?: Timer;
   stableTimer?: Timer;
   timedOut: boolean;
+  /** Requests that timed out and are still waiting in the client connection. */
+  timedOutRequests: number;
 }
 
 /** The wait before the next attempt after this many failures in a row, at least 1. */
@@ -223,21 +232,30 @@ export class ServerConnection {
     if (!attempt || connection === undefined || attempt.client.end) {
       return { outcome: "failure", reason: "not_connected" };
     }
-    let timer: Timer | undefined;
-    const timeout = new Promise<RequestOutcome>((resolve) => {
-      timer = setTimeout(
-        () => resolve({ outcome: "failure", reason: "timeout" }),
-        requestTimeoutMs,
+    return new Promise<RequestOutcome>((resolve) => {
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        resolve({ outcome: "failure", reason: "timeout" });
+        attempt.timedOutRequests++;
+        if (attempt.timedOutRequests > maxTimedOutRequests && this.#attempt === attempt) {
+          this.#log(
+            `${attempt.timedOutRequests} requests got no reply in time, so the connection is closed`,
+          );
+          attempt.client.close();
+        }
+      }, requestTimeoutMs);
+      const settle = (outcome: RequestOutcome) => {
+        clearTimeout(timer);
+        // A late reply, or the end of the connection, after the request timed out is ignored.
+        if (timedOut) attempt.timedOutRequests--;
+        else resolve(outcome);
+      };
+      attempt.client.call(method as MethodName, parsed.data as Params<MethodName>).then(
+        (result) => settle({ outcome: "result", connection, result }),
+        (error: unknown) => settle(callOutcome(error)),
       );
     });
-    const call = attempt.client
-      .call(method as MethodName, parsed.data as Params<MethodName>)
-      .then((result): RequestOutcome => ({ outcome: "result", connection, result }), callOutcome);
-    try {
-      return await Promise.race([call, timeout]);
-    } finally {
-      clearTimeout(timer);
-    }
   }
 
   /** Closes the socket at once and makes no further attempt. Waiting requests are dropped. */
@@ -257,6 +275,7 @@ export class ServerConnection {
     if (this.#closed) return;
     const attempt: Attempt = {
       timedOut: false,
+      timedOutRequests: 0,
       client: new ClientConnection({
         app: this.#options.app,
         write: (bytes) => attempt.carrier?.write(bytes),
