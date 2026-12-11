@@ -134,6 +134,7 @@ export async function helloThroughAttach(attach: ChildProcess, ms: number): Prom
   if (!stdin || !stdout || !stderr) throw new Error("attach needs piped standard streams");
   const errors: Captured = { text: "", listeners: new Set() };
   stderr.setEncoding("utf8").on("data", (chunk: string) => capture(errors, chunk));
+  const errorsEnded = new Promise<void>((resolve) => stderr.once("close", () => resolve()));
   stdin.on("error", () => {});
   const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
     attach.once("error", (error) => {
@@ -170,7 +171,12 @@ export async function helloThroughAttach(attach: ChildProcess, ms: number): Prom
         return;
       }
       if (split.line !== attachOkLine) {
-        return fail(failed(`attach wrote ${quote(split.line, 100)}, not ${attachOkLine}`));
+        const wrote = `attach wrote ${quote(split.line, 100)}, not ${attachOkLine}`;
+        stdout.destroy();
+        void within(errorsEnded, ms, "attach's standard error to end")
+          .catch(() => {})
+          .then(() => reject(failed(wrote)));
+        return;
       }
       before = undefined;
       resolve();

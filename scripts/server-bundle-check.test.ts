@@ -368,7 +368,7 @@ describe("speaking through attach", () => {
 
   test("a line other than the ok line fails, naming it and what attach wrote to standard error", async () => {
     const attach = standInAttach(
-      "echo 'No server answers' >&2; printf 'WHALESHARK-ATTACH 1 not-running\\n'; exit 9",
+      "printf 'WHALESHARK-ATTACH 1 not-running\\n'; echo 'No server answers' >&2; exit 9",
     );
     await expect(helloThroughAttach(attach, 30_000)).rejects.toThrow(
       /attach wrote "WHALESHARK-ATTACH 1 not-running", not WHALESHARK-ATTACH 1 ok: .*No server answers/,
