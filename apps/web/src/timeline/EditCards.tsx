@@ -7,11 +7,10 @@ import { Revealed } from "../ui/Revealed";
 import type { EditTool, ToolCall, ToolStatus } from "./model";
 import { EndedWord, StatusIcon } from "./ToolLine";
 import { changeSubject, changeVerb, statusWords, toolVerb } from "./tools";
+import { count } from "../ui/count";
 
 /** A tool call that edits files, drawn as one card per file change. */
 export type EditCall = ToolCall & { tool: EditTool };
-
-const count = (value: number) => value.toLocaleString("en-GB");
 
 /** The accessible name of an edit card's header. */
 export function editHeaderName(change: FileChange, status: ToolStatus): string {

@@ -10,6 +10,7 @@ import { useKeepInPlace, useScrollRoot } from "../ui/keep-in-place";
 import { Revealed } from "../ui/Revealed";
 import { languageForPath } from "./language";
 import { diffLength, hunkHeader, type DiffLineKind, type Hunk } from "./model";
+import { count } from "../ui/count";
 
 /*
   A diff, as hunks of numbered lines. Edit cards in the timeline use it, and so will the
@@ -241,7 +242,6 @@ const DiffBlock = memo(function DiffBlock({
   );
 });
 
-const count = (value: number) => value.toLocaleString("en-GB");
 const lines = (value: number) => (value === 1 ? "line" : "lines");
 
 /** A file's diff. */

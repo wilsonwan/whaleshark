@@ -8,20 +8,42 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { KeyHint } from "../ui/KeyHint";
+import { Tooltip } from "../ui/Tooltip";
 import { registerComposer } from "./focus";
 
 export const composerColumn = "mx-auto w-full max-w-[calc(780px+32px)] shrink-0 px-[16px]";
 
-export function SendButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
+/** What Enter does while a turn runs: "Steer" or "Queue". The button says it, with its shortcut. */
+export type SendLabel = "Send" | "Steer" | "Queue";
+
+export function SendButton({
+  onClick,
+  disabled,
+  label = "Send",
+}: {
+  onClick: () => void;
+  disabled?: boolean;
+  label?: SendLabel;
+}) {
   return (
-    <BaseButton
-      aria-label="Send"
-      onClick={onClick}
-      disabled={disabled}
-      className="flex size-7 shrink-0 items-center justify-center rounded-full bg-btn-primary text-btn-primary-fg transition-colors not-data-disabled:hover:bg-btn-primary-hover disabled:cursor-not-allowed disabled:opacity-45 data-disabled:cursor-not-allowed data-disabled:opacity-45 [&_svg]:size-4 [&_svg]:stroke-[2]"
+    <Tooltip
+      content={
+        <span className="flex items-center gap-2">
+          {label}
+          <KeyHint>Enter</KeyHint>
+        </span>
+      }
     >
-      <ArrowUp aria-hidden />
-    </BaseButton>
+      <BaseButton
+        aria-label={label}
+        onClick={onClick}
+        disabled={disabled}
+        className="flex size-7 shrink-0 items-center justify-center rounded-full bg-btn-primary text-btn-primary-fg transition-colors not-data-disabled:hover:bg-btn-primary-hover disabled:cursor-not-allowed disabled:opacity-45 data-disabled:cursor-not-allowed data-disabled:opacity-45 [&_svg]:size-4 [&_svg]:stroke-[2]"
+      >
+        <ArrowUp aria-hidden />
+      </BaseButton>
+    </Tooltip>
   );
 }
 
@@ -30,6 +52,7 @@ export function MessageField({
   value,
   onChange,
   onSend,
+  onAltArrowUp,
   placeholder,
   action,
   failure,
@@ -39,7 +62,10 @@ export function MessageField({
   focusKey: string;
   value: string;
   onChange: (next: string) => void;
-  onSend: () => void;
+  /** Called for Enter, or for Alt+Enter with `queue`. Not called for a key held down. */
+  onSend: (queue: boolean) => void;
+  /** Called for Alt+Up. Returns whether it used the key. */
+  onAltArrowUp?: () => boolean;
   placeholder: string;
   action: ReactNode;
   failure: string | null;
@@ -64,11 +90,21 @@ export function MessageField({
   }, [field, value]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key !== "Enter" || event.shiftKey) return;
-    // While an input method composes text, Enter belongs to it.
+    // While an input method composes text, its keys belong to it.
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (
+      event.key === "ArrowUp" &&
+      event.altKey &&
+      !event.shiftKey &&
+      !event.ctrlKey &&
+      !event.metaKey
+    ) {
+      if (!event.repeat && onAltArrowUp?.()) event.preventDefault();
+      return;
+    }
+    if (event.key !== "Enter" || event.shiftKey) return;
     event.preventDefault();
-    onSend();
+    if (!event.repeat) onSend(event.altKey);
   };
 
   return (

@@ -30,6 +30,21 @@ import {
   panelButton,
   panelTitle,
   ranCount,
+  viewPicker,
+  viewPickerText,
+  queueRow,
+  queueRowCount,
+  waitingLineShown,
+  rowButton,
+  userMessageCount,
+  agentReplyShown,
+  modelReply,
+  contextMeter,
+  contextPercentShown,
+  contextPopover,
+  popoverButton,
+  popoverPercentShown,
+  compactionShown,
 } from "./smoke-page";
 
 function page(html: string) {
@@ -380,4 +395,122 @@ test("choosing opens a Select by a mouse press, then presses the option, and wai
     root.remove();
     document.querySelector('[role="listbox"]')?.remove();
   }
+});
+
+const picker = (label: string, value: string, extra = "") =>
+  `<button role="combobox" aria-label="${label}"${extra}><span>${value}</span></button>`;
+
+test("the smoke check reads any picker of a view by its label, and nothing while it is busy or disabled", () => {
+  const root = page(
+    main(
+      `<div data-view="new-session">${picker("Model", "Default (Fake large)")}${picker("Thinking", "Default")}</div>` +
+        `<div data-view="session">${picker("Model", "Fake large", ' aria-busy="true"')}${picker("Thinking", "High", " data-disabled")}</div>`,
+    ),
+  );
+  expect(viewPicker(root, "new-session", "Model")?.getAttribute("aria-label")).toBe("Model");
+  expect(viewPickerText(root, "new-session", "Model")).toBe("Default (Fake large)");
+  expect(viewPickerText(root, "new-session", "Thinking")).toBe("Default");
+  expect(viewPickerText(root, "session", "Model")).toBeNull();
+  expect(viewPicker(root, "session", "Model")).not.toBeNull();
+  expect(viewPickerText(root, "session", "Thinking")).toBeNull();
+  expect(viewPickerText(root, "new-session", "Agent")).toBeNull();
+  expect(viewPickerText(page(picker("Model", "x")), "session", "Model")).toBeNull();
+});
+
+const queueList = (...rows: string[]) =>
+  `<ul aria-label="Queued messages">${rows.map((row) => `<li>${row}</li>`).join("")}</ul>`;
+const steerRow = "<span>Steering:</span><span>left</span><span>Waiting for the agent</span>";
+const followRow =
+  '<span>Follow-up:</span><span>default</span><button aria-label="Edit"></button><button aria-label="Send now"></button><button aria-label="Remove"></button>';
+const sessionOf = (inner: string) => main(`<div data-view="session">${inner}</div>`);
+
+test("the smoke check finds the queue's rows by their kind, and counts them", () => {
+  const both = page(sessionOf(queueList(steerRow, followRow)));
+  expect(queueRow(both, "Steering:")?.textContent).toContain("left");
+  expect(queueRow(both, "Follow-up:")?.textContent).toContain("default");
+  expect(queueRowCount(both)).toBe(2);
+  const quoting = page(
+    sessionOf(queueList("<span>Follow-up:</span><span>Steering: a trick</span>")),
+  );
+  expect(queueRow(quoting, "Steering:")).toBeNull();
+  const steerOnly = page(sessionOf(queueList(steerRow)));
+  expect(queueRow(steerOnly, "Follow-up:")).toBeNull();
+  expect(queueRow(page(sessionOf("")), "Steering:")).toBeNull();
+  expect(queueRowCount(page(sessionOf("")))).toBe(0);
+  expect(queueRow(page(queueList(steerRow)), "Steering:")).toBeNull();
+  expect(rowButton(queueRow(both, "Follow-up:")!, "Send now")?.getAttribute("aria-label")).toBe(
+    "Send now",
+  );
+  expect(rowButton(queueRow(both, "Steering:")!, "Send now")).toBeNull();
+});
+
+test("the smoke check sees the line that says queued messages wait", () => {
+  const line = "<p>Queued messages wait. They send after the next reply that finishes.</p>";
+  expect(waitingLineShown(page(sessionOf(line + queueList(followRow))))).toBe(true);
+  expect(waitingLineShown(page(sessionOf("<p>Other words</p>" + queueList(followRow))))).toBe(
+    false,
+  );
+  expect(waitingLineShown(page(line))).toBe(false);
+});
+
+test("the smoke check counts the user's messages that are exactly a text, and finds a reply", () => {
+  const root = page(
+    conversation(
+      article("You", "default") +
+        article("You", "default") +
+        article("You", "default and more") +
+        article("You", "left") +
+        article("Fake agent", "Steered: left") +
+        article("Fake agent", modelReply),
+    ),
+  );
+  expect(userMessageCount(root, "default")).toBe(2);
+  expect(userMessageCount(root, "left")).toBe(1);
+  expect(userMessageCount(root, "slow")).toBe(0);
+  expect(agentReplyShown(root, "Steered: left")).toBe(true);
+  expect(agentReplyShown(root, modelReply)).toBe(true);
+  expect(agentReplyShown(root, "Steered: right")).toBe(false);
+  expect(agentReplyShown(page(article("Fake agent", "Steered: left")), "Steered: left")).toBe(
+    false,
+  );
+  expect(modelReply).toBe("Running the model fake-large at the thinking level high.");
+});
+
+test("the smoke check reads the context meter and its popover", () => {
+  const meter = (name: string) => `<button aria-label="${name}"></button>`;
+  const shown = page(sessionOf(meter("Context: 42% used")));
+  expect(contextMeter(shown)?.getAttribute("aria-label")).toBe("Context: 42% used");
+  expect(contextPercentShown(shown)).toBe("42%");
+  expect(contextPercentShown(page(sessionOf(meter("Context: not known yet"))))).toBeNull();
+  expect(contextPercentShown(page(sessionOf("")))).toBeNull();
+  expect(contextMeter(page(meter("Context: 42% used")))).toBeNull();
+  const open = page(
+    '<div role="dialog" aria-label="Context"><p>42% of the context used</p><p>84,000 of 200,000 tokens</p><button>Compact</button></div>',
+  );
+  const popover = contextPopover(open)!;
+  expect(popoverPercentShown(popover)).toBe(true);
+  expect(popoverButton(popover, "Compact")?.textContent).toBe("Compact");
+  expect(popoverButton(popover, "Remove")).toBeNull();
+  expect(contextPopover(page('<div role="dialog" aria-label="Other"></div>'))).toBeNull();
+  expect(popoverPercentShown(page("<p>Shown after the agent's first reply</p>"))).toBe(false);
+});
+
+test("the smoke check finds a compaction line by its words, in the conversation only", () => {
+  const line = (words: string) =>
+    `<article><div><span class="sr-only">${words}</span><span aria-hidden="true"><span data-words>${words}</span></span></div></article>`;
+  expect(
+    compactionShown(
+      page(conversation(line("Compacted the conversation"))),
+      "Compacted the conversation",
+    ),
+  ).toBe(true);
+  expect(
+    compactionShown(
+      page(conversation(line("Compacting the conversation"))),
+      "Compacted the conversation",
+    ),
+  ).toBe(false);
+  expect(
+    compactionShown(page(line("Compacted the conversation")), "Compacted the conversation"),
+  ).toBe(false);
 });

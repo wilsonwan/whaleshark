@@ -10,6 +10,7 @@ import {
   type TurnOutcome,
   type UserMessage,
 } from "./model";
+import { CompactionLine } from "./CompactionLine";
 import { EditCards, type EditCall } from "./EditCards";
 import { fullTime, messageTime } from "./time";
 import { RequestLine } from "./RequestLine";
@@ -30,7 +31,10 @@ export const isToolLine = (item: TimelineItem | undefined): item is LineCall =>
   item?.kind === "tool" && item.tool.kind !== "edit";
 
 export const isLine = (item: TimelineItem | undefined) =>
-  isToolLine(item) || item?.kind === "request" || item?.kind === "thinking";
+  isToolLine(item) ||
+  item?.kind === "request" ||
+  item?.kind === "thinking" ||
+  item?.kind === "compaction";
 
 /** An item the agent's turn holds between its messages: a tool call or a request. */
 export const isTurnPart = (item: TimelineItem) => item.kind === "tool" || item.kind === "request";
@@ -152,6 +156,9 @@ export const TimelineEntry = memo(function TimelineEntry({
       break;
     case "thinking":
       content = <ThinkingLine item={item} />;
+      break;
+    case "compaction":
+      content = <CompactionLine item={item} />;
       break;
     case "unknown":
       content = <UnknownLine />;

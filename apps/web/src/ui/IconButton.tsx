@@ -17,6 +17,8 @@ export interface IconButtonProps extends Omit<
   variant?: IconButtonVariant;
   /** The keyboard shortcut of what the button does, shown in its tooltip. */
   shortcut?: string;
+  /** Shown as the tooltip in place of the label, to say more than the name does. */
+  tooltip?: ReactNode;
   /** Passing any of these makes the button a toggle that can be pressed. */
   pressed?: boolean;
   defaultPressed?: boolean;
@@ -43,6 +45,7 @@ export function IconButton({
   icon,
   variant = "plain",
   shortcut,
+  tooltip,
   pressed,
   defaultPressed,
   onPressedChange,
@@ -69,13 +72,14 @@ export function IconButton({
       {icon}
     </BaseButton>
   );
+  const text = tooltip ?? label;
   const content = shortcut ? (
     <span className="flex items-center gap-2">
-      {label}
+      {text}
       <KeyHint>{shortcut}</KeyHint>
     </span>
   ) : (
-    label
+    text
   );
   return <Tooltip content={content}>{control}</Tooltip>;
 }

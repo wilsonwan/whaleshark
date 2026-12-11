@@ -1,5 +1,7 @@
 import { Fish, Folder } from "lucide-react";
 import { useState } from "react";
+import { findModel, keptLevel } from "../agent-line/choices";
+import { ModelPicker, ThinkingPicker } from "../agent-line/ModelPickers";
 import { commandById, runCommand } from "../commands/registry";
 import { messageText } from "../composer/Composer";
 import { clearFailure, useFailure } from "../composer/failures";
@@ -10,9 +12,10 @@ import { useSource, useSourceState, type Agent } from "../sessions/data";
 import { Button } from "../ui/Button";
 import { KeyHint } from "../ui/KeyHint";
 import { Select } from "../ui/Select";
-import { useAgentList, type AgentList } from "./agents";
+import { useAgentList, useListAgentsWhenShown, type AgentList } from "./agents";
 import { canRun, startingAgent, startingProject } from "./choose";
 import { newSessionKey, remember, useMemory } from "./memory";
+import { useModelList } from "./models";
 import { startNewSession } from "./start";
 
 function Shortcut({ commandId }: { commandId: string }) {
@@ -87,13 +90,30 @@ export function NewSessionView() {
   const state = useSourceState();
   const { draft, project: rememberedProject, agent: rememberedAgent, starting } = useMemory();
   const { list, reload } = useAgentList(source);
+  useListAgentsWhenShown(source, newSessionKey);
   const failure = useFailure(newSessionKey);
   const projects = state?.projects ?? [];
   const project = startingProject(projects, rememberedProject);
   const agents = list.status === "listed" ? list.agents : [];
   const agent = startingAgent(agents, rememberedAgent);
-  const offered = agents.find((entry) => entry.id === agent)?.modes ?? [];
+  const chosenAgent = agents.find((entry) => entry.id === agent);
+  const offered = chosenAgent?.modes ?? [];
+  const offersModels = chosenAgent?.capabilities.models ?? false;
   const [picked, setPicked] = useState<{ agent: string; mode: PermissionMode } | null>(null);
+  const [pickedModel, setPickedModel] = useState<{
+    agent: string;
+    model: string | null;
+    level: string | null;
+  } | null>(null);
+  const { list: models, reload: reloadModels } = useModelList(
+    source,
+    agent ?? "",
+    agent !== null && offersModels,
+  );
+  const choice = offersModels && pickedModel?.agent === agent ? pickedModel : null;
+  const modelEntry = findModel(models, choice?.model ?? null);
+  const model = modelEntry?.id ?? null;
+  const level = keptLevel(modelEntry, choice?.level ?? null);
   const starts = startingMode(
     offered.map((entry) => entry.mode),
     state?.settings?.defaultPermissionMode ?? null,
@@ -114,8 +134,8 @@ export function NewSessionView() {
       agent,
       text: message,
       mode,
-      model: null,
-      thinkingLevel: null,
+      model,
+      thinkingLevel: level,
     }).then((outcome) => {
       if (outcome?.outcome === "not-started") reload();
     });
@@ -135,7 +155,7 @@ export function NewSessionView() {
               remember({ draft: next });
               clearFailure(newSessionKey);
             }}
-            onSend={send}
+            onSend={() => send()}
             placeholder="Describe a task or ask a question"
             failure={failure}
             readOnly={starting}
@@ -168,6 +188,7 @@ export function NewSessionView() {
                 chosen={agent}
                 onChoose={(id) => {
                   setPicked(null);
+                  setPickedModel(null);
                   remember({ agent: id });
                 }}
                 onRetry={reload}
@@ -181,6 +202,29 @@ export function NewSessionView() {
                     onValueChange={(next) => setPicked({ agent, mode: next })}
                   />
                 </div>
+              ) : null}
+              {agent !== null && offersModels ? (
+                <ModelPicker
+                  list={models}
+                  value={model}
+                  busy={false}
+                  disabled={false}
+                  onChoose={(next) => {
+                    if (next !== model) setPickedModel({ agent, model: next, level: null });
+                  }}
+                  onRetry={reloadModels}
+                />
+              ) : null}
+              {agent !== null && modelEntry && modelEntry.levels.length > 0 ? (
+                <ThinkingPicker
+                  model={modelEntry}
+                  value={level}
+                  busy={false}
+                  disabled={false}
+                  onChoose={(next) => {
+                    if (next !== level) setPickedModel({ agent, model, level: next });
+                  }}
+                />
               ) : null}
             </div>
           )}
