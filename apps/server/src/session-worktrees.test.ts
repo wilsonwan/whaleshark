@@ -1113,3 +1113,101 @@ describe("the fingerprints a removal takes", () => {
     expect(await failure(remove("a", "f".repeat(64)))).toEqual(unchecked);
   });
 });
+
+function heldPresence() {
+  const held: (() => void)[] = [];
+  const holding = { on: false };
+  const files: PresenceFiles = {
+    ...systemPresenceFiles,
+    isFolder: async (path) => {
+      if (holding.on) await new Promise<void>((settle) => held.push(settle));
+      return systemPresenceFiles.isFolder(path);
+    },
+  };
+  const clock = new TestClock();
+  const checks = new Set<unknown>();
+  const watched: SessionClock = {
+    now: () => clock.now(),
+    setTimeout: (callback, ms) => {
+      const handle = clock.setTimeout(() => {
+        checks.delete(handle);
+        callback();
+      }, ms);
+      if (ms === presenceLimitMs) checks.add(handle);
+      return handle;
+    },
+    clearTimeout: (handle) => {
+      checks.delete(handle);
+      clock.clearTimeout(handle);
+    },
+  };
+  return {
+    files,
+    clock: watched,
+    checking: () => checks.size,
+    hold: (on: boolean) => (holding.on = on),
+    waiting: () => held.length,
+    release: () => held.shift()?.(),
+  };
+}
+
+describe("what happens while a presence check runs", () => {
+  async function queuedScene(environment?: GitEnvironment) {
+    const presence = heldPresence();
+    const scene = await open({
+      presenceFiles: presence.files,
+      clock: presence.clock,
+      ...(environment ? { environment } : {}),
+    });
+    const id = await scene.start({ hint: "Raced" });
+    await scene.call("sessions.send", { session: id, text: "first" });
+    await vi.waitFor(() => expect(scene.agent.last().turns).toEqual(["first"]));
+    await scene.call("sessions.send", { session: id, text: "queued", delivery: "queue" });
+    presence.hold(true);
+    scene.agent.report({ type: "turn-ended", outcome: "done" });
+    await vi.waitFor(() => expect(presence.waiting()).toBe(1));
+    presence.hold(false);
+    return { scene, id, presence };
+  }
+
+  test("a queued message waits for a turn that started while its worktree was checked", async () => {
+    const { scene, id, presence } = await queuedScene();
+    await scene.call("sessions.send", { session: id, text: "second" });
+    await vi.waitFor(() => expect(scene.agent.last().turns).toEqual(["first", "second"]));
+    presence.release();
+    await vi.waitFor(() => expect(presence.checking()).toBe(0));
+    expect(scene.agent.last().turns).toEqual(["first", "second"]);
+    scene.agent.report({ type: "turn-ended", outcome: "done" });
+    await vi.waitFor(() => expect(scene.agent.last().turns).toEqual(["first", "second", "queued"]));
+  });
+
+  test("a queued message does not run in a session archived while its worktree was checked", async () => {
+    const { scene, id, presence } = await queuedScene();
+    await scene.call("sessions.archive", { session: id, archived: true });
+    presence.release();
+    await vi.waitFor(() => expect(presence.checking()).toBe(0));
+    expect(scene.agent.opened.flatMap((opened) => opened.turns)).toEqual(["first"]);
+    expect((await scene.data(id)).queue?.count).toBe(1);
+  });
+
+  test("a queued message, or a message sent, does not run while the worktree is being removed", async () => {
+    const steps = steppedGit(["remove"]);
+    const { scene, id, presence } = await queuedScene(steps.environment);
+    const { fingerprint } = await scene.call("worktrees.check", { session: id });
+    presence.hold(true);
+    const sending = failure(scene.call("sessions.send", { session: id, text: "during" }));
+    await vi.waitFor(() => expect(presence.waiting()).toBe(2));
+    presence.hold(false);
+    const removing = scene.call("worktrees.remove", { session: id, fingerprint });
+    await waitForStep(steps, "remove");
+    presence.release();
+    presence.release();
+    await vi.waitFor(() => expect(presence.checking()).toBe(0));
+    expect(scene.agent.opened.flatMap((opened) => opened.turns)).toEqual(["first"]);
+    steps.open("remove");
+    expect(await removing).toEqual({ removed: true });
+    expect(await sending).toEqual(removedError);
+    expect(scene.agent.opened.flatMap((opened) => opened.turns)).toEqual(["first"]);
+    expect((await scene.data(id)).queue?.count).toBe(1);
+  });
+});

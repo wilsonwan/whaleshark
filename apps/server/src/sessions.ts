@@ -1816,7 +1816,6 @@ export class Sessions implements ToolSessions {
     if (this.#closed) return;
     this.#markPresence(live, present);
     if (
-      !present ||
       live.turn !== undefined ||
       this.#removals.has(live.record.id) ||
       live.record.archivedAt !== null ||
@@ -2059,8 +2058,8 @@ export class Sessions implements ToolSessions {
 
   /**
    * Runs `work`, a send or a compaction, at once for a session with no worktree. For one with a
-   * worktree, it runs once no removal of the worktree runs and the worktree was found present, in
-   * the same step; one found missing is marked so, and the call fails.
+   * worktree, it runs once no removal of the worktree runs, right after the worktree's presence was
+   * checked and marked; `work` refuses a worktree that is missing or removed.
    */
   inWorktree<T>(sessionId: string, work: () => T): T | Promise<T> {
     if (this.#get(sessionId).record.worktree === null) return work();
@@ -2072,11 +2071,9 @@ export class Sessions implements ToolSessions {
       await this.whenRemoved(sessionId);
       const worktree = this.#get(sessionId).record.worktree;
       if (worktree === null) return work();
-      if (worktree.state === "removed") throw worktreeRemoved();
       const present = await this.#presence.present(worktree);
       if (this.#removals.has(sessionId)) continue;
       this.#markPresence(this.#get(sessionId), present);
-      if (!present) throw worktreeMissing(worktree.folder);
       return work();
     }
   }
