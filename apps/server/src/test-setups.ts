@@ -30,8 +30,9 @@ import {
  * What tests build a server from, by name. Each starts with the real migration 1. The test entry
  * passes one of them to the same start code that the production entry gives the real setup.
  * Only the setups named for the host name read it from anywhere but the operating system, only
- * the `few-projects` setup holds fewer than the real number of projects, and only the
- * `few-sessions` setup fewer than the real number of sessions. Only the `full-disk` setup
+ * the `few-projects` setup holds fewer than the real number of projects, only the
+ * `few-sessions` setup fewer than the real number of sessions, and only the `few-queued` setup
+ * fewer than the real number of queue entries. Only the `full-disk` setup
  * limits how far its database can grow.
  */
 
@@ -85,6 +86,8 @@ export const fullDiskPages = 64;
 /** The smaller limit on sessions of the `few-sessions` setup. */
 export const fewSessions = 3;
 
+export const fewQueued = 25;
+
 const noAgents = () => {
   throw new Error("This test setup offers no agents");
 };
@@ -122,6 +125,8 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => ({
   "sessions.send": noSessions,
   "sessions.stop": noSessions,
   "sessions.answer": noSessions,
+  "sessions.queue": noSessions,
+  "sessions.unqueue": noSessions,
   "timeline.fetch": noSessions,
   "timeline.subscribe": noSessions,
   "timeline.unsubscribe": noSessions,
@@ -401,6 +406,7 @@ export const testSetups: Record<string, ServerSetup> = {
   },
   "real-four": withMigrations(migrations.slice(0, 4)),
   "real-five": withMigrations(migrations.slice(0, 5)),
+  "real-six": withMigrations(migrations.slice(0, 6)),
   // The same, on a database that can grow by only 64 pages: a disk that fills while a turn runs.
   "full-disk": {
     migrations,
@@ -429,6 +435,21 @@ export const testSetups: Record<string, ServerSetup> = {
       createHandlers(parts, {
         maxProjects,
         maxSessions: fewSessions,
+        idleCloseMs,
+        checkCacheMs,
+        adapters: testAgents,
+        environment: serverEnvironmentReader,
+        dictation: fakeDictation,
+      }),
+    hostName: systemHostName,
+  },
+  "few-queued": {
+    migrations,
+    handlers: (parts) =>
+      createHandlers(parts, {
+        maxProjects,
+        maxSessions,
+        maxQueued: fewQueued,
         idleCloseMs,
         checkCacheMs,
         adapters: testAgents,

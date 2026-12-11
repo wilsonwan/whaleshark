@@ -1,25 +1,35 @@
 import type { Answer } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
-import { fakeModes, scripts, type Player } from "./fake-scripts.ts";
+import { fakeModes, scripts, takeSteered, type Player } from "./fake-scripts.ts";
 
 type Event = Record<string, unknown>;
 
 function play(
   name: string,
   mode: string,
-  options: { answer?: Answer; trusted?: boolean; opened?: string } = {},
+  options: { answer?: Answer; trusted?: boolean; opened?: string; steered?: string[] } = {},
 ) {
   const events: Event[] = [];
   let keys = 0;
+  let sleeps = 0;
+  const kept = [...(options.steered ?? [])];
   const player: Player = {
     emit: async (event) => {
       events.push(event);
     },
-    sleep: async () => {},
+    sleep: async () => {
+      sleeps++;
+    },
     check: () => {},
     exit: () => Promise.reject(new Error("The script ended the program")),
     key: () => `key-${++keys}`,
     answer: async () => options.answer ?? { kind: "approval", choice: "once" },
+    take: async () => {
+      for (let text = kept.shift(); text !== undefined; text = kept.shift()) {
+        await takeSteered(player, `steer-${text}`, text);
+      }
+    },
+    hasSteered: () => kept.length > 0,
     reference: undefined,
     opened: { mode: options.opened ?? mode, trusted: options.trusted ?? true },
     mode: () => mode,
@@ -28,6 +38,8 @@ function play(
   if (run === undefined) throw new Error(`No script ${name}`);
   return run.then(() => ({
     events,
+    sleeps,
+    kept,
     requests: events.filter((event) => event.type === "request"),
     items: events
       .filter((event) => event.type === "item-added")
@@ -120,5 +132,71 @@ describe("the settings script", () => {
     expect(items[0]).toMatchObject({
       text: "Opened in accept-edits, not trusted. Now in accept-edits.",
     });
+  });
+});
+
+describe("the steps script", () => {
+  const toolSteps = [1, 2, 3, 4, 5].map((step) =>
+    expect.objectContaining({
+      kind: "tool",
+      tool: expect.objectContaining({ command: `pnpm run step-${step}` }),
+    }),
+  );
+
+  test("it runs five commands and closes with a message", async () => {
+    const { items, events } = await play("steps", "full-access");
+    expect(items).toEqual([...toolSteps, expect.objectContaining({ kind: "agent" })]);
+    expect(events.at(-1)).toEqual({ type: "turn-ended", outcome: "done" });
+    expect(events.some((event) => event.type === "message-taken")).toBe(false);
+  });
+
+  test("it takes the kept messages between two tools, and before the next", async () => {
+    const { events, items, kept } = await play("steps", "full-access", { steered: ["a", "b"] });
+    expect(items.map((item) => item.kind === "agent" && item.text)).toEqual([
+      false,
+      "Steered: a",
+      "Steered: b",
+      false,
+      false,
+      false,
+      false,
+      "All five steps are done.",
+    ]);
+    expect(events.filter((event) => event.type === "message-taken")).toEqual([
+      { type: "message-taken", key: "steer-a" },
+      { type: "message-taken", key: "steer-b" },
+    ]);
+    expect(events[events.findIndex((event) => event.type === "message-taken") - 1]).toMatchObject({
+      type: "item-changed",
+    });
+    expect(kept).toEqual([]);
+  });
+});
+
+describe("the deaf-steer script", () => {
+  test("it plays as steps and never takes a kept message", async () => {
+    const { events, items, kept } = await play("deaf-steer", "full-access", { steered: ["a"] });
+    expect(items).toHaveLength(6);
+    expect(events.some((event) => event.type === "message-taken")).toBe(false);
+    expect(kept).toEqual(["a"]);
+    expect(events.at(-1)).toEqual({ type: "turn-ended", outcome: "done" });
+  });
+});
+
+describe("the late-steer script", () => {
+  test("it ends at once when a message is kept, leaving it for the end of the turn", async () => {
+    const { events, items, sleeps, kept } = await play("late-steer", "full-access", {
+      steered: ["a"],
+    });
+    expect(items).toHaveLength(1);
+    expect(sleeps).toBe(0);
+    expect(kept).toEqual(["a"]);
+    expect(events.at(-1)).toEqual({ type: "turn-ended", outcome: "done" });
+  });
+
+  test("it waits for a message, and gives up after 60 seconds", async () => {
+    const { sleeps, events } = await play("late-steer", "full-access");
+    expect(sleeps).toBe(120);
+    expect(events.at(-1)).toEqual({ type: "turn-ended", outcome: "done" });
   });
 });
