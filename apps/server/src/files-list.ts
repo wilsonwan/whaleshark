@@ -9,7 +9,7 @@ import {
 } from "@whaleshark/protocol";
 import { isSystemError } from "./exit.ts";
 import { Abandoned, pathRefusal, type FileCall } from "./files-call.ts";
-import type { EntryKind } from "./files-system.ts";
+import type { EntryKind, OpenFolder } from "./files-system.ts";
 import { compareNames } from "./folders.ts";
 import { MethodError } from "./method-error.ts";
 
@@ -67,13 +67,34 @@ function byKindThenName(a: Candidate, b: Candidate): number {
  * disappears or changes while it is examined is left out.
  */
 export async function listFolder(call: FileCall, path: string | undefined): Promise<Listing> {
-  const folder = await call.resolve(path, "folder");
+  const real = await call.resolve(path, "folder");
+  let opened: OpenFolder;
+  try {
+    opened = await call.fs((system) => system.openFolder(real));
+  } catch (error) {
+    if (isSystemError(error) && error.code === "ENOTDIR") throw notAFolder();
+    throw pathRefusal(error, "folder");
+  }
+  try {
+    await call.checkOpened(opened);
+    return await listOpened(call, opened, path);
+  } finally {
+    await opened.close().catch(() => {});
+  }
+}
+
+async function listOpened(
+  call: FileCall,
+  opened: OpenFolder,
+  path: string | undefined,
+): Promise<Listing> {
+  const folder = opened.path;
   const candidates: Candidate[] = [];
   let total = 0;
   let unlisted = 0;
   let complete = true;
   try {
-    for await (const entry of await call.fs(async (system) => system.entries(folder))) {
+    for await (const entry of opened.entries()) {
       if (call.abandoned) throw new Abandoned("The call timed out");
       if (total === maxFilesEntriesRead) {
         complete = false;
@@ -91,7 +112,6 @@ export async function listFolder(call: FileCall, path: string | undefined): Prom
       }
     }
   } catch (error) {
-    if (isSystemError(error) && error.code === "ENOTDIR") throw notAFolder();
     throw pathRefusal(error, "folder");
   }
   candidates.sort(byKindThenName);
@@ -193,11 +213,9 @@ async function linkOf(call: FileCall, path: Buffer): Promise<FileLink> {
 }
 
 async function ignoredMarks(call: FileCall, folder: Buffer): Promise<Marks> {
-  const cwd = decode(folder);
-  if (cwd === undefined) return { state: "unknown", reason: errorCode.notAllowed };
   let output;
   try {
-    output = await call.git(cwd, ignoredCommand, maxIgnoredOutputBytes);
+    output = await call.git(folder.toString(), ignoredCommand, maxIgnoredOutputBytes);
   } catch (error) {
     if (call.abandoned) throw new Abandoned("The call timed out");
     return {

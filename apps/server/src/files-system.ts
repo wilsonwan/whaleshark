@@ -1,5 +1,5 @@
 import { constants, type Stats } from "node:fs";
-import { lstat, open, opendir, realpath } from "node:fs/promises";
+import { lstat, open, opendir, readlink, realpath, type FileHandle } from "node:fs/promises";
 
 export type FileKind = "folder" | "file" | "other";
 export type EntryKind = FileKind | "link";
@@ -19,8 +19,20 @@ export interface OpenFileStat {
 }
 
 export interface OpenFile {
+  /** The real path of the file the handle holds, as the operating system records it. */
+  realPath(): Promise<Buffer>;
   stat(): Promise<OpenFileStat>;
   read(buffer: Buffer, offset: number, length: number, position: number): Promise<number>;
+  close(): Promise<void>;
+}
+
+export interface OpenFolder {
+  /** A path that reaches the open folder through its handle, never through a name. */
+  readonly path: Buffer;
+  /** The real path of the folder the handle holds, as the operating system records it. */
+  realPath(): Promise<Buffer>;
+  /** Leaving the iteration early closes what it opened. */
+  entries(): AsyncIterable<FolderEntryName>;
   close(): Promise<void>;
 }
 
@@ -32,8 +44,8 @@ export interface FilesSystem {
   realPath(path: Buffer): Promise<Buffer>;
   /** What is at a path, without following a link there. `size` is in bytes. */
   lstat(path: Buffer): Promise<{ kind: EntryKind; size: number }>;
-  /** Opening the folder fails on the first read, and leaving the iteration early closes it. */
-  entries(path: Buffer): AsyncIterable<FolderEntryName>;
+  /** Opens a folder without following a link as the last part of the path. */
+  openFolder(path: Buffer): Promise<OpenFolder>;
   /**
    * Opens read-only without waiting on a named pipe or a device, and fails with `ELOOP` when the
    * last part of the path is a link.
@@ -49,6 +61,17 @@ function kindOf(stats: Pick<Stats, "isDirectory" | "isFile" | "isSymbolicLink">)
 }
 
 const openFlags = constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW;
+const openFolderFlags = openFlags | constants.O_DIRECTORY;
+
+// Linux keeps a link to each open file of a process under /proc; following it reaches the file
+// itself, whatever has since happened to the names on its path.
+function handlePath(handle: FileHandle): Buffer {
+  return Buffer.from(`/proc/${process.pid}/fd/${handle.fd}`);
+}
+
+function handleRealPath(handle: FileHandle): Promise<Buffer> {
+  return readlink(handlePath(handle), { encoding: "buffer" });
+}
 
 export const systemFiles: FilesSystem = {
   realPath: (path) => realpath(path, { encoding: "buffer" }),
@@ -56,27 +79,40 @@ export const systemFiles: FilesSystem = {
     const stats = await lstat(path);
     return { kind: kindOf(stats), size: stats.size };
   },
-  async *entries(path) {
-    // Asked as bytes, so that a name that is not UTF-8 can be told apart.
-    const folder = await opendir(path, { encoding: "buffer" as BufferEncoding, bufferSize: 256 });
-    for await (const entry of folder) {
-      const name = entry.name as unknown as Buffer;
-      if (entry.isSymbolicLink()) yield { name, kind: "link" };
-      else if (entry.isDirectory()) yield { name, kind: "folder" };
-      else if (entry.isFile()) yield { name, kind: "file" };
-      else if (
-        entry.isFIFO() ||
-        entry.isSocket() ||
-        entry.isBlockDevice() ||
-        entry.isCharacterDevice()
-      ) {
-        yield { name, kind: "other" };
-      } else yield { name, kind: undefined };
-    }
+  async openFolder(path) {
+    const handle = await open(path, openFolderFlags);
+    const reached = handlePath(handle);
+    return {
+      path: reached,
+      realPath: () => handleRealPath(handle),
+      async *entries() {
+        // Asked as bytes, so that a name that is not UTF-8 can be told apart.
+        const folder = await opendir(reached, {
+          encoding: "buffer" as BufferEncoding,
+          bufferSize: 256,
+        });
+        for await (const entry of folder) {
+          const name = entry.name as unknown as Buffer;
+          if (entry.isSymbolicLink()) yield { name, kind: "link" };
+          else if (entry.isDirectory()) yield { name, kind: "folder" };
+          else if (entry.isFile()) yield { name, kind: "file" };
+          else if (
+            entry.isFIFO() ||
+            entry.isSocket() ||
+            entry.isBlockDevice() ||
+            entry.isCharacterDevice()
+          ) {
+            yield { name, kind: "other" };
+          } else yield { name, kind: undefined };
+        }
+      },
+      close: () => handle.close(),
+    };
   },
   async open(path) {
     const handle = await open(path, openFlags);
     return {
+      realPath: () => handleRealPath(handle),
       async stat() {
         const stats = await handle.stat({ bigint: true });
         const kind = kindOf(stats);

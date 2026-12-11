@@ -61,6 +61,7 @@ export async function readFile(
     throw pathRefusal(error, "file");
   }
   try {
+    await call.checkOpened(file);
     const stat = await call.fs(() => file.stat());
     if (stat.kind === "folder") {
       throw new MethodError(errorCode.notAFile, "This is a folder, not a file.");

@@ -132,6 +132,22 @@ export class FileCall {
   }
 
   /**
+   * Checks that what a handle holds is the root or inside it, with no part named `.git`, by the
+   * handle's own real path. It fails with a plain error, so that the call fails, when that path
+   * cannot be read.
+   */
+  async checkOpened(handle: { realPath(): Promise<Buffer> }): Promise<void> {
+    let real: Buffer;
+    try {
+      real = await this.fs(() => handle.realPath());
+    } catch (error) {
+      if (error instanceof Abandoned) throw error;
+      throw new Error("The real path of an open handle cannot be read", { cause: error });
+    }
+    if (this.relative(real) === undefined) throw outsideFolder();
+  }
+
+  /**
    * The real path of a path a client sent, or of the root when it sent none, once it is checked
    * to be the root or inside it, with no part named `.git`.
    */
