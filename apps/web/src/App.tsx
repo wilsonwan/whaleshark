@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect } from "react";
 import { useGlobalShortcuts } from "./commands/keyboard";
 import { dropMissingDrafts } from "./composer/drafts";
 import { startupDesktop, type Desktop } from "./desktop/desktop";
+import { dropMissingCommitDrafts } from "./git/drafts";
 import { dropMissingViews } from "./history/history";
 import { useMouseHistoryButtons } from "./history/mouse";
 import { CommandPalette } from "./palette/CommandPalette";
@@ -27,6 +28,7 @@ function useDropMissing(source: SessionSource) {
       const exists = (id: string) => ids.has(id);
       dropMissingViews(exists);
       dropMissingDrafts(exists);
+      dropMissingCommitDrafts(exists);
     };
     drop();
     return source.subscribe(drop);
