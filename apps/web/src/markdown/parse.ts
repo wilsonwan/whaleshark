@@ -1,0 +1,292 @@
+import MarkdownIt from "markdown-it";
+import type { Token } from "markdown-it";
+
+/*
+  Markdown parsed into a small syntax tree, which the UI draws as React elements. It follows
+  CommonMark with the GitHub extensions for tables, strikethrough, task lists and autolinks.
+  Raw HTML stays text, and no HTML string is ever made.
+*/
+
+export type Inline =
+  | { type: "text"; value: string }
+  | { type: "break" }
+  /** A line ending inside a paragraph. */
+  | { type: "softbreak" }
+  | { type: "emphasis" | "strong" | "delete"; children: Inline[] }
+  | { type: "code"; value: string }
+  /** A link to an address that may leave the app. */
+  | { type: "link"; href: string; children: Inline[] }
+  /** An image, which is never loaded. Its text is the alt text, or else its address. */
+  | { type: "image"; href: string | null; text: string };
+
+export type Align = "left" | "center" | "right" | null;
+
+export interface ListItem {
+  /** For a task list item, whether its box is checked. Otherwise null. */
+  checked: boolean | null;
+  children: Block[];
+}
+
+export type Block =
+  /** A tight list's paragraphs are drawn without a paragraph element. */
+  | { type: "paragraph"; tight: boolean; children: Inline[] }
+  | { type: "heading"; level: 1 | 2 | 3 | 4 | 5 | 6; children: Inline[] }
+  | { type: "list"; ordered: boolean; start: number; items: ListItem[] }
+  | { type: "blockquote"; children: Block[] }
+  | { type: "table"; align: Align[]; head: Inline[][]; rows: Inline[][][] }
+  | { type: "rule" }
+  /** `closed` is false for a fenced block whose closing fence has not arrived yet. */
+  | { type: "code"; lang: string | null; text: string; closed: boolean };
+
+const parser = new MarkdownIt("default", { html: false, linkify: true, typographer: false });
+// GitHub links bare `www.` addresses. Other bare domains are turned back into text below.
+parser.linkify.set({ fuzzyLink: true, fuzzyEmail: true });
+// Every address is parsed as a link. Which ones may leave the app is decided when drawing.
+parser.validateLink = () => true;
+
+const allowedProtocols = new Set(["http:", "https:", "mailto:"]);
+
+/** The address when it may become a link: http, https or mailto only. Otherwise null. */
+export function linkTarget(href: string): string | null {
+  try {
+    return allowedProtocols.has(new URL(href).protocol) ? href : null;
+  } catch {
+    // A relative address, or no address at all.
+    return null;
+  }
+}
+
+function plainText(children: readonly Token[] | null): string {
+  return (children ?? [])
+    .map((token) => (token.children ? plainText(token.children) : token.content))
+    .join("");
+}
+
+function attr(token: Token, name: string): string {
+  return String(token.attrGet(name) ?? "");
+}
+
+/** Inline tokens to inline nodes. */
+function inlines(tokens: readonly Token[]): Inline[] {
+  const root: Inline[] = [];
+  /** Open containers. Each one, once closed, hands its children to `done`. */
+  const stack: Array<{ children: Inline[]; done: (children: Inline[]) => void }> = [];
+  const push = (node: Inline) => {
+    const list = stack.at(-1)?.children ?? root;
+    const last = list.at(-1);
+    if (node.type === "text" && last?.type === "text")
+      list[list.length - 1] = { type: "text", value: last.value + node.value };
+    else list.push(node);
+  };
+  const open = (done: (children: Inline[]) => void) => stack.push({ children: [], done });
+  const close = () => {
+    const frame = stack.pop();
+    frame?.done(frame.children);
+  };
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index]!;
+    switch (token.type) {
+      case "text":
+      case "html_inline":
+        push({ type: "text", value: token.content });
+        break;
+      case "softbreak":
+        push({ type: "softbreak" });
+        break;
+      case "hardbreak":
+        push({ type: "break" });
+        break;
+      case "code_inline":
+        push({ type: "code", value: token.content });
+        break;
+      case "em_open":
+        open((children) => push({ type: "emphasis", children }));
+        break;
+      case "strong_open":
+        open((children) => push({ type: "strong", children }));
+        break;
+      case "s_open":
+        open((children) => push({ type: "delete", children }));
+        break;
+      case "link_open": {
+        const href = attr(token, "href");
+        // A bare domain found by linkify stays text. GitHub links only `www.` and addresses.
+        const text = tokens[index + 1]?.content ?? "";
+        const bare =
+          token.markup === "linkify" &&
+          !href.startsWith("mailto:") &&
+          !/^(?:[a-z][a-z0-9+.-]*:|www\.)/i.test(text);
+        const target = bare ? null : linkTarget(href);
+        // A link that may not leave the app is drawn as its text.
+        open((children) =>
+          target ? push({ type: "link", href: target, children }) : children.forEach(push),
+        );
+        break;
+      }
+      case "image": {
+        const href = attr(token, "src");
+        const alt = plainText(token.children);
+        const target = linkTarget(href);
+        push(
+          target
+            ? { type: "image", href: target, text: alt || href }
+            : { type: "text", value: alt || href },
+        );
+        break;
+      }
+      default:
+        if (token.nesting === -1) close();
+        else if (token.nesting === 1) open((children) => children.forEach(push));
+        else if (token.content) push({ type: "text", value: token.content });
+    }
+  }
+  while (stack.length > 0) close();
+  return root;
+}
+
+function alignOf(token: Token): Align {
+  const style = attr(token, "style");
+  const match = /text-align:(left|center|right)/.exec(style);
+  return (match?.[1] as Align) ?? null;
+}
+
+const fenceLine = /^[ \t>]*([`~]{3,})[ \t]*$/;
+
+/** Whether a fenced block's closing fence is in the source. */
+function fenceClosed(token: Token, lines: readonly string[]): boolean {
+  const [start, end] = token.map ?? [0, 0];
+  if (end - start < 2) return false;
+  const closing = fenceLine.exec(lines[end - 1] ?? "");
+  const fence = closing?.[1];
+  return fence !== undefined && fence[0] === token.markup[0] && fence.length >= token.markup.length;
+}
+
+interface Cursor {
+  tokens: readonly Token[];
+  index: number;
+  lines: readonly string[];
+}
+
+/** Block tokens to block nodes, up to the token that closes the container, which is consumed. */
+function blocks(cursor: Cursor, close: string | null): Block[] {
+  const out: Block[] = [];
+  while (cursor.index < cursor.tokens.length) {
+    const token = cursor.tokens[cursor.index++]!;
+    if (close !== null && token.type === close) return out;
+    switch (token.type) {
+      case "paragraph_open": {
+        const inline = cursor.tokens[cursor.index++]!;
+        cursor.index++; // paragraph_close
+        out.push({
+          type: "paragraph",
+          tight: token.hidden,
+          children: inlines(inline.children ?? []),
+        });
+        break;
+      }
+      case "heading_open": {
+        const inline = cursor.tokens[cursor.index++]!;
+        cursor.index++;
+        const level = Number(token.tag.slice(1)) as 1 | 2 | 3 | 4 | 5 | 6;
+        out.push({ type: "heading", level, children: inlines(inline.children ?? []) });
+        break;
+      }
+      case "bullet_list_open":
+      case "ordered_list_open": {
+        const ordered = token.type === "ordered_list_open";
+        const items: ListItem[] = [];
+        const closeList = ordered ? "ordered_list_close" : "bullet_list_close";
+        while (cursor.index < cursor.tokens.length) {
+          const next = cursor.tokens[cursor.index++]!;
+          if (next.type === closeList) break;
+          if (next.type === "list_item_open")
+            items.push(taskItem(blocks(cursor, "list_item_close")));
+        }
+        out.push({ type: "list", ordered, start: Number(token.attrGet("start") ?? 1), items });
+        break;
+      }
+      case "blockquote_open":
+        out.push({ type: "blockquote", children: blocks(cursor, "blockquote_close") });
+        break;
+      case "table_open":
+        out.push(table(cursor));
+        break;
+      case "hr":
+        out.push({ type: "rule" });
+        break;
+      case "fence": {
+        const lang = token.info.trim().split(/\s+/)[0] || null;
+        out.push({
+          type: "code",
+          lang,
+          text: token.content,
+          closed: fenceClosed(token, cursor.lines),
+        });
+        break;
+      }
+      case "code_block":
+        out.push({ type: "code", lang: null, text: token.content, closed: true });
+        break;
+      default:
+        // html_block never appears with raw HTML off. Any other text stays text.
+        if (token.content)
+          out.push({
+            type: "paragraph",
+            tight: false,
+            children: [{ type: "text", value: token.content }],
+          });
+    }
+  }
+  return out;
+}
+
+const taskMarker = /^\[([ xX])\](?=[ \t]|$)[ \t]?/;
+
+/** A list item whose first paragraph starts with `[ ]` or `[x]` is a task. */
+function taskItem(children: Block[]): ListItem {
+  const first = children[0];
+  const text = first?.type === "paragraph" ? first.children[0] : undefined;
+  if (text?.type === "text") {
+    const match = taskMarker.exec(text.value);
+    if (match) {
+      text.value = text.value.slice(match[0].length);
+      if (!text.value && first?.type === "paragraph") first.children.shift();
+      return { checked: match[1] !== " ", children };
+    }
+  }
+  return { checked: null, children };
+}
+
+function table(cursor: Cursor): Block {
+  const align: Align[] = [];
+  const head: Inline[][] = [];
+  const rows: Inline[][][] = [];
+  let row: Inline[][] | null = null;
+  let inHead = false;
+  while (cursor.index < cursor.tokens.length) {
+    const token = cursor.tokens[cursor.index++]!;
+    if (token.type === "table_close") break;
+    if (token.type === "thead_open") inHead = true;
+    else if (token.type === "thead_close") inHead = false;
+    else if (token.type === "tr_open") row = [];
+    else if (token.type === "tr_close" && row) {
+      if (!inHead) rows.push(row);
+      row = null;
+    } else if (token.type === "th_open" || token.type === "td_open") {
+      if (inHead) align.push(alignOf(token));
+      const inline = cursor.tokens[cursor.index];
+      const cell = inline?.type === "inline" ? inlines(inline.children ?? []) : [];
+      if (inline?.type === "inline") cursor.index++;
+      if (inHead) head.push(cell);
+      else row?.push(cell);
+    }
+  }
+  return { type: "table", align, head, rows };
+}
+
+/** Parses Markdown into blocks. */
+export function parseMarkdown(text: string): Block[] {
+  const tokens = parser.parse(text, {});
+  // The parser reads any line ending as a new line, and so do the fence checks.
+  return blocks({ tokens, index: 0, lines: text.split(/\r\n?|\n/) }, null);
+}

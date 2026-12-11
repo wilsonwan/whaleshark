@@ -1,7 +1,10 @@
 /*
   The smoke check's side in the page. It runs in the preload's isolated world. It rejects
   when the shell does not render with its window controls and the sample sessions, a bundled
-  font does not load, or the canvas does not follow the system colour scheme.
+  font does not load, the canvas does not follow the system colour scheme, the Markdown
+  sample session does not draw its highlighted code, or the long sample session does not page
+  in older items without moving what is on screen. The preload fails the run on any content
+  security policy violation.
 */
 
 export interface SmokeChannel {
@@ -15,10 +18,19 @@ export const expectedCanvas = {
   dark: "rgb(16, 18, 22)",
 } as const;
 
+/** The items in a page of the timeline. */
+export const pageSize = 50;
+
 export const bundledFonts = ["Geist Variable", "Geist Mono Variable"] as const;
 
 /** A session row from the web app's sample set, which the app shows with no server. */
 export const sampleRowTitle = "Release checklist v0.0.1";
+
+/** The sample session that shows every Markdown element and highlighted code. */
+export const markdownRowTitle = "Audit WebSocket reconnects";
+
+/** The sample session with 2,000 items. */
+export const longRowTitle = "Review container memory limits";
 
 function until(condition: () => boolean, what: string, timeoutMs = 10_000) {
   return new Promise<void>((resolve, reject) => {
@@ -56,6 +68,68 @@ export function shellRendered(root: ParentNode) {
   );
 }
 
+/** The sidebar row of a sample session, by its title. */
+export function sessionRow(root: ParentNode, title: string): HTMLElement | undefined {
+  return [...root.querySelectorAll<HTMLElement>('ul[aria-label="Sessions"] button')].find((row) =>
+    row.getAttribute("aria-label")?.startsWith(`${title}, `),
+  );
+}
+
+export function conversation(root: ParentNode): HTMLElement | null {
+  return root.querySelector<HTMLElement>('section[aria-label="Conversation"]');
+}
+
+/** The items the open timeline holds. */
+export function timelineItems(root: ParentNode): HTMLElement[] {
+  return [...(conversation(root)?.querySelectorAll<HTMLElement>("article") ?? [])];
+}
+
+/** The first item whose bottom is below the top of the view. */
+export function firstOnScreen(region: HTMLElement): HTMLElement | undefined {
+  const top = region.getBoundingClientRect().top;
+  return [...region.querySelectorAll<HTMLElement>("article")].find(
+    (item) => item.getBoundingClientRect().bottom > top,
+  );
+}
+
+async function open(title: string) {
+  const row = sessionRow(document, title);
+  if (!row) throw new Error(`No sample session row for ${title}`);
+  row.click();
+  await until(() => conversation(document) !== null, `the conversation of ${title} to show`);
+}
+
+/** Opens the Markdown sample session, and waits for it to draw its highlighted code. */
+async function checkMarkdown() {
+  await open(markdownRowTitle);
+  await until(
+    () => (conversation(document)?.querySelectorAll("pre[data-highlighted]").length ?? 0) >= 5,
+    "the Markdown session's code blocks to be highlighted",
+  );
+}
+
+/** Opens the long sample session, scrolls to the top, and checks that a page loads in place. */
+async function checkPaging() {
+  await open(longRowTitle);
+  await until(() => timelineItems(document).length === pageSize, `${pageSize} items to show`);
+  const region = conversation(document)!;
+  // The user scrolls up: a wheel turn towards the start, then the scroll itself.
+  region.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));
+  region.scrollTop = 0;
+  const first = firstOnScreen(region);
+  if (!first) throw new Error("No item is on screen at the top of the long session");
+  const before = first.getBoundingClientRect().top;
+  await until(
+    () => timelineItems(document).length === 2 * pageSize,
+    `${2 * pageSize} items to show`,
+  );
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  const moved = Math.abs(first.getBoundingClientRect().top - before);
+  if (!first.isConnected || moved > 1) {
+    throw new Error(`The item first on screen moved by ${moved}px when older items loaded`);
+  }
+}
+
 export async function checkShell(channel: SmokeChannel) {
   // The window controls show only when the web app accepts the preload's desktop interface.
   await until(() => shellRendered(document), "the shell and its window controls to render");
@@ -77,4 +151,6 @@ export async function checkShell(channel: SmokeChannel) {
       throw new Error(`In ${scheme}, the canvas is ${canvas}, not ${expectedCanvas[scheme]}`);
     }
   }
+  await checkMarkdown();
+  await checkPaging();
 }

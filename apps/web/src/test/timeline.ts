@@ -1,0 +1,45 @@
+import type { AgentMessage, TimelineItem, TurnEnd, UserMessage } from "../timeline/model";
+import { T0 } from "./sessions";
+
+/*
+  Timeline items for tests. Each takes its `seq`, and its `rev` defaults to the same.
+*/
+
+export function userItem(seq: number, text = `Message ${seq}`, fields: Partial<UserMessage> = {}) {
+  return { id: `i${seq}`, kind: "user", seq, rev: seq, time: T0, text, ...fields } as UserMessage;
+}
+
+export function agentItem(
+  seq: number,
+  text = `Reply ${seq}`,
+  fields: Partial<AgentMessage> = {},
+): AgentMessage {
+  return {
+    id: `i${seq}`,
+    kind: "agent",
+    seq,
+    rev: seq,
+    time: T0,
+    author: "Claude Code",
+    model: "Opus (High)",
+    text,
+    streaming: false,
+    ...fields,
+  };
+}
+
+export function turnEndItem(
+  seq: number,
+  outcome: TurnEnd["outcome"],
+  fields: Partial<Pick<TurnEnd, "id" | "rev" | "time">> = {},
+): TurnEnd {
+  const base = { id: `i${seq}`, kind: "turn-end" as const, seq, rev: seq, time: T0, ...fields };
+  return outcome === "failed"
+    ? { ...base, outcome, error: "The agent process exited with code 137." }
+    : { ...base, outcome };
+}
+
+/** A new version of an item, written as row `rev`. */
+export function version<T extends TimelineItem>(item: T, rev: number, change: Partial<T> = {}): T {
+  return { ...item, ...change, rev };
+}

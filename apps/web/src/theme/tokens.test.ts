@@ -157,8 +157,9 @@ const pairs: Array<readonly [foreground: string, background: string]> = [
   ["--diff-add-fg", "--diff-add-bg"],
   ["--diff-del-fg", "--diff-del-bg"],
   ["--diff-hunk-fg", "--diff-hunk-bg"],
-  ...["--syn-kw", "--syn-fn", "--syn-str", "--syn-type", "--syn-num"].map(
-    (syntax) => [syntax, "--bg-canvas"] as const,
+  ...["--syn-kw", "--syn-fn", "--syn-str", "--syn-type", "--syn-num"].flatMap((syntax) =>
+    // Code blocks sit on --bg-surface.
+    ["--bg-canvas", "--bg-surface"].map((surface) => [syntax, surface] as const),
   ),
 ];
 

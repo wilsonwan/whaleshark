@@ -1,5 +1,12 @@
 import { expect, test } from "vite-plus/test";
-import { sampleRowTitle, sessionsRendered } from "./smoke-page";
+import {
+  conversation,
+  firstOnScreen,
+  sampleRowTitle,
+  sessionRow,
+  sessionsRendered,
+  timelineItems,
+} from "./smoke-page";
 
 function page(html: string) {
   const root = document.createElement("div");
@@ -16,4 +23,19 @@ test("the smoke check waits for the Needs you block and a sample session row", (
   expect(sessionsRendered(page(sessions))).toBe(false);
   expect(sessionsRendered(page(needsYou))).toBe(false);
   expect(sessionsRendered(page('<ul aria-label="Needs you"></ul>' + sessions))).toBe(false);
+});
+
+test("the smoke check finds a sample session's row, the timeline's items and the first on screen", () => {
+  const root = page(
+    `${sessions}<section aria-label="Conversation"><article>one</article><article>two</article></section>`,
+  );
+  expect(sessionRow(root, sampleRowTitle)?.tagName).toBe("BUTTON");
+  expect(sessionRow(root, "Missing")).toBeUndefined();
+  expect(timelineItems(root).map((item) => item.textContent)).toEqual(["one", "two"]);
+  const region = conversation(root)!;
+  const [first, second] = timelineItems(root);
+  region.getBoundingClientRect = () => ({ top: 100 }) as DOMRect;
+  first!.getBoundingClientRect = () => ({ bottom: 90 }) as DOMRect;
+  second!.getBoundingClientRect = () => ({ bottom: 200 }) as DOMRect;
+  expect(firstOnScreen(region)).toBe(second);
 });

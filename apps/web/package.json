@@ -13,8 +13,10 @@
     "@fontsource-variable/inter": "5.3.1",
     "@fontsource-variable/jetbrains-mono": "5.3.1",
     "lucide-react": "1.88.0",
+    "markdown-it": "15.0.3",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "shiki": "4.6.1"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.5",
