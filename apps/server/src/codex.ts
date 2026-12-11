@@ -74,6 +74,8 @@ export function tooOldText(found: string, minimum: string): string {
 
 export const initializeTimeoutMs = 10_000;
 export const requestTimeoutMs = 30_000;
+/** Less than the 10 seconds after which the server ends a check, so that a slow one still says what it waited for. */
+export const checkTimeoutMs = 9_000;
 
 /** Codex 0.177.1 answers `thread/resume` with this text and the id when it has no such thread. */
 const threadGoneText = "no rollout found for thread id";
@@ -147,7 +149,12 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
         return { state: "missing", version: null, message: missingMessage };
       }
       const run = { command: program.command, env, cwd: homeFolder(env), clock, signal };
-      const version = await readProgramVersion({ ...run, args: program.args });
+      const deadline = clock.now() + checkTimeoutMs;
+      const version = await readProgramVersion({
+        ...run,
+        args: program.args,
+        timeoutMs: checkTimeoutMs,
+      });
       if (version === undefined) {
         return { state: "unknown", version: null, message: unreadableVersionMessage };
       }
@@ -156,7 +163,11 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
         const minimum = formatVersion(minimumVersions.codex);
         return { state: "outdated", version: found, message: outdatedMessage(found, minimum) };
       }
-      const status = await runProgram({ ...run, args: [...program.args, "login", "status"] });
+      const status = await runProgram({
+        ...run,
+        args: [...program.args, "login", "status"],
+        timeoutMs: Math.max(0, deadline - clock.now()),
+      });
       if (status === undefined || status.code === null) {
         return { state: "unknown", version: found, message: unreadableStatusMessage };
       }
