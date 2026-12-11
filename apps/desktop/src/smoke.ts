@@ -5,12 +5,15 @@ export function isLocalRequest(url: string) {
   return url.startsWith("file:") || url.startsWith("devtools:");
 }
 
+export interface SmokeOptions {
+  /** The folder the page adds as a project. */
+  project: string;
+  fail: (reason: string) => void;
+  pass: () => void;
+}
+
 /** Wires the main process's side of the smoke check. */
-export function installSmokeChecks(
-  window: BrowserWindow,
-  fail: (reason: string) => void,
-  pass: () => void,
-) {
+export function installSmokeChecks(window: BrowserWindow, { project, fail, pass }: SmokeOptions) {
   session.defaultSession.webRequest.onBeforeRequest((details, respond) => {
     if (isLocalRequest(details.url)) respond({});
     else {
@@ -25,6 +28,7 @@ export function installSmokeChecks(
     if (scheme !== "light" && scheme !== "dark") throw new Error("Unknown colour scheme");
     nativeTheme.themeSource = scheme;
   });
+  ipcMain.handle("smoke-project", () => project);
   ipcMain.once("smoke-failed", (_event, reason: string) => fail(`Smoke check failed: ${reason}`));
   ipcMain.once("smoke-passed", pass);
   const contents = window.webContents;

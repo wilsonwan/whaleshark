@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, expect, test } from "vite-plus/test";
@@ -9,7 +9,7 @@ import {
   removeIsolatedEnvironment,
   withTimeout,
 } from "../apps/server/src/test-support.ts";
-import { runSmoke, type SignalSource } from "./smoke-server.ts";
+import { runSmoke, smokeProjectName, type SignalSource } from "./smoke-server.ts";
 
 let root: string;
 let signals: EventEmitter & SignalSource;
@@ -30,11 +30,25 @@ const options = () => ({
 });
 
 test("runs the check against a listening server, stops it and removes the folders", async () => {
-  const code = await runSmoke(async ({ dataDir, userData }) => {
+  const code = await runSmoke(async ({ dataDir, userData, home, project }) => {
     expect(readdirSync(root).sort()).toEqual(
-      [dataDir, userData].map((folder) => folder.slice(root.length + 1)).sort(),
+      [dataDir, userData, home].map((folder) => folder.slice(root.length + 1)).sort(),
     );
+    // The home folder holds only the empty smoke-project folder, outside the data folder.
+    expect(project).toBe(join(home, smokeProjectName));
+    expect(readdirSync(home)).toEqual([smokeProjectName]);
+    expect(statSync(project).isDirectory()).toBe(true);
+    expect(readdirSync(project)).toEqual([]);
+    expect(project.startsWith(`${dataDir}/`)).toBe(false);
     const client = await connectProtocolClient(join(dataDir, "server.sock"));
+    // The server's home is the temporary one, not the home of the environment it was given.
+    const listed = await client.client.call("folders.list", {});
+    expect(listed).toMatchObject({
+      path: realpathSync(home),
+      home: realpathSync(home),
+      entries: [{ name: smokeProjectName }],
+    });
+    expect(isolatedEnvironment().HOME).not.toBe(home);
     client.close();
     return 0;
   }, options());

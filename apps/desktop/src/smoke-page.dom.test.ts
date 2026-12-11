@@ -1,6 +1,10 @@
 import { expect, test } from "vite-plus/test";
 import {
+  addButtonIn,
+  addProjectButton,
   connectedToMachine,
+  dialogTitled,
+  projectRowShown,
   connectionText,
   noSessionsShown,
   sampleRowsShown,
@@ -43,4 +47,50 @@ test("the smoke check sees No sessions yet, and any row from the sample set", ()
   expect(sampleRowsShown(page(sidebar(row)))).toBe(true);
   const needsYou = '<ul aria-label="Needs you"><li><button></button></li></ul>';
   expect(sampleRowsShown(page(sidebar(needsYou)))).toBe(true);
+});
+
+test("the smoke check finds the Add project button, a dialog by its title, and its add button", () => {
+  const root = page(
+    sidebar('<button aria-label="Search"></button><button aria-label="Add project"></button>') +
+      '<div role="dialog" aria-labelledby="t1"><h2 id="t1">Add project</h2>' +
+      "<button>Cancel</button><button>Add project</button></div>",
+  );
+  document.body.append(root);
+  try {
+    expect(addProjectButton(root)?.getAttribute("aria-label")).toBe("Add project");
+    const dialog = dialogTitled(root, "Add project");
+    expect(dialog?.getAttribute("role")).toBe("dialog");
+    expect(dialogTitled(root, "Projects")).toBeNull();
+    expect(addButtonIn(dialog!)?.textContent).toBe("Add project");
+    expect(addProjectButton(page('<button aria-label="Add project"></button>'))).toBeNull();
+  } finally {
+    root.remove();
+  }
+});
+
+test("the smoke check sees a project's row on the Projects page", () => {
+  const projects = (rows: string) =>
+    '<div role="dialog" aria-labelledby="t2"><h2 id="t2">Projects</h2>' +
+    '<section aria-labelledby="g1"><h3 id="g1">Projects</h3><div>' +
+    rows +
+    "</div></section></div>";
+  const row = (name: string) =>
+    `<div><span>${name}</span><span><span>/tmp/x/${name}</span></span></div>`;
+  for (const [html, shown] of [
+    [projects(row("smoke-project")), true],
+    [projects(row("other")), false],
+    [projects(row("smoke-project-2")), false],
+    [
+      `<div role="dialog" aria-labelledby="t3"><h2 id="t3">General</h2>${row("smoke-project")}</div>`,
+      false,
+    ],
+  ] as const) {
+    const root = page(html);
+    document.body.append(root);
+    try {
+      expect(projectRowShown(root, "smoke-project")).toBe(shown);
+    } finally {
+      root.remove();
+    }
+  }
 });

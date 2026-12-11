@@ -2,7 +2,7 @@ import { canGoBack, canGoForward, goBack, goForward } from "../history/history";
 import { getAppearance, setAppearance } from "../theme/appearance";
 import { toggleBottom, toggleSidebar, toggleTools } from "../layout/layout";
 import { agentRunning, openedSession } from "../sessions/current";
-import { getOverlays, openPalette, openSettings } from "../shell/overlays";
+import { getOverlays, openAddProject, openPalette, openSettings } from "../shell/overlays";
 import { matchesShortcut } from "./shortcuts";
 
 /*
@@ -55,6 +55,13 @@ export const commands: readonly Command[] = [
     words: ["settings", "folders", "workspace"],
     available: always,
     run: () => openSettings("projects"),
+  },
+  {
+    id: "project.add",
+    title: "Add project",
+    words: ["new", "folder", "open", "workspace", "browse"],
+    available: always,
+    run: () => openAddProject(),
   },
   {
     id: "layout.sidebar",

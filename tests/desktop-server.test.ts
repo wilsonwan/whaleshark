@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { mkdir, realpath } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
@@ -14,6 +15,7 @@ import {
   killStartedServers,
   removeIsolatedEnvironment,
   startListening,
+  startServer,
   temporaryFolder,
   type ServerProcess,
 } from "../apps/server/src/test-support";
@@ -174,5 +176,79 @@ describe("the desktop app and a real server", () => {
       outcome: "result",
       result: { reset: false, epoch },
     });
+  }, 60_000);
+});
+
+describe("projects through a real server", () => {
+  /** Starts the server with its own home folder, and waits until it listens. */
+  async function startWithHome(home: string) {
+    const started = startServer(["run", "--data-dir", dataDir], { env: { HOME: home } });
+    await started.waitForLog(/^Listening on /m);
+    return started;
+  }
+
+  test("lists the home folder, adds a folder, renames it, and keeps it across a restart", async () => {
+    const home = join(folder.path, "home");
+    await mkdir(join(home, "code", "whale"), { recursive: true });
+    await mkdir(join(home, "notes"));
+    const realHome = await realpath(home);
+    server = await startWithHome(home);
+    desktop = connectDesktop(socketPath);
+    const first = await live(desktop);
+    const { source } = desktop;
+
+    const listed = await source.listFolder({ hidden: false });
+    expect(listed).toMatchObject({
+      ok: true,
+      value: {
+        path: realHome,
+        home: realHome,
+        entries: [
+          { name: "code", git: false, link: false, readable: true },
+          { name: "notes", git: false, link: false, readable: true },
+        ],
+        truncated: false,
+      },
+    });
+
+    const added = await source.addProject("~/code/whale");
+    if (!added.ok) throw new Error(added.failure.message);
+    expect(added.value).toMatchObject({ name: "whale", path: join(realHome, "code", "whale") });
+    await until(
+      () => source.getState()?.projects.some((entry) => entry.id === added.value.id) ?? false,
+      "the new project in the source",
+    );
+    const inCode = await source.listFolder({ path: "~/code", hidden: false });
+    expect(inCode).toMatchObject({ ok: true, value: { entries: [{ project: added.value.id }] } });
+    expect(await source.addProject("~/code/whale")).toMatchObject({
+      ok: false,
+      failure: { code: "already_added" },
+    });
+
+    expect(await source.renameProject(added.value.id, "  Whale app ")).toEqual({
+      ok: true,
+      value: undefined,
+    });
+    await until(
+      () =>
+        source.getState()?.projects.find((entry) => entry.id === added.value.id)?.name ===
+        "Whale app",
+      "the new name in the source",
+    );
+
+    // A restart keeps the project and its new name, and the source sees it again on a reset.
+    server.child.kill("SIGTERM");
+    expect((await server.exited).code).toBe(0);
+    await until(() => status(desktop!).state.state === "not-running", "not-running after a stop");
+    expect(await source.listFolder({ hidden: false })).toMatchObject({
+      ok: false,
+      failure: { message: expect.stringMatching(/not connected to the server/) },
+    });
+    server = await startWithHome(home);
+    await live(desktop, first);
+    expect(desktop.subscribeResults.at(-1)).toMatchObject({ result: { reset: true } });
+    expect(source.getState()?.projects).toEqual([
+      { id: added.value.id, name: "Whale app", path: join(realHome, "code", "whale") },
+    ]);
   }, 60_000);
 });

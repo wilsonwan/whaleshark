@@ -1,0 +1,65 @@
+import {
+  clientPathSchema,
+  errorCode,
+  projectNameSchema,
+  type FolderEntry,
+  type FoldersListResult,
+} from "@whaleshark/protocol";
+
+/*
+  The project actions of the data interface: their params, their outcomes, and the checks every
+  source makes before it acts. A failure carries a message for people: the server's own, or the
+  app's when the app could not get an answer.
+*/
+
+/** A listing of one folder's folders, as `folders.list` returns it. */
+export type FolderListing = FoldersListResult;
+export type { FolderEntry };
+
+/** What went wrong, for people. `code` is the server's error code, when it gave one. */
+export interface Failure {
+  message: string;
+  code?: string;
+}
+
+/** The outcome of a project action. */
+export type Outcome<T> = { ok: true; value: T } | { ok: false; failure: Failure };
+
+export interface ListFolderParams {
+  /** The folder to list: an absolute path, `~`, or a path that starts with `~/`. Home when missing. */
+  path?: string;
+  /** Whether to list folders whose names start with `.`. */
+  hidden: boolean;
+}
+
+export const ok = <T>(value: T): Outcome<T> => ({ ok: true, value });
+export const failed = <T>(message: string, code?: string): Outcome<T> => ({
+  ok: false,
+  failure: code === undefined ? { message } : { message, code },
+});
+
+/** The app's own messages, for a request that got no answer from the server. */
+export const appFailures = {
+  not_connected: "The app is not connected to the server, so it cannot do this now",
+  connection_lost: "The connection to the server was lost before it answered",
+  timeout: "The server did not answer in time",
+  invalid: "The app could not read the server's answer",
+} as const;
+
+export const pathRule = "Type a full path: one that starts with / or ~";
+export const nameRule = "A project's name is 1 to 100 characters, with no control characters";
+
+/** A failure for a path the server would refuse to read, or undefined for a path it takes. */
+export function checkPath(path: string): Failure | undefined {
+  return clientPathSchema.safeParse(path).success
+    ? undefined
+    : { message: pathRule, code: errorCode.invalidParams };
+}
+
+/** A project's new name, trimmed, or the failure for a name the server would refuse. */
+export function checkName(name: string): { name: string } | { failure: Failure } {
+  const parsed = projectNameSchema.safeParse(name);
+  return parsed.success
+    ? { name: parsed.data }
+    : { failure: { message: nameRule, code: errorCode.invalidParams } };
+}

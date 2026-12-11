@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { serverArgs } from "../apps/server/src/paths.ts";
@@ -7,12 +7,19 @@ import { serverArgs } from "../apps/server/src/paths.ts";
 /** How long the server has to start listening. */
 export const listenTimeoutMs = 30_000;
 
+/** The name of the folder the smoke check adds as a project. */
+export const smokeProjectName = "smoke-project";
+
 /** The temporary folders of one smoke run. */
 export interface SmokeFolders {
   /** The server's data folder. */
   dataDir: string;
   /** The desktop app's user data folder. */
   userData: string;
+  /** The server's home folder, so that what the folder browser lists depends on nothing else. */
+  home: string;
+  /** A folder named `smoke-project` in the home folder, for the check to add as a project. */
+  project: string;
 }
 
 /** Where the stop signals come from: the process, or a stand-in in tests. */
@@ -34,7 +41,9 @@ export interface SmokeOptions {
 const stopSignals = ["SIGINT", "SIGTERM"] as const;
 
 /**
-  Runs a check against a server from this checkout. It makes the temporary folders, starts
+  Runs a check against a server from this checkout. It makes the temporary folders: the data
+  folder, the app's user data folder, and a home folder for the server that holds only a folder
+  named `smoke-project`, for the check to add as a project. It starts
   `run --data-dir <folder>` on this Node, waits until the server logs that it listens, and runs
   the check. Then it stops the server with SIGTERM and removes the folders, whether the check
   passed or failed. A SIGINT or SIGTERM at any point stops the server, lets the check end, and
@@ -76,10 +85,15 @@ export async function runSmoke(
     folders.push(dataDir);
     const userData = await mkdtemp(join(root, "whaleshark-smoke-"));
     folders.push(userData);
+    const home = await mkdtemp(join(root, "ws-smoke-home-"));
+    folders.push(home);
+    const project = join(home, smokeProjectName);
+    await mkdir(project);
     if (interrupted) return interruptedCode();
 
     const server = spawn(process.execPath, serverArgs(["run", "--data-dir", dataDir]), {
-      env: options.env ?? process.env,
+      // The server's home is the temporary one, never the home of whoever runs the check.
+      env: { ...(options.env ?? process.env), HOME: home },
       stdio: ["ignore", "ignore", "pipe"],
     });
     child = server;
@@ -114,7 +128,7 @@ export async function runSmoke(
     });
     if (interrupted) return interruptedCode();
     if (!listening) return fail("The server did not start listening");
-    const result = await check({ dataDir, userData });
+    const result = await check({ dataDir, userData, home, project });
     if (running) server.kill("SIGTERM");
     const { code, signal } = await exited;
     if (interrupted) return interruptedCode();

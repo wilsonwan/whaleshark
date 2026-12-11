@@ -6,6 +6,7 @@ import { startupDesktop, type Desktop } from "./desktop/desktop";
 import { dropMissingViews } from "./history/history";
 import { useMouseHistoryButtons } from "./history/mouse";
 import { CommandPalette } from "./palette/CommandPalette";
+import { AddProjectDialog } from "./projects/AddProjectDialog";
 import { setCommandSource } from "./sessions/current";
 import { SourceProvider, type SessionSource } from "./sessions/data";
 import { SettingsWindow } from "./settings/SettingsWindow";
@@ -53,6 +54,7 @@ export function App({
           <Shell desktopWindow={desktop.window} />
           <CommandPalette />
           <SettingsWindow />
+          <AddProjectDialog />
         </TooltipProvider>
       </SourceProvider>
     </CSPProvider>

@@ -3,14 +3,21 @@
   connected to a real server on a temporary data folder. It rejects when the shell does not
   render with its window controls, a bundled font does not load, the canvas does not follow the
   system colour scheme, the Connections button does not reach "Connected to" a machine name, the
-  sidebar does not show "No sessions yet", or a row from the web app's sample set shows. The
-  preload fails the run on any content security policy violation.
+  sidebar does not show "No sessions yet", or a row from the web app's sample set shows. Then it
+  opens the Add project dialog from the sidebar, types the path of the smoke run's
+  `smoke-project` folder, adds it, and rejects unless the Projects page then shows a row named
+  `smoke-project`. The preload fails the run on any content security policy violation.
 */
 
 export interface SmokeChannel {
   /** Asks the main process to switch the system colour scheme. */
   setColorScheme(scheme: "light" | "dark"): Promise<void>;
+  /** The path of the folder to add as a project. */
+  projectFolder(): Promise<string>;
 }
+
+/** The name of the folder the smoke check adds as a project. */
+export const smokeProjectName = "smoke-project";
 
 /** The canvas colour the app must show in each system scheme. */
 export const expectedCanvas = {
@@ -76,6 +83,84 @@ export function sampleRowsShown(root: ParentNode): boolean {
   return rows.length > 0 || text.includes(sampleRowTitle);
 }
 
+/** The open dialog whose title is the given text, if any. */
+export function dialogTitled(root: ParentNode, title: string): HTMLElement | null {
+  for (const dialog of root.querySelectorAll<HTMLElement>('[role="dialog"]')) {
+    const label = dialog.getAttribute("aria-labelledby");
+    const heading = label ? dialog.ownerDocument.getElementById(label) : null;
+    if (heading?.textContent === title) return dialog;
+  }
+  return null;
+}
+
+/** The sidebar's Add project button, if it shows. */
+export function addProjectButton(root: ParentNode): HTMLButtonElement | null {
+  return root.querySelector<HTMLButtonElement>(
+    'aside[aria-label="Sidebar"] button[aria-label="Add project"]',
+  );
+}
+
+/** The Add project dialog's own Add project button, if the dialog is open. */
+export function addButtonIn(dialog: ParentNode): HTMLButtonElement | null {
+  return (
+    [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(
+      (button) => button.textContent === "Add project",
+    ) ?? null
+  );
+}
+
+/** Whether the settings window shows the Projects page with a row of the given name. */
+export function projectRowShown(root: ParentNode, name: string): boolean {
+  const page = dialogTitled(root, "Projects");
+  if (!page) return false;
+  for (const group of page.querySelectorAll("section[aria-labelledby]")) {
+    const heading = page.ownerDocument.getElementById(group.getAttribute("aria-labelledby")!);
+    if (heading?.textContent !== "Projects") continue;
+    return [...group.querySelectorAll("span")].some((span) => span.textContent === name);
+  }
+  return false;
+}
+
+/**
+  Types text into a field of the page. The check runs in the preload's isolated world, so the
+  page's own handlers see the change as they see typing: an input event on a new value.
+*/
+function typeInto(field: HTMLInputElement, text: string) {
+  field.focus();
+  field.value = text;
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+/** Adds the smoke run's folder as a project through the Add project dialog. */
+export async function checkAddProject(channel: SmokeChannel) {
+  const folder = await channel.projectFolder();
+  if (!folder.endsWith(`/${smokeProjectName}`)) {
+    throw new Error(`The smoke check got no ${smokeProjectName} folder, but "${folder}"`);
+  }
+  await until(() => addProjectButton(document) !== null, "the sidebar's Add project button");
+  addProjectButton(document)!.click();
+  await until(() => dialogTitled(document, "Add project") !== null, "the Add project dialog");
+  const dialog = dialogTitled(document, "Add project")!;
+  const field = dialog.querySelector<HTMLInputElement>("input");
+  if (!field) throw new Error("The Add project dialog has no folder field");
+  typeInto(field, folder);
+  await until(() => {
+    const button = addButtonIn(dialog);
+    return button !== null && !button.disabled;
+  }, "the Add project button to take the typed folder");
+  addButtonIn(dialog)!.click();
+  try {
+    await until(
+      () => projectRowShown(document, smokeProjectName),
+      `the Projects page to show a row named ${smokeProjectName}`,
+    );
+  } catch (error) {
+    const said = dialog.querySelector('[role="alert"]')?.textContent;
+    if (!said) throw error;
+    throw new Error(`Adding ${folder} failed: ${said}`, { cause: error });
+  }
+}
+
 export async function checkShell(channel: SmokeChannel) {
   // The window controls show only when the web app accepts the preload's desktop interface.
   await until(() => shellRendered(document), "the shell and its window controls to render");
@@ -102,4 +187,5 @@ export async function checkShell(channel: SmokeChannel) {
   );
   await until(() => noSessionsShown(document), 'the sidebar to show "No sessions yet"');
   if (sampleRowsShown(document)) throw new Error("A row from the sample set is shown");
+  await checkAddProject(channel);
 }

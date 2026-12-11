@@ -75,6 +75,7 @@ if (process.argv.includes("--smoke")) {
   window.addEventListener("load", () => {
     checkShell({
       setColorScheme: (scheme) => ipcRenderer.invoke("smoke-color-scheme", scheme),
+      projectFolder: async () => String(await ipcRenderer.invoke("smoke-project")),
     }).then(
       () => ipcRenderer.send("smoke-passed"),
       (error: unknown) =>
