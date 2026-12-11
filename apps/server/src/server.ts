@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { serverApp } from "./app.ts";
+import { ToolsEndpoint } from "./tools/endpoint.ts";
 import { ConnectionPool } from "./connections.ts";
 import { AgentRecords, endLeftoverAgents, prepareRecordsFolder } from "./agent-records.ts";
 import { prepareDataDir } from "./data-dir.ts";
@@ -128,6 +129,7 @@ async function start(
   const recordsFolder = prepareRecordsFolder(realDataDir);
   await endLeftoverAgents({ folder: recordsFolder, log });
   const processes = new AgentRecords({ folder: recordsFolder, log });
+  const tools = await ToolsEndpoint.open({ log, version: serverApp.version });
   await clearStaleSocket(socketPath, realDataDir);
   // The directory lives in memory and is built from what the server has, with a fresh epoch.
   const directory = new Directory();
@@ -155,6 +157,7 @@ async function start(
       onStop: (close) => stopWork.push(close),
       fail,
       processes,
+      tools,
     }),
     // A damaged database ends the server with code 7, and one that cannot be written with code
     // 4, even when a method found it.
@@ -188,9 +191,10 @@ async function start(
       log(`Stopping after ${signal}`);
       clearInterval(watch);
       stopWatchingMachine();
+      const toolsStopped = tools.stop();
       stopListener(listener, pool, socketPath, isOurs);
       // The lock is kept until the agents are closed, so that no other server starts meanwhile.
-      void finishWork(stopWork).then(() => {
+      void finishWork([...stopWork, () => toolsStopped]).then(() => {
         closeDatabase(db, storage.path);
         lock.close();
         log("Stopped");

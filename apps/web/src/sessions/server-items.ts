@@ -52,6 +52,7 @@ export function timelineItem(item: ServerItem): TimelineItem {
       } as RequestItem;
     }
     case "compaction":
+    case "notice":
     case "unknown":
       return { ...fields, kind: "unknown" };
   }

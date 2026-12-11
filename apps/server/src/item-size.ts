@@ -161,6 +161,7 @@ function cutStrings(content: ItemContent): ItemContent {
     case "user":
     case "thinking":
     case "compaction":
+    case "notice":
       return content;
     case "agent":
       return {

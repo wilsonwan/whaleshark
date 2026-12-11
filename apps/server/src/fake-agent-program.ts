@@ -18,6 +18,7 @@ import {
   type Player,
   type Script,
 } from "./fake-scripts.ts";
+import { FakeTools, toolScripts, type ToolScript } from "./fake-tool-scripts.ts";
 
 /*
   The scripted fake agent: a program its adapter starts as a child process, as a real agent's
@@ -28,7 +29,10 @@ import {
   the model and the thinking level to switch to. It writes one event per line on stdout, as JSON,
   in the shape of the adapter interface's events, one `mode-reply` line for each `mode` command and
   one `model-reply` line for each `model` command. Before each turn's end it reports how full its
-  context is. It ends when its input closes, so it never outlives the server.
+  context is. An agent given Whaleshark's tools first gets `tools`, with the endpoint's address
+  and its token, before any turn. It ends when its input closes, so it never outlives the server.
+  Given tools, it ends on SIGTERM too, and either way only once its tool calls still running were
+  answered, or after `settleToolsMs`.
   Its arguments are the session's id, the mode it opens in, `trusted` or `untrusted`, the model and
   the thinking level it opens with, each empty for the default, and, when it was opened with one,
   the reference.
@@ -53,6 +57,8 @@ let running: { controller: AbortController; deaf: boolean; name: string } | unde
 const waiting = new Map<string, (answer: Answer) => void>();
 const answered = new Map<string, Answer>();
 let kept: { key: string; text: string }[] = [];
+let tools: Promise<FakeTools> | undefined;
+const settleToolsMs = 1500;
 
 process.stdout.on("error", () => process.exit(0));
 
@@ -68,7 +74,11 @@ async function emit(event: Record<string, unknown>): Promise<void> {
   await write(event);
 }
 
-async function play(name: string, script: Script | undefined): Promise<void> {
+async function play(
+  name: string,
+  script: Script | undefined,
+  toolScript?: ToolScript,
+): Promise<void> {
   const controller = new AbortController();
   const deaf = deafScripts.has(name);
   running = { controller, deaf, name };
@@ -121,7 +131,14 @@ async function play(name: string, script: Script | undefined): Promise<void> {
       const digest = createHash("sha256").update(sessionId).digest("hex");
       await emit({ type: "reference", reference: `fake-${digest}` });
     }
-    await script?.(player);
+    if (toolScript === undefined) await script?.(player);
+    else if (tools === undefined) throw new Error("it was given no tools");
+    else {
+      const interrupted = new Promise<void>((resolve) =>
+        controller.signal.addEventListener("abort", () => resolve(), { once: true }),
+      );
+      await toolScript(player, await tools, interrupted);
+    }
   } catch (error) {
     if (controller.signal.aborted) {
       await emit({ type: "turn-ended", outcome: "interrupted" });
@@ -151,15 +168,29 @@ input.on("line", (line) => {
     mode?: unknown;
     model?: unknown;
     thinkingLevel?: unknown;
+    url?: unknown;
+    token?: unknown;
   };
   try {
     command = JSON.parse(line) as typeof command;
   } catch {
     return;
   }
-  if (command.type === "turn" && typeof command.text === "string" && running === undefined) {
-    const name = scriptName(command.text);
-    void play(name, scripts[name]);
+  if (
+    command.type === "tools" &&
+    typeof command.url === "string" &&
+    typeof command.token === "string" &&
+    tools === undefined
+  ) {
+    tools = FakeTools.received({ url: command.url, token: command.token });
+    process.once("SIGTERM", exitAfterToolCalls);
+  } else if (command.type === "turn" && typeof command.text === "string" && running === undefined) {
+    const [first = ""] = command.text.trim().split(/\s+/u);
+    if (Object.hasOwn(toolScripts, first)) void play(first, undefined, toolScripts[first]);
+    else {
+      const name = scriptName(command.text);
+      void play(name, scripts[name]);
+    }
   } else if (command.type === "compact" && running === undefined) {
     void play("compact", compactScript);
   } else if (command.type === "interrupt" && running !== undefined && !running.deaf) {
@@ -194,4 +225,11 @@ input.on("line", (line) => {
     else if (running !== undefined) answered.set(command.key, command.answer as Answer);
   }
 });
-input.on("close", () => process.exit(0));
+function exitAfterToolCalls(): void {
+  void (async () => {
+    await (await tools)?.settle(settleToolsMs);
+    process.exit(0);
+  })();
+}
+
+input.on("close", exitAfterToolCalls);

@@ -27,12 +27,13 @@ describe("the UI's items for the server's", () => {
     expect([...toolKinds].sort()).toEqual(toolSchema.options.map((o) => o.shape.kind.value).sort());
   });
 
-  test.each(examples.map((item) => [`${item.kind} ${item.id}`, item] as const))(
-    "%s keeps the same content",
-    (_, item) => {
-      expect(timelineItem(item)).toStrictEqual(JSON.parse(JSON.stringify(item)));
-    },
-  );
+  test.each(
+    examples
+      .filter((item) => item.kind !== "notice")
+      .map((item) => [`${item.kind} ${item.id}`, item] as const),
+  )("%s keeps the same content", (_, item) => {
+    expect(timelineItem(item)).toStrictEqual(JSON.parse(JSON.stringify(item)));
+  });
 
   test("the examples hold a request item of each kind and outcome, and a declined tool", () => {
     const requests = examples.filter((item) => item.kind === "request");
@@ -45,6 +46,17 @@ describe("the UI's items for the server's", () => {
     for (const item of requests) expect(timelineItem(item)).toMatchObject({ kind: "request" });
     const declined = examples.find((item) => item.kind === "tool" && item.status === "declined");
     expect(timelineItem(declined!)).toMatchObject({ kind: "tool", status: "declined" });
+  });
+
+  test("a notice is an unknown item until the app draws it", () => {
+    const notice = examples.find((item) => item.kind === "notice")!;
+    expect(timelineItem(notice)).toStrictEqual({
+      id: notice.id,
+      seq: notice.seq,
+      rev: notice.rev,
+      time: notice.time,
+      kind: "unknown",
+    });
   });
 
   test("an approval without a choice that allows and one that denies is an item the app cannot show", () => {

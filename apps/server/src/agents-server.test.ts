@@ -47,6 +47,7 @@ describe("agents.list", () => {
       {
         id: "fake",
         name: expect.any(String),
+        tools: true,
         permissionModes: [
           { mode: "ask", enforcedBy: "agent" },
           { mode: "accept-edits", enforcedBy: "agent" },
@@ -60,6 +61,7 @@ describe("agents.list", () => {
       {
         id: "claudecode",
         name: "Claude Code",
+        tools: false,
         permissionModes: claudeCodeModes,
         capabilities: { models: false, compact: false, contextUsage: false, steer: false },
         state: "ready",
@@ -76,6 +78,7 @@ describe("agents.list", () => {
       {
         id: "claudecode",
         name: "Claude Code",
+        tools: false,
         permissionModes: claudeCodeModes,
         capabilities: { models: false, compact: false, contextUsage: false, steer: false },
         state: "outdated",
@@ -91,6 +94,7 @@ describe("agents.list", () => {
       {
         id: "claudecode",
         name: "Claude Code",
+        tools: false,
         permissionModes: claudeCodeModes,
         capabilities: { models: false, compact: false, contextUsage: false, steer: false },
         state: "missing",
@@ -115,6 +119,7 @@ describe("agents.list", () => {
       {
         id: "claudecode",
         name: "Claude Code",
+        tools: false,
         permissionModes: claudeCodeModes,
         capabilities: { models: false, compact: false, contextUsage: false, steer: false },
         state: "signed-out",
@@ -131,6 +136,7 @@ describe("agents.list", () => {
       {
         id: "claudecode",
         name: "Claude Code",
+        tools: false,
         permissionModes: claudeCodeModes,
         capabilities: { models: false, compact: false, contextUsage: false, steer: false },
         state: "unknown",
@@ -242,6 +248,7 @@ describe("the production server on a machine without Claude Code", () => {
       {
         id: "claudecode",
         name: "Claude Code",
+        tools: false,
         permissionModes: claudeCodeModes,
         capabilities: { models: false, compact: false, contextUsage: false, steer: false },
         state: "missing",

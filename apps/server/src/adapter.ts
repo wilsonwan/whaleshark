@@ -32,6 +32,12 @@ export interface AgentAdapter {
    */
   listModels(options: CheckOptions): Promise<readonly ReportedModel[]>;
   /**
+   * How the agent takes Whaleshark's tools: `http` when the adapter can hand its agent an HTTP MCP
+   * server with a header. Absent when its agent cannot take tools: the server then makes no token
+   * for its sessions and gives no `tools` when it opens one.
+   */
+  readonly tools?: "http";
+  /**
    * Prepares a session. It may start the agent's process now or at the first turn. It rejects with
    * an error whose message is for people when the agent cannot be started.
    */
@@ -77,6 +83,8 @@ export interface AdapterOpenOptions {
    * adapter resumes that conversation; without, it starts a new one.
    */
   reference: string | undefined;
+  /** Present only for an adapter that declares `tools`. */
+  tools?: AdapterTools;
   /** Reports an event. The server applies one session's events strictly in this order. */
   report: (event: AdapterEvent) => void;
   /**
@@ -91,6 +99,20 @@ export interface AdapterOpenOptions {
   env: AgentEnvironment;
   /** Given to every agent process the adapter starts, so that a killed server's are found. */
   processes: AgentProcessRecorder;
+}
+
+/**
+ * Whaleshark's tools for one adapter session. The adapter hands the address and the token to its
+ * agent, and never on a command line, in the environment, in a file, in a log or in the user's
+ * own agent configuration. The token works until this adapter session closes; it is never logged.
+ */
+export interface AdapterTools {
+  /** The endpoint's address: `http://127.0.0.1:<port>/mcp`. */
+  url: string;
+  /** Sent by the agent as `Authorization: Bearer <token>`: 43 characters of base64url. */
+  token: string;
+  /** The catalogue's tools that change nothing: an agent that can pre-allow tools pre-allows them. */
+  preAllowed: readonly string[];
 }
 
 /** A session as an adapter holds it. */

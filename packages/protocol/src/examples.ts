@@ -28,12 +28,14 @@ const otherSessionId = "f1e2d3c4-b5a6-4978-8a9b-0c1d2e3f4a5b";
 const requestId = "7c1e5b3a-4d2f-4e8a-9b6c-0a1b2c3d4e5f";
 const questionRequestId = "2a9d6e4c-8b1f-4c3a-a5d7-9e0f1a2b3c4d";
 const trustRequestId = "9b3c5d7e-1a2f-4b4c-8d6e-0f1a2b3c4d5e";
+const sessionHold = { reason: "pnpm build in the background", until: 1765451400000 };
 const sessionRequest = { id: requestId, kind: "approval", at: 1765451100500, seq: 32 };
 const sessionData = (
   state: string,
   lastActivity = 1765450800000,
   request: unknown = null,
   mode?: string,
+  hold?: unknown,
   choice: Record<string, unknown> = {},
 ) => ({
   project: apiId,
@@ -44,6 +46,7 @@ const sessionData = (
   lastActivity,
   request,
   ...(mode === undefined ? {} : { mode }),
+  ...(hold === undefined ? {} : { hold }),
   ...choice,
 });
 const session = (
@@ -53,12 +56,13 @@ const session = (
   lastActivity?: number,
   request?: unknown,
   mode?: string,
+  hold?: unknown,
   choice: Record<string, unknown> = {},
 ) => ({
   kind: "session",
   id,
   seq,
-  data: sessionData(state, lastActivity, request, mode, choice),
+  data: sessionData(state, lastActivity, request, mode, hold, choice),
 });
 
 const modelChoice = {
@@ -145,6 +149,17 @@ const directorySubscribe = {
         session(6, sessionId, "needs-you", 1765451100000, sessionRequest),
       ],
     },
+    {
+      epoch,
+      seq: 6,
+      reset: true,
+      entities: [
+        machine(1, "workstation"),
+        project(2, apiId, "api", "/home/ada/code/api"),
+        session(5, sessionId, "working", 1765451100000, null, undefined, sessionHold),
+        session(6, otherSessionId, "idle", undefined, null, undefined, null),
+      ],
+    },
     // A catch-up: the machine was renamed after the client's cursor.
     { epoch, seq: 4, reset: false, entities: [machine(4, "workstation.lan")] },
     // A catch-up from the current cursor: nothing changed.
@@ -206,20 +221,32 @@ const directoryChanged = [
   { epoch, previous: 15, seq: 16, entities: [queuedSession(16, sessionId, "working", 1, 1)] },
   // The turn ended normally and the queue drained into the next turn.
   { epoch, previous: 16, seq: 17, entities: [queuedSession(17, sessionId, "working", 0, 2)] },
-  // The user chose a model and a thinking level, and the agent reported how full its context is.
   {
     epoch,
     previous: 17,
     seq: 18,
-    entities: [session(18, sessionId, "done", 1765451100000, null, "ask", modelChoice)],
+    entities: [session(18, sessionId, "working", 1765451100000, null, undefined, sessionHold)],
   },
-  // A session on the agent's defaults, before the agent reported anything.
   {
     epoch,
     previous: 18,
     seq: 19,
+    entities: [session(19, sessionId, "done", 1765451100000, null, undefined, null)],
+  },
+  // The user chose a model and a thinking level, and the agent reported how full its context is.
+  {
+    epoch,
+    previous: 19,
+    seq: 20,
+    entities: [session(20, sessionId, "done", 1765451100000, null, "ask", undefined, modelChoice)],
+  },
+  // A session on the agent's defaults, before the agent reported anything.
+  {
+    epoch,
+    previous: 20,
+    seq: 21,
     entities: [
-      session(19, otherSessionId, "idle", undefined, null, undefined, {
+      session(21, otherSessionId, "idle", undefined, null, undefined, undefined, {
         model: null,
         thinkingLevel: null,
         context: null,
@@ -364,6 +391,7 @@ const agentsList = {
           version: "2.1.4",
           message: null,
           permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],
+          tools: false,
         },
         {
           id: "fake",
@@ -377,6 +405,7 @@ const agentsList = {
             { mode: "auto", enforcedBy: "agent" },
             { mode: "full-access", enforcedBy: "app" },
           ],
+          tools: true,
         },
       ],
     },
@@ -466,7 +495,7 @@ const sessionsStart = {
     {
       session: {
         id: sessionId,
-        data: sessionData("idle", undefined, null, undefined, {
+        data: sessionData("idle", undefined, null, undefined, undefined, {
           model: "fake-large",
           thinkingLevel: "high",
           context: null,
@@ -476,7 +505,7 @@ const sessionsStart = {
     {
       session: {
         id: sessionId,
-        data: sessionData("idle", undefined, null, undefined, {
+        data: sessionData("idle", undefined, null, undefined, undefined, {
           model: "fake-small",
           thinkingLevel: null,
           context: null,
@@ -1016,8 +1045,9 @@ export const itemExamples: readonly unknown[] = [
     outcome: "failed",
     error: "The agent stopped unexpectedly with exit code 1",
   },
+  { ...envelope(61), kind: "notice", text: "The build finished with **2 warnings**." },
   {
-    ...envelope(61, 62),
+    ...envelope(63, 64),
     kind: "compaction",
     trigger: "manual",
     status: "running",
@@ -1025,7 +1055,7 @@ export const itemExamples: readonly unknown[] = [
     tokensAfter: null,
   },
   {
-    ...envelope(63, 64),
+    ...envelope(65, 66),
     kind: "compaction",
     trigger: "manual",
     status: "done",
@@ -1033,7 +1063,7 @@ export const itemExamples: readonly unknown[] = [
     tokensAfter: 18_400,
   },
   {
-    ...envelope(65, 66),
+    ...envelope(67, 68),
     kind: "compaction",
     trigger: "auto",
     status: "done",
@@ -1041,7 +1071,7 @@ export const itemExamples: readonly unknown[] = [
     tokensAfter: null,
   },
   {
-    ...envelope(67, 68),
+    ...envelope(69, 70),
     kind: "compaction",
     trigger: "auto",
     status: "failed",
@@ -1050,7 +1080,7 @@ export const itemExamples: readonly unknown[] = [
     error: "The agent could not summarise the conversation",
   },
   {
-    ...envelope(69, 70),
+    ...envelope(71, 72),
     kind: "compaction",
     trigger: "manual",
     status: "cancelled",
@@ -1085,26 +1115,30 @@ export const unknownItemExamples: readonly { item: unknown; read: unknown }[] = 
     read: { ...envelope(41, 42), kind: "unknown" },
   },
   {
+    item: { ...envelope(62), kind: "notice", text: "" },
+    read: { ...envelope(62), kind: "unknown" },
+  },
+  {
     item: {
-      ...envelope(71),
+      ...envelope(73),
       kind: "compaction",
       trigger: "scheduled",
       status: "done",
       tokensBefore: null,
       tokensAfter: null,
     },
-    read: { ...envelope(71), kind: "unknown" },
+    read: { ...envelope(73), kind: "unknown" },
   },
   {
     item: {
-      ...envelope(72),
+      ...envelope(74),
       kind: "compaction",
       trigger: "manual",
       status: "paused",
       tokensBefore: null,
       tokensAfter: null,
     },
-    read: { ...envelope(72), kind: "unknown" },
+    read: { ...envelope(74), kind: "unknown" },
   },
 ];
 

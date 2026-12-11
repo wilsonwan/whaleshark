@@ -16,6 +16,7 @@ import {
 import {
   fileChangeSchema,
   itemContentSchema,
+  maxNoticeLength,
   requestDetailsSchema,
   requestIdSchema,
   requestItemSchema,
@@ -133,6 +134,26 @@ describe("unknown items", () => {
     ]) {
       expect(timelineItemSchema.safeParse(broken).success, JSON.stringify(broken)).toBe(false);
     }
+  });
+});
+
+describe("the notice item", () => {
+  const notice = (text: string) => ({ ...envelope, kind: "notice", text });
+
+  test("its text has 1 to 4,000 characters, counted as code points", () => {
+    expect(maxNoticeLength).toBe(4000);
+    expect(timelineItemSchema.parse(notice("🐋".repeat(4000)))).toEqual(notice("🐋".repeat(4000)));
+    expect(itemContentSchema.safeParse(notice("🐋".repeat(4001))).success).toBe(false);
+    expect(itemContentSchema.safeParse(notice("")).success).toBe(false);
+  });
+
+  test("a notice whose text is empty or too long is read as an unknown item", () => {
+    for (const text of ["", "a".repeat(4001)])
+      expect(read(notice(text))).toEqual({ ...envelope, kind: "unknown" });
+  });
+
+  test("the examples include one", () => {
+    expect(itemExamples).toContainEqual(expect.objectContaining({ kind: "notice" }));
   });
 });
 

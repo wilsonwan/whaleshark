@@ -146,6 +146,7 @@ export const maxOptions = 16;
 export const maxOptionLabelLength = 200;
 export const maxOptionDescriptionLength = 4000;
 export const maxWrittenLength = 10_000;
+export const maxNoticeLength = 4000;
 
 /** A request's id: 1 to 64 ASCII letters, digits and hyphens, made by the server. */
 export const requestIdSchema = z
@@ -341,6 +342,7 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
     streaming: z.boolean(),
   }),
   z.object({ kind: z.literal("thinking"), text: z.string(), streaming: z.boolean() }),
+  z.object({ kind: z.literal("notice"), text: boundedText(maxNoticeLength) }),
   z.object({
     kind: z.literal("tool"),
     tool: toolSchema,

@@ -48,6 +48,7 @@ export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
     name: fakeAuthor,
     permissionModes: fakeModes.map((mode) => ({ mode, enforcedBy: "agent" })),
     capabilities: { models: true, compact: true, contextUsage: true, steer: true },
+    tools: "http",
     check: async () => ({ state: "ready", version: null }),
     async listModels(listing) {
       await options.listing?.(listing);
@@ -61,6 +62,7 @@ export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
       thinkingLevel,
       trusted,
       reference,
+      tools,
       report,
       drop,
       rawLog,
@@ -134,6 +136,9 @@ export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
           report({ type: "exited", ...exit });
         },
       });
+      if (tools !== undefined) {
+        agent.write(`${JSON.stringify({ type: "tools", url: tools.url, token: tools.token })}\n`);
+      }
       return {
         startTurn: (text) => agent.write(`${JSON.stringify({ type: "turn", text })}\n`),
         compact: () => agent.write(`${JSON.stringify({ type: "compact" })}\n`),
