@@ -6,6 +6,7 @@ import { startupDesktop, type Desktop } from "./desktop/desktop";
 import { dropMissingViews } from "./history/history";
 import { useMouseHistoryButtons } from "./history/mouse";
 import { CommandPalette } from "./palette/CommandPalette";
+import { abandonStart } from "./new-session/start";
 import { AddProjectDialog } from "./projects/AddProjectDialog";
 import { setCommandSource } from "./sessions/current";
 import { SourceProvider, type SessionSource } from "./sessions/data";
@@ -44,7 +45,10 @@ export function App({
   useDropMissing(source);
   useLayoutEffect(() => {
     setCommandSource(source);
-    return () => setCommandSource(null);
+    return () => {
+      setCommandSource(null);
+      abandonStart();
+    };
   }, [source]);
   return (
     // The content security policy allows no inline style elements. style.css holds their rules.

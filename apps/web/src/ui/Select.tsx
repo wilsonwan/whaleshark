@@ -1,11 +1,14 @@
 import { Select as BaseSelect } from "@base-ui/react/select";
 import { Check, ChevronDown } from "lucide-react";
+import type { ReactNode } from "react";
 import { cx, disabledLook } from "./classes";
 
 export interface SelectItem<Value extends string> {
   value: Value;
   label: string;
   disabled?: boolean;
+  /** A line under the label in the list, part of the option's accessible name. */
+  detail?: string;
 }
 
 export interface SelectProps<Value extends string> {
@@ -14,6 +17,7 @@ export interface SelectProps<Value extends string> {
   defaultValue?: Value | null;
   onValueChange?: (value: Value) => void;
   placeholder?: string;
+  icon?: ReactNode;
   disabled?: boolean;
   id?: string;
   "aria-label"?: string;
@@ -27,6 +31,7 @@ export function Select<Value extends string>({
   defaultValue,
   onValueChange,
   placeholder,
+  icon,
   disabled,
   className,
   ...triggerProps
@@ -52,6 +57,11 @@ export function Select<Value extends string>({
           className,
         )}
       >
+        {icon ? (
+          <span className="flex shrink-0 text-muted @max-[6rem]:hidden [&_svg]:size-3.5">
+            {icon}
+          </span>
+        ) : null}
         <BaseSelect.Value
           placeholder={placeholder}
           className="min-w-0 flex-1 truncate data-placeholder:text-subtle"
@@ -75,7 +85,7 @@ export function Select<Value extends string>({
                   value={item.value}
                   disabled={item.disabled}
                   className={cx(
-                    "flex h-7 cursor-default items-center gap-2 rounded-sm px-2 text-small outline-none",
+                    "flex min-h-7 cursor-default items-center gap-2 rounded-sm px-2 py-1 text-small outline-none",
                     "data-highlighted:bg-hover",
                     disabledLook,
                   )}
@@ -85,9 +95,14 @@ export function Select<Value extends string>({
                       <Check className="size-3.5" strokeWidth={2} />
                     </BaseSelect.ItemIndicator>
                   </span>
-                  <BaseSelect.ItemText className="min-w-0 flex-1 truncate">
-                    {item.label}
-                  </BaseSelect.ItemText>
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <BaseSelect.ItemText className="min-w-0 truncate">
+                      {item.label}
+                    </BaseSelect.ItemText>
+                    {item.detail ? (
+                      <span className="text-meta wrap-anywhere text-muted">{item.detail}</span>
+                    ) : null}
+                  </span>
                 </BaseSelect.Item>
               ))}
             </BaseSelect.List>

@@ -1,0 +1,97 @@
+import { clearFailure, showFailure } from "../composer/failures";
+import { setDraft } from "../composer/drafts";
+import { focusComposer } from "../composer/focus";
+import { currentView, getHistory } from "../history/history";
+import type { SessionSource, StartOutcome, StartRequest } from "../sessions/data";
+import type { Session } from "../sessions/model";
+import { openSession } from "../sessions/open";
+import { getMemory, newSessionKey, remember } from "./memory";
+
+let attempt = 0;
+let stopWaiting = () => {};
+
+function whenListed(
+  source: SessionSource,
+  id: string,
+  listed: (session: Session) => void,
+  gone: () => void,
+): () => void {
+  const find = () => source.getState()?.sessions.find((session) => session.id === id);
+  const now = find();
+  if (now) {
+    listed(now);
+    return () => {};
+  }
+  const stop = source.subscribe((change) => {
+    if (change.removedSessions.includes(id)) {
+      stop();
+      gone();
+      return;
+    }
+    const session = find();
+    if (!session) return;
+    stop();
+    listed(session);
+  });
+  return stop;
+}
+
+/**
+  Gives up the start on its way, if any: its answer is ignored, the wait for its session ends,
+  and the view can send again with its text.
+*/
+export function abandonStart() {
+  attempt++;
+  stopWaiting();
+  stopWaiting = () => {};
+  if (getMemory().starting) remember({ starting: false });
+}
+
+/**
+  Starts a session from the New session view. Null when a start is already on its way. The view
+  stays starting, with its text, until the source lists the new session, which is then opened
+  if the New session view is still shown. A session the source removes before listing it ends
+  the start with the text kept.
+*/
+export async function startNewSession(
+  source: SessionSource,
+  request: StartRequest,
+): Promise<StartOutcome | null> {
+  if (getMemory().starting) return null;
+  const mine = ++attempt;
+  remember({ starting: true });
+  let outcome: StartOutcome;
+  try {
+    outcome = await source.startSession(request);
+  } catch (error) {
+    if (mine === attempt) remember({ starting: false });
+    throw error;
+  }
+  if (mine !== attempt) return outcome;
+  if (outcome.outcome === "not-started") {
+    remember({ starting: false });
+    showFailure(newSessionKey, outcome.failure.message);
+    return outcome;
+  }
+  const failure = outcome.outcome === "not-sent" ? outcome.failure.message : null;
+  if (failure !== null) showFailure(newSessionKey, failure);
+  const id = outcome.session;
+  stopWaiting = whenListed(
+    source,
+    id,
+    (session) => {
+      stopWaiting = () => {};
+      remember({ starting: false, draft: "" });
+      clearFailure(newSessionKey);
+      if (failure !== null) {
+        setDraft(id, request.text);
+        showFailure(id, failure);
+      }
+      if (currentView(getHistory()).kind !== "new") return;
+      openSession(source, session);
+      focusComposer(id);
+    },
+    abandonStart,
+  );
+  return outcome;
+}

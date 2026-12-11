@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { createMockSource } from "../sessions/mock";
-import { renderApp } from "../test/app";
+import { newSessionView, renderApp } from "../test/app";
 import { minute, project, session } from "../test/sessions";
 import { getHistory } from "./history";
 
@@ -25,9 +25,8 @@ const back = () => screen.getByRole("button", { name: "Go back" });
 const forward = () => screen.getByRole("button", { name: "Go forward" });
 const disabled = (button: HTMLElement) => button.getAttribute("aria-disabled") === "true";
 
-/** The title the centre area shows, or null for the start view. */
 function shown() {
-  if (within(main()).queryByText("No session open")) return null;
+  if (newSessionView()) return null;
   return main().querySelector(".font-semibold")?.textContent ?? null;
 }
 
@@ -135,7 +134,7 @@ describe("back and forward", () => {
     expect(shown()).toBeNull();
   });
 
-  test("the views of a removed session are skipped, and the open one gives way to the start view", async () => {
+  test("the views of a removed session are skipped, and the open one gives way to the New session view", async () => {
     const { user, source } = start();
     await user.click(row("Alpha"));
     await user.click(row("Beta"));

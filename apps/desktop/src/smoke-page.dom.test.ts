@@ -19,6 +19,8 @@ import {
   stopButton,
   stoppedShown,
   messageField,
+  newSessionButton,
+  pickerText,
 } from "./smoke-page";
 
 function page(html: string) {
@@ -33,10 +35,17 @@ const button = (text: string) => `<button aria-label="Connections: ${text}">${te
 test("the smoke check waits for the shell and its window controls", () => {
   const controls =
     '<button aria-label="Minimise"></button><button aria-label="Maximise"></button><button aria-label="Close"></button>';
-  const main = '<main aria-label="Main">No session open</main>';
+  const main = '<main aria-label="Main"><div data-view="new-session"></div></main>';
   expect(shellRendered(page(sidebar("") + main + controls))).toBe(true);
   expect(shellRendered(page(sidebar("") + main))).toBe(false);
   expect(shellRendered(page(main + controls))).toBe(false);
+  const open = '<main aria-label="Main"><section aria-label="Conversation"></section></main>';
+  expect(shellRendered(page(sidebar("") + open + controls))).toBe(false);
+  expect(
+    shellRendered(
+      page(sidebar('<div data-view="new-session"></div>') + "<main></main>" + controls),
+    ),
+  ).toBe(false);
 });
 
 test("the smoke check reads the Connections button, and waits for a machine's name", () => {
@@ -178,4 +187,24 @@ test("the smoke check sees a project's row on the Projects page", () => {
       root.remove();
     }
   }
+});
+
+test("the smoke check finds the sidebar's New session button, not a session row of that name", () => {
+  const row = '<button aria-label="New session, smoke-session, Idle"></button>';
+  expect(newSessionButton(page(sidebar(row)))).toBeNull();
+  expect(newSessionButton(page('<button aria-label="New session"></button>'))).toBeNull();
+  const root = page(sidebar(row + '<button aria-label="New session"></button>'));
+  expect(newSessionButton(root)?.getAttribute("aria-label")).toBe("New session");
+});
+
+test("the smoke check reads what the New session view's pickers show", () => {
+  const picker = (label: string, value: string) =>
+    `<button role="combobox" aria-label="${label}"><span>${value}</span></button>`;
+  const view = (inner: string) =>
+    `<main aria-label="Main"><div data-view="new-session">${inner}</div></main>`;
+  const root = page(view(picker("Project", "smoke-session") + picker("Agent", "Fake agent")));
+  expect(pickerText(root, "Project")).toBe("smoke-session");
+  expect(pickerText(root, "Agent")).toBe("Fake agent");
+  expect(pickerText(page(view(picker("Project", "x"))), "Agent")).toBeNull();
+  expect(pickerText(page(picker("Project", "x")), "Project")).toBeNull();
 });

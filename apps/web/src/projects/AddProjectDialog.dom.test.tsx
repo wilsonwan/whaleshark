@@ -600,28 +600,31 @@ describe("when the app is not connected", () => {
     const source = createServerSource(fake.server);
     const { user } = renderApp({ source });
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-    await user.click(screen.getByRole("button", { name: "Add project" }));
+    await user.click(
+      within(screen.getByRole("complementary", { name: "Sidebar" })).getByRole("button", {
+        name: "Add project",
+      }),
+    );
     await screen.findByRole("dialog", { name: "Add project" });
-    await waitFor(() => expect(fake.requests).toHaveLength(1));
-    expect(fake.requests[0]).toMatchObject({ method: "folders.list" });
-    act(() => fake.reply({ outcome: "failure", reason: "not_connected" }));
+    await waitFor(() => expect(fake.waiting()).toContain("folders.list"));
+    act(() => fake.replyTo("folders.list", { outcome: "failure", reason: "not_connected" }));
     expect(await within(dialog()).findByText(appFailures.not_connected)).toBeTruthy();
     await user.click(field());
     await user.keyboard("/srv/app");
     await user.click(addButton());
-    await waitFor(() => expect(fake.requests).toHaveLength(1));
-    act(() => fake.reply({ outcome: "failure", reason: "not_connected" }));
+    await waitFor(() => expect(fake.waiting()).toContain("projects.add"));
+    act(() => fake.replyTo("projects.add", { outcome: "failure", reason: "not_connected" }));
     const alert = await within(dialog()).findByRole("alert");
     await waitFor(() => expect(alert.textContent).toBe(appFailures.not_connected));
 
     // The app connects again: the subscription, then the next listing, without closing the dialog.
     act(() => fake.setState(connectedState(1)));
-    await waitFor(() => expect(fake.requests).toHaveLength(1));
+    await waitFor(() => expect(fake.waiting()).toContain("directory.subscribe"));
     act(() => fake.subscribed(1, { epoch: "e1", seq: 1, reset: true, entities: [] }));
     await user.click(within(dialog()).getByRole("button", { name: "Home" }));
-    await waitFor(() => expect(fake.requests).toHaveLength(1));
+    await waitFor(() => expect(fake.waiting()).toContain("folders.list"));
     act(() =>
-      fake.reply({
+      fake.replyTo("folders.list", {
         outcome: "result",
         connection: 1,
         result: {

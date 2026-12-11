@@ -5,10 +5,13 @@ import { App } from "../App";
 import type { Desktop, DesktopWindow } from "../desktop/desktop";
 import { resetHistory } from "../history/history";
 import { initLayout } from "../layout/layout";
+import { resetNewSession } from "../new-session/memory";
 import type { SessionSource } from "../sessions/data";
 import { createMockSource } from "../sessions/mock";
 import { resetOverlays } from "../shell/overlays";
 import { initAppearance } from "../theme/appearance";
+
+export const newSessionView = () => document.querySelector('[data-view="new-session"]');
 
 /** Sets the window's size, as the browser reports it, and tells listeners it changed. */
 export function setWindowSize(width: number, height = 900, notify = true) {
@@ -80,6 +83,7 @@ export function renderApp({
   setWindowSize(width, height, false);
   resetOverlays();
   resetHistory();
+  resetNewSession();
   initAppearance();
   initLayout();
   const user = userEvent.setup();

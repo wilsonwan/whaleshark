@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { day, hour, minute, needing, project, session, T0, useFakeClock } from "../test/sessions";
 import type { SourceChange } from "./data";
-import { createMockSource } from "./mock";
+import { createMockSource, sampleAgents } from "./mock";
 import { requestKinds, sectionOf, sessionStates, type Session } from "./model";
 import { sampleSet } from "./sample";
 
@@ -91,6 +91,93 @@ describe("mock source", () => {
     source.subscribe(listener)();
     await source.pin("a");
     expect(listener).not.toHaveBeenCalled();
+  });
+});
+
+describe("agents and starting a session", () => {
+  const sample = { projects: [project("p1")], sessions: [session("a")] };
+  const ready = sampleAgents.find((agent) => agent.state === "ready")!;
+
+  test("the sample agents are one ready and one in each other state, each not ready with a message", async () => {
+    const listed = await createMockSource(sample).listAgents();
+    expect(listed).toEqual({ ok: true, value: sampleAgents });
+    expect(sampleAgents.map((agent) => agent.state).toSorted()).toEqual(
+      ["missing", "outdated", "ready", "signed-out", "unknown"].toSorted(),
+    );
+    expect(ready.message).toBeNull();
+    for (const agent of sampleAgents.filter((entry) => entry.state !== "ready")) {
+      expect(agent.message).toBeTruthy();
+    }
+  });
+
+  test("a test can give its own agents", async () => {
+    const own = [
+      { id: "mine", name: "Mine", state: "ready" as const, version: null, message: null },
+    ];
+    expect(await createMockSource(sample, { agents: own }).listAgents()).toEqual({
+      ok: true,
+      value: own,
+    });
+  });
+
+  test("starting adds an idle session with no title in the project, then plays a reply", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: T0 });
+    const source = createMockSource(sample);
+    const changes: SourceChange[] = [];
+    source.subscribe((change) => changes.push(change));
+    const outcome = await source.startSession({ project: "p1", agent: ready.id, text: "hello" });
+    if (outcome.outcome !== "started") throw new Error("Not started");
+    expect(outcome.session).not.toBe("a");
+    const added = source.getState()!.sessions.find((entry) => entry.id === outcome.session)!;
+    expect(added).toMatchObject({ project: "p1", title: "", lastActivity: T0 });
+    expect(changes[0]!.sessions[0]).toMatchObject({ id: outcome.session, state: "idle" });
+    expect(added.state).toBe("working");
+    const items: string[] = [];
+    source.subscribeTimeline(outcome.session, {
+      item: (item) => items.push(item.kind),
+      reload: () => {},
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(items).toContain("agent");
+    expect(source.getState()!.sessions.find((entry) => entry.id === outcome.session)!.state).toBe(
+      "done",
+    );
+  });
+
+  test("two starts make two sessions with different ids", async () => {
+    const source = createMockSource(sample);
+    const first = await source.startSession({ project: "p1", agent: ready.id, text: "a" });
+    const second = await source.startSession({ project: "p1", agent: ready.id, text: "b" });
+    expect(first).toMatchObject({ outcome: "started" });
+    expect(second).toMatchObject({ outcome: "started" });
+    expect(source.getState()!.sessions).toHaveLength(3);
+  });
+
+  test.each(sampleAgents.filter((agent) => agent.state !== "ready"))(
+    "an agent that is $state fails with its message and no session",
+    async (agent) => {
+      const source = createMockSource(sample);
+      expect(await source.startSession({ project: "p1", agent: agent.id, text: "hi" })).toEqual({
+        outcome: "not-started",
+        failure: { message: agent.message, code: "agent_unavailable" },
+      });
+      expect(source.getState()!.sessions).toHaveLength(1);
+    },
+  );
+
+  test("an agent or a project the source does not have fails with no session", async () => {
+    const source = createMockSource(sample);
+    expect(await source.startSession({ project: "p1", agent: "nope", text: "hi" })).toMatchObject({
+      outcome: "not-started",
+      failure: { code: "agent_unavailable" },
+    });
+    expect(
+      await source.startSession({ project: "nope", agent: ready.id, text: "hi" }),
+    ).toMatchObject({
+      outcome: "not-started",
+      failure: { code: "not_found" },
+    });
+    expect(source.getState()!.sessions).toHaveLength(1);
   });
 });
 

@@ -17,10 +17,13 @@ import type {
 } from "../desktop/server";
 import type { TimelineItem } from "../timeline/model";
 import type {
+  AgentState,
   ConnectionStatus,
   SessionSource,
   SourceChange,
   SourceState,
+  StartOutcome,
+  StartRequest,
   TimelineListener,
 } from "./data";
 import type { Project, Session, SessionState } from "./model";
@@ -62,6 +65,14 @@ const sessionStates: Readonly<Record<string, Exclude<SessionState, "needs-you">>
   done: "done",
   stopped: "stopped",
   error: "error",
+};
+
+const agentStates: Readonly<Record<string, AgentState>> = {
+  ready: "ready",
+  missing: "missing",
+  outdated: "outdated",
+  "signed-out": "signed-out",
+  unknown: "unknown",
 };
 
 function sessionOf({ id, data }: SessionEntity): Session {
@@ -342,6 +353,16 @@ export function createServerSource(server: DesktopServer): ServerSource {
     return failed(appFailures[outcome.reason]);
   }
 
+  async function startSession({ project, agent, text }: StartRequest): Promise<StartOutcome> {
+    const started = await call("sessions.start", { project, agent }, (result) => result.session.id);
+    if (!started.ok) return { outcome: "not-started", failure: started.failure };
+    const session = started.value;
+    const sent = await call("sessions.send", { session, text }, () => undefined);
+    return sent.ok
+      ? { outcome: "started", session }
+      : { outcome: "not-sent", session, failure: sent.failure };
+  }
+
   return {
     get cursor() {
       return cursor;
@@ -432,5 +453,16 @@ export function createServerSource(server: DesktopServer): ServerSource {
       if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });
       return call("projects.rename", { id, name: checked.name }, () => undefined);
     },
+    listAgents: () =>
+      call("agents.list", {}, ({ agents }) =>
+        agents.map(({ id, name, state, version, message }) => ({
+          id,
+          name,
+          state: Object.hasOwn(agentStates, state) ? agentStates[state]! : "unknown",
+          version,
+          message,
+        })),
+      ),
+    startSession,
   };
 }
