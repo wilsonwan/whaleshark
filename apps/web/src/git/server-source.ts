@@ -15,6 +15,16 @@ import type {
 
 export const noGitSupport = "This server has no Git support yet. Update the server.";
 
+/**
+  How long the app waits for each Git write: the server's own time limit for it, from its Git
+  section in the protocol README, and 15 seconds for the status it reads after the write.
+*/
+export const gitWriteTimeoutsMs = {
+  stage: 75_000,
+  commit: 315_000,
+  remote: 135_000,
+} as const;
+
 export interface GitServerSource extends GitSource {
   close: () => void;
 }
@@ -52,8 +62,13 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
   async function call<M extends GitMethod>(
     method: M,
     params: Params<M>,
+    timeoutMs?: number,
   ): Promise<Outcome<Result<M>>> {
-    const outcome = await server.request(method, params);
+    const outcome = await server.request(
+      method,
+      params,
+      timeoutMs === undefined ? undefined : { timeoutMs },
+    );
     if (outcome.outcome === "result") return ok(outcome.result);
     if (outcome.outcome === "error") {
       const message = outcome.code === errorCode.unknownMethod ? noGitSupport : outcome.message;
@@ -85,14 +100,17 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
         side: request.side,
       }),
     stage: (session, change): Promise<Outcome<WriteResult>> =>
-      call("git.stage", writeParams(session, change)),
+      call("git.stage", writeParams(session, change), gitWriteTimeoutsMs.stage),
     unstage: (session, change): Promise<Outcome<WriteResult>> =>
-      call("git.unstage", writeParams(session, change)),
+      call("git.unstage", writeParams(session, change), gitWriteTimeoutsMs.stage),
     commit: (session, message): Promise<Outcome<CommitResult>> =>
-      call("git.commit", { target: { session }, message }),
-    fetch: (session): Promise<Outcome<WriteResult>> => call("git.fetch", { target: { session } }),
-    pull: (session): Promise<Outcome<PullResult>> => call("git.pull", { target: { session } }),
-    push: (session): Promise<Outcome<PushResult>> => call("git.push", { target: { session } }),
+      call("git.commit", { target: { session }, message }, gitWriteTimeoutsMs.commit),
+    fetch: (session): Promise<Outcome<WriteResult>> =>
+      call("git.fetch", { target: { session } }, gitWriteTimeoutsMs.remote),
+    pull: (session): Promise<Outcome<PullResult>> =>
+      call("git.pull", { target: { session } }, gitWriteTimeoutsMs.remote),
+    push: (session): Promise<Outcome<PushResult>> =>
+      call("git.push", { target: { session } }, gitWriteTimeoutsMs.remote),
     close: stopStates,
   };
 }

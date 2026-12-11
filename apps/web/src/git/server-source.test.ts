@@ -3,7 +3,7 @@ import { describe, expect, test, vi } from "vite-plus/test";
 import type { RequestOutcome } from "../desktop/server";
 import { appFailures } from "../sessions/project-actions";
 import { connectedState, fakeServer, socket } from "../test/server";
-import { createGitServerSource, noGitSupport } from "./server-source";
+import { createGitServerSource, gitWriteTimeoutsMs, noGitSupport } from "./server-source";
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -37,6 +37,31 @@ function result<M extends MethodName>(value: Result<M>, connection = 1): Request
 }
 
 describe("the actions", () => {
+  test("reads wait the default time, and each write longer than the server's own limit for it", async () => {
+    const { fake, source } = await connected();
+    void source.status("s1");
+    void source.diff("s1", { path: "a.ts", side: "unstaged" });
+    void source.stage("s1", { all: true });
+    void source.unstage("s1", { paths: ["a.ts"] });
+    void source.commit("s1", "Fix it");
+    void source.fetch("s1");
+    void source.pull("s1");
+    void source.push("s1");
+    expect(fake.requests.map(({ method, options }) => [method, options?.timeoutMs])).toEqual([
+      ["git.status", undefined],
+      ["git.diff", undefined],
+      ["git.stage", gitWriteTimeoutsMs.stage],
+      ["git.unstage", gitWriteTimeoutsMs.stage],
+      ["git.commit", gitWriteTimeoutsMs.commit],
+      ["git.fetch", gitWriteTimeoutsMs.remote],
+      ["git.pull", gitWriteTimeoutsMs.remote],
+      ["git.push", gitWriteTimeoutsMs.remote],
+    ]);
+    expect(gitWriteTimeoutsMs.stage).toBeGreaterThan(60_000);
+    expect(gitWriteTimeoutsMs.commit).toBeGreaterThan(300_000);
+    expect(gitWriteTimeoutsMs.remote).toBeGreaterThan(120_000);
+  });
+
   test("status asks git.status for the session and gives the status", async () => {
     const { fake, source } = await connected();
     const pending = source.status("s1");

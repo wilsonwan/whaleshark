@@ -42,8 +42,8 @@ export function connectDesktop(socketPath: string) {
   };
   const server = readServer({
     getState: async () => plain(connection.state),
-    request: async (method: unknown, params: unknown) => {
-      const outcome = plain(await connection.request(plain(method), plain(params)));
+    request: async (method: unknown, params: unknown, options: unknown) => {
+      const outcome = plain(await connection.request(plain(method), plain(params), plain(options)));
       const name = String(method);
       outcomes.set(name, [...(outcomes.get(name) ?? []), outcome as RequestOutcome]);
       return outcome;

@@ -29,8 +29,27 @@ import {
 
 /** The server's preamble and hello must arrive within this long of the socket connecting. */
 export const helloTimeoutMs = 10_000;
-/** A request with no reply within this long fails with `timeout`. */
+/** A request with no reply within this long fails with `timeout`, unless the page asks for longer. */
 export const requestTimeoutMs = 30_000;
+/** The longest time limit the page may ask for one request. */
+export const maxRequestTimeoutMs = 600_000;
+
+/**
+  The time limit the page asked for in a request's options as `timeoutMs`: a whole number of
+  milliseconds from `requestTimeoutMs` to `maxRequestTimeoutMs`. Anything else gives the default.
+*/
+export function requestTimeout(options: unknown): number {
+  const asked =
+    typeof options === "object" && options !== null
+      ? (options as { timeoutMs?: unknown }).timeoutMs
+      : undefined;
+  return typeof asked === "number" &&
+    Number.isSafeInteger(asked) &&
+    asked >= requestTimeoutMs &&
+    asked <= maxRequestTimeoutMs
+    ? asked
+    : requestTimeoutMs;
+}
 /** The first wait after a failure. It doubles after each failure, up to the longest. */
 export const firstWaitMs = 250;
 export const longestWaitMs = 5_000;
@@ -212,9 +231,10 @@ export class ServerConnection {
 
   /**
     Sends a request on the current connection. A method not in the table and params that fail
-    its schema are answered here, and nothing is sent.
+    its schema are answered here, and nothing is sent. `options` may hold `timeoutMs`, read by
+    `requestTimeout`.
   */
-  async request(method: unknown, params: unknown): Promise<RequestOutcome> {
+  async request(method: unknown, params: unknown, options?: unknown): Promise<RequestOutcome> {
     if (typeof method !== "string" || !isMethodName(method)) {
       return { outcome: "error", code: "unknown_method", message: "This app has no such method" };
     }
@@ -244,7 +264,7 @@ export class ServerConnection {
           );
           attempt.client.close();
         }
-      }, requestTimeoutMs);
+      }, requestTimeout(options));
       const settle = (outcome: RequestOutcome) => {
         clearTimeout(timer);
         // A late reply, or the end of the connection, after the request timed out is ignored.
