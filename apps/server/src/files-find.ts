@@ -309,7 +309,7 @@ export class FileListings {
       try {
         return await held.listing;
       } catch (error) {
-        if (error instanceof Abandoned && held.owner !== call && !call.abandoned) continue;
+        if (held.owner !== call && held.owner.abandoned && !call.abandoned) continue;
         throw error;
       }
     }

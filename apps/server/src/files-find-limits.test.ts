@@ -1,14 +1,34 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
-import { describe, expect, test, vi } from "vite-plus/test";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { listingKeptMs, maxHeldListings } from "./files-find.ts";
 import { maxRunningFileCalls, maxWaitingFileCalls } from "./files-methods.ts";
 import type { FilesSystem, FolderEntryName } from "./files-system.ts";
 import { expectNoneOf, failure, useHarness, type Harness } from "./files-test-support.ts";
+import { initRepository, pathWith, writeGitWrapper } from "./git-test-support.ts";
 import { withTimeout } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 120_000 });
 
 const harness = useHarness();
+
+const heldPidFiles: string[] = [];
+
+afterEach(() => {
+  for (const file of heldPidFiles.splice(0)) {
+    if (!existsSync(file)) continue;
+    const pid = Number(readFileSync(file, "utf8"));
+    if (!Number.isInteger(pid) || pid <= 1) continue;
+    for (const target of [-pid, pid]) {
+      try {
+        process.kill(target, "SIGKILL");
+      } catch {
+        continue;
+      }
+    }
+  }
+});
 
 function deferred() {
   let resolve!: () => void;
@@ -154,6 +174,39 @@ describe("the time limit of ten seconds", () => {
       complete: true,
     });
     expect(opens.get(h.project)).toBe(2);
+  });
+
+  test("a request that shared a listing whose Git call passed the first request's time makes its own", async () => {
+    const files = { once: "", pid: "" };
+    const h = harness({
+      clock: "fake",
+      environment: (base, root) => {
+        const bin = join(root, "bin");
+        files.once = join(root, "held-once");
+        files.pid = join(root, "held.pid");
+        heldPidFiles.push(files.pid);
+        writeGitWrapper(
+          bin,
+          base,
+          `case "$*" in *ls-files*) if [ ! -e '${files.once}' ]; then : > '${files.once}'; echo $$ > '${files.pid}'; sleep 600 & wait; fi;; esac`,
+        );
+        return { ...base, PATH: pathWith(base, bin) };
+      },
+    });
+    initRepository(h.env, h.project);
+    h.write("a.txt", "x");
+    const first = failure(h.rawFind(""));
+    await vi.waitFor(() => expect(existsSync(files.pid)).toBe(true), { timeout: 20_000 });
+    h.fakeClock!.advance(5000);
+    const second = h.find("");
+    h.fakeClock!.advance(5000);
+    expect((await withTimeout(first, 20_000, "the first request to time out")).code).toBe(
+      errorCode.timedOut,
+    );
+    expect(await withTimeout(second, 20_000, "the second request")).toEqual({
+      paths: ["a.txt"],
+      complete: true,
+    });
   });
 });
 
