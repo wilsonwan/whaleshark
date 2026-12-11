@@ -1211,3 +1211,32 @@ describe("what happens while a presence check runs", () => {
     expect((await scene.data(id)).queue?.count).toBe(1);
   });
 });
+
+describe("the check at start-up", () => {
+  test("leaves alone a worktree whose removal began while it was checked", async () => {
+    const first = await open();
+    const id = await first.start({ hint: "Start-up" });
+    const { folder } = await first.details(id);
+    const steps = steppedGit(["remove"]);
+    const presence = heldPresence();
+    presence.hold(true);
+    const scene = await open({
+      db: first.db,
+      environment: steps.environment,
+      presenceFiles: presence.files,
+      clock: presence.clock,
+    });
+    await vi.waitFor(() => expect(presence.waiting()).toBe(1));
+    presence.hold(false);
+    const { fingerprint } = await scene.call("worktrees.check", { session: id });
+    const removing = scene.call("worktrees.remove", { session: id, fingerprint });
+    await waitForStep(steps, "remove");
+    rmSync(folder, { recursive: true });
+    presence.release();
+    await vi.waitFor(() => expect(presence.checking()).toBe(0));
+    expect((await scene.data(id)).worktree?.state).toBe("ready");
+    steps.open("remove");
+    expect(await removing).toEqual({ removed: true });
+    expect(scene.logs.filter((line) => line.includes("is gone"))).toEqual([]);
+  });
+});
