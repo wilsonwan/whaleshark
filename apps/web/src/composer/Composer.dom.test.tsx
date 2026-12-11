@@ -190,6 +190,8 @@ describe("focus when a session opens", () => {
     const { user } = start([session("a", { title: "Alpha" })]);
     await user.keyboard("{Control>}k{/Control}");
     const palette = await screen.findByRole("dialog", { name: "Command palette" });
+    const search = within(palette).getByRole("combobox", { name: "Search commands and sessions" });
+    await waitFor(() => expect(document.activeElement).toBe(search));
     await user.keyboard("Alpha");
     await user.click(await within(palette).findByRole("option", { name: /Alpha/ }));
     await waitFor(() => expect(document.activeElement).toBe(field()));

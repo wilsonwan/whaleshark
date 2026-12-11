@@ -93,6 +93,18 @@ describe("the UI's items for the server's", () => {
     }
   });
 
+  test("a request item with an outcome this app does not know is an item it cannot show", () => {
+    const open = examples.find((item) => item.kind === "request" && item.outcome === "open")!;
+    const server = read({ ...open, outcome: "later" });
+    expect(timelineItem(server)).toStrictEqual({
+      id: server.id,
+      seq: server.seq,
+      rev: server.rev,
+      time: server.time,
+      kind: "unknown",
+    });
+  });
+
   test("cut output, dropped lines and dropped changes are kept", () => {
     const fields = {
       id: "i1",
