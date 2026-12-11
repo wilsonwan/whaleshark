@@ -1,5 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
+import { App } from "../App";
 import { getDraft } from "../composer/drafts";
 import { showView } from "../history/history";
 import type { Agent, AgentState, StartOutcome } from "../sessions/data";
@@ -397,7 +398,11 @@ describe("sending", () => {
     await listed();
     await user.type(field(), "Hello");
     await user.click(send());
-    await waitFor(() => expect(field().value).toBe(""));
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toBe("Starting the session"),
+    );
+    expect(field().value).toBe("Hello");
+    expect(send().disabled).toBe(true);
     expect(newSessionView()).toBeTruthy();
     act(() => source.put({ sessions: [session("late", { title: "Late one" })] }));
     await waitFor(() => expect(sessionView()).toBeTruthy());
@@ -459,6 +464,53 @@ describe("sending", () => {
     await waitFor(() => expect(document.activeElement).toBe(field()));
     await user.click(screen.getByRole("button", { name: "Go back" }));
     expect(field().value).toBe("");
+  });
+
+  test("a session created but not sent and not yet listed keeps the text and shows the failure until it is listed", async () => {
+    const { user, source } = start();
+    vi.spyOn(source, "startSession").mockResolvedValue({
+      outcome: "not-sent",
+      session: "late",
+      failure: { message: appFailures.connection_lost },
+    });
+    await listed();
+    await user.type(field(), "Keep me");
+    await user.click(send());
+    const line = await screen.findByText(appFailures.connection_lost);
+    expect(line.closest("[aria-live]")!.getAttribute("aria-live")).toBe("polite");
+    expect(newSessionView()).toBeTruthy();
+    expect(field().value).toBe("Keep me");
+    expect(screen.getByRole("status").textContent).toBe("Starting the session");
+    act(() => source.put({ sessions: [session("late", { title: "Late one" })] }));
+    await waitFor(() => expect(sessionView()).toBeTruthy());
+    expect(field().value).toBe("Keep me");
+    expect(screen.getByText(appFailures.connection_lost)).toBeTruthy();
+  });
+
+  test("replacing the source ends the wait for the session, and the view can send again", async () => {
+    const { user, source, rerender } = start();
+    vi.spyOn(source, "startSession").mockResolvedValue({ outcome: "started", session: "late" });
+    const subscribe = source.subscribe;
+    const stops: Array<ReturnType<typeof vi.fn>> = [];
+    vi.spyOn(source, "subscribe").mockImplementation((listener) => {
+      const stop = vi.fn(subscribe(listener));
+      stops.push(stop);
+      return stop;
+    });
+    await listed();
+    await user.type(field(), "Hello");
+    await user.click(send());
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toBe("Starting the session"),
+    );
+    const waits = stops.length;
+    const other = createMockSource({ projects: [project("p1", "alpha")], sessions: [] }, quiet);
+    rerender(<App desktop={{}} source={other} />);
+    await listed();
+    expect(stops.slice(0, waits).every((stop) => stop.mock.calls.length > 0)).toBe(true);
+    expect(screen.getByRole("status").textContent).toBe("");
+    expect(field().value).toBe("Hello");
+    expect(send().disabled).toBe(false);
   });
 
   test("starting from the sample agents in a plain browser makes a session that replies", async () => {
