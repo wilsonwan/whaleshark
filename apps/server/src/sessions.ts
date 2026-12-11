@@ -404,9 +404,9 @@ export class Sessions implements ToolSessions {
   }
 
   /**
-   * Starts a session in a project with an agent. It starts no process. With `worktree`, a record
-   * the start made `creating`, the session runs in that worktree, which becomes `ready` in the
-   * transaction that inserts the session.
+   * Starts a session in a project with an agent. It starts no process. Given `worktree`, whose
+   * record a start wrote as `creating`, the session runs in that worktree, and the record becomes
+   * `ready` in the transaction that inserts the session.
    */
   start(
     params: ParsedParams<"sessions.start">,
@@ -2043,7 +2043,7 @@ export class Sessions implements ToolSessions {
 
   /**
    * Checks every worktree of a session that is `ready` or `missing`, and marks each whose presence
-   * changed. Run at start-up.
+   * changed, except one whose removal began during its check. Run at start-up.
    */
   async checkWorktrees(): Promise<void> {
     for (const stored of this.#store.worktreesIn(["ready", "missing"])) {
