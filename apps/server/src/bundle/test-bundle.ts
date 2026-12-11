@@ -5,11 +5,6 @@ import type { ServiceContext } from "../service.ts";
 import type { BundleFile, BundleManifest } from "./manifest.ts";
 import type { RunningBundle } from "./install.ts";
 
-/**
- * A fake `systemctl` and `loginctl`. Each records its environment's XDG_RUNTIME_DIR and its
- * arguments, and answers from a file named after the program and its subcommand: the first line
- * is the exit code and the rest is printed. With no such file it prints nothing and exits with 0.
- */
 const fakeProgram = `#!/bin/sh
 name=$(basename "$0")
 printf '%s|%s\\n' "\${XDG_RUNTIME_DIR-unset}" "$name $*" >> "$FAKE_DIR/calls"
@@ -30,15 +25,11 @@ export interface FakeService {
   fakeDir: string;
   out: string[];
   err: string[];
-  /** Sets what the fake `program` prints and exits with for `subcommand`. */
   answer(program: string, subcommand: string, code: number, output?: string): void;
-  /** The calls made so far, as "program arguments", and then forgotten. */
   takeCalls(): string[];
-  /** The XDG_RUNTIME_DIR that each call saw. */
   runtimeDirs(): string[];
 }
 
-/** A service context in the folder `root` whose home, XDG folders and service manager are fake. */
 export function setUpFakeService(root: string): FakeService {
   const fakeDir = join(root, "fake");
   mkdirSync(join(fakeDir, "bin"), { recursive: true });
@@ -93,17 +84,10 @@ export function setUpFakeService(root: string): FakeService {
 }
 
 export interface TestBundleOptions {
-  /** The manifest's version. */
   version?: string;
-  /** Files to add or replace, by path. */
   files?: Record<string, string>;
 }
 
-/**
- * Writes a small bundle into `dir`: a stand-in `node`, `lib/main.js`, a package, a file of a
- * kept dependency and `bundle.json` with the real sizes and SHA-256 of them. The files are
- * written with modes that an install must not keep.
- */
 export function makeBundle(dir: string, options: TestBundleOptions = {}): RunningBundle {
   const version = options.version ?? "0.0.1";
   const contents: Record<string, string> = {

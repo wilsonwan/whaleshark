@@ -12,16 +12,13 @@ import {
 import { checkServer } from "../apps/server/src/check.ts";
 import { unitName } from "../apps/server/src/unit.ts";
 
-/** The server the check installs: this checkout, or a built bundle in a folder. */
 export type CheckedServer = { kind: "checkout" } | { kind: "bundle"; dir: string };
 
 /**
- * Checks the real user service on this machine: install, status, restart after a crash, stop,
- * start and uninstall. From a bundle it also checks that `status` names the bundle and that a
- * second install of the same bundle leaves the server running. It refuses to run when the unit is
- * already installed, or, for a bundle, when the program folder exists, and leaves the machine as
- * it found it, apart from the data folder and lingering. It throws on the first failure, after
- * uninstalling what it installed and removing the program folder it made.
+ * Refuses to run when the unit is already installed, or, for a bundle, when the program folder
+ * exists. Throws on the first failure, after uninstalling what it installed and removing the
+ * program folder it made. It leaves the machine as it found it, apart from the data folder and
+ * lingering.
  */
 export async function checkUserService(
   context: ServiceContext,

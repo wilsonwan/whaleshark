@@ -53,7 +53,6 @@ const fakeBackendStub = `export function createFakeBackend() {
 `;
 const stubId = "\0whaleshark-fake-backend-stub";
 
-/** The version of the bundle: the server's version, then `+<buildId>` when there is one. */
 export function bundleVersion(packageVersion: string, buildId: string | undefined): string {
   if (buildId !== undefined && !buildIdPattern.test(buildId)) {
     throw new Error("The build id is 1 to 40 characters of 0-9, A-Z, a-z, . and -");
@@ -63,7 +62,7 @@ export function bundleVersion(packageVersion: string, buildId: string | undefine
   return version;
 }
 
-/** Replaces the fake speech engine backend, which only tests use, with a module that throws. */
+/** Replaces `dictation/fake-backend.ts`, which only tests use, with a module that throws. */
 export function withoutFakeBackend(serverSrc: string): Plugin {
   const fake = join(serverSrc, "dictation", "fake-backend.ts");
   return {
@@ -88,7 +87,6 @@ function isTestFile(name: string): boolean {
   );
 }
 
-/** The modules of the given ids that are tests, test helpers, fakes or stand-ins under one of the folders. */
 export function testModules(moduleIds: Iterable<string>, folders: readonly string[]): string[] {
   const found = new Set<string>();
   for (const id of moduleIds) {
@@ -103,7 +101,6 @@ export function testModules(moduleIds: Iterable<string>, folders: readonly strin
   return [...found].sort();
 }
 
-/** What the build emitted that the checks look at. */
 export interface BuiltFile {
   fileName: string;
   type: "chunk" | "asset";
@@ -135,7 +132,10 @@ export function libProblem(
   return undefined;
 }
 
-/** Builds the server's programs and the code they share into `outDir`, all beside each other. */
+/**
+ * Builds the server's programs and the code they share into `outDir` itself, with no subfolders,
+ * which `programBeside` relies on.
+ */
 export async function buildLib(checkout: string, outDir: string): Promise<void> {
   const root = realpathSync(checkout);
   const serverDir = join(root, "apps", "server");
@@ -221,7 +221,6 @@ export interface ManifestFields {
   entry: string;
 }
 
-/** Lists the files of the bundle folder with their sizes and hashes and writes `bundle.json`. */
 export function writeManifest(dir: string, fields: ManifestFields): BundleManifest {
   const tree = listTree(dir);
   tree.delete(manifestFileName);
@@ -238,7 +237,7 @@ export function writeManifest(dir: string, fields: ManifestFields): BundleManife
   return manifest;
 }
 
-/** Removes `final`, which may be a link that is removed without following it, and puts `partial` there. */
+/** Removes `final` without following it when it is a link, and renames `partial` to it. */
 export function replaceFolder(partial: string, final: string): void {
   rmSync(final, { recursive: true, force: true });
   renameSync(partial, final);
@@ -246,7 +245,6 @@ export function replaceFolder(partial: string, final: string): void {
 
 export interface BuildOptions {
   checkout: string;
-  /** The folder the bundle ends up in, such as `apps/server/dist/bundle/linux-x64`. */
   outDir: string;
   buildId?: string;
   node: NodeDownload & { version: string };

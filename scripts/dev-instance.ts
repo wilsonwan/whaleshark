@@ -9,7 +9,6 @@ import { maxSocketPathBytes, serverArgs, socketFileName } from "../apps/server/s
 const maxNameLength = 24;
 export const socketTooLongExitCode = 2;
 
-/** The data folder cannot be given a socket path that Linux accepts, whatever the checkout is called. */
 export class SocketPathTooLong extends Error {}
 
 /**
@@ -40,10 +39,7 @@ export function devDataDir(checkout: string, home: string): string {
   return dir;
 }
 
-/**
- * The development data folder of this checkout. When its socket path cannot fit, prints why and
- * ends the process with exit code 2, before anything else is done.
- */
+/** Prints why and exits with `socketTooLongExitCode` when the socket path cannot fit. */
 export function devDataDirOrExit(checkout: string, home: string): string {
   try {
     return devDataDir(checkout, home);

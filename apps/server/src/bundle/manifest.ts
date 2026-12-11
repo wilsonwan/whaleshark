@@ -46,7 +46,7 @@ export interface BundleManifest {
   files: BundleFile[];
 }
 
-/** Checks a parsed `bundle.json`. Throws an Error that names the first problem. */
+/** Throws an Error that names the first problem. */
 export function parseManifest(value: unknown): BundleManifest {
   const record = asRecord(value, "The manifest");
   const version = record.version;

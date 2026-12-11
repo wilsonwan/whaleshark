@@ -1,4 +1,3 @@
-/** A version of the server: a SemVer core and pre-release, and the build that follows `+`. */
 export interface ServerVersion {
   major: string;
   minor: string;
@@ -11,7 +10,6 @@ const numeric = /^(?:0|[1-9][0-9]*)$/;
 const identifier = /^(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)$/;
 const core = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(.+))?$/;
 
-/** The id that `--build` appends to a version after `+`. */
 export const buildIdPattern = /^[0-9A-Za-z.-]{1,40}$/;
 
 /**

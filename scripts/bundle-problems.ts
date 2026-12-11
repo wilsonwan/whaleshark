@@ -49,7 +49,6 @@ const elfLittleEndian = 1;
 const elfHeaderBytes = 20;
 const machOMagics = ["feedface", "feedfacf", "cefaedfe", "cffaedfe", "cafebabe"];
 
-/** The package folder a path in `node_modules` belongs to, with a scope when it has one. */
 function packageOf(parts: readonly string[]): string {
   const [first = "", second = ""] = parts;
   return first.startsWith("@") ? `${first}/${second}` : first;
@@ -101,7 +100,6 @@ function readHeader(path: string): Buffer {
   }
 }
 
-/** Whether the first bytes of a file are a program or library for another platform, and why. */
 export function foreignHeaderProblem(header: Buffer): string | undefined {
   if (header.length >= 4 && machOMagics.includes(header.subarray(0, 4).toString("hex"))) {
     return "is a macOS binary";
@@ -135,12 +133,7 @@ function sizeProblem(tree: BundleTree, maxBytes: number): string | undefined {
   return `The bundle has ${total} bytes, over the limit of ${maxBytes}. The ten largest files:\n${largest.join("\n")}`;
 }
 
-/**
- * The first reason a bundle folder is not a Linux x64 bundle of the allowed size, or undefined:
- * a link or other file that is not regular, a file outside the layout, a package it does not
- * keep, a folder named for another platform, a program or library for another platform, or a
- * total size over `maxBytes`.
- */
+/** The first reason the folder is not a Linux x64 bundle of at most `maxBytes` bytes, or undefined. */
 export function bundleProblem(dir: string, maxBytes = maxBundleBytes): string | undefined {
   let tree: BundleTree;
   try {

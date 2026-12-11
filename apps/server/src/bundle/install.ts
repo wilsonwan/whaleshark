@@ -25,7 +25,6 @@ import { unitText, unusableExecutable } from "../unit.ts";
 import { manifestFileName, readManifest, verifyBundle, type BundleManifest } from "./manifest.ts";
 import { compareVersions, parseVersion } from "./version.ts";
 
-/** A bundle that the running server was started from. */
 export interface RunningBundle {
   dir: string;
   manifest: BundleManifest;
@@ -36,10 +35,8 @@ const staleAfterMs = 60 * 60 * 1000;
 const partialName = /^\..+\.partial$/;
 
 /**
- * The bundle the running entry belongs to: the folder above the entry's folder, when it holds a
- * `bundle.json`. Returns undefined in a checkout, which has none. Throws an ExitError with
- * `unusable` when the manifest cannot be read, is invalid or does not name this entry, so that a
- * damaged bundle is never taken for a checkout.
+ * Undefined in a checkout, which has no `bundle.json`. Throws an ExitError with `unusable` when
+ * the manifest cannot be read, is invalid or does not name this entry.
  */
 export function findRunningBundle(entry: string): RunningBundle | undefined {
   const dir = dirname(dirname(entry));
@@ -66,11 +63,8 @@ interface Current {
 }
 
 /**
- * Installs the user service from a bundle: copies it into a folder of its version in the program
- * folder, points `current` at that folder, writes the unit to run the server through `current`,
- * starts or restarts the service, and removes the versions that are no longer needed. Returns the
- * exit code, 4 when the bundle or the program folder cannot be used and 8 when the bundle is
- * older than the installed server. It deletes only what an earlier install made.
+ * Returns the exit code: 4 when the bundle or the program folder cannot be used, 8 when the bundle
+ * is older than the installed server. It deletes only what an earlier install made.
  */
 export function installBundle(context: ServiceContext, bundle: RunningBundle): number {
   try {
@@ -114,7 +108,7 @@ function run(context: ServiceContext, bundle: RunningBundle): number {
     }
   }
 
-  const copied = placeVersion(program, bundle);
+  const copied = copyUnlessInstalled(program, bundle);
   const moved = previous?.target !== manifest.version;
   swapCurrent(program, manifest.version);
 
@@ -217,8 +211,7 @@ function sameManifest(a: BundleManifest, b: BundleManifest): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** Why the folder is not a copy of the bundle, or undefined when it is one. */
-function mismatch(dir: string, manifest: BundleManifest): string | undefined {
+function copyProblem(dir: string, manifest: BundleManifest): string | undefined {
   const problem = verifyBundle(dir, manifest);
   if (problem !== undefined) return problem;
   try {
@@ -228,8 +221,7 @@ function mismatch(dir: string, manifest: BundleManifest): string | undefined {
   }
 }
 
-/** Makes sure `<program>/<version>` holds the bundle. Returns whether it copied. */
-function placeVersion(program: string, bundle: RunningBundle): boolean {
+function copyUnlessInstalled(program: string, bundle: RunningBundle): boolean {
   const { manifest } = bundle;
   const versionDir = join(program, manifest.version);
   const stats = lstatOrUndefined(versionDir);
@@ -240,12 +232,12 @@ function placeVersion(program: string, bundle: RunningBundle): boolean {
         `Cannot use ${versionDir}: it is not a folder made by an install`,
       );
     }
-    if (mismatch(versionDir, manifest) === undefined) return false;
+    if (copyProblem(versionDir, manifest) === undefined) return false;
   }
   const partial = join(program, `.${manifest.version}.${randomBytes(6).toString("hex")}.partial`);
   try {
     copyBundle(bundle, partial);
-    const problem = mismatch(partial, manifest);
+    const problem = copyProblem(partial, manifest);
     if (problem !== undefined) {
       throw new ExitError(
         exitCode.unusable,
@@ -293,11 +285,6 @@ function swapCurrent(program: string, version: string): void {
   renameSync(temporary, join(program, "current"));
 }
 
-/**
- * Removes the real folders in the program folder that an install left behind: unfinished copies
- * older than an hour and, when `current` moved, every version but the new one and the previous
- * one. Returns how many it removed. Links and every other name are left alone.
- */
 function removeOldFolders(
   context: ServiceContext,
   program: string,

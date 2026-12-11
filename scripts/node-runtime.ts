@@ -62,7 +62,6 @@ export function readNodeRuntime(path: string = nodeRuntimePath): NodeRuntime {
   return parseNodeRuntime(JSON.parse(readFileSync(path, "utf8")));
 }
 
-/** The folder the downloaded archives are kept in, outside the checkout. */
 export function nodeCacheDir(env: NodeJS.ProcessEnv = process.env, home = homedir()): string {
   const base = env.XDG_CACHE_HOME;
   const root = base !== undefined && isAbsolute(base) ? base : join(home, ".cache");

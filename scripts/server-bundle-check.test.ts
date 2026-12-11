@@ -28,7 +28,6 @@ function put(base: string, files: Record<string, string | Buffer>): void {
   }
 }
 
-/** A bundle whose `node` is a shell script that prints `printed` for --version and fails otherwise. */
 function standInBundle(printed: string, extra: Record<string, string | Buffer> = {}): void {
   put(bundle, {
     node: `#!/bin/sh\necho "$@" >> '${mark}'\nif [ "$1" = --version ]; then echo ${printed}; exit 0; fi\necho "stand-in failure" >&2\nexit 3\n`,

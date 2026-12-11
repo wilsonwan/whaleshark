@@ -4,7 +4,6 @@ import { isSystemError, osReason } from "../exit.ts";
 import { quote } from "../log.ts";
 import { readManifest } from "./manifest.ts";
 
-/** A unit is a few hundred bytes. A larger file is not one that this server wrote. */
 export const maxUnitBytes = 64 * 1024;
 
 const maxShownExecutable = 200;

@@ -4,11 +4,11 @@ export interface KeptPackage {
   /** The package that depends on it, which it is found from; the server when absent. */
   dependent?: string;
   reason: string;
-  /** Folders of the package, relative to it, that are left out because they are for another platform. */
+  /** Folders of the package, relative to it, that are left out. */
   skip?: readonly string[];
 }
 
-/** Every dependency the bundle keeps as a package, in the order they are copied. */
+/** Every dependency the bundle keeps as a package, copied in this order. */
 export const keptPackages: readonly KeptPackage[] = [
   {
     name: "transcribe-cpp",

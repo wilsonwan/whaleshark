@@ -9,9 +9,9 @@ export const socketFileName = "server.sock";
 export const maxSocketPathBytes = 107;
 
 /**
- * The path of the program file `name` beside the module at `moduleUrl`, with that module's
- * extension: `.ts` in a checkout, and `.js` in a bundle, which builds every program and the code
- * they share into one folder.
+ * The program file `name` beside the module at `moduleUrl`, with that module's extension: `.ts`
+ * in a checkout, `.js` in a bundle, which builds every program and the code they share into one
+ * folder.
  */
 export function programBeside(moduleUrl: string, name: string): string {
   return fileURLToPath(new URL(`./${name}${extname(new URL(moduleUrl).pathname)}`, moduleUrl));

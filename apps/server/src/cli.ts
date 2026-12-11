@@ -51,10 +51,7 @@ export function parseCommand(argv: readonly string[]): Command | { error: string
   return { name, dataDir };
 }
 
-/**
- * Installs the user service for the server that runs `entry`: from the bundle it belongs to, or
- * for the checkout it is in. Returns the exit code.
- */
+/** Installs from the bundle the entry belongs to, or for the checkout. Returns the exit code. */
 export function runInstall(entry: string, context: ServiceContext): number {
   try {
     const bundle = findRunningBundle(entry);

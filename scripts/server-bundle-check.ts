@@ -33,7 +33,6 @@ export function parseCheckArgs(args: readonly string[]): { bundle: string } | st
   }
 }
 
-/** The folders of a `PATH` value that hold no file named `node`. */
 export function pathWithoutNode(
   path: string | undefined,
   hasNode: (folder: string) => boolean = (folder) => existsSync(join(folder, "node")),
@@ -45,9 +44,8 @@ export function pathWithoutNode(
 }
 
 /**
- * The environment the bundle runs in: temporary home, configuration, data, cache and runtime
- * folders under `root`, and `path`. The runtime folder is empty, so no command reaches the real
- * user's service manager through it.
+ * Home and every XDG folder are fresh folders under `root`; the runtime folder is empty, so
+ * `systemctl --user` reaches no service manager.
  */
 export function bundleEnvironment(root: string, path: string): NodeJS.ProcessEnv {
   const folder = (name: string) => {
@@ -95,9 +93,9 @@ function within<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
 }
 
 /**
- * Checks a built bundle the way it will run: it copies the bundle to a temporary folder and runs
- * its own Node there, with a temporary home and no other Node on `PATH`. Throws at the first
- * problem, and stops and removes everything it started and made.
+ * Copies the bundle to a temporary folder and checks it there with its own Node, a temporary home
+ * and no other Node on `PATH`. Throws at the first problem, after stopping everything it started
+ * and removing the copy.
  */
 export async function checkServerBundle(options: {
   bundle: string;

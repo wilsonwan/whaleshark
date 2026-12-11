@@ -61,11 +61,7 @@ export function unitPath(context: Pick<ServiceContext, "env" | "home">): string 
   return join(unitDir(context), unitName);
 }
 
-/**
- * The folder that holds the installed versions of the server and the `current` link to one of
- * them: `$XDG_DATA_HOME/whaleshark/server`, or `~/.local/share/whaleshark/server` when
- * `XDG_DATA_HOME` is not an absolute path.
- */
+/** The folder that holds the installed versions of the server and the `current` link to one of them. */
 export function programDir(context: Pick<ServiceContext, "env" | "home">): string {
   const configured = context.env.XDG_DATA_HOME;
   const data =
@@ -190,7 +186,6 @@ function yesNo(value: boolean | undefined): string {
   return value === undefined ? "unknown" : value ? "yes" : "no";
 }
 
-/** What `applyUnit` did to the service. */
 export type ServiceAction = "started" | "restarted" | "left running";
 
 export interface ApplyOptions {
@@ -201,10 +196,8 @@ export interface ApplyOptions {
 }
 
 /**
- * Reaches the service manager and installs the unit: it is written, enabled and started, and
- * restarted instead when the server was running and either the unit's text or the program
- * changed. Lingering is turned on and everything is reported. Run twice, it ends in the same
- * state: an unchanged unit and program that are running are left running.
+ * Writes, enables and starts the unit, turns on lingering and reports. A running server is
+ * restarted only when the unit's text or the program changed; otherwise it is left running.
  */
 export function applyUnit(
   context: ServiceContext,
@@ -259,11 +252,7 @@ export function applyUnit(
   return 0;
 }
 
-/**
- * Installs the user unit for the context's Node and entry, enables and starts it, and turns on
- * lingering. Run twice, it ends in the same state: an unchanged unit that is running is left
- * running, and a changed one is restarted.
- */
+/** Installs the user unit for the context's Node and entry, as `applyUnit` does. */
 export function install(context: ServiceContext): number {
   const badNode = unusableExecutable(context.nodePath);
   if (badNode !== undefined) {
