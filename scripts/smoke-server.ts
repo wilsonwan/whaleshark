@@ -66,7 +66,6 @@ export async function addSmokeProject(dataDir: string, folder: string): Promise<
       (async () => {
         await client.ready;
         const { project } = await client.call("projects.add", { path: folder });
-        await client.call("projects.setTrust", { project: project.id, trust: "trusted" });
         return project.id;
       })(),
       failed,

@@ -4,12 +4,7 @@ import type { RequestOutcome } from "../desktop/server";
 import { connectedState, fakeServer, machine, socket, type FakeServer } from "../test/server";
 import type { TimelineListener } from "./data";
 import { appFailures } from "./project-actions";
-import {
-  createServerSource,
-  noRequestsYet,
-  noSessionsYet,
-  subscribeRetryMs,
-} from "./server-source";
+import { createServerSource, noSessionsYet, subscribeRetryMs } from "./server-source";
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -99,6 +94,8 @@ describe("sessions", () => {
     const expected = {
       id: "s1",
       project: "p1",
+      agent: "fake",
+      mode: null,
       title: "",
       state: "working",
       unread: false,
@@ -150,7 +147,7 @@ describe("sessions", () => {
     expect(source.getState()?.sessions[0]?.state).toBe("idle");
   });
 
-  test("the row actions still fail, and so does answering", async () => {
+  test("the row actions still fail", async () => {
     const { source } = await live([sessionEntity("s1", 1)]);
     for (const action of [
       source.pin("s1"),
@@ -165,9 +162,6 @@ describe("sessions", () => {
     ]) {
       await expect(action).rejects.toThrow(noSessionsYet);
     }
-    await expect(source.answer("s1", "r", { kind: "deny" } as never)).rejects.toThrow(
-      noRequestsYet,
-    );
   });
 });
 

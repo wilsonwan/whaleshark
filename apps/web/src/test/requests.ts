@@ -15,6 +15,7 @@ export function approvalRequest(id = "r1", fields: Partial<Request & { kind: "ap
     id,
     kind: "approval",
     title: "Run a command",
+    reason: null,
     subject: { kind: "command", command: "pnpm test" },
     choices,
     ...fields,

@@ -72,7 +72,12 @@ describe("starting a session through a real server", () => {
       ]),
     );
 
-    const started = await source.startSession({ project, agent: "claudecode", text: "default" });
+    const started = await source.startSession({
+      project,
+      agent: "claudecode",
+      text: "default",
+      mode: null,
+    });
     if (started.outcome !== "started") throw new Error(JSON.stringify(started));
     const session = started.session;
     const stateOf = () => source.getState()?.sessions.find((entry) => entry.id === session)?.state;
@@ -114,7 +119,12 @@ describe("starting a session through a real server", () => {
     server = await startServer("claude-code-missing");
     await live(desktop, connection);
 
-    const refused = await source.startSession({ project, agent: "claudecode", text: "default" });
+    const refused = await source.startSession({
+      project,
+      agent: "claudecode",
+      text: "default",
+      mode: null,
+    });
     expect(refused).toMatchObject({
       outcome: "not-started",
       failure: { code: "agent_unavailable" },

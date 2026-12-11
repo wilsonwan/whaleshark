@@ -1,10 +1,19 @@
 import { describe, expect, test, vi } from "vite-plus/test";
-import type { Entity } from "@whaleshark/protocol";
+import { itemExamples, timelineItemSchema, type Entity } from "@whaleshark/protocol";
+import { requestClosedText } from "../requests/model";
+import type { RequestOutcome } from "../desktop/server";
 import { connectedState, fakeServer, machine, socket } from "../test/server";
 import { chooseSource } from "./choose";
 import { createMockSource } from "./mock";
 import { appFailures, nameRule, pathRule } from "./project-actions";
-import { createServerSource, subscribeRetryMs } from "./server-source";
+import {
+  createServerSource,
+  maxDetailFetches,
+  noSecretsYet,
+  requestMissingText,
+  requestUnshowableText,
+  subscribeRetryMs,
+} from "./server-source";
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -31,7 +40,7 @@ describe("subscribing", () => {
     source.subscribe(listener);
     fake.subscribed(1, { epoch: "e1", seq: 3, reset: true, entities: [machine("forge", 1)] });
     await flush();
-    expect(source.getState()).toEqual({ projects: [], sessions: [] });
+    expect(source.getState()).toEqual({ projects: [], sessions: [], settings: null });
     expect(listener).toHaveBeenCalledOnce();
     expect(source.cursor).toEqual({ epoch: "e1", seq: 3 });
     expect(source.getConnection()).toMatchObject({
@@ -78,7 +87,7 @@ describe("subscribing", () => {
     });
     await flush();
     expect(machineName(source)).toBe("forge");
-    expect(source.getState()).toEqual({ projects: [], sessions: [] });
+    expect(source.getState()).toEqual({ projects: [], sessions: [], settings: null });
   });
 
   test("unknown_method means the server is too old, and the call is not repeated on that connection", async () => {
@@ -209,7 +218,7 @@ describe("the connection", () => {
     fake.subscribed(1, { epoch: "e1", seq: 2, reset: true, entities: [machine("forge", 2)] });
     await flush();
     fake.setState({ state: "not-running", connectedBefore: true, socket });
-    expect(source.getState()).toEqual({ projects: [], sessions: [] });
+    expect(source.getState()).toEqual({ projects: [], sessions: [], settings: null });
     expect(source.cursor).toEqual({ epoch: "e1", seq: 2 });
     expect(source.getConnection()).toMatchObject({ machine: "forge", live: false });
     fake.setState(connectedState(2));
@@ -251,11 +260,12 @@ describe("projects", () => {
     });
     await flush();
     expect(source.getState()).toEqual({
-      projects: [{ id: "p1", name: "One", path: "/code/p1" }],
+      projects: [{ id: "p1", name: "One", path: "/code/p1", trust: null }],
       sessions: [],
+      settings: null,
     });
     expect(listener).toHaveBeenCalledWith({
-      projects: [{ id: "p1", name: "One", path: "/code/p1" }],
+      projects: [{ id: "p1", name: "One", path: "/code/p1", trust: null }],
       sessions: [],
       removedProjects: [],
       removedSessions: [],
@@ -274,18 +284,20 @@ describe("projects", () => {
       entities: [projectEntity("p1", "One", 2)],
     });
     await flush();
-    expect(source.getState()?.projects).toEqual([{ id: "p1", name: "One", path: "/code/p1" }]);
+    expect(source.getState()?.projects).toEqual([
+      { id: "p1", name: "One", path: "/code/p1", trust: null },
+    ]);
     const listener = vi.fn();
     source.subscribe(listener);
     fake.changed(2, "e1", 2, 3, [projectEntity("p2", "Two", 3)]);
     expect(source.getState()?.projects.map((project) => project.id)).toEqual(["p1", "p2"]);
     fake.changed(2, "e1", 3, 4, [projectEntity("p1", "Renamed", 4)]);
     expect(source.getState()?.projects).toEqual([
-      { id: "p1", name: "Renamed", path: "/code/p1" },
-      { id: "p2", name: "Two", path: "/code/p2" },
+      { id: "p1", name: "Renamed", path: "/code/p1", trust: null },
+      { id: "p2", name: "Two", path: "/code/p2", trust: null },
     ]);
     expect(listener).toHaveBeenLastCalledWith({
-      projects: [{ id: "p1", name: "Renamed", path: "/code/p1" }],
+      projects: [{ id: "p1", name: "Renamed", path: "/code/p1", trust: null }],
       sessions: [],
       removedProjects: [],
       removedSessions: [],
@@ -296,16 +308,18 @@ describe("projects", () => {
     expect(listener).not.toHaveBeenCalled();
   });
 
-  test("fields of a project's data that the source does not know are ignored", async () => {
+  test("fields of a project's data that the source does not know are ignored, and its trust is kept", async () => {
     const { fake, source } = await connected();
     fake.subscribed(1, {
       epoch: "e1",
       seq: 1,
       reset: true,
-      entities: [projectEntity("p1", "One", 1, { icon: "whale", trust: "full" })],
+      entities: [projectEntity("p1", "One", 1, { icon: "whale", trust: "trusted" })],
     });
     await flush();
-    expect(source.getState()?.projects).toEqual([{ id: "p1", name: "One", path: "/code/p1" }]);
+    expect(source.getState()?.projects).toEqual([
+      { id: "p1", name: "One", path: "/code/p1", trust: "trusted" },
+    ]);
   });
 
   test("a reset that leaves out a project removes it", async () => {
@@ -327,7 +341,9 @@ describe("projects", () => {
       entities: [projectEntity("p2", "Two", 1)],
     });
     await flush();
-    expect(source.getState()?.projects).toEqual([{ id: "p2", name: "Two", path: "/code/p2" }]);
+    expect(source.getState()?.projects).toEqual([
+      { id: "p2", name: "Two", path: "/code/p2", trust: null },
+    ]);
     expect(listener).toHaveBeenCalledWith(expect.objectContaining({ removedProjects: ["p1"] }));
   });
 });
@@ -371,7 +387,7 @@ describe("project actions", () => {
     });
     expect(await added).toEqual({
       ok: true,
-      value: { id: "p1", name: "a", path: "/home/u/code/a" },
+      value: { id: "p1", name: "a", path: "/home/u/code/a", trust: null },
     });
     // The source's projects change only through the directory.
     expect(source.getState()).toBeUndefined();
@@ -469,7 +485,7 @@ describe("agents and starting a session", () => {
       },
     },
   });
-  const request = { project: "p1", agent: "claudecode", text: "Hello" };
+  const request = { project: "p1", agent: "claudecode", text: "Hello", mode: null };
 
   test("listing agents sends agents.list and maps every field, an unknown state to unknown", async () => {
     const { fake, source } = await connected();
@@ -480,15 +496,30 @@ describe("agents and starting a session", () => {
     expect(await agents).toEqual({
       ok: true,
       value: [
-        { id: "claudecode", name: "Claude Code", state: "ready", version: "2.1.0", message: null },
+        {
+          id: "claudecode",
+          name: "Claude Code",
+          state: "ready",
+          version: "2.1.0",
+          message: null,
+          modes: null,
+        },
         {
           id: "other",
           name: "Other",
           state: "signed-out",
           version: null,
           message: "Sign in, then try again.",
+          modes: null,
         },
-        { id: "future", name: "Future", state: "unknown", version: "9", message: "Hm." },
+        {
+          id: "future",
+          name: "Future",
+          state: "unknown",
+          version: "9",
+          message: "Hm.",
+          modes: null,
+        },
       ],
     });
   });
@@ -567,9 +598,405 @@ describe("agents and starting a session", () => {
   });
 });
 
+function sessionEntity(id: string, seq: number, data: object = {}): Entity {
+  return {
+    kind: "session",
+    id,
+    seq,
+    data: {
+      project: "p1",
+      agent: "fake",
+      title: "",
+      state: "idle",
+      created: 1,
+      lastActivity: 1,
+      ...data,
+    },
+  } as Entity;
+}
+
+const settingsEntity = (seq: number, mode = "full-access", trust = "ask"): Entity =>
+  ({
+    kind: "settings",
+    id: "machine",
+    seq,
+    data: { defaultPermissionMode: mode, defaultProjectTrust: trust },
+  }) as Entity;
+
+describe("approvals through the directory", () => {
+  const summary = (kind: string) => ({ id: "r1", kind, at: 5, seq: 7 });
+
+  async function withEntities(...entities: Entity[]) {
+    const context = await connected();
+    context.fake.subscribed(1, { epoch: "e1", seq: 10, reset: true, entities });
+    await flush();
+    return context;
+  }
+
+  test("a needs-you session holds its request summary, its agent and its mode", async () => {
+    const { source } = await withEntities(
+      sessionEntity("s1", 1, { state: "needs-you", request: summary("approval"), mode: "ask" }),
+    );
+    expect(source.getState()?.sessions[0]).toMatchObject({
+      state: "needs-you",
+      agent: "fake",
+      mode: "ask",
+      request: { id: "r1", kind: "approval", at: 5, seq: 7 },
+    });
+  });
+
+  test.each([
+    ["approval", "approval"],
+    ["question", "question"],
+    ["trust", "trust"],
+    ["secret", "unknown"],
+    ["from-later", "unknown"],
+  ])("a %s summary reads as %s", async (kind, read) => {
+    const { source } = await withEntities(
+      sessionEntity("s1", 1, { state: "needs-you", request: summary(kind) }),
+    );
+    expect(source.getState()?.sessions[0]?.request?.kind).toBe(read);
+  });
+
+  test("a needs-you session with no request is working, and a mode that is absent is null", async () => {
+    const { source } = await withEntities(
+      sessionEntity("s1", 1, { state: "needs-you" }),
+      sessionEntity("s2", 2, { state: "needs-you", request: null }),
+    );
+    for (const session of source.getState()!.sessions) {
+      expect(session).toMatchObject({ state: "working", mode: null });
+      expect(session.request).toBeUndefined();
+    }
+  });
+
+  test("a mode change and a trust change each reach the listener", async () => {
+    const { fake, source } = await withEntities(
+      sessionEntity("s1", 1, { mode: "ask" }),
+      projectEntity("p1", "One", 2),
+    );
+    const listener = vi.fn();
+    source.subscribe(listener);
+    fake.changed(1, "e1", 10, 11, [sessionEntity("s1", 11, { mode: "full-access" })]);
+    expect(listener).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sessions: [expect.objectContaining({ mode: "full-access" })] }),
+    );
+    fake.changed(1, "e1", 11, 12, [projectEntity("p1", "One", 12, { trust: "trusted" })]);
+    expect(listener).toHaveBeenLastCalledWith(
+      expect.objectContaining({ projects: [expect.objectContaining({ trust: "trusted" })] }),
+    );
+    expect(source.getState()?.projects[0]?.trust).toBe("trusted");
+  });
+
+  test("the settings are in the state, and a change of them is reported", async () => {
+    const { fake, source } = await withEntities(settingsEntity(1));
+    expect(source.getState()?.settings).toEqual({
+      defaultPermissionMode: "full-access",
+      defaultProjectTrust: "ask",
+    });
+    const listener = vi.fn();
+    source.subscribe(listener);
+    fake.changed(1, "e1", 10, 11, [settingsEntity(11, "ask", "trusted")]);
+    const next = { defaultPermissionMode: "ask", defaultProjectTrust: "trusted" };
+    expect(listener).toHaveBeenCalledWith({
+      projects: [],
+      sessions: [],
+      removedProjects: [],
+      removedSessions: [],
+      settings: next,
+    });
+    expect(source.getState()?.settings).toEqual(next);
+    fake.changed(1, "e1", 11, 12, [settingsEntity(12, "ask", "trusted")]);
+    expect(listener).toHaveBeenCalledOnce();
+  });
+
+  test("a reset without the settings reports that the source has none", async () => {
+    const { fake, source } = await withEntities(settingsEntity(1));
+    const listener = vi.fn();
+    source.subscribe(listener);
+    fake.emit({ kind: "invalid" });
+    fake.subscribed(1, { epoch: "e2", seq: 1, reset: true, entities: [] });
+    await flush();
+    expect(listener).toHaveBeenCalledWith(expect.objectContaining({ settings: null }));
+    expect(source.getState()?.settings).toBeNull();
+  });
+});
+
+const items = itemExamples.map((item) => timelineItemSchema.parse(item));
+const openRequest = items.find((item) => item.kind === "request" && item.outcome === "open")!;
+const closedRequest = items.find((item) => item.kind === "request" && item.outcome === "answered")!;
+const requestIdOf = (item: (typeof items)[number]) => (item.kind === "request" ? item.request : "");
+
+describe("a request's details", () => {
+  const waitingFor = (request: string, seq = 7) => ({
+    id: request,
+    kind: "approval",
+    at: 5,
+    seq,
+  });
+
+  async function needing(request = requestIdOf(openRequest)) {
+    const context = await connected();
+    context.fake.subscribed(1, {
+      epoch: "e1",
+      seq: 10,
+      reset: true,
+      entities: [sessionEntity("s1", 1, { state: "needs-you", request: waitingFor(request) })],
+    });
+    await flush();
+    context.fake.requests.length = 0;
+    return context;
+  }
+
+  const page = (...found: typeof items): RequestOutcome<"timeline.fetch"> => ({
+    outcome: "result",
+    connection: 1,
+    result: { items: found, older: true },
+  });
+
+  test("fetches the page before the summary's seq plus one, and takes its newest item", async () => {
+    const { fake, source } = await needing();
+    const asked = source.requestDetails("s1", requestIdOf(openRequest));
+    expect(fake.requests[0]).toMatchObject({
+      method: "timeline.fetch",
+      params: { session: "s1", before: 8 },
+    });
+    fake.reply(page(items[0]!, openRequest));
+    const result = await asked;
+    expect(result).toMatchObject({ ok: true, value: { id: requestIdOf(openRequest) } });
+    expect(result.ok && result.value.kind).toBe("approval");
+  });
+
+  test("keeps the details until the request closes, and shares one fetch between callers", async () => {
+    const { fake, source } = await needing();
+    const id = requestIdOf(openRequest);
+    const [first, second] = [source.requestDetails("s1", id), source.requestDetails("s1", id)];
+    expect(fake.requests).toHaveLength(1);
+    fake.reply(page(openRequest));
+    expect(await second).toEqual(await first);
+    expect(await source.requestDetails("s1", id)).toEqual(await first);
+    expect(fake.requests).toHaveLength(0);
+    fake.changed(1, "e1", 10, 11, [
+      sessionEntity("s1", 11, { state: "needs-you", request: waitingFor("other", 9) }),
+    ]);
+    fake.changed(1, "e1", 11, 12, [
+      sessionEntity("s1", 12, { state: "needs-you", request: waitingFor(id) }),
+    ]);
+    void source.requestDetails("s1", id);
+    expect(fake.requests).toHaveLength(1);
+  });
+
+  test("a request the summary does not name fails as closed, with no fetch", async () => {
+    const { fake, source } = await needing();
+    expect(await source.requestDetails("s1", "nope")).toEqual({
+      ok: false,
+      failure: { message: requestClosedText },
+    });
+    expect(await source.requestDetails("gone", "nope")).toMatchObject({ ok: false });
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  test("a failure is not kept: the next ask fetches again", async () => {
+    const { fake, source } = await needing();
+    const id = requestIdOf(openRequest);
+    const failing = source.requestDetails("s1", id);
+    fake.reply({ outcome: "failure", reason: "timeout" });
+    expect(await failing).toEqual({ ok: false, failure: { message: appFailures.timeout } });
+    const again = source.requestDetails("s1", id);
+    expect(fake.requests).toHaveLength(1);
+    fake.reply(page(openRequest));
+    expect(await again).toMatchObject({ ok: true });
+  });
+
+  test("an item that is missing, closed or unshowable fails with a message for people", async () => {
+    const { fake, source } = await needing();
+    const id = requestIdOf(openRequest);
+    const missing = source.requestDetails("s1", id);
+    fake.reply(page(items[0]!));
+    expect(await missing).toEqual({ ok: false, failure: { message: requestMissingText } });
+    const closed = source.requestDetails("s1", id);
+    fake.reply(page({ ...closedRequest, request: id } as never));
+    expect(await closed).toEqual({ ok: false, failure: { message: requestClosedText } });
+    const unknown = source.requestDetails("s1", id);
+    fake.reply(page({ id: "x", seq: 7, rev: 1, time: 1, kind: "unknown" }));
+    expect(await unknown).toEqual({ ok: false, failure: { message: requestMissingText } });
+    const odd = source.requestDetails("s1", id);
+    fake.reply(page({ ...openRequest, details: { kind: "approval", choices: [] } } as never));
+    expect(await odd).toEqual({ ok: false, failure: { message: requestUnshowableText } });
+  });
+
+  test("a server error maps to its message, and request_closed to its own text", async () => {
+    const { fake, source } = await needing();
+    const id = requestIdOf(openRequest);
+    const broken = source.requestDetails("s1", id);
+    fake.reply({ outcome: "error", code: "internal", message: "It broke." });
+    expect(await broken).toEqual({
+      ok: false,
+      failure: { code: "internal", message: "It broke." },
+    });
+    const closed = source.requestDetails("s1", id);
+    fake.reply({ outcome: "error", code: "request_closed", message: "Closed." });
+    expect(await closed).toEqual({
+      ok: false,
+      failure: { code: "request_closed", message: requestClosedText },
+    });
+  });
+
+  test("fetches at most four at once, and the rest wait their turn", async () => {
+    const { fake, source } = await connected();
+    const ids = Array.from({ length: maxDetailFetches + 2 }, (_, index) => `r${index}`);
+    fake.subscribed(1, {
+      epoch: "e1",
+      seq: 10,
+      reset: true,
+      entities: ids.map((id, index) =>
+        sessionEntity(`s${index}`, index + 1, { state: "needs-you", request: waitingFor(id) }),
+      ),
+    });
+    await flush();
+    fake.requests.length = 0;
+    const asked = ids.map((id, index) => source.requestDetails(`s${index}`, id));
+    await flush();
+    expect(fake.requests).toHaveLength(maxDetailFetches);
+    fake.reply(page({ ...openRequest, request: ids[0]! } as never));
+    await flush();
+    expect(fake.requests).toHaveLength(maxDetailFetches);
+    expect(fake.requests.at(-1)?.params).toMatchObject({ session: `s${maxDetailFetches}` });
+    while (fake.requests.length > 0) {
+      const params = fake.requests[0]!.params as { session: string };
+      fake.reply(page({ ...openRequest, request: ids[Number(params.session.slice(1))]! } as never));
+      await flush();
+    }
+    expect((await Promise.all(asked)).every((result) => result.ok)).toBe(true);
+  });
+});
+
+describe("answering and the other actions", () => {
+  async function call<T>(
+    act: (source: Awaited<ReturnType<typeof connected>>["source"]) => Promise<T>,
+  ) {
+    const { fake, source } = await connected();
+    fake.requests.length = 0;
+    const result = act(source);
+    return { fake, result };
+  }
+
+  test("an approval, a question, a dismissal and a trust answer call sessions.answer", async () => {
+    const answers = [
+      [{ kind: "approval", choice: "once" } as const, { kind: "approval", choice: "once" }],
+      [
+        { kind: "question", answers: [{ chosen: ["A"], written: null }] } as const,
+        { kind: "question", answers: [{ chosen: ["A"], written: null }] },
+      ],
+      [{ kind: "question", answers: null } as const, { kind: "question", answers: null }],
+      [{ kind: "trust", trusted: true } as const, { kind: "trust", trusted: true }],
+    ] as const;
+    for (const [given, sent] of answers) {
+      const { fake, result } = await call((source) => source.answer("s1", "r1", given));
+      expect(fake.requests[0]).toMatchObject({
+        method: "sessions.answer",
+        params: { session: "s1", request: "r1", answer: sent },
+      });
+      fake.reply({ outcome: "result", connection: 1, result: {} });
+      expect(await result).toEqual({ ok: true, value: undefined });
+    }
+  });
+
+  test("a secret answer fails with the app's own text and calls nothing", async () => {
+    const { fake, result } = await call((source) =>
+      source.answer("s1", "r1", { kind: "secret", value: "x" }),
+    );
+    expect(await result).toEqual({ ok: false, failure: { message: noSecretsYet } });
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  test("a closed request fails with its own text and the server's code; other errors keep the server's message", async () => {
+    const closed = await call((source) =>
+      source.answer("s1", "r1", { kind: "trust", trusted: true }),
+    );
+    closed.fake.reply({ outcome: "error", code: "request_closed", message: "It is closed." });
+    expect(await closed.result).toEqual({
+      ok: false,
+      failure: { code: "request_closed", message: requestClosedText },
+    });
+    const invalid = await call((source) => source.setMode("s1", "ask"));
+    invalid.fake.reply({ outcome: "error", code: "mode_unavailable", message: "Not offered." });
+    expect(await invalid.result).toEqual({
+      ok: false,
+      failure: { code: "mode_unavailable", message: "Not offered." },
+    });
+  });
+
+  test.each([
+    [
+      "setMode",
+      (s: ReturnType<typeof createServerSource>) => s.setMode("s1", "accept-edits"),
+      "sessions.setMode",
+      { session: "s1", mode: "accept-edits" },
+    ],
+    [
+      "setProjectTrust",
+      (s: ReturnType<typeof createServerSource>) => s.setProjectTrust("p1", "trusted"),
+      "projects.setTrust",
+      { project: "p1", trust: "trusted" },
+    ],
+    [
+      "updateSettings",
+      (s: ReturnType<typeof createServerSource>) =>
+        s.updateSettings({ defaultProjectTrust: "untrusted" }),
+      "settings.update",
+      { defaultProjectTrust: "untrusted" },
+    ],
+  ])("%s calls its method with its params", async (_, act, method, params) => {
+    const { fake, result } = await call(act);
+    expect(fake.requests[0]).toMatchObject({ method, params });
+    expect(Object.keys(fake.requests[0]!.params as object)).toEqual(Object.keys(params));
+    fake.reply({ outcome: "result", connection: 1, result: {} });
+    expect(await result).toEqual({ ok: true, value: undefined });
+  });
+
+  test("starting passes the mode when there is one, and leaves it out when null", async () => {
+    const withMode = await call((source) =>
+      source.startSession({ project: "p1", agent: "fake", text: "Hi", mode: "ask" }),
+    );
+    expect(withMode.fake.requests[0]!.params).toEqual({
+      project: "p1",
+      agent: "fake",
+      mode: "ask",
+    });
+    const without = await call((source) =>
+      source.startSession({ project: "p1", agent: "fake", text: "Hi", mode: null }),
+    );
+    expect(without.fake.requests[0]!.params).toEqual({ project: "p1", agent: "fake" });
+  });
+
+  test("listing agents gives each its modes, or null when the server does not say", async () => {
+    const { fake, result } = await call((source) => source.listAgents());
+    const modes = [{ mode: "ask", enforcedBy: "app" }];
+    fake.reply({
+      outcome: "result",
+      connection: 1,
+      result: {
+        agents: [
+          {
+            id: "a",
+            name: "A",
+            state: "ready",
+            version: null,
+            message: null,
+            permissionModes: modes,
+          },
+          { id: "b", name: "B", state: "ready", version: null, message: null },
+        ],
+      } as never,
+    });
+    const listed = await result;
+    expect(listed.ok && listed.value.map((agent) => agent.modes)).toEqual([modes, null]);
+  });
+});
+
 describe("choosing the source", () => {
   test("uses the server source with a valid server part, and the mock source without one", () => {
-    const mock = vi.fn(() => createMockSource({ projects: [], sessions: [] }));
+    const mock = vi.fn(() => createMockSource({ projects: [], sessions: [], settings: null }));
     const server = chooseSource({ server: fakeServer().server }, mock);
     expect(server.getConnection().source).toBe("server");
     expect(mock).not.toHaveBeenCalled();

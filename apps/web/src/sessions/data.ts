@@ -6,7 +6,8 @@ import {
   type ReactNode,
 } from "react";
 import type { ServerState } from "../desktop/server";
-import type { Answer } from "../requests/model";
+import type { OfferedMode, PermissionMode, ProjectTrust } from "../permissions/modes";
+import type { Answer, Request } from "../requests/model";
 import type { TimelineItem, TimelinePage } from "../timeline/model";
 import type { Project, Session } from "./model";
 import type { Failure, FolderListing, ListFolderParams, Outcome } from "./project-actions";
@@ -18,9 +19,21 @@ import type { Failure, FolderListing, ListFolderParams, Outcome } from "./projec
   reports.
 */
 
+export interface MachineSettings {
+  /** An open string: a mode this app does not know is shown by its id. */
+  defaultPermissionMode: string;
+  defaultProjectTrust: ProjectTrust;
+}
+
+export type SettingsChange =
+  | { defaultPermissionMode: PermissionMode; defaultProjectTrust?: ProjectTrust }
+  | { defaultPermissionMode?: PermissionMode; defaultProjectTrust: ProjectTrust };
+
 export interface SourceState {
   projects: readonly Project[];
   sessions: readonly Session[];
+  /** Null while the source has none, as from an older server. */
+  settings: MachineSettings | null;
 }
 
 /** A change, as whole entities. */
@@ -31,6 +44,8 @@ export interface SourceChange {
   sessions: readonly Session[];
   removedProjects: readonly string[];
   removedSessions: readonly string[];
+  /** The settings, when they changed. Null when the source no longer has any. */
+  settings?: MachineSettings | null;
 }
 
 /** Where the data comes from, and the state of its connection. */
@@ -65,6 +80,8 @@ export interface Agent {
   version: string | null;
   /** For any state but `ready`, what is wrong and what the user can do. */
   message: string | null;
+  /** The modes it offers now, in ladder order. Null when the source does not say. */
+  modes: readonly OfferedMode[] | null;
 }
 
 export interface StartRequest {
@@ -72,6 +89,8 @@ export interface StartRequest {
   agent: string;
   /** The first message, already trimmed. */
   text: string;
+  /** Null to let the source choose, as for an agent that offers no modes. */
+  mode: PermissionMode | null;
 }
 
 /**
@@ -114,10 +133,15 @@ export interface SessionSource {
   /** Stops the reply that is running. The mock source ignores it unless one is running. */
   stop: (session: string) => Promise<Outcome<void>>;
   /**
-    Answers the session's open request. Ignored for any other request. Only a person answers a
-    request, so only the UI calls this, on the user's action.
+    Answers one of the session's open requests. Only a person answers a request, so only the UI
+    calls this, on the user's action. Fails with `requestClosedText` for a request that is no
+    longer open. The closed request reaches the UI through a change.
   */
-  answer: (session: string, request: string, answer: Answer) => Promise<void>;
+  answer: (session: string, request: string, answer: Answer) => Promise<Outcome<void>>;
+  /** An open request of the session with its details. Fails when it is missing or closed. */
+  requestDetails: (session: string, request: string) => Promise<Outcome<Request>>;
+  /** Switches the session's permission mode. The new mode reaches the UI through a change. */
+  setMode: (session: string, mode: PermissionMode) => Promise<Outcome<void>>;
 
   /**
     A page of a session's timeline: the newest items placed before `before`, or the newest of
@@ -142,6 +166,10 @@ export interface SessionSource {
   addProject: (path: string) => Promise<Outcome<Project>>;
   /** Changes a project's name. */
   renameProject: (id: string, name: string) => Promise<Outcome<void>>;
+  setProjectTrust: (id: string, trust: ProjectTrust) => Promise<Outcome<void>>;
+
+  /** Changes the machine's default settings. The new values reach the UI through a change. */
+  updateSettings: (change: SettingsChange) => Promise<Outcome<void>>;
 
   /*
     The session start actions. Neither changes the source's sessions itself: the new session

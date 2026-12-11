@@ -24,12 +24,55 @@ describe("the UI's items for the server's", () => {
     expect([...toolKinds].sort()).toEqual(toolSchema.options.map((o) => o.shape.kind.value).sort());
   });
 
-  test.each(
-    examples
-      .filter((item) => item.kind !== "request")
-      .map((item) => [`${item.kind} ${item.id}`, item] as const),
-  )("%s keeps the same content", (_, item) => {
-    expect(timelineItem(item)).toStrictEqual(JSON.parse(JSON.stringify(item)));
+  test.each(examples.map((item) => [`${item.kind} ${item.id}`, item] as const))(
+    "%s keeps the same content",
+    (_, item) => {
+      expect(timelineItem(item)).toStrictEqual(JSON.parse(JSON.stringify(item)));
+    },
+  );
+
+  test("the examples hold a request item of each kind and outcome, and a declined tool", () => {
+    const requests = examples.filter((item) => item.kind === "request");
+    const seen = new Set(requests.map((item) => `${item.details.kind} ${item.outcome}`));
+    for (const kind of ["approval", "question", "trust"]) {
+      for (const outcome of ["open", "answered", "cancelled"])
+        expect(seen).toContain(`${kind} ${outcome}`);
+    }
+    expect(seen).toContain("question dismissed");
+    for (const item of requests) expect(timelineItem(item)).toMatchObject({ kind: "request" });
+    const declined = examples.find((item) => item.kind === "tool" && item.status === "declined");
+    expect(timelineItem(declined!)).toMatchObject({ kind: "tool", status: "declined" });
+  });
+
+  test("an approval without a choice that allows and one that denies is an item the app cannot show", () => {
+    const approval = examples.find(
+      (item) => item.kind === "request" && item.details.kind === "approval",
+    )!;
+    if (approval.kind !== "request" || approval.details.kind !== "approval") throw new Error();
+    for (const allows of [true, false]) {
+      const choices = approval.details.choices.map((choice) => ({ ...choice, allows }));
+      const item = timelineItem({ ...approval, details: { ...approval.details, choices } });
+      expect(item).toStrictEqual({
+        id: approval.id,
+        seq: approval.seq,
+        rev: approval.rev,
+        time: approval.time,
+        kind: "unknown",
+      });
+    }
+  });
+
+  test("a tool approval with no input keeps no input", () => {
+    const approval = examples.find(
+      (item) =>
+        item.kind === "request" &&
+        item.details.kind === "approval" &&
+        item.details.subject.kind === "tool",
+    )!;
+    if (approval.kind !== "request" || approval.details.kind !== "approval") throw new Error();
+    const subject = { kind: "tool" as const, name: "lookup_issue", input: null };
+    const item = timelineItem({ ...approval, details: { ...approval.details, subject } });
+    expect(item).toMatchObject({ kind: "request", details: { subject } });
   });
 
   test("thinking keeps its text and whether it streams", () => {

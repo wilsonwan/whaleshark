@@ -4,7 +4,8 @@ import { showView } from "../history/history";
 import { createMockSource, type MockOptions } from "../sessions/mock";
 import type { Session } from "../sessions/model";
 import { renderApp } from "../test/app";
-import { needing, project, session } from "../test/sessions";
+import { requestOf } from "../test/requests";
+import { needing, openItem, project, session } from "../test/sessions";
 import { appFailures, failed, ok } from "../sessions/project-actions";
 import { getDraft } from "./drafts";
 
@@ -165,8 +166,9 @@ describe("the composer", () => {
     const { user, source } = start([session("a", { state: "working" })]);
     await open();
     await user.type(field(), "Still typing");
+    source.write("a", openItem(requestOf("approval", "a-r")));
     act(() => source.put({ sessions: [needing("a")] }));
-    expect(screen.getByRole("region", { name: "Run a command" })).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "Run a command" })).toBeTruthy();
     expect(field().value).toBe("Still typing");
     expect(document.activeElement).toBe(field());
   });

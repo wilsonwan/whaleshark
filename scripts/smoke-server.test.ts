@@ -59,13 +59,13 @@ test("runs the check against a listening server, stops it and removes the folder
   expect(signals.listenerCount("SIGINT") + signals.listenerCount("SIGTERM")).toBe(0);
 }, 30_000);
 
-test("adds the smoke-session folder as a trusted project and starts no session", async () => {
+test("adds the smoke-session folder as a project that asks first, and starts no session", async () => {
   const code = await runSmoke(async ({ dataDir, session }) => {
     const client = await connectProtocolClient(join(dataDir, "server.sock"));
     const { entities } = await client.client.call("directory.subscribe", {});
     const projects = entities.filter((entity) => entity.kind === "project");
     expect(projects).toHaveLength(1);
-    expect(projects[0]).toMatchObject({ data: { name: smokeSessionName, trust: "trusted" } });
+    expect(projects[0]).toMatchObject({ data: { name: smokeSessionName, trust: "ask" } });
     expect(entities.filter((entity) => entity.kind === "session")).toEqual([]);
     expect(session.endsWith(`/${smokeSessionName}`)).toBe(true);
     client.close();
