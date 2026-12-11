@@ -8,7 +8,7 @@ import {
   type FilesListResult,
 } from "@whaleshark/protocol";
 import { isSystemError } from "./exit.ts";
-import { Abandoned, pathRefusal, type FileCall } from "./files-call.ts";
+import { Abandoned, notAFolder, pathRefusal, type FileCall } from "./files-call.ts";
 import type { EntryKind, OpenFolder } from "./files-system.ts";
 import { compareNames } from "./folders.ts";
 import { MethodError } from "./method-error.ts";
@@ -50,10 +50,6 @@ type Marks =
 export interface Listing {
   result: FilesListResult;
   unknownMarks?: string;
-}
-
-function notAFolder(): MethodError {
-  return new MethodError(errorCode.notAFolder, "This is not a folder.");
 }
 
 function byKindThenName(a: Candidate, b: Candidate): number {

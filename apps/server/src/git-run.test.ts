@@ -11,6 +11,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { getEventListeners } from "node:events";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
@@ -415,6 +416,92 @@ describe("the time limit", () => {
     await vi.waitFor(() => expect(versionCalls()).toBe(2));
     writeFileSync(join(programs, "version-go"), "");
     expect((await long).stdout.toString()).toBe("ok\n");
+  });
+});
+
+describe("the signal", () => {
+  const reason = new Error("the search was replaced");
+
+  async function rejection(promise: Promise<unknown>): Promise<unknown> {
+    return promise.then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+  }
+
+  test("a waiting call leaves the queue, rejects with the reason and never starts its Git", async () => {
+    fakeGit(hold);
+    const running = Array.from({ length: 8 }, (_, index) => call(["hold", String(index + 1)]));
+    await vi.waitFor(() => expect(started()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]));
+    const controller = new AbortController();
+    const waiting = call(["hold", "9"], { signal: controller.signal });
+    const next = call(["hold", "10"]);
+    controller.abort(reason);
+    expect(await rejection(waiting)).toBe(reason);
+    release(1);
+    await vi.waitFor(() => expect(started()).toContain(10));
+    expect(started()).not.toContain(9);
+    for (let id = 2; id <= 10; id++) release(id);
+    await Promise.all([...running, next]);
+    expect(started()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 10]);
+  });
+
+  test("a running call rejects with the reason and its process group is gone, a grandchild too", async () => {
+    fakeGit(`sleep 600 & echo $! > "$dir/child.pid"; echo $$ > "$dir/git.pid"; wait`);
+    const controller = new AbortController();
+    const result = call(["x"], { signal: controller.signal });
+    const gitPid = await readPid(join(programs, "git.pid"));
+    const childPid = await readPid(join(programs, "child.pid"));
+    expect(await outcome(result)).toBe("pending");
+    controller.abort(reason);
+    expect(await rejection(result)).toBe(reason);
+    await vi.waitFor(() => {
+      expect(alive(gitPid)).toBe(false);
+      expect(alive(childPid)).toBe(false);
+    });
+  });
+
+  test("a call whose signal is aborted before it starts nothing, not even the version", async () => {
+    fakeGit(`: > "$dir/ran"`);
+    const controller = new AbortController();
+    controller.abort(reason);
+    expect(await rejection(call(["x"], { signal: controller.signal }))).toBe(reason);
+    expect(existsSync(join(programs, "ran"))).toBe(false);
+    expect(versionCalls()).toBe(0);
+  });
+
+  test("a call ended while the version is read starts nothing", async () => {
+    fakeGit(`: > "$dir/ran"`);
+    writeFileSync(join(programs, "version-hold"), "");
+    const controller = new AbortController();
+    const result = call(["x"], { signal: controller.signal });
+    await vi.waitFor(() => expect(versionCalls()).toBe(1));
+    controller.abort(reason);
+    expect(await rejection(result)).toBe(reason);
+    expect(existsSync(join(programs, "ran"))).toBe(false);
+  });
+
+  test("a call that settles leaves no listener on its signal, whether it succeeded or failed", async () => {
+    fakeGit(`shift ${optionCount}; [ "$1" = fail ] && sleep 600; echo ok`);
+    const succeeded = new AbortController();
+    expect((await call(["fine"], { signal: succeeded.signal })).stdout.toString()).toBe("ok\n");
+    expect(getEventListeners(succeeded.signal, "abort")).toHaveLength(0);
+    const failed = new AbortController();
+    const result = call(["fail"], { signal: failed.signal, timeLimitMs: 5_000 });
+    await vi.waitFor(() => expect(getEventListeners(failed.signal, "abort")).toHaveLength(1));
+    clock.advance(5_000);
+    await failure(result);
+    expect(getEventListeners(failed.signal, "abort")).toHaveLength(0);
+  });
+
+  test("a signal that fires after the time limit did gives timed_out", async () => {
+    fakeGit(`echo $$ > "$dir/git.pid"; sleep 600 & wait`);
+    const controller = new AbortController();
+    const result = call(["x"], { signal: controller.signal, timeLimitMs: 5_000 });
+    await readPid(join(programs, "git.pid"));
+    clock.advance(5_000);
+    controller.abort(reason);
+    expect((await failure(result)).code).toBe("timed_out");
   });
 });
 

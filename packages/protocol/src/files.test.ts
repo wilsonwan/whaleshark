@@ -6,6 +6,14 @@ import {
   filesListResultSchema,
   filesReadParamsSchema,
   filesReadResultSchema,
+  filesSearchParamsSchema,
+  filesSearchResultSchema,
+  maxSearchFiles,
+  maxSearchLineLength,
+  maxSearchLines,
+  maxSearchLinesPerFile,
+  maxSearchQueryLength,
+  searchCuts,
 } from "./files.ts";
 import { describeIssue } from "./messages.ts";
 
@@ -175,5 +183,161 @@ describe("files.read", () => {
     expect(page({ content: { kind: "image" } })).toBe(false);
     expect(page({ content: { kind: "unchanged" } })).toBe(true);
     expect(page({ size: 4e6, next: 5, content: { kind: "unchanged" } })).toBe(false);
+  });
+});
+
+const searchParams = (fields: Record<string, unknown> = {}) =>
+  filesSearchParamsSchema.safeParse({ target, query: "todo", ...fields });
+const searchLine = (fields: Record<string, unknown> = {}) => ({
+  line: 1,
+  text: "a todo",
+  cut: "none",
+  column: 2,
+  length: 4,
+  ...fields,
+});
+const searchFile = (fields: Record<string, unknown> = {}) => ({
+  path: "a.ts",
+  lines: [searchLine()],
+  more: 0,
+  ...fields,
+});
+const searched = (fields: Record<string, unknown> = {}) =>
+  filesSearchResultSchema.safeParse({ files: [], complete: true, skipped: 0, ...fields }).success;
+const searchedLine = (fields: Record<string, unknown>) =>
+  searched({ files: [searchFile({ lines: [searchLine(fields)] })] });
+const searchFiles = (count: number, lines: number) =>
+  Array.from({ length: count }, (_, index) =>
+    searchFile({
+      path: `f${index}`,
+      lines: Array.from({ length: lines }, (_, line) => searchLine({ line: line + 1 })),
+    }),
+  );
+
+describe("files.search", () => {
+  test("every example parses, and the examples hold each kind of result", () => {
+    for (const example of methodExamples["files.search"].params) {
+      expect(filesSearchParamsSchema.parse(example)).toEqual(example);
+    }
+    const results = methodExamples["files.search"].result.map((example) =>
+      filesSearchResultSchema.parse(example),
+    );
+    const lines = results.flatMap((result) => result.files.flatMap((file) => file.lines));
+    expect(new Set(lines.map((found) => found.cut))).toEqual(new Set(searchCuts));
+    expect(lines.some((found) => found.length === null)).toBe(true);
+    expect(lines.some((found) => found.length !== null)).toBe(true);
+    expect(lines.some((found) => found.text === "")).toBe(true);
+    expect(results.some((result) => !result.complete)).toBe(true);
+    expect(results.some((result) => result.files.length === 0 && result.complete)).toBe(true);
+    expect(results.some((result) => result.skipped > 0)).toBe(true);
+    expect(
+      results.some((result) =>
+        result.files.some(
+          (file) => file.lines.length === maxSearchLinesPerFile && file.more === 4900,
+        ),
+      ),
+    ).toBe(true);
+    const params = methodExamples["files.search"].params.map((example) =>
+      filesSearchParamsSchema.parse(example),
+    );
+    expect(params.some((found) => found.regex === true)).toBe(true);
+    expect(params.some((found) => found.regex === undefined)).toBe(true);
+    expect(params.some((found) => found.path !== undefined)).toBe(true);
+  });
+
+  test("the query is 1 to 1,000 characters, counted as code points", () => {
+    expect(searchParams({ query: "" }).success).toBe(false);
+    expect(searchParams({ query: "a" }).success).toBe(true);
+    expect(searchParams({ query: "a".repeat(maxSearchQueryLength) }).success).toBe(true);
+    expect(searchParams({ query: "a".repeat(maxSearchQueryLength + 1) }).success).toBe(false);
+    expect(searchParams({ query: "😀".repeat(maxSearchQueryLength) }).success).toBe(true);
+    expect(searchParams({ query: "😀".repeat(maxSearchQueryLength + 1) }).success).toBe(false);
+    expect(maxSearchQueryLength).toBe(1000);
+  });
+
+  test("the query holds no NUL and no line end, and the refusal does not hold it", () => {
+    for (const query of ["a\u0000b", "a\nb", "a\rb", "\n", "ab\r\n"]) {
+      expect(searchParams({ query }).success).toBe(false);
+    }
+    expect(searchParams({ query: "a\tb\u2028\u0085 ü\\" }).success).toBe(true);
+    const parsed = searchParams({ query: "secret-query\n" });
+    expect(parsed.success).toBe(false);
+    expect(describeIssue(parsed.error!, "params")).not.toContain("secret-query");
+  });
+
+  test("the flags are booleans and absent by default, and the path follows the rules of a Git path", () => {
+    expect(searchParams().success).toBe(true);
+    expect(searchParams({ regex: true, caseSensitive: false, path: "src/a b" }).success).toBe(true);
+    for (const fields of [{ regex: "yes" }, { caseSensitive: 1 }, { path: "" }, { path: ".git" }]) {
+      expect(searchParams(fields).success).toBe(false);
+    }
+  });
+
+  test("an unknown cut is rejected", () => {
+    for (const cut of searchCuts) expect(searchedLine({ cut })).toBe(true);
+    for (const cut of ["middle", "None", "", 0, null]) expect(searchedLine({ cut })).toBe(false);
+  });
+
+  test("a line's text is 0 to 400 characters, counted as code points", () => {
+    const text = (size: number, unit = "a") => ({ text: unit.repeat(size), column: 0, length: 0 });
+    expect(searchedLine(text(0))).toBe(true);
+    expect(searchedLine(text(maxSearchLineLength))).toBe(true);
+    expect(searchedLine(text(maxSearchLineLength + 1))).toBe(false);
+    expect(searchedLine(text(maxSearchLineLength, "😀"))).toBe(true);
+    expect(searchedLine(text(maxSearchLineLength + 1, "😀"))).toBe(false);
+    expect(maxSearchLineLength).toBe(400);
+  });
+
+  test("the column and the length keep the match inside the text, in UTF-16 units", () => {
+    expect(searchedLine({ text: "ab", column: 2, length: 0 })).toBe(true);
+    expect(searchedLine({ text: "ab", column: 3, length: 0 })).toBe(false);
+    expect(searchedLine({ text: "", column: 0, length: null })).toBe(true);
+    expect(searchedLine({ text: "", column: 1, length: null })).toBe(false);
+    expect(searchedLine({ text: "ab", column: 1, length: 1 })).toBe(true);
+    expect(searchedLine({ text: "ab", column: 1, length: 2 })).toBe(false);
+    expect(searchedLine({ text: "😀", column: 0, length: 2 })).toBe(true);
+    expect(searchedLine({ text: "😀", column: 0, length: 3 })).toBe(false);
+    expect(searchedLine({ text: "😀", column: 2, length: null })).toBe(true);
+    expect(searchedLine({ text: "ab", column: 1, length: null })).toBe(true);
+    expect(searchedLine({ column: -1 })).toBe(false);
+    expect(searchedLine({ length: -1 })).toBe(false);
+  });
+
+  test("a line number is from 1, and a file has 1 to 100 lines, a path and a count of more", () => {
+    expect(searchedLine({ line: 1 })).toBe(true);
+    expect(searchedLine({ line: 0 })).toBe(false);
+    expect(searchedLine({ line: 1.5 })).toBe(false);
+    const lines = (count: number) => Array.from({ length: count }, () => searchLine());
+    expect(searched({ files: [searchFile({ lines: lines(0) })] })).toBe(false);
+    expect(searched({ files: [searchFile({ lines: lines(maxSearchLinesPerFile) })] })).toBe(true);
+    expect(searched({ files: [searchFile({ lines: lines(maxSearchLinesPerFile + 1) })] })).toBe(
+      false,
+    );
+    expect(searched({ files: [searchFile({ more: 4900 })] })).toBe(true);
+    expect(searched({ files: [searchFile({ more: -1 })] })).toBe(false);
+    for (const path of ["", "/a", "a/", ".git/a", "a/.GIT/b"]) {
+      expect(searched({ files: [searchFile({ path })] })).toBe(false);
+    }
+  });
+
+  test("a result has at most 500 files and 2,000 lines in all", () => {
+    expect(searched({ files: searchFiles(maxSearchFiles, 1) })).toBe(true);
+    expect(searched({ files: searchFiles(maxSearchFiles + 1, 1) })).toBe(false);
+    expect(searched({ files: searchFiles(maxSearchLines / maxSearchLinesPerFile, 100) })).toBe(
+      true,
+    );
+    expect(
+      searched({
+        files: [...searchFiles(maxSearchLines / maxSearchLinesPerFile, 100), searchFile()],
+      }),
+    ).toBe(false);
+    expect(searched({ files: searchFiles(maxSearchFiles, 4) })).toBe(true);
+    expect(searched({ files: searchFiles(maxSearchFiles, 5) })).toBe(false);
+  });
+
+  test("skipped is a count, and complete is a boolean", () => {
+    expect(searched({ skipped: 7 })).toBe(true);
+    expect(searched({ skipped: -1 })).toBe(false);
+    expect(searched({ complete: "yes" })).toBe(false);
   });
 });

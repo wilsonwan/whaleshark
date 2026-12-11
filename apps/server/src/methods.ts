@@ -44,8 +44,8 @@ export interface Call {
   /**
    * Keeps a subscription to a stream for this connection. It ends the connection's earlier
    * subscription to the same stream, and is ended when the connection ends, or at once when this
-   * call's reply cannot be sent. A handler that subscribes is synchronous, so that its reply is
-   * written before any event the subscription sends.
+   * call's reply cannot be sent. A handler whose subscription sends events is synchronous, so that
+   * its reply is written before any event the subscription sends.
    */
   subscribe(stream: string, unsubscribe: () => void): void;
   /** Ends the connection's subscription to a stream, if it has one. */
@@ -314,8 +314,21 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     "git.push": (params) => gitWriter.push(params),
     "files.list": (params) => files.list(params),
     "files.read": (params) => files.read(params),
+    "files.search": async (params, call) => {
+      const search = new AbortController();
+      call.subscribe(searchStream, () =>
+        search.abort(new MethodError(errorCode.superseded, "A newer search replaced this one.")),
+      );
+      try {
+        return await files.search(params, search.signal);
+      } finally {
+        if (!search.signal.aborted) call.unsubscribe(searchStream);
+      }
+    },
   };
 }
+
+const searchStream = "files.search";
 
 const timelinePrefix = "timeline:";
 

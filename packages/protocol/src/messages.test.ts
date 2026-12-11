@@ -127,6 +127,7 @@ describe("examples", () => {
       "too_many_attachments",
       "terminal_busy",
       "terminal_exited",
+      "superseded",
     ]);
     expect(Object.values(byeReason)).toEqual([
       "incompatible",
