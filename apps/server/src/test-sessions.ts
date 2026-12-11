@@ -1,5 +1,6 @@
 import {
   permissionModes,
+  type AgentCapabilities,
   type Answer,
   type OfferedMode,
   type PermissionMode,
@@ -72,6 +73,7 @@ export interface Opened {
   turns: string[];
   interrupts: number;
   answers: { key: string; answer: Answer }[];
+  steers: { key: string; text: string }[];
   closes: number;
   switches: PermissionMode[];
 }
@@ -82,15 +84,26 @@ export interface PendingSwitch {
   reject: (error: Error) => void;
 }
 
-export function testAdapter(id = "test", offered: readonly OfferedMode[] = everyMode) {
+export function testAdapter(
+  id = "test",
+  offered: readonly OfferedMode[] = everyMode,
+  capabilities: AgentCapabilities = { steer: true },
+) {
   const opened: Opened[] = [];
   const pending: PendingSwitch[] = [];
   const manual = { switches: false };
-  const failures: { open?: Error; turn?: Error; hold?: Promise<void>; switch?: Error } = {};
+  const failures: {
+    open?: Error;
+    turn?: Error;
+    hold?: Promise<void>;
+    holdTurn?: Promise<void>;
+    switch?: Error;
+  } = {};
   const adapter: AgentAdapter = {
     id,
     name: "Test agent",
     permissionModes: offered,
+    capabilities,
     check: async () => ({ state: "ready", version: null }),
     async open(options) {
       if (failures.hold) await failures.hold;
@@ -100,6 +113,7 @@ export function testAdapter(id = "test", offered: readonly OfferedMode[] = every
         turns: [],
         interrupts: 0,
         answers: [],
+        steers: [],
         closes: 0,
         switches: [],
       };
@@ -108,12 +122,16 @@ export function testAdapter(id = "test", offered: readonly OfferedMode[] = every
         startTurn(text) {
           if (failures.turn) throw failures.turn;
           record.turns.push(text);
+          return failures.holdTurn;
         },
         interrupt() {
           record.interrupts++;
         },
         answer(key, answer) {
           record.answers.push({ key, answer });
+        },
+        steer(key, text) {
+          record.steers.push({ key, text });
         },
         setMode(mode) {
           record.switches.push(mode);

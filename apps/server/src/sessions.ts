@@ -4,12 +4,15 @@ import {
   errorCode,
   itemContentSchema,
   maxAgentTextLength,
+  maxSessionQueue,
   permissionModes,
   requestDetailsSchema,
   type ItemContent,
   type ParsedParams,
+  type Delivery,
   type PermissionMode,
   type ProjectTrust,
+  type QueueEntry,
   type RequestDetails,
   type Result,
   type Session,
@@ -39,6 +42,8 @@ import {
 import {
   inTransaction,
   SessionStore,
+  type QueuedEntry,
+  type QueueKind,
   type SessionRecord,
   type StoredItem,
 } from "./session-store.ts";
@@ -54,6 +59,12 @@ import { releasing } from "./tools/releasing.ts";
  * directory's snapshot inside one frame. Only a test entry gives the start code another limit.
  */
 export const maxSessions = 2000;
+
+/**
+ * The most queue entries the production server holds across every session. Only a test entry
+ * gives the start code another limit.
+ */
+export const maxQueued = 1000;
 
 /** How long a stopped turn has to end before the server closes its agent. */
 export const stopTimeoutMs = 5000;
@@ -136,6 +147,7 @@ export interface SessionsOptions {
   fail: (error: unknown) => void;
   processes: AgentProcessRecorder;
   idleCloseMs: number;
+  maxQueued: number;
   clock?: SessionClock;
   /** Whaleshark's tools, for the agents whose adapters take them. */
   tools?: SessionTools;
@@ -147,6 +159,7 @@ interface Turn {
   stop?: { done: Promise<void>; resolve: () => void; timer: unknown };
   requests: Map<string, OpenRequest>;
   requestKeys: Set<string>;
+  startedIn?: AdapterSession;
 }
 
 const trustChangedReason = "the trust of its project changed";
@@ -186,6 +199,7 @@ interface Live {
   idleTimer?: unknown;
   switching: boolean;
   closeAfterTurn: boolean;
+  queue: QueuedEntry[];
   /** Set by a tool of the adapter session `generation` opened; it ends when that one closes. */
   hold?: SessionHold & { timer: unknown; generation: number };
 }
@@ -205,6 +219,7 @@ export class Sessions implements ToolSessions {
   #adapters: Map<string, AgentAdapter>;
   #sessions = new Map<string, Live>();
   #closed = false;
+  #queuedEverywhere = 0;
   /** The errors escalated already. */
   #escalated = new WeakSet<object>();
 
@@ -229,6 +244,7 @@ export class Sessions implements ToolSessions {
       if (record.state !== "working" && record.state !== "needs-you") continue;
       const now = this.#clock.now();
       const cancelled: { id: string; kind: string }[] = [];
+      let returned: string[] = [];
       inTransaction(this.#options.db, () => {
         let seq = record.seq;
         for (const item of this.#store.openItems(record.id)) {
@@ -243,11 +259,13 @@ export class Sessions implements ToolSessions {
         const body = JSON.stringify({ id, seq: rev, rev, time: now, ...turnEnd });
         this.#store.insertItem(record.id, { seq: rev, id, rev, open: false, body });
         this.#store.updateSession({ ...record, state: "stopped", seq });
+        returned = this.#store.steersToFront(record.id);
       });
       for (const request of cancelled) {
         this.#logClosed(record.id, request.id, request.kind, "cancelled");
       }
       this.#options.log(`Recorded the turn of session ${record.id} as interrupted`);
+      this.#logReturned(record.id, returned);
     }
   }
 
@@ -255,6 +273,8 @@ export class Sessions implements ToolSessions {
   load(): void {
     for (const record of this.#store.sessions()) {
       const live = this.#live(record);
+      live.queue = this.#store.queue(record.id);
+      this.#queuedEverywhere += live.queue.length;
       this.#sessions.set(record.id, live);
       this.#put(live);
     }
@@ -297,6 +317,7 @@ export class Sessions implements ToolSessions {
       seq: 0,
       reference: undefined,
       mode,
+      queueVersion: 0,
     };
     inTransaction(this.#options.db, () => this.#store.insertSession(record));
     const live = this.#live(record);
@@ -306,7 +327,7 @@ export class Sessions implements ToolSessions {
     this.#options.log(
       `Started the session ${record.id} in the project ${record.project} with the agent ${record.agent}`,
     );
-    return { session: session(record, undefined) };
+    return { session: session(record, undefined, 0) };
   }
 
   /**
@@ -371,35 +392,75 @@ export class Sessions implements ToolSessions {
   }
 
   /**
-   * Adds the user's message and starts a turn. The message, the new `lastActivity` and the state
-   * `working` commit together, and the directory changes before the reply. The agent is opened
-   * and the turn started after it.
+   * With no turn running, adds the user's message and starts a turn: the message, the new
+   * `lastActivity` and the state `working` commit together, and the directory changes before the
+   * reply. The agent is opened and the turn started after it. While a turn runs, a `start` fails
+   * with `session_busy`, and a `queue` or `steer` adds an entry to the queue.
    */
   send(params: ParsedParams<"sessions.send">): Result<"sessions.send"> {
     const live = this.#get(params.session);
     const adapter = this.#adapter(live.record.agent);
-    if (live.turn !== undefined) {
+    const now = this.#clock.now();
+    if (live.turn === undefined) {
+      this.#startTurn(live, adapter, params.text, { lastActivity: now });
+      return {};
+    }
+    const kind = queueKind(params.delivery ?? "start");
+    if (kind === undefined) {
       throw new MethodError(
         errorCode.sessionBusy,
         "The session is working on a turn, so it cannot take a message",
       );
     }
-    const now = this.#clock.now();
-    const next: SessionRecord = { ...live.record, state: "working", lastActivity: now };
-    this.#cancelIdle(live);
-    live.timeline.commit(() => {
-      live.timeline.addUser(params.text, now);
-      next.seq = live.timeline.seq;
-      this.#store.updateSession(next);
+    if (kind === "steer" && !adapter.capabilities.steer) {
+      throw new MethodError(
+        errorCode.unsupported,
+        `The agent ${quote(live.record.agent, 64)} cannot take a message during a turn`,
+      );
+    }
+    this.#checkRoom(live);
+    const entry: QueuedEntry = { id: randomUUID(), kind, at: now };
+    inTransaction(this.#options.db, () => {
+      this.#store.appendEntry(live.record.id, { ...entry, text: params.text });
+      this.#store.updateSession({ ...live.record, lastActivity: now });
     });
-    live.record = next;
-    this.#endDrops(live);
-    const turn: Turn = { requests: new Map(), requestKeys: new Set() };
-    live.turn = turn;
+    this.#changeQueue(live, { lastActivity: now });
     this.#put(live);
-    queueMicrotask(() => {
-      this.#begin(live, turn, adapter, params.text).catch(this.#escalate);
-    });
+    this.#options.log(
+      `Queued the message ${entry.id} in session ${live.record.id} ${kind === "steer" ? "to steer the running turn" : "as a follow-up"}`,
+    );
+    if (kind === "steer") this.#handSteer(live, live.turn, entry.id, params.text);
+    return {};
+  }
+
+  queue(params: ParsedParams<"sessions.queue">): Result<"sessions.queue"> {
+    const live = this.#get(params.session);
+    return {
+      entries: this.#store
+        .queueWithTexts(live.record.id)
+        .map(({ id, kind, text, at }): QueueEntry => ({ id, kind, text, at })),
+    };
+  }
+
+  unqueue(params: ParsedParams<"sessions.unqueue">): Result<"sessions.unqueue"> {
+    const live = this.#get(params.session);
+    const entry = live.queue.find((queued) => queued.id === params.entry);
+    if (entry === undefined) {
+      throw new MethodError(
+        errorCode.notFound,
+        `The session has no queued message with the id ${quote(params.entry, 64)}`,
+      );
+    }
+    if (entry.kind === "steer") {
+      throw new MethodError(
+        errorCode.alreadySent,
+        "The message was already handed to the agent, so it cannot be removed from the queue",
+      );
+    }
+    inTransaction(this.#options.db, () => this.#store.removeEntry(live.record.id, entry.id));
+    this.#changeQueue(live);
+    this.#put(live);
+    this.#options.log(`Removed the queued message ${entry.id} from session ${live.record.id}`);
     return {};
   }
 
@@ -567,6 +628,7 @@ export class Sessions implements ToolSessions {
       referenceReported: false,
       switching: false,
       closeAfterTurn: false,
+      queue: [],
     };
   }
 
@@ -739,7 +801,15 @@ export class Sessions implements ToolSessions {
       }
       if (live.turn !== turn) return;
       if (turn.stop) outcome = { kind: "stopped" };
-      else await opened.startTurn(text);
+      else {
+        await opened.startTurn(text);
+        if (live.turn !== turn) return;
+        turn.startedIn = opened;
+        for (const entry of live.queue) {
+          if (entry.kind === "steer")
+            this.#handSteer(live, turn, entry.id, this.#text(live, entry));
+        }
+      }
     } catch (error) {
       if (this.#closed || live.turn !== turn) return;
       outcome = turn.stop ? { kind: "stopped" } : { kind: "failed", error: describe(error) };
@@ -792,6 +862,8 @@ export class Sessions implements ToolSessions {
         return this.#openRequest(live, event.key, event.details);
       case "request-withdrawn":
         return this.#withdraw(live, event.key);
+      case "message-taken":
+        return this.#taken(live, event.key);
       case "mode-refused": {
         if (
           !(permissionModes as readonly string[]).includes(event.mode) ||
@@ -1168,6 +1240,7 @@ export class Sessions implements ToolSessions {
     const now = this.#clock.now();
     const next: SessionRecord = { ...live.record, state };
     const requests = [...turn.requests.values()];
+    let returned: string[] = [];
     live.timeline.commit(() => {
       for (const request of requests) {
         this.#writeClosed(live, request, { outcome: "cancelled" }, now);
@@ -1175,16 +1248,19 @@ export class Sessions implements ToolSessions {
       live.timeline.settle(now, turnEnd);
       next.seq = live.timeline.seq;
       this.#store.updateSession(next);
+      returned = this.#store.steersToFront(live.record.id);
     });
     live.turn = undefined;
     if (turn.stop) this.#clock.clearTimeout(turn.stop.timer);
     live.record = next;
+    if (returned.length > 0) this.#changeQueue(live);
     this.#endDrops(live);
     this.#put(live);
     this.#options.tools?.turnEnded(live.record.id, outcome.kind === "stopped");
     for (const request of requests) {
       this.#logClosed(live.record.id, request.id, request.kind, "cancelled");
     }
+    this.#logReturned(live.record.id, returned);
     const closeForTrust = live.closeAfterTurn;
     live.closeAfterTurn = false;
     if (live.adapter !== undefined && !this.#closed) {
@@ -1192,11 +1268,131 @@ export class Sessions implements ToolSessions {
       else if (live.hold === undefined) this.#startIdle(live);
     }
     turn.stop?.resolve();
+    if (outcome.kind === "done") this.#drain(live);
+  }
+
+  #startTurn(
+    live: Live,
+    adapter: AgentAdapter,
+    text: string,
+    from: { lastActivity: number; entry?: string },
+  ): void {
+    const now = this.#clock.now();
+    const next: SessionRecord = {
+      ...live.record,
+      state: "working",
+      lastActivity: from.lastActivity,
+    };
+    const { entry } = from;
+    this.#cancelIdle(live);
+    live.timeline.commit(() => {
+      if (entry !== undefined) this.#store.removeEntry(live.record.id, entry);
+      live.timeline.addUser(text, now);
+      next.seq = live.timeline.seq;
+      this.#store.updateSession(next);
+    });
+    live.record = next;
+    if (entry !== undefined) this.#changeQueue(live);
+    this.#endDrops(live);
+    const turn: Turn = { requests: new Map(), requestKeys: new Set() };
+    live.turn = turn;
+    this.#put(live);
+    queueMicrotask(() => {
+      this.#begin(live, turn, adapter, text).catch(this.#escalate);
+    });
+  }
+
+  #drain(live: Live): void {
+    const entry = live.queue.find((queued) => queued.kind === "follow-up");
+    if (entry === undefined) return;
+    this.#startTurn(live, this.#adapter(live.record.agent), this.#text(live, entry), {
+      lastActivity: live.record.lastActivity,
+      entry: entry.id,
+    });
+    this.#options.log(
+      `Sent the queued message ${entry.id} of session ${live.record.id} as a new turn`,
+    );
+  }
+
+  #handSteer(live: Live, turn: Turn, id: string, text: string): void {
+    if (turn.startedIn === undefined || turn.stop) return;
+    try {
+      turn.startedIn.steer(id, text);
+      this.#options.log(
+        `Handed the queued message ${id} of session ${live.record.id} to its agent`,
+      );
+    } catch (error) {
+      this.#options.log(
+        `Cannot hand the queued message ${id} of session ${live.record.id} to its agent: ${describe(error)}`,
+      );
+    }
+  }
+
+  #taken(live: Live, key: unknown): void {
+    if (live.turn === undefined) return this.#drop(live, "a taken message while no turn runs");
+    const entry = live.queue.find((queued) => queued.id === key && queued.kind === "steer");
+    if (entry === undefined) {
+      return this.#drop(live, "a taken message whose key is not a steer waiting in the queue");
+    }
+    const text = this.#text(live, entry);
+    const now = this.#clock.now();
+    const next: SessionRecord = { ...live.record };
+    live.timeline.commit(() => {
+      this.#store.removeEntry(live.record.id, entry.id);
+      live.timeline.addNow(randomUUID(), { kind: "user", text }, now);
+      next.seq = live.timeline.seq;
+      this.#store.updateSession(next);
+    });
+    live.record = next;
+    this.#changeQueue(live);
+    this.#put(live);
+    this.#options.log(`The agent of session ${live.record.id} took the queued message ${entry.id}`);
+  }
+
+  #text(live: Live, entry: QueuedEntry): string {
+    const text = this.#store.entryText(live.record.id, entry.id);
+    if (text === undefined) throw new Error(`The text of queue entry ${entry.id} is missing`);
+    return text;
+  }
+
+  #checkRoom(live: Live): void {
+    if (live.queue.length >= maxSessionQueue) {
+      throw new MethodError(
+        errorCode.queueFull,
+        `The session's queue already holds ${maxSessionQueue} messages, its most, so it cannot take another`,
+      );
+    }
+    const { maxQueued: limit } = this.#options;
+    if (this.#queuedEverywhere >= limit) {
+      throw new MethodError(
+        errorCode.queueFull,
+        `The server already holds ${limit} queued messages, its most, so it cannot take another`,
+      );
+    }
+  }
+
+  #changeQueue(live: Live, changed: { lastActivity?: number } = {}): void {
+    const queue = this.#store.queue(live.record.id);
+    this.#queuedEverywhere += queue.length - live.queue.length;
+    live.queue = queue;
+    live.record = {
+      ...live.record,
+      ...changed,
+      queueVersion: live.record.queueVersion + 1,
+    };
+  }
+
+  #logReturned(sessionId: string, returned: readonly string[]): void {
+    for (const id of returned) {
+      this.#options.log(
+        `Turned the queued message ${id} of session ${sessionId} back into a follow-up: the agent did not take it`,
+      );
+    }
   }
 
   #put(live: Live): void {
     const oldest = live.turn?.requests.values().next().value;
-    const { id, data } = session(live.record, oldest, live.hold);
+    const { id, data } = session(live.record, oldest, live.queue.length, live.hold);
     this.#options.directory.put({ kind: "session", id, data });
   }
 
@@ -1261,10 +1457,22 @@ export class Sessions implements ToolSessions {
   }
 }
 
+function queueKind(delivery: Delivery): QueueKind | undefined {
+  switch (delivery) {
+    case "start":
+      return undefined;
+    case "queue":
+      return "follow-up";
+    case "steer":
+      return "steer";
+  }
+}
+
 /** A session as a method returns it and the directory holds it. */
 function session(
   record: SessionRecord,
   oldest: OpenRequest | undefined,
+  queued: number,
   hold?: SessionHold,
 ): Session {
   const turnRuns = record.state === "working" || record.state === "needs-you";
@@ -1282,6 +1490,7 @@ function session(
         oldest === undefined
           ? null
           : { id: oldest.id, kind: oldest.kind, at: oldest.at, seq: oldest.seq },
+      queue: { count: queued, version: record.queueVersion },
       hold: hold === undefined ? null : { reason: hold.reason, until: hold.until },
     },
   };

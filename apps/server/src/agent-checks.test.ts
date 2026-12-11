@@ -1,4 +1,10 @@
-import { agentStates, maxAgentTextLength, maxAgents, type OfferedMode } from "@whaleshark/protocol";
+import {
+  agentStates,
+  maxAgentTextLength,
+  maxAgents,
+  type AgentCapabilities,
+  type OfferedMode,
+} from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
 import type { AgentAdapter, AgentCheck, CheckOptions } from "./adapter.ts";
 import { AgentChecks, checkCacheMs, checkMs } from "./agent-checks.ts";
@@ -15,12 +21,14 @@ function adapterWith(
   id: string,
   name = `Agent ${id}`,
   permissionModes: readonly OfferedMode[] = fullAccessOnly,
+  capabilities: AgentCapabilities = { steer: false },
 ) {
   const pending: Pending[] = [];
   const adapter: AgentAdapter = {
     id,
     name,
     permissionModes,
+    capabilities,
     open: () => Promise.reject(new Error("The test opens no session")),
     check: (options) =>
       new Promise((resolve, reject) => {
@@ -102,6 +110,7 @@ test("ten concurrent lists run one check per agent", async () => {
         message: null,
         tools: false,
         permissionModes: fullAccessOnly,
+        capabilities: { steer: false },
       },
       {
         id: "two",
@@ -111,6 +120,7 @@ test("ten concurrent lists run one check per agent", async () => {
         message: "Install it.",
         tools: false,
         permissionModes: fullAccessOnly,
+        capabilities: { steer: false },
       },
     ]);
   }
@@ -157,6 +167,7 @@ test("a check that throws while starting is unknown", async () => {
     id: "one",
     name: "One",
     permissionModes: fullAccessOnly,
+    capabilities: { steer: false },
     open: () => Promise.reject(new Error("no")),
     check: () => {
       throw new Error("at once");
@@ -192,10 +203,25 @@ test.each(agentStates.filter((state) => state !== "ready"))(
         message: `Message for ${state}`,
         tools: false,
         permissionModes: fullAccessOnly,
+        capabilities: { steer: false },
       },
     ]);
   },
 );
+
+test("each agent's capabilities pass through", async () => {
+  const steering = adapterWith("one", "Agent one", fullAccessOnly, { steer: true });
+  const plain = adapterWith("two");
+  const { checks } = setup([steering.adapter, plain.adapter]);
+  const list = checks.list();
+  await settled();
+  steering.pending[0]?.resolve({ state: "ready", version: null });
+  plain.pending[0]?.resolve({ state: "ready", version: null });
+  expect((await list).map((agent) => agent.capabilities)).toEqual([
+    { steer: true },
+    { steer: false },
+  ]);
+});
 
 test("a ready agent has no message", async () => {
   const { adapter, pending } = adapterWith("one");
@@ -212,6 +238,7 @@ test("a ready agent has no message", async () => {
       message: null,
       tools: false,
       permissionModes: fullAccessOnly,
+      capabilities: { steer: false },
     },
   ]);
 });

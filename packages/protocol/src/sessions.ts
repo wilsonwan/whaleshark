@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { agentIdSchema, entityIdSchema, entityKinds } from "./directory.ts";
+import { agentIdSchema, entityIdSchema, entityKinds, maxSessionQueue } from "./directory.ts";
 import {
   maxQuestions,
   questionAnswerSchema,
@@ -7,7 +7,7 @@ import {
   timelineItemSchema,
   maxChoiceIdLength,
 } from "./timeline.ts";
-import { boundedText } from "./messages.ts";
+import { boundedText, safeCount } from "./messages.ts";
 import { permissionModeSchema } from "./permissions.ts";
 
 /** The longest message a user sends a session, in characters. */
@@ -55,14 +55,68 @@ export const sessionsSetModeParamsSchema = z.object({
 
 export const sessionsSetModeResultSchema = z.object({});
 
+/**
+ * What a send does while a turn runs: `start` fails with `session_busy`, `queue` adds a follow-up
+ * to the session's queue, and `steer` hands the message to the running turn. With no turn running,
+ * each starts a turn.
+ */
+export const deliveries = ["start", "steer", "queue"] as const;
+export type Delivery = (typeof deliveries)[number];
+
 export const sessionsSendParamsSchema = z.object({
   /** The session's id. */
   session: entityIdSchema,
   /** The user's message. */
   text: messageTextSchema,
+  /** `start` when absent. */
+  delivery: z.enum(deliveries).optional(),
 });
 
 export const sessionsSendResultSchema = z.object({});
+
+/** The longest id of a queue entry, in characters. */
+export const maxQueueEntryIdLength = 64;
+
+export const queueEntryIdSchema = z
+  .string()
+  .regex(
+    new RegExp(`^[A-Za-z0-9-]{1,${maxQueueEntryIdLength}}$`),
+    `expected 1 to ${maxQueueEntryIdLength} ASCII letters, digits and hyphens`,
+  );
+
+/** The longest `kind` of a queue entry, in characters. */
+export const maxQueueEntryKindLength = 64;
+
+/**
+ * An entry of a session's follow-up queue. `kind` is an open set: `follow-up` waits for the turn
+ * to end, and `steer` was handed to the running turn and not yet taken by the agent.
+ */
+export const queueEntrySchema = z.object({
+  /** Unique within the session. */
+  id: queueEntryIdSchema,
+  kind: boundedText(maxQueueEntryKindLength),
+  text: messageTextSchema,
+  /** When the user sent it, in milliseconds since the epoch. */
+  at: safeCount(),
+});
+
+export type QueueEntry = z.output<typeof queueEntrySchema>;
+
+export const sessionsQueueParamsSchema = z.object({
+  session: entityIdSchema,
+});
+
+export const sessionsQueueResultSchema = z.object({
+  /** Oldest first. */
+  entries: z.array(queueEntrySchema).max(maxSessionQueue),
+});
+
+export const sessionsUnqueueParamsSchema = z.object({
+  session: entityIdSchema,
+  entry: queueEntryIdSchema,
+});
+
+export const sessionsUnqueueResultSchema = z.object({});
 
 export const sessionsStopParamsSchema = z.object({
   /** The session's id. */

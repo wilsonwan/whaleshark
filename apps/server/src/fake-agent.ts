@@ -19,6 +19,7 @@ const eventTypes = new Set([
   "conversation-gone",
   "request",
   "request-withdrawn",
+  "message-taken",
 ]);
 
 /**
@@ -30,6 +31,7 @@ export const fakeAdapter: AgentAdapter = {
   id: "fake",
   name: fakeAuthor,
   permissionModes: fakeModes.map((mode) => ({ mode, enforcedBy: "agent" })),
+  capabilities: { steer: true },
   tools: "http",
   check: async () => ({ state: "ready", version: null }),
   async open({
@@ -102,6 +104,7 @@ export const fakeAdapter: AgentAdapter = {
     return {
       startTurn: (text) => agent.write(`${JSON.stringify({ type: "turn", text })}\n`),
       interrupt: () => agent.write(`${JSON.stringify({ type: "interrupt" })}\n`),
+      steer: (key, text) => agent.write(`${JSON.stringify({ type: "steer", key, text })}\n`),
       answer: (key, answer) => agent.write(`${JSON.stringify({ type: "answer", key, answer })}\n`),
       setMode: (next: PermissionMode) =>
         new Promise<ModeSwitch>((resolve) => {

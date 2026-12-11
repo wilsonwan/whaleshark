@@ -14,7 +14,7 @@ import { describe, expect, test } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
 import { AgentModes } from "./agent-modes.ts";
 import { Directory } from "./directory.ts";
-import { idleCloseMs, maxSessions, Sessions } from "./sessions.ts";
+import { idleCloseMs, maxQueued, maxSessions, Sessions } from "./sessions.ts";
 import type { StoredItem } from "./session-store.ts";
 import { memoryDatabase, setupConnection, setupHandlers } from "./test-connection.ts";
 import { MemoryProcesses, TestClock, testAdapter } from "./test-sessions.ts";
@@ -56,6 +56,7 @@ function setup() {
     },
     processes: new MemoryProcesses(),
     idleCloseMs,
+    maxQueued,
     clock,
   });
   sessions.load();

@@ -51,6 +51,26 @@ describe("agents.list", () => {
     expect(parsed).toEqual({ agents: [entry] });
   });
 
+  test("an agent without capabilities still parses, and with them keeps steer", () => {
+    expect(agentSchema.parse(entry)).toEqual(entry);
+    const capabilities = { steer: true };
+    expect(agentSchema.parse({ ...entry, capabilities: { ...capabilities, fork: true } })).toEqual({
+      ...entry,
+      capabilities,
+    });
+    expect(agentSchema.safeParse({ ...entry, capabilities: { steer: "yes" } }).success).toBe(false);
+  });
+
+  test("the examples hold an agent that steers and one that does not", () => {
+    const steer = methodExamples["agents.list"].result.flatMap((result) =>
+      agentsListResultSchema
+        .parse(result)
+        .agents.map((agent) => agent.capabilities?.steer)
+        .filter((value) => value !== undefined),
+    );
+    expect(steer).toEqual(expect.arrayContaining([true, false]));
+  });
+
   test("more than 64 agents are refused", () => {
     const agents = (count: number) => ({ agents: Array.from({ length: count }, () => entry) });
     expect(agentsListResultSchema.safeParse(agents(maxAgents)).success).toBe(true);

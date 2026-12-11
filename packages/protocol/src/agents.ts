@@ -28,6 +28,16 @@ const agentText = z
     `expected at most ${maxAgentTextLength} characters`,
   );
 
+/**
+ * What an agent can do beyond what every agent does. A later version adds a key by growth. A
+ * client that meets an agent without `capabilities` treats every capability as absent.
+ */
+export const agentCapabilitiesSchema = z.object({
+  steer: z.boolean(),
+});
+
+export type AgentCapabilities = z.output<typeof agentCapabilitiesSchema>;
+
 export const agentSchema = z.object({
   id: agentIdSchema,
   name: agentText,
@@ -37,6 +47,8 @@ export const agentSchema = z.object({
   message: agentText.nullable(),
   /** The modes it offers now, in ladder order. Absent from older servers. */
   permissionModes: offeredModesSchema.optional(),
+  /** Absent from older servers. */
+  capabilities: agentCapabilitiesSchema.optional(),
   /** Whether the agent is given Whaleshark's tools. Absent from older servers. */
   tools: z.boolean().optional(),
 });

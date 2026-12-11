@@ -67,6 +67,17 @@ export const sessionRequestSchema = z.object({
 
 export type SessionRequest = z.output<typeof sessionRequestSchema>;
 
+export const maxSessionQueue = 20;
+
+/** The entries are read with `sessions.queue`. */
+export const sessionQueueSchema = z.object({
+  count: z.int().min(0).max(maxSessionQueue),
+  /** Starts at 0, and grows by one at every change. */
+  version: safeCount(),
+});
+
+export type SessionQueue = z.output<typeof sessionQueueSchema>;
+
 /** The longest `reason` of a session's `hold`, in characters. */
 export const maxHoldReasonLength = 80;
 
@@ -118,6 +129,8 @@ export const entityKinds = {
       request: sessionRequestSchema.nullable().optional(),
       /** Its permission mode: an open string. Absent from older servers. */
       mode: boundedText(maxModeIdLength).optional(),
+      /** Absent from older servers. */
+      queue: sessionQueueSchema.optional(),
       /**
        * While a tool holds the session working: what runs and when the hold ends, in milliseconds
        * since the epoch. Otherwise null. Absent from older servers.

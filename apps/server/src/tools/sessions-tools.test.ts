@@ -5,7 +5,7 @@ import type { AgentAdapter } from "../adapter.ts";
 import { AgentModes } from "../agent-modes.ts";
 import { Directory } from "../directory.ts";
 import { maxProjects, Projects } from "../projects.ts";
-import { idleCloseMs, maxSessions, Sessions, stopTimeoutMs } from "../sessions.ts";
+import { idleCloseMs, maxQueued, maxSessions, Sessions, stopTimeoutMs } from "../sessions.ts";
 import { memoryDatabase } from "../test-connection.ts";
 import { MemoryProcesses, TestClock, testAdapter } from "../test-sessions.ts";
 import type { SessionTools } from "./endpoint.ts";
@@ -56,6 +56,7 @@ function setup(options: { db?: DatabaseSync; clock?: TestClock; takesTools?: boo
     directory,
     adapters: [adapter],
     limit: maxSessions,
+    maxQueued,
     projects,
     modes: new AgentModes([adapter], (line) => logs.push(line)),
     defaultMode: () => "full-access",
@@ -322,5 +323,45 @@ describe("a hold", () => {
     const again = setup({ db: first.db, clock });
     expect(again.data(id)).toMatchObject({ state: "stopped", hold: null });
     expect(again.items(id).at(-1)).toMatchObject({ kind: "turn-end", outcome: "interrupted" });
+  });
+});
+
+describe("a hold and the follow-up queue", () => {
+  test("a hold neither drains the queue during a turn nor stops it draining when the turn ends as done", async () => {
+    const { ended, hold, sessions, data, report, last, clock } = setup();
+    const id = await ended();
+    sessions.send({ session: id, text: "second" });
+    await tick();
+    hold(id, 10);
+    sessions.send({ session: id, text: "third", delivery: "queue" });
+    sessions.setHold(id, undefined);
+    hold(id, 10);
+    await tick();
+    expect(last().turns).toEqual(["go", "second"]);
+    expect(data(id)).toMatchObject({ state: "working", queue: { count: 1 } });
+    report({ type: "turn-ended", outcome: "done" });
+    await tick();
+    expect(last().turns).toEqual(["go", "second", "third"]);
+    expect(data(id)).toMatchObject({ state: "working", queue: { count: 0 } });
+    report({ type: "turn-ended", outcome: "done" });
+    expect(data(id)).toMatchObject({ state: "working", hold: { reason: "pnpm build" } });
+    clock.advance(10 * minute);
+    expect(data(id)).toMatchObject({ state: "done", hold: null, queue: { count: 0 } });
+  });
+
+  test("a send to queue or to steer while only a hold keeps the session working starts a turn", async () => {
+    const { ended, hold, sessions, data, report, last } = setup();
+    const id = await ended();
+    hold(id, 10);
+    sessions.send({ session: id, text: "queued", delivery: "queue" });
+    await tick();
+    expect(last().turns).toEqual(["go", "queued"]);
+    expect(data(id)).toMatchObject({ state: "working", queue: { count: 0 } });
+    report({ type: "turn-ended", outcome: "done" });
+    sessions.send({ session: id, text: "steered", delivery: "steer" });
+    await tick();
+    expect(last().turns).toEqual(["go", "queued", "steered"]);
+    expect(last().steers).toEqual([]);
+    expect(data(id)).toMatchObject({ queue: { count: 0 } });
   });
 });

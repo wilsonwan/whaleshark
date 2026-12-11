@@ -26,7 +26,7 @@ import { GitWriter, GitWriteSlots } from "./git-write.ts";
 import { MethodError } from "./method-error.ts";
 import { Projects } from "./projects.ts";
 import { RawLog } from "./raw-log.ts";
-import { Sessions } from "./sessions.ts";
+import { maxQueued, Sessions } from "./sessions.ts";
 import { Settings } from "./settings.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 import type { ToolEntry } from "./tools/catalogue.ts";
@@ -93,6 +93,8 @@ export interface HandlerOptions {
   adapters: readonly AgentAdapter[];
   /** The most sessions the server holds. */
   maxSessions: number;
+  /** The production limit when absent. */
+  maxQueued?: number;
   /** The clock of the sessions. The system's unless a test gives a fake. */
   sessionClock?: SessionClock;
   idleCloseMs: number;
@@ -178,6 +180,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     fail: parts.fail,
     processes: parts.processes,
     idleCloseMs: options.idleCloseMs,
+    maxQueued: options.maxQueued ?? maxQueued,
     clock: sessionClock,
   });
   const checks = new AgentChecks({
@@ -234,6 +237,8 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     "sessions.send": (params) => sessions.send(params),
     "sessions.stop": (params) => sessions.stop(params),
     "sessions.answer": (params) => sessions.answer(params),
+    "sessions.queue": (params) => sessions.queue(params),
+    "sessions.unqueue": (params) => sessions.unqueue(params),
     "projects.setTrust": (params) => {
       if (projects.setTrust(params.project, params.trust)) sessions.trustChanged(params.project);
       return {};
