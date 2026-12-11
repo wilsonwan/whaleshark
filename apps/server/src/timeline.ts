@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { itemContentSchema, type ItemContent } from "@whaleshark/protocol";
+import { itemContentSchema, type Attachment, type ItemContent } from "@whaleshark/protocol";
 import type { ReportedContent } from "./adapter.ts";
 import { fitContent, jsonBytes, jsonTextBytes, keepEnd, maxContentBytes } from "./item-size.ts";
 import { inTransaction, type SessionStore, type StoredItem } from "./session-store.ts";
@@ -29,6 +29,10 @@ export const largeItemIntervalMs = 1000;
  * hold more.
  */
 export const maxWaitingBytes = 4 * 1024 * 1024;
+
+export function userContent(text: string, attachments: readonly Attachment[]): ItemContent {
+  return { kind: "user", text, ...(attachments.length > 0 && { attachments: [...attachments] }) };
+}
 
 /** Whether an item is still streaming or running, so that it can change. */
 export function isOpen(content: ItemContent): boolean {
@@ -148,8 +152,8 @@ export class Timeline {
   }
 
   /** Adds the user's message. The caller runs it through `commit`, while no turn runs. */
-  addUser(text: string, now: number): void {
-    this.#write([this.#version(this.#entry(undefined, { kind: "user", text }, now), now)]);
+  addUser(text: string, now: number, attachments: readonly Attachment[] = []): void {
+    this.#write([this.#version(this.#entry(undefined, userContent(text, attachments), now), now)]);
   }
 
   /**

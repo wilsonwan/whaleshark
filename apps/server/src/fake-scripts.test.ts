@@ -39,7 +39,7 @@ function play(
     answer: async () => options.answer ?? { kind: "approval", choice: "once" },
     take: async () => {
       for (let text = kept.shift(); text !== undefined; text = kept.shift()) {
-        await takeSteered(player, `steer-${text}`, text);
+        await takeSteered(player, `steer-${text}`, text, []);
       }
     },
     hasSteered: () => kept.length > 0,
@@ -49,6 +49,7 @@ function play(
     model: () => ({ model: null, thinkingLevel: null }),
     contextTokens: () => 0,
     compacted: () => {},
+    attachments: [],
   };
   const run = (scripts[name] ?? slashScript(name))?.(player);
   if (run === undefined) throw new Error(`No script ${name}`);

@@ -22,6 +22,8 @@ const noCapabilities = {
   compact: false,
   contextUsage: false,
   steer: false,
+  images: false,
+  files: false,
   commands: false,
 };
 

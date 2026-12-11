@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { messageAttachmentsSchema } from "./attachments.ts";
 import { boundedText, safeCount } from "./messages.ts";
 import { maxPathLength } from "./paths.ts";
 
@@ -331,7 +332,12 @@ export const requestItemSchema = z
  * a kind, or a value such as a tool status, by growth.
  */
 export const itemContentSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("user"), text: z.string() }),
+  z.object({
+    kind: z.literal("user"),
+    text: z.string(),
+    /** Present only when the message has at least one. */
+    attachments: messageAttachmentsSchema.optional(),
+  }),
   z.object({
     kind: z.literal("agent"),
     /** The agent's display name. */
