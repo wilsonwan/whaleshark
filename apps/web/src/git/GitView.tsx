@@ -18,8 +18,8 @@ import {
   notices,
   pullAvailability,
   pushAvailability,
+  refreshAvailability,
   upstreamLine,
-  writeAvailability,
   type Moment,
   type Notice,
 } from "./model";
@@ -87,7 +87,7 @@ function Actions({
         label="Refresh"
         tooltip="Read the status again"
         icon={<RefreshCw />}
-        availability={writeAvailability(moment)}
+        availability={refreshAvailability(moment)}
         onClick={store.refresh}
       />
     </div>
@@ -124,6 +124,21 @@ function Message({ children, tone = "muted" }: { children: ReactNode; tone?: "mu
   );
 }
 
+function NoticeLine({ snapshot }: { snapshot: GitSnapshot }) {
+  return (
+    <div aria-live="polite" className="px-3 text-small">
+      {snapshot.notice ? (
+        <p
+          key={snapshot.notice.id}
+          className={snapshot.notice.failed ? "pt-2 text-error" : "pt-2 text-primary"}
+        >
+          {snapshot.notice.text}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 function Loaded({
   store,
   snapshot,
@@ -145,16 +160,7 @@ function Loaded({
         <Header repository={repository} />
         <Actions store={store} snapshot={snapshot} repository={repository} moment={moment} />
         <Notices status={status} running={agent} />
-        <div aria-live="polite" className="px-3 text-small empty:hidden">
-          {snapshot.notice ? (
-            <p
-              key={snapshot.notice.id}
-              className={snapshot.notice.failed ? "pt-2 text-error" : "pt-2 text-primary"}
-            >
-              {snapshot.notice.text}
-            </p>
-          ) : null}
-        </div>
+        <NoticeLine snapshot={snapshot} />
         <CommitBox store={store} snapshot={snapshot} repository={repository} moment={moment} />
       </div>
       <div className="flex min-h-0 flex-1 flex-col border-t border-line">
@@ -185,41 +191,30 @@ function Body({
   const moment: Moment = { connected, running: snapshot.running !== null };
   const last =
     status.kind === "shown" ? status.status : status.kind === "failed" ? status.lastShown : null;
-  if (!connected) {
-    return (
-      <>
+  const shown = connected ? (status.kind === "shown" ? status.status : null) : last;
+  return (
+    <>
+      {connected ? null : (
         <p role="status" className="px-3 pt-2 font-medium">
           Not connected
         </p>
-        {last ? (
-          <Loaded store={store} snapshot={snapshot} status={last} moment={moment} agent={agent} />
-        ) : null}
-      </>
-    );
-  }
-  if (status.kind === "loading") {
-    return (
-      <p role="status" className="px-3 py-2 text-muted">
-        Loading the Git status
-      </p>
-    );
-  }
-  if (status.kind === "failed") {
-    return (
-      <div className="flex flex-col items-start gap-2 px-3 py-2">
-        <p className="text-error">{status.failure.message}</p>
-        <Button onClick={store.retry}>Try again</Button>
-      </div>
-    );
-  }
-  return (
-    <Loaded
-      store={store}
-      snapshot={snapshot}
-      status={status.status}
-      moment={moment}
-      agent={agent}
-    />
+      )}
+      {connected && status.kind === "loading" ? (
+        <p role="status" className="px-3 py-2 text-muted">
+          Loading the Git status
+        </p>
+      ) : null}
+      {connected && status.kind === "failed" ? (
+        <div className="flex flex-col items-start gap-2 px-3 py-2">
+          <p className="text-error">{status.failure.message}</p>
+          <Button onClick={store.retry}>Try again</Button>
+          <NoticeLine snapshot={snapshot} />
+        </div>
+      ) : null}
+      {shown ? (
+        <Loaded store={store} snapshot={snapshot} status={shown} moment={moment} agent={agent} />
+      ) : null}
+    </>
   );
 }
 

@@ -113,7 +113,9 @@ export function fileLists(repository: GitRepository): FileLists {
 
 /** Git unstages a staged rename only when given both of its paths. */
 export function pathsOf(row: FileRow): readonly string[] {
-  return row.list === "staged" && row.oldPath !== undefined ? [row.path, row.oldPath] : [row.path];
+  return row.list === "staged" && row.letter === "R" && row.oldPath !== undefined
+    ? [row.path, row.oldPath]
+    : [row.path];
 }
 
 export function rowName(row: FileRow): string {
@@ -136,6 +138,17 @@ export function listCount(repository: GitRepository, list: ListName): string {
         ? counts.staged
         : counts.unstaged + counts.untracked;
   return countText(count, complete);
+}
+
+export function listHasFiles(repository: GitRepository, list: ListName): boolean {
+  const { counts } = repository;
+  const count =
+    list === "conflicts"
+      ? counts.conflicted
+      : list === "staged"
+        ? counts.staged
+        : counts.unstaged + counts.untracked;
+  return count > 0;
 }
 
 export function listLabel(repository: GitRepository, list: ListName): string {
@@ -255,6 +268,10 @@ export function writeAvailability(moment: Moment): Availability {
 
 export const fetchAvailability = writeAvailability;
 
+export function refreshAvailability({ connected }: Moment): Availability {
+  return connected ? enabled : refuse(notConnected);
+}
+
 export function pullAvailability(repository: GitRepository, moment: Moment): Availability {
   const refused = momentRefusal(moment);
   if (refused) return refused;
@@ -313,6 +330,7 @@ export type DiffContent =
       removed: number | null;
     }
   | { kind: "renamed"; oldPath: string }
+  | { kind: "empty"; change: "added" | "deleted" }
   | { kind: "no-change" };
 
 export function diffContent(result: GitDiff): DiffContent {
@@ -320,9 +338,11 @@ export function diffContent(result: GitDiff): DiffContent {
   if (shown !== true) return { kind: "hidden", reason: shown, added, removed };
   const hunks = diff.hunks ?? [];
   if (hunks.length === 0) {
-    return diff.oldPath === undefined
-      ? { kind: "no-change" }
-      : { kind: "renamed", oldPath: diff.oldPath };
+    if (diff.oldPath !== undefined) return { kind: "renamed", oldPath: diff.oldPath };
+    if (diff.change === "added" || diff.change === "deleted") {
+      return { kind: "empty", change: diff.change };
+    }
+    return { kind: "no-change" };
   }
   return {
     kind: "lines",

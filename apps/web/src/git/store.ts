@@ -261,6 +261,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     if (disposed) return () => {};
     attached++;
     if (attached === 1) {
+      agentWasRunning = null;
       connectionSeen = source.connection();
       const onFocus = () => requestRead();
       const onConnection = () => {

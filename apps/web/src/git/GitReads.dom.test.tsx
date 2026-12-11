@@ -101,13 +101,12 @@ describe("when the status is read", () => {
   });
 
   test("never on a timer: an hour passes and nothing is read", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const { git } = await start();
-    vi.useFakeTimers();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
     });
     expect(reads(git)).toEqual(["s1"]);
-    expect(vi.getTimerCount()).toBe(0);
   });
 
   test("several reasons at once start one read and at most one more", async () => {

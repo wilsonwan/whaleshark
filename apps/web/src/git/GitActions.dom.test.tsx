@@ -317,14 +317,24 @@ describe("fetch, pull and push", () => {
     expect(button("Push").getAttribute("aria-busy")).toBe("true");
     expect(button("Push").querySelector("[data-spinner]")).toBeTruthy();
     expect(button("Fetch").getAttribute("aria-busy")).toBeNull();
-    for (const name of ["Fetch", "Pull", "Push", "Refresh", "Stage all"]) {
+    for (const name of ["Fetch", "Pull", "Push", "Stage all"]) {
       expect(disabled(name)).toBe(true);
     }
+    expect(disabled("Refresh")).toBe(false);
     await tooltip(user, "Fetch", "Another Git action is running");
     act(() => git.pending()[0]!.release());
     await screen.findByText("Pushed main to origin/main.");
     expect(button("Push").getAttribute("aria-busy")).toBeNull();
     expect(disabled("Fetch")).toBe(false);
+  });
+
+  test("a failure stays shown when the read after it fails too", async () => {
+    const { git, user } = await start();
+    git.fail({ action: "push", code: "rejected", message: "The remote has commits you lack." });
+    git.fail({ action: "status", code: "timed_out", message: "Git did not answer in time." });
+    await user.click(button("Push"));
+    expect(await screen.findByText("Git did not answer in time.")).toBeTruthy();
+    expect(within(tools()).getByText("The remote has commits you lack.")).toBeTruthy();
   });
 
   test("Fetch says it fetched", async () => {

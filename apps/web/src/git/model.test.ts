@@ -11,6 +11,7 @@ import {
   listLabel,
   noticeText,
   notices,
+  pathsOf,
   pullAvailability,
   pulledText,
   pushAvailability,
@@ -310,6 +311,14 @@ describe("diffContent", () => {
     });
   });
 
+  test("an added or deleted file with no lines is an empty file, not no change", () => {
+    const none = modified(true, { added: 0, removed: 0 });
+    for (const change of ["added", "deleted"] as const) {
+      const empty = { ...none, diff: { ...none.diff, change, hunks: [] } };
+      expect(diffContent(empty)).toEqual({ kind: "empty", change });
+    }
+  });
+
   test("a change with no hunks is no change, unless it is a rename", () => {
     const none = modified(true, { added: 0, removed: 0 });
     none.diff.hunks = [];
@@ -319,5 +328,33 @@ describe("diffContent", () => {
       diff: { ...none.diff, change: "renamed" as const, oldPath: "old.ts" },
     };
     expect(diffContent(renamed)).toEqual({ kind: "renamed", oldPath: "old.ts" });
+  });
+});
+
+describe("pathsOf", () => {
+  test("names both paths of a staged rename, and only its own path for a staged copy", () => {
+    const lists = fileLists(
+      repository({
+        entries: [
+          {
+            kind: "changed",
+            path: "b.ts",
+            staged: "renamed",
+            unstaged: null,
+            oldPath: "a.ts",
+            submodule: false,
+          },
+          {
+            kind: "changed",
+            path: "d.ts",
+            staged: "copied",
+            unstaged: null,
+            oldPath: "c.ts",
+            submodule: false,
+          },
+        ],
+      }),
+    );
+    expect(lists.staged.map(pathsOf)).toEqual([["b.ts", "a.ts"], ["d.ts"]]);
   });
 });

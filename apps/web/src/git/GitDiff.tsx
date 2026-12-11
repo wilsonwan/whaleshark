@@ -14,7 +14,7 @@ export function GitDiff({ store, snapshot }: { store: GitStore; snapshot: GitSna
   const { chosen, diff } = snapshot;
   if (!chosen) return null;
   const counts =
-    diff.kind === "shown" && diff.content.kind !== "renamed" ? (
+    diff.kind === "shown" && (diff.content.kind === "lines" || diff.content.kind === "hidden") ? (
       <Counts added={diff.content.added} removed={diff.content.removed} />
     ) : null;
   return (
@@ -51,6 +51,13 @@ export function GitDiff({ store, snapshot }: { store: GitStore; snapshot: GitSna
         ) : null}
         {diff.kind === "shown" && diff.content.kind === "hidden" ? (
           <p className="px-3 py-2 text-muted">{hiddenDiffText[diff.content.reason]}</p>
+        ) : null}
+        {diff.kind === "shown" && diff.content.kind === "empty" ? (
+          <p className="px-3 py-2 text-muted">
+            {diff.content.change === "added"
+              ? "An empty file is added."
+              : "An empty file is deleted."}
+          </p>
         ) : null}
         {diff.kind === "shown" && diff.content.kind === "renamed" ? (
           <p className="px-3 py-2 text-muted">

@@ -183,6 +183,17 @@ describe("the notices", () => {
     ).toBeTruthy();
   });
 
+  test("keep a list whose files are all beyond the listed ones, with Stage all", async () => {
+    await openWith({
+      files: [],
+      report: { counts: { conflicted: 0, staged: 0, unstaged: 0, untracked: 1 }, unlisted: 1 },
+    });
+    await loaded();
+    expect(within(list("Changes, 1")).queryAllByRole("listitem")).toHaveLength(0);
+    expect(button("Stage all").getAttribute("aria-disabled")).toBe("false");
+    expect(within(tools()).queryByText("No changes")).toBeNull();
+  });
+
   test("say nothing for a quiet repository", async () => {
     await openWith({});
     await loaded();
@@ -358,6 +369,20 @@ describe("the states of the view", () => {
     expect(screen.queryByText("Not connected")).toBeNull();
   });
 
+  test("losing and finding the connection keeps focus where it was", async () => {
+    const { git, user } = await startOpen();
+    await loaded();
+    const field = screen.getByRole("textbox", { name: "Commit message" });
+    await user.click(field);
+    await user.type(field, "Half a thought");
+    act(() => git.setConnected(false));
+    await screen.findByText("Not connected");
+    expect(document.activeElement).toBe(field);
+    act(() => git.setConnected(true));
+    await waitFor(() => expect(screen.queryByText("Not connected")).toBeNull());
+    expect(document.activeElement).toBe(field);
+  });
+
   test("losing the connection keeps the last status shown, with its actions disabled", async () => {
     const { git } = await startOpen();
     await loaded();
@@ -441,6 +466,14 @@ describe("the diff", () => {
     act(() => git.pending()[0]!.release());
     expect(await screen.findByRole("region", { name: "Diff of package.json" })).toBeTruthy();
     expect(screen.queryByText("Loading the diff")).toBeNull();
+  });
+
+  test("an empty new file says it is empty, not that it has no changes", async () => {
+    const { user } = await openWith({ files: [{ path: "empty.txt", worktree: "" }] });
+    await loaded();
+    await user.click(row("Changes, 1", "empty.txt, untracked"));
+    expect(await screen.findByText("An empty file is added.")).toBeTruthy();
+    expect(within(tools()).queryByText(/has no changes here now/)).toBeNull();
   });
 
   test("a file that has no change on its side now says so", async () => {

@@ -18,6 +18,7 @@ import {
   fileLists,
   isClean,
   listCount,
+  listHasFiles,
   listLabel,
   listNames,
   listTitles,
@@ -290,7 +291,7 @@ export function FileLists({
     <div ref={root}>
       {isClean(repository) ? <p className="px-3 py-2 text-muted">No changes</p> : null}
       {listNames.map((list) =>
-        lists[list].length === 0 ? null : (
+        lists[list].length === 0 && !listHasFiles(repository, list) ? null : (
           <FileList
             key={list}
             list={list}

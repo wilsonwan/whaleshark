@@ -136,6 +136,20 @@ describe("when the status is read", () => {
     await vi.waitFor(() => expect(callsOf(source, "status")).toHaveLength(2));
   });
 
+  test("not again for a turn that ended while the view was hidden, since showing it reads", async () => {
+    const { source, store } = setup();
+    const hide = store.attach();
+    await store.afterFirstRead();
+    store.observeSession(true);
+    hide();
+    store.attach();
+    store.observeSession(false);
+    await vi.waitFor(() => expect(store.getSnapshot().status.kind).toBe("shown"));
+    await flush();
+    await flush();
+    expect(callsOf(source, "status")).toHaveLength(2);
+  });
+
   test("when the agent needs the user and then finishes, as one turn", async () => {
     const { source, store } = await started();
     store.observeSession(true);
