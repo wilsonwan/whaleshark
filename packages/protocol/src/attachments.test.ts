@@ -67,8 +67,9 @@ describe("attachments.upload", () => {
   test("a name has 1 to 255 characters", () => {
     const name = (length: number) =>
       accepts(attachmentsUploadParamsSchema, { ...upload, name: "🐋".repeat(length) });
-    expect(name(maxAttachmentNameLength)).toBe(true);
-    expect(name(maxAttachmentNameLength + 1)).toBe(false);
+    expect(maxAttachmentNameLength).toBe(255);
+    expect(name(255)).toBe(true);
+    expect(name(256)).toBe(false);
     expect(name(0)).toBe(false);
   });
 

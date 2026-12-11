@@ -31,10 +31,6 @@ export class MemoryProcesses implements AgentProcessRecorder {
   }
 }
 
-/**
- * The attachments of a test's sessions, on its database. Nothing touches the disk until `start`
- * or an upload, so a test that uploads nothing can leave `dataDir` as it is.
- */
 export function testAttachments(
   db: DatabaseSync,
   clock: SessionClock,
@@ -103,7 +99,6 @@ export const fullAccessOnly: readonly OfferedMode[] = [
 export interface Opened {
   options: AdapterOpenOptions;
   turns: string[];
-  /** The attachments of each turn, in the order of `turns`. */
   turnAttachments: (readonly AdapterAttachment[])[];
   interrupts: number;
   answers: { key: string; answer: Answer }[];

@@ -30,12 +30,11 @@ export const largeItemIntervalMs = 1000;
  */
 export const maxWaitingBytes = 4 * 1024 * 1024;
 
-/** Whether an item is still streaming or running, so that it can change. */
-/** A `user` item's content, with `attachments` only when there is one. */
 export function userContent(text: string, attachments: readonly Attachment[]): ItemContent {
   return { kind: "user", text, ...(attachments.length > 0 && { attachments: [...attachments] }) };
 }
 
+/** Whether an item is still streaming or running, so that it can change. */
 export function isOpen(content: ItemContent): boolean {
   if (content.kind === "agent" || content.kind === "thinking") return content.streaming;
   if (content.kind === "tool") return content.status === "running";

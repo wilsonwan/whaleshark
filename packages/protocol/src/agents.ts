@@ -39,9 +39,7 @@ export const agentCapabilitiesSchema = z.object({
   compact: z.boolean().default(false),
   contextUsage: z.boolean().default(false),
   steer: z.boolean(),
-  /** Whether the agent takes image attachments. */
   images: z.boolean().default(false),
-  /** Whether the agent takes file attachments. */
   files: z.boolean().default(false),
 });
 

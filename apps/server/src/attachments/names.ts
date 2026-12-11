@@ -14,7 +14,7 @@ const encoder = new TextEncoder();
 
 /**
  * The name of an attachment's file inside its own folder, from a name `attachmentName` gave: one
- * path component of at most 255 bytes of UTF-8, never `.` or `..`. A longer name is cut, and
+ * path component of at most `maxFileNameBytes` bytes of UTF-8, never `.` or `..`. A longer name is cut, and
  * keeps its extension.
  */
 export function fileNameOf(name: string): string {

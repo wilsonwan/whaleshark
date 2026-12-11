@@ -149,9 +149,6 @@ export const migrations: readonly Migration[] = [
     number: 10,
     name: "add the attachments table",
     run(db) {
-      // `file` is the name of the attachment's file in its own folder, which is named by its id.
-      // `since` is when it entered its state. A queued attachment names its queue entry, and its
-      // place among the entry's attachments; the others name none.
       db.exec(`
         CREATE TABLE attachments (
           id TEXT NOT NULL PRIMARY KEY,

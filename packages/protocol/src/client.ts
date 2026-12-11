@@ -107,7 +107,7 @@ export interface ClientOptions {
   unsentBytes?(): number;
 }
 
-/** The most unsent bytes at which an upload still writes its next frame: 4 MiB. */
+/** The most unsent bytes at which an upload still writes its next frame. */
 export const maxUploadUnsentBytes = 4 * 1024 * 1024;
 
 /** The largest transfer number an upload takes. The numbers above it are left to the caller. */

@@ -38,7 +38,7 @@ export const messageTextSchema = z.string().refine((text) => {
   return /\S/u.test(text);
 }, `expected 1 to ${maxMessageLength} characters, not only white space`);
 
-/** The text of a message with attachments: up to 100,000 characters, which may be white space or none. */
+/** The text of a message with attachments: up to `maxMessageLength` characters, which may be white space or none. */
 export const attachedMessageTextSchema = z.string().refine((text) => {
   let count = 0;
   for (const _ of text) {
@@ -47,7 +47,6 @@ export const attachedMessageTextSchema = z.string().refine((text) => {
   return true;
 }, `expected at most ${maxMessageLength} characters`);
 
-/** A message's text is not only white space unless the message has attachments. */
 function textOrAttachments(message: { text: string; attachments?: readonly unknown[] }): boolean {
   return (message.attachments?.length ?? 0) > 0 || /\S/u.test(message.text);
 }

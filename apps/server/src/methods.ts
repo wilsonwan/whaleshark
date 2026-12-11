@@ -120,7 +120,6 @@ export interface HandlerOptions {
   serviceManager?: boolean;
   /** Excludes `find_tools`. An entry that breaks a catalogue rule fails the start. */
   tools: readonly ToolEntry[];
-  /** The production limits and `writeSync` unless a test gives its own. */
   attachments?: { limits?: AttachmentLimits; write?: WriteBytes };
 }
 

@@ -9,7 +9,6 @@ import {
 
 export type AttachmentState = "pending" | "queued" | "sent";
 
-/** An attachment as it is stored. */
 export interface StoredAttachment extends Attachment {
   /** The name of its file, in the folder named by its id. */
   file: string;
@@ -37,14 +36,13 @@ function attachmentOf(row: Record<string, unknown>): StoredAttachment {
   };
 }
 
-/** Only what the protocol sends of a stored attachment. */
 export function publicAttachment({ id, kind, name, size, mediaType }: Attachment): Attachment {
   return { id, kind, name, size, mediaType };
 }
 
 const columns = "id, kind, name, size, media_type, file, state, since";
 
-/** The SQL of attachments. It holds no state of its own, and never opens a transaction. */
+/** Never opens a transaction: run each call inside the caller's. */
 export class AttachmentStore {
   #insert: StatementSync;
   #get: StatementSync;

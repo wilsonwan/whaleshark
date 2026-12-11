@@ -511,7 +511,6 @@ const agentsList = {
         },
       ],
     },
-    // Agents with and without images and files.
     {
       agents: [
         {

@@ -52,7 +52,6 @@ function dataFolder(): string {
   return folder;
 }
 
-/** A connection's transfers, as the upload sees them, with the client's side to drive them. */
 function connection() {
   const open = new Map<number, { ended: () => void; received?: (data: Uint8Array) => void }>();
   const transfers: Transfers = {
@@ -100,7 +99,6 @@ function setup(
   const store = new AttachmentStore(db);
   const folder = join(dataDir, attachmentsFolderName);
   const client = connection();
-  /** Starts an upload and records how it settles. A refusal at once throws, as the handler's does. */
   const upload = (
     params: ParsedParams<"attachments.upload">,
     transfers: Transfers = client.transfers,
@@ -430,18 +428,20 @@ describe("pruning", () => {
     const sent = await stored(second.outcome, second.settled);
     store.send([sent.id], clock.now());
     logs.length = 0;
+    clock.advance(1);
     attachments.start();
-    clock.advance(hour);
     expect(store.get(pending.id)).toBeDefined();
-    clock.advance(hour);
+    clock.advance(hour - 1);
+    expect(store.get(pending.id)).toBeDefined();
+    clock.advance(1);
     expect(store.get(pending.id)).toBeUndefined();
     expect(readdirSync(folder)).toEqual([sent.id]);
     expect(logs).toEqual([
       "Pruned the attachments: 1 pending past an hour, 0 sent past 30 days, 0 of queue entries that are gone, 0 whose file was gone, 0 folders and 0 partial uploads that no attachment names",
     ]);
-    clock.advance(30 * day - 2 * hour);
+    clock.advance(30 * day - hour - 1);
     expect(store.get(sent.id)).toBeDefined();
-    clock.advance(day);
+    clock.advance(1);
     expect(store.get(sent.id)).toBeUndefined();
     expect(readdirSync(folder)).toEqual([]);
     attachments.stop();

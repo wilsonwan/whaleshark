@@ -77,13 +77,12 @@ export interface AttachmentsOptions {
   uid: number;
   log: (line: string) => void;
   clock: SessionClock;
-  /** Escalates a database error met outside a method, as the server's escalation does. */
+  /** Takes a database error met outside a method, as in a scheduled prune. */
   fail: (error: unknown) => void;
   limits?: AttachmentLimits;
   write?: WriteBytes;
 }
 
-/** What the sessions do with the attachments of their messages. */
 export interface SessionAttachments {
   /**
    * Checks a message's attachments before anything changes, in this order: each names a stored
@@ -141,11 +140,8 @@ function sizeText(bytes: number): string {
 }
 
 /**
- * The attachments stored on this machine: `attachments/` in the data folder, with mode 0700, made
- * and checked by the rules of `logs/`. Each stored attachment is a file of mode 0600 in a folder
- * of its own, named by its id. An upload is written to `<id>.part` beside those folders and moved
- * into its folder once it is whole, before its row is written, so that a crash at any step leaves
- * only what pruning removes. No other entry of the folder is touched.
+ * Stores attachments under `attachments/` in the data folder, mode 0700: one folder per id holding
+ * one file of mode 0600. It touches no entry of that folder outside its own naming.
  */
 export class Attachments implements SessionAttachments {
   #options: AttachmentsOptions;
@@ -349,12 +345,13 @@ export class Attachments implements SessionAttachments {
   }
 
   /**
-   * Removes pending attachments past their hour and sent ones past their 30 days, except those a
-   * running turn holds, queued ones whose queue entry is gone, rows whose file is gone, and the
-   * folders and partial files of this server's naming that no row or running upload names.
+   * Removes pending attachments older than `pendingKeepMs` and sent ones older than `sentKeepMs`,
+   * except those a running turn holds. Removes, held or not, queued ones whose entry is gone and
+   * rows whose file is gone. Removes id-named folders and `.part` files that no row or running
+   * upload names.
    */
   prune(): void {
-    const folderMade = this.#checkFolder();
+    const folderMade = this.#prepareFolderIfPresent();
     const now = this.#options.clock.now();
     const rows = this.#store.all();
     const reasons = new Map<string, { attachment: StoredAttachment; reason: PruneReason }>();
@@ -435,7 +432,6 @@ export class Attachments implements SessionAttachments {
     this.#options.log(`Removed ${chosen.length} sent attachments to make room for an upload`);
   }
 
-  /** Deletes the rows in one transaction, then their folders. */
   #remove(attachments: readonly StoredAttachment[]): void {
     if (attachments.length === 0) return;
     inTransaction(this.#options.db, () => {
@@ -454,11 +450,7 @@ export class Attachments implements SessionAttachments {
     }
   }
 
-  /**
-   * Whether the folder exists. One that exists is checked and set to mode 0700 as `logs/` is, and
-   * throws an ExitError when it is a link or another user's.
-   */
-  #checkFolder(): boolean {
+  #prepareFolderIfPresent(): boolean {
     try {
       lstatSync(this.#folder);
     } catch (error) {
@@ -618,9 +610,7 @@ export class Attachments implements SessionAttachments {
     if (upload.fd !== undefined) {
       try {
         closeSync(upload.fd);
-      } catch {
-        // The partial file is removed either way.
-      }
+      } catch {}
       upload.fd = undefined;
     }
     try {
@@ -639,7 +629,6 @@ export class Attachments implements SessionAttachments {
     );
   }
 
-  /** Ends an upload once: its timer, its transfer and its place in each count. */
   #end(upload: Upload): void {
     upload.done = true;
     this.#options.clock.clearTimeout(upload.timer);

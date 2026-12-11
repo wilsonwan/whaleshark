@@ -4,13 +4,13 @@ import { maxTransfer } from "./frame.ts";
 
 const mebibyte = 1024 * 1024;
 
-/** The largest image a message carries: 5 MiB. */
+/** The largest image a message carries. */
 export const maxImageBytes = 5 * mebibyte;
-/** The largest file a message carries: 20 MiB. */
+/** The largest file a message carries. */
 export const maxFileBytes = 20 * mebibyte;
 /** The most attachments on one message. */
 export const maxMessageAttachments = 10;
-/** The most bytes of every attachment on one message together: 50 MiB. */
+/** The most bytes of every attachment on one message together. */
 export const maxMessageAttachmentBytes = 50 * mebibyte;
 /** The most uploads open at once on one connection. */
 export const maxConnectionUploads = 4;
@@ -65,9 +65,8 @@ export const messageAttachmentsSchema = z.array(attachmentSchema).max(maxMessage
 const transferSchema = z.int().min(1).max(maxTransfer);
 
 export const attachmentsUploadParamsSchema = z.object({
-  /** The file's name. */
   name: boundedText(maxAttachmentNameLength),
-  /** Its size in bytes. */
+  /** In bytes. */
   size: z.int().min(0).max(maxFileBytes),
   /**
    * The transfer number whose data frames carry the bytes, in order. Unique among the

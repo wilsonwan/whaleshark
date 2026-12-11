@@ -325,7 +325,6 @@ function diskFull(): number {
   throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
 }
 
-/** The fake agent under another id, taking files but not images. */
 export const filesOnlyAdapter: AgentAdapter = {
   ...fakeAdapter,
   id: "filesonly",
@@ -441,7 +440,6 @@ export const testSetups: Record<string, ServerSetup> = {
       }),
     hostName: systemHostName,
   },
-  // The sessions setup with a disk that is full at every attachment write.
   "disk-full": {
     migrations,
     handlers: (parts) =>

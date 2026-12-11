@@ -100,8 +100,7 @@ const settled = (client: ProtocolClient, session: string) =>
 const line = (attachment: Attachment, bytes: Uint8Array) =>
   `${attachment.kind} ${attachment.name} ${attachment.size} ${sha256(bytes)}`;
 
-/** The ids of the stored attachments in the server's database, by state. */
-function states(): Record<string, string> {
+function stateById(): Record<string, string> {
   const db = new DatabaseSync(join(dataDir, "server.db"), { readOnly: true });
   try {
     const rows = db.prepare("SELECT id, state FROM attachments").all();
@@ -214,7 +213,7 @@ describe("uploading", () => {
     client.socket.write(encodeDataFrame(9, text(10)));
     await client.client.call("ping", {});
     expect(readdirSync(attachmentsFolder())).toEqual([]);
-    expect(states()).toEqual({});
+    expect(stateById()).toEqual({});
     expect(uploadLogs(server)).toEqual([
       expect.stringMatching(
         /^The upload of attachment \S+ failed: it sent more bytes than it declared$/,
@@ -245,16 +244,17 @@ describe("uploading", () => {
       "3.txt",
       "4.txt",
     ]);
-    expect(Object.keys(states())).toHaveLength(4);
+    expect(Object.keys(stateById())).toHaveLength(4);
     expect(uploadLogs(server).filter((entry) => !entry.startsWith("Stored "))).toEqual([]);
   });
 
   test("a data frame on a transfer nobody opened is skipped without a log line", async () => {
     const server = await start();
     const client = await connect();
+    const before = server.stderr().length;
     client.socket.write(encodeDataFrame(77, text(100)));
     await client.client.call("ping", {});
-    expect(uploadLogs(server)).toEqual([]);
+    expect(server.stderr().slice(before)).toBe("");
     expect(existsSync(attachmentsFolder())).toBe(false);
   });
 
@@ -276,7 +276,7 @@ describe("uploading", () => {
     expect(partials()).toEqual([]);
     const other = await connect();
     await other.client.call("ping", {});
-    expect(states()).toEqual({});
+    expect(stateById()).toEqual({});
   });
 
   test("a server killed during an upload leaves a partial file that the next start removes", async () => {
@@ -313,7 +313,7 @@ describe("uploading", () => {
       message: "The disk is full, so the attachment could not be stored",
     });
     expect(partials()).toEqual([]);
-    expect(states()).toEqual({});
+    expect(stateById()).toEqual({});
     await other.client.call("ping", {});
     await client.client.call("ping", {});
     expect(uploadLogs(server)).toEqual([
@@ -335,7 +335,7 @@ describe("sending with attachments", () => {
     await settled(client, session);
     const list = await items(client, session);
     expect(users(list)).toEqual([expect.objectContaining({ text: "", attachments: [image] })]);
-    expect(states()).toEqual({ [image.id]: "sent" });
+    expect(stateById()).toEqual({ [image.id]: "sent" });
   });
 
   test("the attachments script gets the uploaded bytes on a send that starts a turn, a queued message and a steered one", async () => {
@@ -359,7 +359,7 @@ describe("sending with attachments", () => {
     expect(await queueOf(client, session)).toEqual([
       expect.objectContaining({ kind: "follow-up", attachments: [queued] }),
     ]);
-    expect(states()[queued.id]).toBe("queued");
+    expect(stateById()[queued.id]).toBe("queued");
     await settled(client, session);
     expect(agentTexts(await items(client, session)).at(-1)).toBe(line(queued, queuedBytes));
 
@@ -382,7 +382,7 @@ describe("sending with attachments", () => {
       undefined,
       [steered],
     ]);
-    expect(Object.values(states())).toEqual(["sent", "sent", "sent", "sent"]);
+    expect(Object.values(stateById())).toEqual(["sent", "sent", "sent", "sent"]);
   });
 
   test("two attachments queued during slow and then unqueued are pending again and can be sent", async () => {
@@ -395,9 +395,9 @@ describe("sending with attachments", () => {
     await send(client, session, "both", [first.id, second.id], "queue");
     const [entry] = await queueOf(client, session);
     expect(entry?.attachments).toEqual([first, second]);
-    expect(states()).toEqual({ [first.id]: "queued", [second.id]: "queued" });
+    expect(stateById()).toEqual({ [first.id]: "queued", [second.id]: "queued" });
     await client.client.call("sessions.unqueue", { session, entry: entry?.id as string });
-    expect(states()).toEqual({ [first.id]: "pending", [second.id]: "pending" });
+    expect(stateById()).toEqual({ [first.id]: "pending", [second.id]: "pending" });
     await client.client.call("sessions.stop", { session });
     expect((await entityData(client, "session", session)).state).toBe("stopped");
     await send(client, session, "again", [first.id, second.id]);
@@ -419,12 +419,12 @@ describe("sending with attachments", () => {
     expect(await queueOf(client, session)).toEqual([
       expect.objectContaining({ kind: "steer", attachments: [file] }),
     ]);
-    expect(states()).toEqual({ [file.id]: "queued" });
+    expect(stateById()).toEqual({ [file.id]: "queued" });
     await settled(client, session);
     const list = await items(client, session);
     expect(users(list).at(-1)).toMatchObject({ text: "attachments", attachments: [file] });
     expect(agentTexts(list).at(-1)).toBe(line(file, bytes));
-    expect(states()).toEqual({ [file.id]: "sent" });
+    expect(stateById()).toEqual({ [file.id]: "sent" });
   });
 
   test("an attachment already sent is refused with already_sent, one whose file is gone is pruned at start and then not_found, and 11 are invalid_params", async () => {
@@ -445,7 +445,7 @@ describe("sending with attachments", () => {
     rmSync(storedFile(sent));
     server = await start();
     client = await connect();
-    expect(states()).toEqual({});
+    expect(stateById()).toEqual({});
     expect(await refusal(send(client, session, "gone", [gone.id]))).toEqual({
       code: "not_found",
       message: `No attachment has the id "${gone.id}"`,
@@ -474,7 +474,7 @@ describe("sending with attachments", () => {
       message:
         "Invalid params for sessions.send at params.attachments: Too big: expected array to have <=10 items",
     });
-    expect(new Set(Object.values(states()))).toEqual(new Set(["pending"]));
+    expect(new Set(Object.values(stateById()))).toEqual(new Set(["pending"]));
   });
 
   test("Claude Code declares neither images nor files, and a send with an attachment to it is unsupported", async () => {
@@ -492,7 +492,7 @@ describe("sending with attachments", () => {
       message: 'The agent "claudecode" does not take files',
     });
     expect(await items(client, session)).toEqual([]);
-    expect(states()).toEqual({ [file.id]: "pending" });
+    expect(stateById()).toEqual({ [file.id]: "pending" });
   });
 
   test("an image to an agent that takes only files is unsupported and changes nothing", async () => {
@@ -506,10 +506,10 @@ describe("sending with attachments", () => {
       message: 'The agent "filesonly" does not take images',
     });
     expect(await items(client, session)).toEqual([]);
-    expect(states()).toEqual({ [image.id]: "pending", [file.id]: "pending" });
+    expect(stateById()).toEqual({ [image.id]: "pending", [file.id]: "pending" });
     await send(client, session, "attachments", [file.id]);
     await settled(client, session);
-    expect(states()).toEqual({ [image.id]: "pending", [file.id]: "sent" });
+    expect(stateById()).toEqual({ [image.id]: "pending", [file.id]: "sent" });
   });
 });
 
@@ -527,6 +527,6 @@ describe("the migration", () => {
     backup.close();
     const client = await connect();
     const file = await upload(client, "notes.txt", text(10));
-    expect(states()).toEqual({ [file.id]: "pending" });
+    expect(stateById()).toEqual({ [file.id]: "pending" });
   });
 });

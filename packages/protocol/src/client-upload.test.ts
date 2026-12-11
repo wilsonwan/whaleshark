@@ -15,18 +15,13 @@ const serverHello: Hello = {
 const attachment = { id: "a1", kind: "file", name: "n.bin", size: 0, mediaType: null };
 const mebibyte = 1024 * 1024;
 
-/** Lets the promise callbacks and the continuations they schedule run. */
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 type Step =
   | { kind: "request"; method: string; params: unknown; id: number }
   | { kind: "frame"; transfer: number; data: Uint8Array };
 
-/**
- * A fake server on the package's reader. It logs what the client writes in order, and counts the
- * bytes written and not yet "sent" for the client's `unsentBytes`.
- */
-function setup({ withUnsent = true } = {}) {
+function fakeServer({ withUnsent = true } = {}) {
   const steps: Step[] = [];
   let written = 0;
   let sent = 0;
@@ -86,7 +81,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("upload", () => {
   test("sends one request, then the bytes in frames of at most 1 MiB, and resolves with the reply", async () => {
-    const fake = setup();
+    const fake = fakeServer();
     const bytes = bytesOf(2 * mebibyte + 1000);
     const upload = fake.client.upload({ name: "build.log", bytes });
     await vi.waitFor(() => expect(fake.frames()).toHaveLength(3));
@@ -112,7 +107,7 @@ describe("upload", () => {
   });
 
   test("a file of 0 bytes is a request with no frame", async () => {
-    const fake = setup();
+    const fake = fakeServer();
     const upload = fake.client.upload({ name: "empty", bytes: new Uint8Array(0) });
     await flush();
     expect(fake.steps).toHaveLength(1);
@@ -123,7 +118,7 @@ describe("upload", () => {
   });
 
   test("writes no frame while 4 MiB or more is unsent, and goes on when drained", async () => {
-    const fake = setup();
+    const fake = fakeServer();
     const bytes = bytesOf(10 * mebibyte);
     void fake.client.upload({ name: "big", bytes }).catch(() => {});
     expect(maxUploadUnsentBytes).toBe(4 * mebibyte);
@@ -143,7 +138,7 @@ describe("upload", () => {
   });
 
   test("a frame is written at 4 MiB less one unsent byte, and not at 4 MiB", async () => {
-    const fake = setup();
+    const fake = fakeServer();
     fake.setUnsent(maxUploadUnsentBytes);
     void fake.client.upload({ name: "a", bytes: bytesOf(10) }).catch(() => {});
     fake.client.drained();
@@ -158,7 +153,7 @@ describe("upload", () => {
     const queue = [0, 0, 0.5, 0.999_999_999_99, 0];
     let fallback = 0.1;
     vi.spyOn(Math, "random").mockImplementation(() => queue.shift() ?? (fallback += 0.01));
-    const fake = setup();
+    const fake = fakeServer();
     const bytes = new Uint8Array(0);
     const first = fake.client.upload({ name: "a", bytes });
     const second = fake.client.upload({ name: "b", bytes });
@@ -175,7 +170,7 @@ describe("upload", () => {
   });
 
   test("fails at once without the unsent-bytes option, and sends nothing", async () => {
-    const fake = setup({ withUnsent: false });
+    const fake = fakeServer({ withUnsent: false });
     const before = fake.steps.length;
     await expect(fake.client.upload({ name: "a", bytes: bytesOf(10) })).rejects.toBeInstanceOf(
       Error,
@@ -185,7 +180,7 @@ describe("upload", () => {
   });
 
   test("an error reply stops the frames", async () => {
-    const fake = setup();
+    const fake = fakeServer();
     const upload = fake.client.upload({ name: "big", bytes: bytesOf(10 * mebibyte) });
     expect(fake.frames()).toHaveLength(4);
     fake.send({
@@ -200,7 +195,7 @@ describe("upload", () => {
   });
 
   test("the end of the connection stops the frames", async () => {
-    const fake = setup();
+    const fake = fakeServer();
     const upload = fake.client.upload({ name: "big", bytes: bytesOf(10 * mebibyte) });
     fake.client.streamClosed();
     fake.setUnsent(0);
@@ -212,7 +207,7 @@ describe("upload", () => {
   });
 
   test("a signal drops the upload at once and stops its frames", async () => {
-    const fake = setup();
+    const fake = fakeServer();
     const controller = new AbortController();
     const reason = new Error("The user gave up");
     const upload = fake.client.upload(
@@ -230,7 +225,7 @@ describe("upload", () => {
   });
 
   test("a signal already aborted rejects without sending anything", async () => {
-    const fake = setup();
+    const fake = fakeServer();
     const before = fake.steps.length;
     const reason = new Error("Already gone");
     await expect(
@@ -242,7 +237,7 @@ describe("upload", () => {
 
 describe("a call with a signal", () => {
   test("is dropped at once with the signal's reason, and its late reply is ignored", async () => {
-    const fake = setup();
+    const fake = fakeServer();
     const controller = new AbortController();
     const reason = new Error("Dropped");
     const call = fake.client.call("ping", {}, { signal: controller.signal });
@@ -257,7 +252,7 @@ describe("a call with a signal", () => {
   });
 
   test("with a signal already aborted rejects with its reason and sends nothing", async () => {
-    const fake = setup();
+    const fake = fakeServer();
     const reason = new Error("Already gone");
     await expect(fake.client.call("ping", {}, { signal: AbortSignal.abort(reason) })).rejects.toBe(
       reason,
@@ -266,7 +261,7 @@ describe("a call with a signal", () => {
   });
 
   test("a reply that comes first resolves the call, and a later abort changes nothing", async () => {
-    const fake = setup();
+    const fake = fakeServer();
     const controller = new AbortController();
     const call = fake.client.call("ping", {}, { signal: controller.signal });
     fake.send({ type: "reply", id: fake.requests()[0]!.id, result: {} });

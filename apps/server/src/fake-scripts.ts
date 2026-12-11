@@ -84,7 +84,6 @@ export interface Player {
   attachments: readonly FakeAttachment[];
 }
 
-/** An attachment as the fake agent receives it, in the shape of the adapter interface's. */
 export interface FakeAttachment {
   kind: string;
   name: string;
@@ -92,7 +91,6 @@ export interface FakeAttachment {
   path: string;
 }
 
-/** One line per attachment: its kind, name, size, and the SHA-256 of the file at its path. */
 export function attachmentLines(attachments: readonly FakeAttachment[]): string {
   return attachments
     .map(({ kind, name, size, path }) => {
