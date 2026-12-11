@@ -78,22 +78,26 @@ export function parsePatch(output: Buffer, cut: boolean): PatchLines {
 }
 
 export interface DiffSummary {
-  /** The status letters of the raw records, such as `M`, `R` or `U`, in order. */
-  letters: string[];
+  /**
+   * The raw records in order: each one's status letter, such as `M`, `R` or `U`, and its paths,
+   * the source first for `R` and `C`, as Git's bytes read as Latin-1.
+   */
+  records: { letter: string; paths: string[] }[];
   /** The counts of the last numstat record, null for a binary file, or undefined with none. */
   counts: { added: number; removed: number } | null | undefined;
 }
 
-/** Reads the output of `git diff --raw --numstat -z`. It reads no path. */
+/** Reads the output of `git diff --raw --numstat -z`. */
 export function parseSummary(output: Buffer): DiffSummary {
   const fields = output.toString("latin1").split("\0");
-  const summary: DiffSummary = { letters: [], counts: undefined };
+  const summary: DiffSummary = { records: [], counts: undefined };
   for (let index = 0; index < fields.length; index++) {
     const field = fields[index] as string;
     if (field.startsWith(":")) {
       const letter = field.slice(field.lastIndexOf(" ") + 1, field.lastIndexOf(" ") + 2);
-      summary.letters.push(letter);
-      index += letter === "R" || letter === "C" ? 2 : 1;
+      const count = letter === "R" || letter === "C" ? 2 : 1;
+      summary.records.push({ letter, paths: fields.slice(index + 1, index + 1 + count) });
+      index += count;
       continue;
     }
     const match = /^(\d+|-)\t(\d+|-)\t(.*)$/s.exec(field);

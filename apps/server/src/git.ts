@@ -1,5 +1,5 @@
 import { access, constants, lstat, readlink, realpath, stat } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import {
   errorCode,
@@ -9,7 +9,13 @@ import {
   type ParsedParams,
   type Result,
 } from "@whaleshark/protocol";
-import { changeKind, parsePatch, parseSummary, type PatchLines } from "./git-diff.ts";
+import {
+  changeKind,
+  parsePatch,
+  parseSummary,
+  type DiffSummary,
+  type PatchLines,
+} from "./git-diff.ts";
 import { gitMessage, type GitCommand, type GitOutput, type RunGit } from "./git-run.ts";
 import { parseStatus } from "./git-status.ts";
 import { isSystemError } from "./exit.ts";
@@ -92,9 +98,10 @@ export class GitReader {
         maxStdout: maxStatusOutputBytes,
         overflow: "cut",
       });
-      checkExit(output);
+      const folders = hiddenFolders(folder, repository.root);
+      checkExit(output, { folders });
       const status = parseStatus(output.stdout, output.cut);
-      const operation = await this.#operation(run, repository.root);
+      const operation = await this.#operation(run, repository.root, folders);
       return { folder, repository: { root: repository.root, operation, ...status } };
     });
   }
@@ -109,7 +116,10 @@ export class GitReader {
           "The working folder is not in a Git repository.",
         );
       }
-      const hidden = params.oldPath === undefined ? [params.path] : [params.path, params.oldPath];
+      const hidden: Hidden = {
+        files: params.oldPath === undefined ? [params.path] : [params.path, params.oldPath],
+        folders: hiddenFolders(folder, repository.root),
+      };
       const git: GitRun = (args, maxStdout, overflow) =>
         run({ cwd: repository.root, args, maxStdout, overflow }).then((output) => {
           checkExit(output, hidden, args.includes("--no-index"));
@@ -120,7 +130,6 @@ export class GitReader {
         return this.#untrackedDiff(git, join(repository.root, params.path), params.path);
       }
       const command = params.side === "staged" ? [...diffCommand, "--cached"] : diffCommand;
-      const patch = await git([...command, ...patchOptions, "--", ...paths], maxPatchBytes, "cut");
       const summary = parseSummary(
         (
           await git(
@@ -130,7 +139,9 @@ export class GitReader {
           )
         ).stdout,
       );
-      const change = changeKind(summary.letters);
+      if (params.side === "staged") await this.#checkStagedFile(git, summary, params);
+      const patch = await git([...command, ...patchOptions, "--", ...paths], maxPatchBytes, "cut");
+      const change = changeKind(summary.records.map((record) => record.letter));
       return result(
         {
           change,
@@ -203,7 +214,10 @@ export class GitReader {
     });
     if (output.code !== 0) {
       if (/not a git repository|must be run in a work tree/.test(output.stderr)) return null;
-      throw new MethodError(errorCode.gitFailed, gitMessage(output.stderr));
+      throw new MethodError(
+        errorCode.gitFailed,
+        gitMessage(output.stderr, [], hiddenFolders(folder)),
+      );
     }
     const [top] = outputLines(output.stdout, 2);
     if (top === undefined || !isAbsolute(top)) {
@@ -215,14 +229,18 @@ export class GitReader {
     return { root: await realpath(top) };
   }
 
-  async #operation(run: Run, root: string): Promise<(typeof gitOperations)[number] | null> {
+  async #operation(
+    run: Run,
+    root: string,
+    folders: readonly string[],
+  ): Promise<(typeof gitOperations)[number] | null> {
     const output = await run({
       cwd: root,
       args: ["rev-parse", ...operationFiles.flatMap(([file]) => ["--git-path", file])],
       maxStdout: maxSmallOutputBytes,
       overflow: "fail",
     });
-    checkExit(output);
+    checkExit(output, { folders });
     const paths = outputLines(output.stdout, operationFiles.length);
     for (const [index, [, operation]] of operationFiles.entries()) {
       const path = paths[index];
@@ -235,6 +253,35 @@ export class GitReader {
       }
     }
     return null;
+  }
+
+  async #checkStagedFile(
+    git: GitRun,
+    summary: DiffSummary,
+    params: ParsedParams<"git.diff">,
+  ): Promise<void> {
+    const path = latin1(params.path);
+    const [record, ...others] = summary.records;
+    if (record !== undefined) {
+      const copied = record.letter === "R" || record.letter === "C";
+      if (
+        others.length === 0 &&
+        record.paths.at(-1) === path &&
+        (!copied || record.paths[0] === latin1(params.oldPath ?? ""))
+      ) {
+        return;
+      }
+      throw new MethodError(errorCode.notFound, "The index holds no such file.");
+    }
+    const output = await git(
+      ["ls-files", "-z", "--cached", "--", params.path],
+      maxSmallOutputBytes,
+      "fail",
+    );
+    const listed = Buffer.from(params.path);
+    if (!splitRecords(output.stdout).some((entry) => entry.equals(listed))) {
+      throw new MethodError(errorCode.notFound, "The index holds no such file.");
+    }
   }
 
   async #isUntracked(git: GitRun, path: string): Promise<boolean> {
@@ -304,10 +351,29 @@ type GitRun = (
   overflow: "cut" | "fail",
 ) => Promise<GitOutput>;
 
-function checkExit(output: GitOutput, hidden: readonly string[] = [], noIndex = false): void {
+interface Hidden {
+  files?: readonly string[];
+  folders: readonly string[];
+}
+
+function checkExit(output: GitOutput, hidden: Hidden, noIndex = false): void {
   // `git diff --no-index` exits with 1 when the files differ.
   if (output.cut || output.code === 0 || (noIndex && output.code === 1)) return;
-  throw new MethodError(errorCode.gitFailed, gitMessage(output.stderr, hidden));
+  throw new MethodError(
+    errorCode.gitFailed,
+    gitMessage(output.stderr, hidden.files, hidden.folders),
+  );
+}
+
+/** The folder, every folder above it but `/`, and the repository's top-level folder. */
+function hiddenFolders(folder: string, root?: string): string[] {
+  const folders = root === undefined ? [] : [root];
+  for (let path = folder; path !== dirname(path); path = dirname(path)) folders.push(path);
+  return folders;
+}
+
+function latin1(text: string): string {
+  return Buffer.from(text).toString("latin1");
 }
 
 function splitRecords(output: Buffer): Buffer[] {

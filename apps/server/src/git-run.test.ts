@@ -523,6 +523,19 @@ describe("concurrency", () => {
     await Promise.all([...running, next]);
   });
 
+  test("a waiting call whose limit passed before its timer ran starts nothing when it gets a place", async () => {
+    fakeGit(hold);
+    const running = Array.from({ length: 8 }, (_, index) => call(["hold", String(index + 1)]));
+    await vi.waitFor(() => expect(started()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]));
+    const late = call(["hold", "9"]);
+    clock.time += 30_000;
+    release(1);
+    expect((await failure(late)).code).toBe("timed_out");
+    for (let id = 2; id <= 8; id++) release(id);
+    await Promise.all(running);
+    expect(started()).not.toContain(9);
+  });
+
   test("a call that ends hands its place to the first call that waits", async () => {
     fakeGit(hold);
     const running = Array.from({ length: 8 }, (_, index) => call(["hold", String(index + 1)]));
@@ -725,6 +738,16 @@ describe("gitMessage", () => {
       "fatal: bad 'the file' and 'the file'",
     );
     expect(gitMessage("fatal: no 'a$&b'", ["a$&b"])).toBe("fatal: no 'the file'");
+  });
+
+  test("replaces each folder, longest first, by the folder", () => {
+    expect(
+      gitMessage(
+        "fatal: detected dubious ownership in repository at '/home/ada/code'",
+        ["code"],
+        ["/home/ada", "/home/ada/code/sub", "/home/ada/code"],
+      ),
+    ).toBe("fatal: detected dubious ownership in repository at 'the folder'");
   });
 
   test("ignores an empty hidden string", () => {

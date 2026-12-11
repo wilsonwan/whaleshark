@@ -917,6 +917,36 @@ describe("diff of a file", () => {
     expect((await scene.diff("gone.txt", "staged")).diff.change).toBe("deleted");
   });
 
+  test("a path that names a folder of two changed files is not found on either side", async () => {
+    write(repo, "src/a.txt", "a\n");
+    write(repo, "src/b.txt", "b\n");
+    commitAll(env, repo);
+    write(repo, "src/a.txt", "a\nstaged\n");
+    write(repo, "src/b.txt", "b\nstaged\n");
+    git(env, repo, "add", "src");
+    write(repo, "src/a.txt", "a\nstaged\nunstaged\n");
+    write(repo, "src/b.txt", "b\nstaged\nunstaged\n");
+    const scene = open();
+    for (const side of ["staged", "unstaged"] as const) {
+      expect((await failure(scene.diff("src", side))).code).toBe(errorCode.notFound);
+      expect(await scene.diff("src/a.txt", side)).toMatchObject({ added: 1, removed: 0 });
+    }
+  });
+
+  test("a staged path that names a folder of one changed file is not found", async () => {
+    write(repo, "src/a.txt", "a\n");
+    commitAll(env, repo);
+    write(repo, "src/a.txt", "a\nstaged\n");
+    git(env, repo, "add", "src");
+    expect((await failure(open().diff("src", "staged"))).code).toBe(errorCode.notFound);
+  });
+
+  test("a staged path that is neither changed nor in the index is not found", async () => {
+    write(repo, "f.txt", "x\n");
+    commitAll(env, repo);
+    expect((await failure(open().diff("other.txt", "staged"))).code).toBe(errorCode.notFound);
+  });
+
   test("a path with no change on a side gives no hunks and zero counts", async () => {
     write(repo, "f.txt", "x\n");
     commitAll(env, repo);
@@ -1275,10 +1305,11 @@ describe("paths", () => {
     expect(JSON.stringify(refused)).not.toContain("outside secret text");
     git(env, repo, "add", "link");
     commitAll(env, repo);
-    expect((await failure(scene.diff("link/secret", "unstaged"))).code).toBe(errorCode.notFound);
-    const staged = await scene.diff("link/secret", "staged");
-    expect(JSON.stringify(staged)).not.toContain("outside secret text");
-    expect(staged).toMatchObject({ shown: true, added: 0, removed: 0 });
+    for (const side of ["unstaged", "staged"] as const) {
+      const again = await failure(scene.diff("link/secret", side));
+      expect(again.code).toBe(errorCode.notFound);
+      expect(JSON.stringify(again)).not.toContain("outside secret text");
+    }
   });
 
   test("a tracked folder replaced by a link that leads outside does not show what is outside", async () => {
@@ -1470,21 +1501,28 @@ describe("the folder and the repository", () => {
     }
   });
 
-  test("a repository Git refuses is git_failed with Git's reason", async () => {
+  test("a repository Git refuses is git_failed with Git's reason, naming neither folder", async () => {
     write(repo, "a.txt", "x\n");
+    write(repo, "sub/b.txt", "x\n");
     commitAll(env, repo);
     writeGitWrapper(
       join(root, "bin"),
       env,
       "GIT_TEST_ASSUME_DIFFERENT_OWNER=1\nexport GIT_TEST_ASSUME_DIFFERENT_OWNER",
     );
-    const scene = open(repo, { environment: { ...env, PATH: pathWith(env, join(root, "bin")) } });
-    for (const refused of [
-      await failure(scene.status()),
-      await failure(scene.diff("a.txt", "staged")),
-    ]) {
-      expect(refused.code).toBe(errorCode.gitFailed);
-      expect(refused.message).toMatch(/^fatal: detected dubious ownership in repository/);
+    const environment = { ...env, PATH: pathWith(env, join(root, "bin")) };
+    for (const folder of [repo, join(repo, "sub")]) {
+      const scene = open(folder, { environment });
+      for (const refused of [
+        await failure(scene.status()),
+        await failure(scene.diff("a.txt", "staged")),
+      ]) {
+        expect(refused.code).toBe(errorCode.gitFailed);
+        expect(refused.message).toBe(
+          "fatal: detected dubious ownership in repository at 'the folder'",
+        );
+        expect(refused.message).not.toContain(root);
+      }
     }
   });
 });

@@ -96,13 +96,24 @@ const controlCharacters = /(?!\n)\p{Cc}/gu;
 /**
  * A message for people from Git's standard error: its last line that starts with `fatal:` or
  * `error:`, else its last line that is not empty, at most 500 characters. A credential in a URL
- * is replaced by `***` and each of `hidden`, the paths a client sent, by "the file", before the
- * line is chosen. Control characters are removed. When Git wrote nothing, it says so.
+ * is replaced by `***`, each of `hidden`, the paths a client sent, by "the file", and each of
+ * `folders` by "the folder", longest first, before the line is chosen. Control characters are
+ * removed. When Git wrote nothing, it says so.
  */
-export function gitMessage(stderr: string, hidden: readonly string[] = []): string {
+export function gitMessage(
+  stderr: string,
+  hidden: readonly string[] = [],
+  folders: readonly string[] = [],
+): string {
   let text = stderr.replace(credentialPattern, "://***@");
-  for (const path of hidden.filter((entry) => entry !== "").sort((a, b) => b.length - a.length)) {
-    text = text.replaceAll(path, () => "the file");
+  const replacements = [
+    ...hidden.map((path) => [path, "the file"] as const),
+    ...folders.map((folder) => [folder, "the folder"] as const),
+  ];
+  for (const [path, word] of replacements
+    .filter(([path]) => path !== "")
+    .sort((a, b) => b[0].length - a[0].length)) {
+    text = text.replaceAll(path, () => word);
   }
   const lines = text
     .replace(controlCharacters, "")
@@ -197,6 +208,7 @@ class GitRunner {
         if (compareVersions(version, minimumGitVersion) < 0) {
           throw unavailable(oldGitMessage(version));
         }
+        if (clock.now() >= command.startedAt + command.timeLimitMs) throw timedOut();
         return await runGit(command, env, signal, timedOut);
       } finally {
         this.#release();
