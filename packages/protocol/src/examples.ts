@@ -115,6 +115,38 @@ const steerEntry = {
   at: 1765451102000,
 };
 
+const screenshotId = "4d8c2a6e-91b3-4f70-a5e2-7c1b3d9f0a64";
+const logFileId = "b27e5f19-3c4a-4d86-9e01-6a8d2c4f7b35";
+const screenshot = {
+  id: screenshotId,
+  kind: "image",
+  name: "screenshot.png",
+  size: 183204,
+  mediaType: "image/png",
+};
+const logFile = { id: logFileId, kind: "file", name: "build.log", size: 20971520, mediaType: null };
+const emptyFile = {
+  id: "0e9d8c7b-6a5f-4e3d-8c2b-1a0f9e8d7c6b",
+  kind: "file",
+  name: "empty.txt",
+  size: 0,
+  mediaType: null,
+};
+const attachedEntry = {
+  id: "c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f",
+  kind: "follow-up",
+  text: "Compare it with this log",
+  at: 1765451103000,
+  attachments: [screenshot, logFile],
+};
+const attachmentOnlyEntry = {
+  id: "d4e5f6a7-b8c9-4d0e-9f1a-2b3c4d5e6f7a",
+  kind: "steer",
+  text: "",
+  at: 1765451104000,
+  attachments: [screenshot],
+};
+
 /** Example params and results of `directory.subscribe`. */
 const directorySubscribe = {
   params: [
@@ -540,6 +572,8 @@ const agentsList = {
             compact: false,
             contextUsage: false,
             steer: false,
+            images: false,
+            files: false,
             commands: false,
           },
         },
@@ -554,6 +588,8 @@ const agentsList = {
             compact: false,
             contextUsage: false,
             steer: true,
+            images: false,
+            files: false,
             commands: false,
           },
         },
@@ -573,6 +609,8 @@ const agentsList = {
             compact: false,
             contextUsage: false,
             steer: false,
+            images: false,
+            files: false,
             commands: false,
           },
         },
@@ -587,6 +625,8 @@ const agentsList = {
             compact: true,
             contextUsage: true,
             steer: true,
+            images: false,
+            files: false,
             commands: false,
           },
         },
@@ -605,6 +645,8 @@ const agentsList = {
             compact: false,
             contextUsage: false,
             steer: false,
+            images: false,
+            files: false,
             commands: false,
           },
         },
@@ -619,7 +661,25 @@ const agentsList = {
             compact: true,
             contextUsage: true,
             steer: true,
+            images: true,
+            files: true,
             commands: true,
+          },
+        },
+        {
+          id: "filesonly",
+          name: "Files only",
+          state: "ready",
+          version: null,
+          message: null,
+          capabilities: {
+            models: false,
+            compact: false,
+            contextUsage: false,
+            steer: false,
+            images: false,
+            files: true,
+            commands: false,
           },
         },
       ],
@@ -790,6 +850,16 @@ const sessionsSend = {
     { session: sessionId, text: "Add a test for the folder browser", delivery: "start" },
     { session: sessionId, text: "Use the existing helper instead", delivery: "steer" },
     { session: sessionId, text: "Then run the whole suite", delivery: "queue" },
+    { session: sessionId, text: "What is wrong here?", attachments: [screenshotId] },
+    {
+      session: sessionId,
+      text: "Compare it with this log",
+      delivery: "queue",
+      attachments: [screenshotId, logFileId],
+    },
+    { session: sessionId, text: "", attachments: [screenshotId] },
+    { session: sessionId, text: "   ", delivery: "steer", attachments: [logFileId] },
+    { session: sessionId, text: "No attachments", attachments: [] },
   ],
   result: [{}],
 };
@@ -892,7 +962,12 @@ const sessionsGet = {
 /** Example params and results of `sessions.queue`. */
 const sessionsQueue = {
   params: [{ session: sessionId }],
-  result: [{ entries: [followUpEntry, steerEntry] }, { entries: [followUpEntry] }, { entries: [] }],
+  result: [
+    { entries: [followUpEntry, steerEntry] },
+    { entries: [followUpEntry] },
+    { entries: [] },
+    { entries: [attachedEntry, attachmentOnlyEntry] },
+  ],
 };
 
 /** Example params and results of `sessions.unqueue`. */
@@ -1038,6 +1113,13 @@ const trustDetails = {
  */
 export const itemExamples: readonly unknown[] = [
   { ...envelope(1), kind: "user", text: "Add a test for the folder browser" },
+  {
+    ...envelope(1),
+    kind: "user",
+    text: "What is wrong here?",
+    attachments: [screenshot, logFile],
+  },
+  { ...envelope(1), kind: "user", text: "", attachments: [emptyFile] },
   { ...envelope(2, 4), kind: "thinking", text: "The browser lists folders.", streaming: false },
   {
     ...envelope(3, 9),
@@ -1564,6 +1646,15 @@ const timelineChanged = [
     items: [{ ...envelope(1), kind: "user", text: "Run the tests" }],
   },
 ];
+
+const attachmentsUpload = {
+  params: [
+    { name: "screenshot.png", size: 183204, transfer: 1 },
+    { name: "build.log", size: 20971520, transfer: 2147483647 },
+    { name: "empty.txt", size: 0, transfer: 7 },
+  ],
+  result: [{ attachment: screenshot }, { attachment: logFile }, { attachment: emptyFile }],
+};
 
 /** A reply with an error, for the examples. */
 const refusal = (id: number, code: string, message: string) => ({
@@ -2270,6 +2361,28 @@ const terminalRefusals = [
   refusal(710, "invalid_params", "The transfer 1 is already open on this connection"),
 ];
 
+const attachmentRefusals = [
+  refusal(850, "too_many_uploads", "This connection already has 4 uploads open, its most"),
+  refusal(851, "too_many_uploads", "The server already has 16 uploads open, its most"),
+  refusal(
+    852,
+    "storage_full",
+    "Attachments would take more than 2 GiB on this machine, and none can be removed to make room",
+  ),
+  refusal(853, "storage_full", "The disk is full, so the attachment could not be stored"),
+  refusal(854, "invalid_params", "An image is at most 5 MiB"),
+  refusal(855, "invalid_params", "The upload sent more bytes than it declared"),
+  refusal(856, "invalid_params", "The attachments of a message are at most 50 MiB together"),
+  refusal(857, "invalid_params", `The message names the attachment "${screenshotId}" twice`),
+  refusal(858, "timed_out", "The upload did not send all its bytes within 10 minutes"),
+  refusal(859, "internal", "The attachment could not be written"),
+  refusal(860, "not_found", `No attachment has the id "${screenshotId}"`),
+  refusal(861, "already_sent", `The attachment "${screenshotId}" is already on a message`),
+  refusal(862, "unsupported", 'The agent "claudecode" does not take images'),
+  refusal(863, "unsupported", 'The agent "claudecode" does not take files'),
+  refusal(864, "invalid_params", "The transfer 1 is already open on this connection"),
+];
+
 function requests(method: MethodName, firstId: number, params: readonly unknown[]) {
   return params.map((value, index) => ({
     type: "request",
@@ -2353,6 +2466,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("terminals.input", 760, terminalsInput.params),
     ...requests("terminals.resize", 770, terminalsResize.params),
     ...requests("terminals.close", 780, terminalsClose.params),
+    ...requests("attachments.upload", 790, attachmentsUpload.params),
     ...requests("sessions.worktree", 1100, sessionsWorktree.params),
     ...requests("worktrees.check", 1110, worktreesCheck.params),
     ...requests("worktrees.remove", 1120, worktreesRemove.params),
@@ -2405,6 +2519,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(760, terminalsInput.result),
     ...replies(770, terminalsResize.result),
     ...replies(780, terminalsClose.result),
+    ...replies(790, attachmentsUpload.result),
+    ...attachmentRefusals,
     ...replies(1100, sessionsWorktree.result),
     ...replies(1110, worktreesCheck.result),
     ...replies(1120, worktreesRemove.result),
@@ -3222,6 +3338,7 @@ export const methodExamples: Record<
   "terminals.input": terminalsInput,
   "terminals.resize": terminalsResize,
   "terminals.close": terminalsClose,
+  "attachments.upload": attachmentsUpload,
 };
 
 /** Example data of each event in the event table. */

@@ -300,3 +300,24 @@ describe("terminals on the server", () => {
     expect(Number(session)).toBe(hostPid);
   });
 });
+
+describe("uploads beside terminals", () => {
+  test("an upload on the transfer of an attached terminal is refused, and the terminal's output goes on", async () => {
+    await startTerminalServer();
+    const client = await terminalClient();
+    const project = await addProject(client, folder);
+    const terminal = await createTerminal(client, { project });
+    await attach(client, terminal.id, 4);
+    expect(
+      await refusal(
+        client.client.call("attachments.upload", { name: "notes.txt", size: 10, transfer: 4 }),
+      ),
+    ).toEqual({
+      code: errorCode.invalidParams,
+      message: "This connection already has an open transfer numbered 4.",
+    });
+    await input(client, terminal.id, "still here\r");
+    await client.waitForText(4, "got still here\r\nws$ ");
+    expect(existsSync(join(dataDir, "attachments"))).toBe(false);
+  });
+});

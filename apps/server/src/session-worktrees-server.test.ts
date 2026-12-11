@@ -130,9 +130,9 @@ describe("a session in a worktree, on a running server", () => {
   });
 });
 
-describe("migration 11", () => {
-  test("a database at version 10 is backed up and migrated, and its sessions have no worktree", async () => {
-    const old = await start("real-ten", serverEnvironment());
+describe("migration 12", () => {
+  test("a database at version 11 is backed up and migrated, and its sessions have no worktree", async () => {
+    const old = await start("real-eleven", serverEnvironment());
     await stop(old);
     const project = "4c1d2e3f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
     const sessions = [
@@ -141,7 +141,7 @@ describe("migration 11", () => {
     ];
     const dbPath = join(dataDir, "server.db");
     const db = new DatabaseSync(dbPath);
-    expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(10);
+    expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(11);
     db.prepare(
       "INSERT INTO projects (id, name, path, trust) VALUES (?, 'project', ?, 'trusted')",
     ).run(project, folder);
@@ -153,11 +153,11 @@ describe("migration 11", () => {
     db.close();
 
     const server = await start("sessions", serverEnvironment());
-    expect(server.stderr()).toContain("Running migration 11: add the worktrees of sessions");
+    expect(server.stderr()).toContain("Running migration 12: add the worktrees of sessions");
     const backups = readdirSync(join(dataDir, "backups"));
-    expect(backups).toEqual([expect.stringMatching(/^server-v10-\d{8}T\d{6}Z\.db$/)]);
+    expect(backups).toEqual([expect.stringMatching(/^server-v11-\d{8}T\d{6}Z\.db$/)]);
     const backup = new DatabaseSync(join(dataDir, "backups", backups[0] ?? ""), { readOnly: true });
-    expect(backup.prepare("PRAGMA user_version").get()?.user_version).toBe(10);
+    expect(backup.prepare("PRAGMA user_version").get()?.user_version).toBe(11);
     backup.close();
 
     const client = await connect();
@@ -169,7 +169,7 @@ describe("migration 11", () => {
       sessions.map((session) => [session, null]),
     );
     const stored = new DatabaseSync(dbPath, { readOnly: true });
-    expect(stored.prepare("PRAGMA user_version").get()?.user_version).toBe(11);
+    expect(stored.prepare("PRAGMA user_version").get()?.user_version).toBe(12);
     expect(stored.prepare("SELECT DISTINCT worktree_id FROM sessions").all()).toEqual([
       { worktree_id: null },
     ]);

@@ -136,6 +136,8 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
       compact: false,
       contextUsage: false,
       steer: false,
+      images: false,
+      files: false,
       commands: false,
     },
     listModels: async () => [],

@@ -231,6 +231,13 @@ export const errorCode = {
   terminalExited: "terminal_exited",
   /** A newer `files.search` on the same connection replaced this one. */
   superseded: "superseded",
+  /** The connection or the server already holds its most open uploads. */
+  tooManyUploads: "too_many_uploads",
+  /**
+   * The attachments would pass their store's limit with nothing left that may be removed, or the
+   * disk is full.
+   */
+  storageFull: "storage_full",
   /** The session's worktree is gone, or is no longer a linked worktree of its repository. */
   worktreeMissing: "worktree_missing",
   /** The session's worktree was removed, so the session runs no more turns. */

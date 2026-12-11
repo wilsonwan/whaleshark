@@ -7,6 +7,8 @@
  * It holds no logic for any real agent.
  */
 
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type { Answer, PermissionMode, QuestionAnswer } from "@whaleshark/protocol";
 import { maxOpenRequests } from "./requests.ts";
 
@@ -78,6 +80,24 @@ export interface Player {
   contextTokens(): number;
   /** Makes the conversation as small as a compaction leaves it. */
   compacted(): void;
+  /** The attachments of the message that started the turn. */
+  attachments: readonly FakeAttachment[];
+}
+
+export interface FakeAttachment {
+  kind: string;
+  name: string;
+  size: number;
+  path: string;
+}
+
+export function attachmentLines(attachments: readonly FakeAttachment[]): string {
+  return attachments
+    .map(({ kind, name, size, path }) => {
+      const digest = createHash("sha256").update(readFileSync(path)).digest("hex");
+      return `${kind} ${name} ${size} ${digest}`;
+    })
+    .join("\n");
 }
 
 export type Script = (player: Player) => Promise<void>;
@@ -178,9 +198,15 @@ function pieces(text: string, size: number): string[] {
   return result;
 }
 
-export async function takeSteered(player: Player, key: string, text: string): Promise<void> {
+export async function takeSteered(
+  player: Player,
+  key: string,
+  text: string,
+  attachments: readonly FakeAttachment[],
+): Promise<void> {
   await player.emit({ type: "message-taken", key });
-  await Item.add(player, agent(`Steered: ${text}`, false));
+  const lines = attachments.length > 0 ? `\n${attachmentLines(attachments)}` : "";
+  await Item.add(player, agent(`Steered: ${text}${lines}`, false));
 }
 
 const done = { type: "turn-ended", outcome: "done" };
@@ -636,6 +662,11 @@ export const scripts: Record<string, Script> = {
 
   async slow(player) {
     await slow(player);
+  },
+
+  async attachments(player) {
+    await Item.add(player, agent(attachmentLines(player.attachments), false));
+    await player.emit(done);
   },
 
   async steps(player) {

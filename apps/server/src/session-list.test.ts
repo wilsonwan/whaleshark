@@ -25,7 +25,7 @@ import {
   wakeCheckMs,
 } from "./sessions.ts";
 import { memoryDatabase } from "./test-connection.ts";
-import { MemoryProcesses, TestClock, testAdapter } from "./test-sessions.ts";
+import { MemoryProcesses, TestClock, testAdapter, testAttachments } from "./test-sessions.ts";
 
 const projectId = "3b9e1f4a-62c8-4d0e-a7b5-8c1d2e3f4a5b";
 const minute = 60_000;
@@ -93,6 +93,7 @@ function setup(
     processes: new MemoryProcesses(),
     idleCloseMs,
     maxQueued: options.maxQueued ?? maxQueued,
+    attachments: testAttachments(db, clock),
     models: new AgentModels({
       check: async () => ({ state: "ready", version: null }),
       environment: () => Promise.resolve({}),

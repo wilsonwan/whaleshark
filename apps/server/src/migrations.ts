@@ -165,12 +165,33 @@ export const migrations: readonly Migration[] = [
   },
   {
     number: 11,
+    name: "add the attachments table",
+    run(db) {
+      db.exec(`
+        CREATE TABLE attachments (
+          id TEXT NOT NULL PRIMARY KEY,
+          kind TEXT NOT NULL,
+          name TEXT NOT NULL,
+          size INTEGER NOT NULL,
+          media_type TEXT,
+          file TEXT NOT NULL,
+          state TEXT NOT NULL,
+          since INTEGER NOT NULL,
+          session_id TEXT,
+          entry_id TEXT,
+          position INTEGER
+        ) STRICT;
+        CREATE INDEX attachments_entry ON attachments (session_id, entry_id) WHERE entry_id IS NOT NULL;
+        CREATE INDEX attachments_since ON attachments (state, since);
+      `);
+    },
+  },
+  {
+    number: 12,
     name: "add the worktrees of sessions",
     run(db) {
-      // A worktree is recorded `creating` before it is made, with no session, so that a start cut
-      // by a crash is rolled back at the next start; it becomes `ready` when its session is
-      // inserted. `base` is the base as `sessions.start` was given it, as JSON, and `base_commit`
-      // the commit it resolved to. `removed` is when the server removed it.
+      // `session_id` is null while the worktree is `creating`. `base` is the base as
+      // `sessions.start` was given it, as JSON, and `base_commit` the commit it resolved to.
       db.exec(`
         CREATE TABLE worktrees (
           id TEXT NOT NULL PRIMARY KEY,
