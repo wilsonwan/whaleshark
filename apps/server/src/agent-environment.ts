@@ -5,7 +5,6 @@ import { describeExit, killProcessGroup } from "./agent-process.ts";
 import { osReason } from "./exit.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 
-/** The environment variables an agent's process starts with. */
 export type AgentEnvironment = Readonly<Record<string, string>>;
 
 /** Reads the environment that agents start with. It rejects with a reason for people. */
@@ -47,7 +46,6 @@ export function userShell(env: NodeJS.ProcessEnv, accountShell: () => string | u
 
 export interface LoginShellOptions {
   shell: string;
-  /** The environment the shell itself starts with. */
   env: NodeJS.ProcessEnv;
   folder: string;
   clock: SessionClock;
@@ -160,7 +158,6 @@ export const serverEnvironmentReader: EnvironmentReader = () =>
 
 export interface AgentEnvironmentsOptions {
   read: EnvironmentReader;
-  /** The environment to use when a read fails. */
   fallback: () => NodeJS.ProcessEnv;
   clock: SessionClock;
   log: (line: string) => void;

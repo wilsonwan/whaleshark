@@ -31,9 +31,7 @@ export const prompts = {
 } as const;
 
 export interface Timing {
-  /** How long one turn may take, in milliseconds. */
   turnMs: number;
-  /** How long a stopped turn has to end and settle, in milliseconds. */
   stopMs: number;
 }
 
@@ -660,11 +658,9 @@ export interface CheckOptions {
 const stopSignals = ["SIGINT", "SIGTERM"] as const;
 
 /**
- * Runs the real check: starts the production server on a temporary data folder with the
- * current environment, drives four turns of `claude-code` through the socket, stops the server
- * with SIGTERM, prints the report and deletes the temporary folder, also on failure and on
- * SIGINT or SIGTERM. Resolves with the exit code: 0 when every check passed, 1 when one failed
- * or the check could not run, 128 plus the signal's number when interrupted.
+ * Runs the real check and resolves with the exit code: 0 when every check passed, 1 when one
+ * failed or the check could not run, 128 plus the signal's number when interrupted. Its temporary
+ * folders are deleted also on failure and on SIGINT or SIGTERM.
  */
 export async function runClaudeCodeCheck(options: CheckOptions = {}): Promise<number> {
   const out = options.out ?? ((line) => console.log(line));

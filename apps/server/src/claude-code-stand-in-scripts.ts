@@ -1,12 +1,8 @@
 import { maxItemBytes } from "@whaleshark/protocol";
 
-// The messages' shapes follow the Agent SDK's published types.
-
-/** How the stand-in plays a script: what it writes, and how it waits. */
 export interface StandInPlayer {
   /** Writes one stream message, as one JSON line. */
   write(message: unknown): Promise<void>;
-  /** Writes one line as it is. */
   writeLine(line: string): Promise<void>;
   /** Waits. It throws when the turn is interrupted, unless the script ignores interrupts. */
   sleep(ms: number): Promise<void>;
@@ -16,11 +12,8 @@ export interface StandInPlayer {
   next(prefix: string): string;
   /** A UUID no other of the program has. */
   uuid(): string;
-  /** The version the program was started with. */
   readonly version: string;
-  /** The program's working folder. */
   readonly folder: string;
-  /** The names of the program's environment variables. */
   readonly environmentNames: readonly string[];
 }
 
@@ -65,11 +58,9 @@ export const slowStart = "Working";
 export const slowPiece = " and working";
 export const slowPieces = 600;
 
-/** The size of the text the `flood` script streams. */
 export const floodBytes = 64 * 1024 * 1024;
 const floodDeltaChars = 16 * 1024;
 
-/** The output of the command the `flood` script runs. */
 export function floodOutput(): string {
   const lines: string[] = [];
   let total = 0;
@@ -98,13 +89,10 @@ export const editPatchLines = [
 export const mcpText = "Found one note about the stand-in.";
 export const todoText = "Todos have been modified successfully.";
 
-/** One tool call of a script, and what comes back for it. */
 interface ToolCall {
   name: string;
   input: Record<string, unknown>;
-  /** The result's text, as the model sees it. */
   text: string;
-  /** The tool's own structured result. */
   structured?: unknown;
   isError?: boolean;
 }
@@ -703,7 +691,6 @@ export const standInScripts: Record<string, StandInScript> = {
   },
 };
 
-/** The scripts that ignore an interrupt. */
 export const deafScripts: ReadonlySet<string> = new Set(["deaf"]);
 
 /** The name of the script a message plays: its first word, or `default`. */
