@@ -608,6 +608,9 @@ describe("a client that does not read", () => {
     // A doubled total would break this bound.
     expect(peak - before).toBeLessThan(manySlowClientsMemoryBound);
     expect(slowestPing).toBeLessThan(2000);
+    // The floods still running are stopped rather than waited for: twenty at once take long on a
+    // slow machine. Each stop replies once its turn has settled.
+    await Promise.all(sessions.map((session) => reader.client.call("sessions.stop", { session })));
     for (const session of sessions) await settled(reader, session, 0);
     expect(await reader.client.call("ping")).toEqual({});
     expect(server.child.exitCode).toBeNull();
