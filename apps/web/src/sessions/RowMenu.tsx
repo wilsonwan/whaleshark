@@ -74,7 +74,7 @@ export function RowMenuItems({
         </MenuItem>
       )}
       {section === "sessions" ? (
-        <MenuSubmenu label="Snooze" icon={<AlarmClock />}>
+        <MenuSubmenu label="Snooze" icon={<AlarmClock />} disabled={busy}>
           {snoozeChoices.map((choice) => (
             <MenuItem
               key={choice.label}

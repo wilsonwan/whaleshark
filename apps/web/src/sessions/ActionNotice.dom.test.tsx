@@ -168,18 +168,16 @@ describe("the notice of a failed row action", () => {
     await choose("Row", "Pin", user);
     fireEvent.contextMenu(row("Row"), { clientX: 40, clientY: 80 });
     await screen.findByRole("menu");
-    const items = screen.getAllByRole("menuitem").filter((item) => item.textContent !== "Snooze");
+    const items = screen.getAllByRole("menuitem");
     expect(items.map((item) => item.textContent?.replace(/F2$/, ""))).toEqual([
       "Pin",
       "Rename",
       "Mark as unread",
+      "Snooze",
       "Archive",
     ]);
     for (const item of items) expect(item.getAttribute("aria-disabled")).toBe("true");
-    await user.click(screen.getByRole("menuitem", { name: "Snooze" }));
-    const later = await screen.findByRole("menuitem", { name: "For 1 hour" });
-    expect(later.getAttribute("aria-disabled")).toBe("true");
-    await user.keyboard("{Escape}{Escape}");
+    await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
     fireEvent.keyDown(row("Row"), { key: "F2" });
     expect(screen.queryByRole("textbox", { name: "Session title" })).toBeNull();
