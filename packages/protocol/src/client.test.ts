@@ -146,7 +146,7 @@ describe("client connection", () => {
       concat(
         encodeMessage({ type: "event", name: "something.new", data: { sequence: 1 } }),
         encodeFrame(0x01, new TextEncoder().encode('{"type":"something-new","x":1}')),
-        encodeFrame(0x02, new Uint8Array([9, 9])),
+        encodeFrame(0x7f, new Uint8Array([9, 9])),
         encodeMessage({ type: "request", id: 5, method: "client.ask" }),
         encodeMessage({ type: "reply", id: 999, result: {} }),
         encodeMessage({ type: "reply", id: 1, result: {} }),

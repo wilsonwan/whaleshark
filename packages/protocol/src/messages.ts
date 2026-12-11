@@ -173,6 +173,16 @@ export const errorCode = {
   engineFailed: "engine_failed",
   /** The speech engine did not answer within its time limit, and was ended. */
   engineTimeout: "engine_timeout",
+  /** No terminal host could be started or reached. */
+  terminalsUnavailable: "terminals_unavailable",
+  /** The target or the machine already holds its most terminals. */
+  tooManyTerminals: "too_many_terminals",
+  /** The connection or the server already holds its most terminal transfers. */
+  tooManyAttachments: "too_many_attachments",
+  /** The terminal already holds its most input, or the server its most waits, and took none. */
+  terminalBusy: "terminal_busy",
+  /** The terminal is not running, so it takes no input or resize, and a lost one has no screen. */
+  terminalExited: "terminal_exited",
 } as const;
 
 /** The `bye` reasons of this version. The set is open: a reader treats any other as a closing. */

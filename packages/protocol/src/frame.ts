@@ -5,6 +5,8 @@ export const preamble: Uint8Array = new TextEncoder().encode("WHALESHARK\n");
 export const frameKind = {
   /** One JSON object as UTF-8 text. */
   message: 0x01,
+  /** A transfer number, then bytes of that transfer. See `encodeDataFrame`. */
+  data: 0x02,
 } as const;
 
 /** The most bytes a frame may declare after the peer's hello was accepted: 16 MiB. */
@@ -39,6 +41,47 @@ export function encodeFrame(kind: number, body: Uint8Array, limit = maxFrameLeng
   bytes[frameHeaderLength] = kind;
   bytes.set(body, frameHeaderLength + 1);
   return bytes;
+}
+
+/** The largest transfer number: it is four bytes, unsigned. */
+export const maxTransfer = 0xffff_ffff;
+
+/** The most bytes of data one data frame holds: 1 MiB. */
+export const maxDataBytes = 1_048_576;
+
+/** The size of the transfer number that starts a data frame's body. */
+const transferLength = 4;
+
+/**
+ * Encodes a data frame: the transfer number, four bytes unsigned big-endian, then the data. Throws
+ * a RangeError for a transfer outside 1 to 4,294,967,295, and for no data or more than
+ * `maxDataBytes` bytes of it.
+ */
+export function encodeDataFrame(transfer: number, data: Uint8Array): Uint8Array {
+  if (!Number.isInteger(transfer) || transfer < 1 || transfer > maxTransfer) {
+    throw new RangeError(`A transfer number is from 1 to ${maxTransfer}, not ${transfer}`);
+  }
+  if (data.length < 1 || data.length > maxDataBytes) {
+    throw new RangeError(`A data frame holds 1 to ${maxDataBytes} bytes, not ${data.length}`);
+  }
+  const body = new Uint8Array(transferLength + data.length);
+  new DataView(body.buffer).setUint32(0, transfer);
+  body.set(data, transferLength);
+  return encodeFrame(frameKind.data, body);
+}
+
+/**
+ * Reads the body of a data frame. Returns undefined when it is under 5 bytes, has a transfer of 0,
+ * or holds more than `maxDataBytes` bytes of data. The data is a view of `body`, not a copy.
+ */
+export function decodeDataBody(
+  body: Uint8Array,
+): { transfer: number; data: Uint8Array } | undefined {
+  if (body.length <= transferLength || body.length - transferLength > maxDataBytes)
+    return undefined;
+  const transfer = new DataView(body.buffer, body.byteOffset, body.byteLength).getUint32(0);
+  if (transfer === 0) return undefined;
+  return { transfer, data: body.subarray(transferLength) };
 }
 
 /** Why a stream cannot be read any further. */

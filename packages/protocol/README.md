@@ -10,7 +10,7 @@ Each side of a connection sends a byte stream: the preamble, then frames. The st
 
 - **Preamble.** The 11 bytes of the ASCII text `WHALESHARK` followed by a line feed (`0x0A`). Each side sends it first. A receiver closes a stream that does not start with it, without a `bye`.
 - **Frame.** A 4-byte unsigned big-endian length `N`, then `N` bytes: one byte for the frame's kind, then `N - 1` bytes of body.
-- **Kinds.** Kind `0x01` is a message: its body is one JSON object as UTF-8 text, with no byte order mark. A receiver skips a frame of any other kind, whole, and keeps reading. A sender sends another kind only after both sides announced the feature flag that defines it. No other kind is defined yet.
+- **Kinds.** Kind `0x01` is a message: its body is one JSON object as UTF-8 text, with no byte order mark. A receiver skips a frame of any other kind, whole, and keeps reading. Kind `0x02` is data, defined in "Terminals" below. A sender sends any other kind only after both sides announced the feature flag that defines it. No other kind is defined yet.
 - **Limits.** `N` is at least 1 and at most 16,777,216 (16 MiB). Until a peer's hello has been accepted, `N` is at most 65,536 (64 KiB). A receiver rejects a length out of bounds as soon as it has read the 4 bytes, without waiting for the body.
 
 A receiver holds at most one incomplete frame per connection, and its memory grows with the bytes that have arrived, never with the length a header declares.
@@ -64,6 +64,11 @@ Every message is a JSON object with a string `type`. Unknown fields are ignored 
 | `dictation_busy`         | A `dictation.deleteModel` of the model a running dictation holds.                                                                                                                                                                                                                                                    |
 | `engine_failed`          | The speech engine failed, or its process ended.                                                                                                                                                                                                                                                                      |
 | `engine_timeout`         | The speech engine passed its time limit for a call, and was ended.                                                                                                                                                                                                                                                   |
+| `terminals_unavailable`  | No terminal host could be started or reached. The message says why.                                                                                                                                                                                                                                                  |
+| `too_many_terminals`     | A `terminals.create` when the target holds 8 terminals or the machine holds 32.                                                                                                                                                                                                                                      |
+| `too_many_attachments`   | A `terminals.attach` when the connection holds 16 transfers or the server holds 256.                                                                                                                                                                                                                                 |
+| `terminal_busy`          | A `terminals.input` when the terminal already holds 1 MiB of input it has not taken, or a wait on a terminal when the server holds 16.                                                                                                                                                                               |
+| `terminal_exited`        | A `terminals.input` or `terminals.resize` for a terminal that is not running, or a `terminals.attach` for a lost one.                                                                                                                                                                                                |
 
 Every `message` is written for people, and names the folder where there is one.
 
@@ -714,6 +719,59 @@ The dictation state has these fields:
 - `gpu`: its `state` is `available`; `none` when the library reports no GPU; or `failed` with the remembered `message`, when a GPU failure is remembered and the CPU is used instead.
 
 A model id that is not in the list is `invalid_params`. A model id is at most 64 lowercase letters, digits, dots and hyphens, starting with a letter.
+
+## Terminals
+
+A server runs shells on its machine, in terminals that go on running when every client has closed and when the server restarts. A client lists them, creates them, attaches to see a terminal's screen and its output, types into them, resizes them and closes them. Output travels in data frames, not in messages.
+
+| Method             | Params                                                                                     | Result                                                                              |
+| ------------------ | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
+| `terminals.list`   | `target`: optional, a project or a session, as in `git.status`. `watch`: optional boolean. | `terminals`: every terminal, or the target's, oldest first.                         |
+| `terminals.create` | `target`, `cols`, `rows`.                                                                  | `terminal`: the new one.                                                            |
+| `terminals.attach` | `terminal`: its id. `transfer`: a transfer number the client chooses.                      | `terminal`, `offset` and `snapshotBytes`. A snapshot and the output follow as data. |
+| `terminals.detach` | `transfer`.                                                                                | An empty object, also for a transfer the connection does not have.                  |
+| `terminals.input`  | `terminal`, `data`: text of 1 to 65,536 bytes as UTF-8, with no lone surrogate.            | An empty object, once the host has taken it.                                        |
+| `terminals.resize` | `terminal`, `cols`, `rows`.                                                                | `terminal`. The last resize wins, whichever client sends it.                        |
+| `terminals.close`  | `terminal`.                                                                                | An empty object. The shell is hung up and the terminal is removed from the list.    |
+
+| Event               | Data                                                                                                      |
+| ------------------- | --------------------------------------------------------------------------------------------------------- |
+| `terminals.changed` | `terminal`: the whole terminal, after any change to it. Sent to a connection that listed with `watch`.    |
+| `terminals.removed` | `terminal`: the id of a closed terminal. Sent to a connection that listed with `watch`.                   |
+| `terminals.resync`  | `transfer`, `offset`, `snapshotBytes`: a new snapshot and the output after it follow, as after an attach. |
+
+A terminal has `id` (1 to 64 ASCII letters, digits and hyphens), `target`, `name` (`Terminal 3`), `title` (the title its programs set, or `null`), `folder` (the real path it started in), `startedBy` (`user` or `agent`), `cols`, `rows`, `state` (`running`, `exited` or `lost`), `exit` (`code` and `signal`, each possibly `null`, present exactly when the state is `exited`), `offset` (the bytes of output printed since the shell started), `agentInputAt` (milliseconds since the epoch, or `null`) and `createdAt`. A `terminals.list` with `watch: true` subscribes the connection to the events above. There is no cursor: a client that reconnects lists again. Every terminal method answers `not_found` for an id the server does not know.
+
+### The data frame
+
+Kind `0x02`. Its body is a transfer number, 4 bytes unsigned big-endian, from 1 to 4,294,967,295, then 1 to 1,048,576 bytes of data. A frame whose body is shorter than 5 bytes, has a transfer of 0, or holds more than 1,048,576 bytes of data is invalid. A receiver that does not know the kind skips it, as for any unknown kind. `encodeDataFrame` and `decodeDataBody` in `src/frame.ts` write and read it.
+
+- A client chooses a transfer number. It is unique among the connection's open transfers, and may be used again once its transfer ends. Two attaches on one connection with the same number: the second is `invalid_params`.
+- This version's server sends data frames, and the client receives them. A server skips a data frame it receives.
+- `ClientConnection` calls its `onData(transfer, data)` option with each data frame, in order with the events. A client without it skips data frames. With it, an invalid data frame is a protocol error.
+
+### Attaching
+
+`terminals.attach` registers the transfer for the terminal on that connection. The reply gives `offset`, the terminal's output offset at the moment of the snapshot, and `snapshotBytes`, at most 4 MiB. On the connection, in this order, come the reply, then the snapshot as `snapshotBytes` bytes in data frames of at most 64 KiB, then the terminal's output from `offset` on in data frames of at most 64 KiB, as it comes. A client resets its view, writes the snapshot, then writes what follows. Nothing is lost or repeated between them. An `exited` terminal can be attached, and shows its last screen; a `lost` one answers `terminal_exited`. Several clients may attach to one terminal, and one connection may attach to it more than once, each with its own transfer number. `terminals.detach`, or the end of the connection, ends a transfer.
+
+### Resync
+
+While a connection holds more than 1 MiB of unsent output, the server sends it no more terminal output, and holds none for it. When it falls below 256 KiB, the server sends the `terminals.resync` event for each transfer that missed output, then a new snapshot and the output after it, as after an attach. A client treats it as a new attach of the same transfer: it resets its view, writes the snapshot, then the output.
+
+### Limits and errors
+
+| Limit                    | Value                                |
+| ------------------------ | ------------------------------------ |
+| Terminals per target     | 8                                    |
+| Terminals on the machine | 32                                   |
+| Columns, rows            | 20 to 400, 5 to 200                  |
+| One input                | 65,536 bytes                         |
+| A title                  | 200 characters                       |
+| A snapshot               | 4 MiB                                |
+| Output in one data frame | 64 KiB                               |
+| Open transfers           | 16 per connection, 256 on the server |
+
+A size out of bounds is `invalid_params`. Over a limit of terminals, `terminals.create` answers `too_many_terminals`, and over a limit of transfers, `terminals.attach` answers `too_many_attachments`. `exited` and `lost` terminals count until closed. The other codes are `terminals_unavailable`, `terminal_busy` and `terminal_exited`, in "Error codes". A message never carries a path, a command, an environment value or anything the shell printed.
 
 ## Growth
 
