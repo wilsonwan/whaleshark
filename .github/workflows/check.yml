@@ -97,6 +97,36 @@ jobs:
           BUILD_ID: ${{ github.sha }}
         run: pnpm bundle:server --build "${BUILD_ID:0:12}"
       - run: pnpm check:bundle
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: whaleshark-server-linux-x64
+          path: apps/server/dist/bundle/whaleshark-server-*-linux-x64.tar.gz
+          retention-days: 7
+          if-no-files-found: error
+  bundle-arm64:
+    needs: changes
+    if: needs.changes.outputs.bundle == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/whaleshark-build/node
+          key: node-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/server/node-runtime.json') }}
+      - env:
+          BUILD_ID: ${{ github.sha }}
+        run: pnpm bundle:server --platform linux-arm64 --build "${BUILD_ID:0:12}"
+      - run: pnpm check:bundle
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: whaleshark-server-linux-arm64
+          path: apps/server/dist/bundle/whaleshark-server-*-linux-arm64.tar.gz
+          retention-days: 7
+          if-no-files-found: error
   android:
     needs: changes
     if: needs.changes.outputs.android == 'true'
@@ -122,7 +152,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
   gate:
-    needs: [changes, lint, test, build, bundle, android]
+    needs: [changes, lint, test, build, bundle, bundle-arm64, android]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2

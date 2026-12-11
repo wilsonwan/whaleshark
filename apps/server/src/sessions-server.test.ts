@@ -744,8 +744,10 @@ describe("the production entry", () => {
       if (seen.has(file)) return;
       seen.add(file);
       const source = readFileSync(join(import.meta.dirname, file), "utf8");
-      for (const match of source.matchAll(/^import [^;]*? from "(\.\.?\/[^"]+)";$/gms))
-        visit(join(dirname(file), match[1] as string));
+      for (const match of source.matchAll(
+        /^import [^;]*? from "(\.\.?\/[^"]+)";$|\bimport\("(\.\.?\/[^"]+)"\)/gms,
+      ))
+        visit(join(dirname(file), (match[1] ?? match[2]) as string));
     };
     visit("main.ts");
     expect(seen.has("cli.ts")).toBe(true);

@@ -23,6 +23,10 @@ export const maxPathBytes = 512;
 export const maxManifestBytes = 4 * 1024 * 1024;
 /** The version becomes the name of a folder. */
 export const maxVersionBytes = 64;
+export const maxDatabaseVersion = 100_000;
+
+export const bundleArchs = ["x64", "arm64"] as const;
+export type BundleArch = (typeof bundleArchs)[number];
 
 const maxShownPath = 200;
 const readChunkBytes = 1024 * 1024;
@@ -37,35 +41,59 @@ export interface BundleFile {
 export interface BundleManifest {
   version: string;
   platform: "linux";
-  arch: "x64";
+  arch: BundleArch;
   /** The version of the bundle's Node, such as `26.15.0`. */
   node: string;
   protocol: number;
+  /**
+   * The schema number of the newest migration the bundle's server knows. Absent in bundles built
+   * before the field existed.
+   */
+  database?: number;
   /** The server's entry, one of `files`. */
   entry: string;
   /** Every file of the bundle but the manifest itself. */
   files: BundleFile[];
 }
 
+/** Checks a bundle's version and returns it. Throws an Error that names `what` and the problem. */
+export function checkBundleVersion(value: unknown, what: string): string {
+  if (typeof value !== "string") throw new Error(`${what} is not a string`);
+  if (Buffer.byteLength(value) > maxVersionBytes) {
+    throw new Error(`${what} is longer than ${maxVersionBytes} bytes`);
+  }
+  if (parseVersion(value) === undefined) {
+    throw new Error(`${what} ${quote(value)} is not a version`);
+  }
+  return value;
+}
+
 /** Throws an Error that names the first problem. */
 export function parseManifest(value: unknown): BundleManifest {
   const record = asRecord(value, "The manifest");
-  const version = record.version;
-  if (typeof version !== "string") throw new Error("The manifest has no version");
-  if (Buffer.byteLength(version) > maxVersionBytes) {
-    throw new Error(`The manifest's version is longer than ${maxVersionBytes} bytes`);
-  }
-  if (parseVersion(version) === undefined) {
-    throw new Error(`The manifest's version ${quote(version)} is not a version`);
-  }
+  if (record.version === undefined) throw new Error("The manifest has no version");
+  const version = checkBundleVersion(record.version, "The manifest's version");
   if (record.platform !== "linux") throw new Error("The manifest's platform is not linux");
-  if (record.arch !== "x64") throw new Error("The manifest's arch is not x64");
+  const arch = bundleArchs.find((candidate) => candidate === record.arch);
+  if (arch === undefined) throw new Error("The manifest's arch is not x64 or arm64");
   if (typeof record.node !== "string" || !/^[0-9]+\.[0-9]+\.[0-9]+$/.test(record.node)) {
     throw new Error("The manifest's node is not a Node version");
   }
   const protocol = record.protocol;
   if (typeof protocol !== "number" || !Number.isSafeInteger(protocol) || protocol < 1) {
     throw new Error("The manifest's protocol is not a protocol major version");
+  }
+  const database = record.database;
+  if (
+    database !== undefined &&
+    (typeof database !== "number" ||
+      !Number.isSafeInteger(database) ||
+      database < 1 ||
+      database > maxDatabaseVersion)
+  ) {
+    throw new Error(
+      `The manifest's database is not a whole number from 1 to ${maxDatabaseVersion}`,
+    );
   }
   const entry = record.entry;
   if (typeof entry !== "string") throw new Error("The manifest has no entry");
@@ -95,9 +123,10 @@ export function parseManifest(value: unknown): BundleManifest {
   return {
     version,
     platform: "linux",
-    arch: "x64",
+    arch,
     node: record.node,
     protocol,
+    ...(database === undefined ? {} : { database }),
     entry,
     files,
   };
@@ -170,11 +199,13 @@ function readBounded(path: string, max: number): Buffer {
 }
 
 /**
- * The SHA-256 of a file, as hex. The file is opened without following a symbolic link, and read
- * only up to `size` bytes. Returns undefined when it holds more.
+ * The SHA-256 of a file, as hex. A path is opened without following a symbolic link; an open
+ * descriptor is read from its current offset and left open. The file is read only up to `size`
+ * bytes. Returns undefined when it holds more.
  */
-export function hashFile(path: string, size: number): string | undefined {
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+export function hashFile(file: string | number, size: number): string | undefined {
+  const fd =
+    typeof file === "number" ? file : openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const hash = createHash("sha256");
     const buffer = Buffer.alloc(Math.min(readChunkBytes, size + 1));
@@ -188,7 +219,7 @@ export function hashFile(path: string, size: number): string | undefined {
     }
     return hash.digest("hex");
   } finally {
-    closeSync(fd);
+    if (typeof file !== "number") closeSync(fd);
   }
 }
 

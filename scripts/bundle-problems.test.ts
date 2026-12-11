@@ -3,6 +3,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import { bundleProblem, foreignHeaderProblem } from "./bundle-problems.ts";
+import { bundlePlatforms } from "./server-bundle.ts";
+
+const x64 = bundlePlatforms["linux-x64"];
+const arm64 = bundlePlatforms["linux-arm64"];
 
 let dir: string;
 beforeEach(() => {
@@ -36,36 +40,36 @@ const good = {
 
 test("a bundle of a Linux x64 program, its code and the kept packages has no problem", () => {
   put(good);
-  expect(bundleProblem(dir)).toBeUndefined();
+  expect(bundleProblem(dir, x64)).toBeUndefined();
 });
 
 test("a symbolic link is a problem", () => {
   put(good);
   symlinkSync("/bin/sh", join(dir, "lib", "link.js"));
-  expect(bundleProblem(dir)).toMatch(/lib\/link\.js.* is a symbolic link/);
+  expect(bundleProblem(dir, x64)).toMatch(/lib\/link\.js.* is a symbolic link/);
 });
 
 test("a package the bundle does not keep is a problem", () => {
   put({ ...good, "node_modules/left-pad/package.json": "{}" });
-  expect(bundleProblem(dir)).toContain("package left-pad, which the bundle does not keep");
+  expect(bundleProblem(dir, x64)).toContain("package left-pad, which the bundle does not keep");
 });
 
 test("a scoped package the bundle does not keep is a problem", () => {
   put({ ...good, "node_modules/@koromix/koffi-darwin-arm64/package.json": "{}" });
-  expect(bundleProblem(dir)).toContain("@koromix/koffi-darwin-arm64");
+  expect(bundleProblem(dir, x64)).toContain("@koromix/koffi-darwin-arm64");
 });
 
 test("a nested node_modules folder is a problem", () => {
   put({ ...good, "node_modules/koffi/node_modules/koffi/package.json": "{}" });
-  expect(bundleProblem(dir)).toContain("nested node_modules");
+  expect(bundleProblem(dir, x64)).toContain("nested node_modules");
 });
 
 test("a file outside the layout is a problem", () => {
   put({ ...good, "README.md": "text" });
-  expect(bundleProblem(dir)).toContain("README.md is not part of a bundle's layout");
+  expect(bundleProblem(dir, x64)).toContain("README.md is not part of a bundle's layout");
   rmSync(join(dir, "README.md"));
   put({ "lib/sub/chunk.js": "export {};" });
-  expect(bundleProblem(dir)).toContain("lib/sub/chunk.js");
+  expect(bundleProblem(dir, x64)).toContain("lib/sub/chunk.js");
 });
 
 test.each([
@@ -77,12 +81,12 @@ test.each([
   "node_modules/koffi/build/ia32/koffi.node",
 ])("a folder that names another platform is a problem: %s", (path) => {
   put({ ...good, [path]: "not a program" });
-  expect(bundleProblem(dir)).toContain("names another platform");
+  expect(bundleProblem(dir, x64)).toContain("names another platform");
 });
 
 test("folders named for Linux x64 are not a problem", () => {
   put({ ...good, "node_modules/koffi/build/linux_x64/koffi.node": "text" });
-  expect(bundleProblem(dir)).toBeUndefined();
+  expect(bundleProblem(dir, x64)).toBeUndefined();
 });
 
 test.each([
@@ -94,15 +98,15 @@ test.each([
   ["a 32-bit macOS binary", Buffer.from("feedface00000007", "hex"), "macOS"],
 ])("%s is a problem", (_name, content, message) => {
   put({ ...good, "node_modules/koffi/native.node": content });
-  const problem = bundleProblem(dir);
+  const problem = bundleProblem(dir, x64);
   expect(problem).toContain("node_modules/koffi/native.node");
   expect(problem).toContain(message);
 });
 
 test("a short file and a text file are not a problem", () => {
-  expect(foreignHeaderProblem(Buffer.from("abc"))).toBeUndefined();
-  expect(foreignHeaderProblem(Buffer.alloc(0))).toBeUndefined();
-  expect(foreignHeaderProblem(Buffer.from("#!/bin/sh\necho hello\n"))).toBeUndefined();
+  expect(foreignHeaderProblem(Buffer.from("abc"), x64)).toBeUndefined();
+  expect(foreignHeaderProblem(Buffer.alloc(0), x64)).toBeUndefined();
+  expect(foreignHeaderProblem(Buffer.from("#!/bin/sh\necho hello\n"), x64)).toBeUndefined();
 });
 
 test("a bundle over the size limit fails and lists the ten largest files", () => {
@@ -111,8 +115,8 @@ test("a bundle over the size limit fails and lists the ten largest files", () =>
     files[`lib/file-${String(index).padStart(2, "0")}.js`] = Buffer.alloc(index * 10, "a");
   }
   put({ ...good, ...files });
-  expect(bundleProblem(dir, 5000)).toBeUndefined();
-  const problem = bundleProblem(dir, 500) ?? "";
+  expect(bundleProblem(dir, x64, 5000)).toBeUndefined();
+  const problem = bundleProblem(dir, x64, 500) ?? "";
   expect(problem).toContain("over the limit of 500");
   const listed = problem.split("\n").slice(1);
   expect(listed).toHaveLength(10);
@@ -124,6 +128,50 @@ test("a bundle of exactly the limit passes", () => {
   const files = { ...good, "lib/data.js": Buffer.alloc(100, "a") };
   put(files);
   const total = Object.values(files).reduce((sum, content) => sum + Buffer.byteLength(content), 0);
-  expect(bundleProblem(dir, total)).toBeUndefined();
-  expect(bundleProblem(dir, total - 1)).toContain("over the limit");
+  expect(bundleProblem(dir, x64, total)).toBeUndefined();
+  expect(bundleProblem(dir, x64, total - 1)).toContain("over the limit");
+});
+
+const goodArm64 = {
+  node: elf({ machine: 0xb7 }),
+  "NODE-LICENSE": "licence",
+  "package.json": "{}",
+  "bundle.json": "{}",
+  "lib/main.js": "export {};",
+  "node_modules/koffi/package.json": "{}",
+  "node_modules/@koromix/koffi-linux-arm64/linux_arm64/koffi.node": elf({ machine: 0xb7 }),
+  "node_modules/@transcribe-cpp/linux-arm64-cpu-vulkan/libengine.so": elf({ machine: 0xb7 }),
+  "node_modules/node-pty/prebuilds/linux-arm64/pty.node": elf({ machine: 0xb7 }),
+};
+
+test("a bundle of a Linux arm64 program and its packages has no problem as an arm64 bundle", () => {
+  put(goodArm64);
+  expect(bundleProblem(dir, arm64)).toBeUndefined();
+});
+
+test("an arm64 bundle is not an x64 bundle, and an x64 bundle is not an arm64 bundle", () => {
+  put(goodArm64);
+  expect(bundleProblem(dir, x64)).toContain("@koromix/koffi-linux-arm64");
+  rmSync(dir, { recursive: true });
+  put(good);
+  expect(bundleProblem(dir, arm64)).toContain("@koromix/koffi-linux-x64");
+});
+
+test("an x86-64 ELF file is a problem in an arm64 bundle, naming both", () => {
+  put({ ...goodArm64, "node_modules/koffi/native.node": elf() });
+  expect(bundleProblem(dir, arm64)).toBe(
+    "node_modules/koffi/native.node is an ELF file for machine 62, not AArch64",
+  );
+});
+
+test.each([
+  "node_modules/node-pty/prebuilds/linux-x64/pty.node",
+  "node_modules/koffi/build/x86_64/koffi.node",
+  "node_modules/koffi/build/amd64/koffi.node",
+  "node_modules/koffi/build/musl_arm64/koffi.node",
+  "node_modules/koffi/build/armv7l/koffi.node",
+  "node_modules/koffi/build/darwin-arm64/koffi.node",
+])("a folder that names another platform is a problem in an arm64 bundle: %s", (path) => {
+  put({ ...goodArm64, [path]: "not a program" });
+  expect(bundleProblem(dir, arm64)).toContain("names another platform");
 });

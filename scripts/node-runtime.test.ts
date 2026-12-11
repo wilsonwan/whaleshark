@@ -15,6 +15,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { serverPlatforms } from "../apps/server/src/bundle/release.ts";
 import { withTimeout } from "../apps/server/src/test-support.ts";
 import {
   ensureArchive,
@@ -63,11 +64,14 @@ test("the pinned Node version is the one in .node-version", () => {
   expect(readNodeRuntime().version).toBe(pinned);
 });
 
-test("the pinned archive is on nodejs.org and has a SHA-256 for linux-x64", () => {
+test("the pinned archives are on nodejs.org, one for each platform the server is built for", () => {
   const runtime = readNodeRuntime(nodeRuntimePath);
-  expect(runtime.platforms["linux-x64"]?.url).toBe(
-    `https://nodejs.org/dist/v${runtime.version}/node-v${runtime.version}-linux-x64.tar.xz`,
-  );
+  expect(Object.keys(runtime.platforms).sort()).toEqual([...serverPlatforms].sort());
+  for (const platform of serverPlatforms) {
+    expect(runtime.platforms[platform]?.url).toBe(
+      `https://nodejs.org/dist/v${runtime.version}/node-v${runtime.version}-${platform}.tar.xz`,
+    );
+  }
 });
 
 test.each([

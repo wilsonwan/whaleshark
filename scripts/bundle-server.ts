@@ -1,33 +1,23 @@
-import { parseArgs } from "node:util";
-import { buildIdPattern } from "../apps/server/src/bundle/version.ts";
 import { nodeCacheDir, readNodeRuntime } from "./node-runtime.ts";
-import { buildServerBundle, checkoutRoot, defaultBundleDir, platformKey } from "./server-bundle.ts";
+import { buildServerBundle, bundleDir, checkoutRoot, parseBundleArgs } from "./server-bundle.ts";
 
-const usage = "Usage: node scripts/bundle-server.ts [--build <id>]";
-
-let buildId: string | undefined;
-try {
-  ({
-    values: { build: buildId },
-  } = parseArgs({ options: { build: { type: "string" } }, strict: true, allowPositionals: false }));
-} catch (error) {
-  console.error(`${(error as Error).message}\n${usage}`);
-  process.exit(2);
-}
-
-if (buildId !== undefined && !buildIdPattern.test(buildId)) {
-  console.error(`The build id is 1 to 40 characters of 0-9, A-Z, a-z, . and -\n${usage}`);
+const args = parseBundleArgs(process.argv.slice(2));
+if (typeof args === "string") {
+  console.error(
+    `${args}\nUsage: node scripts/bundle-server.ts [--platform linux-x64|linux-arm64] [--build <id>]`,
+  );
   process.exit(2);
 }
 
 const runtime = readNodeRuntime();
-const download = runtime.platforms[platformKey];
-if (!download) throw new Error(`node-runtime.json has no ${platformKey}`);
+const download = runtime.platforms[args.platform];
+if (!download) throw new Error(`node-runtime.json has no ${args.platform}`);
 try {
   const result = await buildServerBundle({
     checkout: checkoutRoot,
-    outDir: defaultBundleDir,
-    buildId,
+    outDir: bundleDir(args.platform),
+    platform: args.platform,
+    buildId: args.buildId,
     node: { ...download, version: runtime.version },
     cacheDir: nodeCacheDir(),
     log: console.log,
@@ -35,6 +25,7 @@ try {
   console.log(
     `Built ${result.dir}: version ${result.version}, ${result.manifest.files.length + 1} files`,
   );
+  console.log(`Packed ${result.tarball}`);
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
