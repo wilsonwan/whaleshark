@@ -2,9 +2,10 @@
   The smoke check's side in the page. It runs in the preload's isolated world. It rejects
   when the shell does not render with its window controls and the sample sessions, a bundled
   font does not load, the canvas does not follow the system colour scheme, the Markdown
-  sample session does not draw its highlighted code, or the long sample session does not page
-  in older items without moving what is on screen. The preload fails the run on any content
-  security policy violation.
+  sample session does not draw its highlighted code, the tool call sample session does not draw
+  its tool lines and highlighted edit diffs or open a tool line's details, or the long sample
+  session does not page in older items without moving what is on screen. The preload fails the
+  run on any content security policy violation.
 */
 
 export interface SmokeChannel {
@@ -28,6 +29,9 @@ export const sampleRowTitle = "Release checklist v0.0.1";
 
 /** The sample session that shows every Markdown element and highlighted code. */
 export const markdownRowTitle = "Audit WebSocket reconnects";
+
+/** The sample session with edits and tool lines, in the Needs you block. */
+export const toolRowTitle = "Implement SSH tunnel reconnect";
 
 /** The sample session with 2,000 items. */
 export const longRowTitle = "Review container memory limits";
@@ -68,11 +72,13 @@ export function shellRendered(root: ParentNode) {
   );
 }
 
-/** The sidebar row of a sample session, by its title. */
+/** The sidebar row of a sample session, by its title, in the Sessions list or Needs you. */
 export function sessionRow(root: ParentNode, title: string): HTMLElement | undefined {
-  return [...root.querySelectorAll<HTMLElement>('ul[aria-label="Sessions"] button')].find((row) =>
-    row.getAttribute("aria-label")?.startsWith(`${title}, `),
-  );
+  return [
+    ...root.querySelectorAll<HTMLElement>(
+      'ul[aria-label="Sessions"] button, ul[aria-label="Needs you"] button',
+    ),
+  ].find((row) => row.getAttribute("aria-label")?.startsWith(`${title}, `));
 }
 
 export function conversation(root: ParentNode): HTMLElement | null {
@@ -82,6 +88,17 @@ export function conversation(root: ParentNode): HTMLElement | null {
 /** The items the open timeline holds. */
 export function timelineItems(root: ParentNode): HTMLElement[] {
   return [...(conversation(root)?.querySelectorAll<HTMLElement>("article") ?? [])];
+}
+
+/** The tool lines that open, and the edit diffs highlighted, in the open timeline. */
+export function toolCallsRendered(root: ParentNode) {
+  const region = conversation(root);
+  return {
+    lines: region?.querySelectorAll("article button[aria-expanded]").length ?? 0,
+    highlightedDiffs: region?.querySelectorAll("[data-line]").length
+      ? region.querySelectorAll("[data-highlighted]").length
+      : 0,
+  };
 }
 
 /** The first item whose bottom is below the top of the view. */
@@ -106,6 +123,28 @@ async function checkMarkdown() {
     () => (conversation(document)?.querySelectorAll("pre[data-highlighted]").length ?? 0) >= 5,
     "the Markdown session's code blocks to be highlighted",
   );
+}
+
+/**
+  Opens the tool call sample session, waits for its tool lines and highlighted diffs, and opens
+  a tool line's details.
+*/
+async function checkTools() {
+  await open(toolRowTitle);
+  await until(() => {
+    const { lines, highlightedDiffs } = toolCallsRendered(document);
+    return lines >= 3 && highlightedDiffs >= 2;
+  }, "the tool session's tool lines and highlighted diffs");
+  const line = conversation(document)!.querySelector<HTMLElement>(
+    'article button[aria-expanded="false"][aria-controls]',
+  );
+  if (!line) throw new Error("No closed tool line to open");
+  line.click();
+  await until(() => line.getAttribute("aria-expanded") === "true", "a tool line's details to open");
+  const details = document.getElementById(line.getAttribute("aria-controls")!);
+  if (!details || details.hidden || !details.textContent) {
+    throw new Error("A tool line opened with no details");
+  }
 }
 
 /** Opens the long sample session, scrolls to the top, and checks that a page loads in place. */
@@ -152,5 +191,6 @@ export async function checkShell(channel: SmokeChannel) {
     }
   }
   await checkMarkdown();
+  await checkTools();
   await checkPaging();
 }

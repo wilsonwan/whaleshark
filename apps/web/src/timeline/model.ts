@@ -1,3 +1,5 @@
+import type { FileChange } from "../diff/model";
+
 /*
   A session's timeline as the UI sees it. Every change to a timeline is a row, appended with
   the session's next sequence number. A row adds an item or holds a new version of one.
@@ -38,7 +40,69 @@ export type TurnEnd = ItemFields & { kind: "turn-end" } & (
     | { outcome: Exclude<TurnOutcome, "failed">; error?: never }
   );
 
-export type TimelineItem = UserMessage | AgentMessage | TurnEnd;
+export const toolStatuses = ["running", "done", "failed", "declined", "cancelled"] as const;
+/** Declined means a person refused the call. Cancelled means the turn ended before it finished. */
+export type ToolStatus = (typeof toolStatuses)[number];
+
+export interface CommandTool {
+  kind: "command";
+  command: string;
+  output: string | null;
+  exitCode: number | null;
+}
+
+export interface EditTool {
+  kind: "edit";
+  /** One or more file changes, in order. */
+  changes: readonly FileChange[];
+}
+
+export interface ReadTool {
+  kind: "read";
+  path: string;
+  /** The first and last line read, or null for the whole file. */
+  lines: { first: number; last: number } | null;
+}
+
+export interface SearchTool {
+  kind: "search";
+  query: string;
+  /** Where it searched, or null. */
+  path: string | null;
+  results: number | null;
+  output: string | null;
+}
+
+export interface FetchTool {
+  kind: "fetch";
+  url: string;
+  output: string | null;
+}
+
+/** A tool with no kind of its own. The UI shows its name and never branches on it. */
+export interface OtherTool {
+  kind: "other";
+  /** The tool's name as the agent gave it. */
+  name: string;
+  /** A one-line summary. */
+  summary: string | null;
+  input: string | null;
+  output: string | null;
+}
+
+export type Tool = CommandTool | EditTool | ReadTool | SearchTool | FetchTool | OtherTool;
+export type ToolKind = Tool["kind"];
+
+/** A tool call the agent made. Output grows while it runs, each growth a new version. */
+export interface ToolCall extends ItemFields {
+  kind: "tool";
+  tool: Tool;
+  status: ToolStatus;
+  /** How long it ran in milliseconds, once it is no longer running. Or null. */
+  duration: number | null;
+}
+
+export type TimelineItem = UserMessage | AgentMessage | TurnEnd | ToolCall;
 
 /** A page of a timeline: at most `pageSize` items, oldest first, each in its latest version. */
 export interface TimelinePage {

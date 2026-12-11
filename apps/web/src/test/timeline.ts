@@ -1,4 +1,12 @@
-import type { AgentMessage, TimelineItem, TurnEnd, UserMessage } from "../timeline/model";
+import type {
+  AgentMessage,
+  TimelineItem,
+  Tool,
+  ToolCall,
+  ToolStatus,
+  TurnEnd,
+  UserMessage,
+} from "../timeline/model";
 import { T0 } from "./sessions";
 
 /*
@@ -42,4 +50,24 @@ export function turnEndItem(
 /** A new version of an item, written as row `rev`. */
 export function version<T extends TimelineItem>(item: T, rev: number, change: Partial<T> = {}): T {
   return { ...item, ...change, rev };
+}
+
+/** A tool call. Its duration defaults to 0.4s once it is no longer running. */
+export function toolItem(
+  seq: number,
+  tool: Tool,
+  status: ToolStatus = "done",
+  fields: Partial<ToolCall> = {},
+): ToolCall {
+  return {
+    id: `i${seq}`,
+    kind: "tool",
+    seq,
+    rev: seq,
+    time: T0,
+    tool,
+    status,
+    duration: status === "running" ? null : 400,
+    ...fields,
+  };
 }

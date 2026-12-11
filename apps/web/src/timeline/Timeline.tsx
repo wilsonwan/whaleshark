@@ -1,10 +1,13 @@
 import { ArrowDown, LoaderCircle } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useSource } from "../sessions/data";
 import type { Session } from "../sessions/model";
 import { openFeed, type Feed, type FeedView } from "./feed";
 import { distanceFromEnd, nextFollowing, type FollowInput } from "./follow";
-import { showsHeader, TimelineEntry, WorkingIndicator } from "./Items";
+import { KeepInPlaceContext, ScrollRootContext } from "../ui/keep-in-place";
+import { isToolLine, showsHeader, TimelineEntry, WorkingIndicator } from "./Items";
+import type { TimelineItem } from "./model";
 import { emptyTimeline } from "./merge";
 
 /** How long after a wheel, key or touch a scroll counts as the user's own. */
@@ -62,6 +65,17 @@ const bodyOf = (entry: HTMLElement) => entry.querySelector<HTMLElement>("[data-b
 const awayKeys = new Set(["ArrowUp", "PageUp", "Home"]);
 const scrollKeys = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
 
+/** Each item with how it is drawn after the items before it. */
+function drawnItems(items: readonly TimelineItem[]) {
+  let speaker: TimelineItem | undefined;
+  return items.map((item, index) => {
+    const header = item.kind === "agent" && showsHeader(speaker, item);
+    const tight = isToolLine(item) && isToolLine(items[index - 1]);
+    if (item.kind !== "tool") speaker = item;
+    return { item, header, tight };
+  });
+}
+
 /** The open session's conversation. It fills the session view's body and scrolls on its own. */
 export function Timeline({ session }: { session: Session }) {
   const { view, said, loadOlder } = useFeed(session.id);
@@ -71,6 +85,12 @@ export function Timeline({ session }: { session: Session }) {
   const empty = loaded && items.length === 0 && !view.loadingOlder;
 
   const scroller = useRef<HTMLElement>(null);
+  /** The scroller, once drawn, for parts that need to know what is on screen. */
+  const [scrollRoot, setScrollRoot] = useState<HTMLElement | null>(null);
+  const scrollerRef = useCallback((element: HTMLElement | null) => {
+    scroller.current = element;
+    setScrollRoot(element);
+  }, []);
   const content = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const [followingShown, setFollowingShown] = useState(true);
@@ -120,6 +140,17 @@ export function Timeline({ session }: { session: Session }) {
     if (fromTop > -element.clientHeight) loadOlder();
   }, [loadOlder]);
 
+  /** Scrolls so the anchor is where it was taken. */
+  const restoreAnchor = useCallback((element: HTMLElement) => {
+    if (!anchor.current) return;
+    const { seq, offset } = anchor.current;
+    const entry = content.current?.querySelector<HTMLElement>(`:scope > [data-seq="${seq}"]`);
+    if (!entry) return;
+    const moved =
+      bodyOf(entry).getBoundingClientRect().top - element.getBoundingClientRect().top - offset;
+    if (Math.abs(moved) >= 0.5) element.scrollTop += moved;
+  }, []);
+
   /** After any change of size: keep the end in view, or keep what the user reads in place. */
   const settle = useCallback(() => {
     const element = scroller.current;
@@ -130,19 +161,37 @@ export function Timeline({ session }: { session: Session }) {
       // The view scrolled since the anchor was taken, and its scroll event has not run yet.
       // Where the user scrolled to is what they read, so the anchor is taken again there.
       recordAnchor();
-    } else if (anchor.current) {
-      const { seq, offset } = anchor.current;
-      const entry = content.current?.querySelector<HTMLElement>(`:scope > [data-seq="${seq}"]`);
-      if (entry) {
-        const moved =
-          bodyOf(entry).getBoundingClientRect().top - element.getBoundingClientRect().top - offset;
-        if (Math.abs(moved) >= 0.5) element.scrollTop += moved;
-      }
+    } else {
+      restoreAnchor(element);
     }
     lastTop.current = element.scrollTop;
     recordAnchor();
     loadIfNearTop();
-  }, [recordAnchor, loadIfNearTop]);
+  }, [recordAnchor, restoreAnchor, loadIfNearTop]);
+
+  /**
+    Opens or closes something in an item, such as a tool line's details, keeping what is above
+    it in place. When following, the end is kept in view only while that moves nothing.
+  */
+  const keepInPlace = useCallback(
+    (change: () => void) => {
+      const element = scroller.current;
+      if (!element) {
+        change();
+        return;
+      }
+      recordAnchor();
+      flushSync(change);
+      restoreAnchor(element);
+      if (following.current) {
+        if (distanceFromEnd(element) > 0) follow({ kind: "user-away" });
+        else element.scrollTop = element.scrollHeight;
+      }
+      lastTop.current = element.scrollTop;
+      recordAnchor();
+    },
+    [recordAnchor, restoreAnchor, follow],
+  );
 
   useLayoutEffect(() => {
     newestRef.current = newest;
@@ -254,7 +303,7 @@ export function Timeline({ session }: { session: Session }) {
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <section
-        ref={scroller}
+        ref={scrollerRef}
         aria-label="Conversation"
         tabIndex={0}
         className="min-h-0 flex-1 overflow-y-auto outline-offset-[-2px] select-text [overflow-anchor:none]"
@@ -279,14 +328,19 @@ export function Timeline({ session }: { session: Session }) {
                 Loading earlier messages
               </p>
             ) : null}
-            {items.map((item, index) => (
-              <TimelineEntry
-                key={item.id}
-                item={item}
-                header={item.kind === "agent" && showsHeader(items[index - 1], item)}
-                now={now}
-              />
-            ))}
+            <KeepInPlaceContext.Provider value={keepInPlace}>
+              <ScrollRootContext.Provider value={scrollRoot}>
+                {drawnItems(items).map(({ item, header, tight }) => (
+                  <TimelineEntry
+                    key={item.id}
+                    item={item}
+                    header={header}
+                    tight={tight}
+                    now={now}
+                  />
+                ))}
+              </ScrollRootContext.Provider>
+            </KeepInPlaceContext.Provider>
             {working ? <WorkingIndicator /> : null}
           </div>
         )}

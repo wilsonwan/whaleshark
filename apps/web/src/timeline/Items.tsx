@@ -10,15 +10,22 @@ import {
   type TurnOutcome,
   type UserMessage,
 } from "./model";
+import { EditCards, type EditCall } from "./EditCards";
 import { fullTime, messageTime } from "./time";
+import { ToolLine, type LineCall } from "./ToolLine";
 
 /**
   Whether an agent message gets a header: after a user message or a turn end, after an agent
-  message by another author, or as the first item loaded.
+  message by another author, or as the first item loaded. Tool calls are part of the agent's
+  turn, so the item looked at is the last one before that is not a tool call.
 */
 export function showsHeader(previous: TimelineItem | undefined, item: AgentMessage): boolean {
   return !previous || previous.kind !== "agent" || previous.author !== item.author;
 }
+
+/** A tool call drawn as a line, not as edit cards. */
+export const isToolLine = (item: TimelineItem | undefined): item is LineCall =>
+  item?.kind === "tool" && item.tool.kind !== "edit";
 
 function UserMessageView({ item }: { item: UserMessage }) {
   return (
@@ -93,11 +100,14 @@ function TurnEndView({ item }: { item: TurnEnd }) {
 export const TimelineEntry = memo(function TimelineEntry({
   item,
   header,
+  tight = false,
   now,
 }: {
   item: TimelineItem;
   /** For an agent message, whether it shows its header. */
   header: boolean;
+  /** Whether it follows a tool line closely, as a tool line after another does. */
+  tight?: boolean;
   /** The time the view opened, which decides how times read. */
   now: number;
 }) {
@@ -112,9 +122,18 @@ export const TimelineEntry = memo(function TimelineEntry({
     case "turn-end":
       content = <TurnEndView item={item} />;
       break;
+    case "tool":
+      content =
+        item.tool.kind === "edit" ? (
+          <EditCards call={item as EditCall} />
+        ) : (
+          <ToolLine call={item as LineCall} />
+        );
+      break;
   }
   return (
-    <div data-seq={item.seq} className="min-w-0">
+    // Items sit 16px apart, and consecutive tool lines 4px.
+    <div data-seq={item.seq} className={cx("min-w-0", tight && "-mt-[12px]")}>
       {content}
     </div>
   );
