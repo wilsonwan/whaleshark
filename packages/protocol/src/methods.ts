@@ -11,12 +11,16 @@ import {
   projectsAddResultSchema,
   projectsRenameParamsSchema,
   projectsRenameResultSchema,
+  projectsSetTrustParamsSchema,
+  projectsSetTrustResultSchema,
 } from "./projects.ts";
 import {
   sessionsAnswerParamsSchema,
   sessionsAnswerResultSchema,
   sessionsSendParamsSchema,
   sessionsSendResultSchema,
+  sessionsSetModeParamsSchema,
+  sessionsSetModeResultSchema,
   sessionsStartParamsSchema,
   sessionsStartResultSchema,
   sessionsStopParamsSchema,
@@ -24,6 +28,7 @@ import {
   timelineFetchParamsSchema,
   timelineFetchResultSchema,
 } from "./sessions.ts";
+import { settingsUpdateParamsSchema, settingsUpdateResultSchema } from "./settings.ts";
 import {
   timelineChangedSchema,
   timelineSubscribeParamsSchema,
@@ -62,10 +67,19 @@ export const methods = {
   "projects.add": { params: projectsAddParamsSchema, result: projectsAddResultSchema },
   /** Changes a project's name. */
   "projects.rename": { params: projectsRenameParamsSchema, result: projectsRenameResultSchema },
+  /** Changes whether a project's folder may run its own agent settings. */
+  "projects.setTrust": {
+    params: projectsSetTrustParamsSchema,
+    result: projectsSetTrustResultSchema,
+  },
+  /** Changes the machine's default settings. */
+  "settings.update": { params: settingsUpdateParamsSchema, result: settingsUpdateResultSchema },
   /** Starts a session in a project, with an agent. It starts no process. */
   "sessions.start": { params: sessionsStartParamsSchema, result: sessionsStartResultSchema },
   /** Sends a message to a session, which starts a turn. */
   "sessions.send": { params: sessionsSendParamsSchema, result: sessionsSendResultSchema },
+  /** Switches a session to another permission mode its agent offers. */
+  "sessions.setMode": { params: sessionsSetModeParamsSchema, result: sessionsSetModeResultSchema },
   /** Answers a session's open request, or dismisses its questions. */
   "sessions.answer": { params: sessionsAnswerParamsSchema, result: sessionsAnswerResultSchema },
   /** Stops a session's running turn. */

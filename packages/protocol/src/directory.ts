@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { boundedText, jsonObject, safeCount } from "./messages.ts";
 import { maxPathLength } from "./paths.ts";
+import { maxModeIdLength, projectTrustReadSchema } from "./permissions.ts";
 import { requestIdSchema } from "./timeline.ts";
 
 /**
@@ -19,6 +20,11 @@ export const maxProjectNameLength = 100;
 
 /** An entity's `id`: 1 to 200 characters, opaque to clients. */
 export const entityIdSchema = boundedText(maxEntityIdLength);
+
+/** The id of the one `settings` entity. */
+export const settingsEntityId = "machine";
+/** The most bytes the `data` of the `settings` entity takes, encoded as JSON. Later settings keep it. */
+export const maxSettingsBytes = 64 * 1024;
 
 /** The longest agent id, in characters. */
 export const maxAgentIdLength = 64;
@@ -77,6 +83,8 @@ export const entityKinds = {
       name: boundedText(maxProjectNameLength),
       /** The folder's real path. No two projects have the same path. */
       path: boundedText(maxPathLength),
+      /** Whether its folder may run its own agent settings. Absent from older servers. */
+      trust: projectTrustReadSchema.optional(),
     }),
   },
   /** A session: one agent at work in one project. None is removed in this version. */
@@ -96,6 +104,17 @@ export const entityKinds = {
       lastActivity: safeCount(),
       /** Its oldest open request while it is `needs-you`, otherwise null. Absent from older servers. */
       request: sessionRequestSchema.nullable().optional(),
+      /** Its permission mode: an open string. Absent from older servers. */
+      mode: boundedText(maxModeIdLength).optional(),
+    }),
+  },
+  /** The machine's default settings. There is exactly one, with the id `machine`. */
+  settings: {
+    data: z.object({
+      /** The mode a new session starts in when its agent offers it. */
+      defaultPermissionMode: boundedText(maxModeIdLength),
+      /** The trust a new project starts with. */
+      defaultProjectTrust: projectTrustReadSchema,
     }),
   },
 } as const satisfies Record<string, { data: z.ZodType<Record<string, unknown>> }>;
@@ -118,6 +137,7 @@ export type Entity = {
 export type MachineEntity = Extract<Entity, { kind: "machine" }>;
 export type ProjectEntity = Extract<Entity, { kind: "project" }>;
 export type SessionEntity = Extract<Entity, { kind: "session" }>;
+export type SettingsEntity = Extract<Entity, { kind: "settings" }>;
 
 /** The schema of a kind's `data`, or undefined for a kind this version does not know. */
 export function entityDataSchema(kind: string): z.ZodType<Record<string, unknown>> | undefined {
