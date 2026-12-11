@@ -12,6 +12,7 @@ import { userInfo } from "node:os";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAdapter } from "./adapter.ts";
 import { AgentChecks } from "./agent-checks.ts";
+import { AgentModels } from "./agent-models.ts";
 import { AgentModes, checkAdapterModes } from "./agent-modes.ts";
 import { AgentEnvironments, userShell, type EnvironmentReader } from "./agent-environment.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
@@ -178,6 +179,20 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     clock: sessionClock,
     log: parts.log,
   });
+  const checks = new AgentChecks({
+    adapters: options.adapters,
+    modes,
+    environment: () => environments.get(),
+    cacheMs: options.checkCacheMs,
+    clock: sessionClock,
+    log: parts.log,
+  });
+  const models = new AgentModels({
+    check: (adapter) => checks.get(adapter),
+    environment: () => environments.get(),
+    clock: sessionClock,
+    log: parts.log,
+  });
   const sessionTools = parts.tools.serve({
     catalogue: catalogueOf(options.tools),
     sessions: () => sessions,
@@ -199,15 +214,8 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     processes: parts.processes,
     idleCloseMs: options.idleCloseMs,
     maxQueued: options.maxQueued ?? maxQueued,
+    models,
     clock: sessionClock,
-  });
-  const checks = new AgentChecks({
-    adapters: options.adapters,
-    modes,
-    environment: () => environments.get(),
-    cacheMs: options.checkCacheMs,
-    clock: sessionClock,
-    log: parts.log,
   });
   const runGit = gitRunner({ environment: () => environments.get(), clock: sessionClock });
   const gitTargets = new GitTargets({ db: parts.db, projects });
@@ -273,13 +281,21 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     ...dictation.handlers,
     ...createTerminalHandlers(terminals),
     "agents.list": async () => ({ agents: await checks.list() }),
+    "agents.models": async (params) => ({
+      models: await models.list(sessions.adapter(params.agent)),
+    }),
     "sessions.start": async (params) => {
       const { adapter } = sessions.checkStart(params);
       const check = await checks.get(adapter);
       if (check.state !== "ready") throw new MethodError(errorCode.agentUnavailable, check.message);
+      if (params.model !== undefined) {
+        await models.checkChoice(adapter, params.model, params.thinkingLevel ?? null);
+      }
       return sessions.start(params);
     },
     "sessions.setMode": (params) => sessions.setMode(params),
+    "sessions.setModel": (params) => sessions.setModel(params),
+    "sessions.compact": (params) => sessions.compact(params),
     "sessions.send": (params) => sessions.send(params),
     "sessions.stop": (params) => sessions.stop(params),
     "sessions.answer": (params) => sessions.answer(params),

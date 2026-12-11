@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { agentIdSchema } from "./directory.ts";
+import { agentIdSchema, modelIdSchema, thinkingLevelIdSchema } from "./directory.ts";
+import { boundedText } from "./messages.ts";
 import { offeredModesSchema } from "./permissions.ts";
 
 /** The states of an agent this version knows. A later version adds a state by growth. */
@@ -30,9 +31,13 @@ const agentText = z
 
 /**
  * What an agent can do beyond what every agent does. A later version adds a key by growth. A
- * client that meets an agent without `capabilities` treats every capability as absent.
+ * client that meets an agent without `capabilities`, or without a key, treats the capability as
+ * absent.
  */
 export const agentCapabilitiesSchema = z.object({
+  models: z.boolean().default(false),
+  compact: z.boolean().default(false),
+  contextUsage: z.boolean().default(false),
   steer: z.boolean(),
 });
 
@@ -60,4 +65,69 @@ export const agentsListParamsSchema = z.object({});
 export const agentsListResultSchema = z.object({
   /** One entry per agent the server offers, in the server's order. */
   agents: z.array(agentSchema).max(maxAgents),
+});
+
+export const agentsModelsParamsSchema = z.object({
+  agent: agentIdSchema,
+});
+
+export const maxModels = 100;
+export const maxModelNameLength = 200;
+export const maxModelDescriptionLength = 1000;
+export const maxThinkingLevels = 10;
+export const maxThinkingLevelNameLength = 100;
+
+export const thinkingLevelSchema = z.object({
+  id: thinkingLevelIdSchema,
+  name: boundedText(maxThinkingLevelNameLength),
+});
+
+export type ThinkingLevel = z.output<typeof thinkingLevelSchema>;
+
+/** Its thinking levels go from the least thinking to the most. */
+export const agentModelSchema = z
+  .object({
+    id: modelIdSchema,
+    name: boundedText(maxModelNameLength),
+    description: boundedText(maxModelDescriptionLength).nullable(),
+    /** Whether the agent runs it when no model is chosen. */
+    default: z.boolean(),
+    thinkingLevels: z.array(thinkingLevelSchema).max(maxThinkingLevels),
+    defaultThinkingLevel: thinkingLevelIdSchema.nullable(),
+  })
+  .superRefine((model, context) => {
+    const ids = model.thinkingLevels.map((level) => level.id);
+    if (new Set(ids).size !== ids.length) {
+      context.addIssue({
+        code: "custom",
+        path: ["thinkingLevels"],
+        message: "expected unique ids",
+      });
+    }
+    if (model.defaultThinkingLevel !== null && !ids.includes(model.defaultThinkingLevel)) {
+      context.addIssue({
+        code: "custom",
+        path: ["defaultThinkingLevel"],
+        message: "expected the id of one of the model's levels",
+      });
+    }
+  });
+
+export type AgentModel = z.output<typeof agentModelSchema>;
+
+export const agentModelsSchema = z
+  .array(agentModelSchema)
+  .max(maxModels)
+  .superRefine((models, context) => {
+    if (new Set(models.map((model) => model.id)).size !== models.length) {
+      context.addIssue({ code: "custom", message: "expected unique ids" });
+    }
+    if (models.filter((model) => model.default).length > 1) {
+      context.addIssue({ code: "custom", message: "expected at most one default model" });
+    }
+  });
+
+export const agentsModelsResultSchema = z.object({
+  /** In the agent's order. */
+  models: agentModelsSchema,
 });

@@ -5,6 +5,8 @@ import {
   maxHoldReasonLength,
   maxItemBytes,
   maxModeIdLength,
+  maxModelIdLength,
+  maxThinkingLevelIdLength,
   maxPageBytes,
   maxSessionQueue,
   settingsEntityId,
@@ -19,17 +21,20 @@ import {
 } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
+import { AgentModels } from "./agent-models.ts";
 import { AgentModes } from "./agent-modes.ts";
 import { Directory } from "./directory.ts";
 import { MethodError } from "./method-error.ts";
 import { maxProjects, Projects } from "./projects.ts";
 import { isStorageError } from "./database.ts";
 import {
+  contextIntervalMs,
   conversationGoneText,
   idleCloseMs,
   maxQueued,
   maxSessions,
   modeSwitchMs,
+  lateModelSwitchText,
   lateSwitchText,
   loggedDrops,
   noErrorGiven,
@@ -58,7 +63,7 @@ function setup(
     maxQueued?: number;
     trust?: ProjectTrust;
     offered?: readonly OfferedMode[];
-    capabilities?: AgentCapabilities;
+    capabilities?: Partial<AgentCapabilities>;
     defaultMode?: PermissionMode;
     onEnvironment?: () => void;
   } = {},
@@ -105,6 +110,12 @@ function setup(
     processes: new MemoryProcesses(),
     idleCloseMs,
     maxQueued: options.maxQueued ?? maxQueued,
+    models: new AgentModels({
+      check: async () => ({ state: "ready", version: null }),
+      environment: () => Promise.resolve(agentEnvironment),
+      clock,
+      log: (line) => logs.push(line),
+    }),
     clock,
   });
   sessions.recover();
@@ -203,6 +214,9 @@ describe("starting and sending", () => {
       created: clock.time,
       lastActivity: clock.time,
       mode: "full-access",
+      model: null,
+      thinkingLevel: null,
+      context: null,
       request: null,
       queue: { count: 0, version: 0 },
       hold: null,
@@ -285,6 +299,7 @@ describe("starting and sending", () => {
       processes: new MemoryProcesses(),
       idleCloseMs,
       maxQueued,
+      models: { checkChoice: async () => {} },
       clock: first.clock,
     });
     other.recover();
@@ -859,6 +874,9 @@ describe("the directory's snapshot", () => {
             lastActivity: max,
             request: { id: "r".repeat(64), kind: "question", at: max, seq: max },
             mode: "m".repeat(maxModeIdLength),
+            model: "m".repeat(maxModelIdLength),
+            thinkingLevel: "t".repeat(maxThinkingLevelIdLength),
+            context: { used: max, limit: max },
             queue: { count: maxSessionQueue, version: max },
             hold: { reason: character.repeat(maxHoldReasonLength), until: max },
           },
@@ -3861,5 +3879,582 @@ describe("the follow-up queue", () => {
       expect(queueOf(next, id).map(({ text }) => text)).toEqual(["one"]);
       expect(summary(next, id)).toEqual({ count: 1, version: 1 });
     });
+  });
+});
+
+async function refusalOfAsync(
+  call: () => Promise<unknown>,
+): Promise<{ code: string; message: string }> {
+  try {
+    await call();
+  } catch (error) {
+    if (error instanceof MethodError) return { code: error.code, message: error.message };
+    throw error;
+  }
+  throw new Error("The call did not fail");
+}
+
+function storedModel(db: DatabaseSync, id: string) {
+  return db.prepare("SELECT model, thinking_level FROM sessions WHERE id = ?").get(id);
+}
+
+function storedContext(db: DatabaseSync, id: string) {
+  return db.prepare("SELECT context_used, context_limit FROM sessions WHERE id = ?").get(id);
+}
+
+function sessionChanges(directory: Directory, id: string) {
+  const changes: Extract<Entity, { kind: "session" }>["data"][] = [];
+  directory.subscribe(undefined, (change) => {
+    for (const entity of change.entities) {
+      if (entity.kind === "session" && entity.id === id) changes.push(entity.data);
+    }
+  });
+  return changes;
+}
+
+describe("choosing a model", () => {
+  test("a start with a model and a level stores both, and the agent opens with them", async () => {
+    const { sessions, db, opened } = setup();
+    const { session } = sessions.start({
+      project: projectId,
+      agent: "test",
+      model: "large",
+      thinkingLevel: "high",
+    });
+    expect(session.data).toMatchObject({ model: "large", thinkingLevel: "high", context: null });
+    expect(storedModel(db, session.id)).toEqual({ model: "large", thinking_level: "high" });
+    sessions.send({ session: session.id, text: "go" });
+    await tick();
+    expect(opened[0]?.options).toMatchObject({ model: "large", thinkingLevel: "high" });
+  });
+
+  test("a start without a model opens the agent with its defaults", async () => {
+    const { running, opened } = setup();
+    await running();
+    expect(opened[0]?.options).toMatchObject({ model: null, thinkingLevel: null });
+  });
+
+  test("a level without a model is invalid, and makes no session", () => {
+    const { sessions } = setup();
+    expect(
+      refusalOf(() =>
+        sessions.checkStart({ project: projectId, agent: "test", thinkingLevel: "high" }),
+      ),
+    ).toEqual({ code: "invalid_params", message: "A thinking level needs a model" });
+    expect(sessions.size).toBe(0);
+  });
+
+  test("a model for an agent that offers no choice of model is unsupported", () => {
+    const { sessions } = setup({ capabilities: { models: false } });
+    expect(
+      refusalOf(() => sessions.checkStart({ project: projectId, agent: "test", model: "large" })),
+    ).toEqual({ code: "unsupported", message: 'The agent "test" offers no choice of model' });
+  });
+});
+
+describe("switching a session's model", () => {
+  async function afterTurn(options: Parameters<typeof setup>[0] = {}) {
+    const context = setup(options);
+    const id = await context.running();
+    context.report({ type: "turn-ended", outcome: "done" });
+    return { ...context, id };
+  }
+
+  test("with no adapter session open, it is stored at once, and the next open uses it", async () => {
+    const { sessions, db, directory, opened, logs } = setup();
+    const { id } = sessions.start({ project: projectId, agent: "test" }).session;
+    const changes = sessionChanges(directory, id);
+    await sessions.setModel({ session: id, model: "large", thinkingLevel: "low" });
+    expect(changes).toEqual([expect.objectContaining({ model: "large", thinkingLevel: "low" })]);
+    expect(storedModel(db, id)).toEqual({ model: "large", thinking_level: "low" });
+    expect(logs).toContain(`Set the model of session ${id} to large and its thinking level to low`);
+    expect(opened).toHaveLength(0);
+    sessions.send({ session: id, text: "go" });
+    await tick();
+    expect(opened[0]?.options).toMatchObject({ model: "large", thinkingLevel: "low" });
+  });
+
+  test("with an adapter session open, the agent switches first and then both are stored", async () => {
+    const { sessions, db, directory, id, last, logs } = await afterTurn();
+    await sessions.setModel({ session: id, model: "small", thinkingLevel: null });
+    expect(last().modelSwitches).toEqual([{ model: "small", thinkingLevel: null }]);
+    expect(directory.get("session", id)?.data).toMatchObject({
+      model: "small",
+      thinkingLevel: null,
+    });
+    expect(storedModel(db, id)).toEqual({ model: "small", thinking_level: null });
+    expect(logs).toContain(
+      `Set the model of session ${id} to small and its thinking level to the model's default`,
+    );
+  });
+
+  test("a switch during a turn goes to the running agent, and the turn goes on", async () => {
+    const { sessions, running, last, state, directory } = setup();
+    const id = await running();
+    await sessions.setModel({ session: id, model: "large", thinkingLevel: "high" });
+    expect(last().modelSwitches).toEqual([{ model: "large", thinkingLevel: "high" }]);
+    expect(last().interrupts).toBe(0);
+    expect(state(id)).toBe("working");
+    expect(directory.get("session", id)?.data.model).toBe("large");
+  });
+
+  test("back to the agent's defaults", async () => {
+    const { sessions, db, id, last } = await afterTurn();
+    await sessions.setModel({ session: id, model: "large", thinkingLevel: "high" });
+    await sessions.setModel({ session: id, model: null, thinkingLevel: null });
+    expect(last().modelSwitches.at(-1)).toEqual({ model: null, thinkingLevel: null });
+    expect(storedModel(db, id)).toEqual({ model: null, thinking_level: null });
+  });
+
+  test.each([
+    [
+      "a model not in the agent's list",
+      "huge",
+      null,
+      'The agent "test" does not offer the model "huge"',
+    ],
+    [
+      "a level the model does not offer",
+      "small",
+      "high",
+      'The model "small" does not offer the thinking level "high"',
+    ],
+  ] as const)(
+    "%s is unavailable, and nothing is switched or stored",
+    async (_, model, level, text) => {
+      const { sessions, db, id, last } = await afterTurn();
+      expect(
+        await refusalOfAsync(() => sessions.setModel({ session: id, model, thinkingLevel: level })),
+      ).toEqual({ code: "model_unavailable", message: text });
+      expect(last().modelSwitches).toEqual([]);
+      expect(storedModel(db, id)).toEqual({ model: null, thinking_level: null });
+    },
+  );
+
+  test("an agent that offers no choice of model is unsupported, even for its defaults", async () => {
+    const { sessions, id, last } = await afterTurn({ capabilities: { models: false } });
+    expect(
+      await refusalOfAsync(() =>
+        sessions.setModel({ session: id, model: null, thinkingLevel: null }),
+      ),
+    ).toEqual({ code: "unsupported", message: 'The agent "test" offers no choice of model' });
+    expect(last().modelSwitches).toEqual([]);
+  });
+
+  test("a refusal fails with model_unavailable and the agent's text, cut, and stores nothing", async () => {
+    const { sessions, db, directory, id, manual, pendingModels } = await afterTurn();
+    manual.modelSwitches = true;
+    const switching = refusalOfAsync(() =>
+      sessions.setModel({ session: id, model: "large", thinkingLevel: null }),
+    );
+    await tick();
+    pendingModels[0]?.settle({ outcome: "refused", text: "x".repeat(2000) });
+    expect(await switching).toEqual({
+      code: "model_unavailable",
+      message: `${"x".repeat(1023)}…`,
+    });
+    expect(storedModel(db, id)).toEqual({ model: null, thinking_level: null });
+    expect(directory.get("session", id)?.data.model).toBeNull();
+  });
+
+  test("a failure fails with agent_unavailable and its text, and stores nothing", async () => {
+    const { sessions, db, id, manual, pendingModels, logs } = await afterTurn();
+    manual.modelSwitches = true;
+    const switching = refusalOfAsync(() =>
+      sessions.setModel({ session: id, model: "large", thinkingLevel: "low" }),
+    );
+    await tick();
+    pendingModels[0]?.settle({ outcome: "failed", text: "The agent ended" });
+    expect(await switching).toEqual({ code: "agent_unavailable", message: "The agent ended" });
+    expect(storedModel(db, id)).toEqual({ model: null, thinking_level: null });
+    expect(logs).toContain(
+      `Could not switch session ${id} to the model large at the thinking level low: "The agent ended"`,
+    );
+  });
+
+  test("an agent that ends before it answers fails the switch with agent_unavailable", async () => {
+    const { sessions, db, id, manual, pendingModels, report } = await afterTurn();
+    manual.modelSwitches = true;
+    const switching = refusalOfAsync(() =>
+      sessions.setModel({ session: id, model: "large", thinkingLevel: null }),
+    );
+    await tick();
+    report({ type: "exited", code: 1, signal: null });
+    pendingModels[0]?.settle({ outcome: "switched" });
+    expect(await switching).toEqual({
+      code: "agent_unavailable",
+      message: "The agent ended before it switched",
+    });
+    expect(storedModel(db, id)).toEqual({ model: null, thinking_level: null });
+  });
+
+  test("a switch the agent does not answer within 10 seconds times out and stores nothing; a late success closes the agent", async () => {
+    const { sessions, db, id, manual, pendingModels, clock, last, logs } = await afterTurn();
+    manual.modelSwitches = true;
+    let settled = false;
+    const switching = refusalOfAsync(() =>
+      sessions.setModel({ session: id, model: "large", thinkingLevel: null }),
+    ).finally(() => (settled = true));
+    await tick();
+    clock.advance(modeSwitchMs - 1);
+    await tick();
+    expect(settled).toBe(false);
+    clock.advance(1);
+    expect(await switching).toEqual({
+      code: "timed_out",
+      message: "The agent did not switch to the model large within 10 seconds",
+    });
+    expect(storedModel(db, id)).toEqual({ model: null, thinking_level: null });
+    expect(last().closes).toBe(0);
+    pendingModels[0]?.settle({ outcome: "switched" });
+    await tick();
+    expect(last().closes).toBe(1);
+    expect(logs).toContain(
+      `Closed the agent of session ${id}: its model switch finished after the server gave up on it`,
+    );
+    expect(storedModel(db, id)).toEqual({ model: null, thinking_level: null });
+  });
+
+  test("a late success during a turn fails the turn with its own text", async () => {
+    const { sessions, running, manual, pendingModels, clock, items, state } = setup();
+    const id = await running();
+    manual.modelSwitches = true;
+    const switching = refusalOfAsync(() =>
+      sessions.setModel({ session: id, model: "large", thinkingLevel: null }),
+    );
+    await tick();
+    clock.advance(modeSwitchMs);
+    await switching;
+    pendingModels[0]?.settle({ outcome: "switched" });
+    await tick();
+    expect(state(id)).toBe("error");
+    expect(items(id).at(-1)).toEqual(
+      expect.objectContaining({ kind: "turn-end", outcome: "failed", error: lateModelSwitchText }),
+    );
+  });
+
+  test("a second model switch while one runs is busy, and a mode switch beside it succeeds", async () => {
+    const { sessions, db, id, manual, pendingModels } = await afterTurn();
+    manual.modelSwitches = true;
+    const first = sessions.setModel({ session: id, model: "large", thinkingLevel: null });
+    expect(
+      await refusalOfAsync(() =>
+        sessions.setModel({ session: id, model: "small", thinkingLevel: null }),
+      ),
+    ).toEqual({
+      code: "session_busy",
+      message: "The session is switching its model, so it cannot switch it again yet",
+    });
+    await sessions.setMode({ session: id, mode: "ask" });
+    await tick();
+    pendingModels[0]?.settle({ outcome: "switched" });
+    await first;
+    expect(storedModel(db, id)).toEqual({ model: "large", thinking_level: null });
+    expect(db.prepare("SELECT mode FROM sessions WHERE id = ?").get(id)).toEqual({ mode: "ask" });
+    manual.modelSwitches = false;
+    await sessions.setModel({ session: id, model: "small", thinkingLevel: null });
+    expect(storedModel(db, id)).toEqual({ model: "small", thinking_level: null });
+  });
+
+  test("the stored model survives a restart", async () => {
+    const first = setup();
+    const { id } = first.sessions.start({ project: projectId, agent: "test" }).session;
+    await first.sessions.setModel({ session: id, model: "large", thinkingLevel: "high" });
+    const next = setup({ db: first.db });
+    expect(next.directory.get("session", id)?.data).toMatchObject({
+      model: "large",
+      thinkingLevel: "high",
+    });
+  });
+});
+
+describe("compacting a session", () => {
+  const compaction = (status: string, fields: Record<string, unknown> = {}) => ({
+    kind: "compaction",
+    trigger: "manual",
+    status,
+    tokensBefore: null,
+    tokensAfter: null,
+    ...fields,
+  });
+
+  async function done(options: Parameters<typeof setup>[0] = {}) {
+    const context = setup(options);
+    const id = await context.running();
+    context.report({ type: "turn-ended", outcome: "done" });
+    return { ...context, id };
+  }
+
+  test("on a done session it starts a turn with no user item, and the agent compacts", async () => {
+    const { sessions, id, clock, directory, items, last, opened } = await done();
+    const before = items(id).length;
+    clock.advance(5000);
+    expect(sessions.compact({ session: id })).toEqual({});
+    expect(directory.get("session", id)?.data).toMatchObject({
+      state: "working",
+      lastActivity: clock.time,
+    });
+    expect(items(id)).toHaveLength(before);
+    await tick();
+    expect(last().compactions).toBe(1);
+    expect(last().turns).toEqual(["go"]);
+    expect(opened).toHaveLength(1);
+  });
+
+  test("it opens the agent when none is open, resuming its conversation", async () => {
+    const { sessions, id, report, opened, last } = await done();
+    report({ type: "reference", reference: "ref-one" });
+    report({ type: "exited", code: 0, signal: null });
+    sessions.compact({ session: id });
+    await tick();
+    expect(opened).toHaveLength(2);
+    expect(last().options.reference).toBe("ref-one");
+    expect(last().compactions).toBe(1);
+    expect(last().turns).toEqual([]);
+  });
+
+  test("on an idle session it is invalid, and starts nothing", () => {
+    const { sessions, state } = setup();
+    const { id } = sessions.start({ project: projectId, agent: "test" }).session;
+    expect(refusalOf(() => sessions.compact({ session: id }))).toEqual({
+      code: "invalid_params",
+      message: "The session has no conversation to compact yet: send it a message first",
+    });
+    expect(state(id)).toBe("idle");
+  });
+
+  test("while a turn runs it is busy", async () => {
+    const { sessions, running, last } = setup();
+    const id = await running();
+    expect(refusalOf(() => sessions.compact({ session: id }))).toEqual({
+      code: "session_busy",
+      message: "The session is working on a turn, so it cannot compact its conversation",
+    });
+    expect(last().compactions).toBe(0);
+  });
+
+  test("for an agent that cannot compact it is unsupported", async () => {
+    const { sessions, id, state } = await done({ capabilities: { compact: false } });
+    expect(refusalOf(() => sessions.compact({ session: id }))).toEqual({
+      code: "unsupported",
+      message: 'The agent "test" cannot compact its conversation',
+    });
+    expect(state(id)).toBe("done");
+  });
+
+  test("an unknown session is not found", () => {
+    const { sessions } = setup();
+    expect(refusalOf(() => sessions.compact({ session: "nope" }))).toMatchObject({
+      code: "not_found",
+    });
+  });
+
+  test("its compaction item is on the timeline, and its end is logged", async () => {
+    const { sessions, id, report, items, logs, clock, state } = await done();
+    sessions.compact({ session: id });
+    await tick();
+    report({ type: "item-added", key: "c", content: compaction("running") });
+    report({
+      type: "item-changed",
+      key: "c",
+      content: compaction("done", { tokensBefore: 90_000, tokensAfter: 12_000 }),
+    });
+    report({ type: "turn-ended", outcome: "done" });
+    clock.advance(batchMs);
+    expect(state(id)).toBe("done");
+    expect(items(id).filter((item) => item.kind === "compaction")).toEqual([
+      expect.objectContaining({ status: "done", tokensBefore: 90_000, tokensAfter: 12_000 }),
+    ]);
+    expect(logs).toContain(`A manual compaction of session ${id} ended as done`);
+  });
+
+  test("the settling of a turn cancels a compaction still running, in the same transaction", async () => {
+    const { sessions, id, report, items, logs, state } = await done();
+    sessions.compact({ session: id });
+    await tick();
+    report({ type: "item-added", key: "c", content: compaction("running") });
+    report({ type: "turn-ended", outcome: "done" });
+    expect(state(id)).toBe("done");
+    expect(items(id).find((item) => item.kind === "compaction")).toMatchObject({
+      status: "cancelled",
+    });
+    expect(logs).toContain(`A manual compaction of session ${id} ended as cancelled`);
+  });
+
+  test("a stop cancels the compaction, and the queue waits", async () => {
+    const { sessions, id, report, items, state } = await done();
+    sessions.compact({ session: id });
+    await tick();
+    report({ type: "item-added", key: "c", content: compaction("running") });
+    sessions.send({ session: id, text: "afterwards", delivery: "queue" });
+    const stopping = sessions.stop({ session: id });
+    report({ type: "turn-ended", outcome: "interrupted" });
+    await stopping;
+    expect(state(id)).toBe("stopped");
+    expect(items(id).find((item) => item.kind === "compaction")).toMatchObject({
+      status: "cancelled",
+    });
+    expect(sessions.queue({ session: id }).entries.map((entry) => entry.text)).toEqual([
+      "afterwards",
+    ]);
+  });
+
+  test("a compaction leaves waiting follow-ups as they are, and the queue drains after it ends normally", async () => {
+    const { sessions, running, report, last } = setup();
+    const id = await running();
+    sessions.send({ session: id, text: "one", delivery: "queue" });
+    sessions.send({ session: id, text: "two", delivery: "queue" });
+    report({ type: "turn-ended", outcome: "interrupted" });
+    sessions.compact({ session: id });
+    await tick();
+    expect(last().turns).toEqual(["go"]);
+    expect(sessions.queue({ session: id }).entries.map((entry) => entry.text)).toEqual([
+      "one",
+      "two",
+    ]);
+    report({ type: "turn-ended", outcome: "done" });
+    await tick();
+    expect(last().turns).toEqual(["go", "one"]);
+    expect(sessions.queue({ session: id }).entries.map((entry) => entry.text)).toEqual(["two"]);
+  });
+
+  test("a steer sent during a compaction is not handed to the agent, and becomes a follow-up", async () => {
+    const { sessions, id, report, last } = await done();
+    sessions.compact({ session: id });
+    await tick();
+    sessions.send({ session: id, text: "steer it", delivery: "steer" });
+    expect(last().steers).toEqual([]);
+    report({ type: "turn-ended", outcome: "done" });
+    await tick();
+    expect(last().turns).toEqual(["go", "steer it"]);
+  });
+
+  test("an agent's own compaction during a message turn is recorded as auto", async () => {
+    const { running, report, items, logs } = setup();
+    const id = await running();
+    report({
+      type: "item-added",
+      key: "c",
+      content: { ...compaction("running"), trigger: "auto" },
+    });
+    report({ type: "item-changed", key: "c", content: { ...compaction("done"), trigger: "auto" } });
+    report({ type: "turn-ended", outcome: "done" });
+    expect(items(id).find((item) => item.kind === "compaction")).toMatchObject({
+      trigger: "auto",
+      status: "done",
+    });
+    expect(logs).toContain(`A auto compaction of session ${id} ended as done`);
+  });
+
+  test("a compaction cut by a crash is cancelled at the next start, and nothing compacts again", async () => {
+    const first = setup();
+    const id = await first.running();
+    first.report({ type: "item-added", key: "c", content: compaction("running") });
+    first.clock.advance(batchMs);
+    const next = setup({ db: first.db });
+    expect(next.state(id)).toBe("stopped");
+    expect(next.items(id).find((item) => item.kind === "compaction")).toMatchObject({
+      status: "cancelled",
+    });
+    expect(next.items(id).at(-1)).toMatchObject({ kind: "turn-end", outcome: "interrupted" });
+    expect(next.logs).toContain(`A manual compaction of session ${id} ended as cancelled`);
+    await tick();
+    expect(next.opened).toHaveLength(0);
+  });
+});
+
+describe("the context figure", () => {
+  const figure = (used: number, limit = 200_000) => ({ type: "context" as const, used, limit });
+
+  test("at most one change every 2 seconds, holding the latest figure", async () => {
+    const { running, report, directory, clock, db } = setup();
+    const id = await running();
+    const changes = sessionChanges(directory, id);
+    for (const used of [1000, 2000, 3000, 4000, 5000]) {
+      report(figure(used));
+      clock.advance(200);
+    }
+    clock.advance(contextIntervalMs - 1001);
+    expect(changes).toEqual([]);
+    clock.advance(1);
+    expect(changes).toEqual([expect.objectContaining({ context: { used: 5000, limit: 200_000 } })]);
+    expect(storedContext(db, id)).toEqual({ context_used: 5000, context_limit: 200_000 });
+    report(figure(6000));
+    clock.advance(contextIntervalMs - 1);
+    expect(changes).toHaveLength(1);
+    clock.advance(1);
+    expect(changes.map((change) => change.context?.used)).toEqual([5000, 6000]);
+  });
+
+  test("a figure reported at a turn's end is committed with the settling", async () => {
+    const { running, report, directory, clock, db } = setup();
+    const id = await running();
+    const changes = sessionChanges(directory, id);
+    report(figure(42_000));
+    report({ type: "turn-ended", outcome: "done" });
+    expect(changes).toEqual([
+      expect.objectContaining({ state: "done", context: { used: 42_000, limit: 200_000 } }),
+    ]);
+    expect(storedContext(db, id)).toEqual({ context_used: 42_000, context_limit: 200_000 });
+    clock.advance(contextIntervalMs);
+    expect(changes).toHaveLength(1);
+  });
+
+  test("a settling that fails to commit writes no figure", async () => {
+    const { running, report, db, failed, directory } = setup();
+    const id = await running();
+    report(figure(42_000));
+    db.exec(
+      "CREATE TEMP TRIGGER refuse BEFORE UPDATE OF state ON sessions BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    );
+    report({ type: "turn-ended", outcome: "done" });
+    expect(failed).toHaveLength(1);
+    expect(storedContext(db, id)).toEqual({ context_used: null, context_limit: null });
+    expect(directory.get("session", id)?.data.context).toBeNull();
+  });
+
+  test.each([
+    ["a negative figure", -1, 200_000],
+    ["a limit of 0", 0, 0],
+    ["a figure that is not whole", 1.5, 200_000],
+    ["a figure past the safe integers", Number.MAX_SAFE_INTEGER + 1, 200_000],
+    ["a figure that is not a number", "many", 200_000],
+  ] as const)("%s is dropped and logged", async (_, used, limit) => {
+    const { running, report, directory, clock, dropped } = setup();
+    const id = await running();
+    const changes = sessionChanges(directory, id);
+    report({ type: "context", used, limit } as AdapterEvent);
+    clock.advance(contextIntervalMs);
+    expect(changes).toEqual([]);
+    expect(dropped(id)).toEqual([
+      `Dropped an event of session ${id}: a context figure that is not two whole numbers in bounds`,
+    ]);
+  });
+
+  test("the last figure survives a restart, and changes only with a new report", async () => {
+    const first = setup();
+    const id = await first.running();
+    first.report(figure(42_000));
+    first.report({ type: "turn-ended", outcome: "done" });
+    const next = setup({ db: first.db });
+    expect(next.directory.get("session", id)?.data.context).toEqual({
+      used: 42_000,
+      limit: 200_000,
+    });
+    next.sessions.send({ session: id, text: "again" });
+    await tick();
+    next.report({ type: "turn-ended", outcome: "done" });
+    expect(next.directory.get("session", id)?.data.context).toEqual({
+      used: 42_000,
+      limit: 200_000,
+    });
+  });
+
+  test("a figure held when the server stops is written", async () => {
+    const { running, report, sessions, db } = setup();
+    const id = await running();
+    report(figure(7000));
+    await sessions.close();
+    expect(storedContext(db, id)).toEqual({ context_used: 7000, context_limit: 200_000 });
   });
 });

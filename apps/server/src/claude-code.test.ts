@@ -115,6 +115,8 @@ async function openSession(mode: PermissionMode, trusted = true): Promise<Opened
     sessionId: "s1",
     folder: project,
     mode,
+    model: null,
+    thinkingLevel: null,
     trusted,
     reference: undefined,
     report: (event) => events.push(event),

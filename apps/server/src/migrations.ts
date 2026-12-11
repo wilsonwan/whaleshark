@@ -124,6 +124,18 @@ export const migrations: readonly Migration[] = [
   },
   {
     number: 8,
+    name: "add the model, the thinking level and the context figure to sessions",
+    run(db) {
+      db.exec(`
+        ALTER TABLE sessions ADD COLUMN model TEXT;
+        ALTER TABLE sessions ADD COLUMN thinking_level TEXT;
+        ALTER TABLE sessions ADD COLUMN context_used INTEGER;
+        ALTER TABLE sessions ADD COLUMN context_limit INTEGER;
+      `);
+    },
+  },
+  {
+    number: 9,
     name: "add the worktree settings of projects",
     run(db) {
       db.exec(`

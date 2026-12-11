@@ -68,6 +68,7 @@ function setup(options: { db?: DatabaseSync; clock?: TestClock; takesTools?: boo
     },
     processes: new MemoryProcesses(),
     idleCloseMs,
+    models: { checkChoice: async () => {} },
     clock,
   });
   sessions.recover();
@@ -374,5 +375,41 @@ describe("a hold and the follow-up queue", () => {
     expect(last().turns).toEqual(["go", "queued", "steered"]);
     expect(last().steers).toEqual([]);
     expect(data(id)).toMatchObject({ queue: { count: 0 } });
+  });
+});
+
+describe("a hold and a model switch or a compaction", () => {
+  test("a model switch while only a hold keeps the session working reaches the agent and leaves the hold in place", async () => {
+    const { afterTurn, hold, sessions, data, last, clock } = setup();
+    const id = await afterTurn();
+    hold(id, 3);
+    await sessions.setModel({ session: id, model: "large", thinkingLevel: "high" });
+    expect(last().modelSwitches).toEqual([{ model: "large", thinkingLevel: "high" }]);
+    expect(data(id)).toMatchObject({
+      state: "working",
+      model: "large",
+      thinkingLevel: "high",
+      hold: { reason: "pnpm build" },
+    });
+    clock.advance(3 * minute);
+    expect(data(id)).toMatchObject({ state: "done", model: "large", hold: null });
+  });
+
+  test("a compaction while only a hold keeps the session working starts a turn, and the session stays working after it until the hold ends", async () => {
+    const { afterTurn, hold, sessions, data, items, report, last, clock } = setup();
+    const id = await afterTurn();
+    hold(id, 3);
+    const before = items(id).length;
+    sessions.compact({ session: id });
+    await tick();
+    expect(last().compactions).toBe(1);
+    expect(items(id)).toHaveLength(before);
+    expect(() => sessions.compact({ session: id })).toThrow(
+      expect.objectContaining({ code: "session_busy" }),
+    );
+    report({ type: "turn-ended", outcome: "done" });
+    expect(data(id)).toMatchObject({ state: "working", hold: { reason: "pnpm build" } });
+    clock.advance(3 * minute);
+    expect(data(id)).toMatchObject({ state: "done", hold: null });
   });
 });

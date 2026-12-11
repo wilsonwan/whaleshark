@@ -562,9 +562,9 @@ describe("projects.add and the worktree folder", () => {
   });
 });
 
-describe("migration 8", () => {
-  test("a database at version 7 is backed up and migrated, its projects keep their data and take the default copy list", async () => {
-    const old = await start("real-seven", serverEnvironment);
+describe("migration 9", () => {
+  test("a database at version 8 is backed up and migrated, its projects keep their data and take the default copy list", async () => {
+    const old = await start("real-eight", serverEnvironment);
     await stop(old);
     const env = testGitEnvironment(root);
     initRepository(env, folder);
@@ -575,7 +575,7 @@ describe("migration 8", () => {
 
     const dbPath = join(dataDir, "server.db");
     const before = new DatabaseSync(dbPath);
-    expect(before.prepare("PRAGMA user_version").get()?.user_version).toBe(7);
+    expect(before.prepare("PRAGMA user_version").get()?.user_version).toBe(8);
     const insert = before.prepare(
       "INSERT INTO projects (id, name, path, trust) VALUES (?, ?, ?, ?)",
     );
@@ -593,11 +593,11 @@ describe("migration 8", () => {
     before.close();
 
     const server = await start("sessions", serverEnvironment);
-    expect(server.stderr()).toContain("Running migration 8: add the worktree settings of projects");
+    expect(server.stderr()).toContain("Running migration 9: add the worktree settings of projects");
     const backups = readdirSync(join(dataDir, "backups"));
-    expect(backups).toEqual([expect.stringMatching(/^server-v7-\d{8}T\d{6}Z\.db$/)]);
+    expect(backups).toEqual([expect.stringMatching(/^server-v8-\d{8}T\d{6}Z\.db$/)]);
     const backup = new DatabaseSync(join(dataDir, "backups", backups[0] ?? ""), { readOnly: true });
-    expect(backup.prepare("PRAGMA user_version").get()?.user_version).toBe(7);
+    expect(backup.prepare("PRAGMA user_version").get()?.user_version).toBe(8);
     expect(
       backup
         .prepare("PRAGMA table_info(projects)")
@@ -607,7 +607,7 @@ describe("migration 8", () => {
     backup.close();
 
     const migrated = new DatabaseSync(dbPath, { readOnly: true });
-    expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(8);
+    expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(9);
     expect(
       migrated.prepare(`SELECT ${columns.join(", ")} FROM projects ORDER BY id`).all(),
     ).toEqual(rows);

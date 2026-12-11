@@ -35,6 +35,7 @@ export function isOpen(content: ItemContent): boolean {
   if (content.kind === "agent" || content.kind === "thinking") return content.streaming;
   if (content.kind === "tool") return content.status === "running";
   if (content.kind === "request") return content.outcome === "open";
+  if (content.kind === "compaction") return content.status === "running";
   return false;
 }
 
@@ -48,6 +49,9 @@ export function closed(content: ItemContent, duration: number | null): ItemConte
   }
   if (content.kind === "request" && content.outcome === "open") {
     return { ...content, outcome: "cancelled" };
+  }
+  if (content.kind === "compaction" && content.status === "running") {
+    return { ...content, status: "cancelled" };
   }
   return content;
 }
@@ -291,16 +295,19 @@ export class Timeline {
   }
 
   /**
-   * Ends the turn's items: every item still streaming stops streaming, and every tool call still
-   * running becomes `cancelled`. It writes them with every waiting version and, when given, the
-   * turn's end. The caller runs it through `commit`, with the change of the session's state.
+   * Ends the turn's items: every item still streaming stops streaming, and every tool call or
+   * compaction still running becomes `cancelled`. It writes them with every waiting version and,
+   * when given, the turn's end, and returns the content of each item it ended. The caller runs it
+   * through `commit`, with the change of the session's state.
    */
-  settle(now: number, turnEnd: ItemContent | undefined): void {
+  settle(now: number, turnEnd: ItemContent | undefined): ItemContent[] {
     this.#clearTimer();
+    const ended: ItemContent[] = [];
     for (const entry of this.#keys.values()) {
       if (entry === finished || !entry.open) continue;
       entry.content = closed(entry.content, Math.max(now - entry.time, 0));
       entry.open = false;
+      ended.push(entry.content);
       this.#mark(entry, now, false);
     }
     const versions = this.#plan(now, true);
@@ -310,6 +317,7 @@ export class Timeline {
     this.#keys.clear();
     this.#pending.clear();
     this.#waitingBytes = 0;
+    return ended;
   }
 
   /** Commits every waiting version, large or not, for a server that stops. */
