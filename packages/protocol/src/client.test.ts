@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
-import { CallError, ClientConnection, type ConnectionEnd } from "./client.ts";
+import { CallError, ClientConnection, type ConnectionEnd, type KnownEvent } from "./client.ts";
+import { eventExamples } from "./examples.ts";
 import { encodeFrame, preamble } from "./frame.ts";
 import { encodeMessage, type Hello, type Message } from "./messages.ts";
 import { MessageReader } from "./reader.ts";
@@ -22,6 +23,7 @@ function setup() {
   const raw: Uint8Array[] = [];
   let closed = 0;
   const ends: ConnectionEnd[] = [];
+  const events: KnownEvent[] = [];
   const client = new ClientConnection({
     app: { name: "test-client", version: "1.2.3" },
     write(bytes) {
@@ -36,9 +38,11 @@ function setup() {
     },
     close: () => closed++,
     onEnd: (end) => ends.push(end),
+    onEvent: (event) => events.push(event),
   });
   return {
     client,
+    events,
     received,
     raw,
     ends,
@@ -140,7 +144,7 @@ describe("client connection", () => {
     const call = fake.client.call("ping");
     fake.sendBytes(
       concat(
-        encodeMessage({ type: "event", name: "directory.changed", data: { sequence: 1 } }),
+        encodeMessage({ type: "event", name: "something.new", data: { sequence: 1 } }),
         encodeFrame(0x01, new TextEncoder().encode('{"type":"something-new","x":1}')),
         encodeFrame(0x02, new Uint8Array([9, 9])),
         encodeMessage({ type: "request", id: 5, method: "client.ask" }),
@@ -150,6 +154,7 @@ describe("client connection", () => {
     );
     expect(await call).toEqual({});
     expect(fake.client.end).toBeUndefined();
+    expect(fake.events).toEqual([]);
   });
 
   test("a reply whose result is not an object is a protocol error", async () => {
@@ -258,4 +263,92 @@ describe("client connection", () => {
       expect(await call).toEqual({});
     }
   });
+});
+
+describe("event table", () => {
+  const epoch = "q8Jm3vX2bN5tR7wY9zA1cQ";
+  const machine = (name: unknown) => ({ kind: "machine", id: "m1", seq: 4, data: { name } });
+
+  function opened() {
+    const fake = setup();
+    fake.client.open();
+    fake.sendBytes(concat(preamble, encodeMessage(serverHello())));
+    return fake;
+  }
+
+  test("it reports a valid directory.changed, with unknown fields and kinds left out", async () => {
+    const fake = opened();
+    await fake.client.ready;
+    fake.send(
+      ...eventExamples["directory.changed"].map(
+        (data) => ({ type: "event", name: "directory.changed", data }) as Message,
+      ),
+      {
+        type: "event",
+        name: "directory.changed",
+        data: {
+          epoch,
+          previous: 4,
+          seq: 6,
+          later: true,
+          entities: [
+            { ...machine("renamed"), seq: 6, data: { name: "renamed", os: "linux" } },
+            { kind: "project", id: "p1", seq: 5, data: { path: "/src" } },
+          ],
+        },
+      },
+    );
+    expect(fake.events).toEqual([
+      ...eventExamples["directory.changed"].map((data) => ({ name: "directory.changed", data })),
+      {
+        name: "directory.changed",
+        data: {
+          epoch,
+          previous: 4,
+          seq: 6,
+          entities: [{ kind: "machine", id: "m1", seq: 6, data: { name: "renamed" } }],
+        },
+      },
+    ]);
+    expect(fake.client.end).toBeUndefined();
+  });
+
+  test("it ignores an unknown event, whatever its data", async () => {
+    const fake = opened();
+    const call = fake.client.call("ping");
+    fake.send(
+      { type: "event", name: "session.changed", data: { anything: [1, 2, 3] } },
+      { type: "reply", id: 1, result: {} },
+    );
+    expect(await call).toEqual({});
+    expect(fake.events).toEqual([]);
+    expect(fake.client.end).toBeUndefined();
+  });
+
+  test.each([
+    ["no epoch", { previous: 0, seq: 1, entities: [] }],
+    ["a seq that does not follow previous", { epoch, previous: 3, seq: 3, entities: [] }],
+    ["a fractional seq", { epoch, previous: 0, seq: 1.5, entities: [] }],
+    ["a machine with an empty name", { epoch, previous: 3, seq: 4, entities: [machine("")] }],
+    ["a machine with no name", { epoch, previous: 3, seq: 4, entities: [machine(undefined)] }],
+    [
+      "an entity of an unknown kind with no id",
+      { epoch, previous: 3, seq: 4, entities: [{ kind: "project", seq: 4, data: {} }] },
+    ],
+  ])(
+    "a directory.changed with %s: bye with protocol_error, and the connection closes",
+    async (_, data) => {
+      const fake = opened();
+      const call = fake.client.call("ping");
+      fake.send({ type: "event", name: "directory.changed", data });
+      expect(fake.client.end).toEqual({
+        kind: "protocol_error",
+        problem: expect.stringMatching(/^a directory\.changed event is invalid: data/) as string,
+      });
+      expect(fake.received.at(-1)).toMatchObject({ type: "bye", reason: "protocol_error" });
+      expect(fake.closed()).toBe(1);
+      expect(fake.events).toEqual([]);
+      expect((await failure(call)).kind).toBe("ended");
+    },
+  );
 });

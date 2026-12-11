@@ -1,4 +1,5 @@
 export * from "./client.ts";
+export * from "./directory.ts";
 export * from "./examples.ts";
 export * from "./frame.ts";
 export * from "./messages.ts";

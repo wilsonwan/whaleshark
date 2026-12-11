@@ -8,7 +8,9 @@ import { ExitError, exitCode, exitWith } from "./exit.ts";
 import { acquireLock } from "./lock.ts";
 import { log } from "./log.ts";
 import { isDamageError } from "./database.ts";
-import type { Handlers } from "./methods.ts";
+import { Directory } from "./directory.ts";
+import { Machine, type HostNameSetup } from "./machine.ts";
+import type { Handlers, ServerParts } from "./methods.ts";
 import type { Migration } from "./migrations.ts";
 import { socketFileName } from "./paths.ts";
 import {
@@ -25,12 +27,15 @@ import { damagedDatabaseFailure, openStorage, stopSeen } from "./storage.ts";
 const socketCheckMs = 1000;
 
 /**
- * What a server is built from. The production entry gives the real migrations and handlers; the
- * test entry gives its own, and nothing at run time chooses between them.
+ * What a server is built from. The production entry gives the real migrations, handlers and host
+ * name source; the test entry gives its own, and nothing at run time chooses between them.
  */
 export interface ServerSetup {
   migrations: readonly Migration[];
-  handlers: Handlers;
+  /** Builds the method handlers on the parts of the running server. */
+  handlers: (parts: ServerParts) => Handlers;
+  /** Where the machine's host name comes from, and how often it is read. */
+  hostName: HostNameSetup;
 }
 
 const stopSignals = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
@@ -82,7 +87,7 @@ interface Running {
 
 async function start(
   dataDir: string,
-  { migrations, handlers }: ServerSetup,
+  { migrations, handlers, hostName }: ServerSetup,
   pendingSignal: () => StopSignal | undefined,
 ): Promise<Running> {
   const realDataDir = prepareDataDir(dataDir);
@@ -104,10 +109,20 @@ async function start(
     process.exit(exitCode.stopped);
   }
   await clearStaleSocket(socketPath, realDataDir);
+  // The directory lives in memory and is built from what the server has, with a fresh epoch.
+  const directory = new Directory();
+  log(`Started the directory, epoch ${directory.epoch}`);
+  const machine = new Machine({
+    directory,
+    readHostName: () => hostName.read(realDataDir),
+    log,
+  });
+  machine.start();
+  const stopWatchingMachine = machine.watch(hostName.checkIntervalMs);
   const pool = new ConnectionPool({
     app: serverApp,
     log,
-    handlers,
+    handlers: handlers({ directory }),
     // A damaged database ends the server with code 7, even when a method found it.
     escalate: (error) => {
       if (isDamageError(error)) fail(error);
@@ -138,6 +153,7 @@ async function start(
       stopping = true;
       log(`Stopping after ${signal}`);
       clearInterval(watch);
+      stopWatchingMachine();
       stopListener(listener, pool, socketPath, isOurs, () => closeDatabase(db, storage.path));
       lock.close();
       log("Stopped");

@@ -1,5 +1,36 @@
 import type { MessageType } from "./messages.ts";
-import type { MethodName } from "./methods.ts";
+import type { EventName, MethodName } from "./methods.ts";
+
+const epoch = "q8Jm3vX2bN5tR7wY9zA1cQ";
+const machine = (seq: number, name: string) => ({
+  kind: "machine",
+  id: "5f0c2a8e-7d41-4b6a-9e3c-1a2b3c4d5e6f",
+  seq,
+  data: { name },
+});
+
+/** Example params and results of `directory.subscribe`. */
+const directorySubscribe = {
+  params: [
+    {},
+    { cursor: { epoch, seq: 0 } },
+    { cursor: { epoch, seq: 3 } },
+    { cursor: { epoch: "an epoch from before a restart", seq: 9007199254740991 } },
+  ],
+  result: [
+    // A reset: the client had no cursor, or one from another epoch or ahead of the server.
+    { epoch, seq: 1, reset: true, entities: [machine(1, "workstation")] },
+    // A catch-up: the machine was renamed after the client's cursor.
+    { epoch, seq: 4, reset: false, entities: [machine(4, "workstation.lan")] },
+    // A catch-up from the current cursor: nothing changed.
+    { epoch, seq: 4, reset: false, entities: [] },
+  ],
+};
+
+/** Example data of `directory.changed`. */
+const directoryChanged = [
+  { epoch, previous: 3, seq: 4, entities: [machine(4, "workstation.lan")] },
+];
 
 /**
  * Example messages, as the JSON a peer sends. The tests parse each one against its schema, and the
@@ -24,9 +55,20 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
   request: [
     { type: "request", id: 0, method: "ping", params: {} },
     { type: "request", id: 9007199254740991, method: "ping" },
+    ...directorySubscribe.params.map((params, index) => ({
+      type: "request",
+      id: 100 + index,
+      method: "directory.subscribe",
+      params,
+    })),
   ],
   reply: [
     { type: "reply", id: 0, result: {} },
+    ...directorySubscribe.result.map((result, index) => ({
+      type: "reply",
+      id: 100 + index,
+      result,
+    })),
     {
       type: "reply",
       id: 42,
@@ -45,8 +87,16 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       id: 44,
       error: { code: "internal", message: "The method failed in the server" },
     },
+    {
+      type: "reply",
+      id: 45,
+      error: {
+        code: "too_large",
+        message: "The reply to directory.subscribe does not fit in one frame",
+      },
+    },
   ],
-  event: [{ type: "event", name: "directory.changed", data: { sequence: 12 } }],
+  event: directoryChanged.map((data) => ({ type: "event", name: "directory.changed", data })),
   bye: [
     {
       type: "bye",
@@ -70,4 +120,10 @@ export const methodExamples: Record<
   { params: readonly unknown[]; result: readonly unknown[] }
 > = {
   ping: { params: [{}], result: [{}] },
+  "directory.subscribe": directorySubscribe,
+};
+
+/** Example data of each event in the event table. */
+export const eventExamples: Record<EventName, readonly unknown[]> = {
+  "directory.changed": directoryChanged,
 };

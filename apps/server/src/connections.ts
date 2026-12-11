@@ -15,7 +15,7 @@ export interface PoolOptions {
   app: { name: string; version: string };
   log: (line: string) => void;
   /** The method handlers, given to every connection. */
-  handlers?: Handlers;
+  handlers: Handlers;
   /** Called with every error a connection's method or message handling throws. */
   escalate?: (error: unknown) => void;
 }
@@ -52,7 +52,9 @@ export class ConnectionPool {
           // only itself.
           if (socket.writableLength > maxUnsentBytes) socket.pause();
         },
+        unsentBytes: () => socket.writableLength,
         close: () => closeSocket(socket),
+        destroy: () => socket.destroy(),
       },
     });
     this.#sockets.set(socket, connection);

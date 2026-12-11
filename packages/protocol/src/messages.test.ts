@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import { messageExamples, methodExamples } from "./examples.ts";
+import { eventExamples, messageExamples, methodExamples } from "./examples.ts";
 import { encodeFrame, frameKind, maxFrameLengthBeforeHello, preamble } from "./frame.ts";
 import {
   byeReason,
@@ -53,6 +53,14 @@ describe("examples", () => {
     }
   });
 
+  test("every event has example data that parses", () => {
+    for (const [name, spec] of Object.entries(events)) {
+      const examples = eventExamples[name as keyof typeof events];
+      expect(examples.length).toBeGreaterThan(0);
+      for (const data of examples) expect(spec.data.parse(data)).toEqual(data);
+    }
+  });
+
   test("method and event names are lowercase ASCII words joined by dots", () => {
     for (const name of [...Object.keys(methods), ...Object.keys(events)]) {
       expect(name).toMatch(namePattern);
@@ -63,7 +71,12 @@ describe("examples", () => {
   });
 
   test("the error codes and bye reasons are the ones this version defines", () => {
-    expect(Object.values(errorCode)).toEqual(["unknown_method", "invalid_params", "internal"]);
+    expect(Object.values(errorCode)).toEqual([
+      "unknown_method",
+      "invalid_params",
+      "internal",
+      "too_large",
+    ]);
     expect(Object.values(byeReason)).toEqual([
       "incompatible",
       "protocol_error",

@@ -1,71 +1,8 @@
-import {
-  encodeFrame,
-  encodeMessage,
-  MessageReader,
-  preamble,
-  type Message,
-} from "@whaleshark/protocol";
+import { encodeFrame, encodeMessage, preamble } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
-import { helloTimeoutMs, ServerConnection, type Clock } from "./connection.ts";
+import { helloTimeoutMs } from "./connection.ts";
+import { setupConnection as setup } from "./test-connection.ts";
 import { clientHello, ping } from "./test-support.ts";
-
-/** A clock whose time moves only when a test moves it. */
-class FakeClock implements Clock {
-  now = 0;
-  #timers = new Map<number, { at: number; callback: () => void }>();
-  #nextId = 1;
-
-  setTimeout(callback: () => void, ms: number): unknown {
-    const id = this.#nextId++;
-    this.#timers.set(id, { at: this.now + ms, callback });
-    return id;
-  }
-
-  clearTimeout(handle: unknown): void {
-    this.#timers.delete(handle as number);
-  }
-
-  advance(ms: number): void {
-    this.now += ms;
-    for (const [id, timer] of this.#timers) {
-      if (timer.at <= this.now) {
-        this.#timers.delete(id);
-        timer.callback();
-      }
-    }
-  }
-
-  get pending(): number {
-    return this.#timers.size;
-  }
-}
-
-function setup(options: { failWrites?: () => boolean } = {}) {
-  const clock = new FakeClock();
-  const reader = new MessageReader();
-  reader.helloAccepted();
-  const sent: Message[] = [];
-  const logs: string[] = [];
-  let closes = 0;
-  const connection = new ServerConnection({
-    app: { name: "whaleshark-server", version: "1.2.3" },
-    clock,
-    log: (line) => logs.push(line),
-    io: {
-      write(bytes) {
-        if (options.failWrites?.()) throw new Error("The socket failed");
-        reader.push(bytes);
-        for (let result = reader.next(); result; result = reader.next()) {
-          if (result.kind !== "message") throw new Error(result.kind);
-          sent.push(result.message);
-        }
-      },
-      close: () => closes++,
-    },
-  });
-  connection.open();
-  return { clock, connection, sent, logs, closes: () => closes };
-}
 
 describe("hello time limit", () => {
   test("a client that sends nothing gets bye with hello_timeout after 30 seconds", () => {

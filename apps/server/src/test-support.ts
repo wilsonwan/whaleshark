@@ -1,16 +1,18 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  ClientConnection,
   encodeMessage,
   MessageReader,
   preamble,
   protocolMajor,
   type Hello,
+  type KnownEvent,
   type Message,
 } from "@whaleshark/protocol";
 import { serverArgs } from "./paths.ts";
@@ -356,4 +358,78 @@ export async function listenFakeServer(
 
 export function concatBytes(...parts: Uint8Array[]): Buffer {
   return Buffer.concat(parts);
+}
+
+/** The package's client connection on a socket, with every event it reports. */
+export interface ProtocolClient {
+  client: ClientConnection;
+  socket: Socket;
+  events: KnownEvent[];
+  /** Waits until an event matches, and returns it. */
+  waitForEvent(match: (event: KnownEvent) => boolean, timeoutMs?: number): Promise<KnownEvent>;
+  close(): void;
+}
+
+/** Connects the package's client connection to a socket and waits for the server's hello. */
+export async function connectProtocolClient(path: string): Promise<ProtocolClient> {
+  const socket = await connectClient(path);
+  socket.on("error", () => {});
+  const events: KnownEvent[] = [];
+  const listeners = new Set<() => void>();
+  const client = new ClientConnection({
+    app: { name: "test-client", version: "1.0.0" },
+    write: (bytes) => {
+      if (!socket.destroyed) socket.write(bytes);
+    },
+    close: () => socket.end(),
+    onEvent: (event) => {
+      events.push(event);
+      for (const listener of listeners) listener();
+    },
+    onEnd: () => {
+      for (const listener of listeners) listener();
+    },
+  });
+  socket.on("data", (chunk: Buffer) => client.receive(chunk));
+  socket.once("close", () => client.streamClosed());
+  client.open();
+  await client.ready;
+  return {
+    client,
+    socket,
+    events,
+    waitForEvent(match, timeoutMs = 5000) {
+      return new Promise((resolve, reject) => {
+        const check = () => {
+          const found = events.find(match);
+          if (found) finish(found);
+          else if (client.end)
+            finish(undefined, new Error("The connection ended before the event"));
+        };
+        const finish = (event?: KnownEvent, error?: Error) => {
+          clearTimeout(timer);
+          listeners.delete(check);
+          if (event) resolve(event);
+          else reject(error ?? new Error("No event"));
+        };
+        const timer = setTimeout(
+          () => finish(undefined, new Error("Timed out waiting for an event")),
+          timeoutMs,
+        );
+        listeners.add(check);
+        check();
+      });
+    },
+    close: () => {
+      client.close();
+      socket.destroy();
+    },
+  };
+}
+
+/** The resident memory of a process, read from `/proc/<pid>/status`, in bytes. */
+export function residentBytes(pid: number): number {
+  const match = /^VmRSS:\s+(\d+) kB/m.exec(readFileSync(`/proc/${pid}/status`, "utf8"));
+  if (!match) throw new Error(`No VmRSS for process ${pid}`);
+  return Number(match[1]) * 1024;
 }
