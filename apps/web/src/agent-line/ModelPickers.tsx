@@ -22,9 +22,8 @@ import {
 
 const pickerWidth = "@container w-48 max-w-full min-w-0";
 
-function Busy({ busy }: { busy: boolean }) {
-  return busy ? <LoaderCircle aria-hidden data-spinner className="animate-spin" /> : null;
-}
+const busyIcon = (busy: boolean) =>
+  busy ? <LoaderCircle aria-hidden data-spinner className="animate-spin" /> : null;
 
 function FailedList({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
@@ -65,7 +64,7 @@ export function ModelPicker({
         value={value ?? defaultChoice}
         onValueChange={(next) => onChoose(toChoice(next))}
         disabled={disabled || loading}
-        icon={<Busy busy={busy} />}
+        icon={busyIcon(busy)}
         notice={
           list.status === "failed" ? (
             <FailedList message={list.message} onRetry={onRetry} />
@@ -101,7 +100,7 @@ export function ThinkingPicker({
         value={value ?? defaultChoice}
         onValueChange={(next) => onChoose(toChoice(next))}
         disabled={disabled}
-        icon={<Busy busy={busy} />}
+        icon={busyIcon(busy)}
       />
     </div>
   );

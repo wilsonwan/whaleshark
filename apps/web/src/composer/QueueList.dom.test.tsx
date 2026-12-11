@@ -62,6 +62,14 @@ describe("the queue list", () => {
     ).toEqual(["Edit", "Remove"]);
   });
 
+  test("shows a kind the app does not know as a plain row with no actions", async () => {
+    start([queueEntry("u1", "unknown", "From the future")]);
+    await openSession();
+    await screen.findByRole("list", { name: "Queued messages" });
+    expect(rows()[0]!.textContent).toContain("Queued:");
+    expect(within(rows()[0]!).queryAllByRole("button")).toEqual([]);
+  });
+
   test("offers Send now only while no turn runs", async () => {
     const { source } = start([queueEntry("f1")], "done");
     await openSession();
