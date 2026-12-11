@@ -164,6 +164,7 @@ export const filesSearchParamsSchema = z.object({
 /** At most 400 characters, and none at all for an empty line. */
 const searchTextSchema = z
   .string()
+  // 400 characters are at most 800 UTF-16 units, so the count below never runs on a long text.
   .max(maxSearchLineLength * 2)
   .refine((text) => Array.from(text).length <= maxSearchLineLength, {
     message: `expected at most ${maxSearchLineLength} characters`,

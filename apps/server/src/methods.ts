@@ -264,7 +264,6 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
   };
 }
 
-/** The stream of a connection's one search, apart from the timelines and the directory. */
 const searchStream = "files.search";
 
 const timelinePrefix = "timeline:";

@@ -225,9 +225,6 @@ export function parseSearchOutput(output: Buffer, options: SearchOutputOptions):
     const textEnd = columnEnd === -1 ? -1 : output.indexOf(0x0a, columnEnd + 1);
     if (textEnd === -1) break;
     const rawPath = output.subarray(at, pathEnd);
-    const number = Number(output.toString("latin1", pathEnd + 1, numberEnd));
-    const column = Number(output.toString("latin1", numberEnd + 1, columnEnd));
-    const text = output.subarray(columnEnd + 1, textEnd);
     at = textEnd + 1;
     if (previous === undefined || !rawPath.equals(previous)) {
       previous = rawPath;
@@ -242,12 +239,15 @@ export function parseSearchOutput(output: Buffer, options: SearchOutputOptions):
       place.entry.more++;
       continue;
     }
+    const number = Number(output.toString("latin1", pathEnd + 1, numberEnd));
     if (!Number.isSafeInteger(number) || number < 1) continue;
+    const text = output.subarray(columnEnd + 1, textEnd);
     const decoded = decode(text);
     if (decoded === undefined) {
       skipped++;
       continue;
     }
+    const column = Number(output.toString("latin1", numberEnd + 1, columnEnd));
     const line = lineOf(number, decoded, unitIndex(text, byteOffset(text, column)), measure);
     const lineSize = Buffer.byteLength(JSON.stringify(line));
     const starts = place.entry === undefined;
