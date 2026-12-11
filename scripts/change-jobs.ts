@@ -30,6 +30,7 @@ function affectsAndroid(path: string) {
     path === "apps/web/src/theme/tokens.css" ||
     path === ".node-version" ||
     path === ".github/workflows/check.yml" ||
+    path.startsWith(".github/actions/install/") ||
     path.startsWith("scripts/android-") ||
     androidScripts.has(path)
   );

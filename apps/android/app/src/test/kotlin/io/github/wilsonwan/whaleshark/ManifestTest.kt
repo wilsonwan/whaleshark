@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import java.io.File
+import java.io.InputStream
 import java.util.Properties
 import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.assertEquals
@@ -29,6 +30,38 @@ class ManifestTest {
             assertTrue(element.getAttributeNS(ANDROID, "resizeableActivity") != "false")
             assertTrue(element.getAttributeNS(ANDROID, "name") != "android.max_aspect")
         }
+    }
+
+    @Test
+    fun cleartextTrafficIsNotAllowed() {
+        assertEquals(false, allowsCleartext(application, ::xmlResource))
+    }
+
+    @Test
+    fun allowedCleartextTrafficIsCaught() {
+        val permissive =
+            parse(
+                """<network-security-config><domain-config cleartextTrafficPermitted="true"/></network-security-config>"""
+            )
+        val strict =
+            parse(
+                """<network-security-config><base-config cleartextTrafficPermitted="false"/></network-security-config>"""
+            )
+        assertEquals(
+            true,
+            allowsCleartext(application("""android:usesCleartextTraffic="true""""), ::xmlResource),
+        )
+        assertEquals(
+            true,
+            allowsCleartext(
+                application("""android:networkSecurityConfig="@xml/n""""),
+                { permissive },
+            ),
+        )
+        assertEquals(
+            false,
+            allowsCleartext(application("""android:networkSecurityConfig="@xml/n""""), { strict }),
+        )
     }
 
     @Test
@@ -70,6 +103,23 @@ class ManifestTest {
     }
 }
 
+fun allowsCleartext(application: Element, xmlResource: (String) -> Element): Boolean {
+    if (application.getAttributeNS(ANDROID, "usesCleartextTraffic") == "true") return true
+    val config = application.getAttributeNS(ANDROID, "networkSecurityConfig")
+    if (config.isEmpty()) return false
+    return xmlResource(config).elements().any {
+        it.getAttribute("cleartextTrafficPermitted") == "true"
+    }
+}
+
+private fun xmlResource(reference: String) =
+    parse(File("src/main/res/xml/${reference.removePrefix("@xml/")}.xml"))
+
+private fun application(attributes: String) =
+    parse("""<application xmlns:android="$ANDROID" $attributes/>""")
+
+private fun parse(xml: String): Element = parse(xml.byteInputStream())
+
 private fun mergedManifest(): File {
     val properties = Properties()
     ManifestTest::class
@@ -80,11 +130,13 @@ private fun mergedManifest(): File {
     return File(properties.getProperty("android_merged_manifest"))
 }
 
-private fun parse(file: File): Element =
+private fun parse(file: File): Element = file.inputStream().use(::parse)
+
+private fun parse(input: InputStream): Element =
     DocumentBuilderFactory.newInstance()
         .apply { isNamespaceAware = true }
         .newDocumentBuilder()
-        .parse(file)
+        .parse(input)
         .documentElement
 
 private fun Element.elements(): List<Element> {

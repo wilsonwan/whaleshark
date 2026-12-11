@@ -2,7 +2,12 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
-import { convertTokens, cssLimit, writeTokens } from "./android-tokens-convert.ts";
+import {
+  convertTokens,
+  cssLimit,
+  nonPairColourTokens,
+  writeTokens,
+} from "./android-tokens-convert.ts";
 
 const realCss = new URL("../apps/web/src/theme/tokens.css", import.meta.url);
 const tokensTest = new URL("../apps/web/src/theme/tokens.test.ts", import.meta.url);
@@ -35,19 +40,49 @@ object ColorTokens {
 `);
 });
 
-test("tokens that are not a colour pair are skipped once each and listed", () => {
+test("the listed colour tokens and tokens that hold no colour are skipped once each and listed", () => {
   const css = `--a: light-dark(#111111, #222222);
---shadow: 0 1px light-dark(rgb(0 0 0 / 0.1), rgb(0 0 0 / 0.5));
+--shadow-float: 0 1px light-dark(rgb(0 0 0 / 0.1), rgb(0 0 0 / 0.5));
 --backdrop: light-dark(rgb(1 2 3 / 0.2), rgb(0 0 0 / 0.5));
---hover: color-mix(in srgb, var(--a) 86%, var(--b));
+--btn-primary-bg-hover: color-mix(in srgb, var(--a) 86%, var(--b));
 --font: "Geist", system-ui;
 --font: system-ui;
 --radius-*: initial;
 `;
   const { kotlin, skipped } = convertTokens(css);
-  expect(skipped).toEqual(["--shadow", "--backdrop", "--hover", "--font", "--radius-*"]);
+  expect(skipped).toEqual([
+    "--shadow-float",
+    "--backdrop",
+    "--btn-primary-bg-hover",
+    "--font",
+    "--radius-*",
+  ]);
   expect(kotlin).not.toContain("backdrop");
 });
+
+test.each([
+  ["light-dark() of oklch()", "--x: light-dark(oklch(0.5 0.1 250), oklch(0.8 0.1 250));"],
+  ["rgb()", "--y: rgb(1 2 3);"],
+  ["rgba()", "--y: rgba(1, 2, 3, 0.5);"],
+  ["hsl()", "--y: hsl(210 50% 40%);"],
+  ["oklch()", "--y: oklch(0.5 0.1 250);"],
+  ["color()", "--y: color(display-p3 1 0 0);"],
+  ["color-mix()", "--y: color-mix(in srgb, red 50%, blue);"],
+  ["a shadow with light-dark()", "--y: 0 1px light-dark(rgb(0 0 0 / 0.1), rgb(0 0 0 / 0.5));"],
+])("an unlisted token written as %s fails and names its line", (_name, line) => {
+  const css = `--ok: light-dark(#111111, #222222);\n${line}\n`;
+  expect(() => convertTokens(css)).toThrow(/^line 2: a colour token written another way/);
+});
+
+test.each([...nonPairColourTokens.keys()])(
+  "taking %s off the list makes the real tokens.css fail",
+  (name) => {
+    const css = readFileSync(realCss, "utf8");
+    const list = new Map([...nonPairColourTokens].filter(([listed]) => listed !== name));
+    expect(convertTokens(css).skipped).toContain(name);
+    expect(() => convertTokens(css, list)).toThrow(new RegExp(`a colour token .*${name}:`));
+  },
+);
 
 test.each([
   ["a three-digit hex", "--a: light-dark(#abc, #def);"],

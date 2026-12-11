@@ -21,11 +21,11 @@ class SourceRulesTest {
     }
 
     @Test
-    fun noExperimentalMaterialApiIsOptedInto() {
+    fun noExperimentalApiIsOptedInto() {
         val found =
             kotlinFiles(File("..").canonicalFile)
                 .filter { it.name != "SourceRulesTest.kt" }
-                .flatMap { file -> experimentalMaterialApis(file.readText()) }
+                .flatMap { file -> experimentalOptIns(file.readText()) }
         assertEquals(emptyList<String>(), found)
     }
 
@@ -33,25 +33,32 @@ class SourceRulesTest {
     fun experimentalMaterialOptInsAreCaught() {
         assertEquals(
             listOf("ExperimentalMaterial3ExpressiveApi"),
-            experimentalMaterialApis("@OptIn(ExperimentalMaterial3ExpressiveApi::class)"),
+            experimentalOptIns("@OptIn(ExperimentalMaterial3ExpressiveApi::class)"),
         )
         assertEquals(
             listOf("ExperimentalMaterial3Api"),
-            experimentalMaterialApis(
+            experimentalOptIns(
                 """freeCompilerArgs.add("-opt-in=androidx.compose.material3.ExperimentalMaterial3Api")"""
             ),
+        )
+        assertEquals(
+            listOf("OPT_IN_USAGE_ERROR"),
+            experimentalOptIns("""@Suppress("OPT_IN_USAGE_ERROR") fun screen() {}"""),
+        )
+        assertEquals(
+            listOf("OPT_IN_USAGE"),
+            experimentalOptIns("""@file:Suppress("OPT_IN_USAGE")"""),
         )
     }
 }
 
 private val colourLiteral =
     Regex("""Color\(\s*0x|\b0x[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?\b|#[0-9A-Fa-f]{3,8}\b""")
-private val experimentalMaterialApi = Regex("""ExperimentalMaterial3\w*""")
+private val experimentalOptIn = Regex("""ExperimentalMaterial3\w*|OPT_IN_USAGE\w*""")
 
 fun colourLiterals(source: String) = colourLiteral.findAll(source).map { it.value }.toList()
 
-fun experimentalMaterialApis(source: String) =
-    experimentalMaterialApi.findAll(source).map { it.value }.toList()
+fun experimentalOptIns(source: String) = experimentalOptIn.findAll(source).map { it.value }.toList()
 
 fun kotlinFiles(root: File) =
     root

@@ -65,6 +65,7 @@ test.each([
   "scripts/gradle-wrapper-check.ts",
   "scripts/gradle-wrapper-check.test.ts",
   ".node-version",
+  ".github/actions/install/action.yml",
 ])("%s sets android", (path) => {
   expect(jobsForPaths([path]).android).toBe(true);
 });

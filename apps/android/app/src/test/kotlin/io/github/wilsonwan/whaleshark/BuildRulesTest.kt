@@ -88,11 +88,54 @@ class BuildRulesTest {
     }
 
     @Test
-    fun dependencyVerificationIsOn() {
+    fun dependencyVerificationIsStrict() {
         val metadata = androidRoot.resolve("gradle/verification-metadata.xml").readText()
         assertTrue(metadata.contains("<verify-metadata>true</verify-metadata>"))
+        assertEquals(emptyList<String>(), verificationLoopholes(metadata))
+        val properties = androidRoot.resolve("gradle.properties").readText()
+        assertEquals(emptyList<String>(), verificationModesOtherThanStrict(properties))
+    }
+
+    @Test
+    fun verificationLoopholesAreCaught() {
+        assertEquals(
+            listOf("<trusted-artifacts>", "<trust"),
+            verificationLoopholes(
+                """<trusted-artifacts><trust group="com.example"/></trusted-artifacts>"""
+            ),
+        )
+        assertEquals(
+            listOf("<ignored-keys>"),
+            verificationLoopholes("<ignored-keys></ignored-keys>"),
+        )
+        assertEquals(
+            listOf("lenient"),
+            verificationModesOtherThanStrict("org.gradle.dependency.verification=lenient"),
+        )
+        assertEquals(
+            listOf("off"),
+            verificationModesOtherThanStrict("org.gradle.dependency.verification = off"),
+        )
+        assertEquals(
+            emptyList<String>(),
+            verificationModesOtherThanStrict("org.gradle.dependency.verification=strict"),
+        )
     }
 }
+
+private val verificationLoophole = Regex("""<trusted-artifacts>|<trust\b|<ignored-keys>""")
+private val verificationMode =
+    Regex("""(?m)^\s*org\.gradle\.dependency\.verification\s*[=:]\s*(\S*)""")
+
+fun verificationLoopholes(metadata: String) =
+    verificationLoophole.findAll(metadata).map { it.value }.toList()
+
+fun verificationModesOtherThanStrict(properties: String) =
+    verificationMode
+        .findAll(properties)
+        .map { it.groupValues[1] }
+        .filter { it != "strict" }
+        .toList()
 
 private val releaseChecks =
     setOf("AndroidGradlePluginVersion", "GradleDependency", "NewerVersionAvailable")

@@ -9,11 +9,25 @@ export interface Converted {
   skipped: string[];
 }
 
+/**
+ * The tokens of tokens.css that hold a colour but no `light-dark(#rrggbb, #rrggbb)` pair, with why
+ * each has no Kotlin form. Any other declaration that holds a colour and does not convert fails.
+ */
+export const nonPairColourTokens: ReadonlyMap<string, string> = new Map([
+  ["--shadow-float", "a whole box shadow, whose colour part alone switches with light-dark()"],
+  ["--backdrop", "rgb() colours with an alpha, which the pair form has no place for"],
+  ["--btn-primary-bg-hover", "a color-mix() of two other tokens, worked out by the browser"],
+]);
+
+const colourForm = /light-dark\(|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix)\(|#/i;
 const lightDark = /^light-dark\(\s*#([0-9a-f]{6})\s*,\s*#([0-9a-f]{6})\s*\)$/i;
 const declaration = /^\s*(--[^\s:]+)\s*:\s*(.*?)\s*;?\s*$/;
 
 /** Turns the `light-dark(#rrggbb, #rrggbb)` tokens of a stylesheet into Kotlin source. */
-export function convertTokens(css: string): Converted {
+export function convertTokens(
+  css: string,
+  nonPairTokens: ReadonlyMap<string, string> = nonPairColourTokens,
+): Converted {
   const lines = blankOutComments(css).split(/\r?\n/);
   const tokens: { name: string; cssName: string; light: string; dark: string }[] = [];
   const skipped = new Set<string>();
@@ -31,7 +45,7 @@ export function convertTokens(css: string): Converted {
         throw new Error(`line ${index + 1}: ${cssName} is defined twice`);
       }
       tokens.push({ name, cssName, light: pair[1]!, dark: pair[2]! });
-    } else if (/#[0-9a-f]/i.test(value) || /^light-dark\([^()]*\)$/.test(value)) {
+    } else if (colourForm.test(value) && !nonPairTokens.has(cssName)) {
       throw new Error(
         `line ${index + 1}: a colour token written another way, not as light-dark(#rrggbb, #rrggbb): ${line.trim()}`,
       );
