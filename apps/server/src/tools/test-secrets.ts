@@ -7,7 +7,7 @@ import { maxProjects, Projects } from "../projects.ts";
 import { entryText } from "../raw-log.ts";
 import { idleCloseMs, maxQueued, maxSessions, Sessions } from "../sessions.ts";
 import { memoryDatabase } from "../test-connection.ts";
-import { MemoryProcesses, TestClock, testAdapter } from "../test-sessions.ts";
+import { MemoryProcesses, TestClock, testAdapter, testAttachments } from "../test-sessions.ts";
 import {
   agentClosedText,
   endCalls,
@@ -117,6 +117,7 @@ export function setup(options: { db?: DatabaseSync; clock?: TestClock } = {}) {
     processes: new MemoryProcesses(),
     idleCloseMs,
     models: { checkChoice: async () => {} },
+    attachments: testAttachments(db, clock),
     clock,
   });
   const calls = new ToolCalls({
