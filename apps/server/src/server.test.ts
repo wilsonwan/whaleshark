@@ -326,12 +326,16 @@ describe("connections", () => {
         if (!client.write(frame)) await new Promise((resolve) => client.once("drain", resolve));
       }
     };
-    // The first data warms up the heap. After that, more data must not grow it.
+    // The first data warms up the heap. After that, 512 MiB more must not grow it by more than a
+    // quarter of that: a server that kept the data it skips would grow by all of it. When this was
+    // written the growth was -5 to 15 MiB alone and up to 37 MiB in a full run, on a busy machine,
+    // and 512 MiB or more with the skipped frames kept.
+    const sent = 512;
     await send(128);
     const warm = rss();
-    await send(512);
+    await send(sent);
     await new Promise<void>((resolve) => client.end(resolve));
-    expect(rss() - warm).toBeLessThan(32 * 1024 * 1024);
+    expect(rss() - warm).toBeLessThan((sent / 4) * 1024 * 1024);
     await stop(server);
   }, 30_000);
 });
