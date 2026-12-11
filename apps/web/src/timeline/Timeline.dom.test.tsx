@@ -7,7 +7,7 @@ import { initLayout } from "../layout/layout";
 import { createMockSource, olderPageDelay, type ItemDraft, type Script } from "../sessions/mock";
 import type { Session } from "../sessions/model";
 import { resetOverlays } from "../shell/overlays";
-import { setWindowSize } from "../test/app";
+import { newSessionView, setWindowSize } from "../test/app";
 import { session, T0 } from "../test/sessions";
 import { agentItem, toolItem, userItem } from "../test/timeline";
 import type { TimelineListener } from "../sessions/data";
@@ -297,14 +297,15 @@ describe("streaming", () => {
   });
 });
 
-test("a session removed while it streams shows the start view, and its subscription ends", async () => {
+test("a session removed while it streams shows the New session view, and its subscription ends", async () => {
   const { source, commits } = setUp({ items: [userDraft("u1")] });
   await open();
   source.write("a", agentDraft("a1", "Part", { streaming: true }));
   await nextFrame();
   act(() => source.remove({ sessions: ["a"] }));
   expect(screen.queryByRole("region", { name: "Conversation" })).toBeNull();
-  expect(screen.getByText("No session open")).toBeTruthy();
+  expect(newSessionView()).toBeTruthy();
+  await nextFrame();
   commits.mockClear();
   source.write("a", agentDraft("a1", "Part two", { streaming: true }));
   await nextFrame();
@@ -515,7 +516,7 @@ describe("older items", () => {
   test("leaving a session drops its items, and opening it again fetches its newest page", async () => {
     const { fetches } = longSetUp(60);
     await open();
-    await act(async () => showView({ kind: "start" }));
+    await act(async () => showView({ kind: "new" }));
     expect(screen.queryByRole("region", { name: "Conversation" })).toBeNull();
     const region = await open();
     expect(articles(region)).toHaveLength(50);

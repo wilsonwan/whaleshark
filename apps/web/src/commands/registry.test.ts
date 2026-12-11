@@ -8,6 +8,7 @@ const issueCommands: ReadonlyArray<readonly [title: string, shortcut: string | u
   ["Open keyboard shortcuts", undefined],
   ["Open projects", undefined],
   ["Add project", undefined],
+  ["New session", "Ctrl+N"],
   ["Toggle sidebar", "Ctrl+B"],
   ["Toggle tools pane", "Ctrl+Alt+B"],
   ["Toggle bottom pane", "Ctrl+`"],

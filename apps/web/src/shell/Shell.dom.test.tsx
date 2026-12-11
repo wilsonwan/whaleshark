@@ -2,7 +2,13 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { readDesktop } from "../desktop/desktop";
 import { getLayout, layoutStorageKey } from "../layout/layout";
-import { fakeDesktopWindow, renderApp, setWindowSize, stubSystemScheme } from "../test/app";
+import {
+  fakeDesktopWindow,
+  newSessionView,
+  renderApp,
+  setWindowSize,
+  stubSystemScheme,
+} from "../test/app";
 import { getAppearance, setAppearance, storageKey } from "../theme/appearance";
 
 afterEach(() => {
@@ -22,14 +28,14 @@ function button(name: string, container: HTMLElement = document.body) {
 }
 
 describe("regions", () => {
-  test("a first start shows the sidebar and the start view, with both panes hidden", () => {
+  test("a first start shows the sidebar and the New session view, with both panes hidden", () => {
     renderApp();
     expect(region("Sidebar")).toBeTruthy();
     expect(region("Main")).toBeTruthy();
     expect(region("Tools")).toBeNull();
     expect(region("Bottom pane")).toBeNull();
     const main = region("Main")!;
-    expect(within(main).getByText("No session open")).toBeTruthy();
+    expect(newSessionView()).toBeTruthy();
     expect(within(main).getByText("Command palette")).toBeTruthy();
     expect(within(main).getByText("Ctrl+K").closest("kbd")).toBeTruthy();
   });

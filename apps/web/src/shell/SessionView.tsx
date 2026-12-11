@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Composer } from "../composer/Composer";
+import { composerColumn } from "../composer/MessageField";
+import { remember } from "../new-session/memory";
 import { ApprovalsPanel } from "../requests/ApprovalsPanel";
 import { arrivalWords } from "../requests/model";
 import type { Session } from "../sessions/model";
@@ -34,7 +36,7 @@ function useRequestArrivals(session: Session) {
 export function SessionView({ session }: { session: Session }) {
   const timeline = useRef<TimelineHandle>(null);
   const said = useRequestArrivals(session);
-  const column = "mx-auto w-full max-w-[calc(780px+32px)] shrink-0 px-[16px]";
+  useEffect(() => remember({ project: session.project }), [session.project]);
   return (
     <div data-view="session" className="flex min-h-0 flex-1 flex-col [container-type:size]">
       <Timeline key={session.id} session={session} handle={timeline} />
@@ -42,11 +44,11 @@ export function SessionView({ session }: { session: Session }) {
           the panel and the composer line up with the timeline's column. */}
       <div className="flex shrink-0 flex-col overflow-hidden [scrollbar-gutter:stable_both-edges]">
         {session.state === "needs-you" ? (
-          <div data-column className={`${column} flex max-h-[50cqh] min-h-0 flex-col pb-2`}>
+          <div data-column className={`${composerColumn} flex max-h-[50cqh] min-h-0 flex-col pb-2`}>
             <ApprovalsPanel session={session} request={session.request} />
           </div>
         ) : null}
-        <div data-column className={`${column} pb-4`}>
+        <div data-column className={`${composerColumn} pb-4`}>
           <Composer
             key={session.id}
             session={session}

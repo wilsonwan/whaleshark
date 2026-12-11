@@ -32,7 +32,7 @@ function runFromPalette(command: Command) {
   // A command that opens another layer closes the palette as it opens. Every other command
   // runs and then the palette closes. A command no longer available does not run.
   runCommand(command);
-  closePalette();
+  closePalette({ focus: command.focusAfter });
 }
 
 function Hint({ keys, children }: { keys: string; children: ReactNode }) {

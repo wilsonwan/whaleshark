@@ -5,7 +5,7 @@ import { useSyncExternalStore } from "react";
   neither the browser's history nor the URL, and it is not kept across restarts.
 */
 
-export type View = { kind: "start" } | { kind: "session"; id: string };
+export type View = { kind: "new" } | { kind: "session"; id: string };
 
 export interface ViewHistory {
   views: readonly View[];
@@ -15,13 +15,13 @@ export interface ViewHistory {
 
 export const historyLimit = 50;
 
-const startView: View = { kind: "start" };
+const newView: View = { kind: "new" };
 
 export function sameView(a: View, b: View) {
-  return a.kind === b.kind && (a.kind === "start" || a.id === (b as typeof a).id);
+  return a.kind === b.kind && (a.kind === "new" || a.id === (b as typeof a).id);
 }
 
-export const initialHistory: ViewHistory = { views: [startView], index: 0 };
+export const initialHistory: ViewHistory = { views: [newView], index: 0 };
 
 export function currentView(history: ViewHistory): View {
   return history.views[history.index]!;
@@ -45,17 +45,17 @@ export function withForward(history: ViewHistory): ViewHistory {
 }
 
 /**
-  Drops the views of sessions that no longer exist. The view shown becomes the start view
+  Drops the views of sessions that no longer exist. The view shown becomes the New session view
   when its session is gone. Neighbouring views left the same are merged into one.
 */
 export function withoutMissing(history: ViewHistory, exists: (id: string) => boolean) {
-  const valid = (view: View) => view.kind === "start" || exists(view.id);
+  const valid = (view: View) => view.kind === "new" || exists(view.id);
   if (history.views.every(valid)) return history;
   const views: View[] = [];
   let index = 0;
   history.views.forEach((view, position) => {
     const current = position === history.index;
-    const kept = valid(view) ? view : current ? startView : null;
+    const kept = valid(view) ? view : current ? newView : null;
     if (kept && !(views.length > 0 && sameView(views.at(-1)!, kept))) views.push(kept);
     if (current) index = views.length - 1;
   });
@@ -111,7 +111,6 @@ export function dropMissingViews(exists: (id: string) => boolean) {
   publish(withoutMissing(history, exists));
 }
 
-/** Starts again on the start view, as at start. */
 export function resetHistory() {
   publish(initialHistory);
 }

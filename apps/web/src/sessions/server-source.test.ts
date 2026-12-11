@@ -442,6 +442,131 @@ describe("project actions", () => {
   });
 });
 
+describe("agents and starting a session", () => {
+  const listed = {
+    agents: [
+      { id: "claudecode", name: "Claude Code", state: "ready", version: "2.1.0", message: null },
+      {
+        id: "other",
+        name: "Other",
+        state: "signed-out",
+        version: null,
+        message: "Sign in, then try again.",
+      },
+      { id: "future", name: "Future", state: "a-state-from-later", version: "9", message: "Hm." },
+    ],
+  };
+  const created = (id = "s1") => ({
+    session: {
+      id,
+      data: {
+        project: "p1",
+        agent: "claudecode",
+        title: "",
+        state: "idle" as const,
+        created: 1,
+        lastActivity: 1,
+      },
+    },
+  });
+  const request = { project: "p1", agent: "claudecode", text: "Hello" };
+
+  test("listing agents sends agents.list and maps every field, an unknown state to unknown", async () => {
+    const { fake, source } = await connected();
+    fake.requests.length = 0;
+    const agents = source.listAgents();
+    expect(fake.requests[0]).toMatchObject({ method: "agents.list", params: {} });
+    fake.reply({ outcome: "result", connection: 1, result: listed as never });
+    expect(await agents).toEqual({
+      ok: true,
+      value: [
+        { id: "claudecode", name: "Claude Code", state: "ready", version: "2.1.0", message: null },
+        {
+          id: "other",
+          name: "Other",
+          state: "signed-out",
+          version: null,
+          message: "Sign in, then try again.",
+        },
+        { id: "future", name: "Future", state: "unknown", version: "9", message: "Hm." },
+      ],
+    });
+  });
+
+  test("starting sends sessions.start, then sessions.send with the session it got", async () => {
+    const { fake, source } = await connected();
+    fake.requests.length = 0;
+    const started = source.startSession(request);
+    expect(fake.waiting()).toEqual(["sessions.start"]);
+    expect(fake.requests[0]!.params).toEqual({ project: "p1", agent: "claudecode" });
+    fake.reply({ outcome: "result", connection: 1, result: created("s9") });
+    await flush();
+    expect(fake.waiting()).toEqual(["sessions.send"]);
+    expect(fake.requests[0]!.params).toEqual({ session: "s9", text: "Hello" });
+    fake.reply({ outcome: "result", connection: 1, result: {} });
+    expect(await started).toEqual({ outcome: "started", session: "s9" });
+    expect(source.getState()).toBeUndefined();
+  });
+
+  test("a failed start reports no session and sends nothing", async () => {
+    const { fake, source } = await connected();
+    fake.requests.length = 0;
+    const started = source.startSession(request);
+    fake.reply({
+      outcome: "error",
+      code: "agent_unavailable",
+      message: "Claude Code is not installed.",
+    });
+    expect(await started).toEqual({
+      outcome: "not-started",
+      failure: { code: "agent_unavailable", message: "Claude Code is not installed." },
+    });
+    expect(fake.waiting()).toEqual([]);
+  });
+
+  test("a failed send reports the session it created", async () => {
+    const { fake, source } = await connected();
+    fake.requests.length = 0;
+    const started = source.startSession(request);
+    fake.reply({ outcome: "result", connection: 1, result: created("s2") });
+    await flush();
+    fake.reply({ outcome: "failure", reason: "connection_lost" });
+    expect(await started).toEqual({
+      outcome: "not-sent",
+      session: "s2",
+      failure: { message: appFailures.connection_lost },
+    });
+  });
+
+  test.each(["not_connected", "connection_lost", "timeout", "invalid"] as const)(
+    "a %s failure of the start or the list carries the app's own message",
+    async (reason) => {
+      const { fake, source } = await connected();
+      fake.requests.length = 0;
+      const started = source.startSession(request);
+      fake.reply({ outcome: "failure", reason });
+      expect(await started).toEqual({
+        outcome: "not-started",
+        failure: { message: appFailures[reason] },
+      });
+      const agents = source.listAgents();
+      fake.reply({ outcome: "failure", reason });
+      expect(await agents).toEqual({ ok: false, failure: { message: appFailures[reason] } });
+    },
+  );
+
+  test("a server error of the list carries the server's message and code", async () => {
+    const { fake, source } = await connected();
+    fake.requests.length = 0;
+    const agents = source.listAgents();
+    fake.reply({ outcome: "error", code: "internal", message: "It broke." });
+    expect(await agents).toEqual({
+      ok: false,
+      failure: { code: "internal", message: "It broke." },
+    });
+  });
+});
+
 describe("choosing the source", () => {
   test("uses the server source with a valid server part, and the mock source without one", () => {
     const mock = vi.fn(() => createMockSource({ projects: [], sessions: [] }));

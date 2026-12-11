@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -188,6 +188,33 @@ describe("Select", () => {
     await user.click(await screen.findByRole("option", { name: "Inter and JetBrains Mono" }));
     expect(onValueChange).toHaveBeenCalledWith("inter");
     await waitFor(() => expect(trigger.textContent).toContain("Inter and JetBrains Mono"));
+  });
+
+  test("draws an icon in the trigger, and an option's detail is part of its accessible name", async () => {
+    const user = setup(
+      <Select
+        aria-label="Font"
+        icon={<svg data-testid="icon" />}
+        items={[
+          { value: "geist", label: "Geist" },
+          { value: "inter", label: "Inter", disabled: true, detail: "Not installed" },
+        ]}
+        defaultValue="geist"
+      />,
+    );
+    const trigger = screen.getByRole("combobox", { name: "Font" });
+    expect(within(trigger).getByTestId("icon")).toBeTruthy();
+    await user.click(trigger);
+    const option = await screen.findByRole("option", { name: "Inter Not installed" });
+    expect(option.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByRole("option", { name: "Geist" })).toBeTruthy();
+  });
+
+  test("shows its placeholder while no value is chosen", () => {
+    setup(
+      <Select aria-label="Font" items={[{ value: "geist", label: "Geist" }]} placeholder="None" />,
+    );
+    expect(screen.getByRole("combobox", { name: "Font" }).textContent).toContain("None");
   });
 
   test("closes on Escape and returns focus", async () => {
