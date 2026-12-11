@@ -28,12 +28,15 @@ const otherSessionId = "f1e2d3c4-b5a6-4978-8a9b-0c1d2e3f4a5b";
 const requestId = "7c1e5b3a-4d2f-4e8a-9b6c-0a1b2c3d4e5f";
 const questionRequestId = "2a9d6e4c-8b1f-4c3a-a5d7-9e0f1a2b3c4d";
 const trustRequestId = "9b3c5d7e-1a2f-4b4c-8d6e-0f1a2b3c4d5e";
+const sessionHold = { reason: "pnpm build in the background", until: 1765451400000 };
 const sessionRequest = { id: requestId, kind: "approval", at: 1765451100500, seq: 32 };
 const sessionData = (
   state: string,
   lastActivity = 1765450800000,
   request: unknown = null,
   mode?: string,
+  hold?: unknown,
+  choice: Record<string, unknown> = {},
 ) => ({
   project: apiId,
   agent: "fake",
@@ -43,6 +46,8 @@ const sessionData = (
   lastActivity,
   request,
   ...(mode === undefined ? {} : { mode }),
+  ...(hold === undefined ? {} : { hold }),
+  ...choice,
 });
 const session = (
   seq: number,
@@ -51,12 +56,20 @@ const session = (
   lastActivity?: number,
   request?: unknown,
   mode?: string,
+  hold?: unknown,
+  choice: Record<string, unknown> = {},
 ) => ({
   kind: "session",
   id,
   seq,
-  data: sessionData(state, lastActivity, request, mode),
+  data: sessionData(state, lastActivity, request, mode, hold, choice),
 });
+
+const modelChoice = {
+  model: "fake-large",
+  thinkingLevel: "high",
+  context: { used: 48_200, limit: 200_000 },
+};
 
 const queuedSession = (seq: number, id: string, state: string, count: number, version: number) => ({
   ...session(seq, id, state, 1765451100000),
@@ -136,6 +149,17 @@ const directorySubscribe = {
         session(6, sessionId, "needs-you", 1765451100000, sessionRequest),
       ],
     },
+    {
+      epoch,
+      seq: 6,
+      reset: true,
+      entities: [
+        machine(1, "workstation"),
+        project(2, apiId, "api", "/home/ada/code/api"),
+        session(5, sessionId, "working", 1765451100000, null, undefined, sessionHold),
+        session(6, otherSessionId, "idle", undefined, null, undefined, null),
+      ],
+    },
     // A catch-up: the machine was renamed after the client's cursor.
     { epoch, seq: 4, reset: false, entities: [machine(4, "workstation.lan")] },
     // A catch-up from the current cursor: nothing changed.
@@ -197,6 +221,38 @@ const directoryChanged = [
   { epoch, previous: 15, seq: 16, entities: [queuedSession(16, sessionId, "working", 1, 1)] },
   // The turn ended normally and the queue drained into the next turn.
   { epoch, previous: 16, seq: 17, entities: [queuedSession(17, sessionId, "working", 0, 2)] },
+  {
+    epoch,
+    previous: 17,
+    seq: 18,
+    entities: [session(18, sessionId, "working", 1765451100000, null, undefined, sessionHold)],
+  },
+  {
+    epoch,
+    previous: 18,
+    seq: 19,
+    entities: [session(19, sessionId, "done", 1765451100000, null, undefined, null)],
+  },
+  // The user chose a model and a thinking level, and the agent reported how full its context is.
+  {
+    epoch,
+    previous: 19,
+    seq: 20,
+    entities: [session(20, sessionId, "done", 1765451100000, null, "ask", undefined, modelChoice)],
+  },
+  // A session on the agent's defaults, before the agent reported anything.
+  {
+    epoch,
+    previous: 20,
+    seq: 21,
+    entities: [
+      session(21, otherSessionId, "idle", undefined, null, undefined, undefined, {
+        model: null,
+        thinkingLevel: null,
+        context: null,
+      }),
+    ],
+  },
 ];
 
 /** Example params and results of `folders.list`. */
@@ -335,6 +391,7 @@ const agentsList = {
           version: "2.1.4",
           message: null,
           permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],
+          tools: false,
         },
         {
           id: "fake",
@@ -348,6 +405,7 @@ const agentsList = {
             { mode: "auto", enforcedBy: "agent" },
             { mode: "full-access", enforcedBy: "app" },
           ],
+          tools: true,
         },
       ],
     },
@@ -360,7 +418,7 @@ const agentsList = {
           state: "ready",
           version: "2.1.4",
           message: null,
-          capabilities: { steer: false },
+          capabilities: { models: false, compact: false, contextUsage: false, steer: false },
         },
         {
           id: "fake",
@@ -368,11 +426,59 @@ const agentsList = {
           state: "ready",
           version: null,
           message: null,
-          capabilities: { steer: true },
+          capabilities: { models: false, compact: false, contextUsage: false, steer: true },
+        },
+      ],
+    },
+    // Agents with and without models, compaction and the context figure.
+    {
+      agents: [
+        {
+          id: "claudecode",
+          name: "Claude Code",
+          state: "ready",
+          version: "2.1.4",
+          message: null,
+          capabilities: { models: false, compact: false, contextUsage: false, steer: false },
+        },
+        {
+          id: "fake",
+          name: "Fake agent",
+          state: "ready",
+          version: null,
+          message: null,
+          capabilities: { models: true, compact: true, contextUsage: true, steer: true },
         },
       ],
     },
   ],
+};
+
+const fakeSmall = {
+  id: "fake-small",
+  name: "Fake small",
+  description: null,
+  default: false,
+  thinkingLevels: [],
+  defaultThinkingLevel: null,
+};
+const fakeLarge = {
+  id: "fake-large",
+  name: "Fake large",
+  description: "The larger fake model, which thinks in three levels",
+  default: true,
+  thinkingLevels: [
+    { id: "low", name: "Low" },
+    { id: "medium", name: "Medium" },
+    { id: "high", name: "High" },
+  ],
+  defaultThinkingLevel: "medium",
+};
+
+/** Example params and results of `agents.models`. */
+const agentsModels = {
+  params: [{ agent: "fake" }, { agent: "claudecode" }],
+  result: [{ models: [fakeSmall, fakeLarge] }, { models: [] }],
 };
 
 /** Example params and results of `sessions.start`. */
@@ -380,10 +486,32 @@ const sessionsStart = {
   params: [
     { project: apiId, agent: "fake" },
     { project: apiId, agent: "fake", mode: "accept-edits" },
+    { project: apiId, agent: "fake", model: "fake-large", thinkingLevel: "high" },
+    { project: apiId, agent: "fake", model: "fake-small" },
   ],
   result: [
     { session: { id: sessionId, data: sessionData("idle") } },
     { session: { id: sessionId, data: sessionData("idle", undefined, null, "accept-edits") } },
+    {
+      session: {
+        id: sessionId,
+        data: sessionData("idle", undefined, null, undefined, undefined, {
+          model: "fake-large",
+          thinkingLevel: "high",
+          context: null,
+        }),
+      },
+    },
+    {
+      session: {
+        id: sessionId,
+        data: sessionData("idle", undefined, null, undefined, undefined, {
+          model: "fake-small",
+          thinkingLevel: null,
+          context: null,
+        }),
+      },
+    },
   ],
 };
 
@@ -395,6 +523,19 @@ const sessionsSetMode = {
   ],
   result: [{}],
 };
+
+/** Example params and results of `sessions.setModel`. */
+const sessionsSetModel = {
+  params: [
+    { session: sessionId, model: "fake-large", thinkingLevel: "low" },
+    { session: sessionId, model: "fake-small", thinkingLevel: null },
+    { session: sessionId, model: null, thinkingLevel: null },
+  ],
+  result: [{}],
+};
+
+/** Example params and results of `sessions.compact`. */
+const sessionsCompact = { params: [{ session: sessionId }], result: [{}] };
 
 /** Example params and results of `projects.setTrust`. */
 const projectsSetTrust = {
@@ -904,6 +1045,48 @@ export const itemExamples: readonly unknown[] = [
     outcome: "failed",
     error: "The agent stopped unexpectedly with exit code 1",
   },
+  { ...envelope(61), kind: "notice", text: "The build finished with **2 warnings**." },
+  {
+    ...envelope(63, 64),
+    kind: "compaction",
+    trigger: "manual",
+    status: "running",
+    tokensBefore: null,
+    tokensAfter: null,
+  },
+  {
+    ...envelope(65, 66),
+    kind: "compaction",
+    trigger: "manual",
+    status: "done",
+    tokensBefore: 152_300,
+    tokensAfter: 18_400,
+  },
+  {
+    ...envelope(67, 68),
+    kind: "compaction",
+    trigger: "auto",
+    status: "done",
+    tokensBefore: 198_700,
+    tokensAfter: null,
+  },
+  {
+    ...envelope(69, 70),
+    kind: "compaction",
+    trigger: "auto",
+    status: "failed",
+    tokensBefore: 199_100,
+    tokensAfter: null,
+    error: "The agent could not summarise the conversation",
+  },
+  {
+    ...envelope(71, 72),
+    kind: "compaction",
+    trigger: "manual",
+    status: "cancelled",
+    tokensBefore: null,
+    tokensAfter: null,
+  },
 ];
 
 /**
@@ -930,6 +1113,32 @@ export const unknownItemExamples: readonly { item: unknown; read: unknown }[] = 
       duration: null,
     },
     read: { ...envelope(41, 42), kind: "unknown" },
+  },
+  {
+    item: { ...envelope(62), kind: "notice", text: "" },
+    read: { ...envelope(62), kind: "unknown" },
+  },
+  {
+    item: {
+      ...envelope(73),
+      kind: "compaction",
+      trigger: "scheduled",
+      status: "done",
+      tokensBefore: null,
+      tokensAfter: null,
+    },
+    read: { ...envelope(73), kind: "unknown" },
+  },
+  {
+    item: {
+      ...envelope(74),
+      kind: "compaction",
+      trigger: "manual",
+      status: "paused",
+      tokensBefore: null,
+      tokensAfter: null,
+    },
+    read: { ...envelope(74), kind: "unknown" },
   },
 ];
 
@@ -1167,6 +1376,30 @@ const sessionRefusals = [
     "invalid_params",
     "Invalid params for sessions.send at params.delivery: expected one of start, steer, queue",
   ),
+  refusal(830, "model_unavailable", 'The agent Fake agent does not offer the model "fake-huge"'),
+  refusal(
+    831,
+    "model_unavailable",
+    'The agent Fake agent does not offer the thinking level "high" for the model "fake-small"',
+  ),
+  refusal(832, "model_unavailable", "The agent refused the model refuse-this: it is not allowed"),
+  refusal(833, "agent_unavailable", "The agent Fake agent ended before it took the model"),
+  refusal(834, "session_busy", "The session is already switching its model"),
+  refusal(
+    835,
+    "invalid_params",
+    "Invalid params for sessions.setModel at params.thinkingLevel: expected a model with a thinking level",
+  ),
+  refusal(836, "unsupported", 'The agent "claudecode" does not offer a choice of model'),
+  refusal(837, "unsupported", 'The agent "claudecode" cannot compact a conversation'),
+  refusal(838, "session_busy", "The session is working on a turn, so it cannot compact"),
+  refusal(
+    839,
+    "invalid_params",
+    "The session has no conversation yet, so there is nothing to compact",
+  ),
+  refusal(840, "timed_out", "The agent Fake agent took more than 30 seconds to list its models"),
+  refusal(841, "agent_unavailable", "The agent Fake agent is not ready: it is not installed"),
 ];
 
 const gitRefusals = [
@@ -1262,6 +1495,14 @@ const filesRefusals = [
     "The server is reading too many files at once. Try again in a moment.",
   ),
   refusal(705, "timed_out", "The folder took longer than 10 seconds to list."),
+  refusal(706, "superseded", "A newer search replaced this one."),
+  refusal(707, "invalid_params", "The regular expression is not valid."),
+  refusal(
+    708,
+    "timed_out",
+    "The search took longer than 15 seconds. Search in a folder, or make the query longer.",
+  ),
+  refusal(709, "git_failed", "Git could not search this folder."),
 ];
 
 const dictationModel = (
@@ -2258,6 +2499,128 @@ const filesRead = {
   ],
 };
 
+const searchFill = (seed: string, size: number) =>
+  seed.repeat(Math.ceil(size / seed.length)).slice(0, size);
+
+const searchCutEnd = `const items = [${searchFill('"item",', 400)}`.slice(0, 400);
+const searchCutStart = `${searchFill('{"id":1},', 100)}ERR_TIMEOUT${searchFill('{"id":2},', 20)}`;
+const searchCutBoth = `${searchFill('{"id":1},', 100)}ERR_TIMEOUT${searchFill('{"id":2},', 289)}`;
+
+const searchMoreLines = Array.from({ length: 100 }, (_, index) => ({
+  line: index + 1,
+  text: `  log("retry", ${index});`,
+  cut: "none",
+  column: 2,
+  length: 3,
+}));
+
+const searchFullFiles = Array.from({ length: 20 }, (_, file) => ({
+  path: `fixtures/generated/part-${String(file).padStart(2, "0")}.ts`,
+  lines: Array.from({ length: 100 }, (_, index) => ({
+    line: index + 1,
+    text: `export const value${index} = ${file};`,
+    cut: "none",
+    column: 7,
+    length: 5,
+  })),
+  more: 0,
+}));
+
+const filesSearch = {
+  params: [
+    { target: { project: apiId }, query: "todo" },
+    {
+      target: { session: sessionId },
+      query: "todo\\(\\w+\\)",
+      regex: true,
+      caseSensitive: true,
+      path: "src",
+    },
+    { target: { project: apiId }, query: "a(b", path: "docs/notes" },
+  ],
+  result: [
+    {
+      files: [
+        {
+          path: "src/api/client.ts",
+          lines: [
+            {
+              line: 41,
+              text: "    // TODO: retry when the server is busy",
+              cut: "none",
+              column: 7,
+              length: 4,
+            },
+            { line: 88, text: "  const todo = await load();", cut: "none", column: 8, length: 4 },
+          ],
+          more: 0,
+        },
+        {
+          path: "src/server/app.ts",
+          lines: [
+            {
+              line: 7,
+              text: "// todo: read the port from the settings",
+              cut: "none",
+              column: 3,
+              length: 4,
+            },
+          ],
+          more: 0,
+        },
+      ],
+      complete: true,
+      skipped: 0,
+    },
+    {
+      files: [
+        {
+          path: "src/api/client.ts",
+          lines: [
+            {
+              line: 41,
+              text: "    // todo(ada): retry when the server is busy",
+              cut: "none",
+              column: 7,
+              length: null,
+            },
+          ],
+          more: 0,
+        },
+        {
+          path: "src/server/app.ts",
+          lines: [{ line: 12, text: "", cut: "none", column: 0, length: null }],
+          more: 0,
+        },
+      ],
+      complete: true,
+      skipped: 1,
+    },
+    { files: [], complete: true, skipped: 0 },
+    {
+      files: [
+        {
+          path: "dist/bundle.min.js",
+          lines: [
+            { line: 1, text: searchCutEnd, cut: "end", column: 6, length: 5 },
+            { line: 2, text: searchCutStart, cut: "start", column: 100, length: 11 },
+            { line: 3, text: searchCutBoth, cut: "both", column: 100, length: 11 },
+          ],
+          more: 0,
+        },
+      ],
+      complete: true,
+      skipped: 0,
+    },
+    {
+      files: [{ path: "src/api/retry.ts", lines: searchMoreLines, more: 4900 }],
+      complete: true,
+      skipped: 0,
+    },
+    { files: searchFullFiles, complete: false, skipped: 0 },
+  ],
+};
+
 /** Example params and results of each method in the method table. */
 export const methodExamples: Record<
   MethodName,
@@ -2269,10 +2632,13 @@ export const methodExamples: Record<
   "projects.add": projectsAdd,
   "projects.rename": projectsRename,
   "agents.list": agentsList,
+  "agents.models": agentsModels,
   "sessions.start": sessionsStart,
   "sessions.send": sessionsSend,
   "sessions.stop": sessionsStop,
   "sessions.setMode": sessionsSetMode,
+  "sessions.setModel": sessionsSetModel,
+  "sessions.compact": sessionsCompact,
   "projects.setTrust": projectsSetTrust,
   "settings.update": settingsUpdate,
   "sessions.answer": sessionsAnswer,
@@ -2291,6 +2657,7 @@ export const methodExamples: Record<
   "git.push": gitPush,
   "files.list": filesList,
   "files.read": filesRead,
+  "files.search": filesSearch,
   "dictation.subscribe": dictationSubscribe,
   "dictation.configure": dictationConfigure,
   "dictation.download": dictationDownload,

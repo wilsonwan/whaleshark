@@ -6,6 +6,7 @@ import {
   maxPageItems,
   permissionModeSchema,
   type PermissionMode,
+  type SessionContext,
   type SessionState,
 } from "@whaleshark/protocol";
 
@@ -24,6 +25,10 @@ export interface SessionRecord {
   mode: PermissionMode;
   /** Grows by one at every change of the session's queue. */
   queueVersion: number;
+  model: string | null;
+  /** Null whenever `model` is. */
+  thinkingLevel: string | null;
+  context: SessionContext | null;
 }
 
 export type QueueKind = "follow-up" | "steer";
@@ -83,6 +88,8 @@ export class SessionStore {
   #updateSession: StatementSync;
   #setReference: StatementSync;
   #setMode: StatementSync;
+  #setModel: StatementSync;
+  #setContext: StatementSync;
   #insertItem: StatementSync;
   #updateItem: StatementSync;
   #page: StatementSync;
@@ -100,13 +107,17 @@ export class SessionStore {
   constructor(db: DatabaseSync) {
     this.db = db;
     this.#insertSession = db.prepare(
-      "INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq, mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq, mode, model, thinking_level) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
     this.#updateSession = db.prepare(
       "UPDATE sessions SET state = ?, last_activity = ?, seq = ? WHERE id = ?",
     );
     this.#setReference = db.prepare("UPDATE sessions SET agent_reference = ? WHERE id = ?");
     this.#setMode = db.prepare("UPDATE sessions SET mode = ? WHERE id = ?");
+    this.#setModel = db.prepare("UPDATE sessions SET model = ?, thinking_level = ? WHERE id = ?");
+    this.#setContext = db.prepare(
+      "UPDATE sessions SET context_used = ?, context_limit = ? WHERE id = ?",
+    );
     this.#insertItem = db.prepare(
       "INSERT INTO timeline_items (session_id, seq, id, rev, open, body) VALUES (?, ?, ?, ?, ?, ?)",
     );
@@ -148,7 +159,7 @@ export class SessionStore {
   sessions(): SessionRecord[] {
     return this.db
       .prepare(
-        "SELECT id, project_id, agent, title, state, created, last_activity, seq, agent_reference, mode, queue_version FROM sessions ORDER BY rowid",
+        "SELECT id, project_id, agent, title, state, created, last_activity, seq, agent_reference, mode, queue_version, model, thinking_level, context_used, context_limit FROM sessions ORDER BY rowid",
       )
       .all()
       .map((row) => ({
@@ -163,6 +174,15 @@ export class SessionStore {
         reference: typeof row.agent_reference === "string" ? row.agent_reference : undefined,
         mode: storedMode(row.mode),
         queueVersion: Number(row.queue_version),
+        model: typeof row.model === "string" ? row.model : null,
+        thinkingLevel:
+          typeof row.model === "string" && typeof row.thinking_level === "string"
+            ? row.thinking_level
+            : null,
+        context:
+          row.context_used === null || row.context_limit === null
+            ? null
+            : { used: Number(row.context_used), limit: Number(row.context_limit) },
       }));
   }
 
@@ -177,6 +197,8 @@ export class SessionStore {
       session.lastActivity,
       session.seq,
       session.mode,
+      session.model,
+      session.thinkingLevel,
     );
   }
 
@@ -190,6 +212,14 @@ export class SessionStore {
 
   setMode(sessionId: string, mode: PermissionMode): void {
     this.#setMode.run(mode, sessionId);
+  }
+
+  setModel(sessionId: string, model: string | null, thinkingLevel: string | null): void {
+    this.#setModel.run(model, thinkingLevel, sessionId);
+  }
+
+  setContext(sessionId: string, context: SessionContext): void {
+    this.#setContext.run(context.used, context.limit, sessionId);
   }
 
   insertItem(sessionId: string, item: StoredItem): void {

@@ -16,6 +16,7 @@ import {
 import {
   fileChangeSchema,
   itemContentSchema,
+  maxNoticeLength,
   requestDetailsSchema,
   requestIdSchema,
   requestItemSchema,
@@ -133,6 +134,26 @@ describe("unknown items", () => {
     ]) {
       expect(timelineItemSchema.safeParse(broken).success, JSON.stringify(broken)).toBe(false);
     }
+  });
+});
+
+describe("the notice item", () => {
+  const notice = (text: string) => ({ ...envelope, kind: "notice", text });
+
+  test("its text has 1 to 4,000 characters, counted as code points", () => {
+    expect(maxNoticeLength).toBe(4000);
+    expect(timelineItemSchema.parse(notice("🐋".repeat(4000)))).toEqual(notice("🐋".repeat(4000)));
+    expect(itemContentSchema.safeParse(notice("🐋".repeat(4001))).success).toBe(false);
+    expect(itemContentSchema.safeParse(notice("")).success).toBe(false);
+  });
+
+  test("a notice whose text is empty or too long is read as an unknown item", () => {
+    for (const text of ["", "a".repeat(4001)])
+      expect(read(notice(text))).toEqual({ ...envelope, kind: "unknown" });
+  });
+
+  test("the examples include one", () => {
+    expect(itemExamples).toContainEqual(expect.objectContaining({ kind: "notice" }));
   });
 });
 
@@ -757,5 +778,68 @@ describe("sessions.answer", () => {
     expect(params({ kind: "approval", choice: "c" }, { session: "" })).toBe(false);
     expect(params({ kind: "secret", value: "x" })).toBe(false);
     expect(params(undefined)).toBe(false);
+  });
+});
+
+describe("compaction items", () => {
+  const compaction = (fields: Record<string, unknown> = {}) => ({
+    ...envelope,
+    kind: "compaction",
+    trigger: "manual",
+    status: "running",
+    tokensBefore: null,
+    tokensAfter: null,
+    ...fields,
+  });
+
+  test("the examples hold each trigger and each status", () => {
+    const items = (itemExamples as KnownItem[]).flatMap((item) =>
+      item.kind === "compaction" ? [item] : [],
+    );
+    expect(new Set(items.map((item) => item.trigger))).toEqual(new Set(["manual", "auto"]));
+    expect(new Set(items.map((item) => item.status))).toEqual(
+      new Set(["running", "done", "failed", "cancelled"]),
+    );
+  });
+
+  test("an item of every status parses to itself", () => {
+    for (const status of ["running", "done", "cancelled"]) {
+      const item = compaction({ status });
+      expect(read(item)).toEqual(item);
+    }
+    const failed = compaction({ status: "failed", error: "It did not fit" });
+    expect(read(failed)).toEqual(failed);
+  });
+
+  test("an error on a status other than failed is an unknown item", () => {
+    for (const status of ["running", "done", "cancelled"]) {
+      expect(read(compaction({ status, error: "No" }))).toEqual({ ...envelope, kind: "unknown" });
+    }
+  });
+
+  test("a failed compaction without an error is an unknown item", () => {
+    expect(read(compaction({ status: "failed" }))).toEqual({ ...envelope, kind: "unknown" });
+  });
+
+  test("an error is 1 to 4,000 characters", () => {
+    const failed = (error: string) =>
+      itemContentSchema.safeParse(compaction({ status: "failed", error })).success;
+    expect(failed("e".repeat(4000))).toBe(true);
+    expect(failed("")).toBe(false);
+    expect(failed("e".repeat(4001))).toBe(false);
+  });
+
+  test("the token counts are integers or null", () => {
+    const counts = (fields: Record<string, unknown>) =>
+      itemContentSchema.safeParse(compaction(fields)).success;
+    expect(counts({ tokensBefore: 0, tokensAfter: 10 })).toBe(true);
+    expect(counts({ tokensBefore: -1 })).toBe(false);
+    expect(counts({ tokensAfter: 1.5 })).toBe(false);
+    expect(counts({ tokensBefore: undefined })).toBe(false);
+  });
+
+  test("an unknown trigger or status is an unknown item", () => {
+    expect(read(compaction({ trigger: "scheduled" }))).toEqual({ ...envelope, kind: "unknown" });
+    expect(read(compaction({ status: "paused" }))).toEqual({ ...envelope, kind: "unknown" });
   });
 });

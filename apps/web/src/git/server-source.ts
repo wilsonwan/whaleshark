@@ -1,0 +1,116 @@
+import { errorCode, type Params, type Result } from "@whaleshark/protocol";
+import type { DesktopServer, ServerState } from "../desktop/server";
+import { appFailures, failed, ok, type Outcome } from "../sessions/project-actions";
+import type {
+  CommitResult,
+  DiffRequest,
+  GitDiff,
+  GitSource,
+  GitStatus,
+  PathsChange,
+  PullResult,
+  PushResult,
+  WriteResult,
+} from "./source";
+
+export const noGitSupport = "This server has no Git support yet. Update the server.";
+
+/**
+  How long the app waits for each Git write: the server's own time limit for it, from its Git
+  section in the protocol README, and 15 seconds for the status it reads after the write.
+*/
+export const gitWriteTimeoutsMs = {
+  stage: 75_000,
+  commit: 315_000,
+  remote: 135_000,
+} as const;
+
+export interface GitServerSource extends GitSource {
+  close: () => void;
+}
+
+type GitMethod =
+  | "git.status"
+  | "git.diff"
+  | "git.stage"
+  | "git.unstage"
+  | "git.commit"
+  | "git.fetch"
+  | "git.pull"
+  | "git.push";
+
+export function createGitServerSource(server: DesktopServer): GitServerSource {
+  let connection: number | null = null;
+  let stateSeen = false;
+  const listeners = new Set<() => void>();
+
+  function applyState(state: ServerState) {
+    const next = state.state === "connected" ? state.connection : null;
+    if (next === connection) return;
+    connection = next;
+    for (const listener of listeners) listener();
+  }
+
+  const stopStates = server.onStateChange((state) => {
+    stateSeen = true;
+    applyState(state);
+  });
+  void server.getState().then((first) => {
+    if (!stateSeen) applyState(first);
+  });
+
+  async function call<M extends GitMethod>(
+    method: M,
+    params: Params<M>,
+    timeoutMs?: number,
+  ): Promise<Outcome<Result<M>>> {
+    const outcome = await server.request(
+      method,
+      params,
+      timeoutMs === undefined ? undefined : { timeoutMs },
+    );
+    if (outcome.outcome === "result") return ok(outcome.result);
+    if (outcome.outcome === "error") {
+      const message = outcome.code === errorCode.unknownMethod ? noGitSupport : outcome.message;
+      return failed(message, outcome.code);
+    }
+    return failed(appFailures[outcome.reason]);
+  }
+
+  const writeParams = (session: string, change: PathsChange) =>
+    "paths" in change
+      ? { target: { session }, paths: [...change.paths] }
+      : { target: { session }, all: true as const };
+
+  return {
+    sample: false,
+    connection: () => connection,
+    subscribeConnection: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    status: (session): Promise<Outcome<GitStatus>> => call("git.status", { target: { session } }),
+    diff: (session, request: DiffRequest): Promise<Outcome<GitDiff>> =>
+      call("git.diff", {
+        target: { session },
+        path: request.path,
+        ...(request.oldPath === undefined ? {} : { oldPath: request.oldPath }),
+        side: request.side,
+      }),
+    stage: (session, change): Promise<Outcome<WriteResult>> =>
+      call("git.stage", writeParams(session, change), gitWriteTimeoutsMs.stage),
+    unstage: (session, change): Promise<Outcome<WriteResult>> =>
+      call("git.unstage", writeParams(session, change), gitWriteTimeoutsMs.stage),
+    commit: (session, message): Promise<Outcome<CommitResult>> =>
+      call("git.commit", { target: { session }, message }, gitWriteTimeoutsMs.commit),
+    fetch: (session): Promise<Outcome<WriteResult>> =>
+      call("git.fetch", { target: { session } }, gitWriteTimeoutsMs.remote),
+    pull: (session): Promise<Outcome<PullResult>> =>
+      call("git.pull", { target: { session } }, gitWriteTimeoutsMs.remote),
+    push: (session): Promise<Outcome<PushResult>> =>
+      call("git.push", { target: { session } }, gitWriteTimeoutsMs.remote),
+    close: stopStates,
+  };
+}

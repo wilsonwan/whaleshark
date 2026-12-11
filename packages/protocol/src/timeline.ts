@@ -126,6 +126,11 @@ export type ToolStatus = (typeof toolStatuses)[number];
 export const turnOutcomes = ["stopped", "interrupted", "failed"] as const;
 export type TurnOutcome = (typeof turnOutcomes)[number];
 
+/** `manual`: the user asked for it. `auto`: the agent did it on its own. */
+export const compactionTriggers = ["manual", "auto"] as const;
+export const compactionStatuses = ["running", "done", "failed", "cancelled"] as const;
+export const maxCompactionErrorLength = 4000;
+
 export const maxRequestIdLength = 64;
 export const maxRequestTitleLength = 200;
 export const maxRequestReasonLength = 4000;
@@ -141,6 +146,7 @@ export const maxOptions = 16;
 export const maxOptionLabelLength = 200;
 export const maxOptionDescriptionLength = 4000;
 export const maxWrittenLength = 10_000;
+export const maxNoticeLength = 4000;
 
 /** A request's id: 1 to 64 ASCII letters, digits and hyphens, made by the server. */
 export const requestIdSchema = z
@@ -336,6 +342,7 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
     streaming: z.boolean(),
   }),
   z.object({ kind: z.literal("thinking"), text: z.string(), streaming: z.boolean() }),
+  z.object({ kind: z.literal("notice"), text: boundedText(maxNoticeLength) }),
   z.object({
     kind: z.literal("tool"),
     tool: toolSchema,
@@ -355,6 +362,21 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
       message: "expected an error on a failed turn end, and only on one",
     }),
   requestItemSchema,
+  z
+    .object({
+      kind: z.literal("compaction"),
+      trigger: z.enum(compactionTriggers),
+      status: z.enum(compactionStatuses),
+      /** Null when the agent did not report it, as `tokensAfter`. */
+      tokensBefore: safeCount().nullable(),
+      tokensAfter: safeCount().nullable(),
+      /** Present only when the status is `failed`. */
+      error: boundedText(maxCompactionErrorLength).optional(),
+    })
+    .refine((item) => (item.status === "failed") === (item.error !== undefined), {
+      path: ["error"],
+      message: "expected an error on a failed compaction, and only on one",
+    }),
 ]);
 
 export type ItemContent = z.output<typeof itemContentSchema>;

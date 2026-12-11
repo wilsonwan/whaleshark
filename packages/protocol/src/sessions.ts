@@ -1,5 +1,12 @@
 import { z } from "zod";
-import { agentIdSchema, entityIdSchema, entityKinds, maxSessionQueue } from "./directory.ts";
+import {
+  agentIdSchema,
+  entityIdSchema,
+  entityKinds,
+  maxSessionQueue,
+  modelIdSchema,
+  thinkingLevelIdSchema,
+} from "./directory.ts";
 import {
   maxQuestions,
   questionAnswerSchema,
@@ -41,6 +48,10 @@ export const sessionsStartParamsSchema = z.object({
   agent: agentIdSchema,
   /** The mode to start in. The default mode, or the nearest the agent offers, when absent. */
   mode: permissionModeSchema.optional(),
+  /** One of the agent's models. The agent's default when absent. */
+  model: modelIdSchema.optional(),
+  /** One of the model's levels. The model's default when absent. A level without a model fails. */
+  thinkingLevel: thinkingLevelIdSchema.optional(),
 });
 
 export const sessionsStartResultSchema = z.object({
@@ -54,6 +65,26 @@ export const sessionsSetModeParamsSchema = z.object({
 });
 
 export const sessionsSetModeResultSchema = z.object({});
+
+/** `null` is the agent's default model, or the model's default level. */
+export const sessionsSetModelParamsSchema = z
+  .object({
+    session: entityIdSchema,
+    model: modelIdSchema.nullable(),
+    thinkingLevel: thinkingLevelIdSchema.nullable(),
+  })
+  .refine((params) => params.thinkingLevel === null || params.model !== null, {
+    path: ["thinkingLevel"],
+    message: "expected a model with a thinking level",
+  });
+
+export const sessionsSetModelResultSchema = z.object({});
+
+export const sessionsCompactParamsSchema = z.object({
+  session: entityIdSchema,
+});
+
+export const sessionsCompactResultSchema = z.object({});
 
 /**
  * What a send does while a turn runs: `start` fails with `session_busy`, `queue` adds a follow-up

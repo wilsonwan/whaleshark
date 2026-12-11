@@ -147,6 +147,8 @@ export const errorCode = {
   /** The request was answered, dismissed or cancelled already. */
   requestClosed: "request_closed",
   modeUnavailable: "mode_unavailable",
+  /** The model or level is not in the agent's list, or the agent refused the switch. */
+  modelUnavailable: "model_unavailable",
   /** The server already holds its most sessions. */
   tooManySessions: "too_many_sessions",
   /** The connection already holds its most timeline subscriptions. */
@@ -219,6 +221,8 @@ export const errorCode = {
   terminalBusy: "terminal_busy",
   /** The terminal is not running, so it takes no input or resize, and a lost one has no screen. */
   terminalExited: "terminal_exited",
+  /** A newer `files.search` on the same connection replaced this one. */
+  superseded: "superseded",
 } as const;
 
 /** The `bye` reasons of this version. The set is open: a reader treats any other as a closing. */

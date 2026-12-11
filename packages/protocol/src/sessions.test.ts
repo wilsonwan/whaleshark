@@ -10,9 +10,14 @@ import {
   maxQueueEntryIdLength,
   maxQueueEntryKindLength,
   queueEntrySchema,
+  sessionsCompactParamsSchema,
+  sessionsCompactResultSchema,
   sessionsQueueParamsSchema,
   sessionsQueueResultSchema,
   sessionsSendParamsSchema,
+  sessionsSetModelParamsSchema,
+  sessionsSetModelResultSchema,
+  sessionsStartParamsSchema,
   sessionsUnqueueParamsSchema,
   sessionsUnqueueResultSchema,
 } from "./sessions.ts";
@@ -168,5 +173,86 @@ describe("the session's queue field", () => {
     expect(parse(maxSessionQueue).success).toBe(true);
     expect(parse(maxSessionQueue + 1).success).toBe(false);
     expect(parse(-1).success).toBe(false);
+  });
+});
+
+describe("sessions.start with a model", () => {
+  const start = { project: "p", agent: "fake" };
+
+  test("takes an optional model and thinking level", () => {
+    expect(sessionsStartParamsSchema.parse(start)).toEqual(start);
+    const chosen = { ...start, model: "fake-large", thinkingLevel: "high" };
+    expect(sessionsStartParamsSchema.parse(chosen)).toEqual(chosen);
+  });
+
+  test("a model or level that is not an id fails", () => {
+    expect(sessionsStartParamsSchema.safeParse({ ...start, model: "" }).success).toBe(false);
+    expect(sessionsStartParamsSchema.safeParse({ ...start, model: "a b" }).success).toBe(false);
+    expect(sessionsStartParamsSchema.safeParse({ ...start, model: null }).success).toBe(false);
+    expect(
+      sessionsStartParamsSchema.safeParse({ ...start, model: "m", thinkingLevel: "a".repeat(33) })
+        .success,
+    ).toBe(false);
+  });
+
+  test("the examples include a start with a model and level", () => {
+    expect(methodExamples["sessions.start"].params).toContainEqual(
+      expect.objectContaining({ model: "fake-large", thinkingLevel: "high" }),
+    );
+  });
+});
+
+describe("sessions.setModel", () => {
+  const params = (fields: Record<string, unknown>) =>
+    sessionsSetModelParamsSchema.safeParse({
+      session,
+      model: null,
+      thinkingLevel: null,
+      ...fields,
+    });
+
+  test("is in the method table with these schemas", () => {
+    expect(methods["sessions.setModel"].params).toBe(sessionsSetModelParamsSchema);
+    expect(methods["sessions.setModel"].result).toBe(sessionsSetModelResultSchema);
+  });
+
+  test("takes each of the model and the level as an id or null", () => {
+    expect(params({ model: "fake-large", thinkingLevel: "low" }).success).toBe(true);
+    expect(params({ model: "fake-small" }).success).toBe(true);
+    expect(params({}).success).toBe(true);
+  });
+
+  test("a level with a null model fails", () => {
+    const result = params({ thinkingLevel: "low" });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.path).toEqual(["thinkingLevel"]);
+  });
+
+  test("both fields are required", () => {
+    expect(sessionsSetModelParamsSchema.safeParse({ session, model: "m" }).success).toBe(false);
+    expect(sessionsSetModelParamsSchema.safeParse({ session, thinkingLevel: null }).success).toBe(
+      false,
+    );
+  });
+
+  test("the examples hold a switch with ids and a switch with nulls", () => {
+    const examples = methodExamples["sessions.setModel"].params.map((example) =>
+      sessionsSetModelParamsSchema.parse(example),
+    );
+    expect(examples.some((example) => example.model !== null)).toBe(true);
+    expect(examples.some((example) => example.model === null)).toBe(true);
+  });
+});
+
+describe("sessions.compact", () => {
+  test("is in the method table with these schemas", () => {
+    expect(methods["sessions.compact"].params).toBe(sessionsCompactParamsSchema);
+    expect(methods["sessions.compact"].result).toBe(sessionsCompactResultSchema);
+  });
+
+  test("takes a session's id and gives an empty object", () => {
+    expect(sessionsCompactParamsSchema.safeParse({ session }).success).toBe(true);
+    expect(sessionsCompactParamsSchema.safeParse({}).success).toBe(false);
+    expect(sessionsCompactResultSchema.parse({})).toEqual({});
   });
 });

@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { agentsListParamsSchema, agentsListResultSchema } from "./agents.ts";
+import {
+  agentsListParamsSchema,
+  agentsListResultSchema,
+  agentsModelsParamsSchema,
+  agentsModelsResultSchema,
+} from "./agents.ts";
 import {
   dictationAudioParamsSchema,
   dictationAudioResultSchema,
@@ -36,6 +41,8 @@ import {
   filesListResultSchema,
   filesReadParamsSchema,
   filesReadResultSchema,
+  filesSearchParamsSchema,
+  filesSearchResultSchema,
 } from "./files.ts";
 import { foldersListParamsSchema, foldersListResultSchema } from "./folders.ts";
 import {
@@ -62,12 +69,16 @@ import {
 import {
   sessionsAnswerParamsSchema,
   sessionsAnswerResultSchema,
+  sessionsCompactParamsSchema,
+  sessionsCompactResultSchema,
   sessionsQueueParamsSchema,
   sessionsQueueResultSchema,
   sessionsSendParamsSchema,
   sessionsSendResultSchema,
   sessionsSetModeParamsSchema,
   sessionsSetModeResultSchema,
+  sessionsSetModelParamsSchema,
+  sessionsSetModelResultSchema,
   sessionsStartParamsSchema,
   sessionsStartResultSchema,
   sessionsStopParamsSchema,
@@ -121,6 +132,8 @@ export const methods = {
   ping: { params: z.object({}), result: z.object({}) },
   /** Lists the agents the server offers, and whether each can start a session now. */
   "agents.list": { params: agentsListParamsSchema, result: agentsListResultSchema },
+  /** Lists the models an agent offers, each with its thinking levels. */
+  "agents.models": { params: agentsModelsParamsSchema, result: agentsModelsResultSchema },
   /**
    * Gives a snapshot of the directory, or what changed since the client's cursor, and starts
    * sending every later change as a `directory.changed` event.
@@ -148,6 +161,13 @@ export const methods = {
   "sessions.send": { params: sessionsSendParamsSchema, result: sessionsSendResultSchema },
   /** Switches a session to another permission mode its agent offers. */
   "sessions.setMode": { params: sessionsSetModeParamsSchema, result: sessionsSetModeResultSchema },
+  /** Switches a session's model and thinking level together. */
+  "sessions.setModel": {
+    params: sessionsSetModelParamsSchema,
+    result: sessionsSetModelResultSchema,
+  },
+  /** Starts a turn in which the agent compacts the session's conversation. */
+  "sessions.compact": { params: sessionsCompactParamsSchema, result: sessionsCompactResultSchema },
   /** Answers a session's open request, or dismisses its questions. */
   "sessions.answer": { params: sessionsAnswerParamsSchema, result: sessionsAnswerResultSchema },
   /** Stops a session's running turn. */
@@ -191,6 +211,11 @@ export const methods = {
   "files.list": { params: filesListParamsSchema, result: filesListResultSchema },
   /** Reads a page of one file of a project's or a session's working folder. */
   "files.read": { params: filesReadParamsSchema, result: filesReadResultSchema },
+  /**
+   * Searches the text of the files below a folder of a project's or a session's working folder.
+   * A newer search on the same connection ends this one with `superseded`.
+   */
+  "files.search": { params: filesSearchParamsSchema, result: filesSearchResultSchema },
   /** Gives the dictation state, and starts sending each later one as a `dictation.changed` event. */
   "dictation.subscribe": {
     params: dictationSubscribeParamsSchema,

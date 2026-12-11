@@ -1,5 +1,16 @@
 import { showFailure } from "../composer/failures";
 import { composerOf, focusComposer } from "../composer/focus";
+import {
+  commitTarget,
+  fetchGit,
+  filesTarget,
+  gitCommandAvailable,
+  pullGit,
+  pushGit,
+  refreshGit,
+  showGitCommit,
+  showGitFiles,
+} from "../git/commands";
 import { canGoBack, canGoForward, goBack, goForward, showView } from "../history/history";
 import { newSessionKey } from "../new-session/memory";
 import { getAppearance, setAppearance } from "../theme/appearance";
@@ -163,6 +174,51 @@ export const commands: readonly Command[] = [
     words: ["settings", "voice", "speech", "transcription"],
     available: always,
     run: () => openSettings("dictation"),
+  },
+  {
+    id: "git.show",
+    title: "Show Git",
+    words: ["source control", "branch", "changes", "files", "diff", "status", "tools"],
+    shortcut: "Ctrl+Shift+G",
+    available: gitCommandAvailable,
+    run: showGitFiles,
+    focusAfter: filesTarget,
+  },
+  {
+    id: "git.refresh",
+    title: "Git: Refresh",
+    words: ["status", "reload", "changes", "read"],
+    available: gitCommandAvailable,
+    run: refreshGit,
+  },
+  {
+    id: "git.fetch",
+    title: "Git: Fetch",
+    words: ["remote", "download", "origin"],
+    available: gitCommandAvailable,
+    run: fetchGit,
+  },
+  {
+    id: "git.pull",
+    title: "Git: Pull",
+    words: ["remote", "download", "upstream", "merge"],
+    available: gitCommandAvailable,
+    run: pullGit,
+  },
+  {
+    id: "git.push",
+    title: "Git: Push",
+    words: ["remote", "upload", "origin", "publish"],
+    available: gitCommandAvailable,
+    run: pushGit,
+  },
+  {
+    id: "git.commit",
+    title: "Git: Commit",
+    words: ["message", "stage", "staged", "save"],
+    available: gitCommandAvailable,
+    run: showGitCommit,
+    focusAfter: commitTarget,
   },
 ];
 

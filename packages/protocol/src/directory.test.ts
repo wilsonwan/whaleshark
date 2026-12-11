@@ -1,11 +1,17 @@
 import { describe, expect, test } from "vite-plus/test";
 import {
   cursorSchema,
+  maxModelIdLength,
+  maxThinkingLevelIdLength,
+  modelIdSchema,
+  sessionContextSchema,
+  thinkingLevelIdSchema,
   directoryChangedSchema,
   directorySubscribeParamsSchema,
   directorySubscribeResultSchema,
   entityKinds,
   entityListSchema,
+  maxHoldReasonLength,
   maxRequestKindLength,
 } from "./directory.ts";
 import { eventExamples, methodExamples } from "./examples.ts";
@@ -209,5 +215,146 @@ describe("directory.subscribe result and directory.changed", () => {
       delete result[field];
       expect(directorySubscribeResultSchema.safeParse(result).success, field).toBe(false);
     }
+  });
+});
+
+describe("a session's model, thinking level and context", () => {
+  const data = {
+    project: "p",
+    agent: "fake",
+    title: "",
+    state: "idle",
+    created: 1,
+    lastActivity: 1,
+    request: null,
+  };
+  const parse = (fields: Record<string, unknown>) =>
+    entityKinds.session.data.safeParse({ ...data, ...fields });
+
+  test("a session without them still parses", () => {
+    expect(entityKinds.session.data.parse(data)).toEqual(data);
+  });
+
+  test("a session keeps them, each an id or a figure, or null", () => {
+    const chosen = {
+      model: "fake-large",
+      thinkingLevel: "high",
+      context: { used: 250_000, limit: 200_000 },
+    };
+    expect(entityKinds.session.data.parse({ ...data, ...chosen })).toEqual({ ...data, ...chosen });
+    const defaults = { model: null, thinkingLevel: null, context: null };
+    expect(entityKinds.session.data.parse({ ...data, ...defaults })).toEqual({
+      ...data,
+      ...defaults,
+    });
+  });
+
+  test("an id that breaks the rules fails", () => {
+    expect(parse({ model: "a b" }).success).toBe(false);
+    expect(parse({ thinkingLevel: "" }).success).toBe(false);
+    expect(parse({ context: { used: -1, limit: 1 } }).success).toBe(false);
+  });
+
+  test("a limit is at least 1, and used may pass it", () => {
+    expect(sessionContextSchema.safeParse({ used: 0, limit: 1 }).success).toBe(true);
+    expect(sessionContextSchema.safeParse({ used: 5, limit: 1 }).success).toBe(true);
+    expect(sessionContextSchema.safeParse({ used: 0, limit: 0 }).success).toBe(false);
+    expect(sessionContextSchema.safeParse({ used: 1.5, limit: 1 }).success).toBe(false);
+    expect(sessionContextSchema.safeParse({ used: 1 }).success).toBe(false);
+  });
+
+  test("the examples hold a session with all three, and one with them null", () => {
+    const sessions = eventExamples["directory.changed"].flatMap((event) =>
+      directoryChangedSchema
+        .parse(event)
+        .entities.flatMap((entity) => (entity.kind === "session" ? [entity.data] : [])),
+    );
+    expect(sessions).toContainEqual(
+      expect.objectContaining({
+        model: "fake-large",
+        thinkingLevel: "high",
+        context: { used: 48_200, limit: 200_000 },
+      }),
+    );
+    expect(sessions).toContainEqual(
+      expect.objectContaining({ model: null, thinkingLevel: null, context: null }),
+    );
+  });
+});
+
+describe("model and thinking level ids", () => {
+  test.each([
+    ["a model", modelIdSchema, maxModelIdLength],
+    ["a level", thinkingLevelIdSchema, maxThinkingLevelIdLength],
+  ])("%s id is 1 to its longest length", (_, schema, max) => {
+    expect(schema.safeParse("a").success).toBe(true);
+    expect(schema.safeParse("a".repeat(max)).success).toBe(true);
+    expect(schema.safeParse("").success).toBe(false);
+    expect(schema.safeParse("a".repeat(max + 1)).success).toBe(false);
+  });
+
+  test.each([modelIdSchema, thinkingLevelIdSchema])(
+    "holds U+0021 to U+007E other than a quote and a backslash",
+    (schema) => {
+      const allowed = Array.from({ length: 0x7e - 0x21 + 1 }, (_, index) =>
+        String.fromCharCode(0x21 + index),
+      ).filter((character) => character !== '"' && character !== "\\");
+      for (const character of allowed) {
+        expect(schema.safeParse(character).success, character).toBe(true);
+      }
+      for (const character of ['"', "\\", " ", "\u0020", "\u007f", "\u0000", "\u00e9", "\n"]) {
+        expect(schema.safeParse(`a${character}b`).success, JSON.stringify(character)).toBe(false);
+      }
+    },
+  );
+});
+
+describe("a session's hold", () => {
+  const data = {
+    project: "p",
+    agent: "fake",
+    title: "",
+    state: "working",
+    created: 1,
+    lastActivity: 2,
+  };
+  const hold = { reason: "pnpm build", until: 3 };
+  const parse = (fields: Record<string, unknown>) =>
+    entityKinds.session.data.safeParse({ ...data, ...fields });
+
+  test("a held session carries its hold, and a session without one has null or nothing", () => {
+    expect(parse({ hold })).toEqual({ success: true, data: { ...data, hold } });
+    expect(parse({ hold: null })).toMatchObject({ success: true });
+    expect(parse({})).toMatchObject({ success: true });
+  });
+
+  test("the reason has 1 to 80 characters, counted as code points", () => {
+    expect(maxHoldReasonLength).toBe(80);
+    expect(parse({ hold: { ...hold, reason: "🐋".repeat(80) } }).success).toBe(true);
+    expect(parse({ hold: { ...hold, reason: "🐋".repeat(81) } }).success).toBe(false);
+    expect(parse({ hold: { ...hold, reason: "" } }).success).toBe(false);
+  });
+
+  test("until is a whole number of milliseconds, and both fields are needed", () => {
+    expect(parse({ hold: { ...hold, until: -1 } }).success).toBe(false);
+    expect(parse({ hold: { ...hold, until: 1.5 } }).success).toBe(false);
+    expect(parse({ hold: { reason: "pnpm build" } }).success).toBe(false);
+    expect(parse({ hold: { until: 3 } }).success).toBe(false);
+  });
+
+  test("the examples include a held session and one whose hold ended", () => {
+    const entities = [
+      ...eventExamples["directory.changed"].flatMap(
+        (event) => directoryChangedSchema.parse(event).entities,
+      ),
+      ...methodExamples["directory.subscribe"].result.flatMap(
+        (result) => directorySubscribeResultSchema.parse(result).entities,
+      ),
+    ];
+    const holds = entities.flatMap((entity) =>
+      entity.kind === "session" && entity.data.hold !== undefined ? [entity.data.hold] : [],
+    );
+    expect(holds).toContainEqual(expect.objectContaining({ reason: expect.any(String) }));
+    expect(holds).toContain(null);
   });
 });

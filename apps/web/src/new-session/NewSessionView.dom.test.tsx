@@ -596,7 +596,7 @@ describe("sending", () => {
   });
 
   test("replacing the source ends the wait for the session, and the view can send again", async () => {
-    const { user, source, rerender } = start();
+    const { user, source, git, rerender } = start();
     vi.spyOn(source, "startSession").mockResolvedValue({ outcome: "started", session: "late" });
     const subscribe = source.subscribe;
     const stops: Array<ReturnType<typeof vi.fn>> = [];
@@ -613,7 +613,7 @@ describe("sending", () => {
     );
     const waits = stops.length;
     const other = createMockSource({ projects: [project("p1", "alpha")], sessions: [] }, quiet);
-    rerender(<App desktop={{}} source={other} />);
+    rerender(<App desktop={{}} source={other} git={git} />);
     await listed();
     expect(stops.slice(0, waits).every((stop) => stop.mock.calls.length > 0)).toBe(true);
     expect(screen.getByRole("status").textContent).toBe("");
