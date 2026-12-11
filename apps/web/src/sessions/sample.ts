@@ -1,4 +1,5 @@
-import type { SampleSet } from "./mock";
+import type { PermissionMode } from "../permissions/modes";
+import { sampleSettings, type ItemDraft, type SampleSet } from "./mock";
 import type { Project, Session, SessionState } from "./model";
 import { sampleFolderTree } from "./sample-folders";
 import { sampleRequests, sampleScripts, sampleTimelines } from "./sample-timelines";
@@ -14,9 +15,9 @@ const day = 24 * hour;
 
 /** The sample projects. Their folders are in the sample folder tree. */
 export const sampleProjects: readonly Project[] = [
-  { id: "whaleshark", name: "whaleshark", path: "/home/dev/code/whaleshark" },
-  { id: "api-gateway", name: "api-gateway", path: "/home/dev/code/api-gateway" },
-  { id: "docs-site", name: "docs-site", path: "/home/dev/code/docs-site" },
+  { id: "whaleshark", name: "whaleshark", path: "/home/dev/code/whaleshark", trust: "trusted" },
+  { id: "api-gateway", name: "api-gateway", path: "/home/dev/code/api-gateway", trust: "ask" },
+  { id: "docs-site", name: "docs-site", path: "/home/dev/code/docs-site", trust: "untrusted" },
 ];
 
 interface Draft {
@@ -234,10 +235,25 @@ const drafts: readonly Draft[] = [
   },
 ];
 
-function build(draft: Draft, start: number): Session {
+const modeCycle: readonly PermissionMode[] = ["ask", "accept-edits", "auto", "full-access"];
+
+function agentAndMode(index: number): { agent: string; mode: PermissionMode } {
+  const mode = modeCycle[index % modeCycle.length]!;
+  return index % 5 === 4
+    ? { agent: "sample-careful", mode: mode === "auto" ? "accept-edits" : mode }
+    : { agent: "sample-ready", mode };
+}
+
+function build(
+  draft: Draft,
+  start: number,
+  index: number,
+  timeline: readonly ItemDraft[],
+): Session {
   const fields = {
     id: draft.id,
     project: draft.project,
+    ...agentAndMode(index),
     title: draft.title,
     unread: draft.unread ?? false,
     pinnedAt: draft.pinned === undefined ? null : start - draft.pinned,
@@ -247,7 +263,13 @@ function build(draft: Draft, start: number): Session {
   };
   if (draft.state === "needs-you") {
     const [request, ago] = sampleRequests[draft.id]!;
-    return { ...fields, state: "needs-you", request: { ...request, at: start - ago } };
+    const seq =
+      timeline.findIndex((item) => item.kind === "request" && item.request === request.id) + 1;
+    return {
+      ...fields,
+      state: "needs-you",
+      request: { id: request.id, kind: request.kind, at: start - ago, seq },
+    };
   }
   return { ...fields, state: draft.state };
 }
@@ -257,10 +279,12 @@ function build(draft: Draft, start: number): Session {
   from when the source is made.
 */
 export function sampleSet(start: number): SampleSet {
+  const timelines = sampleTimelines(start);
   return {
     projects: sampleProjects,
-    sessions: drafts.map((draft) => build(draft, start)),
-    timelines: sampleTimelines(start),
+    sessions: drafts.map((draft, index) => build(draft, start, index, timelines[draft.id] ?? [])),
+    timelines,
+    settings: sampleSettings,
     scripts: sampleScripts(),
     folders: sampleFolderTree(),
   };

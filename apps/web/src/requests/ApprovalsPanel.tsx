@@ -1,7 +1,10 @@
 import { Button as BaseButton } from "@base-ui/react/button";
 import { CheckboxGroup } from "@base-ui/react/checkbox-group";
+import { errorCode } from "@whaleshark/protocol";
 import { Eye, EyeOff, LoaderCircle } from "lucide-react";
 import {
+  useCallback,
+  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -25,13 +28,15 @@ import { Input } from "../ui/Input";
 import { RadioGroup } from "../ui/RadioGroup";
 import { Revealed } from "../ui/Revealed";
 import {
+  arrivalWords,
   requestLabels,
   requestTitle,
   type Answer,
   type ApprovalDetails,
-  type OpenRequest,
   type Question,
   type QuestionDetails,
+  type Request,
+  type RequestSummary,
   type SecretDetails,
   type TrustDetails,
 } from "./model";
@@ -46,7 +51,6 @@ import {
 interface Answering {
   /** Sends an answer for the button with this key. */
   send: (button: string, answer: Answer) => void;
-  /** Whether an answer to this request is on its way. */
   busy: boolean;
   /** The key of the button whose answer is on its way. */
   sending: string | null;
@@ -76,7 +80,7 @@ function PanelButton({
       variant={variant}
       disabled={answering.busy || disabled}
       focusableWhenDisabled
-      aria-busy={answering.busy || undefined}
+      aria-busy={answering.sending !== null || undefined}
       icon={sending ? <LoaderCircle aria-hidden data-spinner className="animate-spin" /> : null}
       onClick={onClick}
     >
@@ -145,6 +149,12 @@ function ApprovalBody({ details, answering }: { details: ApprovalDetails; answer
           {subject.changes.map((change, index) => (
             <FileDiff key={`${index}:${change.path}`} change={change} />
           ))}
+          {subject.changesOmitted ? (
+            <p className="text-small text-muted">
+              {count(subject.changesOmitted)} more{" "}
+              {subject.changesOmitted === 1 ? "change" : "changes"} not shown
+            </p>
+          ) : null}
         </div>
       );
       break;
@@ -154,9 +164,11 @@ function ApprovalBody({ details, answering }: { details: ApprovalDetails; answer
           <p className="text-ui font-semibold wrap-anywhere">
             <Revealed text={subject.name} />
           </p>
-          <pre className={codeBox}>
-            <Revealed text={subject.input} />
-          </pre>
+          {subject.input === null ? null : (
+            <pre className={codeBox}>
+              <Revealed text={subject.input} />
+            </pre>
+          )}
         </div>
       );
       break;
@@ -395,7 +407,9 @@ function TrustBody({ details, answering }: { details: TrustDetails; answering: A
     <Parts
       body={
         <div className="flex flex-col gap-2">
-          <p className={codeBox}>{details.folder}</p>
+          <p className={codeBox}>
+            <Revealed text={details.folder} />
+          </p>
           {details.why ? (
             <p className="text-prose text-muted wrap-anywhere">{details.why}</p>
           ) : null}
@@ -457,26 +471,108 @@ function OthersWaiting({ session, busy }: { session: Session; busy: boolean }) {
   );
 }
 
+type Loaded =
+  | { key: string; status: "failed"; message: string }
+  | { key: string; status: "loaded"; request: Request };
+
+function useRequestDetails(session: string, summary: string) {
+  const source = useSource();
+  const key = `${session}/${summary}`;
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let current = true;
+    void source.requestDetails(session, summary).then((outcome) => {
+      if (!current) return;
+      setLoaded(
+        outcome.ok
+          ? { key, status: "loaded", request: outcome.value }
+          : { key, status: "failed", message: outcome.failure.message },
+      );
+    });
+    return () => {
+      current = false;
+    };
+  }, [source, session, summary, key, attempt]);
+  const retry = useCallback(() => {
+    setLoaded(null);
+    setAttempt((count) => count + 1);
+  }, []);
+  return { loaded: loaded?.key === key ? loaded : null, retry };
+}
+
+function LoadingLine({ loaded, onRetry }: { loaded: Loaded | null; onRetry: () => void }) {
+  const line = useRef<HTMLDivElement>(null);
+  return (
+    <div
+      ref={line}
+      role="status"
+      tabIndex={-1}
+      className="flex flex-wrap items-center gap-2 px-3 pb-3 text-small outline-none"
+    >
+      {loaded?.status === "failed" ? (
+        <>
+          <span className="min-w-0 text-error wrap-anywhere">{loaded.message}</span>
+          <Button
+            onClick={() => {
+              onRetry();
+              line.current?.focus();
+            }}
+          >
+            Try again
+          </Button>
+        </>
+      ) : (
+        <span className="text-muted">Loading the request…</span>
+      )}
+    </div>
+  );
+}
+
 /**
   The open session's request, between the timeline and the composer. It takes at most half the
   height of the session view, and its body scrolls with the buttons in view below.
 */
-export function ApprovalsPanel({ session, request }: { session: Session; request: OpenRequest }) {
+export function ApprovalsPanel({
+  session,
+  request: summary,
+}: {
+  session: Session;
+  request: RequestSummary;
+}) {
   const source = useSource();
   const titleId = useId();
   const root = useRef<HTMLElement>(null);
-  const key = `${session.id}/${request.id}`;
+  const { loaded, retry } = useRequestDetails(session.id, summary.id);
+  const request = loaded?.status === "loaded" ? loaded.request : null;
+  const key = `${session.id}/${summary.id}`;
   const [sending, setSending] = useState<{ key: string; button: string } | null>(null);
-  const busy = sending?.key === key;
+  const [answerFailure, setAnswerFailure] = useState<{
+    key: string;
+    message: string;
+    closed: boolean;
+  } | null>(null);
+  const failure = answerFailure?.key === key ? answerFailure : null;
+  const sendingNow = sending?.key === key;
+  const busy = sendingNow || failure?.closed === true;
   const answering: Answering = {
     busy,
-    sending: busy ? sending.button : null,
+    sending: sendingNow ? sending.button : null,
     send(button, answer) {
-      if (busy) return;
+      if (busy || !request) return;
       const entry = { key, button };
       setSending(entry);
+      setAnswerFailure(null);
       void source
         .answer(session.id, request.id, answer)
+        .then((outcome) => {
+          if (outcome.ok) return;
+          setAnswerFailure({
+            key,
+            message: outcome.failure.message,
+            closed: outcome.failure.code === errorCode.requestClosed,
+          });
+        })
         .finally(() => setSending((current) => (current === entry ? null : current)));
     },
   };
@@ -500,8 +596,8 @@ export function ApprovalsPanel({ session, request }: { session: Session; request
     }
   });
 
-  let body: ReactNode;
-  switch (request.kind) {
+  let body: ReactNode = <LoadingLine loaded={loaded} onRetry={retry} />;
+  switch (request?.kind) {
     case "approval":
       body = <ApprovalBody key={key} details={request} answering={answering} />;
       break;
@@ -531,13 +627,22 @@ export function ApprovalsPanel({ session, request }: { session: Session; request
       className="flex min-h-0 flex-col rounded-lg border border-appr-border bg-appr"
     >
       <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 px-3 pt-2.5 pb-2">
-        <Badge variant="approval">{requestLabels[request.kind]}</Badge>
+        <Badge variant="approval">{requestLabels[summary.kind]}</Badge>
         <h2 id={titleId} className="min-w-0 flex-1 text-ui font-semibold wrap-anywhere">
-          {requestTitle(request)}
+          {request ? requestTitle(request) : arrivalWords[summary.kind]}
         </h2>
-        <OthersWaiting session={session} busy={busy} />
+        <OthersWaiting session={session} busy={sendingNow} />
       </div>
+      {request?.kind === "approval" && request.reason ? (
+        <p className="shrink-0 px-3 pb-2 text-small text-muted wrap-anywhere">{request.reason}</p>
+      ) : null}
       {body}
+      <p
+        role="alert"
+        className="shrink-0 px-3 pb-2 text-small text-error wrap-anywhere empty:hidden"
+      >
+        {failure?.message}
+      </p>
     </section>
   );
 }

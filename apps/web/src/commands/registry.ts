@@ -157,6 +157,13 @@ export const commands: readonly Command[] = [
       });
     },
   },
+  {
+    id: "settings.dictation",
+    title: "Open dictation settings",
+    words: ["settings", "voice", "speech", "transcription"],
+    available: always,
+    run: () => openSettings("dictation"),
+  },
 ];
 
 export function commandById(id: string): Command {
