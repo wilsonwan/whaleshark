@@ -14,6 +14,11 @@ afterEach(() => {
 
 const head = "1".repeat(40);
 
+/** Lets every answer already given reach the store. */
+async function flush() {
+  for (let turn = 0; turn < 10; turn++) await Promise.resolve();
+}
+
 const files: MockFile[] = [
   { path: "a.txt", head: "1\n2\n3\n", index: "1\n2\n3\n", worktree: "1\n2\nthree\n" },
   { path: "b.txt", worktree: "new\n" },
@@ -197,7 +202,7 @@ describe("the order of answers", () => {
     });
     read!.release();
     await vi.waitFor(() => expect(source.pending()).toHaveLength(0));
-    await Promise.resolve();
+    await flush();
     expect(listed(store, "changes")).toEqual(["b.txt"]);
   });
 
@@ -460,7 +465,7 @@ describe("a store that is disposed", () => {
     store.refresh();
     store.dispose();
     source.pending()[0]!.release();
-    await Promise.resolve();
+    await flush();
     expect(store.getSnapshot().status.kind).toBe("loading");
     expect(callsOf(source, "status")).toHaveLength(1);
     store.refresh();
@@ -568,7 +573,7 @@ describe("the diff", () => {
     second!.release();
     await vi.waitFor(() => expect(store.getSnapshot().diff.kind).toBe("shown"));
     first!.release();
-    await Promise.resolve();
+    await flush();
     expect(store.getSnapshot().diff).toMatchObject({ content: { added: 1, removed: 0 } });
     expect(store.getSnapshot().chosen?.path).toBe("b.txt");
   });
@@ -579,7 +584,7 @@ describe("the diff", () => {
     store.choose(rowOf(store, "changes", "b.txt"));
     await store.stage(rowOf(store, "changes", "b.txt"));
     source.pending()[0]!.release();
-    await Promise.resolve();
+    await flush();
     expect(store.getSnapshot().diff).toEqual({ kind: "no-change" });
   });
 
@@ -600,7 +605,7 @@ describe("waiting for the first read", () => {
     const waited = store.afterFirstRead().then(() => {
       done = true;
     });
-    await Promise.resolve();
+    await flush();
     expect(done).toBe(false);
     source.pending()[0]!.release();
     await waited;

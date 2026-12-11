@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, type ReactNode } from "react";
 import { GitView } from "../git/GitView";
 import { retireGitStore, setGitCommandSource } from "../git/holder";
-import { useGitSource } from "../git/source";
+import { useOptionalGitSource } from "../git/source";
 import type { Session } from "../sessions/model";
 import { Tabs, type TabItem } from "../ui/Tabs";
 import { showToolsTab, useToolsTab, type ToolsTab } from "./tools-tab";
@@ -33,7 +33,7 @@ const toolsTabs: readonly ToolsTabEntry[] = [
   the centre. A panel is drawn only while the pane is shown.
 */
 export function ToolsPane({ session, shown }: { session: Session | null; shown: boolean }) {
-  const source = useGitSource();
+  const source = useOptionalGitSource();
   const tab = useToolsTab();
   const open = session !== null;
   useLayoutEffect(() => {
@@ -46,7 +46,7 @@ export function ToolsPane({ session, shown }: { session: Session | null; shown: 
   const items: TabItem<ToolsTab>[] = toolsTabs.map((entry) => ({
     value: entry.value,
     label: entry.label,
-    panel: shown ? entry.panel(session) : null,
+    panel: shown && source ? entry.panel(session) : null,
   }));
   return (
     <Tabs

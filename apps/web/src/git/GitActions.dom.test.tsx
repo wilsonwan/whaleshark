@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { errorCode } from "@whaleshark/protocol";
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import { appFailures } from "../sessions/project-actions";
@@ -492,6 +492,12 @@ describe("the keys in a list", () => {
     await user.keyboard("{Enter}");
     expect(await screen.findByRole("region", { name: "Diff of package.json" })).toBeTruthy();
     expect(rowIn("package.json, modified").getAttribute("aria-current")).toBe("true");
+  });
+
+  test("the release of Space is kept from clicking the row, as Firefox would", async () => {
+    await start();
+    expect(fireEvent.keyUp(rowIn("notes.txt, untracked"), { key: " " })).toBe(false);
+    expect(fireEvent.keyUp(rowIn("notes.txt, untracked"), { key: "a" })).toBe(true);
   });
 
   test("Space stages a row of Changes and unstages a row of Staged, and shows no diff", async () => {

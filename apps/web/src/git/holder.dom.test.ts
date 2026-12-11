@@ -21,7 +21,7 @@ describe("the store of the open session", () => {
     const second = gitStoreFor(source, "s2");
     expect(second).not.toBe(first);
     source.pending()[0]!.release();
-    await Promise.resolve();
+    for (let turn = 0; turn < 10; turn++) await Promise.resolve();
     expect(first.getSnapshot().status.kind).toBe("loading");
   });
 
