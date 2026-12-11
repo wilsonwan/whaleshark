@@ -48,7 +48,7 @@ function holding(...holds: ("grep" | "rev-parse")[]): HarnessOptions {
       const script = holds
         .map(
           (command) =>
-            `case "$*" in *" ${command} "*) echo $$ > '${bin}/${command}.pid'; sleep 600 & echo $! > '${bin}/${command}-child.pid'; wait;; esac`,
+            `case "$*" in *" ${command} "*) echo $$ | tee '${bin}/${command}.pid' > '${bin}/${command}-'$$'.pid'; sleep 600 & echo $! > '${bin}/${command}-child.pid'; wait;; esac`,
         )
         .join("\n");
       writeGitWrapper(bin, base, script);
