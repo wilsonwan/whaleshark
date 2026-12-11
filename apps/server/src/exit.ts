@@ -1,5 +1,4 @@
 import { getSystemErrorMessage } from "node:util";
-import { log } from "./log.ts";
 
 /** The exit codes of the server's commands. */
 export const exitCode = {
@@ -23,13 +22,11 @@ export const exitCode = {
   damaged: 7,
   /** `install` was asked to replace the installed server with an older version. */
   older: 8,
+  /** No server answers at the socket. Only `attach` uses it. */
+  notRunning: 9,
+  /** `rollback` needs a backup of the database that is not kept. */
+  noBackup: 10,
 } as const;
-
-/** Ends the process with a non-zero code, after logging the code. */
-export function exitWith(code: number): never {
-  log(`Exiting with code ${code}`);
-  process.exit(code);
-}
 
 /** A failure that ends the process with a given exit code and a message for the log. */
 export class ExitError extends Error {

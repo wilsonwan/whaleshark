@@ -70,7 +70,8 @@ export function findRunningBundle(entry: string): RunningBundle | undefined {
   return { dir, manifest };
 }
 
-interface Current {
+/** Where `current` points, and the manifest there: undefined only for `bundleVersion`'s missing folder. */
+export interface Current {
   target: string;
   manifest: BundleManifest | undefined;
 }
@@ -183,8 +184,19 @@ function prepareProgramFolder(program: string, uid: number): void {
       `Cannot create the program folder ${program}: ${osReason(error)}`,
     );
   }
+  const reason = programFolderProblem(program, uid);
+  if (reason !== undefined) {
+    throw new ExitError(exitCode.unusable, `Cannot use the program folder ${program}: ${reason}`);
+  }
+}
+
+/**
+ * Why the program folder cannot be used, such as "it is a symbolic link", or undefined when it
+ * can. The reason holds no path. Throws the error of `lstat` when the folder cannot be looked at.
+ */
+export function programFolderProblem(program: string, uid: number): string | undefined {
   const stats = lstatSync(program);
-  const reason = stats.isSymbolicLink()
+  return stats.isSymbolicLink()
     ? "it is a symbolic link"
     : !stats.isDirectory()
       ? "it is not a folder"
@@ -193,12 +205,15 @@ function prepareProgramFolder(program: string, uid: number): void {
         : (stats.mode & 0o022) !== 0
           ? "it can be written by others"
           : undefined;
-  if (reason !== undefined) {
-    throw new ExitError(exitCode.unusable, `Cannot use the program folder ${program}: ${reason}`);
-  }
 }
 
-function readCurrent(program: string, bundleVersion: string): Current | undefined {
+/**
+ * Reads the `current` link of the program folder: undefined when there is none. Throws an
+ * ExitError with `unusable` when it is not a link to a folder of the program folder that holds a
+ * valid manifest. A link to a missing folder named `bundleVersion` is accepted, for an install
+ * that is about to copy that version.
+ */
+export function readCurrent(program: string, bundleVersion?: string): Current | undefined {
   const link = join(program, "current");
   const stats = lstatOrUndefined(link);
   if (stats === undefined) return undefined;
@@ -316,7 +331,11 @@ function markRestart(marker: string): void {
   }
 }
 
-function swapCurrent(program: string, version: string): void {
+/**
+ * Points `current` at the version folder by renaming a new link over it, so `current` is always
+ * either the old link or the new one. Throws an ExitError with `unusable` on failure.
+ */
+export function swapCurrent(program: string, version: string): void {
   const temporary = join(program, `.current.${randomHex()}.link`);
   const current = join(program, "current");
   try {

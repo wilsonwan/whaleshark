@@ -122,6 +122,8 @@ describe("settings.update", () => {
     expect(settingsData(directory)).toEqual({
       defaultPermissionMode: "full-access",
       defaultProjectTrust: "ask",
+      worktreeFolder: null,
+      branchPrefix: "ws/",
     });
     const seq = directory.seq;
     expect(await call("settings.update", { defaultPermissionMode: "accept-edits" })).toMatchObject({
@@ -130,6 +132,8 @@ describe("settings.update", () => {
     expect(settingsData(directory)).toEqual({
       defaultPermissionMode: "accept-edits",
       defaultProjectTrust: "ask",
+      worktreeFolder: null,
+      branchPrefix: "ws/",
     });
     expect(directory.seq).toBe(seq + 1);
     expect(logs).toContain("Set the setting defaultPermissionMode to accept-edits");

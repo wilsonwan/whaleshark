@@ -188,6 +188,7 @@ export interface FoldersOptions {
   /** The id of the project whose path is a real path. */
   projectAt: (realPath: string) => string | undefined;
   clock?: Clock;
+  worktreeFolder?: () => string;
 }
 
 /** The listing of one folder's folders, before the result is put together. */
@@ -234,6 +235,7 @@ export class Folders {
   #dataDir: string;
   #projectAt: (realPath: string) => string | undefined;
   #clock: Clock;
+  #worktreeFolder: (() => string) | undefined;
   #running = 0;
   /** The requests waiting for their turn, in the order they arrived. */
   #waiting = new Set<Waiting>();
@@ -244,6 +246,7 @@ export class Folders {
     this.#dataDir = options.dataDir;
     this.#projectAt = options.projectAt;
     this.#clock = options.clock ?? systemClock;
+    this.#worktreeFolder = options.worktreeFolder;
   }
 
   /** The listings and checks running now. */
@@ -369,6 +372,22 @@ export class Folders {
         errorCode.notAllowed,
         `${real} is the server's data folder, or inside it, so it cannot be a project`,
       );
+    }
+    if (this.#worktreeFolder !== undefined) {
+      const worktrees = this.#worktreeFolder();
+      const realWorktrees = await call(abandon, () => this.#reader.realPath(worktrees)).then(
+        (bytes) => decode(bytes) ?? worktrees,
+        (error: unknown) => {
+          if (error instanceof Abandoned) throw error;
+          return worktrees;
+        },
+      );
+      if (isInside(real, realWorktrees)) {
+        throw new MethodError(
+          errorCode.notAllowed,
+          "This folder is a worktree Whaleshark made for a session",
+        );
+      }
     }
     return real;
   }
