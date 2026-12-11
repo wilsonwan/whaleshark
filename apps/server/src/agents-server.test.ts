@@ -25,7 +25,12 @@ vi.setConfig({ testTimeout: 60_000 });
 
 useSessionServers();
 
-const claudeCodeModes = [{ mode: "full-access", enforcedBy: "agent" }];
+const claudeCodeModes = [
+  { mode: "ask", enforcedBy: "agent" },
+  { mode: "accept-edits", enforcedBy: "agent" },
+  { mode: "auto", enforcedBy: "agent" },
+  { mode: "full-access", enforcedBy: "agent" },
+];
 
 const secrets = ["stand-in-secret@example.com", "Stand-in secret org"];
 

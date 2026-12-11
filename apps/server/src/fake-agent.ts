@@ -89,7 +89,7 @@ export const fakeAdapter: AgentAdapter = {
       onOutput: (text) => lines.push(text),
       onExit: (exit) => {
         lines.end();
-        switching?.({ outcome: "refused", text: "The fake agent ended before it switched" });
+        switching?.({ outcome: "failed", text: "The fake agent ended before it switched" });
         switching = undefined;
         report({ type: "exited", ...exit });
       },

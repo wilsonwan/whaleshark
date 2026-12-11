@@ -173,6 +173,12 @@ export const errorCode = {
   engineFailed: "engine_failed",
   /** The speech engine did not answer within its time limit, and was ended. */
   engineTimeout: "engine_timeout",
+  /** A `files.read` of a folder, a named pipe, a socket or a device. */
+  notAFile: "not_a_file",
+  /** The path's real path leads outside the working folder, or into a `.git` folder. */
+  outsideFolder: "outside_folder",
+  /** The server already holds its most waiting file calls. */
+  filesBusy: "files_busy",
   /** No terminal host could be started or reached. */
   terminalsUnavailable: "terminals_unavailable",
   /** The target or the machine already holds its most terminals. */
