@@ -101,27 +101,15 @@ export function sameFile(a: FileIdentity | undefined, b: FileIdentity | undefine
   return a !== undefined && b !== undefined && a.dev === b.dev && a.ino === b.ino;
 }
 
-/** A listening socket and the connections it holds open. */
+/** A listening socket and the identity of its file. */
 export interface Listener {
   server: Server;
-  connections: Set<Socket>;
   identity: FileIdentity;
 }
 
-/**
- * Listens on the socket path and sets the socket file to 0600. Until the protocol exists, each
- * connection is held open and whatever it sends is read and discarded.
- */
-export async function listen(path: string): Promise<Listener> {
-  const connections = new Set<Socket>();
-  const server = createServer((connection) => {
-    connections.add(connection);
-    // A connection error ends only that connection, and is not logged.
-    connection.on("error", () => {});
-    connection.on("close", () => connections.delete(connection));
-    // Flowing mode with no data listener reads and discards, so nothing is held in memory.
-    connection.resume();
-  });
+/** Listens on the socket path, sets the socket file to 0600 and hands each connection on. */
+export async function listen(path: string, accept: (socket: Socket) => void): Promise<Listener> {
+  const server = createServer(accept);
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(path, () => {
@@ -141,20 +129,5 @@ export async function listen(path: string): Promise<Listener> {
   if (identity === undefined) {
     throw new ExitError(exitCode.failed, `The socket ${path} disappeared as it was created`);
   }
-  return { server, connections, identity };
-}
-
-/** Whether a server accepts a connection on the socket within the time limit. */
-export function socketAnswers(path: string, timeoutMs = 2000): Promise<boolean> {
-  return new Promise((resolve) => {
-    const socket = connect(path);
-    const done = (answers: boolean) => {
-      clearTimeout(timer);
-      socket.destroy();
-      resolve(answers);
-    };
-    const timer = setTimeout(() => done(false), timeoutMs);
-    socket.once("connect", () => done(true));
-    socket.once("error", () => done(false));
-  });
+  return { server, identity };
 }

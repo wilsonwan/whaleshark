@@ -1,0 +1,197 @@
+import { z } from "zod";
+import { encodeFrame, frameKind, maxFrameLength } from "./frame.ts";
+
+/**
+ * A JSON object: never an array, null or a bare value. `params`, `result`, `data` and `error` are
+ * always objects, so that fields can be added to them later. Its fields are not read here: the
+ * schema of the method or event they belong to reads them.
+ */
+const jsonObject = z.custom<Record<string, unknown>>(
+  (value) => typeof value === "object" && value !== null && !Array.isArray(value),
+  { message: "expected an object" },
+);
+
+/** The number of characters in a string, counted as Unicode code points. */
+function characters(text: string): number {
+  let count = 0;
+  for (const _ of text) count++;
+  return count;
+}
+
+/** A string of 1 to `max` characters, counted as Unicode code points. */
+function text(max: number) {
+  return z.string().refine((value) => {
+    const count = characters(value);
+    return count >= 1 && count <= max;
+  }, `expected 1 to ${max} characters`);
+}
+
+/** A request id: an integer from 0 to 2^53 - 1, chosen by the client. */
+const requestId = z.int().min(0).max(Number.MAX_SAFE_INTEGER);
+
+/** The most feature flags a hello may announce, and the longest name of one. */
+export const maxFeatures = 256;
+export const maxFeatureNameLength = 64;
+/** The longest `app.name` and `app.version` in a hello, in characters. */
+export const maxAppTextLength = 100;
+
+/**
+ * Method, event and feature names are lowercase ASCII words joined by dots. Names declared in this
+ * package follow it. A received name is only required to be a string, so that a name the reader
+ * does not know is handled as unknown rather than as a broken message.
+ */
+export const namePattern = /^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)*$/;
+
+export const helloSchema = z.object({
+  type: z.literal("hello"),
+  /** The protocol major version. */
+  protocol: z.int(),
+  features: z.array(z.string().min(1).max(maxFeatureNameLength)).max(maxFeatures),
+  app: z.object({ name: text(maxAppTextLength), version: text(maxAppTextLength) }),
+});
+
+export const requestSchema = z.object({
+  type: z.literal("request"),
+  id: requestId,
+  method: z.string(),
+  /** Checked against the method's schema, not here: a wrong value gives `invalid_params`. */
+  params: z.unknown().optional(),
+});
+
+export const errorSchema = z.object({ code: z.string(), message: z.string() });
+
+export const replySchema = z
+  .object({
+    type: z.literal("reply"),
+    id: requestId,
+    result: jsonObject.optional(),
+    error: errorSchema.optional(),
+  })
+  .refine(
+    (reply) => (reply.result === undefined) !== (reply.error === undefined),
+    "expected exactly one of result and error",
+  );
+
+export const eventSchema = z.object({
+  type: z.literal("event"),
+  name: z.string(),
+  data: jsonObject,
+});
+
+export const byeSchema = z.object({
+  type: z.literal("bye"),
+  reason: z.string(),
+  message: z.string(),
+});
+
+export type Hello = z.output<typeof helloSchema>;
+export type Request = z.output<typeof requestSchema>;
+export type Reply = z.output<typeof replySchema>;
+export type ReplyError = z.output<typeof errorSchema>;
+export type Event = z.output<typeof eventSchema>;
+export type Bye = z.output<typeof byeSchema>;
+export type Message = Hello | Request | Reply | Event | Bye;
+export type MessageType = Message["type"];
+
+/** The schema of each message type. A message of any other type is ignored. */
+export const messageSchemas = {
+  hello: helloSchema,
+  request: requestSchema,
+  reply: replySchema,
+  event: eventSchema,
+  bye: byeSchema,
+} as const;
+
+/** The error codes of this version. The set is open: a reader treats any other code as a failure. */
+export const errorCode = {
+  /** The method is not in the server's method table. */
+  unknownMethod: "unknown_method",
+  /** The params do not match the method's schema. */
+  invalidParams: "invalid_params",
+  /** The method failed in the server. */
+  internal: "internal",
+} as const;
+
+/** The `bye` reasons of this version. The set is open: a reader treats any other as a closing. */
+export const byeReason = {
+  /** The peer's protocol major version differs from this side's. */
+  incompatible: "incompatible",
+  /** The peer broke the rules of the stream or the envelope. */
+  protocolError: "protocol_error",
+  /** The peer did not send a valid hello in time. */
+  helloTimeout: "hello_timeout",
+  /** The server already has its maximum number of connections. */
+  busy: "busy",
+  /** The server is stopping. */
+  stopping: "stopping",
+} as const;
+
+/** The result of reading one message frame. */
+export type ParsedMessage =
+  | { kind: "message"; message: Message }
+  /** A message of a type this version does not know. It is ignored. */
+  | { kind: "unknown_type"; type: string }
+  /** The frame breaks the rules: the reader sends `bye` with `protocol_error` and closes. */
+  | { kind: "invalid"; problem: string };
+
+// `ignoreBOM` keeps a byte order mark as a character, which JSON then refuses.
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const encoder = new TextEncoder();
+
+/**
+ * Reads the body of a message frame: UTF-8 text with one JSON object that has a string `type`,
+ * then validated against the schema of its type. Unknown fields are dropped. A problem is
+ * described without quoting the message's content.
+ */
+export function parseMessage(body: Uint8Array): ParsedMessage {
+  let text: string;
+  try {
+    text = decoder.decode(body);
+  } catch {
+    return { kind: "invalid", problem: "a message is not valid UTF-8" };
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return { kind: "invalid", problem: "a message is not valid JSON" };
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return { kind: "invalid", problem: "a message is not a JSON object" };
+  }
+  const type: unknown = (value as { type?: unknown }).type;
+  if (typeof type !== "string") {
+    return { kind: "invalid", problem: "a message has no string type" };
+  }
+  if (!Object.hasOwn(messageSchemas, type)) return { kind: "unknown_type", type };
+  const parsed = messageSchemas[type as MessageType].safeParse(value);
+  if (!parsed.success) {
+    return {
+      kind: "invalid",
+      problem: `a ${type} message is invalid: ${describeIssue(parsed.error)}`,
+    };
+  }
+  return { kind: "message", message: parsed.data };
+}
+
+/** The first problem zod found, as its path and what was expected there. */
+export function describeIssue(error: z.ZodError, root = ""): string {
+  const issue = error.issues[0];
+  if (!issue) return "it does not match its schema";
+  return `${formatPath(root, issue.path)}: ${issue.message}`;
+}
+
+/** A path such as `params.items[2].name`, or `(the message)` for the root itself. */
+export function formatPath(root: string, path: readonly PropertyKey[]): string {
+  let text = root;
+  for (const key of path) {
+    if (typeof key === "number") text += `[${key}]`;
+    else text += text === "" ? String(key) : `.${String(key)}`;
+  }
+  return text === "" ? "(the message)" : text;
+}
+
+/** Encodes a message as a message frame. Throws a RangeError when it is over the frame limit. */
+export function encodeMessage(message: Message, limit = maxFrameLength): Uint8Array {
+  return encodeFrame(frameKind.message, encoder.encode(JSON.stringify(message)), limit);
+}

@@ -11,8 +11,9 @@ import {
 } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
+import { protocolMajor } from "@whaleshark/protocol";
+import { checkServer } from "./check.ts";
 import { entryPath, socketPathFor } from "./paths.ts";
-import { socketAnswers } from "./socket.ts";
 import { journalTag, unitName, unitText, unusableExecutable } from "./unit.ts";
 
 /** What the service commands need from the machine, so tests can give their own. */
@@ -277,8 +278,9 @@ export function uninstall(context: ServiceContext): number {
 }
 
 /**
- * Reports the user service and whether a server answers on the socket. It never starts anything.
- * The exit code is 0 when a server answers, and 1 otherwise.
+ * Reports the user service and whether a server answers on the socket: whether, within 2 seconds,
+ * it exchanges hellos and replies to `ping`. It never starts anything. The exit code is 0 when a
+ * server answers, and 1 otherwise, including when the server is incompatible.
  */
 export async function status(context: ServiceContext, dataDir: string): Promise<number> {
   const path = unitPath(context);
@@ -298,10 +300,25 @@ export async function status(context: ServiceContext, dataDir: string): Promise<
     context.out(`Starts with the machine: ${unknown}`);
   }
   const socketPath = socketPathFor(dataDir);
-  const answers = await socketAnswers(socketPath, 2000);
+  const check = await checkServer(socketPath, 2000);
   context.out(`Socket: ${socketPath}`);
-  context.out(`Server answers: ${yesNo(answers)}`);
-  return answers ? 0 : 1;
+  switch (check.kind) {
+    case "answers":
+      context.out("Server answers: yes");
+      context.out(`Server version: ${check.hello.app.version}`);
+      context.out(`Server protocol: ${check.hello.protocol}`);
+      return 0;
+    case "incompatible":
+      context.out("Server answers: no, the server is incompatible");
+      context.out(`Server version: ${check.hello.app.version}`);
+      context.out(
+        `Server protocol: ${check.hello.protocol}, and this command speaks protocol ${protocolMajor}`,
+      );
+      return 1;
+    case "no_answer":
+      context.out("Server answers: no");
+      return 1;
+  }
 }
 
 function startsWithMachine(enabled: boolean, lingering: boolean | undefined): string {

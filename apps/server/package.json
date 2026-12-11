@@ -1,5 +1,9 @@
 {
   "name": "@whaleshark/server",
+  "version": "0.0.0",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "@whaleshark/protocol": "workspace:*"
+  }
 }
