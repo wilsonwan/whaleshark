@@ -376,6 +376,31 @@ describe("answering", () => {
     expect(queryPanel()).toBeNull();
   });
 
+  test("while the answer is on its way, Show and the other-sessions button are disabled too", async () => {
+    const { user, source } = start([
+      asking(secretRequest("r1"), "a", T0 - minute),
+      asking(trustRequest("r2"), "b", T0 - 5 * minute),
+    ]);
+    const { release } = holdAnswers(source);
+    await open("a");
+    const region = panel("Secret requested");
+    const input = within(region).getByLabelText<HTMLInputElement>("API key for staging");
+    await user.click(within(region).getByRole("button", { name: "Decline" }));
+    const buttons = within(region).getAllByRole("button");
+    expect(
+      buttons.map((button) => button.textContent || button.getAttribute("aria-label")),
+    ).toEqual(["1 other session waiting", "Show", "Provide", "Decline"]);
+    for (const button of buttons) {
+      expect(button.getAttribute("aria-disabled")).toBe("true");
+      expect(button.tabIndex).toBe(0);
+    }
+    await user.click(within(region).getByRole("button", { name: "Show" }));
+    expect(input.type).toBe("password");
+    await user.click(within(region).getByRole("button", { name: "1 other session waiting" }));
+    expect(panel("Secret requested")).toBe(region);
+    await release();
+  });
+
   test("the panel stays while the source still reports the request, and its buttons come back", async () => {
     const { user, source } = start([asking(approvalRequest())]);
     vi.spyOn(source, "answer").mockResolvedValue(undefined);

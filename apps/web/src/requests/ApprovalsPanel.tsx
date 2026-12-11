@@ -1,3 +1,4 @@
+import { Button as BaseButton } from "@base-ui/react/button";
 import { CheckboxGroup } from "@base-ui/react/checkbox-group";
 import { Eye, EyeOff, LoaderCircle } from "lucide-react";
 import {
@@ -18,6 +19,7 @@ import { openSession } from "../sessions/open";
 import { Badge } from "../ui/Badge";
 import { Button, type ButtonVariant } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
+import { cx, disabledLook } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
 import { RadioGroup } from "../ui/RadioGroup";
@@ -346,6 +348,8 @@ function SecretBody({ details, answering }: { details: SecretDetails; answering:
             <IconButton
               label={shown ? "Hide" : "Show"}
               icon={shown ? <EyeOff /> : <Eye />}
+              disabled={answering.busy}
+              focusableWhenDisabled
               onClick={() => setShown((value) => !value)}
             />
           </div>
@@ -410,7 +414,7 @@ function TrustBody({ details, answering }: { details: TrustDetails; answering: A
 }
 
 /** "1 other session waiting", which opens the other session whose request is oldest. */
-function OthersWaiting({ session }: { session: Session }) {
+function OthersWaiting({ session, busy }: { session: Session; busy: boolean }) {
   const source = useSource();
   const state = useSourceState();
   const others = useMemo(
@@ -427,13 +431,18 @@ function OthersWaiting({ session }: { session: Session }) {
   const oldest = others[0];
   if (!oldest) return null;
   return (
-    <button
-      type="button"
+    <BaseButton
+      disabled={busy}
+      focusableWhenDisabled
       onClick={() => openSession(source, oldest)}
-      className="shrink-0 rounded-sm text-small text-muted hover:text-primary hover:underline"
+      className={cx(
+        "shrink-0 rounded-sm text-small text-muted",
+        "not-data-disabled:hover:text-primary not-data-disabled:hover:underline",
+        disabledLook,
+      )}
     >
       {count(others.length)} other {others.length === 1 ? "session" : "sessions"} waiting
-    </button>
+    </BaseButton>
   );
 }
 
@@ -515,7 +524,7 @@ export function ApprovalsPanel({ session, request }: { session: Session; request
         <h2 id={titleId} className="min-w-0 flex-1 text-ui font-semibold wrap-anywhere">
           {requestTitle(request)}
         </h2>
-        <OthersWaiting session={session} />
+        <OthersWaiting session={session} busy={busy} />
       </div>
       {body}
     </section>
