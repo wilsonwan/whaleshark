@@ -89,6 +89,10 @@ describe("examples", () => {
       "request_closed",
       "too_many_sessions",
       "too_many_subscriptions",
+      "git_unavailable",
+      "not_a_repository",
+      "git_busy",
+      "git_failed",
     ]);
     expect(Object.values(byeReason)).toEqual([
       "incompatible",

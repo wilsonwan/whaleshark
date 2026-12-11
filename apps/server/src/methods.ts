@@ -15,6 +15,8 @@ import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Clock } from "./connection.ts";
 import type { Directory } from "./directory.ts";
 import { Folders, type FolderReader } from "./folders.ts";
+import { GitReader } from "./git.ts";
+import { gitRunner } from "./git-run.ts";
 import { MethodError } from "./method-error.ts";
 import { Projects } from "./projects.ts";
 import { RawLog } from "./raw-log.ts";
@@ -158,6 +160,13 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     clock: sessionClock,
     log: parts.log,
   });
+  const git = new GitReader({
+    runGit: gitRunner({ environment: () => environments.get(), clock: sessionClock }),
+    clock: sessionClock,
+    db: parts.db,
+    projects,
+    log: parts.log,
+  });
   sessions.recover();
   projects.load();
   sessions.load();
@@ -205,6 +214,8 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
       call.unsubscribe(timelineStream(params.session));
       return {};
     },
+    "git.status": (params) => git.status(params),
+    "git.diff": (params) => git.diff(params),
   };
 }
 

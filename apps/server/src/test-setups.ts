@@ -118,6 +118,8 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => ({
   "timeline.fetch": noSessions,
   "timeline.subscribe": noSessions,
   "timeline.unsubscribe": noSessions,
+  "git.status": noProjects,
+  "git.diff": noProjects,
 });
 
 /**
@@ -138,6 +140,8 @@ const projectOnlyHandlers = (parts: ServerParts): Handlers => {
     "timeline.fetch": noSessions,
     "timeline.subscribe": noSessions,
     "timeline.unsubscribe": noSessions,
+    "git.status": noSessions,
+    "git.diff": noSessions,
   };
 };
 
