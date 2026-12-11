@@ -58,6 +58,7 @@ export function connectDesktop(socketPath: string) {
   return {
     connection,
     source,
+    server,
     outcomesOf: (method: string): readonly RequestOutcome[] => outcomes.get(method) ?? [],
     dropSocket: () => carrier?.close(),
     close: () => {
