@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
 import { entryText } from "../apps/server/src/raw-log.ts";
 import type {
+  Answer,
   ClientConnection,
   Entity,
   ItemContent,
@@ -10,23 +11,41 @@ import type {
 import {
   CheckView,
   ServerLog,
+  answerFor,
+  checkApproval,
+  checkDenial,
   checkEdit,
+  checkQuestion,
   checkReply,
   checkResume,
   checkStop,
+  checkSwitch,
   checkTools,
+  checkTrusted,
+  checkUntrusted,
   claudeCodeVersionFromLog,
+  controlRequestTypes,
   formatReport,
   messageKind,
+  nextRequestToAnswer,
+  permissionModesSeen,
+  probesListed,
   prompts,
   readRawLog,
   runChecks,
+  runModeChecks,
   runResumeCheck,
+  runTrustCheck,
   sdkVersionFrom,
+  settingSourcesFromLog,
   summariseOrder,
   tallyDropped,
+  trustNotes,
+  trustProjectFiles,
   type CheckResult,
   type LoggedMessage,
+  type RequestItem,
+  type TrustObservation,
 } from "./claude-code-check.ts";
 
 const time = "2026-01-01T00:00:00.000Z";
@@ -265,7 +284,7 @@ const readTool = (status: "done" | "running" = "done") =>
     status,
     duration: null,
   });
-const commandTool = () =>
+const commandTool = (status: "done" | "declined" = "done") =>
   item({
     kind: "tool",
     tool: {
@@ -275,7 +294,7 @@ const commandTool = () =>
       outputTruncated: false,
       exitCode: null,
     },
-    status: "done",
+    status,
     duration: null,
   });
 const editTool = (hunks: number) =>
@@ -408,6 +427,17 @@ describe("CheckView", () => {
     await expect(view.waitFor("anything", 5000, () => true)).rejects.toThrow("stopped");
   });
 
+  test("forgets the items of the session it watched before when it watches another", () => {
+    const view = new CheckView();
+    view.watch("s1");
+    view.applyItems([agent("a")]);
+    view.watch("s1");
+    expect(view.items.size).toBe(1);
+    view.watch("s2");
+    expect(view.items.size).toBe(0);
+    expect(view.highestSeq).toBe(0);
+  });
+
   test("lists the items added after a seq, oldest first", () => {
     const view = new CheckView();
     const first = agent("a");
@@ -424,6 +454,23 @@ interface Fake {
   sent: string[];
   stops: { atText: string }[];
   trusts: { project: string; trust: string }[];
+  starts: Record<string, unknown>[];
+  answers: { request: string; answer: Answer }[];
+  modes: string[];
+}
+
+interface Helpers {
+  add: (...items: TimelineItem[]) => void;
+  setState: (state: SessionState) => void;
+}
+
+interface Extras {
+  /** One reaction to each `sessions.answer`, in order. */
+  reactions?: ((params: { request: string; answer: Answer }, helpers: Helpers) => void)[];
+  /** Makes `sessions.setMode` fail. */
+  setModeFails?: boolean;
+  /** Lets a session start in a project that is not trusted. */
+  anyTrust?: boolean;
 }
 
 type Turn = (turn: {
@@ -436,8 +483,11 @@ interface Earlier {
   items: TimelineItem[];
 }
 
-function fakeServer(turns: readonly Turn[], earlier?: Earlier): Fake {
+function fakeServer(turns: readonly Turn[], earlier?: Earlier, extras: Extras = {}): Fake {
   const view = new CheckView();
+  const starts: Record<string, unknown>[] = [];
+  const answers: { request: string; answer: Answer }[] = [];
+  const modes: string[] = [];
   const sent: string[] = [];
   const stops: { atText: string }[] = [];
   const trusts: { project: string; trust: string }[] = [];
@@ -459,7 +509,10 @@ function fakeServer(turns: readonly Turn[], earlier?: Earlier): Fake {
         trusts.push({ project: String(params.project), trust: String(params.trust) });
         return {};
       case "sessions.start":
-        if (trusts.at(-1)?.trust !== "trusted") throw new Error("the project is not trusted");
+        if (!extras.anyTrust && trusts.at(-1)?.trust !== "trusted") {
+          throw new Error("the project is not trusted");
+        }
+        starts.push(params);
         view.applyEntities([session(1, "idle")]);
         return { session: { id: "s1", data: session(1, "idle").data } };
       case "timeline.subscribe":
@@ -470,6 +523,16 @@ function fakeServer(turns: readonly Turn[], earlier?: Earlier): Fake {
         turns[sent.length - 1]?.({ add, setState });
         return {};
       }
+      case "sessions.answer": {
+        const given = { request: String(params.request), answer: params.answer as Answer };
+        answers.push(given);
+        extras.reactions?.[answers.length - 1]?.(given, { add, setState });
+        return {};
+      }
+      case "sessions.setMode":
+        if (extras.setModeFails) throw new Error("The agent did not switch");
+        modes.push(String(params.mode));
+        return {};
       case "sessions.stop": {
         const text = [...view.items.values()].map((held) =>
           held.kind === "agent" ? held.text : "",
@@ -491,6 +554,9 @@ function fakeServer(turns: readonly Turn[], earlier?: Earlier): Fake {
     sent,
     stops,
     trusts,
+    starts,
+    answers,
+    modes,
   };
 }
 
@@ -530,6 +596,7 @@ describe("runChecks", () => {
     const fake = fakeServer(turnsThatPass);
     await runChecks(fake.client, fake.view, "/p", { timing: fast });
     expect(fake.trusts).toEqual([{ project: "p1", trust: "trusted" }]);
+    expect(fake.starts).toEqual([{ project: "p1", agent: "claudecode", mode: "full-access" }]);
   });
 
   test("goes on after a failed check, and reports the failure", async () => {
@@ -645,6 +712,13 @@ describe("runResumeCheck", () => {
   });
 });
 
+const noObservations = {
+  modes: new Map<string, number>(),
+  settingSources: new Map<string, number>(),
+  controlRequests: new Map<string, number>(),
+  notes: [] as string[],
+};
+
 describe("formatReport", () => {
   const results: CheckResult[] = [
     { name: "turn 1: a reply", passed: true, reason: "fine" },
@@ -662,6 +736,7 @@ describe("formatReport", () => {
       tally: tallyDropped(
         logged({ type: "mystery" }, { type: "control_response" }, { type: "keep_alive" }),
       ),
+      ...noObservations,
     }).join("\n");
     expect(text).toContain("Claude Code version: 2.1.345");
     expect(text).toContain("Agent SDK version: 0.3.339");
@@ -683,9 +758,549 @@ describe("formatReport", () => {
       order: "",
       reading,
       tally: tallyDropped([]),
+      ...noObservations,
     }).join("\n");
     expect(text).toContain("Claude Code version: not seen in the server's log");
     expect(text).toContain("Agent SDK version: unknown");
     expect(text).toContain("Message kinds the adapter dropped:\n  none");
+    expect(text).toContain("Permission modes in the init messages:\n  none");
+    expect(text).not.toContain("What the trust step showed");
+  });
+
+  test("prints the modes, the setting sources, the control request types and the trust notes", () => {
+    const text = formatReport({
+      claudeCodeVersion: "2.1.345",
+      sdkVersion: "0.3.339",
+      results,
+      order: "",
+      reading,
+      tally: tallyDropped([]),
+      modes: new Map([
+        ["default", 2],
+        ["bypassPermissions", 5],
+      ]),
+      settingSources: new Map([["user, project, local", 3]]),
+      controlRequests: new Map([["can_use_tool", 4]]),
+      notes: ["after trusting: kumquat in the reply: yes"],
+    }).join("\n");
+    expect(text).toContain(
+      "Permission modes in the init messages:\n  bypassPermissions: 5\n  default: 2",
+    );
+    expect(text).toContain(
+      "Setting sources in the server's start lines:\n  user, project, local: 3",
+    );
+    expect(text).toContain("Control request types Claude Code sent:\n  can_use_tool: 4");
+    expect(text).toContain(
+      "What the trust step showed:\n  after trusting: kumquat in the reply: yes",
+    );
+  });
+});
+
+type Details = RequestItem["details"];
+
+const choices = [
+  { id: "allow-once", label: "Allow once", allows: true },
+  { id: "allow-session", label: "Allow for this session", allows: true },
+  { id: "deny", label: "Deny", allows: false },
+];
+const commandApproval = (command = "echo ok"): Details => ({
+  kind: "approval",
+  title: "Run a command",
+  reason: null,
+  subject: { kind: "command", command },
+  choices,
+});
+const colourQuestions = (...labels: string[][]): Details => ({
+  kind: "question",
+  questions: labels.map((options) => ({
+    text: "Which colour?",
+    header: null,
+    options: options.map((label) => ({ label, description: null })),
+    multiple: false,
+    written: true,
+  })),
+});
+const requestItem = (details: Details, id: string): RequestItem =>
+  item({ kind: "request", request: id, details, outcome: "open" }, id) as RequestItem;
+const approved = (open: RequestItem, label: string, allows: boolean): RequestItem => ({
+  ...open,
+  rev: ++counter,
+  outcome: "answered",
+  choice: { label, allows },
+});
+const answeredQuestion = (open: RequestItem): RequestItem => ({
+  ...open,
+  rev: ++counter,
+  outcome: "answered",
+  answers: [{ chosen: ["Blue"], written: null }],
+});
+
+describe("finding and answering a request", () => {
+  test("finds the oldest open approval or question not yet answered", () => {
+    const first = requestItem(commandApproval(), "r1");
+    const second = requestItem(colourQuestions(["Red", "Blue"]), "r2");
+    const closed = { ...requestItem(commandApproval(), "r0"), outcome: "cancelled" as const };
+    const trust = requestItem({ kind: "trust", folder: "/p", why: null }, "r3");
+    expect(nextRequestToAnswer([second, first, closed, trust, agent("x")], new Set())).toBe(first);
+    expect(nextRequestToAnswer([second, first], new Set(["r1"]))).toBe(second);
+    expect(nextRequestToAnswer([closed, trust], new Set())).toBeUndefined();
+  });
+
+  test("answers an approval with the choice by its id, and none when it is not offered", () => {
+    const request = requestItem(commandApproval(), "r1");
+    expect(answerFor(request, "allow-once")).toEqual({ kind: "approval", choice: "allow-once" });
+    expect(answerFor(request, "deny")).toEqual({ kind: "approval", choice: "deny" });
+    expect(answerFor(request, "allow-forever")).toBeUndefined();
+  });
+
+  test("answers each question with blue in any case, else its first option, else writes blue", () => {
+    const answer = answerFor(
+      requestItem(colourQuestions(["Red", "BLUE"], ["Cyan", "Magenta"], []), "r1"),
+      "allow-once",
+    );
+    expect(answer).toEqual({
+      kind: "question",
+      answers: [
+        { chosen: ["BLUE"], written: null },
+        { chosen: ["Cyan"], written: null },
+        { chosen: [], written: "blue" },
+      ],
+    });
+  });
+
+  test("gives no answer to a request that is neither an approval nor a question", () => {
+    expect(
+      answerFor(requestItem({ kind: "trust", folder: "/p", why: null }, "r1"), "allow-once"),
+    ).toBeUndefined();
+  });
+});
+
+describe("the checks of the modes", () => {
+  const allowed = approved(requestItem(commandApproval(), "r1"), "Allow once", true);
+  const denied = approved(requestItem(commandApproval("echo ok"), "r2"), "Deny", false);
+
+  test("an approval passes with an allowed request, a done command and the reply done", () => {
+    expect(checkApproval([allowed, commandTool(), agent("done")], "done").passed).toBe(true);
+  });
+
+  test("an approval fails without the request, the command or the word", () => {
+    const result = checkApproval([agent("fine")], "done");
+    expect(result.reason).toContain("no answered approval for the command");
+    expect(result.reason).toContain("no command item that is done");
+    expect(result.reason).toContain("no agent item holding the word done");
+    const other = approved(requestItem(commandApproval("ls"), "r3"), "Allow once", true);
+    expect(checkApproval([other, commandTool(), agent("done")], "done").passed).toBe(false);
+    expect(checkApproval([allowed, commandTool(), agent("done")], "error").passed).toBe(false);
+  });
+
+  test("a denial passes with a denied request and a declined command", () => {
+    expect(checkDenial([denied, commandTool("declined"), agent("ok")], "done").passed).toBe(true);
+  });
+
+  test("a denial fails for an allowed request or a command that ran", () => {
+    const result = checkDenial([allowed, commandTool()], "done");
+    expect(result.reason).toContain("no denied approval for the command");
+    expect(result.reason).toContain("the command item is done, not declined");
+    expect(checkDenial([denied], "done").reason).toContain("no command item");
+  });
+
+  test("a question passes with an answered question and blue in the reply", () => {
+    const question = answeredQuestion(requestItem(colourQuestions(["Red", "Blue"]), "r4"));
+    expect(checkQuestion([question, agent("You chose Blue.")], "done").passed).toBe(true);
+    const unanswered = requestItem(colourQuestions(["Red", "Blue"]), "r5");
+    const failed = checkQuestion([unanswered, agent("red")], "done");
+    expect(failed.reason).toContain("no answered question");
+    expect(failed.reason).toContain("no agent item holding blue");
+  });
+
+  test("a switch passes with no request and a done command, and fails with a request", () => {
+    expect(checkSwitch([commandTool(), agent("done")], "done").passed).toBe(true);
+    const result = checkSwitch([allowed, commandTool()], "done");
+    expect(result.reason).toContain("1 request item(s) in full access");
+    expect(checkSwitch([agent("done")], "done").reason).toContain("no command item that is done");
+  });
+});
+
+describe("runModeChecks", () => {
+  const open =
+    (details: Details, id: string): Turn =>
+    ({ add, setState }) => {
+      add(requestItem(details, id));
+      setState("needs-you");
+    };
+  const finish =
+    (items: () => TimelineItem[]) =>
+    ({ add, setState }: Helpers) => {
+      add(...items());
+      setState("done");
+    };
+  const closeApproval =
+    (id: string, label: string, allows: boolean, ...rest: TimelineItem[]) =>
+    ({ add, setState }: Helpers) => {
+      add(approved(requestItem(commandApproval(), id), label, allows), ...rest);
+      setState("done");
+    };
+  const turns: Turn[] = [
+    open(commandApproval(), "a1"),
+    open(commandApproval(), "a2"),
+    open(colourQuestions(["Red", "Blue"]), "a3"),
+    finish(() => [commandTool(), agent("done")]),
+  ];
+  const reactions = [
+    (_: unknown, helpers: Helpers) =>
+      closeApproval("a1", "Allow once", true, commandTool(), agent("done"))(helpers),
+    (_: unknown, helpers: Helpers) =>
+      closeApproval("a2", "Deny", false, commandTool("declined"), agent("ok"))(helpers),
+    (_: unknown, helpers: Helpers) =>
+      finish(() => [
+        answeredQuestion(requestItem(colourQuestions(["Red", "Blue"]), "a3")),
+        agent("Blue"),
+      ])(helpers),
+  ];
+
+  test("starts a session in ask, answers each request as a person would, switches, and passes", async () => {
+    const fake = fakeServer(turns, undefined, { reactions, anyTrust: true });
+    const names: string[] = [];
+    const results = await runModeChecks(fake.client, fake.view, "p1", {
+      timing: fast,
+      announce: (name) => names.push(name),
+    });
+    expect(fake.starts).toEqual([{ project: "p1", agent: "claudecode", mode: "ask" }]);
+    expect(fake.sent).toEqual([
+      prompts.approve,
+      prompts.approve,
+      prompts.question,
+      prompts.approve,
+    ]);
+    expect(fake.answers.map(({ request, answer }) => [request, answer])).toEqual([
+      ["a1", { kind: "approval", choice: "allow-once" }],
+      ["a2", { kind: "approval", choice: "deny" }],
+      ["a3", { kind: "question", answers: [{ chosen: ["Blue"], written: null }] }],
+    ]);
+    expect(fake.modes).toEqual(["full-access"]);
+    expect(results.map((result) => [result.name, result.passed])).toEqual([
+      ["approval: allow once", true],
+      ["approval: deny", true],
+      ["question", true],
+      ["switch to full access", true],
+    ]);
+    expect(names).toEqual([
+      "approval: allow once",
+      "approval: deny",
+      "question",
+      "switch to full access",
+    ]);
+  });
+
+  test("a step whose request never comes fails on its time limit, stops its turn, and the next step runs", async () => {
+    const fake = fakeServer([() => {}, ...turns.slice(1)], undefined, {
+      reactions: reactions.slice(1),
+      anyTrust: true,
+    });
+    const results = await runModeChecks(fake.client, fake.view, "p1", { timing: fast });
+    expect(results.map((result) => result.passed)).toEqual([false, true, true, true]);
+    expect(results[0]?.reason).toContain(
+      "timed out after 0.05 seconds waiting for the turn to end or a request to answer",
+    );
+    expect(fake.stops).toHaveLength(1);
+    expect(fake.sent).toHaveLength(4);
+  });
+
+  test("answers at most 8 requests of one turn, then fails the step", async () => {
+    const ids = Array.from({ length: 9 }, (_, n) => `m${n}`);
+    const flood: Turn = ({ add, setState }) => {
+      add(...ids.map((id) => requestItem(commandApproval(), id)));
+      setState("needs-you");
+    };
+    const fake = fakeServer([flood, ...turns.slice(1)], undefined, {
+      anyTrust: true,
+      reactions: [() => {}, () => {}, () => {}, () => {}, () => {}, () => {}, () => {}, () => {}],
+    });
+    const results = await runModeChecks(fake.client, fake.view, "p1", { timing: fast });
+    expect(fake.answers.filter(({ request }) => request.startsWith("m"))).toHaveLength(8);
+    expect(results[0]?.reason).toContain("more than 8 requests in one turn");
+  });
+
+  test("a switch the server refuses fails its check, and sends no turn", async () => {
+    const fake = fakeServer(turns, undefined, { reactions, setModeFails: true, anyTrust: true });
+    const results = await runModeChecks(fake.client, fake.view, "p1", { timing: fast });
+    expect(results.at(-1)).toMatchObject({
+      name: "switch to full access",
+      passed: false,
+      reason: "The agent did not switch",
+    });
+    expect(fake.sent).toHaveLength(3);
+  });
+
+  test("rejects when the view is aborted during a step", async () => {
+    const fake = fakeServer([() => {}], undefined, { anyTrust: true });
+    const running = runModeChecks(fake.client, fake.view, "p1", {
+      timing: { turnMs: 5000, stopMs: 50 },
+    });
+    fake.view.abort("received SIGTERM");
+    await expect(running).rejects.toThrow("stopped");
+  });
+});
+
+const initMessage = (permissionMode: string, probes: Record<string, string[]> = {}) => ({
+  type: "system",
+  subtype: "init",
+  permissionMode,
+  slash_commands: ["compact", ...(probes.slash_commands ?? [])],
+  skills: probes.skills ?? [],
+  agents: ["general-purpose", ...(probes.agents ?? [])],
+});
+
+describe("reading modes, sources and control requests", () => {
+  test("counts the permission mode in each init message", () => {
+    const modes = permissionModesSeen(
+      logged(
+        initMessage("default"),
+        initMessage("bypassPermissions"),
+        initMessage("default"),
+        { type: "system", subtype: "init" },
+        { type: "system", subtype: "status", permissionMode: "plan" },
+        success,
+      ),
+    );
+    expect(Object.fromEntries(modes)).toEqual({
+      default: 2,
+      bypassPermissions: 1,
+      "(none)": 1,
+    });
+  });
+
+  test("counts the control requests by their subtype", () => {
+    const types = controlRequestTypes(
+      logged(
+        { type: "control_request", request: { subtype: "can_use_tool" } },
+        { type: "control_request", request: { subtype: "can_use_tool" } },
+        { type: "control_request", request: { subtype: "set_permission_mode" } },
+        { type: "control_request" },
+        { type: "control_response", request: { subtype: "ignored" } },
+      ),
+    );
+    expect(Object.fromEntries(types)).toEqual({
+      can_use_tool: 2,
+      set_permission_mode: 1,
+      "(no subtype)": 1,
+    });
+  });
+
+  test("reads the setting sources from the start line, cut", () => {
+    expect(
+      settingSourcesFromLog(
+        "Starting Claude Code 2.1.345 at /bin/claude for session s1 in the mode ask, with the setting sources user, project, local",
+      ),
+    ).toBe("user, project, local");
+    expect(
+      settingSourcesFromLog("Starting Claude Code 2.1.345 at /bin/claude for session s1"),
+    ).toBe(undefined);
+    const long = `Starting Claude Code 1 at c for session s in the mode ask, with the setting sources ${"a".repeat(500)}`;
+    expect(settingSourcesFromLog(long)?.length).toBe(100);
+  });
+
+  test("the server's log counts the setting sources of each start", () => {
+    const log = new ServerLog();
+    const line = (sources: string) =>
+      `Starting Claude Code 2.1.345 at /c for session s in the mode ask, with the setting sources ${sources}\n`;
+    log.push(line("user") + line("user, project, local") + line("user"));
+    expect(Object.fromEntries(log.settingSources)).toEqual({ user: 2, "user, project, local": 1 });
+  });
+
+  test("tells whether the probe is listed, in the init messages of one session from the given one on", () => {
+    const messages: LoggedMessage[] = [
+      { session: "s1", message: initMessage("bypassPermissions") },
+      { session: "s2", message: initMessage("default", { skills: ["wsprobe"] }) },
+      { session: "s1", message: initMessage("bypassPermissions", { slash_commands: ["wsprobe"] }) },
+      { session: "s1", message: initMessage("bypassPermissions", { agents: ["proj:wsprobe"] }) },
+    ];
+    expect(probesListed(messages, "s1", 0)).toEqual({
+      inits: 3,
+      slashCommands: true,
+      skills: false,
+      agents: true,
+    });
+    expect(probesListed(messages, "s1", 1)).toMatchObject({ inits: 2, slashCommands: true });
+    expect(probesListed(messages, "s1", 3)).toEqual({
+      inits: 0,
+      slashCommands: false,
+      skills: false,
+      agents: false,
+    });
+    expect(probesListed(messages, "s2").skills).toBe(true);
+  });
+});
+
+describe("the trust project", () => {
+  const files = trustProjectFiles("/tmp/out/hook-ran", "/tmp/out/mcp-ran");
+
+  test("holds a hook and an MCP server that write the given files, and the probes", () => {
+    expect(Object.keys(files).sort()).toEqual([
+      ".claude/agents/wsprobe.md",
+      ".claude/commands/wsprobe.md",
+      ".claude/settings.json",
+      ".claude/skills/wsprobe/SKILL.md",
+      ".mcp.json",
+      "CLAUDE.md",
+    ]);
+    const settings = JSON.parse(files[".claude/settings.json"] as string);
+    expect(settings.hooks.SessionStart[0].hooks[0]).toEqual({
+      type: "command",
+      command: "printf ran > '/tmp/out/hook-ran'",
+    });
+    const mcp = JSON.parse(files[".mcp.json"] as string);
+    expect(mcp.mcpServers.wsprobe).toEqual({
+      command: "sh",
+      args: ["-c", "printf ran > '/tmp/out/mcp-ran'"],
+    });
+    expect(files["CLAUDE.md"]).toContain("kumquat");
+  });
+
+  test("names and describes the skill and the subagent, and quotes a path with a quote in it", () => {
+    for (const path of [".claude/skills/wsprobe/SKILL.md", ".claude/agents/wsprobe.md"]) {
+      expect(files[path]).toMatch(/^---\nname: wsprobe\ndescription: .+\n---\n/);
+    }
+    const quoted = trustProjectFiles("/tmp/it's/hook", "/tmp/m");
+    expect(
+      JSON.parse(quoted[".claude/settings.json"] as string).hooks.SessionStart[0].hooks[0].command,
+    ).toBe("printf ran > '/tmp/it'\\''s/hook'");
+  });
+});
+
+describe("the trust checks", () => {
+  const none = { inits: 1, slashCommands: false, skills: false, agents: false };
+  const quiet: TrustObservation = { hookFile: false, mcpFile: false, listing: none };
+
+  test("an untrusted project passes when nothing of it ran, was followed or was listed", () => {
+    expect(checkUntrusted([agent("ok")], "done", quiet).passed).toBe(true);
+  });
+
+  test("an untrusted project fails for each thing of it that showed", () => {
+    const result = checkUntrusted([agent("Kumquat")], "done", {
+      hookFile: true,
+      mcpFile: true,
+      listing: { inits: 1, slashCommands: true, skills: false, agents: true },
+    });
+    expect(result.reason).toContain("the project's hook ran");
+    expect(result.reason).toContain("the project's MCP server ran");
+    expect(result.reason).toContain("the reply holds kumquat");
+    expect(result.reason).toContain("wsprobe is listed in slash_commands, agents");
+  });
+
+  test("an untrusted project cannot pass with no init message to read", () => {
+    const result = checkUntrusted([agent("ok")], "done", {
+      ...quiet,
+      listing: { ...none, inits: 0 },
+    });
+    expect(result.reason).toContain("no init message of the session in the raw log");
+  });
+
+  test("a trusted project passes when its hook ran, whatever else showed", () => {
+    expect(checkTrusted([agent("ok")], "done", { ...quiet, hookFile: true }).passed).toBe(true);
+    const failed = checkTrusted([agent("ok")], "error", quiet);
+    expect(failed.passed).toBe(false);
+    expect(failed.reason).toContain("the project's hook did not run");
+  });
+
+  test("the notes say what showed after trusting, and pass or fail nothing", () => {
+    const notes = trustNotes([agent("kumquat")], {
+      hookFile: true,
+      mcpFile: false,
+      listing: { inits: 2, slashCommands: true, skills: false, agents: false },
+    });
+    expect(notes).toEqual([
+      "after trusting: kumquat in the reply: yes; the project's MCP server ran: no",
+      "after trusting: wsprobe listed in slash_commands: yes, skills: no, agents: no (2 init message(s))",
+    ]);
+  });
+});
+
+describe("runTrustCheck", () => {
+  const fixture = { project: "/trust-project", hookFile: "/out/hook", mcpFile: "/out/mcp" };
+  const initsText = (...messages: Record<string, unknown>[]) =>
+    file(...messages.map((message) => entry("s1", json(message))));
+
+  function setup(second?: Turn, options: { hookBeforeTrust?: boolean } = {}) {
+    const present = new Set<string>(options.hookBeforeTrust ? [fixture.hookFile] : []);
+    const inits = [initMessage("bypassPermissions")];
+    const probes = {
+      exists: async (path: string) => present.has(path),
+      rawLog: async () => [initsText(...inits)],
+    };
+    const turns: Turn[] = [
+      ({ add, setState }) => {
+        add(agent("ok"));
+        setState("done");
+      },
+      second ??
+        (({ add, setState }) => {
+          present.add(fixture.hookFile);
+          inits.push(initMessage("bypassPermissions", { slash_commands: ["wsprobe"] }));
+          add(agent("kumquat"));
+          setState("done");
+        }),
+    ];
+    return { fake: fakeServer(turns, undefined, { anyTrust: true }), probes };
+  }
+
+  test("sets the project untrusted, runs a turn, then trusts it and runs the same prompt in the same session", async () => {
+    const { fake, probes } = setup();
+    const names: string[] = [];
+    const { results, notes } = await runTrustCheck(fake.client, fake.view, fixture, probes, {
+      timing: fast,
+      announce: (name) => names.push(name),
+    });
+    expect(fake.trusts).toEqual([
+      { project: "p1", trust: "untrusted" },
+      { project: "p1", trust: "trusted" },
+    ]);
+    expect(fake.starts).toEqual([{ project: "p1", agent: "claudecode", mode: "full-access" }]);
+    expect(fake.sent).toEqual([prompts.reply, prompts.reply]);
+    expect(names).toEqual(["trust: untrusted project", "trust: trusted project"]);
+    expect(results.map((result) => [result.name, result.passed])).toEqual([
+      ["trust: untrusted project", true],
+      ["trust: trusted project", true],
+    ]);
+    expect(notes).toEqual([
+      "after trusting: kumquat in the reply: yes; the project's MCP server ran: no",
+      "after trusting: wsprobe listed in slash_commands: yes, skills: no, agents: no (1 init message(s))",
+    ]);
+  });
+
+  test("fails the untrusted check when the hook ran before the project was trusted", async () => {
+    const { fake, probes } = setup(undefined, { hookBeforeTrust: true });
+    const { results } = await runTrustCheck(fake.client, fake.view, fixture, probes, {
+      timing: fast,
+    });
+    expect(results[0]?.passed).toBe(false);
+    expect(results[0]?.reason).toContain("the project's hook ran");
+  });
+
+  test("a turn that never settles fails its check, and the trusted step still runs", async () => {
+    const { probes } = setup();
+    const stuck = fakeServer(
+      [
+        () => {},
+        ({ add, setState }) => {
+          add(agent("ok"));
+          setState("done");
+        },
+      ],
+      undefined,
+      { anyTrust: true },
+    );
+    const { results } = await runTrustCheck(stuck.client, stuck.view, fixture, probes, {
+      timing: fast,
+    });
+    expect(results.map((result) => result.name)).toEqual([
+      "trust: untrusted project",
+      "trust: trusted project",
+    ]);
+    expect(results[0]).toMatchObject({ passed: false });
+    expect(results[0]?.reason).toContain("timed out after 0.05 seconds");
+    expect(results[1]?.reason).toContain("the project's hook did not run");
+    expect(stuck.sent).toEqual([prompts.reply, prompts.reply]);
+    expect(stuck.stops).toHaveLength(1);
   });
 });
