@@ -619,7 +619,7 @@ export class Sessions implements ToolSessions {
       return {};
     }
     this.#closeRequests(live, turn, [request], closing);
-    const key = request.kind === "trust" ? undefined : request.key;
+    const key = request.kind === "trust" || request.kind === "secret" ? undefined : request.key;
     queueMicrotask(() => {
       if (key === undefined) return;
       try {
@@ -1091,13 +1091,17 @@ export class Sessions implements ToolSessions {
     if (turn === undefined) return this.#drop(live, "a request while no turn runs");
     if (turn.stop) return this.#drop(live, "a request while the turn stops");
     const parsed = requestDetailsSchema.safeParse(reported);
-    const details = parsed.success && parsed.data.kind !== "trust" ? parsed.data : undefined;
+    const details =
+      parsed.success && parsed.data.kind !== "trust" && parsed.data.kind !== "secret"
+        ? parsed.data
+        : undefined;
     let reason: string | undefined;
     if (typeof key !== "string" || key.length === 0 || key.length > maxRequestKeyLength) {
       reason = `a request with no key of 1 to ${maxRequestKeyLength} characters`;
     } else if (turn.requestKeys.has(key)) reason = "a request with a key already used";
     else if (!parsed.success) reason = "a request whose details fail their schema";
-    else if (details === undefined) reason = "a trust request, which only the server asks";
+    else if (details === undefined)
+      reason = `a ${parsed.data.kind} request, which only the server asks`;
     if (reason !== undefined || typeof key !== "string" || details === undefined) {
       this.#drop(live, reason ?? "a request that cannot be shown");
       return this.#failTurn(live, turn, unshownRequestText);
@@ -1183,7 +1187,7 @@ export class Sessions implements ToolSessions {
     const turn = live.turn;
     if (turn === undefined) return this.#drop(live, "a withdrawal while no turn runs");
     const request = [...turn.requests.values()].find(
-      (open) => open.kind !== "trust" && open.key === key,
+      (open) => open.kind !== "trust" && open.kind !== "secret" && open.key === key,
     );
     if (request === undefined) {
       return this.#drop(

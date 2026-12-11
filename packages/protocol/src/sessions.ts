@@ -172,7 +172,40 @@ export const timelineFetchResultSchema = z.object({
 
 export type TimelineFetchResult = z.output<typeof timelineFetchResultSchema>;
 
-/** A person's answer to a request. `answers` is null to dismiss the questions. */
+/** The fewest characters, counted as code points, of a secret. */
+export const minSecretLength = 4;
+/** The most bytes, in UTF-8, of a secret. */
+export const maxSecretBytes = 8192;
+
+/**
+ * A secret a person gives: at least 4 characters, at most 8,192 bytes in UTF-8, and no NUL. A
+ * message never quotes the value.
+ */
+export const secretValueSchema = z
+  .string()
+  .max(maxSecretBytes, `expected at most ${maxSecretBytes} bytes in UTF-8`)
+  .superRefine((value, context) => {
+    if (value.length > maxSecretBytes) return;
+    let count = 0;
+    for (const _ of value) count++;
+    if (count < minSecretLength) {
+      context.addIssue({
+        code: "custom",
+        message: `expected at least ${minSecretLength} characters`,
+      });
+    }
+    if (new TextEncoder().encode(value).length > maxSecretBytes) {
+      context.addIssue({
+        code: "custom",
+        message: `expected at most ${maxSecretBytes} bytes in UTF-8`,
+      });
+    }
+    if (value.includes("\0")) {
+      context.addIssue({ code: "custom", message: "expected no NUL character" });
+    }
+  });
+
+/** A person's answer to a request. `answers` is null to dismiss the questions, and a secret's `value` null to refuse it. */
 export const answerSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("approval"),
@@ -184,6 +217,7 @@ export const answerSchema = z.discriminatedUnion("kind", [
     answers: z.array(questionAnswerSchema).min(1).max(maxQuestions).nullable(),
   }),
   z.object({ kind: z.literal("trust"), trusted: z.boolean() }),
+  z.object({ kind: z.literal("secret"), value: secretValueSchema.nullable() }),
 ]);
 
 export type Answer = z.output<typeof answerSchema>;
