@@ -17,6 +17,7 @@ if (command === "attach") {
     { migrations },
     { maxProjects },
     { idleCloseMs, maxSessions },
+    { firstTools },
   ] = await Promise.all([
     import("./agent-checks.ts"),
     import("./agent-environment.ts"),
@@ -28,6 +29,7 @@ if (command === "attach") {
     import("./migrations.ts"),
     import("./projects.ts"),
     import("./sessions.ts"),
+    import("./tools/first-tools.ts"),
   ]);
   await runCli(argv.slice(2), {
     migrations,
@@ -41,6 +43,7 @@ if (command === "attach") {
         environment: loginShellReader,
         dictation: { list: modelList, program: () => ({ backend: "real" }) },
         serviceManager: true,
+        tools: firstTools(),
       }),
     hostName: systemHostName,
   });

@@ -2,7 +2,7 @@
 export const serverChannels = {
   /** Invoke: the page reads the current connection state. */
   getState: "server:get-state",
-  /** Invoke: the page sends a request, with a method name and a params object. */
+  /** Invoke: the page sends a request, with a method name, a params object and its options. */
   request: "server:request",
   /** Message: the page asks for an attempt now. */
   retry: "server:retry",

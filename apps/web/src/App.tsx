@@ -3,6 +3,8 @@ import { useEffect, useLayoutEffect } from "react";
 import { useGlobalShortcuts } from "./commands/keyboard";
 import { dropMissingDrafts } from "./composer/drafts";
 import { startupDesktop, type Desktop } from "./desktop/desktop";
+import { dropMissingCommitDrafts } from "./git/drafts";
+import { GitProvider, type GitSource } from "./git/source";
 import { dropMissingViews } from "./history/history";
 import { useMouseHistoryButtons } from "./history/mouse";
 import { CommandPalette } from "./palette/CommandPalette";
@@ -27,6 +29,7 @@ function useDropMissing(source: SessionSource) {
       const exists = (id: string) => ids.has(id);
       dropMissingViews(exists);
       dropMissingDrafts(exists);
+      dropMissingCommitDrafts(exists);
     };
     drop();
     return source.subscribe(drop);
@@ -36,9 +39,11 @@ function useDropMissing(source: SessionSource) {
 export function App({
   desktop = startupDesktop,
   source,
+  git,
 }: {
   desktop?: Desktop;
   source: SessionSource;
+  git: GitSource;
 }) {
   useGlobalShortcuts();
   useMouseHistoryButtons();
@@ -54,12 +59,14 @@ export function App({
     // The content security policy allows no inline style elements. style.css holds their rules.
     <CSPProvider disableStyleElements>
       <SourceProvider source={source}>
-        <TooltipProvider>
-          <Shell desktopWindow={desktop.window} />
-          <CommandPalette />
-          <SettingsWindow />
-          <AddProjectDialog />
-        </TooltipProvider>
+        <GitProvider source={git}>
+          <TooltipProvider>
+            <Shell desktopWindow={desktop.window} />
+            <CommandPalette />
+            <SettingsWindow />
+            <AddProjectDialog />
+          </TooltipProvider>
+        </GitProvider>
       </SourceProvider>
     </CSPProvider>
   );

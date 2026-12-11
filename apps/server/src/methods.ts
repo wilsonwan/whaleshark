@@ -33,6 +33,9 @@ import { createTerminalHandlers } from "./terminals/handlers.ts";
 import { hostLaunch } from "./terminals/launch.ts";
 import { Terminals } from "./terminals/terminals.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
+import type { ToolEntry } from "./tools/catalogue.ts";
+import type { ToolsEndpoint } from "./tools/endpoint.ts";
+import { catalogueOf } from "./tools/find-tools.ts";
 
 /** What a handler can do on the connection its request came from. */
 export interface Call {
@@ -41,8 +44,8 @@ export interface Call {
   /**
    * Keeps a subscription to a stream for this connection. It ends the connection's earlier
    * subscription to the same stream, and is ended when the connection ends, or at once when this
-   * call's reply cannot be sent. A handler that subscribes is synchronous, so that its reply is
-   * written before any event the subscription sends.
+   * call's reply cannot be sent. A handler whose subscription sends events is synchronous, so that
+   * its reply is written before any event the subscription sends.
    */
   subscribe(stream: string, unsubscribe: () => void): void;
   /** Ends the connection's subscription to a stream, if it has one. */
@@ -82,6 +85,8 @@ export interface ServerParts {
    */
   fail: (error: unknown) => void;
   processes: AgentProcessRecorder;
+  /** Must already be listening. */
+  tools: Pick<ToolsEndpoint, "serve">;
 }
 
 /** What the handlers are built with, apart from the running server's parts. */
@@ -109,6 +114,8 @@ export interface HandlerOptions {
    * manager.
    */
   serviceManager?: boolean;
+  /** Excludes `find_tools`. An entry that breaks a catalogue rule fails the start. */
+  tools: readonly ToolEntry[];
 }
 
 /** The handlers of the project methods, with the projects they serve. */
@@ -166,7 +173,13 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     clock: sessionClock,
     log: parts.log,
   });
+  const sessionTools = parts.tools.serve({
+    catalogue: catalogueOf(options.tools),
+    sessions: () => sessions,
+    clock: sessionClock,
+  });
   const sessions = new Sessions({
+    tools: sessionTools,
     db: parts.db,
     directory: parts.directory,
     adapters: options.adapters,
@@ -301,8 +314,21 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     "git.push": (params) => gitWriter.push(params),
     "files.list": (params) => files.list(params),
     "files.read": (params) => files.read(params),
+    "files.search": async (params, call) => {
+      const search = new AbortController();
+      call.subscribe(searchStream, () =>
+        search.abort(new MethodError(errorCode.superseded, "A newer search replaced this one.")),
+      );
+      try {
+        return await files.search(params, search.signal);
+      } finally {
+        if (!search.signal.aborted) call.unsubscribe(searchStream);
+      }
+    },
   };
 }
+
+const searchStream = "files.search";
 
 const timelinePrefix = "timeline:";
 

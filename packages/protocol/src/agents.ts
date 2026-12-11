@@ -49,6 +49,8 @@ export const agentSchema = z.object({
   permissionModes: offeredModesSchema.optional(),
   /** Absent from older servers. */
   capabilities: agentCapabilitiesSchema.optional(),
+  /** Whether the agent is given Whaleshark's tools. Absent from older servers. */
+  tools: z.boolean().optional(),
 });
 
 export type Agent = z.output<typeof agentSchema>;

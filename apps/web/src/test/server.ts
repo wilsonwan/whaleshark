@@ -2,6 +2,7 @@ import type { Entity, MethodName, Params } from "@whaleshark/protocol";
 import { vi } from "vite-plus/test";
 import type {
   DesktopServer,
+  RequestOptions,
   RequestOutcome,
   ServerEventMessage,
   ServerState,
@@ -31,6 +32,7 @@ export function machine(name: string, seq: number, id = "machine-1"): Entity {
 interface PendingRequest {
   method: MethodName;
   params: unknown;
+  options?: RequestOptions;
   resolve: (outcome: RequestOutcome) => void;
 }
 
@@ -43,9 +45,14 @@ export function fakeServer(initial: ServerState = { state: "connecting", socket 
   const retry = vi.fn();
   const server: DesktopServer = {
     getState: async () => state,
-    request: <M extends MethodName>(method: M, params: Params<M>) =>
+    request: <M extends MethodName>(method: M, params: Params<M>, options?: RequestOptions) =>
       new Promise<RequestOutcome<M>>((resolve) => {
-        requests.push({ method, params, resolve: resolve as (outcome: RequestOutcome) => void });
+        requests.push({
+          method,
+          params,
+          ...(options === undefined ? {} : { options }),
+          resolve: resolve as (outcome: RequestOutcome) => void,
+        });
       }),
     retry: () => retry(),
     onStateChange: (listener) => {

@@ -12,6 +12,7 @@ import {
   helloTimeoutMs,
   longestWaitMs,
   maxUnackedBytes,
+  maxRequestTimeoutMs,
   maxTimedOutRequests,
   maxUnackedEvents,
   requestTimeoutMs,
@@ -473,6 +474,37 @@ describe("requests", () => {
     await settle();
     last().send({ type: "reply", id: last().requests()[1]!.id, result: {} });
     expect(await next).toMatchObject({ outcome: "result" });
+  });
+
+  test("a request waits as long as its options ask, from the default up to the most", async () => {
+    const { connection, last } = await connected();
+    const slow = connection.request("ping", {}, { timeoutMs: 135_000 });
+    await vi.advanceTimersByTimeAsync(requestTimeoutMs);
+    last().send({ type: "reply", id: last().requests()[0]!.id, result: {} });
+    expect(await slow).toMatchObject({ outcome: "result" });
+    const late = connection.request("ping", {}, { timeoutMs: 135_000 });
+    let outcome: unknown;
+    void late.then((value) => (outcome = value));
+    await vi.advanceTimersByTimeAsync(135_000 - 1);
+    expect(outcome).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(outcome).toEqual({ outcome: "failure", reason: "timeout" });
+  });
+
+  test("a time limit outside the range, or not a whole number, gives the default", async () => {
+    const { connection } = await connected();
+    for (const options of [
+      { timeoutMs: requestTimeoutMs - 1 },
+      { timeoutMs: maxRequestTimeoutMs + 1 },
+      { timeoutMs: 60_000.5 },
+      { timeoutMs: "60000" },
+      "60000",
+      null,
+    ]) {
+      const outcome = connection.request("ping", {}, options);
+      await vi.advanceTimersByTimeAsync(requestTimeoutMs);
+      expect(await outcome).toEqual({ outcome: "failure", reason: "timeout" });
+    }
   });
 
   test("a late reply to a request that timed out is ignored", async () => {

@@ -1,0 +1,200 @@
+/**
+ * A later slice adds a tool by adding one entry, with its input schema, its handler, `core`,
+ * `askFirst` and `needsTurn`, and the tests for that entry. It never adds a listener, a path, a
+ * token or a way of loading: the endpoint, the session's token and `find_tools` serve every entry.
+ * A condition other than a running turn comes as a new field of the entry, by growth.
+ *
+ * Tools grow as schemas do: a new input field is optional, a new result line goes at the end, and
+ * nothing is removed or narrowed. A change that would break a caller is a new tool with a new
+ * name, and the old one stays.
+ */
+import type { SessionHold } from "@whaleshark/protocol";
+import { z } from "zod";
+import { ExitError, exitCode } from "../exit.ts";
+import { cutString } from "../item-size.ts";
+
+export const maxNameLength = 40;
+export const maxTitleLength = 60;
+export const maxDescriptionLength = 1024;
+export const maxSchemaBytes = 4 * 1024;
+export const maxCoreTools = 6;
+export const maxCoreListBytes = 8 * 1024;
+export const maxResultBytes = 8 * 1024;
+
+const namePattern = new RegExp(`^[a-z][a-z0-9_]{0,${maxNameLength - 1}}$`);
+const areaPattern = /^[a-z]+(?: [a-z]+)*$/;
+const maxAreaLength = 30;
+
+/** What a tool can do to the sessions. Each acts on the calling session only. */
+export interface ToolSessions {
+  /** Adds a `notice` item to the session's timeline, committed before it returns. */
+  addNotice(session: string, text: string): void;
+  /** Sets the session's hold, or ends it with undefined. */
+  setHold(session: string, hold: SessionHold | undefined): void;
+  turnRunning(session: string): boolean;
+}
+
+export interface ToolCall<Input> {
+  /** The id of the session whose token the call carries. */
+  session: string;
+  input: Input;
+  /** Fires when the call is cancelled: its result is then dropped, or replaced by a tool error. */
+  signal: AbortSignal;
+  sessions: ToolSessions;
+  now: () => number;
+  /** Adds tools to the calling MCP session's list, and tells the agent that its list changed. */
+  load: (names: readonly string[]) => void;
+}
+
+/** A handler's answer: a text of at most 8 KiB in UTF-8, or a tool error for the agent. */
+export type ToolOutcome = { text: string } | { error: string };
+
+export interface ToolEntry<Input = unknown> {
+  /** `^[a-z][a-z0-9_]{0,39}$`, unique in the catalogue. */
+  name: string;
+  /** 1 to 60 characters, for people. */
+  title: string;
+  /** 1 to 1,024 characters, for the agent: what the tool does, when to use it, what it returns. */
+  description: string;
+  /** The part of the catalogue it belongs to: lowercase words, named in `find_tools`' description. */
+  area: string;
+  /** Every string has a maximum length and every array a maximum count; at most 4 KiB as JSON Schema. */
+  input: z.ZodType<Input>;
+  /** Listed from the start. */
+  core: boolean;
+  /** True for a tool that changes something; false for one that only shows, reads or asks the person. */
+  askFirst: boolean;
+  /** Runs only while the session has a running turn. */
+  needsTurn: boolean;
+  run(call: ToolCall<Input>): ToolOutcome | Promise<ToolOutcome>;
+}
+
+/** Erases an entry's input type, so that entries of every input type share one catalogue. */
+export function defineTool<Input>(entry: ToolEntry<Input>): ToolEntry {
+  return entry as unknown as ToolEntry;
+}
+
+/** A tool as `tools/list` gives it. */
+export interface ListedTool {
+  name: string;
+  title: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+/** A string of 1 to `max` characters, counted as code points, that JSON Schema states the same way. */
+export function textInput(max: number) {
+  return z
+    .string()
+    .min(1)
+    .max(2 * max)
+    .refine((text) => characters(text) <= max, `expected at most ${max} characters`)
+    .meta({ maxLength: max });
+}
+
+export function characters(text: string): number {
+  let count = 0;
+  for (const _ of text) count++;
+  return count;
+}
+
+export function listed(entry: ToolEntry): ListedTool {
+  const { $schema: _, ...inputSchema } = z.toJSONSchema(entry.input, { io: "input" });
+  return { name: entry.name, title: entry.title, description: entry.description, inputSchema };
+}
+
+export function encodedBytes(value: unknown): number {
+  return Buffer.byteLength(JSON.stringify(value));
+}
+
+function unboundedProblem(schema: unknown, path: string): string | undefined {
+  if (typeof schema !== "object" || schema === null) return undefined;
+  const node = schema as Record<string, unknown>;
+  const types = Array.isArray(node.type) ? node.type : [node.type];
+  if (types.includes("string") && typeof node.maxLength !== "number") {
+    return `the string at ${path} has no maximum length`;
+  }
+  if (types.includes("array") && typeof node.maxItems !== "number") {
+    return `the array at ${path} has no maximum count`;
+  }
+  for (const [key, value] of Object.entries(node)) {
+    const children = Array.isArray(value) ? value : [value];
+    for (const [index, child] of children.entries()) {
+      const found = unboundedProblem(
+        child,
+        Array.isArray(value) ? `${path}/${key}/${index}` : `${path}/${key}`,
+      );
+      if (found !== undefined) return found;
+    }
+  }
+  return undefined;
+}
+
+function entryProblem(entry: ToolEntry): string | undefined {
+  if (!namePattern.test(entry.name)) {
+    return `its name is not 1 to ${maxNameLength} lowercase ASCII letters, digits and underscores starting with a letter`;
+  }
+  const title = characters(entry.title);
+  if (title < 1 || title > maxTitleLength)
+    return `its title is not 1 to ${maxTitleLength} characters`;
+  const description = characters(entry.description);
+  if (description < 1 || description > maxDescriptionLength) {
+    return `its description is not 1 to ${maxDescriptionLength} characters`;
+  }
+  if (entry.area.length > maxAreaLength || !areaPattern.test(entry.area)) {
+    return `its area is not 1 to ${maxAreaLength} characters of lowercase words`;
+  }
+  let schema: Record<string, unknown>;
+  try {
+    schema = listed(entry).inputSchema;
+  } catch (error) {
+    return `its input cannot be written as JSON Schema: ${error instanceof Error ? error.message : String(error)}`;
+  }
+  if (schema.type !== "object") return "its input is not an object";
+  if (encodedBytes(schema) > maxSchemaBytes)
+    return `its input's JSON Schema is over ${maxSchemaBytes} bytes`;
+  const unbounded = unboundedProblem(schema, "");
+  return unbounded === undefined ? undefined : `in its input, ${unbounded}`;
+}
+
+/** Why the entries cannot be served, naming the first entry that breaks a rule, or undefined. */
+export function catalogueProblem(entries: readonly ToolEntry[]): string | undefined {
+  const names = new Set<string>();
+  for (const entry of entries) {
+    const label = `The tool ${namePattern.test(entry.name) ? entry.name : JSON.stringify(cutString(entry.name, maxNameLength))}`;
+    const problem = entryProblem(entry);
+    if (problem !== undefined) return `${label} is not valid: ${problem}`;
+    if (names.has(entry.name)) return `${label} is not valid: another tool has its name`;
+    names.add(entry.name);
+  }
+  const core = entries.filter((entry) => entry.core);
+  if (core.length > maxCoreTools) {
+    return `The catalogue's core has ${core.length} tools, more than ${maxCoreTools}: ${core.map((entry) => entry.name).join(", ")}`;
+  }
+  const coreBytes = encodedBytes({ tools: core.map(listed) });
+  if (coreBytes > maxCoreListBytes) {
+    return `The catalogue's core lists in ${coreBytes} bytes, more than ${maxCoreListBytes}`;
+  }
+  return undefined;
+}
+
+export class Catalogue {
+  readonly entries: ReadonlyMap<string, ToolEntry>;
+  readonly core: readonly ToolEntry[];
+  readonly preAllowed: readonly string[];
+  #listings: ReadonlyMap<string, ListedTool>;
+
+  /** Throws an ExitError with code 1 naming the entry when an entry breaks a rule. */
+  constructor(entries: readonly ToolEntry[]) {
+    const problem = catalogueProblem(entries);
+    if (problem !== undefined) throw new ExitError(exitCode.failed, problem);
+    this.entries = new Map(entries.map((entry) => [entry.name, entry]));
+    this.core = entries.filter((entry) => entry.core);
+    this.preAllowed = entries.filter((entry) => !entry.askFirst).map((entry) => entry.name);
+    this.#listings = new Map(entries.map((entry) => [entry.name, listed(entry)]));
+  }
+
+  listing(name: string): ListedTool | undefined {
+    return this.#listings.get(name);
+  }
+}

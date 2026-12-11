@@ -1,0 +1,156 @@
+import type { SessionClock } from "../timeline.ts";
+import { cutString } from "../item-size.ts";
+import {
+  maxResultBytes,
+  type Catalogue,
+  type ToolOutcome,
+  type ToolSessions,
+} from "./catalogue.ts";
+import { callsPerMinute, maxRunningCalls, type Grant, type RunningCall } from "./tokens.ts";
+
+export const agentClosedText = "The session's agent was closed, so this tool call ended.";
+export const stoppingText = "The Whaleshark server is stopping, so this tool call ended.";
+export const turnStoppedText = "The turn was stopped, so this tool call ended.";
+export const turnEndedText = "The turn ended, so this tool call ended.";
+export const needsTurnText = "This tool works only during a turn, and no turn is running.";
+export const tooManyRunningText = `Too many tool calls are running: at most ${maxRunningCalls} run at once. Wait for one to end and call again.`;
+export const tooLargeText = `The tool's result was over ${maxResultBytes} bytes, so the call failed.`;
+export const failedText = "The tool failed. Try again later.";
+const cancelledText = "The tool call was cancelled.";
+
+const maxNamedPaths = 3;
+const maxPathLength = 100;
+const maxUnknownNameLength = 64;
+
+export function waitText(seconds: number): string {
+  return `Too many tool calls: at most ${callsPerMinute} a minute. Wait ${seconds} ${seconds === 1 ? "second" : "seconds"} and call again.`;
+}
+
+/** Names at most the first three failing paths, each cut to 100 characters, and never a value. */
+export function invalidInputText(issues: readonly { path: readonly PropertyKey[] }[]): string {
+  const paths = issues
+    .slice(0, maxNamedPaths)
+    .map((issue) =>
+      issue.path.length === 0
+        ? "the input itself"
+        : cutString(issue.path.map(String).join("."), maxPathLength),
+    );
+  return `The input does not fit the tool's schema at: ${paths.join(", ")}.`;
+}
+
+type Ending = "ok" | "error" | "refused";
+
+export type CallResult = ToolOutcome | { unknownTool: string };
+
+export interface CallRequest {
+  name: string;
+  args: unknown;
+  /** Fires when the agent closes the connection or cancels the call: the result is dropped. */
+  signal: AbortSignal;
+  /** Resolves once the answer was written or the connection closed. */
+  answered?: Promise<void>;
+  load: (names: readonly string[]) => void;
+}
+
+export interface ToolCallsOptions {
+  catalogue: Catalogue;
+  sessions: () => ToolSessions;
+  clock: SessionClock;
+  log: (line: string) => void;
+}
+
+/** Runs a call only within its token's rate and concurrency limits. */
+export class ToolCalls {
+  #options: ToolCallsOptions;
+
+  constructor(options: ToolCallsOptions) {
+    this.#options = options;
+  }
+
+  async call(grant: Grant, request: CallRequest): Promise<CallResult> {
+    const { catalogue, clock, sessions } = this.#options;
+    const started = clock.now();
+    const entry = catalogue.entries.get(request.name);
+    const end = (result: CallResult, ending: Ending, detail?: string): CallResult => {
+      this.#options.log(
+        `Tool call in session ${grant.session}: ${entry?.name ?? "an unknown tool"}, ${ending} in ${clock.now() - started} ms${detail === undefined ? "" : `: ${detail}`}`,
+      );
+      return result;
+    };
+    if (grant.revoked) return end({ error: agentClosedText }, "refused");
+    const wait = grant.bucket.take(started);
+    if (wait > 0) return end({ error: waitText(wait) }, "refused");
+    if (grant.running.size >= maxRunningCalls) return end({ error: tooManyRunningText }, "refused");
+    if (entry === undefined) {
+      return end({ unknownTool: cutString(request.name, maxUnknownNameLength) }, "refused");
+    }
+    const parsed = entry.input.safeParse(request.args ?? {});
+    if (!parsed.success) return end({ error: invalidInputText(parsed.error.issues) }, "refused");
+    if (entry.needsTurn && !sessions().turnRunning(grant.session)) {
+      return end({ error: needsTurnText }, "refused");
+    }
+    const running: RunningCall = {
+      controller: new AbortController(),
+      needsTurn: entry.needsTurn,
+      ...(request.answered && { answered: request.answered }),
+    };
+    const { signal } = running.controller;
+    const dropped = () => running.controller.abort();
+    request.signal.addEventListener("abort", dropped, { once: true });
+    if (request.signal.aborted) dropped();
+    grant.running.add(running);
+    try {
+      const outcome = await Promise.race([
+        Promise.resolve().then(() =>
+          entry.run({
+            session: grant.session,
+            input: parsed.data,
+            signal,
+            sessions: sessions(),
+            now: () => clock.now(),
+            load: request.load,
+          }),
+        ),
+        new Promise<undefined>((resolve) => {
+          signal.addEventListener("abort", () => resolve(undefined), { once: true });
+          if (signal.aborted) resolve(undefined);
+        }),
+      ]);
+      if (signal.aborted || outcome === undefined) {
+        return end(
+          { error: running.reason ?? cancelledText },
+          "error",
+          running.reason === undefined ? "cancelled" : undefined,
+        );
+      }
+      if ("error" in outcome) return end(outcome, "error");
+      const bytes = Buffer.byteLength(outcome.text);
+      if (bytes > maxResultBytes) {
+        return end(
+          { error: tooLargeText },
+          "error",
+          `its result was ${bytes} bytes, over ${maxResultBytes}`,
+        );
+      }
+      return end(outcome, "ok");
+    } catch {
+      return end({ error: failedText }, "error", "its handler threw");
+    } finally {
+      grant.running.delete(running);
+      request.signal.removeEventListener("abort", dropped);
+    }
+  }
+}
+
+/** Ends running calls with a tool error that gives the reason; `only` picks which. */
+export function endCalls(
+  grant: Grant,
+  reason: string,
+  only: (call: RunningCall) => boolean = () => true,
+): void {
+  for (const call of grant.running) {
+    if (!only(call) || call.controller.signal.aborted) continue;
+    call.reason = reason;
+    call.controller.abort();
+  }
+}

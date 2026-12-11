@@ -38,6 +38,7 @@ import { IconButton } from "../ui/IconButton";
 import { KeyHint } from "../ui/KeyHint";
 import { ResizeHandle } from "./ResizeHandle";
 import { SessionView } from "./SessionView";
+import { ToolsPane } from "./ToolsPane";
 import { usePanelTransition } from "./usePanelTransition";
 import { WindowControls } from "./WindowControls";
 
@@ -381,9 +382,7 @@ export function Shell({ desktopWindow }: { desktopWindow?: DesktopWindow }) {
               <div className="flex-1" />
               {state.tools ? cluster : null}
             </TopBar>
-            <div className="flex min-h-0 flex-1 items-center justify-center bg-canvas p-4 text-center text-muted">
-              No tools open
-            </div>
+            <ToolsPane session={shown?.session ?? null} shown={state.tools} />
           </Region>
         </div>
         {state.bottom ? (
