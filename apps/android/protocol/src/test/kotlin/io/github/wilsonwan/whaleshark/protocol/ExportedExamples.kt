@@ -7,7 +7,9 @@ import kotlinx.serialization.json.jsonObject
 object ExportedExamples {
     val root: JsonObject by lazy {
         val stream =
-            checkNotNull(ExportedExamples::class.java.getResourceAsStream("/protocol-examples.json")) {
+            checkNotNull(
+                ExportedExamples::class.java.getResourceAsStream("/protocol-examples.json")
+            ) {
                 "protocol-examples.json is missing: the exportProtocolExamples task writes it"
             }
         val text = stream.use { it.readBytes().decodeToString() }

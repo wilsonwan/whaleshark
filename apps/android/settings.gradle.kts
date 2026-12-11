@@ -16,4 +16,5 @@ dependencyResolutionManagement {
 rootProject.name = "whaleshark"
 
 include(":app")
+
 include(":protocol")
