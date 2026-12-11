@@ -313,12 +313,13 @@ describe("before the state", () => {
         script === "slow" ||
         script === "deaf" ||
         script === "switch-exit" ||
-        script === "late-steer"
+        script === "late-steer" ||
+        script === "compact-slow"
       ) {
         await client.waitForEvent(
           (event) =>
             event.name === "timeline.changed" &&
-            event.data.items.some((item) => item.kind === "agent"),
+            event.data.items.some((item) => item.kind === "agent" || item.kind === "compaction"),
           10_000,
         );
         await client.client.call("sessions.stop", { session });

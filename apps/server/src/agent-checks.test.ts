@@ -17,18 +17,21 @@ interface Pending {
   reject: (error: unknown) => void;
 }
 
+const noCapabilities = { models: false, compact: false, contextUsage: false, steer: false };
+
 function adapterWith(
   id: string,
   name = `Agent ${id}`,
   permissionModes: readonly OfferedMode[] = fullAccessOnly,
-  capabilities: AgentCapabilities = { steer: false },
+  capabilities: Partial<AgentCapabilities> = {},
 ) {
   const pending: Pending[] = [];
   const adapter: AgentAdapter = {
     id,
     name,
     permissionModes,
-    capabilities,
+    capabilities: { ...noCapabilities, ...capabilities },
+    listModels: async () => [],
     open: () => Promise.reject(new Error("The test opens no session")),
     check: (options) =>
       new Promise((resolve, reject) => {
@@ -110,7 +113,7 @@ test("ten concurrent lists run one check per agent", async () => {
         message: null,
         tools: false,
         permissionModes: fullAccessOnly,
-        capabilities: { steer: false },
+        capabilities: noCapabilities,
       },
       {
         id: "two",
@@ -120,7 +123,7 @@ test("ten concurrent lists run one check per agent", async () => {
         message: "Install it.",
         tools: false,
         permissionModes: fullAccessOnly,
-        capabilities: { steer: false },
+        capabilities: noCapabilities,
       },
     ]);
   }
@@ -167,7 +170,8 @@ test("a check that throws while starting is unknown", async () => {
     id: "one",
     name: "One",
     permissionModes: fullAccessOnly,
-    capabilities: { steer: false },
+    capabilities: noCapabilities,
+    listModels: async () => [],
     open: () => Promise.reject(new Error("no")),
     check: () => {
       throw new Error("at once");
@@ -203,7 +207,7 @@ test.each(agentStates.filter((state) => state !== "ready"))(
         message: `Message for ${state}`,
         tools: false,
         permissionModes: fullAccessOnly,
-        capabilities: { steer: false },
+        capabilities: noCapabilities,
       },
     ]);
   },
@@ -218,8 +222,8 @@ test("each agent's capabilities pass through", async () => {
   steering.pending[0]?.resolve({ state: "ready", version: null });
   plain.pending[0]?.resolve({ state: "ready", version: null });
   expect((await list).map((agent) => agent.capabilities)).toEqual([
-    { steer: true },
-    { steer: false },
+    { ...noCapabilities, steer: true },
+    noCapabilities,
   ]);
 });
 
@@ -238,7 +242,7 @@ test("a ready agent has no message", async () => {
       message: null,
       tools: false,
       permissionModes: fullAccessOnly,
-      capabilities: { steer: false },
+      capabilities: noCapabilities,
     },
   ]);
 });

@@ -22,6 +22,7 @@ import type {
   AdapterSession,
   AgentAdapter,
   ModeSwitch,
+  ModelSwitch,
 } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { findProgram, pathFolders } from "./agent-program.ts";
@@ -130,7 +131,8 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
   return {
     id: claudeCodeId,
     name: claudeCodeName,
-    capabilities: { steer: false },
+    capabilities: { models: false, compact: false, contextUsage: false, steer: false },
+    listModels: async () => [],
     permissionModes: [
       { mode: "ask", enforcedBy: "agent" },
       { mode: "accept-edits", enforcedBy: "agent" },
@@ -420,6 +422,15 @@ class ClaudeCodeSession implements AdapterSession {
   }
 
   steer(): void {}
+
+  compact(): void {}
+
+  async setModel(): Promise<ModelSwitch> {
+    return {
+      outcome: "refused",
+      text: "Claude Code does not switch its model through Whaleshark yet",
+    };
+  }
 
   interrupt(): void {
     if (!this.#turnRunning || this.#closed) return;

@@ -5,7 +5,14 @@ import {
   type OfferedMode,
   type PermissionMode,
 } from "@whaleshark/protocol";
-import type { AdapterEvent, AdapterOpenOptions, AgentAdapter, ModeSwitch } from "./adapter.ts";
+import type {
+  AdapterEvent,
+  AdapterOpenOptions,
+  AgentAdapter,
+  CheckOptions,
+  ModeSwitch,
+  ReportedModel,
+} from "./adapter.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { SessionClock } from "./timeline.ts";
 
@@ -76,6 +83,8 @@ export interface Opened {
   steers: { key: string; text: string }[];
   closes: number;
   switches: PermissionMode[];
+  modelSwitches: { model: string | null; thinkingLevel: string | null }[];
+  compactions: number;
 }
 
 export interface PendingSwitch {
@@ -84,14 +93,49 @@ export interface PendingSwitch {
   reject: (error: Error) => void;
 }
 
+export interface PendingModelSwitch {
+  model: string | null;
+  thinkingLevel: string | null;
+  settle: (result: ModeSwitch) => void;
+}
+
+export const testModels: ReportedModel[] = [
+  {
+    id: "small",
+    name: "Small",
+    description: null,
+    default: false,
+    thinkingLevels: [],
+    defaultThinkingLevel: null,
+  },
+  {
+    id: "large",
+    name: "Large",
+    description: "The larger model",
+    default: true,
+    thinkingLevels: [
+      { id: "low", name: "Low" },
+      { id: "high", name: "High" },
+    ],
+    defaultThinkingLevel: "low",
+  },
+];
+
 export function testAdapter(
   id = "test",
   offered: readonly OfferedMode[] = everyMode,
-  capabilities: AgentCapabilities = { steer: true },
+  capabilities: Partial<AgentCapabilities> = {},
 ) {
   const opened: Opened[] = [];
   const pending: PendingSwitch[] = [];
-  const manual = { switches: false };
+  const pendingModels: PendingModelSwitch[] = [];
+  const manual = { switches: false, modelSwitches: false };
+  const listings: CheckOptions[] = [];
+  const listing: {
+    models: readonly ReportedModel[];
+    hold?: Promise<void>;
+    failure?: Error;
+  } = { models: testModels };
   const failures: {
     open?: Error;
     turn?: Error;
@@ -103,8 +147,14 @@ export function testAdapter(
     id,
     name: "Test agent",
     permissionModes: offered,
-    capabilities,
+    capabilities: { steer: true, models: true, compact: true, contextUsage: true, ...capabilities },
     check: async () => ({ state: "ready", version: null }),
+    async listModels(options) {
+      listings.push(options);
+      if (listing.hold) await listing.hold;
+      if (listing.failure) throw listing.failure;
+      return listing.models;
+    },
     async open(options) {
       if (failures.hold) await failures.hold;
       if (failures.open) throw failures.open;
@@ -116,6 +166,8 @@ export function testAdapter(
         steers: [],
         closes: 0,
         switches: [],
+        modelSwitches: [],
+        compactions: 0,
       };
       opened.push(record);
       return {
@@ -139,6 +191,16 @@ export function testAdapter(
           if (!manual.switches) return Promise.resolve({ outcome: "switched" });
           return new Promise((settle, reject) => pending.push({ mode, settle, reject }));
         },
+        setModel(model, thinkingLevel) {
+          record.modelSwitches.push({ model, thinkingLevel });
+          if (!manual.modelSwitches) return Promise.resolve({ outcome: "switched" });
+          return new Promise((settle) => pendingModels.push({ model, thinkingLevel, settle }));
+        },
+        compact() {
+          if (failures.turn) throw failures.turn;
+          record.compactions++;
+          return failures.holdTurn;
+        },
         async close() {
           record.closes++;
         },
@@ -155,7 +217,10 @@ export function testAdapter(
     opened,
     failures,
     pending,
+    pendingModels,
     manual,
+    listings,
+    listing,
     last,
     report: (event: AdapterEvent) => last().options.report(event),
   };

@@ -57,6 +57,7 @@ function setup() {
     processes: new MemoryProcesses(),
     idleCloseMs,
     maxQueued,
+    models: { checkChoice: async () => {} },
     clock,
   });
   sessions.load();
