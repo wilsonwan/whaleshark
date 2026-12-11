@@ -6,8 +6,8 @@ import type { SessionClock } from "./timeline.ts";
 export type Version = readonly [number, number, number];
 
 /** The oldest version of each agent's program that the server drives. */
-export const minimumVersions: { readonly "claude-code": Version } = {
-  "claude-code": [2, 1, 341],
+export const minimumVersions: { readonly claudecode: Version } = {
+  claudecode: [2, 1, 341],
 };
 
 const readLimitMs = 10_000;

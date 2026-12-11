@@ -78,7 +78,6 @@ export interface HandlerOptions {
   maxSessions: number;
   /** The clock of the sessions. The system's unless a test gives a fake. */
   sessionClock?: SessionClock;
-  /** Reads the environment agents start with. */
   environment: EnvironmentReader;
 }
 

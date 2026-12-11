@@ -49,7 +49,7 @@ function readWith(
   return readLoginShellEnvironment({
     shell: path,
     env: { ...baseEnv, ...env },
-    home: folder,
+    folder,
     clock: options.clock ?? new TestClock(),
     ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
   });

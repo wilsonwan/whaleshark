@@ -49,8 +49,7 @@ export interface LoginShellOptions {
   shell: string;
   /** The environment the shell itself starts with. */
   env: NodeJS.ProcessEnv;
-  /** The folder the shell runs in. */
-  home: string;
+  folder: string;
   clock: SessionClock;
   /** How long the shell has, 10 seconds unless given. */
   timeoutMs?: number;
@@ -67,7 +66,7 @@ export function readLoginShellEnvironment(options: LoginShellOptions): Promise<A
   const marker = `whaleshark-${randomUUID()}`;
   return new Promise((resolve, reject) => {
     const child = spawn(options.shell, ["-l", "-c", `printf '%s' ${marker}; exec env -0`], {
-      cwd: options.home,
+      cwd: options.folder,
       env: options.env,
       detached: true,
       shell: false,
@@ -147,16 +146,15 @@ function withoutInherited(
   return kept;
 }
 
-/** Reads the environment of the user's login shell. */
 export const loginShellReader: EnvironmentReader = () =>
   readLoginShellEnvironment({
     shell: userShell(process.env, () => userInfo().shell ?? undefined),
     env: process.env,
-    home: homedir(),
+    folder: homedir(),
     clock: systemSessionClock,
   });
 
-/** The server's own environment, for tests. */
+/** The server's own environment without the variables of `inheritedAgentVariables`, for tests. */
 export const serverEnvironmentReader: EnvironmentReader = () =>
   Promise.resolve(withoutInherited(process.env));
 

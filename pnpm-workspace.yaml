@@ -6,3 +6,5 @@ overrides:
   vite: npm:@voidzero-dev/vite-plus-core@8.4.0
 allowBuilds:
   electron: true
+ignoredOptionalDependencies:
+  - "@anthropic-ai/claude-agent-sdk-*"

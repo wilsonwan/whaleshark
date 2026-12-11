@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -7,7 +7,7 @@ import {
   type SessionState,
   type TimelineItem,
 } from "@whaleshark/protocol";
-import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { describe, expect, test, vi } from "vite-plus/test";
 import {
   closingMessage,
   defaultChanges,
@@ -16,29 +16,39 @@ import {
   largeMessageText,
   largeOutputText,
 } from "./fake-scripts.ts";
+import { claudeCodeId } from "./claude-code.ts";
 import { latestVersion, migrations } from "./migrations.ts";
 import { maxRawLogBytes } from "./raw-log.ts";
 import { editorChanges, pagerItems, strayPidFile } from "./test-adapters.ts";
-import { fewSessions } from "./test-setups.ts";
 import {
-  connectProtocolClient,
-  killStartedServers,
-  removeIsolatedEnvironment,
-  residentBytes,
-  startServer,
-  startTestServer,
-  temporaryFolder,
-  withTimeout,
-  type ProtocolClient,
-  type ServerProcess,
-} from "./test-support.ts";
+  addProject,
+  agentPids,
+  checkOrder,
+  connect,
+  dataDir,
+  folder,
+  kinds,
+  known,
+  refusal,
+  sleep,
+  start,
+  startSession,
+  states,
+  stop,
+  timeline,
+  turn,
+  useSessionServers,
+  waitForAgentItem,
+  waitForState,
+  waitUntilGone,
+} from "./test-session-server.ts";
+import { fewSessions } from "./test-setups.ts";
+import { residentBytes, withTimeout } from "./test-support.ts";
 
 // Each test starts a real server process and real agents, which can be slow on a busy machine.
 vi.setConfig({ testTimeout: 60_000 });
 
-afterAll(removeIsolatedEnvironment);
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+useSessionServers();
 
 /**
  * The most the server's resident memory may grow while the fake agent floods a command with 64 MiB
@@ -47,192 +57,6 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  * kept the whole output in memory grew by 295 to 303 MiB, which this bound refuses.
  */
 const floodMemoryBound = 192 * 1024 * 1024;
-
-let root: string;
-let removeRoot: () => Promise<void>;
-let home: string;
-let dataDir: string;
-let socketPath: string;
-/** The folder of the project each test starts its sessions in. */
-let folder: string;
-const clients: ProtocolClient[] = [];
-
-beforeEach(async () => {
-  ({ path: root, remove: removeRoot } = await temporaryFolder());
-  root = realpathSync(root);
-  home = join(root, "home");
-  mkdirSync(home, { mode: 0o700 });
-  dataDir = join(root, "data");
-  socketPath = join(dataDir, "server.sock");
-  folder = join(root, "project");
-  mkdirSync(folder);
-});
-
-afterEach(async () => {
-  for (const client of clients.splice(0)) client.close();
-  killStartedServers();
-  await removeRoot();
-});
-
-/**
- * Starts a server through the test entry with a setup, or through the production entry, and waits
- * until it listens.
- */
-async function start(setup = "sessions"): Promise<ServerProcess> {
-  const args = ["run", "--data-dir", dataDir];
-  const options = { env: { HOME: home } };
-  const server =
-    setup === "production" ? startServer(args, options) : startTestServer(setup, args, options);
-  await server.waitForLog(/^Listening on /m);
-  return server;
-}
-
-async function stop(server: ServerProcess): Promise<void> {
-  server.child.kill("SIGTERM");
-  const { code } = await withTimeout(server.exited, 10_000, "the server to exit");
-  expect(code).toBe(0);
-}
-
-/** A client subscribed to the directory, so that it sees every change to a session. */
-async function connect(): Promise<ProtocolClient> {
-  const client = await connectProtocolClient(socketPath);
-  clients.push(client);
-  await client.client.call("directory.subscribe", {});
-  return client;
-}
-
-/** The error a call failed with, as its code and message. */
-async function refusal(promise: Promise<unknown>): Promise<{ code: string; message: string }> {
-  const error = await promise.then(
-    () => undefined,
-    (error: unknown) => error,
-  );
-  const failure = (error as { failure?: { kind: string; code: string; message: string } })?.failure;
-  if (failure?.kind !== "error")
-    throw new Error(`The call did not fail with an error: ${String(error)}`);
-  return { code: failure.code, message: failure.message };
-}
-
-/** Adds the test's project folder, and returns the project's id. */
-async function addProject(client: ProtocolClient): Promise<string> {
-  return (await client.client.call("projects.add", { path: folder })).project.id;
-}
-
-/** Starts a session in a new project, or in the given one. */
-async function startSession(
-  client: ProtocolClient,
-  agent = "fake",
-  project?: string,
-): Promise<string> {
-  const id = project ?? (await addProject(client));
-  return (await client.client.call("sessions.start", { project: id, agent })).session.id;
-}
-
-/** The states a session went through in the directory, as one client saw them. */
-function states(client: ProtocolClient, session: string, from = 0): SessionState[] {
-  return client.events
-    .slice(from)
-    .flatMap((event) =>
-      event.name === "directory.changed"
-        ? event.data.entities.flatMap((entity) =>
-            entity.kind === "session" && entity.id === session ? [entity.data.state] : [],
-          )
-        : [],
-    );
-}
-
-/** Waits until a session reaches a state, in a change after the client's `from`-th event. */
-async function waitForState(
-  client: ProtocolClient,
-  session: string,
-  state: SessionState,
-  from = 0,
-  timeoutMs = 30_000,
-): Promise<void> {
-  const start = Date.now();
-  while (!states(client, session, from).includes(state)) {
-    if (Date.now() - start > timeoutMs) {
-      throw new Error(
-        `Timed out waiting for ${state}: ${states(client, session, from).join(", ")}`,
-      );
-    }
-    await sleep(20);
-  }
-}
-
-/** Sends a message and waits until the turn has ended, in any state but `working`. */
-async function turn(client: ProtocolClient, session: string, text: string): Promise<SessionState> {
-  const from = client.events.length;
-  await client.client.call("sessions.send", { session, text });
-  const start = Date.now();
-  for (;;) {
-    const seen = states(client, session, from);
-    const last = seen.at(-1);
-    if (seen.length >= 2 && last !== "working") return last as SessionState;
-    if (Date.now() - start > 30_000) throw new Error(`The turn did not end: ${seen.join(", ")}`);
-    await sleep(20);
-  }
-}
-
-/** Every item of a session's timeline, read page by page. */
-async function timeline(client: ProtocolClient, session: string): Promise<TimelineItem[]> {
-  const items: TimelineItem[] = [];
-  let before: number | undefined;
-  for (;;) {
-    const page = await client.client.call(
-      "timeline.fetch",
-      before === undefined ? { session } : { session, before },
-    );
-    items.unshift(...page.items);
-    if (!page.older) return items;
-    before = page.items[0]?.seq;
-  }
-}
-
-const known = (items: TimelineItem[]) => items as KnownItem[];
-const kinds = (items: TimelineItem[]) =>
-  known(items).map((item) => (item.kind === "tool" ? `tool:${item.tool.kind}` : item.kind));
-
-/** The pids of the agent processes started for a session, from the server's log. */
-function agentPids(server: ServerProcess, session: string): number[] {
-  const pattern = new RegExp(`^Started the agent process (\\d+) for session ${session}$`, "gm");
-  return [...server.stderr().matchAll(pattern)].map((match) => Number(match[1]));
-}
-
-function isRunning(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function waitUntilGone(pid: number, timeoutMs = 5000): Promise<void> {
-  const start = Date.now();
-  while (isRunning(pid)) {
-    if (Date.now() - start > timeoutMs) throw new Error(`The process ${pid} is still running`);
-    await sleep(20);
-  }
-}
-
-async function waitForAgentItem(client: ProtocolClient, session: string): Promise<void> {
-  const start = Date.now();
-  while (
-    !kinds((await client.client.call("timeline.fetch", { session })).items).includes("agent")
-  ) {
-    if (Date.now() - start > 10_000) throw new Error("No agent message arrived");
-    await sleep(50);
-  }
-}
-
-function checkOrder(items: TimelineItem[]): void {
-  items.forEach((item, index) => {
-    expect(item.rev).toBeGreaterThanOrEqual(item.seq);
-    if (index > 0) expect(item.seq).toBeGreaterThan((items[index - 1] as TimelineItem).seq);
-    expect(Buffer.byteLength(JSON.stringify(item))).toBeLessThanOrEqual(maxItemBytes);
-  });
-}
 
 describe("a turn", () => {
   test("default goes working then done, and the timeline holds every item in its final version", async () => {
@@ -882,7 +706,7 @@ describe("refusals", () => {
 });
 
 describe("the production entry", () => {
-  test("it offers no agent, and a stored fake session gets unknown_agent with nothing added", async () => {
+  test("it offers Claude Code and not fake, and a stored fake session gets unknown_agent with nothing added", async () => {
     const test = await start();
     let client = await connect();
     const project = await addProject(client);
@@ -891,8 +715,10 @@ describe("the production entry", () => {
     client.close();
     await stop(test);
 
-    await start("production");
+    const production = await start("production");
     client = await connect();
+    const claude = await client.client.call("sessions.start", { project, agent: claudeCodeId });
+    expect(claude.session.data).toMatchObject({ agent: claudeCodeId, state: "idle" });
     expect(await refusal(client.client.call("sessions.start", { project, agent: "fake" }))).toEqual(
       {
         code: "unknown_agent",
@@ -907,9 +733,10 @@ describe("the production entry", () => {
     });
     expect(await timeline(client, session)).toEqual(before);
     expect(states(client, session)).toEqual([]);
+    expect(production.stderr()).not.toContain("Started the agent process");
   });
 
-  test("the production entry imports neither the fake agent nor the test adapters", () => {
+  test("the production entry imports the Claude Code adapter, and neither the fake agent, the test adapters nor the stand-in", () => {
     const seen = new Set<string>();
     const visit = (file: string) => {
       if (seen.has(file)) return;
@@ -921,7 +748,15 @@ describe("the production entry", () => {
     visit("main.ts");
     expect(seen.has("cli.ts")).toBe(true);
     expect(seen.has("sessions.ts")).toBe(true);
-    for (const file of ["fake-agent.ts", "fake-scripts.ts", "test-adapters.ts", "test-setups.ts"]) {
+    expect(seen.has("claude-code.ts")).toBe(true);
+    for (const file of [
+      "fake-agent.ts",
+      "fake-scripts.ts",
+      "test-adapters.ts",
+      "test-setups.ts",
+      "claude-code-stand-in.ts",
+      "claude-code-stand-in-scripts.ts",
+    ]) {
       expect(seen.has(file), file).toBe(false);
     }
   });

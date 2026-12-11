@@ -54,14 +54,14 @@ describe("readProgramVersion", () => {
     const { result } = read(script('echo "2.1.341 (Claude Code)"'));
     const version = await result;
     expect(version).toEqual([2, 1, 341]);
-    expect(compareVersions(version!, minimumVersions["claude-code"])).toBe(0);
+    expect(compareVersions(version!, minimumVersions.claudecode)).toBe(0);
   });
 
   test("an older program compares as older and a newer one as newer", async () => {
     const older = await read(script('echo "2.1.340"')).result;
-    expect(compareVersions(older!, minimumVersions["claude-code"])).toBeLessThan(0);
+    expect(compareVersions(older!, minimumVersions.claudecode)).toBeLessThan(0);
     const newer = await read(script('echo "2.2.0"')).result;
-    expect(compareVersions(newer!, minimumVersions["claude-code"])).toBeGreaterThan(0);
+    expect(compareVersions(newer!, minimumVersions.claudecode)).toBeGreaterThan(0);
   });
 
   test("the program gets its arguments and then --version, and the environment it is given", async () => {
@@ -135,6 +135,6 @@ describe("compareVersions and formatVersion", () => {
   });
 
   test("formats with dots", () => {
-    expect(formatVersion(minimumVersions["claude-code"])).toBe("2.1.341");
+    expect(formatVersion(minimumVersions.claudecode)).toBe("2.1.341");
   });
 });

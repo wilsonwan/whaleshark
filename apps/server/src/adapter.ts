@@ -36,7 +36,6 @@ export interface AdapterOpenOptions {
   rawLog: (text: string) => void;
   /** Writes a line to the server's log. */
   log: (line: string) => void;
-  /** The environment the agent's process starts with. */
   env: AgentEnvironment;
 }
 
