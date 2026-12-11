@@ -43,6 +43,14 @@ async function reply(text: string, sessions?: Session[]) {
   return context;
 }
 
+async function openRequest(context: ReturnType<typeof setUp>) {
+  const entry = context.entry();
+  if (entry?.state !== "needs-you") throw new Error("The session does not need the user");
+  const details = await context.source.requestDetails("a", entry.request.id);
+  if (!details.ok) throw new Error(details.failure.message);
+  return details.value;
+}
+
 async function answerOpen(context: ReturnType<typeof setUp>, answer: Answer) {
   const entry = context.entry();
   if (entry?.state !== "needs-you") throw new Error("The session does not need the user");
@@ -226,17 +234,25 @@ describe("answer", () => {
     expect(context.entry()?.state).toBe("done");
   });
 
-  test("is ignored for a request that is not the session's open request", async () => {
+  test("fails for a request that is not the session's open request, and changes nothing", async () => {
     const context = await reply("approval");
     const before = context.entry();
     const items = await context.timeline();
-    await context.source.answer("a", "another", { kind: "approval", choice: "once" });
-    await context.source.answer("a", before!.request!.id, { kind: "trust", trusted: true });
-    await context.source.answer("a", before!.request!.id, { kind: "approval", choice: "nope" });
+    const answers = [
+      await context.source.answer("a", "another", { kind: "approval", choice: "once" }),
+      await context.source.answer("a", before!.request!.id, { kind: "trust", trusted: true }),
+      await context.source.answer("a", before!.request!.id, { kind: "approval", choice: "nope" }),
+    ];
+    expect(answers.every((outcome) => !outcome.ok)).toBe(true);
     expect(context.entry()).toBe(before);
     expect(await context.timeline()).toEqual(items);
     const idle = setUp([session("a", { state: "idle" })]);
-    await idle.source.answer("a", "r1", { kind: "approval", choice: "once" });
+    expect(await idle.source.answer("a", "r1", { kind: "approval", choice: "once" })).toMatchObject(
+      {
+        ok: false,
+        failure: { code: "request_closed" },
+      },
+    );
     expect(idle.entry()?.state).toBe("idle");
   });
 });
@@ -316,8 +332,7 @@ describe("the scripted agent", () => {
 
   test("approval asks to run a command with three choices; allowing runs it, then done", async () => {
     const context = await reply("approval");
-    const entry = context.entry();
-    expect(entry?.state === "needs-you" && entry.request).toMatchObject({
+    expect(await openRequest(context)).toMatchObject({
       kind: "approval",
       title: "Run a command",
       subject: { kind: "command" },
@@ -351,8 +366,7 @@ describe("the scripted agent", () => {
 
   test("edit asks to edit two files; allowing adds the edit, denying adds it declined", async () => {
     const allowed = await reply("edit");
-    const entry = allowed.entry();
-    expect(entry?.state === "needs-you" && entry.request).toMatchObject({
+    expect(await openRequest(allowed)).toMatchObject({
       kind: "approval",
       subject: { kind: "edit", changes: [{}, {}] },
     });
@@ -374,8 +388,7 @@ describe("the scripted agent", () => {
 
   test("question asks two questions, and the reply repeats the answers or says they were dismissed", async () => {
     const context = await reply("question");
-    const entry = context.entry();
-    expect(entry?.state === "needs-you" && entry.request).toMatchObject({
+    expect(await openRequest(context)).toMatchObject({
       kind: "question",
       questions: [{ multiple: false, written: true, options: [{}, {}, {}] }, { multiple: true }],
     });
@@ -421,8 +434,7 @@ describe("the scripted agent", () => {
 
   test("trust asks to trust the project's folder, and the reply says which answer was given", async () => {
     const trusted = await reply("trust");
-    const entry = trusted.entry();
-    expect(entry?.state === "needs-you" && entry.request).toMatchObject({
+    expect(await openRequest(trusted)).toMatchObject({
       kind: "trust",
       folder: "/code/p1",
     });
@@ -523,20 +535,19 @@ describe("the scripted agent", () => {
 });
 
 describe("the sample set", () => {
-  test("each session that needs you has a full request, and an open request item at the end", async () => {
+  test("each session that needs you has a summary of its request, and an open request item at the end", async () => {
     const source = createMockSource(sampleSet(T0));
     const waiting = source.getState()!.sessions.filter((entry) => entry.state === "needs-you");
     expect(waiting.length).toBeGreaterThan(0);
     for (const entry of waiting) {
       if (entry.state !== "needs-you") continue;
       const items = (await source.fetchTimeline(entry.id)).items;
-      const { id, at, ...details } = entry.request;
       expect(last(items)).toMatchObject({
         kind: "request",
-        request: id,
-        details,
+        request: entry.request.id,
         outcome: "open",
-        time: at,
+        time: entry.request.at,
+        seq: entry.request.seq,
       });
     }
   });

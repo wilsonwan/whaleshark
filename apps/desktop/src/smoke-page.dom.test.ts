@@ -23,6 +23,13 @@ import {
   messageField,
   newSessionButton,
   pickerText,
+  choose,
+  modePicker,
+  modePickerText,
+  optionNamed,
+  panelButton,
+  panelTitle,
+  ranCount,
 } from "./smoke-page";
 
 function page(html: string) {
@@ -119,10 +126,12 @@ test("the smoke check says what a finished default turn still lacks", () => {
   expect(defaultTurnMissing(page(conversation(one)))).toBeNull();
 });
 
-test("the smoke check sees a reply streaming after the second message, and the Stopped mark", () => {
+test("the smoke check sees a reply streaming after the slow message, and the Stopped mark", () => {
   const first = article("You", "default") + article("Fake agent", "Working on it");
   expect(replyStreaming(page(conversation(first)))).toBe(false);
-  const second = first + article("You", "slow");
+  const approved = first + article("You", "approval") + article("Fake agent", "Working");
+  expect(replyStreaming(page(conversation(approved)))).toBe(false);
+  const second = approved + article("You", "slow");
   expect(replyStreaming(page(conversation(second)))).toBe(false);
   expect(replyStreaming(page(conversation(second + article("Fake agent", "Done."))))).toBe(false);
   expect(replyStreaming(page(conversation(second + article("Fake agent", "Working on"))))).toBe(
@@ -239,5 +248,136 @@ test("the smoke check reads the models of the Dictation page, and none elsewhere
     } finally {
       root.remove();
     }
+  }
+});
+
+const main = (inner: string) => `<main aria-label="Main">${inner}</main>`;
+const permission = (text: string, busy = false) =>
+  `<button role="combobox" aria-label="Permission mode"${busy ? ' aria-busy="true"' : ""}><span>${text}</span></button>`;
+
+test("the smoke check reads the Permission mode picker of each view, and nothing while it is busy", () => {
+  const root = page(
+    main(
+      `<div data-view="new-session">${permission("Full access")}</div>` +
+        `<div data-view="session">${permission("Ask for everything")}</div>`,
+    ),
+  );
+  expect(modePickerText(root, "new-session")).toBe("Full access");
+  expect(modePickerText(root, "session")).toBe("Ask for everything");
+  expect(modePicker(root, "session")?.getAttribute("aria-label")).toBe("Permission mode");
+  const busy = page(main(`<div data-view="session">${permission("Full access", true)}</div>`));
+  expect(modePicker(busy, "session")).not.toBeNull();
+  expect(modePickerText(busy, "session")).toBeNull();
+  expect(modePickerText(busy, "new-session")).toBeNull();
+  expect(modePickerText(page(permission("Full access")), "session")).toBeNull();
+  const other = `<button role="combobox" aria-label="Agent"><span>Fake agent</span></button>`;
+  expect(modePicker(page(main(`<div data-view="session">${other}</div>`)), "session")).toBeNull();
+});
+
+test("the smoke check finds an option of an open list by the start of its name", () => {
+  const list = (inner: string) => `<div role="listbox">${inner}</div>`;
+  const option = (text: string) => `<div role="option">${text}</div>`;
+  const root = page(
+    list(option("Ask for everythingWhaleshark enforces this mode.") + option("Full accessx")),
+  );
+  expect(optionNamed(root, "Full access")?.textContent).toBe("Full accessx");
+  expect(optionNamed(root, "Ask for everything")?.textContent).toContain("Ask");
+  expect(optionNamed(root, "Auto")).toBeNull();
+  expect(optionNamed(page(option("Full access")), "Full access")).toBeNull();
+});
+
+test("the smoke check reads the approvals panel's title and buttons, not the conversation's", () => {
+  const view = (inner: string) => main(`<div data-view="session">${inner}</div>`);
+  const panel = (id: string, title: string) =>
+    `<section aria-labelledby="${id}"><div><h2 id="${id}">${title}</h2></div>` +
+    "<div><button>Trust</button><button>Don't trust</button></div></section>";
+  const talk = '<section aria-label="Conversation"><button>Trust</button></section>';
+  const shown = (html: string, check: (root: HTMLElement) => void) => {
+    const root = page(html);
+    document.body.append(root);
+    try {
+      check(root);
+    } finally {
+      root.remove();
+    }
+  };
+  shown(view(talk + panel("p1", "Trust this folder?")), (root) => {
+    expect(panelTitle(root)).toBe("Trust this folder?");
+    expect(panelButton(root, "Trust")?.textContent).toBe("Trust");
+    expect(panelButton(root, "Don't trust")?.textContent).toBe("Don't trust");
+    expect(panelButton(root, "Allow once")).toBeNull();
+  });
+  shown(view(talk), (root) => {
+    expect(panelTitle(root)).toBeNull();
+    expect(panelButton(root, "Trust")).toBeNull();
+  });
+  shown(
+    view(
+      '<section aria-labelledby="p2"><h2 id="p2">The agent needs you</h2><div role="status">Loading the request…</div></section>',
+    ),
+    (root) => {
+      expect(panelTitle(root)).toBe("The agent needs you");
+      expect(panelButton(root, "Trust")).toBeNull();
+    },
+  );
+  shown(view('<section aria-labelledby="p3"><h3 id="p3">Other</h3></section>'), (root) =>
+    expect(panelTitle(root)).toBeNull(),
+  );
+});
+
+test("the smoke check counts the command lines that ran", () => {
+  const line = (label: string) => `<button aria-label="${label}"></button>`;
+  const root = page(
+    conversation(line("Ran pnpm install") + line("Running pnpm install") + line("Ran pnpm test")),
+  );
+  expect(ranCount(root, "pnpm install")).toBe(1);
+  expect(ranCount(root, "pnpm test")).toBe(1);
+  expect(ranCount(root, "pnpm build")).toBe(0);
+  expect(ranCount(page(line("Ran pnpm install")), "pnpm install")).toBe(0);
+});
+
+test("choosing opens a Select by a mouse press, then presses the option, and waits for the Select to say it is closed", async () => {
+  const root = page(
+    main(
+      `<div data-view="session"><button role="combobox" aria-label="Permission mode">Ask</button></div>`,
+    ),
+  );
+  document.body.append(root);
+  try {
+    const trigger = modePicker(root, "session")!;
+    const seen: string[] = [];
+    trigger.addEventListener("pointerdown", () => seen.push("trigger pointerdown"));
+    trigger.addEventListener("mousedown", () => {
+      seen.push("trigger mousedown");
+      trigger.setAttribute("aria-expanded", "true");
+      const list = document.createElement("div");
+      list.setAttribute("role", "listbox");
+      for (const label of ["Ask", "Full access"]) {
+        const option = document.createElement("div");
+        option.setAttribute("role", "option");
+        option.textContent = label;
+        let pressed = false;
+        option.addEventListener("pointerdown", () => (pressed = true));
+        option.addEventListener("click", () => {
+          seen.push(`option ${label} clicked, pressed ${pressed}`);
+          if (!pressed) return;
+          trigger.textContent = label;
+          setTimeout(() => trigger.setAttribute("aria-expanded", "false"), 0);
+        });
+        list.append(option);
+      }
+      document.body.append(list);
+    });
+    await choose(trigger, "Full access");
+    expect(trigger.textContent).toBe("Full access");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(seen).toEqual([
+      "trigger pointerdown",
+      "trigger mousedown",
+      "option Full access clicked, pressed true",
+    ]);
+  } finally {
+    root.remove();
+    document.querySelector('[role="listbox"]')?.remove();
   }
 });

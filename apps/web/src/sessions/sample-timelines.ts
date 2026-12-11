@@ -48,6 +48,7 @@ export const sampleRequests: Readonly<Record<string, readonly [request: Request,
       id: "req1",
       kind: "approval",
       title: "Run a command",
+      reason: "The tunnel stays down until its service restarts.",
       subject: { kind: "command", command: "systemctl --user restart whaleshark-tunnel.service" },
       choices: approvalChoices([
         { id: "once", label: "Approve once", allows: true },

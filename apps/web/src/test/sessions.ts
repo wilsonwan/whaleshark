@@ -1,5 +1,6 @@
 import { vi } from "vite-plus/test";
 import type { Request } from "../requests/model";
+import type { ItemDraft } from "../sessions/mock";
 import type { Project, RequestKind, Session, SessionState } from "../sessions/model";
 import { requestOf } from "./requests";
 
@@ -19,7 +20,7 @@ export function useFakeClock(now = T0) {
 }
 
 export function project(id: string, name = id, path = `/code/${id}`): Project {
-  return { id, name, path };
+  return { id, name, path, trust: "ask" };
 }
 
 type Fields = Partial<Omit<Session, "state" | "request">>;
@@ -31,6 +32,8 @@ export function session(
   return {
     id,
     project: "p1",
+    agent: "sample-ready",
+    mode: null,
     title: `Session ${id}`,
     state: "idle",
     unread: false,
@@ -42,13 +45,22 @@ export function session(
   } as Session;
 }
 
-/** A session that needs the user, with a request of the kind, whose id is the session's id and "-r". */
 export function needing(
   id: string,
   kind: RequestKind = "approval",
   at = T0 - minute,
   fields: Fields = {},
   request: Request = requestOf(kind, `${id}-r`),
+  seq = 1,
 ): Session {
-  return { ...session(id, fields), state: "needs-you", request: { ...request, at } } as Session;
+  return {
+    ...session(id, fields),
+    state: "needs-you",
+    request: { id: request.id, kind: request.kind, at, seq },
+  } as Session;
+}
+
+export function openItem(request: Request, at = T0 - minute): ItemDraft {
+  const { id, ...details } = request;
+  return { id, kind: "request", request: id, details, outcome: "open", time: at } as ItemDraft;
 }

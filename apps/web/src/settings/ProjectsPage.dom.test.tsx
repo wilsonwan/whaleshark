@@ -195,11 +195,10 @@ describe("renaming a project", () => {
     await user.clear(field);
     await user.type(field, "Gamma");
     await user.tab();
-    const beta = within(dialog).getByText("Beta").closest<HTMLElement>("[data-project-id]")!;
-    const next = within(beta).getByRole("button", { name: "Rename" });
     await waitFor(() => expect(rename).toHaveBeenCalledWith("a", "Gamma"));
     await within(dialog).findByText("Gamma");
-    expect(document.activeElement).toBe(next);
+    const gamma = within(dialog).getByText("Gamma").closest<HTMLElement>("[data-project-id]")!;
+    expect(document.activeElement).toBe(within(gamma).getByRole("combobox", { name: "Trust" }));
   });
 
   test("a failure wraps long unbroken text", async () => {
@@ -212,5 +211,92 @@ describe("renaming a project", () => {
     const alert = await within(row).findByRole("alert");
     await waitFor(() => expect(alert.textContent).toBe(long));
     expect(alert.className).toContain("[overflow-wrap:anywhere]");
+  });
+});
+
+describe("Project trust", () => {
+  const trustOf = (row: HTMLElement) => within(row).getByRole("combobox", { name: "Trust" });
+  const rowOf = (dialog: HTMLElement, name: string) =>
+    within(dialog).getByText(name).closest<HTMLElement>("[data-project-id]")!;
+
+  function setUp() {
+    const source = createMockSource({
+      projects: [
+        { ...project("a", "Alpha"), trust: "ask" },
+        { ...project("b", "Beta"), trust: "trusted" },
+        { ...project("c", "Gamma"), trust: "untrusted" },
+        { ...project("d", "Delta"), trust: null },
+      ],
+      sessions: [],
+    });
+    const real = source.setProjectTrust.bind(source);
+    return { source, real, setTrust: vi.spyOn(source, "setProjectTrust") };
+  }
+
+  test("each project's Select, labelled Trust and described by its name, shows its trust", async () => {
+    const { source } = setUp();
+    const { user } = renderApp({ source });
+    const dialog = await openProjects(user);
+    expect(trustOf(rowOf(dialog, "Alpha")).textContent).toBe("Ask first");
+    expect(trustOf(rowOf(dialog, "Beta")).textContent).toBe("Trusted");
+    expect(trustOf(rowOf(dialog, "Gamma")).textContent).toBe("Not trusted");
+    const alpha = trustOf(rowOf(dialog, "Alpha"));
+    expect(document.getElementById(alpha.getAttribute("aria-describedby")!)?.textContent).toBe(
+      "Alpha",
+    );
+  });
+
+  test("a project whose trust is unknown has no Select", async () => {
+    const { source } = setUp();
+    const { user } = renderApp({ source });
+    const dialog = await openProjects(user);
+    expect(within(rowOf(dialog, "Delta")).queryByRole("combobox")).toBeNull();
+  });
+
+  test("says below the list what trust means", async () => {
+    const { source } = setUp();
+    const { user } = renderApp({ source });
+    const dialog = await openProjects(user);
+    expect(
+      within(dialog).getByText(
+        "A trusted project's own agent settings, hooks and MCP servers run when an agent starts there.",
+      ),
+    ).toBeTruthy();
+  });
+
+  test("choosing a trust calls the action, disables the Select while it runs, and shows the trust the source reports", async () => {
+    const { source, real, setTrust } = setUp();
+    let release = () => {};
+    setTrust.mockImplementation(
+      (id, trust) =>
+        new Promise((resolve) => {
+          release = () => void real(id, trust).then(resolve);
+        }),
+    );
+    const { user } = renderApp({ source });
+    const dialog = await openProjects(user);
+    const select = trustOf(rowOf(dialog, "Alpha"));
+    await user.click(select);
+    await user.click(await screen.findByRole("option", { name: "Trusted" }));
+    expect(setTrust).toHaveBeenCalledWith("a", "trusted");
+    expect(select.hasAttribute("disabled")).toBe(true);
+    expect(select.getAttribute("aria-busy")).toBe("true");
+    expect(select.textContent).toBe("Ask first");
+    await act(async () => release());
+    await waitFor(() => expect(select.textContent).toBe("Trusted"));
+    expect(select.hasAttribute("disabled")).toBe(false);
+  });
+
+  test("a failure shows below the row, announced, and keeps the trust", async () => {
+    const { source, setTrust } = setUp();
+    setTrust.mockResolvedValue(failed("No project has that id."));
+    const { user } = renderApp({ source });
+    const dialog = await openProjects(user);
+    const row = rowOf(dialog, "Alpha");
+    await user.click(trustOf(row));
+    await user.click(await screen.findByRole("option", { name: "Not trusted" }));
+    expect((await within(row).findByRole("alert")).textContent).toBe("No project has that id.");
+    expect(trustOf(row).textContent).toBe("Ask first");
+    expect(trustOf(row).hasAttribute("disabled")).toBe(false);
   });
 });

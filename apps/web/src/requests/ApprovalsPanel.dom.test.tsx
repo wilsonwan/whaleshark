@@ -4,28 +4,50 @@ import type { FileChange } from "../diff/model";
 import { showView } from "../history/history";
 import { createMockSource, type MockOptions } from "../sessions/mock";
 import type { Session } from "../sessions/model";
+import { errorCode } from "@whaleshark/protocol";
 import { renderApp } from "../test/app";
 import { approvalRequest, questionRequest, secretRequest, trustRequest } from "../test/requests";
-import { minute, needing, project, session, T0 } from "../test/sessions";
-import { approvalChoices, type Request } from "./model";
+import { minute, needing, openItem, project, session, T0 } from "../test/sessions";
+import type { Outcome } from "../sessions/project-actions";
+import { hiddenRanges } from "../ui/Revealed";
+import { approvalChoices, requestClosedText, type Request } from "./model";
 
 /** An agent that answers nothing, so a test decides what the session does next. */
 const quietAgent: MockOptions = { agent: { reply: () => [], followUp: () => [] } };
 
+const requests = new WeakMap<Session, Request>();
+
+const asking = (request: Request, id = "a", at = T0 - minute) => {
+  const entry = needing(id, request.kind, at, {}, request);
+  requests.set(entry, request);
+  return entry;
+};
+
 function start(sessions: Session[]) {
-  const source = createMockSource({ projects: [project("p1")], sessions }, quietAgent);
+  const timelines = Object.fromEntries(
+    sessions.flatMap((entry) => {
+      const request = requests.get(entry);
+      return request ? [[entry.id, [openItem(request)]]] : [];
+    }),
+  );
+  const source = createMockSource({ projects: [project("p1")], sessions, timelines }, quietAgent);
   return { ...renderApp({ source }), source };
 }
 
-/** A session that needs the user with the given request. */
-const asking = (request: Request, id = "a", at = T0 - minute) =>
-  needing(id, request.kind, at, {}, request);
+function ask(source: ReturnType<typeof start>["source"], entry: Session) {
+  const request = requests.get(entry);
+  if (request) source.write(entry.id, openItem(request));
+  act(() => source.put({ sessions: [entry] }));
+}
+
+const loading = () => screen.queryByText("Loading the request…");
 
 async function open(id = "a") {
   await act(async () => {
     showView({ kind: "session", id });
     await Promise.resolve();
   });
+  await waitFor(() => expect(loading()).toBeNull());
 }
 
 const panel = (name: string) => screen.getByRole("region", { name });
@@ -42,7 +64,7 @@ function holdAnswers(source: ReturnType<typeof start>["source"]) {
   const held: Array<() => Promise<void>> = [];
   const spy = vi.spyOn(source, "answer").mockImplementation(
     (session, request, answer) =>
-      new Promise<void>((resolve) => {
+      new Promise<Outcome<void>>((resolve) => {
         held.push(() => real(session, request, answer).then(resolve));
       }),
   );
@@ -60,8 +82,8 @@ describe("the panel", () => {
     const { source } = start([session("a", { state: "working" })]);
     await open();
     expect(queryPanel()).toBeNull();
-    act(() => source.put({ sessions: [asking(approvalRequest())] }));
-    const region = panel("Run a command");
+    ask(source, asking(approvalRequest()));
+    const region = await screen.findByRole("region", { name: "Run a command" });
     const view = document.querySelector('[data-view="session"]')!;
     const order = [
       screen.getByRole("region", { name: "Conversation" }),
@@ -155,6 +177,21 @@ describe("an approval", () => {
     expect(region.querySelector("pre")?.textContent).toBe('{ "url": "https://x" }');
   });
 
+  test("shows a tool with no input by its name only", async () => {
+    start([
+      asking(
+        approvalRequest("r1", {
+          title: "Use a tool",
+          subject: { kind: "tool", name: "browser_back", input: null },
+        }),
+      ),
+    ]);
+    await open();
+    const region = panel("Use a tool");
+    expect(within(region).getByText("browser_back")).toBeTruthy();
+    expect(region.querySelector("pre")).toBeNull();
+  });
+
   test("each choice sends its own answer", async () => {
     for (const [label, choice] of [
       ["Approve once", "once"],
@@ -171,21 +208,79 @@ describe("an approval", () => {
   });
 });
 
-describe("hidden characters in an approval", () => {
-  const override = String.fromCharCode(0x202e);
-  const subjects = [
-    { kind: "command", command: `cat a${override}b` },
-    { kind: "tool", name: `look${override}up`, input: `{"q": "a${override}b"}` },
-    { kind: "edit", changes: [{ change: "added", path: `a${override}b.ts`, binary: true }] },
-  ] as const;
-
-  test.each(subjects)("show as marks in a subject of kind $kind", async (subject) => {
-    start([asking(approvalRequest("r1", { subject }))]);
-    await open();
-    const marks = [...queryPanel()!.querySelectorAll<HTMLElement>("[data-hidden-character]")];
-    expect(marks.map((mark) => mark.dataset.hiddenCharacter)).toEqual(
-      subject.kind === "tool" ? ["U+202E", "U+202E"] : ["U+202E"],
+describe("hidden characters", () => {
+  const samples = hiddenRanges.flatMap(([low, high]) => (low === high ? [low] : [low, high]));
+  const marked = () =>
+    [...queryPanel()!.querySelectorAll<HTMLElement>("[data-hidden-character]")].map(
+      (mark) => mark.dataset.hiddenCharacter,
     );
+  const name = (code: number) => `U+${code.toString(16).toUpperCase().padStart(4, "0")}`;
+
+  test.each(samples)(
+    "U+%i is marked in each field of an approval and a trust request",
+    async (code) => {
+      const hidden = String.fromCodePoint(code);
+      const edit: FileChange = {
+        change: "modified",
+        path: `a${hidden}b.ts`,
+        binary: false,
+        hunks: [{ oldStart: 1, newStart: 1, lines: [{ kind: "added", text: `x${hidden}y` }] }],
+      };
+      const subjects = [
+        [{ kind: "command", command: `cat a${hidden}b` } as const, 1],
+        [{ kind: "tool", name: `look${hidden}up`, input: `{"q": "a${hidden}b"}` } as const, 2],
+        [{ kind: "edit", changes: [edit] } as const, 2],
+      ] as const;
+      for (const [subject, count] of subjects) {
+        const { unmount } = start([asking(approvalRequest("r1", { subject }))]);
+        await open();
+        expect(marked()).toEqual(Array.from({ length: count }, () => name(code)));
+        unmount();
+      }
+      start([asking({ ...trustRequest(), folder: `/code/a${hidden}b` })]);
+      await open();
+      expect(marked()).toEqual([name(code)]);
+    },
+  );
+
+  test("copying a field gives the original characters", async () => {
+    const command = `cat a${String.fromCharCode(0x202e)}b${String.fromCharCode(0x200b)}`;
+    const first = start([asking(approvalRequest("r1", { subject: { kind: "command", command } }))]);
+    await open();
+    expect(queryPanel()!.querySelector("pre")!.textContent).toBe(command);
+    first.unmount();
+    start([asking({ ...trustRequest(), folder: command })]);
+    await open();
+    expect(queryPanel()!.querySelector("p.font-code")!.textContent).toBe(command);
+  });
+
+  test("a question's text and options, and an approval's reason, are drawn as they are", async () => {
+    const hidden = String.fromCharCode(0x202e);
+    const reason = `Because${hidden}`;
+    start([
+      asking(approvalRequest("r1", { reason })),
+      asking(
+        {
+          id: "q",
+          kind: "question",
+          questions: [
+            {
+              text: `Which${hidden}?`,
+              header: `Head${hidden}`,
+              multiple: false,
+              written: false,
+              options: [{ label: `One${hidden}`, description: `Why${hidden}` }],
+            },
+          ],
+        },
+        "b",
+      ),
+    ]);
+    await open();
+    expect(marked()).toEqual([]);
+    expect(screen.getByText(reason)).toBeTruthy();
+    await open("b");
+    expect(marked()).toEqual([]);
   });
 });
 
@@ -421,7 +516,7 @@ describe("answering", () => {
 
   test("the panel stays while the source still reports the request, and its buttons come back", async () => {
     const { user, source } = start([asking(approvalRequest())]);
-    vi.spyOn(source, "answer").mockResolvedValue(undefined);
+    vi.spyOn(source, "answer").mockResolvedValue({ ok: true, value: undefined });
     await open();
     await user.click(screen.getByRole("button", { name: "Deny" }));
     await waitFor(() =>
@@ -437,10 +532,8 @@ describe("answering", () => {
     holdAnswers(source);
     await open();
     await user.click(screen.getByRole("button", { name: "Approve once" }));
-    act(() =>
-      source.put({ sessions: [asking(approvalRequest("r2", { title: "Run another command" }))] }),
-    );
-    const region = panel("Run another command");
+    ask(source, asking(approvalRequest("r2", { title: "Run another command" })));
+    const region = await screen.findByRole("region", { name: "Run another command" });
     expect(
       within(region).getByRole("button", { name: "Deny" }).getAttribute("aria-disabled"),
     ).not.toBe("true");
@@ -483,15 +576,22 @@ describe("answering", () => {
     await open();
     const conversation = screen.getByRole("region", { name: "Conversation" });
     conversation.focus();
-    act(() => source.put({ sessions: [asking(approvalRequest())] }));
+    ask(source, asking(approvalRequest()));
+    await screen.findByRole("region", { name: "Run a command" });
     expect(document.activeElement).toBe(conversation);
   });
 
   test("a session that is archived or snoozed and needs you still answers from its panel", async () => {
     const request = approvalRequest();
-    const { user, source } = start([
-      needing("a", "approval", T0, { archivedAt: T0, snoozedUntil: T0 + 60 * minute }, request),
-    ]);
+    const entry = needing(
+      "a",
+      "approval",
+      T0,
+      { archivedAt: T0, snoozedUntil: T0 + 60 * minute },
+      request,
+    );
+    requests.set(entry, request);
+    const { user, source } = start([entry]);
     const answer = vi.spyOn(source, "answer");
     await open();
     await user.click(screen.getByRole("button", { name: "Approve once" }));
@@ -536,7 +636,7 @@ describe("announcements", () => {
     await open();
     expect(liveText()).toBe("");
     for (const [request, text] of words) {
-      act(() => source.put({ sessions: [asking(request)] }));
+      ask(source, asking(request));
       expect(liveText()).toContain(text);
     }
   });
@@ -556,5 +656,194 @@ describe("announcements", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(answer).not.toHaveBeenCalled();
     expect(panel("Run a command")).toBeTruthy();
+  });
+});
+
+describe("loading the request", () => {
+  function holdDetails(source: ReturnType<typeof start>["source"]) {
+    const real = source.requestDetails.bind(source);
+    const held: Array<() => Promise<void>> = [];
+    const spy = vi.spyOn(source, "requestDetails").mockImplementation(
+      (session, request) =>
+        new Promise<Outcome<Request>>((resolve) => {
+          held.push(() => real(session, request).then(resolve));
+        }),
+    );
+    return {
+      spy,
+      release: () =>
+        act(async () => {
+          await Promise.all(held.splice(0).map((go) => go()));
+        }),
+    };
+  }
+
+  const failedLoad = (message: string): Outcome<Request> => ({ ok: false, failure: { message } });
+
+  test("shows a polite loading line until the details arrive, asking once", async () => {
+    const { source } = start([asking(approvalRequest())]);
+    const { spy, release } = holdDetails(source);
+    await act(async () => {
+      showView({ kind: "session", id: "a" });
+    });
+    const region = screen.getByRole("region", { name: "Approval needed" });
+    const line = within(region).getByText("Loading the request…").closest("[role=status]")!;
+    expect(line).toBeTruthy();
+    expect(within(region).queryByRole("button", { name: "Approve once" })).toBeNull();
+    await release();
+    expect(panel("Run a command")).toBeTruthy();
+    expect(loading()).toBeNull();
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledWith("a", "r1");
+  });
+
+  test("shows the failure and Try again, which loads the request; Stop still works", async () => {
+    const { user, source } = start([asking(approvalRequest())]);
+    vi.spyOn(source, "requestDetails").mockResolvedValueOnce(failedLoad("The connection dropped."));
+    const stop = vi.spyOn(source, "stop").mockResolvedValue({ ok: true, value: undefined });
+    await open();
+    const region = panel("Approval needed");
+    const line = within(region).getByText("The connection dropped.").closest("[role=status]")!;
+    expect(line).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    expect(stop).toHaveBeenCalledWith("a");
+    await user.click(within(region).getByRole("button", { name: "Try again" }));
+    await screen.findByRole("region", { name: "Run a command" });
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  test("Try again that fails again shows the failure again, with focus kept in the panel", async () => {
+    const { user, source } = start([asking(approvalRequest())]);
+    vi.spyOn(source, "requestDetails")
+      .mockResolvedValueOnce(failedLoad("First."))
+      .mockResolvedValueOnce(failedLoad("Second."));
+    await open();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByText("Second.");
+    expect(panel("Approval needed").contains(document.activeElement)).toBe(true);
+  });
+
+  test("a request the source cannot find shows its failure", async () => {
+    const { source } = start([asking(approvalRequest())]);
+    source.write("a", { ...openItem(approvalRequest()), outcome: "cancelled" } as never);
+    await open();
+    expect(screen.getByText(requestClosedText)).toBeTruthy();
+  });
+});
+
+describe("an approval's reason", () => {
+  test("shows below the title in the small role, and not when it is null", async () => {
+    start([asking(approvalRequest("r1", { reason: "To run the tests." }))]);
+    await open();
+    const region = panel("Run a command");
+    const reason = within(region).getByText("To run the tests.");
+    expect(reason.className).toContain("text-small");
+    const title = within(region).getByRole("heading", { name: "Run a command" });
+    expect(title.compareDocumentPosition(reason) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test("is absent without a reason", async () => {
+    start([asking(approvalRequest())]);
+    await open();
+    expect(panel("Run a command").querySelectorAll("p.text-muted")).toHaveLength(0);
+  });
+});
+
+describe("a failed answer", () => {
+  test("shows its message at the bottom of the panel, announced, with the buttons enabled again", async () => {
+    const { user, source } = start([asking(approvalRequest())]);
+    vi.spyOn(source, "answer").mockResolvedValue({
+      ok: false,
+      failure: { message: "The server refused.", code: errorCode.invalidParams },
+    });
+    await open();
+    const region = panel("Run a command");
+    await user.click(within(region).getByRole("button", { name: "Deny" }));
+    const alert = await within(region).findByRole("alert");
+    expect(alert.textContent).toBe("The server refused.");
+    expect(region.lastElementChild).toBe(alert);
+    for (const name of ["Approve once", "Deny"]) {
+      expect(within(region).getByRole("button", { name }).getAttribute("aria-disabled")).not.toBe(
+        "true",
+      );
+    }
+  });
+
+  test("the line goes when the next answer is sent", async () => {
+    const { user, source } = start([asking(approvalRequest())]);
+    const answer = vi.spyOn(source, "answer").mockResolvedValueOnce({
+      ok: false,
+      failure: { message: "The server refused." },
+    });
+    await open();
+    await user.click(screen.getByRole("button", { name: "Deny" }));
+    await screen.findByText("The server refused.");
+    answer.mockResolvedValue({ ok: true, value: undefined });
+    await user.click(screen.getByRole("button", { name: "Deny" }));
+    await waitFor(() => expect(screen.queryByText("The server refused.")).toBeNull());
+  });
+
+  test("after request_closed the buttons stay disabled until the source reports another request", async () => {
+    const { user, source } = start([asking(approvalRequest("r1"))]);
+    vi.spyOn(source, "answer").mockResolvedValue({
+      ok: false,
+      failure: { message: requestClosedText, code: errorCode.requestClosed },
+    });
+    await open();
+    const region = panel("Run a command");
+    await user.click(within(region).getByRole("button", { name: "Deny" }));
+    expect((await within(region).findByRole("alert")).textContent).toBe(requestClosedText);
+    for (const button of within(region).getAllByRole("button")) {
+      expect(button.getAttribute("aria-disabled")).toBe("true");
+      expect(button.getAttribute("aria-busy")).toBeNull();
+    }
+    act(() => source.put({ sessions: [asking(approvalRequest("r1"), "a", T0)] }));
+    expect(
+      within(panel("Run a command"))
+        .getByRole("button", { name: "Deny" })
+        .getAttribute("aria-disabled"),
+    ).toBe("true");
+    ask(source, asking(approvalRequest("r2", { title: "Run another command" })));
+    const next = await screen.findByRole("region", { name: "Run another command" });
+    expect(
+      within(next).getByRole("button", { name: "Deny" }).getAttribute("aria-disabled"),
+    ).not.toBe("true");
+    expect(screen.queryByText(requestClosedText)).toBeNull();
+  });
+});
+
+describe("several requests", () => {
+  test("show the oldest, then the next once the source reports it", async () => {
+    const first = approvalRequest("r1");
+    const second = approvalRequest("r2", { title: "Run the second command" });
+    const entry = asking(first);
+    const { source } = start([entry]);
+    source.write("a", openItem(second));
+    await open();
+    expect(panel("Run a command")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Run the second command" })).toBeNull();
+    source.write("a", {
+      ...openItem(first),
+      outcome: "answered",
+      choice: { label: "Deny", allows: false },
+    } as never);
+    const next = needing("a", "approval", T0, {}, second, 2);
+    act(() => source.put({ sessions: [next] }));
+    const region = await screen.findByRole("region", { name: "Run the second command" });
+    expect(
+      within(region).getByRole("button", { name: "Deny" }).getAttribute("aria-disabled"),
+    ).not.toBe("true");
+  });
+});
+
+describe("accessibility", () => {
+  test("the loading and failure lines are polite status regions", async () => {
+    const { source } = start([asking(approvalRequest())]);
+    vi.spyOn(source, "requestDetails").mockResolvedValue({
+      ok: false,
+      failure: { message: "Down." },
+    });
+    await open();
+    expect(screen.getByText("Down.").closest("[role=status]")).not.toBeNull();
   });
 });
