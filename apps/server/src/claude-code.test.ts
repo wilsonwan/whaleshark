@@ -1,16 +1,18 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
-import type { AdapterOpenOptions } from "./adapter.ts";
+import type { Answer, PermissionMode } from "@whaleshark/protocol";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import type { AdapterEvent, AdapterOpenOptions, AdapterSession } from "./adapter.ts";
 import {
   claudeCodeAdapter,
   installedClaudeCode,
   readSignedIn,
   StreamBatch,
-  untrustedText,
 } from "./claude-code.ts";
+import { startupError } from "./claude-code-stand-in-scripts.ts";
 import { entryText, maxEntryTextBytes } from "./raw-log.ts";
+import { standIn, standInVersion } from "./test-setups.ts";
 
 let root: string;
 let onPath: string;
@@ -60,14 +62,17 @@ describe("installedClaudeCode", () => {
   });
 });
 
-describe("the modes and the trust", () => {
-  test("the adapter offers full access only, enforced by the agent", () => {
+describe("the modes offered", () => {
+  test("the adapter offers the four modes in ladder order, each enforced by the agent", () => {
     expect(claudeCodeAdapter({ locate: () => undefined }).permissionModes).toEqual([
+      { mode: "ask", enforcedBy: "agent" },
+      { mode: "accept-edits", enforcedBy: "agent" },
+      { mode: "auto", enforcedBy: "agent" },
       { mode: "full-access", enforcedBy: "agent" },
     ]);
   });
 
-  test("an adapter opened in a project that is not trusted rejects with its text, before it looks for the program", async () => {
+  test("a project that is not trusted is opened, after the program is looked for", async () => {
     const located: string[] = [];
     const adapter = claudeCodeAdapter({
       locate: () => {
@@ -82,12 +87,386 @@ describe("the modes and the trust", () => {
       trusted: false,
       env: { PATH: onPath },
     } as unknown as AdapterOpenOptions;
-    await expect(adapter.open(options)).rejects.toThrow(untrustedText);
-    expect(located).toEqual([]);
-    await expect(adapter.open({ ...options, trusted: true })).rejects.toThrow(
-      "Claude Code is not installed",
-    );
+    await expect(adapter.open(options)).rejects.toThrow("Claude Code is not installed");
     expect(located).toEqual(["located"]);
+  });
+});
+
+interface Opened {
+  session: AdapterSession;
+  events: AdapterEvent[];
+  logs: string[];
+  drops: string[];
+}
+
+const opened: AdapterSession[] = [];
+
+afterEach(async () => {
+  await Promise.all(opened.splice(0).map((session) => session.close()));
+});
+
+async function openSession(mode: PermissionMode, trusted = true): Promise<Opened> {
+  const project = join(root, "project");
+  mkdirSync(project, { recursive: true });
+  const events: AdapterEvent[] = [];
+  const logs: string[] = [];
+  const drops: string[] = [];
+  const session = await claudeCodeAdapter({ locate: () => standIn(standInVersion) }).open({
+    sessionId: "s1",
+    folder: project,
+    mode,
+    trusted,
+    reference: undefined,
+    report: (event) => events.push(event),
+    drop: (reason) => drops.push(reason),
+    rawLog: () => {},
+    log: (line) => logs.push(line),
+    env: { PATH: process.env.PATH ?? "", HOME: home },
+    processes: { add: () => {}, remove: () => {} },
+  });
+  opened.push(session);
+  return { session, events, logs, drops };
+}
+
+const wait = { timeout: 20_000 };
+
+async function ended(run: Opened, since = 0): Promise<AdapterEvent> {
+  let found: AdapterEvent | undefined;
+  await vi.waitFor(() => {
+    found = run.events.slice(since).find((event) => event.type === "turn-ended");
+    expect(found).toBeDefined();
+  }, wait);
+  return found as AdapterEvent;
+}
+
+async function turn(run: Opened, text: string): Promise<AdapterEvent> {
+  const since = run.events.length;
+  await run.session.startTurn(text);
+  return ended(run, since);
+}
+
+function texts(events: readonly AdapterEvent[]): string[] {
+  const byKey = new Map<string, string>();
+  for (const event of events) {
+    if (
+      (event.type === "item-added" || event.type === "item-changed") &&
+      event.content.kind === "agent"
+    ) {
+      byKey.set(event.key, String(event.content.text));
+    }
+  }
+  return [...byKey.values()];
+}
+
+function tools(events: readonly AdapterEvent[]): Map<string, { status: unknown; tool: unknown }> {
+  const byKey = new Map<string, { status: unknown; tool: unknown }>();
+  for (const event of events) {
+    if (
+      (event.type === "item-added" || event.type === "item-changed") &&
+      event.content.kind === "tool"
+    ) {
+      byKey.set(event.key, { status: event.content.status, tool: event.content.tool });
+    }
+  }
+  return byKey;
+}
+
+async function request(
+  run: Opened,
+  count = 1,
+): Promise<Extract<AdapterEvent, { type: "request" }>[]> {
+  await vi.waitFor(
+    () => expect(run.events.filter((event) => event.type === "request")).toHaveLength(count),
+    wait,
+  );
+  return run.events.filter((event) => event.type === "request");
+}
+
+describe("a session in each mode", () => {
+  test.each([
+    ["ask", "default"],
+    ["accept-edits", "acceptEdits"],
+    ["auto", "auto"],
+    ["full-access", "bypassPermissions"],
+  ] as const)(
+    "%s starts Claude Code in %s, with the host answering prompts",
+    async (mode, started) => {
+      const run = await openSession(mode);
+      expect(await turn(run, "mode")).toEqual({ type: "turn-ended", outcome: "done" });
+      const [text = ""] = texts(run.events);
+      expect(text).toBe(
+        [
+          `started: ${started}`,
+          "sources: user, project, local",
+          "options: allowDangerouslySkipPermissions=true permissionPrompts=host permissionPromptTool=stdio askWhenAutoModeCannotCheck=true",
+          `now: ${started}`,
+          "resumed: none",
+        ].join("\n"),
+      );
+      expect(run.logs).toContainEqual(
+        expect.stringMatching(
+          new RegExp(
+            `^Starting Claude Code ${standInVersion} at \\S+ for session s1 in the mode ${mode}, with the setting sources user, project, local$`,
+          ),
+        ),
+      );
+      expect(run.drops).toEqual([]);
+    },
+  );
+
+  test("a project that is not trusted runs with the user's setting source only", async () => {
+    const run = await openSession("ask", false);
+    await turn(run, "mode");
+    expect(texts(run.events)[0]).toContain("sources: user\n");
+    expect(run.logs.join("\n")).toContain("with the setting sources user\n".trim());
+  });
+});
+
+describe("prompts", () => {
+  test("a prompt becomes a request keyed by its tool call, and allowing it runs the tool", async () => {
+    const run = await openSession("ask");
+    const since = run.events.length;
+    await run.session.startTurn("ask");
+    const [first] = await request(run);
+    expect(first?.key).toMatch(/^toolu_/);
+    expect(first?.details).toMatchObject({
+      kind: "approval",
+      title: "Run a command",
+      subject: { kind: "command", command: "echo ok" },
+    });
+    run.session.answer(first?.key as string, { kind: "approval", choice: "allow-once" });
+    expect(await ended(run, since)).toEqual({ type: "turn-ended", outcome: "done" });
+    expect([...tools(run.events).values()]).toMatchObject([{ status: "done" }]);
+    expect(texts(run.events).at(-1)).toBe("The command ran.");
+  });
+
+  test("denying it declines the tool, with Claude Code's text as its output", async () => {
+    const run = await openSession("ask");
+    await run.session.startTurn("ask");
+    const [first] = await request(run);
+    run.session.answer(first?.key as string, { kind: "approval", choice: "deny" });
+    await ended(run);
+    expect([...tools(run.events).values()]).toMatchObject([
+      { status: "declined", tool: { output: "The user denied this action." } },
+    ]);
+    expect(texts(run.events).at(-1)).toBe("The command did not run.");
+  });
+
+  test("a question answered and dismissed gives the stand-in the answers and the denial", async () => {
+    const run = await openSession("ask");
+    await run.session.startTurn("question");
+    const [first] = await request(run);
+    run.session.answer(first?.key as string, {
+      kind: "question",
+      answers: [
+        { chosen: ["Blue"], written: null },
+        { chosen: ["Large", "Small"], written: "Medium" },
+      ],
+    });
+    await ended(run);
+    expect(JSON.parse(texts(run.events).at(-1)?.replace("Answers: ", "") ?? "null")).toEqual({
+      "Which colour?": "Blue",
+      "Which sizes?": "Large, Small, Medium",
+    });
+    await run.session.startTurn("question");
+    const [, second] = await request(run, 2);
+    run.session.answer(second?.key as string, { kind: "question", answers: null });
+    await vi.waitFor(() => expect(texts(run.events).at(-1)).toMatch(/^Denied: /), wait);
+    expect(texts(run.events).at(-1)).toBe(
+      "Denied: The user dismissed the questions and did not answer them.",
+    );
+    expect([...tools(run.events).values()].at(-1)).toMatchObject({ status: "declined" });
+  });
+
+  test("a prompt sent twice with the same tool call is reported once, and the second is refused to Claude Code", async () => {
+    const run = await openSession("ask");
+    await run.session.startTurn("ask-duplicate");
+    const [first] = await request(run);
+    await vi.waitFor(
+      () => expect(run.events.filter((e) => e.type === "request")).toHaveLength(1),
+      wait,
+    );
+    run.session.answer(first?.key as string, { kind: "approval", choice: "allow-once" });
+    await ended(run);
+    expect(run.events.filter((event) => event.type === "request")).toHaveLength(1);
+    expect(texts(run.events).at(-1)).toBe("Second prompt: refused\nStates: allow, error");
+  });
+
+  test("a stop with a prompt open ends the turn as interrupted, withdraws nothing, and Claude Code gets no answer", async () => {
+    const run = await openSession("ask");
+    await run.session.startTurn("ask");
+    await request(run);
+    run.session.interrupt();
+    expect(await ended(run)).toEqual({ type: "turn-ended", outcome: "interrupted" });
+    expect(run.events.map((event) => event.type)).not.toContain("request-withdrawn");
+    await turn(run, "history");
+    expect(texts(run.events).at(-1)).toBe("Bash: cancelled");
+  });
+
+  test("a prompt Claude Code cancels is withdrawn, and the turn goes on", async () => {
+    const run = await openSession("ask");
+    await run.session.startTurn("withdraw");
+    const [first] = await request(run);
+    await vi.waitFor(
+      () =>
+        expect(run.events).toContainEqual({ type: "request-withdrawn", key: first?.key as string }),
+      wait,
+    );
+    expect(await ended(run)).toEqual({ type: "turn-ended", outcome: "done" });
+    expect(texts(run.events).at(-1)).toBe("The question went away.");
+  });
+
+  test("an answer after the request was withdrawn does nothing, and never throws", async () => {
+    const run = await openSession("ask");
+    await run.session.startTurn("withdraw");
+    const [first] = await request(run);
+    await ended(run);
+    const key = first?.key as string;
+    expect(() => run.session.answer(key, { kind: "approval", choice: "allow-once" })).not.toThrow();
+    expect(texts(run.events).at(-1)).toBe("The question went away.");
+  });
+});
+
+describe("answer never throws", () => {
+  const answers: Answer[] = [
+    { kind: "approval", choice: "allow-once" },
+    { kind: "approval", choice: "nonsense" },
+    { kind: "question", answers: null },
+    { kind: "question", answers: [{ chosen: ["x"], written: null }] },
+    { kind: "trust", trusted: true },
+  ];
+
+  test("with no request open, for any key and answer", async () => {
+    const run = await openSession("ask");
+    for (const answer of answers) {
+      expect(() => run.session.answer("nothing", answer)).not.toThrow();
+      expect(() => run.session.answer("", answer)).not.toThrow();
+    }
+    expect(() =>
+      run.session.answer(undefined as unknown as string, undefined as never),
+    ).not.toThrow();
+  });
+
+  test("with a request open, for an answer of another kind or that does not fit, and again after it was answered", async () => {
+    const run = await openSession("ask");
+    await run.session.startTurn("ask");
+    const [first] = await request(run);
+    const key = first?.key as string;
+    expect(() => run.session.answer(key, { kind: "trust", trusted: true })).not.toThrow();
+    await ended(run);
+    expect([...tools(run.events).values()]).toMatchObject([{ status: "declined" }]);
+    for (const answer of answers) expect(() => run.session.answer(key, answer)).not.toThrow();
+  });
+
+  test("after the session was closed or its process exited", async () => {
+    const run = await openSession("ask");
+    await turn(run, "exit");
+    await vi.waitFor(() => expect(run.events.map((e) => e.type)).toContain("exited"), wait);
+    for (const answer of answers) expect(() => run.session.answer("x", answer)).not.toThrow();
+    await run.session.close();
+    for (const answer of answers) expect(() => run.session.answer("x", answer)).not.toThrow();
+  });
+
+  test("with a request open when the session is closed, nothing is left waiting", async () => {
+    const run = await openSession("ask");
+    await run.session.startTurn("ask");
+    const [first] = await request(run);
+    await run.session.close();
+    expect(() =>
+      run.session.answer(first?.key as string, { kind: "approval", choice: "allow-once" }),
+    ).not.toThrow();
+  });
+});
+
+describe("switching the mode", () => {
+  test("a switch during a turn is taken, the turn goes on, and the next turn runs in the new mode", async () => {
+    const run = await openSession("ask");
+    await run.session.startTurn("slow");
+    await vi.waitFor(() => expect(texts(run.events)).toHaveLength(1), wait);
+    expect(await run.session.setMode("accept-edits")).toEqual({ outcome: "switched" });
+    expect(run.events.map((event) => event.type)).not.toContain("turn-ended");
+    run.session.interrupt();
+    await ended(run);
+    await turn(run, "mode");
+    expect(texts(run.events).at(-1)).toContain("now: acceptEdits");
+    expect(run.drops).toEqual([]);
+  });
+
+  test("a switch to full access is taken, because bypassing is allowed from the start", async () => {
+    const run = await openSession("ask");
+    expect(await run.session.setMode("full-access")).toEqual({ outcome: "switched" });
+    await turn(run, "mode");
+    expect(texts(run.events).at(-1)).toContain("now: bypassPermissions");
+    expect(run.events.map((event) => event.type)).not.toContain("mode-refused");
+  });
+
+  test("a reply that names another mode is refused with a text naming both, and the mode stays", async () => {
+    const run = await openSession("auto");
+    expect(await turn(run, "mode-refused")).toMatchObject({ outcome: "failed" });
+    const refusal = await run.session.setMode("auto");
+    expect(refusal).toEqual({
+      outcome: "refused",
+      text: 'Claude Code would not switch to the mode auto: it runs in its mode "default".',
+    });
+    expect(await run.session.setMode("ask")).toEqual({ outcome: "switched" });
+    expect(await turn(run, "mode-refused")).toEqual({ type: "turn-ended", outcome: "done" });
+    expect(texts(run.events).at(-1)).toBe("This turn runs in a mode nobody chose.");
+  });
+
+  test("a switch after the session was closed, and one after the process exited, are failed", async () => {
+    const run = await openSession("ask");
+    await turn(run, "exit");
+    await vi.waitFor(() => expect(run.events.map((e) => e.type)).toContain("exited"), wait);
+    expect(await run.session.setMode("auto")).toEqual({
+      outcome: "failed",
+      text: "Claude Code ended before it could switch to the mode auto.",
+    });
+    const other = await openSession("ask");
+    await other.session.close();
+    expect(await other.session.setMode("auto")).toMatchObject({ outcome: "failed" });
+  });
+});
+
+function withoutBookkeeping(events: readonly AdapterEvent[]): string[] {
+  return events
+    .map((event) => event.type)
+    .filter((type) => type !== "reference" && type !== "exited");
+}
+
+describe("a mode Claude Code will not run in", () => {
+  test("narrows the mode, fails the turn with the same text at once, and discards the turn's own messages", async () => {
+    const run = await openSession("auto");
+    const end = await turn(run, "mode-refused");
+    const refusal = run.events.find((event) => event.type === "mode-refused");
+    expect(refusal).toEqual({
+      type: "mode-refused",
+      mode: "auto",
+      text: 'Claude Code would not run in the mode auto: it started in its mode "default" instead.',
+    });
+    expect(end).toEqual({
+      type: "turn-ended",
+      outcome: "failed",
+      error: (refusal as { text: string }).text,
+    });
+    expect(withoutBookkeeping(run.events)).toEqual(["mode-refused", "turn-ended"]);
+    expect(run.drops).toEqual([]);
+  });
+
+  test("a root that refuses bypassing narrows full access, before the failed turn", async () => {
+    const run = await openSession("full-access");
+    await turn(run, "startup");
+    expect(withoutBookkeeping(run.events)).toEqual(["mode-refused", "turn-ended"]);
+    expect(run.events[0]).toEqual({
+      type: "mode-refused",
+      mode: "full-access",
+      text: startupError,
+    });
+  });
+
+  test("the same failure in another mode narrows nothing", async () => {
+    const run = await openSession("ask");
+    await turn(run, "startup");
+    expect(withoutBookkeeping(run.events)).toEqual(["turn-ended"]);
   });
 });
 

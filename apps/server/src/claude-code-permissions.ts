@@ -1,0 +1,479 @@
+import { isAbsolute, resolve } from "node:path";
+import type {
+  Options,
+  PermissionMode as ClaudeCodeMode,
+  PermissionResult,
+  PermissionUpdate,
+  SettingSource,
+} from "@anthropic-ai/claude-agent-sdk";
+import {
+  maxOptionDescriptionLength,
+  maxOptionLabelLength,
+  maxOptions,
+  maxQuestionHeaderLength,
+  maxQuestions,
+  maxQuestionTextLength,
+  maxRequestReasonLength,
+  maxRequestTitleLength,
+  maxToolNameLength,
+  type Answer,
+  type DiffLine,
+  type FileChange,
+  type Hunk,
+  type PermissionMode,
+  type RequestDetails,
+} from "@whaleshark/protocol";
+import type { ModeSwitch } from "./adapter.ts";
+import { cutString, fitContent } from "./item-size.ts";
+
+export type Approval = Extract<RequestDetails, { kind: "approval" }>;
+export type Questions = Extract<RequestDetails, { kind: "question" }>;
+
+export const claudeCodeModes: Record<PermissionMode, ClaudeCodeMode> = {
+  ask: "default",
+  "accept-edits": "acceptEdits",
+  auto: "auto",
+  "full-access": "bypassPermissions",
+};
+
+export function settingSourcesFor(trusted: boolean): SettingSource[] {
+  return trusted ? ["user", "project", "local"] : ["user"];
+}
+
+/**
+ * The options that fix a session's mode and who answers its prompts. It always allows
+ * `bypassPermissions`, because a later switch to it is refused otherwise, and it always sends calls
+ * to the host that auto mode's own check could not run, which is inert in the other modes.
+ */
+export function permissionOptions(
+  mode: PermissionMode,
+  trusted: boolean,
+): Pick<
+  Options,
+  | "permissionMode"
+  | "allowDangerouslySkipPermissions"
+  | "permissionPrompts"
+  | "askWhenAutoModeCannotCheck"
+  | "settingSources"
+> {
+  return {
+    permissionMode: claudeCodeModes[mode],
+    allowDangerouslySkipPermissions: true,
+    permissionPrompts: "host",
+    askWhenAutoModeCannotCheck: true,
+    settingSources: settingSourcesFor(trusted),
+  };
+}
+
+export const allowOnceId = "allow-once";
+export const allowSessionId = "allow-session";
+export const denyId = "deny";
+export const allowOnceLabel = "Allow once";
+export const allowSessionLabel = "Allow for this session";
+export const denyLabel = "Deny";
+
+export const deniedMessage = "The user denied this action.";
+export const dismissedMessage = "The user dismissed the questions and did not answer them.";
+export const subagentReason = "From a subagent.";
+export const uncheckedReason = "Auto mode could not check this action.";
+
+const defaultTitle = "Use a tool";
+const titles = new Map([
+  ["Bash", "Run a command"],
+  ["Edit", "Edit a file"],
+  ["MultiEdit", "Edit a file"],
+  ["Write", "Write a file"],
+  ["NotebookEdit", "Edit a notebook"],
+]);
+const questionTool = "AskUserQuestion";
+const unnamedTool = "(unnamed tool)";
+const noLabel = "(no label)";
+
+const maxSuggestions = 32;
+const maxSwitchTextLength = 500;
+
+type Fields = Readonly<Record<string, unknown>>;
+
+export interface CallOptions {
+  title?: string | undefined;
+  description?: string | undefined;
+  decisionReason?: string | undefined;
+  suggestions?: readonly PermissionUpdate[] | undefined;
+  suppressAlwaysAllowRule?: boolean | undefined;
+  autoModeUnchecked?: boolean | undefined;
+  agentID?: string | undefined;
+}
+
+export interface CallFiles {
+  folder: string;
+  exists(path: string): boolean;
+}
+
+export type PendingCall =
+  | {
+      kind: "approval";
+      input: Fields;
+      /** The updates "Allow for this session" hands back, or undefined when it is not offered. */
+      suggestions: PermissionUpdate[] | undefined;
+    }
+  | {
+      kind: "question";
+      input: Fields;
+      questions: { text: string; labels: Map<string, string> }[];
+    };
+
+export interface Described {
+  details: Approval | Questions;
+  call: PendingCall;
+}
+
+function isObject(value: unknown): value is Fields {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function filled(value: unknown): value is string {
+  return typeof value === "string" && /\S/u.test(value);
+}
+
+export function describeCall(
+  toolName: string,
+  input: Record<string, unknown>,
+  options: CallOptions,
+  files: CallFiles,
+): Described {
+  const fields = isObject(input) ? input : {};
+  const questions = toolName === questionTool ? readQuestions(fields) : undefined;
+  if (questions !== undefined) return describeQuestions(fields, questions);
+  const suggestions = offeredSuggestions(options);
+  const name = toolName === "" ? unnamedTool : toolName;
+  const choices: Approval["choices"] = [{ id: allowOnceId, label: allowOnceLabel, allows: true }];
+  if (suggestions !== undefined) {
+    choices.push({ id: allowSessionId, label: allowSessionLabel, allows: true });
+  }
+  choices.push({ id: denyId, label: denyLabel, allows: false });
+  const details: Approval = {
+    kind: "approval",
+    title: cutString(
+      filled(options.title) ? options.title : (titles.get(name) ?? defaultTitle),
+      maxRequestTitleLength,
+    ),
+    reason: reasonOf(options),
+    subject: subjectOf(name, fields, files),
+    choices,
+  };
+  return { details: fit(details), call: { kind: "approval", input: fields, suggestions } };
+}
+
+function offeredSuggestions(options: CallOptions): PermissionUpdate[] | undefined {
+  const { suggestions } = options;
+  if (
+    !Array.isArray(suggestions) ||
+    suggestions.length === 0 ||
+    options.suppressAlwaysAllowRule === true ||
+    options.autoModeUnchecked === true
+  ) {
+    return undefined;
+  }
+  return suggestions.slice(0, maxSuggestions);
+}
+
+function reasonOf(options: CallOptions): string | null {
+  const rest = [options.description, options.decisionReason].filter(filled).join("\n\n");
+  const parts = [
+    isSubagent(options) ? subagentReason : "",
+    options.autoModeUnchecked === true ? uncheckedReason : "",
+    rest,
+  ].filter((part) => part !== "");
+  return parts.length === 0 ? null : cutString(parts.join(" "), maxRequestReasonLength);
+}
+
+function isSubagent(options: CallOptions): boolean {
+  return typeof options.agentID === "string" && options.agentID !== "";
+}
+
+function subjectOf(name: string, input: Fields, files: CallFiles): Approval["subject"] {
+  switch (name) {
+    case "Bash":
+      return { kind: "command", command: text(input.command) };
+    case "Edit":
+      return editSubject(text(input.file_path), "modified", [
+        replacement(input.old_string, input.new_string),
+      ]);
+    case "MultiEdit": {
+      const edits = Array.isArray(input.edits) ? (input.edits as unknown[]) : [];
+      return editSubject(
+        text(input.file_path),
+        "modified",
+        edits.map((edit) =>
+          isObject(edit) ? replacement(edit.old_string, edit.new_string) : replacement("", ""),
+        ),
+      );
+    }
+    case "Write": {
+      const path = text(input.file_path);
+      const created = path === "" || !files.exists(resolvePath(files.folder, path));
+      return editSubject(path, created ? "added" : "modified", [
+        { oldStart: 0, newStart: 0, lines: diffLines("added", text(input.content)) },
+      ]);
+    }
+    default:
+      return { kind: "tool", name: cutString(name, maxToolNameLength), input: jsonOf(input) };
+  }
+}
+
+function resolvePath(folder: string, path: string): string {
+  return isAbsolute(path) ? path : resolve(folder, path);
+}
+
+function replacement(oldText: unknown, newText: unknown): Hunk {
+  return {
+    oldStart: 0,
+    newStart: 0,
+    lines: [...diffLines("removed", text(oldText)), ...diffLines("added", text(newText))],
+  };
+}
+
+function editSubject(
+  path: string,
+  change: FileChange["change"],
+  hunks: Hunk[],
+): Extract<Approval["subject"], { kind: "edit" }> {
+  return {
+    kind: "edit",
+    changes: [{ change, path, binary: false, hunks, linesOmitted: 0 }],
+    changesOmitted: 0,
+  };
+}
+
+/** Splits on `\n`: an empty text has no lines, and a final line break does not start another. */
+function diffLines(kind: DiffLine["kind"], value: string): DiffLine[] {
+  if (value === "") return [];
+  const lines = value.split("\n");
+  if (value.endsWith("\n")) lines.pop();
+  return lines.map((line) => ({ kind, text: line }));
+}
+
+function jsonOf(input: Fields): string | null {
+  try {
+    return JSON.stringify(input);
+  } catch {
+    return null;
+  }
+}
+
+interface ReadQuestion {
+  text: string;
+  header: string;
+  options: { label: string; description: string }[];
+  multiple: boolean;
+}
+
+/** The questions of the question tool's input, or undefined when it holds none the app could show. */
+function readQuestions(input: Fields): ReadQuestion[] | undefined {
+  const list = input.questions;
+  if (!Array.isArray(list) || list.length === 0 || list.length > maxQuestions) return undefined;
+  const read: ReadQuestion[] = [];
+  for (const question of list as unknown[]) {
+    if (!isObject(question) || typeof question.question !== "string" || question.question === "") {
+      return undefined;
+    }
+    const options = question.options;
+    if (!Array.isArray(options) || options.length > maxOptions) return undefined;
+    const readOptions: ReadQuestion["options"] = [];
+    for (const option of options as unknown[]) {
+      if (!isObject(option) || typeof option.label !== "string" || option.label === "") {
+        return undefined;
+      }
+      readOptions.push({ label: option.label, description: text(option.description) });
+    }
+    read.push({
+      text: question.question,
+      header: text(question.header),
+      options: readOptions,
+      multiple: question.multiSelect === true,
+    });
+  }
+  return read;
+}
+
+function describeQuestions(input: Fields, read: ReadQuestion[]): Described {
+  const questions: Extract<PendingCall, { kind: "question" }>["questions"] = [];
+  const shown: Questions["questions"] = [];
+  for (const question of read) {
+    const labels = new Map<string, string>();
+    const options = question.options.map((option) => {
+      const label = uniqueLabel(option.label, labels);
+      labels.set(label, option.label);
+      return {
+        label,
+        description:
+          option.description === ""
+            ? null
+            : cutString(option.description, maxOptionDescriptionLength),
+      };
+    });
+    questions.push({ text: question.text, labels });
+    shown.push({
+      text: cutString(question.text, maxQuestionTextLength),
+      header: question.header === "" ? null : cutString(question.header, maxQuestionHeaderLength),
+      options,
+      multiple: question.multiple,
+      written: true,
+    });
+  }
+  return {
+    details: fit({ kind: "question", questions: shown }),
+    call: { kind: "question", input, questions },
+  };
+}
+
+function uniqueLabel(label: string, taken: ReadonlyMap<string, string>): string {
+  const base = cutString(label, maxOptionLabelLength);
+  let shown = base;
+  for (let number = 2; taken.has(shown); number++) {
+    const suffix = ` (${number})`;
+    shown = `${cutString(base, maxOptionLabelLength - suffix.length)}${suffix}`;
+  }
+  return shown === "" ? noLabel : shown;
+}
+
+function fit<D extends Approval | Questions>(details: D): D {
+  const { content } = fitContent({ kind: "request", request: "request", details, outcome: "open" });
+  return content.kind === "request" && content.details.kind === details.kind
+    ? (content.details as D)
+    : details;
+}
+
+const deny = (message: string): { result: PermissionResult; refused: boolean } => ({
+  result: { behavior: "deny", message },
+  refused: true,
+});
+
+/**
+ * What a person's answer tells Claude Code, and whether it refuses the call. It never throws: an
+ * answer that does not fit the call, which the server does not hand on, denies it.
+ */
+export function resultOf(
+  call: PendingCall,
+  answer: Answer,
+): { result: PermissionResult; refused: boolean } {
+  try {
+    return call.kind === "approval" ? approvalResult(call, answer) : questionResult(call, answer);
+  } catch {
+    return deny(deniedMessage);
+  }
+}
+
+function approvalResult(
+  call: Extract<PendingCall, { kind: "approval" }>,
+  answer: Answer,
+): { result: PermissionResult; refused: boolean } {
+  if (answer.kind !== "approval") return deny(deniedMessage);
+  if (answer.choice === allowOnceId) {
+    return { result: { behavior: "allow", updatedInput: { ...call.input } }, refused: false };
+  }
+  if (answer.choice === allowSessionId && call.suggestions !== undefined) {
+    return {
+      result: {
+        behavior: "allow",
+        updatedInput: { ...call.input },
+        updatedPermissions: call.suggestions.map((update): PermissionUpdate => ({
+          ...update,
+          destination: "session",
+        })),
+      },
+      refused: false,
+    };
+  }
+  return deny(deniedMessage);
+}
+
+function questionResult(
+  call: Extract<PendingCall, { kind: "question" }>,
+  answer: Answer,
+): { result: PermissionResult; refused: boolean } {
+  if (answer.kind !== "question") return deny(dismissedMessage);
+  if (answer.answers === null) return deny(dismissedMessage);
+  if (answer.answers.length !== call.questions.length) return deny(dismissedMessage);
+  const answers: [string, string][] = [];
+  for (const [index, question] of call.questions.entries()) {
+    const given = answer.answers[index];
+    if (given === undefined) return deny(dismissedMessage);
+    const parts: string[] = [];
+    for (const shown of given.chosen) {
+      const label = question.labels.get(shown);
+      if (label === undefined) return deny(dismissedMessage);
+      parts.push(label);
+    }
+    if (given.written !== null) parts.push(given.written);
+    if (parts.length === 0) return deny(dismissedMessage);
+    answers.push([question.text, parts.join(", ")]);
+  }
+  return {
+    result: {
+      behavior: "allow",
+      updatedInput: { ...call.input, answers: Object.fromEntries(answers) },
+    },
+    refused: false,
+  };
+}
+
+/** The mode Claude Code names, with the SDK's `manual` read as `default`. */
+function reportedName(reported: unknown): string | undefined {
+  if (typeof reported !== "string" || reported === "") return undefined;
+  return reported === "manual" ? "default" : reported;
+}
+
+/**
+ * The text of a turn that fails because Claude Code runs in a mode other than the session's, or
+ * undefined when it runs in the session's.
+ */
+export function modeMismatch(mode: PermissionMode, reported: unknown): string | undefined {
+  const name = reportedName(reported);
+  if (name === claudeCodeModes[mode]) return undefined;
+  const instead =
+    name === undefined
+      ? "it did not say which mode it started in"
+      : `it started in its mode "${cutString(name, 64)}" instead`;
+  return `Claude Code would not run in the mode ${mode}: ${instead}.`;
+}
+
+export type SwitchResult =
+  | { ok: true; response: { mode?: string | undefined } | undefined }
+  | { ok: false; error: unknown };
+
+/**
+ * Turns what `setPermissionMode` gave into the adapter's result. `alive` is whether Claude Code's
+ * process still lives: a call that failed after it ended, or fails while it ends, is no refusal.
+ */
+export function switchOutcome(
+  asked: PermissionMode,
+  result: SwitchResult,
+  alive: boolean,
+): ModeSwitch {
+  if (!result.ok) {
+    if (!alive) {
+      return {
+        outcome: "failed",
+        text: `Claude Code ended before it could switch to the mode ${asked}.`,
+      };
+    }
+    const reason = result.error instanceof Error ? result.error.message : String(result.error);
+    return {
+      outcome: "refused",
+      text: filled(reason)
+        ? cutString(reason, maxSwitchTextLength)
+        : `Claude Code would not switch to the mode ${asked}.`,
+    };
+  }
+  const named = reportedName(result.response?.mode);
+  if (named === undefined || named === claudeCodeModes[asked]) return { outcome: "switched" };
+  return {
+    outcome: "refused",
+    text: `Claude Code would not switch to the mode ${asked}: it runs in its mode "${cutString(named, 64)}".`,
+  };
+}

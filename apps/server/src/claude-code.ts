@@ -1,17 +1,21 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { PassThrough, type Writable } from "node:stream";
 import {
   query,
+  type CanUseTool,
   type Options,
+  type PermissionResult,
   type Query,
   type SDKMessage,
   type SDKUserMessage,
   type SpawnedProcess,
   type SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
+import type { Answer, PermissionMode } from "@whaleshark/protocol";
 import type {
   AdapterEvent,
   AdapterOpenOptions,
@@ -37,6 +41,17 @@ import {
   runProgram,
 } from "./agent-versions.ts";
 import { ClaudeCodeMapping } from "./claude-code-mapping.ts";
+import {
+  claudeCodeModes,
+  describeCall,
+  modeMismatch,
+  permissionOptions,
+  resultOf,
+  settingSourcesFor,
+  switchOutcome,
+  type PendingCall,
+  type SwitchResult,
+} from "./claude-code-permissions.ts";
 import { cutString } from "./item-size.ts";
 import { quote } from "./log.ts";
 import { maxUncutEntryBytes } from "./raw-log.ts";
@@ -61,9 +76,6 @@ export const notInstalledText =
   "Claude Code is not installed on this machine. Install it, then send the message again.";
 export const unreadableVersionText =
   "Whaleshark could not read the version of Claude Code, so it did not start it. Check that Claude Code runs, then send the message again.";
-
-export const untrustedText =
-  "Claude Code cannot run in a project that is not trusted yet. Trust the project, then send the message again.";
 
 export const missingMessage =
   "Claude Code is not installed on this machine. Install it, then check again.";
@@ -95,6 +107,9 @@ const maxLine = 8 * 1024 * 1024;
 
 const maxErrorLength = 2000;
 
+/** The `startup_failure_reason` of a Claude Code that will not bypass permissions as root. */
+const bypassRootReason = "bypass_root";
+
 const outputBufferBytes = 1024 * 1024;
 
 /** `claude` in the folders of the environment's `PATH`, then in `~/.local/bin`. */
@@ -107,17 +122,21 @@ export function installedClaudeCode(env: AgentEnvironment): ClaudeCodeProgram | 
 /**
  * The adapter of Claude Code, which it drives through the Agent SDK with the user's installed
  * program. Each adapter session is one SDK query in streaming input mode and one process, which
- * serves every turn of the session. Claude Code runs in full access, with nobody to answer a
- * permission prompt, with no plan mode and no background work.
+ * serves every turn of the session. Claude Code runs in the session's mode, asks a person through
+ * the SDK's permission callback, and has no plan mode and no background work.
  */
 export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
   const clock = options.clock ?? systemSessionClock;
   return {
     id: claudeCodeId,
     name: claudeCodeName,
-    permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],
+    permissionModes: [
+      { mode: "ask", enforcedBy: "agent" },
+      { mode: "accept-edits", enforcedBy: "agent" },
+      { mode: "auto", enforcedBy: "agent" },
+      { mode: "full-access", enforcedBy: "agent" },
+    ],
     async open(open) {
-      if (!open.trusted) throw new Error(untrustedText);
       const program = options.locate(open.env);
       if (program === undefined) throw new Error(notInstalledText);
       checkFolder(open.folder);
@@ -133,8 +152,9 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
       if (compareVersions(version, minimum) < 0) {
         throw new Error(tooOldText(formatVersion(version), formatVersion(minimum)));
       }
+      const sources = settingSourcesFor(open.trusted).join(", ");
       open.log(
-        `Starting Claude Code ${formatVersion(version)} at ${program.command} for session ${open.sessionId}`,
+        `Starting Claude Code ${formatVersion(version)} at ${program.command} for session ${open.sessionId} in the mode ${open.mode}, with the setting sources ${sources}`,
       );
       return new ClaudeCodeSession(open, program, clock);
     },
@@ -315,8 +335,21 @@ export class StreamBatch {
   }
 }
 
+const abortError = () =>
+  Object.assign(new Error("Claude Code no longer needs the answer"), { name: "AbortError" });
+
+interface PendingPrompt {
+  call: PendingCall;
+  resolve: (result: PermissionResult) => void;
+  reject: (error: Error) => void;
+  release: () => void;
+}
+
 class ClaudeCodeSession implements AdapterSession {
   #open: AdapterOpenOptions;
+  #mode: PermissionMode;
+  #pending = new Map<string, PendingPrompt>();
+  #interruptAsked = false;
   #clock: SessionClock;
   #input = new UserMessages();
   #mapping: ClaudeCodeMapping;
@@ -340,6 +373,7 @@ class ClaudeCodeSession implements AdapterSession {
 
   constructor(open: AdapterOpenOptions, program: ClaudeCodeProgram, clock: SessionClock) {
     this.#open = open;
+    this.#mode = open.mode;
     this.#clock = clock;
     this.#batch = new StreamBatch((text) => open.rawLog(text));
     this.#lines = new LineSplitter(
@@ -353,8 +387,8 @@ class ClaudeCodeSession implements AdapterSession {
     this.#mapping = new ClaudeCodeMapping({
       report: (event) => this.#report(event),
       drop: (reason) => this.#drop(reason),
-      init: (version) =>
-        open.log(`Claude Code in session ${open.sessionId} reports version ${quote(version, 40)}`),
+      init: (version, reported) => this.#init(version, reported),
+      startupFailed: (reason, text) => this.#startupFailed(reason, text),
     });
     // Claude Code reads CLAUDE_CODE_RESUME_INTERRUPTED_TURN to re-run an interrupted turn by itself.
     const { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: _rerun, ...inherited } = open.env;
@@ -365,13 +399,11 @@ class ClaudeCodeSession implements AdapterSession {
       pathToClaudeCodeExecutable: program.command,
       env: environment,
       includePartialMessages: true,
-      permissionMode: "bypassPermissions",
-      allowDangerouslySkipPermissions: true,
-      permissionPrompts: "none",
+      ...permissionOptions(open.mode, open.trusted),
+      canUseTool: (toolName, input, callOptions) => this.#ask(toolName, input, callOptions),
       disallowedTools: ["EnterPlanMode", "ExitPlanMode"],
       extraArgs: { "thinking-display": "summarized" },
       systemPrompt: { type: "preset", preset: "claude_code" },
-      settingSources: ["user", "project", "local"],
       ...(open.reference === undefined
         ? { sessionId: this.#conversation }
         : { resume: this.#conversation }),
@@ -388,6 +420,7 @@ class ClaudeCodeSession implements AdapterSession {
 
   interrupt(): void {
     if (!this.#turnRunning || this.#closed) return;
+    this.#interruptAsked = true;
     this.#mapping.interruptRequested();
     this.#query.interrupt().catch((error: unknown) => {
       this.#open.log(
@@ -396,10 +429,107 @@ class ClaudeCodeSession implements AdapterSession {
     });
   }
 
-  answer(): void {}
+  answer(key: string, answer: Answer): void {
+    try {
+      const prompt = this.#pending.get(key);
+      if (prompt === undefined) return;
+      this.#pending.delete(key);
+      prompt.release();
+      const { result, refused } = resultOf(prompt.call, answer);
+      if (refused) this.#mapping.refusedByPerson(key);
+      prompt.resolve(result);
+    } catch (error) {
+      this.#open.log(
+        `Cannot hand an answer to Claude Code in session ${this.#open.sessionId}: ${quote(describe(error), 200)}`,
+      );
+    }
+  }
 
-  async setMode(): Promise<ModeSwitch> {
-    return { outcome: "switched" };
+  async setMode(mode: PermissionMode): Promise<ModeSwitch> {
+    let result: SwitchResult = { ok: false, error: undefined };
+    if (this.#alive()) {
+      try {
+        result = { ok: true, response: await this.#query.setPermissionMode(claudeCodeModes[mode]) };
+      } catch (error) {
+        result = { ok: false, error };
+      }
+    }
+    const outcome = switchOutcome(mode, result, this.#alive());
+    if (outcome.outcome === "switched") this.#mode = mode;
+    return outcome;
+  }
+
+  #alive(): boolean {
+    return !this.#closed && !this.#abandoned && this.#exit === undefined;
+  }
+
+  #ask(...[toolName, input, options]: Parameters<CanUseTool>): Promise<PermissionResult> {
+    const key = options.toolUseID;
+    if (!this.#alive() || this.#pending.has(key) || options.signal.aborted) {
+      return Promise.reject(abortError());
+    }
+    let described: ReturnType<typeof describeCall>;
+    try {
+      described = describeCall(toolName, input, options, {
+        folder: this.#open.folder,
+        exists: existsSync,
+      });
+    } catch (error) {
+      this.#open.log(
+        `Cannot describe a call of Claude Code in session ${this.#open.sessionId}: ${quote(describe(error), 200)}`,
+      );
+      return Promise.reject(toError(error));
+    }
+    return new Promise((resolve, reject) => {
+      const withdraw = () => this.#withdrawn(key);
+      options.signal.addEventListener("abort", withdraw, { once: true });
+      this.#pending.set(key, {
+        call: described.call,
+        resolve,
+        reject,
+        release: () => options.signal.removeEventListener("abort", withdraw),
+      });
+      this.#report({ type: "request", key, details: described.details });
+    });
+  }
+
+  /** Claude Code cancelled a prompt: after an interrupt the turn's end closes the request. */
+  #withdrawn(key: string): void {
+    const prompt = this.#pending.get(key);
+    if (prompt === undefined) return;
+    this.#pending.delete(key);
+    prompt.reject(abortError());
+    if (!this.#interruptAsked) this.#report({ type: "request-withdrawn", key });
+  }
+
+  #endPending(): void {
+    const prompts = [...this.#pending.values()];
+    this.#pending.clear();
+    for (const prompt of prompts) {
+      prompt.release();
+      prompt.reject(abortError());
+    }
+  }
+
+  #init(version: string, reported: unknown): string | undefined {
+    this.#open.log(
+      `Claude Code in session ${this.#open.sessionId} reports version ${quote(version, 40)}`,
+    );
+    const text = modeMismatch(this.#mode, reported);
+    if (text === undefined) return undefined;
+    this.#report({ type: "mode-refused", mode: this.#mode, text });
+    this.#endPending();
+    this.#query.interrupt().catch((error: unknown) => {
+      this.#open.log(
+        `Cannot interrupt the turn of Claude Code in session ${this.#open.sessionId}: ${quote(describe(error), 200)}`,
+      );
+    });
+    return text;
+  }
+
+  #startupFailed(reason: string, text: string): void {
+    if (reason !== bypassRootReason || this.#mode !== "full-access") return;
+    this.#report({ type: "mode-refused", mode: "full-access", text });
   }
 
   close(): Promise<void> {
@@ -409,6 +539,7 @@ class ClaudeCodeSession implements AdapterSession {
 
   async #close(): Promise<void> {
     this.#closed = true;
+    this.#endPending();
     this.#input.end();
     this.#query.close();
     this.#batch.flush();
@@ -453,6 +584,7 @@ class ClaudeCodeSession implements AdapterSession {
     this.#lines.end();
     this.#batch.flush();
     this.#exit = exit;
+    this.#endPending();
     this.#process?.end(exit);
     const timer = this.#clock.setTimeout(() => {
       if (this.#loopEnded) return;
@@ -505,7 +637,11 @@ class ClaudeCodeSession implements AdapterSession {
 
   #report(event: AdapterEvent): void {
     if (this.#closed || this.#abandoned || this.#gone) return;
-    if (event.type === "turn-ended") this.#turnRunning = false;
+    if (event.type === "turn-ended") {
+      this.#turnRunning = false;
+      this.#interruptAsked = false;
+      this.#endPending();
+    }
     this.#open.report(event);
   }
 

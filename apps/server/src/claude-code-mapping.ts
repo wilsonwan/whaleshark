@@ -8,8 +8,14 @@ export interface MappingSink {
   report(event: AdapterEvent): void;
   /** Something unreadable: counted and logged by the server as a dropped event. */
   drop(reason: string): void;
-  /** The version Claude Code named in its `system` `init` message. */
-  init(version: string): void;
+  /**
+   * The version and the permission mode Claude Code named in its `system` `init` message. It
+   * returns a text for people when the mode is not the one the session runs in: the mapping then
+   * fails the turn with it and discards the rest of the turn.
+   */
+  init(version: string, permissionMode: unknown): string | undefined | void;
+  /** A turn that failed at startup, with the reason Claude Code gave, before the failed turn end. */
+  startupFailed?(reason: string, text: string): void;
 }
 
 type Fields = Readonly<Record<string, unknown>>;
@@ -32,6 +38,8 @@ interface ToolCall {
 }
 
 const maxIdLength = 256;
+
+const maxRefusedCalls = 1024;
 
 /** The most messages whose complete form has not arrived that the mapping keeps state for. */
 export const maxOpenMessages = 64;
@@ -73,6 +81,8 @@ export class ClaudeCodeMapping {
   #textItems = new Map<string, TextStatus>();
   #tools = new Map<string, ToolCall>();
   #interrupted = false;
+  #discarding = false;
+  #refused = new Set<string>();
 
   constructor(sink: MappingSink) {
     this.#sink = sink;
@@ -92,8 +102,22 @@ export class ClaudeCodeMapping {
     this.#interrupted = true;
   }
 
+  /**
+   * A person refused the tool call with this id. When Claude Code then reports the call as an
+   * error, the call is `declined`, not `failed`.
+   */
+  refusedByPerson(toolUseId: string): void {
+    if (toolId(toolUseId) === undefined) return;
+    if (this.#refused.size >= maxRefusedCalls) {
+      const [oldest] = this.#refused;
+      if (oldest !== undefined) this.#refused.delete(oldest);
+    }
+    this.#refused.add(toolUseId);
+  }
+
   #map(message: unknown): void {
     if (!isObject(message)) return this.#sink.drop("a message that is not an object");
+    if (this.#discarding) return this.#discard(message);
     if (message.parent_tool_use_id !== undefined && message.parent_tool_use_id !== null) return;
     const type = message.type;
     if (type === "stream_event") return this.#streamEvent(message);
@@ -103,6 +127,21 @@ export class ClaudeCodeMapping {
     if (type === "result") return this.#result(message);
     if (typeof type === "string" && silentTypes.has(type)) return;
     this.#sink.drop("a message of an unknown type");
+  }
+
+  #discard(message: Fields): void {
+    if (message.type !== "result") return;
+    this.#discarding = false;
+    this.#reset();
+  }
+
+  #reset(): void {
+    this.#messages.clear();
+    this.#streamingMessage = null;
+    this.#textItems.clear();
+    this.#tools.clear();
+    this.#refused.clear();
+    this.#interrupted = false;
   }
 
   #state(id: string): MessageState {
@@ -326,10 +365,11 @@ export class ClaudeCodeMapping {
     const applied = applyResult(call, resultText(block.content), failed ? undefined : structured);
     call.tool = fitTool(applied.tool);
     call.finished = true;
+    const refused = failed && this.#refused.has(id);
     this.#sink.report({
       type: "item-changed",
       key: toolKey(id),
-      content: toolContent(call.tool, failed ? "failed" : "done"),
+      content: toolContent(call.tool, refused ? "declined" : failed ? "failed" : "done"),
     });
     if (applied.mismatch) {
       this.#sink.drop(`a structured result of ${call.name} that does not match its schema`);
@@ -341,7 +381,12 @@ export class ClaudeCodeMapping {
       if (typeof message.claude_code_version !== "string") {
         return this.#sink.drop("an init message that does not match its schema");
       }
-      return this.#sink.init(message.claude_code_version);
+      const failure = this.#sink.init(message.claude_code_version, message.permissionMode);
+      if (typeof failure !== "string") return;
+      this.#sink.report({ type: "turn-ended", outcome: "failed", error: failure });
+      this.#reset();
+      this.#discarding = true;
+      return;
     }
     if (message.subtype === "permission_denied") return this.#permissionDenied(message);
   }
@@ -362,17 +407,18 @@ export class ClaudeCodeMapping {
     this.#sink.report({
       type: "item-changed",
       key: toolKey(id),
-      content: toolContent(call.tool, "failed"),
+      content: toolContent(call.tool, "declined"),
     });
   }
 
   #result(message: Fields): void {
-    this.#sink.report({ type: "turn-ended", ...this.#turnEnd(message) });
-    this.#messages.clear();
-    this.#streamingMessage = null;
-    this.#textItems.clear();
-    this.#tools.clear();
-    this.#interrupted = false;
+    const end = this.#turnEnd(message);
+    const reason = message.startup_failure_reason;
+    if (end.outcome === "failed" && typeof reason === "string") {
+      this.#sink.startupFailed?.(reason, end.error);
+    }
+    this.#sink.report({ type: "turn-ended", ...end });
+    this.#reset();
   }
 
   #turnEnd(message: Fields): ReportedTurnEnd {

@@ -1,5 +1,40 @@
 import { maxItemBytes } from "@whaleshark/protocol";
 
+/** What the stand-in was started with, as Claude Code's arguments and initialize request give it. */
+export interface StandInStart {
+  mode: string;
+  settingSources: readonly string[];
+  allowDangerouslySkipPermissions: boolean;
+  permissionPromptTool: string | undefined;
+  permissionPrompts: string | undefined;
+  askWhenAutoModeCannotCheck: boolean;
+}
+
+/** A `can_use_tool` control request, as the stand-in writes it. */
+export interface StandInPrompt {
+  tool: string;
+  input: Record<string, unknown>;
+  toolUseId: string;
+  suggestions?: unknown[];
+  agentId?: string;
+  autoModeUnchecked?: boolean;
+  title?: string;
+  description?: string;
+  decisionReason?: string;
+}
+
+/** What the host's control response to a prompt held. */
+export type StandInResponse =
+  | { behavior: "allow"; updatedInput?: Record<string, unknown>; updatedPermissions?: unknown[] }
+  | { behavior: "deny"; message: string };
+
+export interface StandInAsked {
+  /** The control request's id. */
+  id: string;
+  /** Settles with the host's answer, and rejects as `sleep` does when the turn is interrupted. */
+  answer: Promise<StandInResponse>;
+}
+
 export interface StandInPlayer {
   /** Writes one stream message, as one JSON line. */
   write(message: unknown): Promise<void>;
@@ -17,6 +52,15 @@ export interface StandInPlayer {
   readonly conversation: string;
   readonly resumed: string | undefined;
   readonly environmentNames: readonly string[];
+  readonly started: StandInStart;
+  /** The permission mode Claude Code runs in now, after any switch. */
+  mode(): string;
+  /** Writes a prompt to the host. The prompt is cancelled when the turn is interrupted. */
+  ask(prompt: StandInPrompt): Promise<StandInAsked>;
+  /** Cancels a prompt, as Claude Code does when it no longer needs the answer. */
+  cancel(id: string): Promise<void>;
+  /** Every prompt of the program with where it stands: `open`, `allow`, `deny`, `cancelled` or `error`. */
+  prompts(): readonly { tool: string; state: string }[];
 }
 
 export type StandInScript = (player: StandInPlayer) => Promise<void>;
@@ -53,6 +97,59 @@ export const subagentReportText = "The subagent found nothing odd.";
 export const subagentClosingText = "The subagent finished.";
 export const subagentSecretText = "Text only the subagent should say.";
 export const malformedText = "Only this message is valid.";
+export const askAllowedText = "The command ran.";
+export const askDeniedText = "The command did not run.";
+export const askEditText = "The edits are done.";
+export const askMcpText = "The note lookup is done.";
+export const askTwiceText = "Both commands are done.";
+export const askSessionText = "The session command is done.";
+export const withdrawText = "The question went away.";
+export const subagentAskText = "The subagent asked and finished.";
+export const ruleDeniedText = "Permission to use Bash has been denied by a rule: Bash(rm:*).";
+export const ruleDeniedClosingText = "The rule refused the command.";
+export const autoRefusedText = "Auto mode could not check this action, and nobody was asked.";
+export const withdrawnResultText = "The permission request was cancelled.";
+export const modeRefusedText = "This turn runs in a mode nobody chose.";
+export const mcpTitle = "Claude wants to use lookup from notes";
+export const mcpDescription = "Looks a note up";
+export const mcpReason = "The notes server asks every time";
+export const askToolInput = { command: "echo ok", description: "Print ok" };
+export const mcpInput = { query: "stand-in", filters: { limit: 3, tags: ["a", "b"] } };
+export const sessionSuggestions = [
+  {
+    type: "addRules",
+    rules: [{ toolName: "Bash", ruleContent: "echo:*" }],
+    behavior: "allow",
+    destination: "localSettings",
+  },
+  {
+    type: "addRules",
+    rules: [{ toolName: "Bash", ruleContent: "ls:*" }],
+    behavior: "allow",
+    destination: "session",
+  },
+];
+export const questions = [
+  {
+    question: "Which colour?",
+    header: "Colour",
+    multiSelect: false,
+    options: [
+      { label: "Red", description: "A warm colour", preview: "<b>red</b>" },
+      { label: "Blue", description: "" },
+    ],
+  },
+  {
+    question: "Which sizes?",
+    header: "Size",
+    multiSelect: true,
+    options: [
+      { label: "Small", description: "Fits in a pocket" },
+      { label: "Large", description: "Fits in a bag" },
+      { label: "Huge", description: "Fits in a van" },
+    ],
+  },
+];
 
 /** The text `slow` and `deaf` start with, and the piece they add every 100 ms. */
 export const slowStart = "Working";
@@ -220,8 +317,11 @@ function subagentEnvelope(player: StandInPlayer, parent: string | null) {
   return { parent_tool_use_id: parent, ...envelope(player) };
 }
 
+/** The scripts whose `init` names `default` whatever mode was asked for. */
+export const modeRefusingScripts: ReadonlySet<string> = new Set(["mode-refused"]);
+
 /** The `system` `init` message that starts every turn. */
-export function init(player: StandInPlayer) {
+export function init(player: StandInPlayer, script = "default") {
   return {
     type: "system",
     subtype: "init",
@@ -231,7 +331,7 @@ export function init(player: StandInPlayer) {
     tools: ["Bash", "Read", "Edit", "Write", "Grep", "Glob", "WebFetch", "WebSearch", "TodoWrite"],
     mcp_servers: [],
     model: standInModel,
-    permissionMode: "bypassPermissions",
+    permissionMode: modeRefusingScripts.has(script) ? "default" : player.mode(),
     slash_commands: [],
     output_style: "default",
     skills: [],
@@ -524,6 +624,103 @@ async function playSlow(player: StandInPlayer): Promise<void> {
   await success(player, text);
 }
 
+type Free = readonly string[];
+
+const bypass: Free = ["bypassPermissions"];
+const editsFree: Free = ["bypassPermissions", "acceptEdits"];
+
+type Outcome = { kind: "ran" } | { kind: "refused" } | { kind: "asked"; answer: StandInResponse };
+
+async function settleCall(
+  player: StandInPlayer,
+  id: string,
+  call: ToolCall,
+  free: Free,
+  prompt: Partial<StandInPrompt> = {},
+  parent: string | null = null,
+): Promise<Outcome> {
+  const mode = player.mode();
+  if (free.includes(mode)) {
+    await toolResult(player, id, call, parent);
+    return { kind: "ran" };
+  }
+  if (mode === "auto" && !player.started.askWhenAutoModeCannotCheck) {
+    await player.write({
+      type: "system",
+      subtype: "permission_denied",
+      tool_name: call.name,
+      tool_use_id: id,
+      message: autoRefusedText,
+      ...envelope(player),
+    });
+    await toolResult(player, id, { text: autoRefusedText, isError: true }, parent);
+    return { kind: "refused" };
+  }
+  const { answer } = await asked(player, id, call, mode === "auto", prompt);
+  const response = await answer;
+  if (response.behavior === "allow") await toolResult(player, id, call, parent);
+  else await toolResult(player, id, { text: response.message, isError: true }, parent);
+  return { kind: "asked", answer: response };
+}
+
+async function asked(
+  player: StandInPlayer,
+  id: string,
+  call: ToolCall,
+  unchecked: boolean,
+  prompt: Partial<StandInPrompt>,
+): Promise<StandInAsked> {
+  return player.ask({
+    tool: call.name,
+    input: call.input,
+    toolUseId: id,
+    ...(unchecked ? { autoModeUnchecked: true } : {}),
+    ...prompt,
+  });
+}
+
+async function closeWith(player: StandInPlayer, text: string): Promise<void> {
+  const last = new Assistant(player, { partial: true });
+  await last.text([text]);
+  await last.end();
+  await success(player, text);
+}
+
+async function playOneCall(
+  player: StandInPlayer,
+  call: ToolCall,
+  free: Free,
+  closing: (outcome: Outcome) => string,
+  prompt: Partial<StandInPrompt> = {},
+): Promise<void> {
+  const message = new Assistant(player, { partial: true });
+  const id = await message.tool(call.name, call.input);
+  await message.end();
+  await closeWith(player, closing(await settleCall(player, id, call, free, prompt)));
+}
+
+const askCall: ToolCall = {
+  name: "Bash",
+  input: askToolInput,
+  text: "ok\n",
+  structured: { stdout: "ok\n", stderr: "", interrupted: false },
+};
+
+const allowed = (outcome: Outcome): boolean =>
+  outcome.kind === "ran" || (outcome.kind === "asked" && outcome.answer.behavior === "allow");
+
+const askEditCalls = toolCalls.filter((call) => call.name === "Edit" || call.name === "Write");
+const mcpCall: ToolCall = {
+  ...(toolCalls.find((call) => call.name === "mcp__notes__lookup") as ToolCall),
+  input: mcpInput,
+};
+
+const questionCall: ToolCall = {
+  name: "AskUserQuestion",
+  input: { questions },
+  text: "The user answered your questions.",
+};
+
 export const standInScripts: Record<string, StandInScript> = {
   default: (player) => playDefault(player, true),
 
@@ -703,9 +900,174 @@ export const standInScripts: Record<string, StandInScript> = {
     await success(player, "Flooded.");
   },
 
+  ask: (player) =>
+    playOneCall(player, askCall, bypass, (outcome) =>
+      allowed(outcome) ? askAllowedText : askDeniedText,
+    ),
+
+  async "ask-edit"(player) {
+    for (const call of askEditCalls) {
+      const message = new Assistant(player, { partial: true });
+      const id = await message.tool(call.name, call.input);
+      await message.end();
+      await settleCall(player, id, call, editsFree);
+    }
+    await closeWith(player, askEditText);
+  },
+
+  "ask-mcp": (player) =>
+    playOneCall(player, mcpCall, bypass, () => askMcpText, {
+      title: mcpTitle,
+      description: mcpDescription,
+      decisionReason: mcpReason,
+    }),
+
+  async "ask-twice"(player) {
+    const calls: ToolCall[] = [
+      { ...askCall, input: { command: "echo one" } },
+      { ...askCall, input: { command: "echo two" } },
+    ];
+    const message = new Assistant(player, { partial: true });
+    const ids = [
+      await message.tool(calls[0]!.name, calls[0]!.input),
+      await message.tool(calls[1]!.name, calls[1]!.input),
+    ];
+    await message.end();
+    await Promise.all(calls.map((call, index) => settleCall(player, ids[index]!, call, bypass)));
+    await closeWith(player, askTwiceText);
+  },
+
+  async "ask-session"(player) {
+    const message = new Assistant(player, { partial: true });
+    const id = await message.tool(askCall.name, askCall.input);
+    await message.end();
+    const outcome = await settleCall(player, id, askCall, bypass, {
+      suggestions: sessionSuggestions,
+    });
+    const updates =
+      outcome.kind === "asked" && outcome.answer.behavior === "allow"
+        ? (outcome.answer.updatedPermissions ?? [])
+        : [];
+    await closeWith(player, `${askSessionText}\nUpdates: ${JSON.stringify(updates)}`);
+  },
+
+  async "ask-duplicate"(player) {
+    const message = new Assistant(player, { partial: true });
+    const id = await message.tool(askCall.name, askCall.input);
+    await message.end();
+    const first = await player.ask({ tool: askCall.name, input: askCall.input, toolUseId: id });
+    const second = await player.ask({ tool: askCall.name, input: askCall.input, toolUseId: id });
+    const refused = await second.answer;
+    const response = await first.answer;
+    if (response.behavior === "allow") await toolResult(player, id, askCall);
+    else await toolResult(player, id, { text: response.message, isError: true });
+    const states = player.prompts().map(({ state }) => state);
+    await closeWith(
+      player,
+      `Second prompt: ${refused.behavior === "deny" ? "refused" : "allowed"}\nStates: ${states.join(", ")}`,
+    );
+  },
+
+  async question(player) {
+    const message = new Assistant(player, { partial: true });
+    const id = await message.tool(questionCall.name, questionCall.input);
+    await message.end();
+    const { answer } = await player.ask({
+      tool: questionCall.name,
+      input: questionCall.input,
+      toolUseId: id,
+    });
+    const response = await answer;
+    if (response.behavior === "allow") {
+      await toolResult(player, id, questionCall);
+      await closeWith(player, `Answers: ${JSON.stringify(response.updatedInput?.answers ?? null)}`);
+    } else {
+      await toolResult(player, id, { text: response.message, isError: true });
+      await closeWith(player, `Denied: ${response.message}`);
+    }
+  },
+
+  async withdraw(player) {
+    const message = new Assistant(player, { partial: true });
+    const id = await message.tool(askCall.name, askCall.input);
+    await message.end();
+    const { id: request } = await asked(player, id, askCall, false, {});
+    await player.sleep(1000);
+    await player.cancel(request);
+    await toolResult(player, id, { text: withdrawnResultText, isError: true });
+    await closeWith(player, withdrawText);
+  },
+
+  async "subagent-ask"(player) {
+    const main = new Assistant(player, { partial: true });
+    await main.text([subagentIntroText]);
+    const parent = await main.tool("Agent", {
+      description: "Look around",
+      prompt: "Look around the folder",
+      subagent_type: "general-purpose",
+    });
+    await main.end();
+    const inner: AssistantOptions = { partial: true, parent };
+    const speaking = new Assistant(player, inner);
+    const id = await speaking.tool(askCall.name, askCall.input);
+    await speaking.end();
+    await settleCall(player, id, askCall, [], { agentId: "agent_sub" }, parent);
+    await toolResult(player, parent, {
+      text: subagentReportText,
+      structured: { status: "completed", content: [{ type: "text", text: subagentReportText }] },
+    });
+    await closeWith(player, subagentAskText);
+  },
+
+  async "rule-denied"(player) {
+    const message = new Assistant(player, { partial: true });
+    const id = await message.tool("Bash", { command: "rm -rf build" });
+    await message.end();
+    await player.write({
+      type: "system",
+      subtype: "permission_denied",
+      tool_name: "Bash",
+      tool_use_id: id,
+      message: ruleDeniedText,
+      ...envelope(player),
+    });
+    await toolResult(player, id, { text: ruleDeniedText, isError: true });
+    await closeWith(player, ruleDeniedClosingText);
+  },
+
+  async mode(player) {
+    const { started } = player;
+    const options = [
+      `allowDangerouslySkipPermissions=${started.allowDangerouslySkipPermissions}`,
+      `permissionPrompts=${started.permissionPrompts}`,
+      `permissionPromptTool=${started.permissionPromptTool}`,
+      `askWhenAutoModeCannotCheck=${started.askWhenAutoModeCannotCheck}`,
+    ];
+    await closeWith(
+      player,
+      [
+        `started: ${started.mode}`,
+        `sources: ${started.settingSources.join(", ")}`,
+        `options: ${options.join(" ")}`,
+        `now: ${player.mode()}`,
+        `resumed: ${player.resumed ?? "none"}`,
+      ].join("\n"),
+    );
+  },
+
+  async "mode-refused"(player) {
+    await closeWith(player, modeRefusedText);
+  },
+
+  async history(player) {
+    const lines = player.prompts().map(({ tool, state }) => `${tool}: ${state}`);
+    await closeWith(player, lines.length === 0 ? "no prompts" : lines.join("\n"));
+  },
+
   async env(player) {
     const message = new Assistant(player, { partial: true });
-    const text = `${player.environmentNames.join("\n")}\ncwd: ${player.folder}`;
+    const sources = player.started.settingSources.join(", ");
+    const text = `${player.environmentNames.join("\n")}\ncwd: ${player.folder}\nsources: ${sources}`;
     await message.text([text]);
     await message.end();
     await success(player, text);

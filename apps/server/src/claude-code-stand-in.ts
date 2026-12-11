@@ -9,9 +9,14 @@ import {
   init,
   interruptedResult,
   lingerScripts,
+  modeRefusingScripts,
   standInScriptName,
   standInScripts,
+  type StandInAsked,
   type StandInPlayer,
+  type StandInPrompt,
+  type StandInResponse,
+  type StandInStart,
 } from "./claude-code-stand-in-scripts.ts";
 
 const authStatuses = ["signed-in", "signed-out", "unreadable", "hang"];
@@ -61,6 +66,21 @@ function argumentValue(flag: string): string | undefined {
   return index === -1 ? undefined : sdkArguments[index + 1];
 }
 
+function sourcesOf(value: string | undefined): string[] {
+  return value === undefined ? ["user", "project", "local"] : value.split(",").filter(Boolean);
+}
+
+const started: Omit<StandInStart, "askWhenAutoModeCannotCheck"> = {
+  mode: argumentValue("--permission-mode") ?? "default",
+  settingSources: sourcesOf(argumentValue("--setting-sources")),
+  allowDangerouslySkipPermissions: sdkArguments.includes("--allow-dangerously-skip-permissions"),
+  permissionPromptTool: argumentValue("--permission-prompt-tool"),
+  permissionPrompts: argumentValue("--permission-prompts"),
+};
+let currentMode = started.mode;
+let refusingModes = false;
+let askWhenAutoModeCannotCheck = false;
+
 const resumed = argumentValue("--resume");
 const conversation = resumed ?? argumentValue("--session-id") ?? "stand-in-session";
 const recordFolder = join(process.env.HOME ?? homedir(), ".claude-stand-in");
@@ -78,6 +98,15 @@ process.stdout.on("error", () => {
 });
 
 let counter = 0;
+
+interface OpenPrompt {
+  tool: string;
+  state: string;
+  settle: (response: StandInResponse) => void;
+}
+
+const prompts = new Map<string, OpenPrompt>();
+
 let running: { controller: AbortController; deaf: boolean } | undefined;
 const waiting: string[] = [];
 
@@ -88,10 +117,85 @@ async function writeLine(line: string): Promise<void> {
 
 const write = (message: unknown) => writeLine(JSON.stringify(message));
 
+const abortError = () =>
+  Object.assign(new Error("The turn was interrupted"), { name: "AbortError" });
+
+async function ask(prompt: StandInPrompt, signal: AbortSignal | undefined): Promise<StandInAsked> {
+  const id = `req_${++counter}`;
+  const answer = new Promise<StandInResponse>((resolve, reject) => {
+    const open: OpenPrompt = { tool: prompt.tool, state: "open", settle: resolve };
+    prompts.set(id, open);
+    signal?.addEventListener(
+      "abort",
+      () => {
+        if (open.state !== "open") return;
+        open.state = "cancelled";
+        void write({ type: "control_cancel_request", request_id: id });
+        reject(abortError());
+      },
+      { once: true },
+    );
+  });
+  answer.catch(() => {});
+  await write({
+    type: "control_request",
+    request_id: id,
+    request: {
+      subtype: "can_use_tool",
+      tool_name: prompt.tool,
+      input: prompt.input,
+      tool_use_id: prompt.toolUseId,
+      ...(prompt.suggestions === undefined ? {} : { permission_suggestions: prompt.suggestions }),
+      ...(prompt.agentId === undefined ? {} : { agent_id: prompt.agentId }),
+      ...(prompt.autoModeUnchecked === true ? { auto_mode_unchecked: true } : {}),
+      ...(prompt.title === undefined ? {} : { title: prompt.title }),
+      ...(prompt.description === undefined ? {} : { description: prompt.description }),
+      ...(prompt.decisionReason === undefined ? {} : { decision_reason: prompt.decisionReason }),
+    },
+  });
+  return { id, answer };
+}
+
+async function cancel(id: string): Promise<void> {
+  const open = prompts.get(id);
+  if (open === undefined || open.state !== "open") return;
+  open.state = "cancelled";
+  await write({ type: "control_cancel_request", request_id: id });
+}
+
+function promptAnswered(
+  requestId: unknown,
+  response: { subtype?: unknown; response?: unknown; error?: unknown },
+): void {
+  const open = typeof requestId === "string" ? prompts.get(requestId) : undefined;
+  if (open === undefined) return;
+  const behavior = (response.response as { behavior?: unknown } | undefined)?.behavior;
+  if (open.state === "cancelled") {
+    if (response.subtype === "success" && behavior !== undefined)
+      open.state = "answered after cancel";
+    return;
+  }
+  if (open.state !== "open") return;
+  if (response.subtype === "success" && (behavior === "allow" || behavior === "deny")) {
+    open.state = behavior;
+    open.settle(response.response as StandInResponse);
+  } else {
+    open.state = "error";
+    open.settle({
+      behavior: "deny",
+      message: typeof response.error === "string" ? response.error : "The host did not answer",
+    });
+  }
+}
+
 async function play(text: string): Promise<void> {
   const name = standInScriptName(text);
   const controller = new AbortController();
   const deaf = deafScripts.has(name);
+  if (modeRefusingScripts.has(name)) {
+    refusingModes = true;
+    currentMode = "default";
+  }
   lingering = lingerScripts.has(name);
   if (name !== "startup") {
     mkdirSync(recordFolder, { recursive: true });
@@ -114,9 +218,14 @@ async function play(text: string): Promise<void> {
     conversation,
     resumed,
     environmentNames: Object.keys(process.env).sort(),
+    started: { ...started, askWhenAutoModeCannotCheck },
+    mode: () => currentMode,
+    ask: (prompt) => ask(prompt, signal),
+    cancel,
+    prompts: () => [...prompts.values()].map(({ tool, state }) => ({ tool, state })),
   };
   try {
-    if (name !== "startup") await write(init(player));
+    if (name !== "startup") await write(init(player, name));
     await standInScripts[name]?.(player);
   } catch (error) {
     if (!controller.signal.aborted) throw error;
@@ -149,8 +258,12 @@ function userText(message: unknown): string {
     .join("");
 }
 
-function control(requestId: unknown, request: { subtype?: unknown }): void {
+const switchableModes = ["default", "acceptEdits", "auto", "bypassPermissions"];
+
+function control(requestId: unknown, request: { subtype?: unknown; mode?: unknown }): void {
   if (request.subtype === "initialize") {
+    askWhenAutoModeCannotCheck =
+      (request as { askWhenAutoModeCannotCheck?: unknown }).askWhenAutoModeCannotCheck === true;
     answer(requestId, {
       commands: [],
       agents: [],
@@ -162,28 +275,50 @@ function control(requestId: unknown, request: { subtype?: unknown }): void {
   } else if (request.subtype === "interrupt") {
     answer(requestId, { still_queued: [] });
     if (running !== undefined && !running.deaf) running.controller.abort();
+  } else if (request.subtype === "set_permission_mode") {
+    const mode = request.mode;
+    if (refusingModes) answer(requestId, { mode: currentMode });
+    else if (typeof mode !== "string" || !switchableModes.includes(mode)) {
+      fail(requestId, `The stand-in does not know the mode ${String(mode)}`);
+    } else if (mode === "bypassPermissions" && !started.allowDangerouslySkipPermissions) {
+      fail(
+        requestId,
+        "Cannot set permission mode to bypassPermissions: it was not allowed at startup",
+      );
+    } else {
+      currentMode = mode;
+      answer(requestId, { mode });
+    }
   } else {
-    void write({
-      type: "control_response",
-      response: {
-        subtype: "error",
-        request_id: requestId,
-        error: `The stand-in does not support ${String(request.subtype)}`,
-      },
-    });
+    fail(requestId, `The stand-in does not support ${String(request.subtype)}`);
   }
+}
+
+function fail(requestId: unknown, error: string): void {
+  void write({
+    type: "control_response",
+    response: { subtype: "error", request_id: requestId, error },
+  });
 }
 
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
 input.on("line", (line) => {
-  let message: { type?: unknown; request_id?: unknown; request?: unknown; message?: unknown };
+  let message: {
+    type?: unknown;
+    request_id?: unknown;
+    request?: unknown;
+    message?: unknown;
+    response?: { request_id?: unknown; subtype?: unknown; response?: unknown; error?: unknown };
+  };
   try {
     message = JSON.parse(line) as typeof message;
   } catch {
     return;
   }
   if (message.type === "control_request") {
-    control(message.request_id, (message.request ?? {}) as { subtype?: unknown });
+    control(message.request_id, (message.request ?? {}) as { subtype?: unknown; mode?: unknown });
+  } else if (message.type === "control_response") {
+    promptAnswered(message.response?.request_id, message.response ?? {});
   } else if (message.type === "user") {
     waiting.push(userText(message.message));
     void playWaiting();
