@@ -440,17 +440,15 @@ export const addedCommand = {
   hint: null,
 } as const;
 
-/** How many valid commands the `commands-bad` script reports, more than a list may hold. */
-export const validBadCommands = 600;
+export const validCommandsInBadList = 600;
 
-/** The `commands-bad` script's list: three that break a rule, then 600 valid commands. */
 export function badCommands(): Record<string, unknown>[] {
   return [
     { name: "has space", description: null, hint: null },
     { name: "long", description: "d".repeat(2000), hint: null },
     { name: "same", description: null, hint: null },
     { name: "same", description: "A second command with the same name", hint: null },
-    ...Array.from({ length: validBadCommands }, (_, index) => ({
+    ...Array.from({ length: validCommandsInBadList }, (_, index) => ({
       name: `valid-${index + 1}`,
       description: null,
       hint: null,
@@ -462,7 +460,6 @@ export const reviewReply = "Reviewing the last change.";
 export const summaryReply = "The conversation so far is short.";
 export const echoNothingReply = "There is nothing to repeat.";
 
-/** The script a message plays when its first word is `/echo`, `/review` or `/summary`. */
 export function slashScript(text: string): Script | undefined {
   const trimmed = text.trim();
   const [first = ""] = trimmed.split(/\s+/u);

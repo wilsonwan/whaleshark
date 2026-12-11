@@ -476,7 +476,6 @@ export class Sessions implements ToolSessions {
     return {};
   }
 
-  /** The latest list of commands the session's agent reported since the server started. */
   commands(params: ParsedParams<"sessions.commands">): Result<"sessions.commands"> {
     const live = this.#get(params.session);
     if (!this.adapter(live.record.agent).capabilities.commands) {

@@ -11,7 +11,7 @@ import {
   slashScript,
   summaryReply,
   takeSteered,
-  validBadCommands,
+  validCommandsInBadList,
   type Player,
 } from "./fake-scripts.ts";
 
@@ -229,7 +229,7 @@ describe("the commands scripts", () => {
     const { events } = await play("commands-bad", "full-access");
     const reported = events[0]?.commands as Record<string, unknown>[];
     expect(events[0]?.type).toBe("commands");
-    expect(reported).toHaveLength(validBadCommands + 4);
+    expect(reported).toHaveLength(validCommandsInBadList + 4);
     expect(reported).toEqual(badCommands());
     expect(events.at(-1)).toEqual({ type: "turn-ended", outcome: "done" });
   });

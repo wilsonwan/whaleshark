@@ -81,7 +81,6 @@ export const pagerAdapter = inProcess("pager", ({ report }) => {
   report({ type: "turn-ended", outcome: "done" });
 });
 
-/** Reports one command, named for the session, at each turn: the commands of many sessions at once. */
 export const commanderAdapter: AgentAdapter = {
   ...inProcess("commander", ({ sessionId, report }) => {
     report({

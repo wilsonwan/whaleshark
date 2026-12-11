@@ -8,9 +8,8 @@ import type { SessionClock } from "./timeline.ts";
 export const maxListedPaths = 200_000;
 /** Counted in UTF-8 bytes: Git's output, or the paths of files and folders a walk read. */
 export const maxListedBytes = 32 * 1024 * 1024;
-/** Listings held at once, being made or kept. */
 export const maxHeldListings = 8;
-/** From when a listing is made. */
+/** From when a listing is finished. */
 export const listingKeptMs = 10_000;
 
 export interface FileListing {
@@ -50,8 +49,7 @@ class Collector {
   #read = 0;
   #bytes = 0;
 
-  /** Counts one more path read, or stops the listing at the limit. */
-  read(): boolean {
+  countPath(): boolean {
     if (this.#read === maxListedPaths) {
       this.complete = false;
       return false;
@@ -60,8 +58,7 @@ class Collector {
     return true;
   }
 
-  /** Holds `bytes` more of paths, or stops the listing at the limit. */
-  hold(bytes: number): boolean {
+  reserveBytes(bytes: number): boolean {
     if (this.#bytes + bytes > maxListedBytes) {
       this.complete = false;
       return false;
@@ -77,8 +74,9 @@ class Collector {
 
 /**
  * Lists the files below the root: the ones Git reports as tracked or as untracked and not ignored
- * when the root is in a Git work tree, otherwise every file found by walking the folders. A Git
- * that fails, is missing or is busy gives the walk instead, after `fellBack` is told why.
+ * when the root is in a Git work tree, otherwise every file and link to a file found by walking the
+ * folders, without entering a link or a folder named `node_modules`. A Git that fails, is missing or
+ * is busy gives the walk instead, after `fellBack` is told why.
  */
 export async function listFiles(
   call: FileCall,
@@ -141,7 +139,7 @@ async function gitListing(call: FileCall, cwd: string): Promise<GitListing> {
   );
   if (tracked.kind !== "ran") return tracked;
   let previous: string | undefined;
-  forEachRecord(tracked.output.stdout, collector, (record) => {
+  forEachWholeRecord(tracked.output.stdout, collector, (record) => {
     const tab = record.indexOf(0x09);
     if (tab === -1 || record.toString("latin1", 0, record.indexOf(0x20)) === gitlinkMode) return;
     const path = decode(record.subarray(tab + 1));
@@ -159,7 +157,7 @@ async function gitListing(call: FileCall, cwd: string): Promise<GitListing> {
     room,
   );
   if (untracked.kind !== "ran") return untracked;
-  forEachRecord(untracked.output.stdout, collector, (record) => {
+  forEachWholeRecord(untracked.output.stdout, collector, (record) => {
     const path = decode(record);
     if (path !== undefined && isListable(path)) collector.paths.push(path);
   });
@@ -167,10 +165,13 @@ async function gitListing(call: FileCall, cwd: string): Promise<GitListing> {
   return { kind: "listed", listing: collector.listing() };
 }
 
-/** Each whole record of NUL-ended output, until the collector stops; a cut last one is left. */
-function forEachRecord(output: Buffer, collector: Collector, each: (record: Buffer) => void): void {
+function forEachWholeRecord(
+  output: Buffer,
+  collector: Collector,
+  each: (record: Buffer) => void,
+): void {
   for (let at = 0, end = output.indexOf(0); end !== -1; at = end + 1, end = output.indexOf(0, at)) {
-    if (!collector.read()) return;
+    if (!collector.countPath()) return;
     each(output.subarray(at, end));
   }
 }
@@ -234,7 +235,7 @@ async function readFolder(
   const below: string[] = [];
   for await (const entry of opened.entries()) {
     if (call.abandoned) throw new Abandoned("The call timed out");
-    if (!collector.read()) break;
+    if (!collector.countPath()) break;
     const name = decode(entry.name);
     if (name === undefined) continue;
     const path = folder === "" ? name : `${folder}/${name}`;
@@ -244,7 +245,7 @@ async function readFolder(
       kind === "file" || (kind === "link" && (await linksToFile(call, opened.path, name)));
     const entered = kind === "folder" && name !== "node_modules";
     if (!listed && !entered) continue;
-    if (!collector.hold(Buffer.byteLength(path))) break;
+    if (!collector.reserveBytes(Buffer.byteLength(path))) break;
     if (listed) collector.paths.push(path);
     else below.push(name);
   }
@@ -282,8 +283,8 @@ interface Held {
 
 /**
  * The listings of folders by their real paths: one is shared by the requests for its folder while
- * it is made, and kept for 10 seconds after. When one more is needed while 8 are held, the oldest
- * kept one is let go.
+ * it is made, and kept for `listingKeptMs` after. When one more is needed while `maxHeldListings`
+ * are held, the oldest kept one is let go.
  */
 export class FileListings {
   #clock: SessionClock;

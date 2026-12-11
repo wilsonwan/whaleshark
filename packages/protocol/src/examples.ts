@@ -475,7 +475,6 @@ const agentsList = {
         },
       ],
     },
-    // Agents with and without slash commands.
     {
       agents: [
         {
@@ -594,7 +593,6 @@ const sessionsSetModel = {
 /** Example params and results of `sessions.compact`. */
 const sessionsCompact = { params: [{ session: sessionId }], result: [{}] };
 
-/** Example params and results of `sessions.commands`: a reported list, and none known yet. */
 const sessionsCommands = {
   params: [{ session: sessionId }],
   result: [

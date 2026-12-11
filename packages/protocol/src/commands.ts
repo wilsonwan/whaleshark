@@ -10,7 +10,7 @@ export const maxCommandDescriptionLength = 1000;
 /** In characters, counted as code points. */
 export const maxCommandHintLength = 200;
 
-/** What the user types after `/`: no white space, no control character, and no leading `/`. */
+/** What the user types after `/`. */
 export const commandNameSchema = boundedText(maxCommandNameLength).refine(
   (name) => !/[\s\p{Cc}]/u.test(name) && !name.startsWith("/"),
   "expected a name with no white space, no control character and no leading /",
