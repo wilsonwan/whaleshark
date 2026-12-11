@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -4508,7 +4508,7 @@ describe("attachments on messages", () => {
       size: attachment.size,
       path: path(attachment),
     });
-    return { ...context, store, pending, stateOf, handed };
+    return { ...context, store, pending, stateOf, path, handed };
   };
 
   test("a message with attachments and no text starts a turn: they become sent with its user item, and the agent gets each with its path", async () => {
@@ -4725,6 +4725,24 @@ describe("attachments on messages", () => {
     await tick();
     context.attachments.prune();
     expect(context.stateOf(file)).toBeUndefined();
+  });
+
+  test("thirty-one days after a send the file is gone, and the user item still lists the attachment", async () => {
+    const context = attached();
+    const file = context.pending();
+    const { id } = context.sessions.start({ project: projectId, agent: "test" }).session;
+    context.sessions.send({ session: id, text: "x", attachments: [file.id] });
+    await tick();
+    context.report({ type: "turn-ended", outcome: "done" });
+    await tick();
+    context.clock.advance(30 * day);
+    context.attachments.prune();
+    expect(existsSync(context.path(file))).toBe(true);
+    context.clock.advance(day);
+    context.attachments.prune();
+    expect(context.stateOf(file)).toBeUndefined();
+    expect(existsSync(context.path(file))).toBe(false);
+    expect(context.items(id)[0]).toMatchObject({ kind: "user", attachments: [file] });
   });
 
   test("an attachment steered into a running turn is kept after it is taken, until the turn ends", async () => {

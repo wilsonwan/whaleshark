@@ -321,6 +321,18 @@ function withAdapters(adapters: readonly AgentAdapter[]): ServerSetup {
   };
 }
 
+function diskFull(): number {
+  throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+}
+
+/** The fake agent under another id, taking files but not images. */
+export const filesOnlyAdapter: AgentAdapter = {
+  ...fakeAdapter,
+  id: "filesonly",
+  name: "Files only",
+  capabilities: { ...fakeAdapter.capabilities, images: false },
+};
+
 export const refusedModel = {
   id: `${refusedModelPrefix}fake`,
   name: "Refused",
@@ -429,6 +441,24 @@ export const testSetups: Record<string, ServerSetup> = {
       }),
     hostName: systemHostName,
   },
+  // The sessions setup with a disk that is full at every attachment write.
+  "disk-full": {
+    migrations,
+    handlers: (parts) =>
+      createHandlers(parts, {
+        maxProjects,
+        maxSessions,
+        idleCloseMs,
+        checkCacheMs,
+        adapters: testAgents,
+        environment: serverEnvironmentReader,
+        dictation: fakeDictation,
+        tools: testTools(),
+        attachments: { write: diskFull },
+      }),
+    hostName: systemHostName,
+  },
+  "files-only": withAdapters([fakeAdapter, filesOnlyAdapter]),
   idle: {
     migrations,
     handlers: (parts) =>
