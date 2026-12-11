@@ -29,6 +29,24 @@ export interface SessionRecord {
   /** Null whenever `model` is. */
   thinkingLevel: string | null;
   context: SessionContext | null;
+  /** Whether the user set the title. */
+  titleByUser: boolean;
+  unread: Unread;
+  pinnedAt: number | null;
+  snoozedUntil: number | null;
+  archivedAt: number | null;
+}
+
+/**
+ * Why a session is unread: activity, with the session's `seq` once the change committed, or the
+ * user's own mark. Null when it is read.
+ */
+export type Unread = { by: "activity"; seq: number } | { by: "user" } | null;
+
+/** An archived session as a page of `sessions.archived` reads it. */
+export interface ArchivedRow {
+  record: SessionRecord;
+  projectName: string;
 }
 
 export type QueueKind = "follow-up" | "steer";
@@ -76,6 +94,49 @@ export function inTransaction<T>(db: DatabaseSync, change: () => T): T {
   }
 }
 
+const sessionColumns =
+  "id, project_id, agent, title, state, created, last_activity, seq, agent_reference, mode, queue_version, model, thinking_level, context_used, context_limit, title_by_user, unread_by, unread_seq, pinned_at, snoozed_until, archived_at";
+
+function nullableNumber(value: unknown): number | null {
+  return value === null || value === undefined ? null : Number(value);
+}
+
+function storedUnread(by: unknown, seq: unknown): Unread {
+  if (by === "user") return { by: "user" };
+  if (by === "activity") return { by: "activity", seq: Number(seq) };
+  return null;
+}
+
+function sessionRecord(row: Record<string, unknown>): SessionRecord {
+  return {
+    id: String(row.id),
+    project: String(row.project_id),
+    agent: String(row.agent),
+    title: String(row.title),
+    state: String(row.state) as SessionState,
+    created: Number(row.created),
+    lastActivity: Number(row.last_activity),
+    seq: Number(row.seq),
+    reference: typeof row.agent_reference === "string" ? row.agent_reference : undefined,
+    mode: storedMode(row.mode),
+    queueVersion: Number(row.queue_version),
+    model: typeof row.model === "string" ? row.model : null,
+    thinkingLevel:
+      typeof row.model === "string" && typeof row.thinking_level === "string"
+        ? row.thinking_level
+        : null,
+    context:
+      row.context_used === null || row.context_limit === null
+        ? null
+        : { used: Number(row.context_used), limit: Number(row.context_limit) },
+    titleByUser: Number(row.title_by_user) === 1,
+    unread: storedUnread(row.unread_by, row.unread_seq),
+    pinnedAt: nullableNumber(row.pinned_at),
+    snoozedUntil: nullableNumber(row.snoozed_until),
+    archivedAt: nullableNumber(row.archived_at),
+  };
+}
+
 function storedMode(value: unknown): PermissionMode {
   const mode = permissionModeSchema.safeParse(value);
   return mode.success ? mode.data : "ask";
@@ -103,6 +164,11 @@ export class SessionStore {
   #placeEntry: StatementSync;
   #deleteEntry: StatementSync;
   #bumpQueue: StatementSync;
+  #session: StatementSync;
+  #archived: StatementSync;
+  #archivedFrom: StatementSync;
+  #archivedAfter: StatementSync;
+  #queueLength: StatementSync;
 
   constructor(db: DatabaseSync) {
     this.db = db;
@@ -110,8 +176,21 @@ export class SessionStore {
       "INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq, mode, model, thinking_level) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
     this.#updateSession = db.prepare(
-      "UPDATE sessions SET state = ?, last_activity = ?, seq = ? WHERE id = ?",
+      "UPDATE sessions SET state = ?, last_activity = ?, seq = ?, title = ?, title_by_user = ?, unread_by = ?, unread_seq = ?, pinned_at = ?, snoozed_until = ?, archived_at = ? WHERE id = ?",
     );
+    this.#session = db.prepare(`SELECT ${sessionColumns} FROM sessions WHERE id = ?`);
+    const archivedColumns = sessionColumns
+      .split(", ")
+      .map((column) => `s.${column}`)
+      .join(", ");
+    const archived = `SELECT ${archivedColumns}, p.name AS project_name FROM sessions s JOIN projects p ON p.id = s.project_id WHERE s.archived_at IS NOT NULL`;
+    const order = "ORDER BY s.archived_at DESC, s.id DESC LIMIT ?";
+    this.#archived = db.prepare(`${archived} ${order}`);
+    this.#archivedFrom = db.prepare(`${archived} AND (s.archived_at, s.id) < (?, ?) ${order}`);
+    this.#archivedAfter = db.prepare(
+      "SELECT 1 FROM sessions WHERE archived_at IS NOT NULL AND (archived_at, id) < (?, ?) LIMIT 1",
+    );
+    this.#queueLength = db.prepare("SELECT count(*) AS n FROM queue_entries WHERE session_id = ?");
     this.#setReference = db.prepare("UPDATE sessions SET agent_reference = ? WHERE id = ?");
     this.#setMode = db.prepare("UPDATE sessions SET mode = ? WHERE id = ?");
     this.#setModel = db.prepare("UPDATE sessions SET model = ?, thinking_level = ? WHERE id = ?");
@@ -155,35 +234,84 @@ export class SessionStore {
     );
   }
 
-  /** Every stored session, in the order they started. */
+  /** The stored sessions that are not archived, in the order they started. */
   sessions(): SessionRecord[] {
     return this.db
+      .prepare(`SELECT ${sessionColumns} FROM sessions WHERE archived_at IS NULL ORDER BY rowid`)
+      .all()
+      .map(sessionRecord);
+  }
+
+  /** The stored sessions whose turn a server stop or crash cut. */
+  interrupted(): SessionRecord[] {
+    return this.db
       .prepare(
-        "SELECT id, project_id, agent, title, state, created, last_activity, seq, agent_reference, mode, queue_version, model, thinking_level, context_used, context_limit FROM sessions ORDER BY rowid",
+        `SELECT ${sessionColumns} FROM sessions WHERE state IN ('working', 'needs-you') ORDER BY rowid`,
       )
       .all()
-      .map((row) => ({
-        id: String(row.id),
-        project: String(row.project_id),
-        agent: String(row.agent),
-        title: String(row.title),
-        state: String(row.state) as SessionState,
-        created: Number(row.created),
-        lastActivity: Number(row.last_activity),
-        seq: Number(row.seq),
-        reference: typeof row.agent_reference === "string" ? row.agent_reference : undefined,
-        mode: storedMode(row.mode),
-        queueVersion: Number(row.queue_version),
-        model: typeof row.model === "string" ? row.model : null,
-        thinkingLevel:
-          typeof row.model === "string" && typeof row.thinking_level === "string"
-            ? row.thinking_level
-            : null,
-        context:
-          row.context_used === null || row.context_limit === null
-            ? null
-            : { used: Number(row.context_used), limit: Number(row.context_limit) },
-      }));
+      .map(sessionRecord);
+  }
+
+  session(id: string): SessionRecord | undefined {
+    const row = this.#session.get(id);
+    return row === undefined ? undefined : sessionRecord(row);
+  }
+
+  archivedCount(): number {
+    return Number(
+      this.db.prepare("SELECT count(*) AS n FROM sessions WHERE archived_at IS NOT NULL").get()?.n,
+    );
+  }
+
+  /** The number of queue entries of every session. */
+  queuedCount(): number {
+    return Number(this.db.prepare("SELECT count(*) AS n FROM queue_entries").get()?.n);
+  }
+
+  queueLength(sessionId: string): number {
+    return Number(this.#queueLength.get(sessionId)?.n);
+  }
+
+  /**
+   * The archived sessions after a place, newest archived first, then by id descending, one row at
+   * a time, at most `limit` of them.
+   */
+  *archived(
+    after: { at: number; id: string } | undefined,
+    limit: number,
+  ): Generator<ArchivedRow, void, undefined> {
+    const rows =
+      after === undefined
+        ? this.#archived.iterate(limit)
+        : this.#archivedFrom.iterate(after.at, after.id, limit);
+    for (const row of rows) {
+      yield { record: sessionRecord(row), projectName: String(row.project_name) };
+    }
+  }
+
+  /** Whether an archived session comes after a place in that order. */
+  archivedAfter(place: { at: number; id: string }): boolean {
+    return this.#archivedAfter.get(place.at, place.id) !== undefined;
+  }
+
+  /** The ids of the sessions whose snooze ends at or before `now`. */
+  snoozesDue(now: number): string[] {
+    return this.db
+      .prepare("SELECT id FROM sessions WHERE snoozed_until <= ? ORDER BY snoozed_until")
+      .all(now)
+      .map((row) => String(row.id));
+  }
+
+  wakeSnoozes(now: number): void {
+    this.db.prepare("UPDATE sessions SET snoozed_until = NULL WHERE snoozed_until <= ?").run(now);
+  }
+
+  /** The earliest time a snooze ends, if any session is snoozed. */
+  nextSnooze(): number | undefined {
+    const value = this.db
+      .prepare("SELECT min(snoozed_until) AS at FROM sessions WHERE snoozed_until IS NOT NULL")
+      .get()?.at;
+    return value === null || value === undefined ? undefined : Number(value);
   }
 
   insertSession(session: SessionRecord): void {
@@ -203,7 +331,20 @@ export class SessionStore {
   }
 
   updateSession(session: SessionRecord): void {
-    this.#updateSession.run(session.state, session.lastActivity, session.seq, session.id);
+    const { unread } = session;
+    this.#updateSession.run(
+      session.state,
+      session.lastActivity,
+      session.seq,
+      session.title,
+      session.titleByUser ? 1 : 0,
+      unread?.by ?? null,
+      unread?.by === "activity" ? unread.seq : null,
+      session.pinnedAt,
+      session.snoozedUntil,
+      session.archivedAt,
+      session.id,
+    );
   }
 
   setReference(sessionId: string, reference: string | undefined): void {

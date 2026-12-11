@@ -151,6 +151,8 @@ export const errorCode = {
   modelUnavailable: "model_unavailable",
   /** The server already holds its most sessions. */
   tooManySessions: "too_many_sessions",
+  /** Pinning or snoozing an archived session. */
+  sessionArchived: "session_archived",
   /** The connection already holds its most timeline subscriptions. */
   tooManySubscriptions: "too_many_subscriptions",
   /** Git is missing, older than the oldest version the server works with, or unreadable. */

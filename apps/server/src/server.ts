@@ -158,6 +158,7 @@ async function start(
       fail,
       processes,
       tools,
+      machine,
     }),
     // A damaged database ends the server with code 7, and one that cannot be written with code
     // 4, even when a method found it.

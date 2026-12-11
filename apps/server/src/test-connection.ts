@@ -61,6 +61,7 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
       fail: (error) => {
         throw error;
       },
+      machine: { setArchivedSessions: () => {} },
     },
     {
       maxProjects: options.maxProjects ?? maxProjects,

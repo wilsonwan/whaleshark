@@ -76,6 +76,27 @@ const queuedSession = (seq: number, id: string, state: string, count: number, ve
   data: { ...sessionData(state, 1765451100000), queue: { count, version } },
 });
 
+const listFields = {
+  unread: false,
+  pinnedAt: null,
+  snoozedUntil: null,
+  archivedAt: null,
+};
+
+const listedSession = (
+  seq: number,
+  id: string,
+  state: string,
+  fields: Partial<Record<keyof typeof listFields, unknown>>,
+  title = "",
+) => ({
+  ...session(seq, id, state, 1765451100000),
+  data: { ...sessionData(state, 1765451100000), title, ...listFields, ...fields },
+});
+
+const archivedAt = 1765537200000;
+const archivedPlace = { at: archivedAt, id: otherSessionId };
+
 const followUpEntry = {
   id: "5f3a9c1e-7d24-4b8a-9e60-1c2d3e4f5a6b",
   kind: "follow-up",
@@ -176,6 +197,33 @@ const directorySubscribe = {
         queuedSession(9, otherSessionId, "done", 0, 4),
       ],
     },
+    // A reset with the session list's fields. Archived sessions are left out of a reset.
+    {
+      epoch,
+      seq: 4,
+      reset: true,
+      entities: [
+        { ...machine(3, "workstation"), data: { name: "workstation", archivedSessions: 120 } },
+        project(2, apiId, "api", "/home/ada/code/api"),
+        listedSession(
+          4,
+          sessionId,
+          "done",
+          { unread: true, pinnedAt: 1765451200000 },
+          "Fix the build",
+        ),
+      ],
+    },
+    // A catch-up that holds a session archived after the cursor.
+    {
+      epoch,
+      seq: 12,
+      reset: false,
+      entities: [
+        listedSession(11, otherSessionId, "done", { archivedAt }, "Old spike"),
+        { ...machine(12, "workstation"), data: { name: "workstation", archivedSessions: 121 } },
+      ],
+    },
   ],
 };
 
@@ -251,6 +299,42 @@ const directoryChanged = [
         thinkingLevel: null,
         context: null,
       }),
+    ],
+  },
+  // The user renamed a session and pinned it.
+  {
+    epoch,
+    previous: 21,
+    seq: 22,
+    entities: [listedSession(22, sessionId, "done", { pinnedAt: 1765451200000 }, "Fix the build")],
+  },
+  // A turn ended while the session was snoozed: it woke, and is unread.
+  {
+    epoch,
+    previous: 22,
+    seq: 23,
+    entities: [listedSession(23, sessionId, "error", { unread: true, snoozedUntil: null })],
+  },
+  // The user snoozed a session until the next morning.
+  {
+    epoch,
+    previous: 23,
+    seq: 24,
+    entities: [listedSession(24, otherSessionId, "done", { snoozedUntil: 1765522800000 })],
+  },
+  // The user archived a session: its pin and snooze are cleared, and the machine's count follows.
+  {
+    epoch,
+    previous: 24,
+    seq: 25,
+    entities: [listedSession(25, otherSessionId, "done", { archivedAt }, "Old spike")],
+  },
+  {
+    epoch,
+    previous: 25,
+    seq: 26,
+    entities: [
+      { ...machine(26, "workstation"), data: { name: "workstation", archivedSessions: 1 } },
     ],
   },
 ];
@@ -567,6 +651,101 @@ const sessionsSend = {
     { session: sessionId, text: "Then run the whole suite", delivery: "queue" },
   ],
   result: [{}],
+};
+
+/** Example params and results of `sessions.rename`. */
+const sessionsRename = {
+  params: [
+    { session: sessionId, title: "Fix the build" },
+    { session: sessionId, title: "🐋".repeat(100) },
+  ],
+  result: [{}],
+};
+
+/** Example params and results of `sessions.pin`. */
+const sessionsPin = {
+  params: [
+    { session: sessionId, pinned: true },
+    { session: sessionId, pinned: false },
+  ],
+  result: [{}],
+};
+
+/** Example params and results of `sessions.snooze`. */
+const sessionsSnooze = {
+  params: [
+    { session: sessionId, until: 1765522800000 },
+    { session: sessionId, until: null },
+  ],
+  result: [{}],
+};
+
+/** Example params and results of `sessions.archive`. */
+const sessionsArchive = {
+  params: [
+    { session: sessionId, archived: true },
+    { session: sessionId, archived: false },
+  ],
+  result: [{}],
+};
+
+/** Example params and results of `sessions.markRead`. */
+const sessionsMarkRead = {
+  params: [{ session: sessionId }, { session: sessionId, seq: 42 }],
+  result: [{}],
+};
+
+/** Example params and results of `sessions.markUnread`. */
+const sessionsMarkUnread = { params: [{ session: sessionId }], result: [{}] };
+
+const archivedSession = (seq: number, id: string, title: string, at: number) =>
+  listedSession(seq, id, "done", { archivedAt: at }, title);
+
+/** Example params and results of `sessions.archived`. */
+const sessionsArchived = {
+  params: [
+    {},
+    { before: archivedPlace },
+    { query: "build api" },
+    { query: "build api", before: archivedPlace },
+  ],
+  result: [
+    // A page with more to follow.
+    {
+      epoch,
+      sessions: [
+        archivedSession(30, sessionId, "Fix the build", archivedAt + 60_000),
+        archivedSession(30, otherSessionId, "Old spike", archivedAt),
+      ],
+      next: archivedPlace,
+    },
+    // The last page.
+    {
+      epoch,
+      sessions: [archivedSession(31, sessionId, "Fix the build", archivedAt - 60_000)],
+      next: null,
+    },
+    // A search that read its most rows without finding a match: the next call goes on from there.
+    { epoch, sessions: [], next: archivedPlace },
+    { epoch, sessions: [], next: null },
+  ],
+};
+
+/** Example params and results of `sessions.get`. */
+const sessionsGet = {
+  params: [{ sessions: [sessionId] }, { sessions: [sessionId, otherSessionId] }],
+  result: [
+    {
+      epoch,
+      sessions: [archivedSession(32, sessionId, "Fix the build", archivedAt)],
+      missing: [],
+    },
+    {
+      epoch,
+      sessions: [listedSession(32, sessionId, "done", { unread: true })],
+      missing: [otherSessionId],
+    },
+  ],
 };
 
 /** Example params and results of `sessions.queue`. */
@@ -1400,6 +1579,28 @@ const sessionRefusals = [
   ),
   refusal(840, "timed_out", "The agent Fake agent took more than 30 seconds to list its models"),
   refusal(841, "agent_unavailable", "The agent Fake agent is not ready: it is not installed"),
+  refusal(
+    1100,
+    "too_many_sessions",
+    "This machine already has 2,000 sessions that are not archived, its most. Archive some to make room.",
+  ),
+  refusal(1101, "session_archived", "The session is archived, so it cannot be pinned"),
+  refusal(1102, "session_archived", "The session is archived, so it cannot be snoozed"),
+  refusal(
+    1103,
+    "invalid_params",
+    "Invalid params for sessions.rename at params.title: expected 1 to 100 characters once trimmed, with no control character and no unpaired surrogate",
+  ),
+  refusal(
+    1104,
+    "invalid_params",
+    "A session is snoozed until a time after now and at most 366 days after now",
+  ),
+  refusal(
+    1105,
+    "session_busy",
+    "The session is working on a turn, so it cannot be archived until the turn ends",
+  ),
 ];
 
 const gitRefusals = [
@@ -1875,6 +2076,14 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.setMode", 600, sessionsSetMode.params),
     ...requests("sessions.queue", 800, sessionsQueue.params),
     ...requests("sessions.unqueue", 810, sessionsUnqueue.params),
+    ...requests("sessions.rename", 1000, sessionsRename.params),
+    ...requests("sessions.pin", 1010, sessionsPin.params),
+    ...requests("sessions.snooze", 1020, sessionsSnooze.params),
+    ...requests("sessions.archive", 1030, sessionsArchive.params),
+    ...requests("sessions.markRead", 1040, sessionsMarkRead.params),
+    ...requests("sessions.markUnread", 1050, sessionsMarkUnread.params),
+    ...requests("sessions.archived", 1060, sessionsArchived.params),
+    ...requests("sessions.get", 1070, sessionsGet.params),
     ...requests("projects.setTrust", 610, projectsSetTrust.params),
     ...requests("settings.update", 620, settingsUpdate.params),
     ...requests("timeline.fetch", 295, timelineFetch.params),
@@ -1916,6 +2125,14 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(600, sessionsSetMode.result),
     ...replies(800, sessionsQueue.result),
     ...replies(810, sessionsUnqueue.result),
+    ...replies(1000, sessionsRename.result),
+    ...replies(1010, sessionsPin.result),
+    ...replies(1020, sessionsSnooze.result),
+    ...replies(1030, sessionsArchive.result),
+    ...replies(1040, sessionsMarkRead.result),
+    ...replies(1050, sessionsMarkUnread.result),
+    ...replies(1060, sessionsArchived.result),
+    ...replies(1070, sessionsGet.result),
     ...replies(610, projectsSetTrust.result),
     ...replies(620, settingsUpdate.result),
     ...replies(295, timelineFetch.result),
@@ -2644,6 +2861,14 @@ export const methodExamples: Record<
   "sessions.answer": sessionsAnswer,
   "sessions.queue": sessionsQueue,
   "sessions.unqueue": sessionsUnqueue,
+  "sessions.rename": sessionsRename,
+  "sessions.pin": sessionsPin,
+  "sessions.snooze": sessionsSnooze,
+  "sessions.archive": sessionsArchive,
+  "sessions.markRead": sessionsMarkRead,
+  "sessions.markUnread": sessionsMarkUnread,
+  "sessions.archived": sessionsArchived,
+  "sessions.get": sessionsGet,
   "timeline.fetch": timelineFetch,
   "timeline.subscribe": timelineSubscribe,
   "timeline.unsubscribe": timelineUnsubscribe,

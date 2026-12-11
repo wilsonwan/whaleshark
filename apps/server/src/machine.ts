@@ -53,6 +53,7 @@ export class Machine {
   readonly id: string;
   #options: MachineOptions;
   #name: string | undefined;
+  #archivedSessions: number | undefined;
 
   constructor(options: MachineOptions) {
     this.#options = options;
@@ -94,6 +95,12 @@ export class Machine {
     return () => clearInterval(timer);
   }
 
+  setArchivedSessions(count: number): void {
+    if (this.#name === undefined) throw new Error("Start the machine before counting its sessions");
+    this.#archivedSessions = count;
+    this.#put(this.#name);
+  }
+
   #read(): string | undefined {
     try {
       return this.#options.readHostName();
@@ -106,7 +113,10 @@ export class Machine {
     return this.#options.directory.put({
       kind: "machine",
       id: this.id,
-      data: { name },
+      data:
+        this.#archivedSessions === undefined
+          ? { name }
+          : { name, archivedSessions: this.#archivedSessions },
     }) as MachineEntity;
   }
 }
