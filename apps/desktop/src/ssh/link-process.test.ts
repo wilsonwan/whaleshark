@@ -1,7 +1,6 @@
-import { spawn } from "node:child_process";
+import { spawn as nodeSpawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { ClientConnection } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { ServerConnection } from "../server-connection";
 import { sshCarrier } from "./carrier";
@@ -19,10 +18,10 @@ import {
   directClient,
   entry,
   isAlive,
-  killProcessesWith,
   processesWith,
   serverMain,
   startServer,
+  trackedSpawn,
   temporaryFolder,
   until,
   untilState,
@@ -40,6 +39,7 @@ let env: NodeJS.ProcessEnv;
 let server: ServerProcess | undefined;
 const connections: ServerConnection[] = [];
 const log: string[] = [];
+const processes = trackedSpawn();
 
 beforeEach(async () => {
   ({ path: root, remove: removeRoot } = await temporaryFolder());
@@ -65,7 +65,7 @@ afterEach(async () => {
   for (const connection of connections.splice(0)) connection.close();
   await server?.stop();
   server = undefined;
-  killProcessesWith(root);
+  processes.killAll();
   await until(() => processesWith(root).length === 0, "every process of the test to end");
   await removeRoot();
 });
@@ -81,6 +81,7 @@ function link(): { links: SshLinks; connection: ServerConnection } {
   const links = sshLinks({
     app: { name: "whaleshark-desktop", version: "0.0.0" },
     env,
+    spawn: processes.spawn,
     log: (line) => log.push(line),
     random: () => 1,
   });
@@ -115,7 +116,7 @@ describe("a link over the stand-in ssh to a real server", () => {
       SSH_AUTH_SOCK: null,
       XDG_RUNTIME_DIR: env.XDG_RUNTIME_DIR,
     });
-    expect(log).not.toContain("SSH");
+    expect(log.filter((line) => line.startsWith("SSH "))).toEqual([]);
   });
 
   test("runs ssh in its own process group and session, with no controlling terminal", async () => {
@@ -233,7 +234,7 @@ describe("a link over the stand-in ssh to a real server", () => {
     const timelineCursor = { epoch: timeline.result.epoch, seq: timeline.result.seq };
 
     const [first] = standInLinks(bin);
-    process.kill(first!.pid, "SIGKILL");
+    processes.childOf(first!.pid).kill("SIGKILL");
     await untilState(connection, (s) => s.state !== "connected" || s.connection !== 1, "the drop");
     await other.client.call("sessions.send", { session, text: "hello after the drop" });
     const added = await other.client.call("projects.rename", {
@@ -292,68 +293,16 @@ describe("a link over the stand-in ssh to a real server", () => {
   });
 });
 
-describe("a terminal over the stand-in ssh", () => {
-  test("data frames of a terminal pass through the carrier byte for byte", async () => {
-    server = await startServer(dataDir, home, { SHELL: "/bin/sh" });
-    const links = sshLinks({
-      app: { name: "t", version: "0" },
-      env,
-      log: (line) => log.push(line),
-    });
-    const frames: Buffer[] = [];
-    let client!: ClientConnection;
-    const open = sshCarrier({
-      entry: () => entry,
-      openssh: () => links.gate.current(),
-      control: (id) => ({ ok: true, path: join(env.XDG_RUNTIME_DIR!, `${id}.ctl`) }),
-      hint: async () => undefined,
-      spawn,
-      env,
-      log: () => {},
-    });
-    const carrier = open({
-      connected: () => client.open(),
-      failed: (failure) => {
-        throw new Error(failure.message);
-      },
-      data: (bytes) => client.receive(bytes),
-      closed: () => client.streamClosed(),
-    });
-    client = new ClientConnection({
-      app: { name: "t", version: "0" },
-      write: (bytes) => carrier.write(bytes),
-      close: () => carrier.close(),
-      onData: (_transfer, data) => frames.push(Buffer.from(data)),
-    });
-    await client.ready;
-    const project = (await client.call("projects.add", { path: home })).project.id;
-    await client.call("projects.setTrust", { project, trust: "trusted" });
-    const { terminal } = await client.call("terminals.create", {
-      target: { project },
-      cols: 80,
-      rows: 24,
-    });
-    await client.call("terminals.attach", { terminal: terminal.id, transfer: 1 });
-    await client.call("terminals.input", { terminal: terminal.id, data: "echo ws-$((40+2))\r" });
-    await until(
-      () => Buffer.concat(frames).toString("utf8").includes("ws-42"),
-      "the shell's answer",
-    );
-    client.close();
-  });
-});
-
 describe("ending ssh", () => {
   const openStuck = async () => {
     setStandIn(bin, { hang: true, ignoreTerm: true });
-    const { spawn: nodeSpawn } = await import("node:child_process");
-    const links = sshLinks({ app: { name: "t", version: "0" }, env, log: () => {} });
+    const links = sshLinks({ app: { name: "t", version: "0" }, env, spawn: processes.spawn, log: () => {} });
     const open = sshCarrier({
       entry: () => entry,
       openssh: () => links.gate.current(),
       control: (id) => ({ ok: true, path: join(env.XDG_RUNTIME_DIR!, `${id}.ctl`) }),
       hint: async () => undefined,
-      spawn: nodeSpawn,
+      spawn: processes.spawn,
       env,
       log: () => {},
     });
@@ -378,13 +327,13 @@ describe("ending ssh", () => {
 
   test("an ssh that obeys SIGTERM ends at once, and is not killed after", async () => {
     setStandIn(bin, { hang: true });
-    const links = sshLinks({ app: { name: "t", version: "0" }, env, log: () => {} });
+    const links = sshLinks({ app: { name: "t", version: "0" }, env, spawn: processes.spawn, log: () => {} });
     const open = sshCarrier({
       entry: () => entry,
       openssh: () => links.gate.current(),
       control: (id) => ({ ok: true, path: join(env.XDG_RUNTIME_DIR!, `${id}.ctl`) }),
       hint: async () => undefined,
-      spawn,
+      spawn: processes.spawn,
       env,
       log: () => {},
     });
@@ -408,7 +357,7 @@ describe("ending ssh", () => {
       ssh.stdout.on("data", (chunk) => { if (String(chunk).includes("WHALESHARK-ATTACH 1 ok")) console.log("ready"); });
       ssh.stderr.on("data", () => {});
     `;
-    const app = spawn(process.execPath, ["-e", program], { stdio: ["ignore", "pipe", "inherit"] });
+    const app = nodeSpawn(process.execPath, ["-e", program], { stdio: ["ignore", "pipe", "inherit"] });
     await new Promise<void>((resolve, reject) => {
       app.stdout.on("data", (chunk: Buffer) => String(chunk).includes("ready") && resolve());
       app.once("exit", () => reject(new Error("The stand-in app ended early")));

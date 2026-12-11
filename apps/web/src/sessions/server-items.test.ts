@@ -30,6 +30,7 @@ describe("the UI's items for the server's", () => {
   test.each(
     examples
       .filter((item) => item.kind !== "notice")
+      .filter((item) => item.kind !== "user" || item.attachments === undefined)
       .map((item) => [`${item.kind} ${item.id}`, item] as const),
   )("%s keeps the same content", (_, item) => {
     expect(timelineItem(item)).toStrictEqual(JSON.parse(JSON.stringify(item)));
@@ -95,10 +96,58 @@ describe("the UI's items for the server's", () => {
     expect(timelineItem(thinking!)).toMatchObject({ kind: "thinking", streaming: false });
   });
 
-  test("a compaction item holds only its place until the app draws it", () => {
+  test("a compaction item of each trigger and status maps to the app's", () => {
     const compactions = itemExamples.map(read).filter((item) => item.kind === "compaction");
-    expect(compactions.length).toBeGreaterThan(0);
+    expect(compactions.map((item) => `${item.trigger} ${item.status}`)).toEqual([
+      "manual running",
+      "manual done",
+      "auto done",
+      "auto failed",
+      "manual cancelled",
+    ]);
+    expect(compactions.map((server) => timelineItem(server))).toEqual([
+      expect.objectContaining({ automatic: false, status: "running", tokensBefore: null }),
+      expect.objectContaining({
+        automatic: false,
+        status: "done",
+        tokensBefore: 152_300,
+        tokensAfter: 18_400,
+      }),
+      expect.objectContaining({
+        automatic: true,
+        status: "done",
+        tokensBefore: 198_700,
+        tokensAfter: null,
+      }),
+      expect.objectContaining({
+        automatic: true,
+        status: "failed",
+        error: "The agent could not summarise the conversation",
+      }),
+      expect.objectContaining({ automatic: false, status: "cancelled" }),
+    ]);
     for (const server of compactions) {
+      expect(timelineItem(server)).toMatchObject({
+        kind: "compaction",
+        id: server.id,
+        seq: server.seq,
+        rev: server.rev,
+        time: server.time,
+      });
+    }
+    expect(Object.hasOwn(timelineItem(compactions[0]!), "error")).toBe(false);
+  });
+
+  test("a compaction with an unknown trigger or status is an item the app cannot show", () => {
+    const raw = unknownItemExamples
+      .map(({ item }) => item as { kind: string; trigger?: string; status?: string })
+      .filter((item) => item.kind === "compaction");
+    expect(raw.map((item) => `${item.trigger} ${item.status}`)).toEqual([
+      "scheduled done",
+      "manual paused",
+    ]);
+    for (const item of raw) {
+      const server = read(item);
       expect(timelineItem(server)).toStrictEqual({
         id: server.id,
         seq: server.seq,

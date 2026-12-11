@@ -55,6 +55,8 @@ describe("approvals and permissions through a real server", () => {
       agent: "fake",
       text: "approval",
       mode: "ask",
+      model: null,
+      thinkingLevel: null,
     });
     if (started.outcome !== "started") throw new Error(JSON.stringify(started));
     const session = started.session;

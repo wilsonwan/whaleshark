@@ -60,7 +60,15 @@ describe("agents.list", () => {
 
   test("an agent without capabilities still parses, and with them keeps steer", () => {
     expect(agentSchema.parse(entry)).toEqual(entry);
-    const capabilities = { models: false, compact: false, contextUsage: false, steer: true };
+    const capabilities = {
+      models: false,
+      compact: false,
+      contextUsage: false,
+      commands: false,
+      steer: true,
+      images: false,
+      files: false,
+    };
     expect(agentSchema.parse({ ...entry, capabilities: { steer: true, fork: true } })).toEqual({
       ...entry,
       capabilities,
@@ -101,14 +109,43 @@ describe("capabilities", () => {
       models: false,
       compact: false,
       contextUsage: false,
+      commands: false,
       steer: true,
+      images: false,
+      files: false,
     });
   });
 
   test("the new keys are kept when sent", () => {
-    const capabilities = { models: true, compact: true, contextUsage: true, steer: false };
+    const capabilities = {
+      models: true,
+      compact: true,
+      contextUsage: true,
+      commands: true,
+      steer: false,
+      images: true,
+      files: true,
+    };
     expect(agentCapabilitiesSchema.parse(capabilities)).toEqual(capabilities);
     expect(agentCapabilitiesSchema.safeParse({ steer: true, models: "yes" }).success).toBe(false);
+  });
+
+  test("commands is a boolean, kept when sent", () => {
+    expect(agentCapabilitiesSchema.parse({ steer: false, commands: true }).commands).toBe(true);
+    expect(agentCapabilitiesSchema.safeParse({ steer: false, commands: "yes" }).success).toBe(
+      false,
+    );
+  });
+
+  test("the examples hold an agent with commands and one without", () => {
+    const commands = methodExamples["agents.list"].result.flatMap((result) =>
+      agentsListResultSchema
+        .parse(result)
+        .agents.flatMap((agent) =>
+          agent.capabilities === undefined ? [] : [agent.capabilities.commands],
+        ),
+    );
+    expect(commands).toEqual(expect.arrayContaining([true, false]));
   });
 
   test("the examples hold an agent with all three and one with none", () => {

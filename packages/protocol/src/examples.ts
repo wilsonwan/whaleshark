@@ -76,6 +76,27 @@ const queuedSession = (seq: number, id: string, state: string, count: number, ve
   data: { ...sessionData(state, 1765451100000), queue: { count, version } },
 });
 
+const listFields = {
+  unread: false,
+  pinnedAt: null,
+  snoozedUntil: null,
+  archivedAt: null,
+};
+
+const listedSession = (
+  seq: number,
+  id: string,
+  state: string,
+  fields: Partial<Record<keyof typeof listFields, unknown>>,
+  title = "",
+) => ({
+  ...session(seq, id, state, 1765451100000),
+  data: { ...sessionData(state, 1765451100000), title, ...listFields, ...fields },
+});
+
+const archivedAt = 1765537200000;
+const archivedPlace = { at: archivedAt, id: otherSessionId };
+
 const followUpEntry = {
   id: "5f3a9c1e-7d24-4b8a-9e60-1c2d3e4f5a6b",
   kind: "follow-up",
@@ -87,6 +108,38 @@ const steerEntry = {
   kind: "steer",
   text: "Use the existing helper instead",
   at: 1765451102000,
+};
+
+const screenshotId = "4d8c2a6e-91b3-4f70-a5e2-7c1b3d9f0a64";
+const logFileId = "b27e5f19-3c4a-4d86-9e01-6a8d2c4f7b35";
+const screenshot = {
+  id: screenshotId,
+  kind: "image",
+  name: "screenshot.png",
+  size: 183204,
+  mediaType: "image/png",
+};
+const logFile = { id: logFileId, kind: "file", name: "build.log", size: 20971520, mediaType: null };
+const emptyFile = {
+  id: "0e9d8c7b-6a5f-4e3d-8c2b-1a0f9e8d7c6b",
+  kind: "file",
+  name: "empty.txt",
+  size: 0,
+  mediaType: null,
+};
+const attachedEntry = {
+  id: "c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f",
+  kind: "follow-up",
+  text: "Compare it with this log",
+  at: 1765451103000,
+  attachments: [screenshot, logFile],
+};
+const attachmentOnlyEntry = {
+  id: "d4e5f6a7-b8c9-4d0e-9f1a-2b3c4d5e6f7a",
+  kind: "steer",
+  text: "",
+  at: 1765451104000,
+  attachments: [screenshot],
 };
 
 /** Example params and results of `directory.subscribe`. */
@@ -176,6 +229,33 @@ const directorySubscribe = {
         queuedSession(9, otherSessionId, "done", 0, 4),
       ],
     },
+    // A reset with the session list's fields. Archived sessions are left out of a reset.
+    {
+      epoch,
+      seq: 4,
+      reset: true,
+      entities: [
+        { ...machine(3, "workstation"), data: { name: "workstation", archivedSessions: 120 } },
+        project(2, apiId, "api", "/home/ada/code/api"),
+        listedSession(
+          4,
+          sessionId,
+          "done",
+          { unread: true, pinnedAt: 1765451200000 },
+          "Fix the build",
+        ),
+      ],
+    },
+    // A catch-up that holds a session archived after the cursor.
+    {
+      epoch,
+      seq: 12,
+      reset: false,
+      entities: [
+        listedSession(11, otherSessionId, "done", { archivedAt }, "Old spike"),
+        { ...machine(12, "workstation"), data: { name: "workstation", archivedSessions: 121 } },
+      ],
+    },
   ],
 };
 
@@ -251,6 +331,42 @@ const directoryChanged = [
         thinkingLevel: null,
         context: null,
       }),
+    ],
+  },
+  // The user renamed a session and pinned it.
+  {
+    epoch,
+    previous: 21,
+    seq: 22,
+    entities: [listedSession(22, sessionId, "done", { pinnedAt: 1765451200000 }, "Fix the build")],
+  },
+  // A turn ended while the session was snoozed: it woke, and is unread.
+  {
+    epoch,
+    previous: 22,
+    seq: 23,
+    entities: [listedSession(23, sessionId, "error", { unread: true, snoozedUntil: null })],
+  },
+  // The user snoozed a session until the next morning.
+  {
+    epoch,
+    previous: 23,
+    seq: 24,
+    entities: [listedSession(24, otherSessionId, "done", { snoozedUntil: 1765522800000 })],
+  },
+  // The user archived a session: its pin and snooze are cleared, and the machine's count follows.
+  {
+    epoch,
+    previous: 24,
+    seq: 25,
+    entities: [listedSession(25, otherSessionId, "done", { archivedAt }, "Old spike")],
+  },
+  {
+    epoch,
+    previous: 25,
+    seq: 26,
+    entities: [
+      { ...machine(26, "workstation"), data: { name: "workstation", archivedSessions: 1 } },
     ],
   },
 ];
@@ -418,7 +534,15 @@ const agentsList = {
           state: "ready",
           version: "2.1.4",
           message: null,
-          capabilities: { models: false, compact: false, contextUsage: false, steer: false },
+          capabilities: {
+            models: false,
+            compact: false,
+            contextUsage: false,
+            steer: false,
+            images: false,
+            files: false,
+            commands: false,
+          },
         },
         {
           id: "fake",
@@ -426,7 +550,15 @@ const agentsList = {
           state: "ready",
           version: null,
           message: null,
-          capabilities: { models: false, compact: false, contextUsage: false, steer: true },
+          capabilities: {
+            models: false,
+            compact: false,
+            contextUsage: false,
+            steer: true,
+            images: false,
+            files: false,
+            commands: false,
+          },
         },
       ],
     },
@@ -439,7 +571,15 @@ const agentsList = {
           state: "ready",
           version: "2.1.4",
           message: null,
-          capabilities: { models: false, compact: false, contextUsage: false, steer: false },
+          capabilities: {
+            models: false,
+            compact: false,
+            contextUsage: false,
+            steer: false,
+            images: false,
+            files: false,
+            commands: false,
+          },
         },
         {
           id: "fake",
@@ -447,7 +587,67 @@ const agentsList = {
           state: "ready",
           version: null,
           message: null,
-          capabilities: { models: true, compact: true, contextUsage: true, steer: true },
+          capabilities: {
+            models: true,
+            compact: true,
+            contextUsage: true,
+            steer: true,
+            images: false,
+            files: false,
+            commands: false,
+          },
+        },
+      ],
+    },
+    {
+      agents: [
+        {
+          id: "claudecode",
+          name: "Claude Code",
+          state: "ready",
+          version: "2.1.4",
+          message: null,
+          capabilities: {
+            models: false,
+            compact: false,
+            contextUsage: false,
+            steer: false,
+            images: false,
+            files: false,
+            commands: false,
+          },
+        },
+        {
+          id: "fake",
+          name: "Fake agent",
+          state: "ready",
+          version: null,
+          message: null,
+          capabilities: {
+            models: true,
+            compact: true,
+            contextUsage: true,
+            steer: true,
+            images: true,
+            files: true,
+            commands: true,
+          },
+        },
+        {
+          id: "filesonly",
+          name: "Files only",
+          state: "ready",
+          version: null,
+          message: null,
+          capabilities: {
+            models: false,
+            compact: false,
+            contextUsage: false,
+            steer: false,
+            images: false,
+            files: true,
+            commands: false,
+          },
         },
       ],
     },
@@ -537,6 +737,21 @@ const sessionsSetModel = {
 /** Example params and results of `sessions.compact`. */
 const sessionsCompact = { params: [{ session: sessionId }], result: [{}] };
 
+const sessionsCommands = {
+  params: [{ session: sessionId }],
+  result: [
+    {
+      commands: [
+        { name: "review", description: "Review the last change", hint: "<path>" },
+        { name: "summary", description: "Summarise the conversation", hint: null },
+        { name: "release-notes", description: null, hint: null },
+      ],
+      known: true,
+    },
+    { commands: [], known: false },
+  ],
+};
+
 /** Example params and results of `projects.setTrust`. */
 const projectsSetTrust = {
   params: [
@@ -568,14 +783,124 @@ const sessionsSend = {
     { session: sessionId, text: "Add a test for the folder browser", delivery: "start" },
     { session: sessionId, text: "Use the existing helper instead", delivery: "steer" },
     { session: sessionId, text: "Then run the whole suite", delivery: "queue" },
+    { session: sessionId, text: "What is wrong here?", attachments: [screenshotId] },
+    {
+      session: sessionId,
+      text: "Compare it with this log",
+      delivery: "queue",
+      attachments: [screenshotId, logFileId],
+    },
+    { session: sessionId, text: "", attachments: [screenshotId] },
+    { session: sessionId, text: "   ", delivery: "steer", attachments: [logFileId] },
+    { session: sessionId, text: "No attachments", attachments: [] },
   ],
   result: [{}],
+};
+
+/** Example params and results of `sessions.rename`. */
+const sessionsRename = {
+  params: [
+    { session: sessionId, title: "Fix the build" },
+    { session: sessionId, title: "🐋".repeat(100) },
+  ],
+  result: [{}],
+};
+
+/** Example params and results of `sessions.pin`. */
+const sessionsPin = {
+  params: [
+    { session: sessionId, pinned: true },
+    { session: sessionId, pinned: false },
+  ],
+  result: [{}],
+};
+
+/** Example params and results of `sessions.snooze`. */
+const sessionsSnooze = {
+  params: [
+    { session: sessionId, until: 1765522800000 },
+    { session: sessionId, until: null },
+  ],
+  result: [{}],
+};
+
+/** Example params and results of `sessions.archive`. */
+const sessionsArchive = {
+  params: [
+    { session: sessionId, archived: true },
+    { session: sessionId, archived: false },
+  ],
+  result: [{}],
+};
+
+/** Example params and results of `sessions.markRead`. */
+const sessionsMarkRead = {
+  params: [{ session: sessionId }, { session: sessionId, seq: 42 }],
+  result: [{}],
+};
+
+/** Example params and results of `sessions.markUnread`. */
+const sessionsMarkUnread = { params: [{ session: sessionId }], result: [{}] };
+
+const archivedSession = (seq: number, id: string, title: string, at: number) =>
+  listedSession(seq, id, "done", { archivedAt: at }, title);
+
+/** Example params and results of `sessions.archived`. */
+const sessionsArchived = {
+  params: [
+    {},
+    { before: archivedPlace },
+    { query: "build api" },
+    { query: "build api", before: archivedPlace },
+  ],
+  result: [
+    // A page with more to follow.
+    {
+      epoch,
+      sessions: [
+        archivedSession(30, sessionId, "Fix the build", archivedAt + 60_000),
+        archivedSession(30, otherSessionId, "Old spike", archivedAt),
+      ],
+      next: archivedPlace,
+    },
+    // The last page.
+    {
+      epoch,
+      sessions: [archivedSession(31, sessionId, "Fix the build", archivedAt - 60_000)],
+      next: null,
+    },
+    // A search that read its most rows without finding a match: the next call goes on from there.
+    { epoch, sessions: [], next: archivedPlace },
+    { epoch, sessions: [], next: null },
+  ],
+};
+
+/** Example params and results of `sessions.get`. */
+const sessionsGet = {
+  params: [{ sessions: [sessionId] }, { sessions: [sessionId, otherSessionId] }],
+  result: [
+    {
+      epoch,
+      sessions: [archivedSession(32, sessionId, "Fix the build", archivedAt)],
+      missing: [],
+    },
+    {
+      epoch,
+      sessions: [listedSession(32, sessionId, "done", { unread: true })],
+      missing: [otherSessionId],
+    },
+  ],
 };
 
 /** Example params and results of `sessions.queue`. */
 const sessionsQueue = {
   params: [{ session: sessionId }],
-  result: [{ entries: [followUpEntry, steerEntry] }, { entries: [followUpEntry] }, { entries: [] }],
+  result: [
+    { entries: [followUpEntry, steerEntry] },
+    { entries: [followUpEntry] },
+    { entries: [] },
+    { entries: [attachedEntry, attachmentOnlyEntry] },
+  ],
 };
 
 /** Example params and results of `sessions.unqueue`. */
@@ -721,6 +1046,13 @@ const trustDetails = {
  */
 export const itemExamples: readonly unknown[] = [
   { ...envelope(1), kind: "user", text: "Add a test for the folder browser" },
+  {
+    ...envelope(1),
+    kind: "user",
+    text: "What is wrong here?",
+    attachments: [screenshot, logFile],
+  },
+  { ...envelope(1), kind: "user", text: "", attachments: [emptyFile] },
   { ...envelope(2, 4), kind: "thinking", text: "The browser lists folders.", streaming: false },
   {
     ...envelope(3, 9),
@@ -1248,6 +1580,15 @@ const timelineChanged = [
   },
 ];
 
+const attachmentsUpload = {
+  params: [
+    { name: "screenshot.png", size: 183204, transfer: 1 },
+    { name: "build.log", size: 20971520, transfer: 2147483647 },
+    { name: "empty.txt", size: 0, transfer: 7 },
+  ],
+  result: [{ attachment: screenshot }, { attachment: logFile }, { attachment: emptyFile }],
+};
+
 /** A reply with an error, for the examples. */
 const refusal = (id: number, code: string, message: string) => ({
   type: "reply",
@@ -1403,6 +1744,28 @@ const sessionRefusals = [
   ),
   refusal(840, "timed_out", "The agent Fake agent took more than 30 seconds to list its models"),
   refusal(841, "agent_unavailable", "The agent Fake agent is not ready: it is not installed"),
+  refusal(
+    1100,
+    "too_many_sessions",
+    "This machine already has 2,000 sessions that are not archived, its most. Archive some to make room.",
+  ),
+  refusal(1101, "session_archived", "The session is archived, so it cannot be pinned"),
+  refusal(1102, "session_archived", "The session is archived, so it cannot be snoozed"),
+  refusal(
+    1103,
+    "invalid_params",
+    "Invalid params for sessions.rename at params.title: expected 1 to 100 characters once trimmed, with no control character and no unpaired surrogate",
+  ),
+  refusal(
+    1104,
+    "invalid_params",
+    "A session is snoozed until a time after now and at most 366 days after now",
+  ),
+  refusal(
+    1105,
+    "session_busy",
+    "The session is working on a turn, so it cannot be archived until the turn ends",
+  ),
 ];
 
 const gitRefusals = [
@@ -1831,6 +2194,28 @@ const terminalRefusals = [
   refusal(710, "invalid_params", "The transfer 1 is already open on this connection"),
 ];
 
+const attachmentRefusals = [
+  refusal(850, "too_many_uploads", "This connection already has 4 uploads open, its most"),
+  refusal(851, "too_many_uploads", "The server already has 16 uploads open, its most"),
+  refusal(
+    852,
+    "storage_full",
+    "Attachments would take more than 2 GiB on this machine, and none can be removed to make room",
+  ),
+  refusal(853, "storage_full", "The disk is full, so the attachment could not be stored"),
+  refusal(854, "invalid_params", "An image is at most 5 MiB"),
+  refusal(855, "invalid_params", "The upload sent more bytes than it declared"),
+  refusal(856, "invalid_params", "The attachments of a message are at most 50 MiB together"),
+  refusal(857, "invalid_params", `The message names the attachment "${screenshotId}" twice`),
+  refusal(858, "timed_out", "The upload did not send all its bytes within 10 minutes"),
+  refusal(859, "internal", "The attachment could not be written"),
+  refusal(860, "not_found", `No attachment has the id "${screenshotId}"`),
+  refusal(861, "already_sent", `The attachment "${screenshotId}" is already on a message`),
+  refusal(862, "unsupported", 'The agent "claudecode" does not take images'),
+  refusal(863, "unsupported", 'The agent "claudecode" does not take files'),
+  refusal(864, "invalid_params", "The transfer 1 is already open on this connection"),
+];
+
 function requests(method: MethodName, firstId: number, params: readonly unknown[]) {
   return params.map((value, index) => ({
     type: "request",
@@ -1884,6 +2269,14 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.setMode", 600, sessionsSetMode.params),
     ...requests("sessions.queue", 800, sessionsQueue.params),
     ...requests("sessions.unqueue", 810, sessionsUnqueue.params),
+    ...requests("sessions.rename", 1000, sessionsRename.params),
+    ...requests("sessions.pin", 1010, sessionsPin.params),
+    ...requests("sessions.snooze", 1020, sessionsSnooze.params),
+    ...requests("sessions.archive", 1030, sessionsArchive.params),
+    ...requests("sessions.markRead", 1040, sessionsMarkRead.params),
+    ...requests("sessions.markUnread", 1050, sessionsMarkUnread.params),
+    ...requests("sessions.archived", 1060, sessionsArchived.params),
+    ...requests("sessions.get", 1070, sessionsGet.params),
     ...requests("projects.setTrust", 610, projectsSetTrust.params),
     ...requests("settings.update", 620, settingsUpdate.params),
     ...requests("timeline.fetch", 295, timelineFetch.params),
@@ -1906,6 +2299,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("terminals.input", 760, terminalsInput.params),
     ...requests("terminals.resize", 770, terminalsResize.params),
     ...requests("terminals.close", 780, terminalsClose.params),
+    ...requests("attachments.upload", 790, attachmentsUpload.params),
   ],
   reply: [
     { type: "reply", id: 0, result: {} },
@@ -1925,6 +2319,14 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(600, sessionsSetMode.result),
     ...replies(800, sessionsQueue.result),
     ...replies(810, sessionsUnqueue.result),
+    ...replies(1000, sessionsRename.result),
+    ...replies(1010, sessionsPin.result),
+    ...replies(1020, sessionsSnooze.result),
+    ...replies(1030, sessionsArchive.result),
+    ...replies(1040, sessionsMarkRead.result),
+    ...replies(1050, sessionsMarkUnread.result),
+    ...replies(1060, sessionsArchived.result),
+    ...replies(1070, sessionsGet.result),
     ...replies(610, projectsSetTrust.result),
     ...replies(620, settingsUpdate.result),
     ...replies(295, timelineFetch.result),
@@ -1947,6 +2349,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(760, terminalsInput.result),
     ...replies(770, terminalsResize.result),
     ...replies(780, terminalsClose.result),
+    ...replies(790, attachmentsUpload.result),
+    ...attachmentRefusals,
     ...terminalRefusals,
     ...dictationRefusals,
     ...projectRefusals,
@@ -2678,6 +3082,20 @@ const filesSearch = {
   ],
 };
 
+const filesFind = {
+  params: [
+    { target: { project: apiId }, query: "rdme" },
+    { target: { session: sessionId }, query: "src/cli" },
+    { target: { project: apiId }, query: "" },
+  ],
+  result: [
+    { paths: ["README.md", "docs/readme-old/notes.txt"], complete: true },
+    { paths: ["src/client.ts", "src/server/cli.ts", "src/server/client test.ts"], complete: true },
+    { paths: [], complete: true },
+    { paths: ["Makefile", "README.md", "src/index.ts"], complete: false },
+  ],
+};
+
 /** Example params and results of each method in the method table. */
 export const methodExamples: Record<
   MethodName,
@@ -2696,11 +3114,20 @@ export const methodExamples: Record<
   "sessions.setMode": sessionsSetMode,
   "sessions.setModel": sessionsSetModel,
   "sessions.compact": sessionsCompact,
+  "sessions.commands": sessionsCommands,
   "projects.setTrust": projectsSetTrust,
   "settings.update": settingsUpdate,
   "sessions.answer": sessionsAnswer,
   "sessions.queue": sessionsQueue,
   "sessions.unqueue": sessionsUnqueue,
+  "sessions.rename": sessionsRename,
+  "sessions.pin": sessionsPin,
+  "sessions.snooze": sessionsSnooze,
+  "sessions.archive": sessionsArchive,
+  "sessions.markRead": sessionsMarkRead,
+  "sessions.markUnread": sessionsMarkUnread,
+  "sessions.archived": sessionsArchived,
+  "sessions.get": sessionsGet,
   "timeline.fetch": timelineFetch,
   "timeline.subscribe": timelineSubscribe,
   "timeline.unsubscribe": timelineUnsubscribe,
@@ -2715,6 +3142,7 @@ export const methodExamples: Record<
   "files.list": filesList,
   "files.read": filesRead,
   "files.search": filesSearch,
+  "files.find": filesFind,
   "dictation.subscribe": dictationSubscribe,
   "dictation.configure": dictationConfigure,
   "dictation.download": dictationDownload,
@@ -2734,6 +3162,7 @@ export const methodExamples: Record<
   "terminals.input": terminalsInput,
   "terminals.resize": terminalsResize,
   "terminals.close": terminalsClose,
+  "attachments.upload": attachmentsUpload,
 };
 
 /** Example data of each event in the event table. */

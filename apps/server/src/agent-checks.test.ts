@@ -17,7 +17,15 @@ interface Pending {
   reject: (error: unknown) => void;
 }
 
-const noCapabilities = { models: false, compact: false, contextUsage: false, steer: false };
+const noCapabilities = {
+  models: false,
+  compact: false,
+  contextUsage: false,
+  steer: false,
+  images: false,
+  files: false,
+  commands: false,
+};
 
 function adapterWith(
   id: string,

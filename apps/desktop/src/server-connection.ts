@@ -142,6 +142,11 @@ export interface ServerConnectionOptions {
   machine?: string;
   /** The waits. This computer's by default. */
   backoff?: Backoff;
+  /**
+    Gives each connection its number. The app's machines share one, so that a connection's number
+    names it whatever machine it is to. Counts from 1 by default.
+  */
+  nextConnection?: () => number;
 }
 
 type Timer = ReturnType<typeof setTimeout>;
@@ -172,6 +177,12 @@ export function backoffWait(
 }
 
 const encoder = new TextEncoder();
+
+/** Numbers from 1, each given once. */
+export function connectionNumbers(): () => number {
+  let last = 0;
+  return () => ++last;
+}
 
 function callOutcome(error: unknown, machine: string): RequestOutcome {
   if (!(error instanceof CallError)) {
@@ -204,7 +215,7 @@ export class ServerConnection {
   #attempt: Attempt | undefined;
   #wait: Timer | undefined;
   #failures = 0;
-  #connections = 0;
+  #nextConnection: () => number;
   #connectedBefore = false;
   #started = false;
   #closed = false;
@@ -217,6 +228,7 @@ export class ServerConnection {
     this.#machine = options.machine ?? localMachine;
     this.#socket = options.socket;
     this.#backoff = options.backoff ?? localBackoff;
+    this.#nextConnection = options.nextConnection ?? connectionNumbers();
     this.#state = { state: "connecting", socket: this.#socket, machine: this.#machine };
   }
 
@@ -431,7 +443,7 @@ export class ServerConnection {
     // A `bye` read in the same chunk as the hello has already ended the attempt.
     if (this.#attempt !== attempt || attempt.client.end) return;
     clearTimeout(attempt.helloTimer);
-    const connection = ++this.#connections;
+    const connection = this.#nextConnection();
     attempt.connection = connection;
     this.#connectedBefore = true;
     attempt.stableTimer = setTimeout(() => {

@@ -1,7 +1,4 @@
-import java.io.ByteArrayOutputStream
-import java.io.OutputStream
 import javax.inject.Inject
-import org.gradle.process.ProcessExecutionException
 
 plugins {
     alias(libs.plugins.android.application)
@@ -93,46 +90,14 @@ abstract class GenerateDesignTokens : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val sources: ConfigurableFileCollection
     @get:Internal abstract val script: RegularFileProperty
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.NONE)
-    abstract val nodeVersionFile: RegularFileProperty
     @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
     @get:Inject abstract val exec: ExecOperations
 
     @TaskAction
     fun generate() {
-        val required = nodeVersionFile.get().asFile.readText().trim().substringBefore('.').toInt()
-        val installed = installedNodeMajor()
-        if (installed == null || installed < required) {
-            throw GradleException(
-                "Node $required or newer is needed to build the Android app: it reads the design tokens and the protocol examples."
-            )
-        }
         val output =
             outputDirectory.get().file("io/github/wilsonwan/whaleshark/theme/ColorTokens.kt").asFile
         exec.exec { commandLine("node", script.get().asFile.path, output.path) }
-    }
-
-    private fun installedNodeMajor(): Int? {
-        val version = ByteArrayOutputStream()
-        val capped =
-            object : OutputStream() {
-                override fun write(byte: Int) {
-                    if (version.size() < 64) version.write(byte)
-                }
-            }
-        val result =
-            try {
-                exec.exec {
-                    commandLine("node", "--version")
-                    standardOutput = capped
-                    isIgnoreExitValue = true
-                }
-            } catch (_: ProcessExecutionException) {
-                return null
-            }
-        if (result.exitValue != 0) return null
-        return version.toString().trim().removePrefix("v").substringBefore('.').toIntOrNull()
     }
 }
 
@@ -151,7 +116,7 @@ androidComponents.onVariants { variant ->
                     exclude("*.test.ts")
                 },
             )
-            nodeVersionFile = repository.file(".node-version")
+            dependsOn(":checkNodeVersion")
         }
     variant.sources.kotlin?.addGeneratedSourceDirectory(
         generate,

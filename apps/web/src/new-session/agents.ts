@@ -1,36 +1,100 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useConnection, type Agent, type SessionSource } from "../sessions/data";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
+import {
+  noCapabilities,
+  useConnection,
+  type Agent,
+  type AgentCapabilities,
+  type SessionSource,
+} from "../sessions/data";
 
 export type AgentList =
   | { status: "loading" }
   | { status: "failed"; message: string }
   | { status: "listed"; agents: readonly Agent[] };
 
+interface AgentStore {
+  list: AgentList;
+  known: readonly Agent[] | null;
+  latest: number;
+  listeners: Set<() => void>;
+}
+
+const stores = new WeakMap<SessionSource, AgentStore>();
+
+function storeOf(source: SessionSource): AgentStore {
+  let store = stores.get(source);
+  if (!store) {
+    store = { list: { status: "loading" }, known: null, latest: 0, listeners: new Set() };
+    stores.set(source, store);
+  }
+  return store;
+}
+
+function publish(store: AgentStore, next: Partial<Pick<AgentStore, "list" | "known">>) {
+  Object.assign(store, next);
+  for (const listener of store.listeners) listener();
+}
+
+function listAgents(source: SessionSource) {
+  const store = storeOf(source);
+  const listing = ++store.latest;
+  publish(store, { list: { status: "loading" } });
+  void source.listAgents().then((outcome) => {
+    if (listing !== store.latest) return;
+    if (outcome.ok) {
+      publish(store, { list: { status: "listed", agents: outcome.value }, known: outcome.value });
+    } else {
+      publish(store, { list: { status: "failed", message: outcome.failure.message } });
+    }
+  });
+}
+
 export function useAgentList(source: SessionSource): { list: AgentList; reload: () => void } {
-  const [list, setList] = useState<AgentList>({ status: "loading" });
-  const latest = useRef(0);
+  const store = storeOf(source);
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      store.listeners.add(listener);
+      return () => {
+        store.listeners.delete(listener);
+      };
+    },
+    [store],
+  );
+  const list = useSyncExternalStore(
+    subscribe,
+    () => store.list,
+    () => store.list,
+  );
+  const reload = useCallback(() => listAgents(source), [source]);
+  return { list, reload };
+}
+
+export function useListAgentsWhenShown(source: SessionSource, shown: string) {
   const connection = useConnection();
   const connected =
     connection.source === "server" && connection.state.state === "connected"
       ? connection.state.connection
       : null;
-  const reload = useCallback(() => {
-    const listing = ++latest.current;
-    setList({ status: "loading" });
-    void source.listAgents().then((outcome) => {
-      if (listing !== latest.current) return;
-      setList(
-        outcome.ok
-          ? { status: "listed", agents: outcome.value }
-          : { status: "failed", message: outcome.failure.message },
-      );
-    });
-  }, [source]);
   useEffect(() => {
-    reload();
-    return () => {
-      latest.current++;
-    };
-  }, [reload, connected]);
-  return { list, reload };
+    listAgents(source);
+  }, [source, shown, connected]);
+}
+
+/** An agent of the last listing that succeeded, or null when none has or the agent is not in it. */
+export function knownAgent(source: SessionSource, id: string): Agent | null {
+  return storeOf(source).known?.find((agent) => agent.id === id) ?? null;
+}
+
+/** What the agent offers. Nothing, until a listing has said so. */
+export function capabilitiesOf(source: SessionSource, id: string): AgentCapabilities {
+  return knownAgent(source, id)?.capabilities ?? noCapabilities;
+}
+
+export function useKnownAgent(source: SessionSource, id: string): Agent | null {
+  useAgentList(source);
+  return knownAgent(source, id);
+}
+
+export function useCapabilities(source: SessionSource, id: string): AgentCapabilities {
+  return useKnownAgent(source, id)?.capabilities ?? noCapabilities;
 }

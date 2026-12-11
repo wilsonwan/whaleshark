@@ -1,5 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
+import { noCapabilities } from "../sessions/data";
 import { App } from "../App";
 import { getDraft } from "../composer/drafts";
 import { showView } from "../history/history";
@@ -28,6 +29,7 @@ const agent = (
   version: null,
   message: state === "ready" ? null : (message ?? `${id} cannot run`),
   modes,
+  capabilities: noCapabilities,
 });
 
 const quiet: MockOptions = { agent: { reply: () => [], followUp: () => [] } };
@@ -296,7 +298,13 @@ describe("the agent picker", () => {
     await waitFor(() => expect(fake.waiting().filter((m) => m === "agents.list")).toHaveLength(2));
     const [older, newer] = fake.requests.filter((request) => request.method === "agents.list");
     const reply = (request: typeof older, agents: Agent[]) =>
-      act(() => request!.resolve({ outcome: "result", connection: 1, result: { agents } }));
+      act(() =>
+        request!.resolve({
+          outcome: "result",
+          connection: 1,
+          result: { agents: agents.map(({ capabilities: _none, ...listed }) => listed) },
+        }),
+      );
     reply(newer, [agent("new")]);
     reply(older, [agent("old")]);
     act(() =>
@@ -378,7 +386,14 @@ describe("the permission mode picker", () => {
       await listed();
       expect(queryModePicker()).toBeNull();
       await user.type(field(), "Go{Enter}");
-      expect(starts).toHaveBeenCalledWith({ project: "p1", agent: "a", text: "Go", mode: null });
+      expect(starts).toHaveBeenCalledWith({
+        project: "p1",
+        agent: "a",
+        text: "Go",
+        mode: null,
+        model: null,
+        thinkingLevel: null,
+      });
     },
   );
 
@@ -393,6 +408,8 @@ describe("the permission mode picker", () => {
       agent: "a",
       text: "Go",
       mode: "accept-edits",
+      model: null,
+      thinkingLevel: null,
     });
   });
 });
@@ -423,6 +440,8 @@ describe("sending", () => {
       agent: "b",
       text: "Add a test\nnow",
       mode: "full-access",
+      model: null,
+      thinkingLevel: null,
     });
   });
 

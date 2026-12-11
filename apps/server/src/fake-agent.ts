@@ -28,6 +28,7 @@ const eventTypes = new Set([
   "request-withdrawn",
   "message-taken",
   "context",
+  "commands",
 ]);
 
 export interface FakeOptions {
@@ -47,7 +48,15 @@ export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
     id: "fake",
     name: fakeAuthor,
     permissionModes: fakeModes.map((mode) => ({ mode, enforcedBy: "agent" })),
-    capabilities: { models: true, compact: true, contextUsage: true, steer: true },
+    capabilities: {
+      models: true,
+      compact: true,
+      contextUsage: true,
+      steer: true,
+      images: true,
+      files: true,
+      commands: true,
+    },
     tools: "http",
     check: async () => ({ state: "ready", version: null }),
     async listModels(listing) {
@@ -140,10 +149,12 @@ export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
         agent.write(`${JSON.stringify({ type: "tools", url: tools.url, token: tools.token })}\n`);
       }
       return {
-        startTurn: (text) => agent.write(`${JSON.stringify({ type: "turn", text })}\n`),
+        startTurn: (text, attachments) =>
+          agent.write(`${JSON.stringify({ type: "turn", text, attachments })}\n`),
         compact: () => agent.write(`${JSON.stringify({ type: "compact" })}\n`),
         interrupt: () => agent.write(`${JSON.stringify({ type: "interrupt" })}\n`),
-        steer: (key, text) => agent.write(`${JSON.stringify({ type: "steer", key, text })}\n`),
+        steer: (key, text, attachments) =>
+          agent.write(`${JSON.stringify({ type: "steer", key, text, attachments })}\n`),
         answer: (key, answer) =>
           agent.write(`${JSON.stringify({ type: "answer", key, answer })}\n`),
         setMode: (next: PermissionMode) =>

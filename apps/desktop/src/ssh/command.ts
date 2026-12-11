@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { checkEntry, type MachineEntry } from "./entry";
+import { checkEntry, sshHost, type MachineEntry } from "./entry";
+import { runLimited, type Spawn } from "./run-limited";
 
 /**
   The remote command, the same for every machine: fixed text with nothing from the entry in it. It
@@ -61,7 +62,7 @@ export function sshArguments(
         ? []
         : ["-i", identityFile.startsWith("~/") ? join(home, identityFile.slice(2)) : identityFile]),
       "--",
-      host,
+      sshHost(host),
       remoteCommand,
     ],
   };
@@ -89,4 +90,25 @@ export function sshSpawnOptions(env: NodeJS.ProcessEnv) {
     stdio: ["pipe", "pipe", "pipe"] as ["pipe", "pipe", "pipe"],
     env: sshEnvironment(env),
   };
+}
+
+const parentDeathLauncher = ["setpriv", "--pdeathsig", "KILL", "--"];
+
+/**
+  What to start `ssh` through so that the kernel kills it when the app dies, however the app dies:
+  util-linux's `setpriv`, which becomes `ssh` with the same process id. Empty where `setpriv` is
+  missing or has no such option, as on macOS.
+*/
+export async function endsWithApp(
+  env: NodeJS.ProcessEnv,
+  spawn?: Spawn,
+): Promise<readonly string[]> {
+  const [program = "", ...args] = parentDeathLauncher;
+  const run = await runLimited(program, [...args, "true"], {
+    timeoutMs: 5_000,
+    maxBytes: 1024,
+    env,
+    spawn,
+  });
+  return run.kind === "done" && run.exitCode === 0 ? parentDeathLauncher : [];
 }

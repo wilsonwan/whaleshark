@@ -18,7 +18,7 @@ export type StateBody =
   /** Hellos exchanged and the majors match. */
   | {
       state: "connected";
-      /** Grows by one with each connection. */
+      /** Names this connection among all the app has made, to any machine. Later ones are higher. */
       connection: number;
       server: ServerApp;
       /** The server's protocol major. */

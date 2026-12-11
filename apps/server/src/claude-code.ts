@@ -131,7 +131,15 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
   return {
     id: claudeCodeId,
     name: claudeCodeName,
-    capabilities: { models: false, compact: false, contextUsage: false, steer: false },
+    capabilities: {
+      models: false,
+      compact: false,
+      contextUsage: false,
+      steer: false,
+      images: false,
+      files: false,
+      commands: false,
+    },
     listModels: async () => [],
     permissionModes: [
       { mode: "ask", enforcedBy: "agent" },

@@ -1,4 +1,5 @@
 import { isIPv4, isIPv6 } from "node:net";
+import { sshHost } from "./entry";
 import { runLimited, type Spawn } from "./run-limited";
 
 export const describeTimeoutMs = 5_000;
@@ -67,7 +68,7 @@ export function configArguments(target: HostTarget): string[] {
     ...(target.port === undefined ? [] : ["-p", String(target.port)]),
     ...(target.user === undefined ? [] : ["-l", target.user]),
     "--",
-    target.host,
+    sshHost(target.host),
   ];
 }
 

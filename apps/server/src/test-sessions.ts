@@ -6,6 +6,7 @@ import {
   type PermissionMode,
 } from "@whaleshark/protocol";
 import type {
+  AdapterAttachment,
   AdapterEvent,
   AdapterOpenOptions,
   AgentAdapter,
@@ -14,7 +15,9 @@ import type {
   ReportedModel,
 } from "./adapter.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
+import { Attachments, type AttachmentsOptions } from "./attachments/attachments.ts";
 import type { SessionClock } from "./timeline.ts";
+import type { DatabaseSync } from "node:sqlite";
 
 export class MemoryProcesses implements AgentProcessRecorder {
   readonly pids = new Set<number>();
@@ -26,6 +29,24 @@ export class MemoryProcesses implements AgentProcessRecorder {
   remove(pid: number): void {
     this.pids.delete(pid);
   }
+}
+
+export function testAttachments(
+  db: DatabaseSync,
+  clock: SessionClock,
+  options: Partial<AttachmentsOptions> = {},
+): Attachments {
+  return new Attachments({
+    db,
+    dataDir: "/srv/whaleshark",
+    uid: process.getuid?.() ?? 1000,
+    log: () => {},
+    clock,
+    fail: (error) => {
+      throw error;
+    },
+    ...options,
+  });
 }
 
 /** A clock whose time moves only when a test moves it, and that runs timers in time order. */
@@ -46,6 +67,19 @@ export class TestClock implements SessionClock {
 
   clearTimeout(handle: unknown): void {
     this.#timers.delete(handle as number);
+  }
+
+  get pending(): number {
+    return this.#timers.size;
+  }
+
+  /**
+   * Moves the time on without running a timer; timers keep their distance ahead, as Node's do
+   * after a machine sleeps.
+   */
+  jump(ms: number): void {
+    this.time += ms;
+    for (const timer of this.#timers.values()) timer.at += ms;
   }
 
   /** Moves time on, running each timer that falls due, in the order they fall due. */
@@ -78,9 +112,11 @@ export const fullAccessOnly: readonly OfferedMode[] = [
 export interface Opened {
   options: AdapterOpenOptions;
   turns: string[];
+  turnAttachments: (readonly AdapterAttachment[])[];
   interrupts: number;
   answers: { key: string; answer: Answer }[];
   steers: { key: string; text: string }[];
+  steerAttachments: Map<string, readonly AdapterAttachment[]>;
   closes: number;
   switches: PermissionMode[];
   modelSwitches: { model: string | null; thinkingLevel: string | null }[];
@@ -147,7 +183,16 @@ export function testAdapter(
     id,
     name: "Test agent",
     permissionModes: offered,
-    capabilities: { steer: true, models: true, compact: true, contextUsage: true, ...capabilities },
+    capabilities: {
+      steer: true,
+      models: true,
+      compact: true,
+      contextUsage: true,
+      images: true,
+      files: true,
+      commands: false,
+      ...capabilities,
+    },
     check: async () => ({ state: "ready", version: null }),
     async listModels(options) {
       listings.push(options);
@@ -161,9 +206,11 @@ export function testAdapter(
       const record: Opened = {
         options,
         turns: [],
+        turnAttachments: [],
         interrupts: 0,
         answers: [],
         steers: [],
+        steerAttachments: new Map(),
         closes: 0,
         switches: [],
         modelSwitches: [],
@@ -171,9 +218,10 @@ export function testAdapter(
       };
       opened.push(record);
       return {
-        startTurn(text) {
+        startTurn(text, attachments) {
           if (failures.turn) throw failures.turn;
           record.turns.push(text);
+          record.turnAttachments.push(attachments);
           return failures.holdTurn;
         },
         interrupt() {
@@ -182,8 +230,9 @@ export function testAdapter(
         answer(key, answer) {
           record.answers.push({ key, answer });
         },
-        steer(key, text) {
+        steer(key, text, attachments) {
           record.steers.push({ key, text });
+          record.steerAttachments.set(key, attachments);
         },
         setMode(mode) {
           record.switches.push(mode);

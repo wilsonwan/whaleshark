@@ -41,6 +41,10 @@ export function session(
     snoozedUntil: null,
     archivedAt: null,
     lastActivity: T0 - minute,
+    queue: { count: 0, version: 0 },
+    model: null,
+    thinkingLevel: null,
+    context: null,
     ...fields,
   } as Session;
 }

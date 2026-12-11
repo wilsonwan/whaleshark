@@ -2,7 +2,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { FakeSocket } from "../fake-socket";
-import { ServerConnection, sshBackoff, type ServerEvent } from "../server-connection";
+import { ServerConnection, connectionNumbers, sshBackoff, type ServerEvent } from "../server-connection";
 import type { ConnectionState } from "../server-state";
 import type { MachineEntry } from "./entry";
 import { MachineRegistry, saveFailedMessage } from "./machines";
@@ -53,6 +53,7 @@ function setup(options: Options = {}) {
   }
   const store = new FailingStore(folder);
   const sockets = new Map<string, FakeSocket[]>();
+  const nextConnection = connectionNumbers();
   const connection = (machineId: string, socket: string, ssh: boolean) =>
     new ServerConnection({
       socket,
@@ -60,6 +61,7 @@ function setup(options: Options = {}) {
       backoff: ssh ? sshBackoff : undefined,
       app: { name: "whaleshark-desktop", version: "0.0.0" },
       random: () => 0,
+      nextConnection,
       openCarrier: (events) => {
         const fake = new FakeSocket(events);
         sockets.set(machineId, [...(sockets.get(machineId) ?? []), fake]);

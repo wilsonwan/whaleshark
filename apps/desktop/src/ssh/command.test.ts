@@ -1,6 +1,8 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, test } from "vite-plus/test";
-import { forcedOptions, remoteCommand, sshArguments, sshEnvironment } from "./command";
-import { entry } from "./test-support";
+import { endsWithApp, forcedOptions, remoteCommand, sshArguments, sshEnvironment } from "./command";
+import { entry, temporaryFolder } from "./test-support";
 
 const control = "/run/user/1000/whaleshark-app/0123456789ab.ctl";
 
@@ -70,6 +72,11 @@ describe("the ssh arguments", () => {
     expect(absolute).toMatchObject({ args: expect.arrayContaining(["-i", "/k/id"]) });
   });
 
+  test("pass an IPv6 address without its brackets, which ssh cannot resolve", () => {
+    const result = sshArguments({ ...entry, host: "[fd00::1]" }, control) as { args: string[] };
+    expect(result.args.slice(-3, -1)).toEqual(["--", "fd00::1"]);
+  });
+
   test("put test-only arguments before everything else", () => {
     const result = sshArguments(entry, control, { extraArgs: ["-F", "/tmp/config"] });
     expect(result).toMatchObject({ ok: true });
@@ -132,5 +139,30 @@ describe("the environment of ssh", () => {
       PATH: "/bin",
     });
     expect(given.SSH_ASKPASS).toBe("/x");
+  });
+});
+
+describe("the program that becomes ssh", () => {
+  test.each([
+    ["is there", "exit 0", ["setpriv", "--pdeathsig", "KILL", "--"]],
+    ["does not know the option", "exit 1", []],
+  ])("when setpriv %s", async (_case, script, expected) => {
+    const { path, remove } = await temporaryFolder();
+    try {
+      writeFileSync(join(path, "setpriv"), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+      expect(await endsWithApp({ PATH: path })).toEqual(expected);
+    } finally {
+      await remove();
+    }
+  });
+
+  test("is none when setpriv is missing", async () => {
+    const { path, remove } = await temporaryFolder();
+    try {
+      mkdirSync(join(path, "empty"));
+      expect(await endsWithApp({ PATH: join(path, "empty") })).toEqual([]);
+    } finally {
+      await remove();
+    }
   });
 });

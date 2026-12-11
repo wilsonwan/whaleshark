@@ -5,6 +5,8 @@ import {
   agentsModelsParamsSchema,
   agentsModelsResultSchema,
 } from "./agents.ts";
+import { attachmentsUploadParamsSchema, attachmentsUploadResultSchema } from "./attachments.ts";
+import { sessionsCommandsParamsSchema, sessionsCommandsResultSchema } from "./commands.ts";
 import {
   dictationAudioParamsSchema,
   dictationAudioResultSchema,
@@ -41,6 +43,8 @@ import {
   filesListResultSchema,
   filesReadParamsSchema,
   filesReadResultSchema,
+  filesFindParamsSchema,
+  filesFindResultSchema,
   filesSearchParamsSchema,
   filesSearchResultSchema,
 } from "./files.ts";
@@ -69,16 +73,32 @@ import {
 import {
   sessionsAnswerParamsSchema,
   sessionsAnswerResultSchema,
+  sessionsArchiveParamsSchema,
+  sessionsArchiveResultSchema,
+  sessionsArchivedParamsSchema,
+  sessionsArchivedResultSchema,
   sessionsCompactParamsSchema,
   sessionsCompactResultSchema,
+  sessionsGetParamsSchema,
+  sessionsGetResultSchema,
+  sessionsMarkReadParamsSchema,
+  sessionsMarkReadResultSchema,
+  sessionsMarkUnreadParamsSchema,
+  sessionsMarkUnreadResultSchema,
+  sessionsPinParamsSchema,
+  sessionsPinResultSchema,
   sessionsQueueParamsSchema,
   sessionsQueueResultSchema,
+  sessionsRenameParamsSchema,
+  sessionsRenameResultSchema,
   sessionsSendParamsSchema,
   sessionsSendResultSchema,
   sessionsSetModeParamsSchema,
   sessionsSetModeResultSchema,
   sessionsSetModelParamsSchema,
   sessionsSetModelResultSchema,
+  sessionsSnoozeParamsSchema,
+  sessionsSnoozeResultSchema,
   sessionsStartParamsSchema,
   sessionsStartResultSchema,
   sessionsStopParamsSchema,
@@ -174,6 +194,11 @@ export const methods = {
   },
   /** Starts a turn in which the agent compacts the session's conversation. */
   "sessions.compact": { params: sessionsCompactParamsSchema, result: sessionsCompactResultSchema },
+  /** Gives the slash commands a session's agent reported last. */
+  "sessions.commands": {
+    params: sessionsCommandsParamsSchema,
+    result: sessionsCommandsResultSchema,
+  },
   /** Answers a session's open request, or dismisses its questions. */
   "sessions.answer": { params: sessionsAnswerParamsSchema, result: sessionsAnswerResultSchema },
   /** Stops a session's running turn. */
@@ -182,6 +207,31 @@ export const methods = {
   "sessions.queue": { params: sessionsQueueParamsSchema, result: sessionsQueueResultSchema },
   /** Removes a follow-up from a session's queue. */
   "sessions.unqueue": { params: sessionsUnqueueParamsSchema, result: sessionsUnqueueResultSchema },
+  /** Sets a session's title, as the user's own. */
+  "sessions.rename": { params: sessionsRenameParamsSchema, result: sessionsRenameResultSchema },
+  /** Pins or unpins a session. */
+  "sessions.pin": { params: sessionsPinParamsSchema, result: sessionsPinResultSchema },
+  /** Snoozes a session until a time, or wakes it. */
+  "sessions.snooze": { params: sessionsSnoozeParamsSchema, result: sessionsSnoozeResultSchema },
+  /** Archives or unarchives a session. */
+  "sessions.archive": { params: sessionsArchiveParamsSchema, result: sessionsArchiveResultSchema },
+  /** Marks a session read, or read up to the timeline `seq` the client has shown. */
+  "sessions.markRead": {
+    params: sessionsMarkReadParamsSchema,
+    result: sessionsMarkReadResultSchema,
+  },
+  /** Marks a session unread, as the user's own mark. */
+  "sessions.markUnread": {
+    params: sessionsMarkUnreadParamsSchema,
+    result: sessionsMarkUnreadResultSchema,
+  },
+  /** Lists the archived sessions, newest archived first, a page at a time, and finds them by words. */
+  "sessions.archived": {
+    params: sessionsArchivedParamsSchema,
+    result: sessionsArchivedResultSchema,
+  },
+  /** Reads sessions by id, archived or not. */
+  "sessions.get": { params: sessionsGetParamsSchema, result: sessionsGetResultSchema },
   /** Reads a page of a session's timeline. */
   "timeline.fetch": { params: timelineFetchParamsSchema, result: timelineFetchResultSchema },
   /**
@@ -222,6 +272,8 @@ export const methods = {
    * A newer search on the same connection ends this one with `superseded`.
    */
   "files.search": { params: filesSearchParamsSchema, result: filesSearchResultSchema },
+  /** Finds the files of a working folder whose paths match what the user typed. */
+  "files.find": { params: filesFindParamsSchema, result: filesFindResultSchema },
   /** Gives the dictation state, and starts sending each later one as a `dictation.changed` event. */
   "dictation.subscribe": {
     params: dictationSubscribeParamsSchema,
@@ -295,6 +347,14 @@ export const methods = {
   "terminals.resize": { params: terminalsResizeParamsSchema, result: terminalsResizeResultSchema },
   /** Hangs up a terminal's shell and removes the terminal. */
   "terminals.close": { params: terminalsCloseParamsSchema, result: terminalsCloseResultSchema },
+  /**
+   * Uploads an attachment: its bytes follow the request in data frames of its transfer, and the
+   * reply comes once they are all stored.
+   */
+  "attachments.upload": {
+    params: attachmentsUploadParamsSchema,
+    result: attachmentsUploadResultSchema,
+  },
 } as const satisfies Record<string, MethodSpec>;
 
 export type MethodName = keyof typeof methods;

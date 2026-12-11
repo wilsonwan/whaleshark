@@ -2,7 +2,7 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { ServerConnection, sshBackoff } from "../server-connection";
 import { sshCarrier } from "./carrier";
-import { sshEnvironment } from "./command";
+import { endsWithApp, sshEnvironment } from "./command";
 import { describeMachine } from "./describe";
 import type { MachineEntry } from "./entry";
 import type { RegistryOptions } from "./machines";
@@ -24,6 +24,8 @@ export interface SshLinkOptions {
   instance?: string;
   log: (line: string) => void;
   random?: () => number;
+  /** See `ServerConnectionOptions.nextConnection`. */
+  nextConnection?: () => number;
   /** Tests only: `-F <config>` and the like, put before the forced options of every `ssh` run. */
   extraArgs?: readonly string[];
   spawn?: Spawn;
@@ -54,6 +56,7 @@ export function sshLinks(options: SshLinkOptions): SshLinks {
     const made = ensurePrivateFolder(folder, uid);
     return made.ok ? controlPathFor(folder, id) : made;
   };
+  const launcher = endsWithApp(env, spawn);
   const tailnet = { env, extraArgs: options.extraArgs, spawn };
   return {
     gate,
@@ -65,6 +68,7 @@ export function sshLinks(options: SshLinkOptions): SshLinks {
           control,
           hint: (target: MachineEntry) => tailnetHint(target, tailnet),
           spawn,
+          launcher: () => launcher,
           env: options.env,
           extraArgs: options.extraArgs,
           home: options.home ?? homedir(),
@@ -76,6 +80,7 @@ export function sshLinks(options: SshLinkOptions): SshLinks {
         app: options.app,
         log: options.log,
         random: options.random,
+        nextConnection: options.nextConnection,
       }),
     describe: (entry) => describeMachine(entry, tailnet),
   };

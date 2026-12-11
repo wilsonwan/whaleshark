@@ -21,7 +21,7 @@ let env: NodeJS.ProcessEnv;
 beforeEach(async () => {
   ({ path: root, remove } = await temporaryFolder());
   bin = writeStandInSsh(join(root, "bin"));
-  env = { PATH: `${bin}:/usr/bin:/bin` };
+  env = { PATH: bin };
 });
 afterEach(() => remove());
 
@@ -31,7 +31,7 @@ function tailscale(text: string) {
   const program = join(bin, "tailscale");
   writeFileSync(
     program,
-    `#!/bin/sh\necho "$@" > ${join(root, "tailscale-args")}\ncat ${join(root, "status.json")}\n`,
+    `#!/bin/sh\necho "$@" > ${join(root, "tailscale-args")}\n/bin/cat ${join(root, "status.json")}\n`,
   );
   chmodSync(program, 0o755);
 }
@@ -147,6 +147,11 @@ describe("the tailnet hint", () => {
     expect(await tailnetHint(target, { env })).toContain("is a Tailscale address");
   });
 
+  test("asks ssh about an IPv6 address without its brackets", async () => {
+    await tailnetHint({ host: "[2001:db8::1]" }, { env });
+    expect(standInCalls(bin).map((call) => call.args)).toEqual([["-G", "--", "2001:db8::1"]]);
+  });
+
   test("reads at most 64 KiB of ssh -G's output", async () => {
     expect(describeMaxBytes).toBe(64 * 1024);
     setStandIn(bin, { config: `identityfile ${"x".repeat(60_000)}\nhostname 100.64.0.9\n` });
@@ -175,7 +180,7 @@ describe("the time limits", () => {
 
   test("tailscale that never answers is ended after 5 seconds, and the address message is given", async () => {
     const program = join(bin, "tailscale");
-    writeFileSync(program, "#!/bin/sh\nexec sleep 1000\n");
+    writeFileSync(program, "#!/bin/sh\nexec /bin/sleep 1000\n");
     chmodSync(program, 0o755);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {

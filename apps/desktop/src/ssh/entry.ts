@@ -141,6 +141,11 @@ export function checkEntry(
   return { ok: true, entry };
 }
 
+/** The host as `ssh` takes it: an IPv6 address without the brackets, which `ssh` cannot resolve. */
+export function sshHost(host: string): string {
+  return host.startsWith("[") ? host.slice(1, -1) : host;
+}
+
 /** The address for people: `ssh://[user@]host[:port]`, as entered. */
 export function endpointOf(entry: Pick<MachineEntry, "host" | "user" | "port">): string {
   return `ssh://${entry.user ? `${entry.user}@` : ""}${entry.host}${entry.port === undefined ? "" : `:${entry.port}`}`;

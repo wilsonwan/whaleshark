@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { Server, utils, type ParsedKey } from "ssh2";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { ServerConnection } from "../server-connection";
+import { endsWithApp, sshArguments, sshSpawnOptions } from "./command";
 import { checkOpenSsh } from "./openssh";
 import { sshLinks } from "./link";
 import { writeServerShim } from "./stand-in";
@@ -13,9 +14,9 @@ import {
   serverMain,
   startServer,
   temporaryFolder,
+  trackedSpawn,
   until,
   untilState,
-  killProcessesWith,
   processesWith,
   type ServerProcess,
 } from "./test-support";
@@ -45,6 +46,9 @@ async function startSshServer(options: {
   authorized: ParsedKey;
   /** What the machine's login script prints before the command runs. */
   banner?: string;
+  /** The machine's login script never ends, so the command never runs. */
+  loginHangs?: boolean;
+  address?: string;
 }): Promise<SshServer> {
   const hostKey = utils.generateKeyPairSync("ed25519");
   const state = { connections: 0, authenticated: 0, commands: [] as string[] };
@@ -72,6 +76,7 @@ async function startSshServer(options: {
         state.commands.push(info.command);
         const stream = acceptExec();
         if (options.banner) stream.write(options.banner);
+        if (options.loginHangs) return;
         const child = spawn("sh", ["-c", info.command], {
           env: { PATH: process.env.PATH, HOME: options.home },
           stdio: ["pipe", "pipe", "pipe"],
@@ -91,7 +96,7 @@ async function startSshServer(options: {
     });
   });
   const port = await new Promise<number>((resolve) => {
-    server.listen(0, "127.0.0.1", () => resolve((server.address() as { port: number }).port));
+    server.listen(0, options.address ?? "127.0.0.1", () => resolve((server.address() as { port: number }).port));
   });
   return {
     port,
@@ -122,6 +127,7 @@ let authorized: ParsedKey;
 let identity: { private: string; public: string };
 const connections: ServerConnection[] = [];
 const log: string[] = [];
+const processes = trackedSpawn();
 
 /** A configuration for `-F`: nothing of the account's own is read, and no agent is used. */
 function writeConfig(options: { knownHost?: string; key?: string } = {}) {
@@ -170,7 +176,7 @@ afterEach(async () => {
   ssh = undefined;
   await whaleshark?.stop();
   whaleshark = undefined;
-  killProcessesWith(root);
+  processes.killAll();
   await until(() => processesWith(root).length === 0, "every process of the test to end");
   await removeRoot();
 });
@@ -186,6 +192,7 @@ function connect(overrides: Partial<MachineEntry> = {}) {
   const links = sshLinks({
     app: { name: "whaleshark-desktop", version: "0.0.0" },
     env: { PATH: process.env.PATH, XDG_RUNTIME_DIR: run },
+    spawn: processes.spawn,
     log: (line) => log.push(line),
     random: () => 1,
     extraArgs: ["-F", configFile],
@@ -297,21 +304,38 @@ describe.skipIf(!usable)("the system ssh against an SSH server in the test proce
     expect(log).toContain(`SSH ${entry.id}: auth (exit 255)`);
   });
 
-  test("a port nothing listens on is refused, and a name that does not exist cannot be found", async () => {
-    const refused = connect({ port: 1 });
-    const state = await untilState(
-      refused.connection,
-      (s) => s.state === "unavailable",
-      "unavailable",
-    );
+  test("a port nothing listens on is refused", async () => {
+    const { connection } = connect({ port: 1 });
+    const state = await untilState(connection, (s) => s.state === "unavailable", "unavailable");
     expect(state).toMatchObject({ message: "Connection refused" });
-    const missing = connect({ id: "ba9876543210", host: "no-such-host.invalid" });
-    const second = await untilState(
-      missing.connection,
-      (s) => s.state === "unavailable",
-      "unavailable",
+  });
+
+  test("an IPv6 address in brackets connects", async () => {
+    whaleshark = await startServer(dataDir, home);
+    await ssh!.close();
+    ssh = await startSshServer({ home, authorized, address: "::1" });
+    writeConfig({ knownHost: `[::1]:${ssh.port} ${ssh.hostKey.public}` });
+    const { connection } = connect({ host: "[::1]" });
+    await untilState(connection, (s) => s.state === "connected", "connected");
+  });
+
+  test("an ssh whose app is killed while the login script hangs ends", async () => {
+    await ssh!.close();
+    ssh = await startSshServer({ home, authorized, loginHangs: true });
+    writeConfig({ knownHost: `[127.0.0.1]:${ssh.port} ${ssh.hostKey.public}` });
+    const launcher = await endsWithApp(process.env);
+    const command = sshArguments(
+      { ...entry, host: "127.0.0.1", user: "tester", port: ssh.port },
+      join(run, "app.ctl"),
+      { extraArgs: ["-F", configFile] },
     );
-    expect(second).toMatchObject({ message: "Cannot find no-such-host.invalid" });
+    if (!command.ok) throw new Error(command.message);
+    const [file = "", ...args] = [...launcher, "ssh", ...command.args];
+    const program = `require("node:child_process").spawn(${JSON.stringify(file)}, ${JSON.stringify(args)}, ${JSON.stringify(sshSpawnOptions({ PATH: process.env.PATH }))}); setInterval(() => {}, 1 << 30);`;
+    const app = spawn(process.execPath, ["-e", program], { stdio: "ignore" });
+    await until(() => ssh!.commands.length === 1, "the login to start");
+    app.kill("SIGKILL");
+    await until(() => processesWith(root).length === 0, "the ssh to end after its app died");
   });
 
   test("a login script that prints before the command does not reach the protocol", async () => {

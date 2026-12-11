@@ -15,6 +15,7 @@ import { AgentChecks } from "./agent-checks.ts";
 import { AgentModels } from "./agent-models.ts";
 import { AgentModes, checkAdapterModes } from "./agent-modes.ts";
 import { AgentEnvironments, userShell, type EnvironmentReader } from "./agent-environment.ts";
+import { Attachments, type AttachmentLimits, type WriteBytes } from "./attachments/attachments.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Clock, Transfers } from "./connection.ts";
 import { createDictationHandlers, type DictationHandlerOptions } from "./dictation/handlers.ts";
@@ -25,6 +26,7 @@ import { GitReader } from "./git.ts";
 import { gitRunner } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
 import { GitWriter, GitWriteSlots } from "./git-write.ts";
+import type { Machine } from "./machine.ts";
 import { MethodError } from "./method-error.ts";
 import { Projects } from "./projects.ts";
 import { RawLog } from "./raw-log.ts";
@@ -34,6 +36,7 @@ import { systemFiles } from "./files-system.ts";
 import { worktreeFolder, Worktrees } from "./worktrees.ts";
 import { createTerminalHandlers } from "./terminals/handlers.ts";
 import { hostLaunch } from "./terminals/launch.ts";
+import { archivedSessionCount } from "./session-store.ts";
 import { Terminals } from "./terminals/terminals.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 import type { ToolEntry } from "./tools/catalogue.ts";
@@ -90,6 +93,8 @@ export interface ServerParts {
   processes: AgentProcessRecorder;
   /** Must already be listening. */
   tools: Pick<ToolsEndpoint, "serve">;
+  /** Not started: the handlers start it before they put anything else in the directory. */
+  machine: Pick<Machine, "start" | "setArchivedSessions">;
 }
 
 /** What the handlers are built with, apart from the running server's parts. */
@@ -119,6 +124,7 @@ export interface HandlerOptions {
   serviceManager?: boolean;
   /** Excludes `find_tools`. An entry that breaks a catalogue rule fails the start. */
   tools: readonly ToolEntry[];
+  attachments?: { limits?: AttachmentLimits; write?: WriteBytes };
 }
 
 /** The handlers of the project methods, with the projects they serve. */
@@ -163,6 +169,7 @@ export function createProjectHandlers(
 }
 
 export function createHandlers(parts: ServerParts, options: HandlerOptions): Handlers {
+  parts.machine.start(archivedSessionCount(parts.db));
   checkAdapterModes(options.adapters);
   const modes = new AgentModes(options.adapters, parts.log);
   const settings = new Settings({ db: parts.db, directory: parts.directory, log: parts.log });
@@ -193,6 +200,15 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     clock: sessionClock,
     log: parts.log,
   });
+  const attachments = new Attachments({
+    db: parts.db,
+    dataDir: parts.dataDir,
+    uid: parts.uid,
+    log: parts.log,
+    clock: sessionClock,
+    fail: parts.fail,
+    ...options.attachments,
+  });
   const sessionTools = parts.tools.serve({
     catalogue: catalogueOf(options.tools),
     sessions: () => sessions,
@@ -216,6 +232,9 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     maxQueued: options.maxQueued ?? maxQueued,
     models,
     clock: sessionClock,
+    attachments,
+    archivedCount: (count) => parts.machine.setArchivedSessions(count),
+    closeTerminals: (id) => closeSessionTerminals(terminals, id, parts.log),
   });
   const runGit = gitRunner({ environment: () => environments.get(), clock: sessionClock });
   const gitTargets = new GitTargets({ db: parts.db, projects });
@@ -269,7 +288,10 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
   sessions.recover();
   projects.load();
   sessions.load();
+  closeArchivedTerminals(terminals, sessions, parts.log).catch(parts.fail);
+  attachments.start();
   parts.onStop(async () => {
+    attachments.stop();
     terminals.stop();
     await sessions.close();
     rawLog.close();
@@ -296,11 +318,20 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     "sessions.setMode": (params) => sessions.setMode(params),
     "sessions.setModel": (params) => sessions.setModel(params),
     "sessions.compact": (params) => sessions.compact(params),
+    "sessions.commands": (params) => sessions.commands(params),
     "sessions.send": (params) => sessions.send(params),
     "sessions.stop": (params) => sessions.stop(params),
     "sessions.answer": (params) => sessions.answer(params),
     "sessions.queue": (params) => sessions.queue(params),
     "sessions.unqueue": (params) => sessions.unqueue(params),
+    "sessions.rename": (params) => sessions.rename(params),
+    "sessions.pin": (params) => sessions.pin(params),
+    "sessions.snooze": (params) => sessions.snooze(params),
+    "sessions.archive": (params) => sessions.archive(params),
+    "sessions.markRead": (params) => sessions.markRead(params),
+    "sessions.markUnread": (params) => sessions.markUnread(params),
+    "sessions.archived": (params) => sessions.archivedPage(params),
+    "sessions.get": (params) => sessions.read(params),
     "projects.setTrust": (params) => {
       if (projects.setTrust(params.project, params.trust)) sessions.trustChanged(params.project);
       return {};
@@ -346,11 +377,13 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     "git.push": (params) => gitWriter.push(params),
     "files.list": (params) => files.list(params),
     "files.read": (params) => files.read(params),
+    "files.find": (params) => files.find(params),
     "worktrees.bases": (params) => worktrees.bases(params),
     "projects.setWorktreeSettings": (params) => {
       projects.setWorktreeSettings(params);
       return {};
     },
+    "attachments.upload": (params, call) => attachments.upload(params, call.transfers),
     "files.search": async (params, call) => {
       const search = new AbortController();
       call.subscribe(searchStream, () =>
@@ -363,6 +396,36 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
       }
     },
   };
+}
+
+async function closeSessionTerminals(
+  terminals: Terminals,
+  session: string,
+  log: (line: string) => void,
+): Promise<void> {
+  await terminals.settled();
+  for (const terminal of terminals.list({ session })) {
+    await terminals.close(terminal.id).catch((error: unknown) => {
+      log(
+        `Cannot close terminal ${terminal.id} of archived session ${session}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
+  }
+}
+
+async function closeArchivedTerminals(
+  terminals: Terminals,
+  sessions: Sessions,
+  log: (line: string) => void,
+): Promise<void> {
+  await terminals.settled();
+  const archived = new Set(
+    terminals
+      .list()
+      .flatMap(({ target }) => (target.session === undefined ? [] : [target.session]))
+      .filter((session) => sessions.isArchived(session)),
+  );
+  for (const session of archived) await closeSessionTerminals(terminals, session, log);
 }
 
 const searchStream = "files.search";

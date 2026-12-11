@@ -7,6 +7,8 @@
  * It holds no logic for any real agent.
  */
 
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type { Answer, PermissionMode, QuestionAnswer } from "@whaleshark/protocol";
 import { maxOpenRequests } from "./requests.ts";
 
@@ -78,6 +80,24 @@ export interface Player {
   contextTokens(): number;
   /** Makes the conversation as small as a compaction leaves it. */
   compacted(): void;
+  /** The attachments of the message that started the turn. */
+  attachments: readonly FakeAttachment[];
+}
+
+export interface FakeAttachment {
+  kind: string;
+  name: string;
+  size: number;
+  path: string;
+}
+
+export function attachmentLines(attachments: readonly FakeAttachment[]): string {
+  return attachments
+    .map(({ kind, name, size, path }) => {
+      const digest = createHash("sha256").update(readFileSync(path)).digest("hex");
+      return `${kind} ${name} ${size} ${digest}`;
+    })
+    .join("\n");
 }
 
 export type Script = (player: Player) => Promise<void>;
@@ -178,9 +198,15 @@ function pieces(text: string, size: number): string[] {
   return result;
 }
 
-export async function takeSteered(player: Player, key: string, text: string): Promise<void> {
+export async function takeSteered(
+  player: Player,
+  key: string,
+  text: string,
+  attachments: readonly FakeAttachment[],
+): Promise<void> {
   await player.emit({ type: "message-taken", key });
-  await Item.add(player, agent(`Steered: ${text}`, false));
+  const lines = attachments.length > 0 ? `\n${attachmentLines(attachments)}` : "";
+  await Item.add(player, agent(`Steered: ${text}${lines}`, false));
 }
 
 const done = { type: "turn-ended", outcome: "done" };
@@ -428,11 +454,68 @@ export function settingsText(opened: { mode: string; trusted: boolean }, now: st
   return `Opened in ${opened.mode}, ${opened.trusted ? "trusted" : "not trusted"}. Now in ${now}.`;
 }
 
+export const fakeCommands = [
+  { name: "review", description: "Review the last change", hint: "<path>" },
+  { name: "summary", description: "Summarise the conversation", hint: null },
+  { name: "echo", description: "Repeat the arguments", hint: "<text>" },
+] as const;
+
+export const addedCommand = {
+  name: "added",
+  description: "A command the list gained",
+  hint: null,
+} as const;
+
+export const validCommandsInBadList = 600;
+
+export function badCommands(): Record<string, unknown>[] {
+  return [
+    { name: "has space", description: null, hint: null },
+    { name: "long", description: "d".repeat(2000), hint: null },
+    { name: "same", description: null, hint: null },
+    { name: "same", description: "A second command with the same name", hint: null },
+    ...Array.from({ length: validCommandsInBadList }, (_, index) => ({
+      name: `valid-${index + 1}`,
+      description: null,
+      hint: null,
+    })),
+  ];
+}
+
+export const reviewReply = "Reviewing the last change.";
+export const summaryReply = "The conversation so far is short.";
+export const echoNothingReply = "There is nothing to repeat.";
+
+export function slashScript(text: string): Script | undefined {
+  const trimmed = text.trim();
+  const [first = ""] = trimmed.split(/\s+/u);
+  const reply =
+    (words: string): Script =>
+    async (player) => {
+      await Item.add(player, agent(words, false));
+      await player.emit(done);
+    };
+  if (first === "/review") return reply(reviewReply);
+  if (first === "/summary") return reply(summaryReply);
+  if (first !== "/echo") return undefined;
+  return reply(trimmed.slice(first.length).trim() || echoNothingReply);
+}
+
 export const floodRequests = maxOpenRequests + 1;
 
 export const withdrawAfterMs = 1000;
 
 export const scripts: Record<string, Script> = {
+  async "commands-change"(player) {
+    await player.emit({ type: "commands", commands: [...fakeCommands, addedCommand] });
+    await Item.add(player, agent("The commands changed.", false));
+    await player.emit(done);
+  },
+  async "commands-bad"(player) {
+    await player.emit({ type: "commands", commands: badCommands() });
+    await Item.add(player, agent("The commands are reported.", false));
+    await player.emit(done);
+  },
   async default(player) {
     const [first = "", ...rest] = defaultThinking;
     const thinking = await Item.add(player, { kind: "thinking", text: first, streaming: true });
@@ -579,6 +662,11 @@ export const scripts: Record<string, Script> = {
 
   async slow(player) {
     await slow(player);
+  },
+
+  async attachments(player) {
+    await Item.add(player, agent(attachmentLines(player.attachments), false));
+    await player.emit(done);
   },
 
   async steps(player) {

@@ -93,6 +93,8 @@ export interface SshCarrierDeps {
   /** The second line of an `unavailable` message, for a tailnet host. */
   hint: (entry: MachineEntry) => Promise<string | undefined>;
   spawn: Spawn;
+  /** A program and its arguments that replace themselves with `ssh`. None when empty. */
+  launcher?: () => Promise<readonly string[]>;
   env: NodeJS.ProcessEnv;
   /** Arguments before the forced options, for tests only. */
   extraArgs?: readonly string[];
@@ -150,12 +152,16 @@ class SshRun implements Carrier {
     });
     if (!command.ok)
       return this.#fail("invalid-entry", { state: "unavailable", message: command.message });
-    // A new `ssh` never starts while the one before it is still exiting.
+    const [program = "ssh", ...args] = [
+      ...((await this.#deps.launcher?.()) ?? []),
+      "ssh",
+      ...command.args,
+    ];
     await previous;
     if (this.#closed) return this.#resolveExited();
     let child: ChildProcess;
     try {
-      child = this.#deps.spawn("ssh", command.args, sshSpawnOptions(this.#deps.env));
+      child = this.#deps.spawn(program, args, sshSpawnOptions(this.#deps.env));
     } catch (error) {
       return this.#fail("spawn", {
         state: "unavailable",
@@ -327,7 +333,7 @@ export function sshCarrier(deps: SshCarrierDeps): OpenCarrier {
   let last: Promise<void> = Promise.resolve();
   return (events) => {
     const run = new SshRun(deps, events, last);
-    last = run.exited;
+    last = Promise.all([last, run.exited]).then(() => {});
     return run;
   };
 }

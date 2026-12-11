@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { dataDirFromArgs, displayPath, socketPathFor } from "./data-dir";
 import { windowOpenHandler } from "./links";
 import { installMachinesBridge, installServerBridge } from "./server-bridge";
-import { ServerConnection } from "./server-connection";
+import { ServerConnection, connectionNumbers } from "./server-connection";
 import { installSmokeChecks } from "./smoke";
 import { killRunningSsh } from "./ssh/carrier";
 import { sshLinks } from "./ssh/link";
@@ -19,38 +19,37 @@ const smoke = process.argv.includes("--smoke");
 const smokeUserData = app.commandLine.getSwitchValue("smoke-user-data");
 if (smoke && smokeUserData) app.setPath("userData", smokeUserData);
 
-// One connection to the server for the life of the app, opened before the window loads. The
-// app never starts a server, and never creates or removes the data folder or the socket.
+// The app never starts a server, and never creates or removes the data folder or the socket.
 const home = homedir();
 const socketPath = socketPathFor(dataDirOrQuit());
 const shownSocket = displayPath(socketPath, home);
 const log = (line: string) => console.error(line);
+const nextConnection = connectionNumbers();
 const connection = new ServerConnection({
   openCarrier: socketCarrier(socketPath, shownSocket),
   socket: shownSocket,
   app: { name: "whaleshark-desktop", version: app.getVersion() },
   log,
+  nextConnection,
 });
 const links = sshLinks({
   app: { name: "whaleshark-desktop", version: app.getVersion() },
   env: process.env,
   log,
+  nextConnection,
 });
-// One link per machine, this computer's first, each opened before the window loads.
 const registry = new MachineRegistry({
   local: connection,
   store: new MachineStore(app.getPath("userData")),
   gate: links.gate,
   connect: links.connect,
   describe: links.describe,
-  // Electron has no event for it: the registry reads this on a timer.
+  // Electron has no event for a change of this, and refuses to read it before the app is ready.
   online: () => !app.isReady() || net.online,
   log,
 });
 registry.start();
-// Quitting never waits on the server or on an ssh: every link is ended.
 app.on("will-quit", () => registry.close());
-// An ssh that ignores SIGTERM is killed as the process ends: no wait for it is possible then.
 process.on("exit", killRunningSsh);
 
 /** The data folder from the command line. A switch with no path ends the app with code 2. */

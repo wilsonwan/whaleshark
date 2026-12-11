@@ -1,6 +1,19 @@
 import type { Answer } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
-import { fakeModes, scripts, takeSteered, type Player } from "./fake-scripts.ts";
+import {
+  addedCommand,
+  badCommands,
+  echoNothingReply,
+  fakeCommands,
+  fakeModes,
+  reviewReply,
+  scripts,
+  slashScript,
+  summaryReply,
+  takeSteered,
+  validCommandsInBadList,
+  type Player,
+} from "./fake-scripts.ts";
 
 type Event = Record<string, unknown>;
 
@@ -26,7 +39,7 @@ function play(
     answer: async () => options.answer ?? { kind: "approval", choice: "once" },
     take: async () => {
       for (let text = kept.shift(); text !== undefined; text = kept.shift()) {
-        await takeSteered(player, `steer-${text}`, text);
+        await takeSteered(player, `steer-${text}`, text, []);
       }
     },
     hasSteered: () => kept.length > 0,
@@ -36,8 +49,9 @@ function play(
     model: () => ({ model: null, thinkingLevel: null }),
     contextTokens: () => 0,
     compacted: () => {},
+    attachments: [],
   };
-  const run = scripts[name]?.(player);
+  const run = (scripts[name] ?? slashScript(name))?.(player);
   if (run === undefined) throw new Error(`No script ${name}`);
   return run.then(() => ({
     events,
@@ -201,5 +215,43 @@ describe("the late-steer script", () => {
     const { sleeps, events } = await play("late-steer", "full-access");
     expect(sleeps).toBe(120);
     expect(events.at(-1)).toEqual({ type: "turn-ended", outcome: "done" });
+  });
+});
+
+describe("the commands scripts", () => {
+  test("commands-change reports the three commands and a fourth, replies, and ends the turn", async () => {
+    const { events, items } = await play("commands-change", "full-access");
+    expect(events[0]).toEqual({ type: "commands", commands: [...fakeCommands, addedCommand] });
+    expect(items).toHaveLength(1);
+    expect(events.at(-1)).toEqual({ type: "turn-ended", outcome: "done" });
+  });
+
+  test("commands-bad reports a bad name, a long description, two of one name and 600 valid ones, and ends the turn", async () => {
+    const { events } = await play("commands-bad", "full-access");
+    const reported = events[0]?.commands as Record<string, unknown>[];
+    expect(events[0]?.type).toBe("commands");
+    expect(reported).toHaveLength(validCommandsInBadList + 4);
+    expect(reported).toEqual(badCommands());
+    expect(events.at(-1)).toEqual({ type: "turn-ended", outcome: "done" });
+  });
+});
+
+describe("a message whose first word is one of the fake's commands", () => {
+  test.each([
+    ["/echo hello", "hello"],
+    ["/echo   two  words ", "two  words"],
+    ["/echo", echoNothingReply],
+    ["/review src/a.ts", reviewReply],
+    ["/summary", summaryReply],
+  ])("%s replies %s and ends the turn", async (text, reply) => {
+    const { items, events } = await play(text, "full-access");
+    expect(items).toEqual([expect.objectContaining({ kind: "agent", text: reply })]);
+    expect(events.at(-1)).toEqual({ type: "turn-ended", outcome: "done" });
+  });
+
+  test("other text plays no slash script", () => {
+    expect(slashScript("echo hello")).toBeUndefined();
+    expect(slashScript("/other")).toBeUndefined();
+    expect(slashScript("/echoes")).toBeUndefined();
   });
 });

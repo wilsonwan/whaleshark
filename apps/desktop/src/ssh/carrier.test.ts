@@ -106,6 +106,14 @@ describe("starting ssh", () => {
     expect(spawned[0]?.args.slice(0, 2)).toEqual(["-F", "/tmp/c"]);
   });
 
+  test("starts ssh through the launcher, with the same arguments", async () => {
+    const { run, spawned } = setup({ launcher: async () => ["become", "--now"] });
+    await run();
+    const expected = sshArguments(entry, "/run/ws/0123456789ab.ctl", { home: "/home/u" });
+    expect(spawned[0]?.command).toBe("become");
+    expect(spawned[0]?.args).toEqual(["--now", "ssh", ...(expected as { args: string[] }).args]);
+  });
+
   test("reads the entry at the time it starts, so an edit reaches the next attempt", async () => {
     let current = entry;
     const { run, spawned } = setup({ entry: () => current });
@@ -659,6 +667,21 @@ describe("one ssh at a time for a machine", () => {
     await settle();
     expect(spawned).toHaveLength(1);
     child.end(9);
+    await settle();
+    expect(spawned).toHaveLength(2);
+  });
+
+  test("a run closed before its ssh started does not let the next overtake an earlier one", async () => {
+    const { start, spawned } = setup();
+    const first = start();
+    await settle();
+    spawned[0]!.child.endsOn = [];
+    first.close();
+    start().close();
+    start();
+    await settle();
+    expect(spawned).toHaveLength(1);
+    spawned[0]!.child.end(null, "SIGKILL");
     await settle();
     expect(spawned).toHaveLength(2);
   });

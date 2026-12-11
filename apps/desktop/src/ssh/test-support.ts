@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { readdirSync, readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -94,8 +94,8 @@ export function fakeSpawn(): { spawn: Spawn; spawned: Spawned[] } {
 }
 
 export interface ServerProcess {
-  stop(): Promise<void>;
   /** Stops it with SIGTERM and waits for it to be gone. */
+  stop(): Promise<void>;
   child: ChildProcess;
 }
 
@@ -157,18 +157,21 @@ export function isAlive(pid: number): boolean {
   }
 }
 
-/** Ends every process whose command line holds the text, which is how tests leave none behind. */
-export function killProcessesWith(text: string): void {
-  for (const name of readdirSync("/proc")) {
-    if (!/^\d+$/.test(name) || Number(name) === process.pid) continue;
-    try {
-      const line = readFileSync(`/proc/${name}/cmdline`, "utf8");
-      const environ = readFileSync(`/proc/${name}/environ`, "utf8");
-      if (line.includes(text) || environ.includes(text)) process.kill(Number(name), "SIGKILL");
-    } catch {
-      // Gone, or not ours to read.
-    }
-  }
+/** A real `spawn` that keeps each process it starts, so that a test ends only its own. */
+export function trackedSpawn() {
+  const children: ChildProcess[] = [];
+  const tracked = (command: string, args: string[], options: SpawnOptions) => {
+    const child = spawn(command, args, options);
+    children.push(child);
+    return child;
+  };
+  return {
+    spawn: tracked as unknown as Spawn,
+    childOf: (pid: number) => children.find((child) => child.pid === pid)!,
+    killAll: () => {
+      for (const child of children.splice(0)) child.kill("SIGKILL");
+    },
+  };
 }
 
 /** The processes whose command line or environment holds the text. */

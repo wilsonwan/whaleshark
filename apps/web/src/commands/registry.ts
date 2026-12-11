@@ -1,3 +1,4 @@
+import { canCompact } from "../agent-line/compact";
 import { showFailure } from "../composer/failures";
 import { composerOf, focusComposer } from "../composer/focus";
 import {
@@ -14,6 +15,7 @@ import {
 import { canGoBack, canGoForward, goBack, goForward, showView } from "../history/history";
 import { pickerAvailable } from "../machines/current";
 import { openPicker } from "../machines/picker";
+import { capabilitiesOf } from "../new-session/agents";
 import { newSessionKey } from "../new-session/memory";
 import { getAppearance, setAppearance } from "../theme/appearance";
 import { toggleBottom, toggleSidebar, toggleTools } from "../layout/layout";
@@ -174,6 +176,26 @@ export const commands: readonly Command[] = [
       if (!opened) return;
       const { id } = opened.session;
       void opened.source.stop(id).then((outcome) => {
+        if (!outcome.ok) showFailure(id, outcome.failure.message);
+      });
+    },
+  },
+  {
+    id: "session.compact",
+    title: "Compact the conversation",
+    words: ["session", "summarise", "summarize", "context", "shrink", "reduce"],
+    available: () => {
+      const opened = openedSession();
+      return (
+        opened !== null &&
+        canCompact(opened.session, capabilitiesOf(opened.source, opened.session.agent))
+      );
+    },
+    run: () => {
+      const opened = openedSession();
+      if (!opened) return;
+      const { id } = opened.session;
+      void opened.source.compact(id).then((outcome) => {
         if (!outcome.ok) showFailure(id, outcome.failure.message);
       });
     },

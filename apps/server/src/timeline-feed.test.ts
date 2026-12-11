@@ -17,7 +17,7 @@ import { Directory } from "./directory.ts";
 import { idleCloseMs, maxQueued, maxSessions, Sessions } from "./sessions.ts";
 import type { StoredItem } from "./session-store.ts";
 import { memoryDatabase, setupConnection, setupHandlers } from "./test-connection.ts";
-import { MemoryProcesses, TestClock, testAdapter } from "./test-sessions.ts";
+import { MemoryProcesses, TestClock, testAdapter, testAttachments } from "./test-sessions.ts";
 import { batchMs } from "./timeline.ts";
 import { splitBatch } from "./timeline-feed.ts";
 
@@ -59,6 +59,7 @@ function setup() {
     maxQueued,
     models: { checkChoice: async () => {} },
     clock,
+    attachments: testAttachments(db, clock),
   });
   sessions.load();
   const start = () => sessions.start({ project: projectId, agent: "test" }).session.id;

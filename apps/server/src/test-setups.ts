@@ -22,6 +22,7 @@ import { idleCloseMs, maxSessions } from "./sessions.ts";
 import {
   editorAdapter,
   approverAdapter,
+  commanderAdapter,
   loudAdapter,
   missingAdapter,
   modesAdapter,
@@ -78,6 +79,7 @@ export const testAgents: readonly AgentAdapter[] = [
   editorAdapter,
   approverAdapter,
   strayAdapter,
+  commanderAdapter,
 ];
 
 export const shortIdleMs = 300;
@@ -100,6 +102,10 @@ const noSessions = () => {
   throw new Error("This test setup has no sessions table");
 };
 
+const noAttachments = () => {
+  throw new Error("This test setup has no attachments table");
+};
+
 const noSettings = () => {
   throw new Error("This test setup has no settings table");
 };
@@ -115,49 +121,63 @@ const noProjects = () => {
  * The handlers of a setup whose migrations are not the real ones after migration 1. Its database
  * has no projects table, so it reads no projects and answers no project method.
  */
-const storageOnlyHandlers = (parts: ServerParts): Handlers => ({
-  ...directoryHandlers(parts.directory),
-  ...createDictationHandlers(parts, fakeDictation).handlers,
-  "folders.list": noProjects,
-  "projects.add": noProjects,
-  "projects.rename": noProjects,
-  "projects.setTrust": noProjects,
-  "settings.update": noSettings,
-  "agents.list": noAgents,
-  "agents.models": noAgents,
-  "sessions.start": noSessions,
-  "sessions.setMode": noSessions,
-  "sessions.setModel": noSessions,
-  "sessions.compact": noSessions,
-  "sessions.send": noSessions,
-  "sessions.stop": noSessions,
-  "sessions.answer": noSessions,
-  "sessions.queue": noSessions,
-  "sessions.unqueue": noSessions,
-  "timeline.fetch": noSessions,
-  "timeline.subscribe": noSessions,
-  "timeline.unsubscribe": noSessions,
-  "git.status": noProjects,
-  "git.diff": noProjects,
-  "git.stage": noProjects,
-  "git.unstage": noProjects,
-  "git.commit": noProjects,
-  "git.fetch": noProjects,
-  "git.pull": noProjects,
-  "git.push": noProjects,
-  "files.list": noProjects,
-  "files.read": noProjects,
-  "worktrees.bases": noProjects,
-  "projects.setWorktreeSettings": noProjects,
-  "terminals.list": noProjects,
-  "terminals.create": noProjects,
-  "terminals.attach": noProjects,
-  "terminals.detach": noProjects,
-  "terminals.input": noProjects,
-  "terminals.resize": noProjects,
-  "terminals.close": noProjects,
-  "files.search": noProjects,
-});
+const storageOnlyHandlers = (parts: ServerParts): Handlers => {
+  parts.machine.start();
+  return {
+    ...directoryHandlers(parts.directory),
+    ...createDictationHandlers(parts, fakeDictation).handlers,
+    "folders.list": noProjects,
+    "projects.add": noProjects,
+    "projects.rename": noProjects,
+    "projects.setTrust": noProjects,
+    "settings.update": noSettings,
+    "agents.list": noAgents,
+    "agents.models": noAgents,
+    "sessions.start": noSessions,
+    "sessions.setMode": noSessions,
+    "sessions.setModel": noSessions,
+    "sessions.compact": noSessions,
+    "sessions.commands": noSessions,
+    "sessions.send": noSessions,
+    "sessions.stop": noSessions,
+    "sessions.answer": noSessions,
+    "sessions.queue": noSessions,
+    "sessions.unqueue": noSessions,
+    "sessions.rename": noSessions,
+    "sessions.pin": noSessions,
+    "sessions.snooze": noSessions,
+    "sessions.archive": noSessions,
+    "sessions.markRead": noSessions,
+    "sessions.markUnread": noSessions,
+    "sessions.archived": noSessions,
+    "sessions.get": noSessions,
+    "timeline.fetch": noSessions,
+    "timeline.subscribe": noSessions,
+    "timeline.unsubscribe": noSessions,
+    "git.status": noProjects,
+    "git.diff": noProjects,
+    "git.stage": noProjects,
+    "git.unstage": noProjects,
+    "git.commit": noProjects,
+    "git.fetch": noProjects,
+    "git.pull": noProjects,
+    "git.push": noProjects,
+    "files.list": noProjects,
+    "files.read": noProjects,
+    "worktrees.bases": noProjects,
+    "projects.setWorktreeSettings": noProjects,
+    "terminals.list": noProjects,
+    "terminals.create": noProjects,
+    "terminals.attach": noProjects,
+    "terminals.detach": noProjects,
+    "terminals.input": noProjects,
+    "terminals.resize": noProjects,
+    "terminals.close": noProjects,
+    "files.search": noProjects,
+    "attachments.upload": noAttachments,
+    "files.find": noProjects,
+  };
+};
 
 const [first] = migrations;
 if (first === undefined) throw new Error("The real list of migrations is empty");
@@ -316,6 +336,17 @@ function withAdapters(adapters: readonly AgentAdapter[]): ServerSetup {
   };
 }
 
+function diskFull(): number {
+  throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+}
+
+export const filesOnlyAdapter: AgentAdapter = {
+  ...fakeAdapter,
+  id: "filesonly",
+  name: "Files only",
+  capabilities: { ...fakeAdapter.capabilities, images: false },
+};
+
 export const refusedModel = {
   id: `${refusedModelPrefix}fake`,
   name: "Refused",
@@ -424,6 +455,23 @@ export const testSetups: Record<string, ServerSetup> = {
       }),
     hostName: systemHostName,
   },
+  "disk-full": {
+    migrations,
+    handlers: (parts) =>
+      createHandlers(parts, {
+        maxProjects,
+        maxSessions,
+        idleCloseMs,
+        checkCacheMs,
+        adapters: testAgents,
+        environment: serverEnvironmentReader,
+        dictation: fakeDictation,
+        tools: testTools(),
+        attachments: { write: diskFull },
+      }),
+    hostName: systemHostName,
+  },
+  "files-only": withAdapters([fakeAdapter, filesOnlyAdapter]),
   idle: {
     migrations,
     handlers: (parts) =>
@@ -461,6 +509,8 @@ export const testSetups: Record<string, ServerSetup> = {
   "real-six": withMigrations(migrations.slice(0, 6)),
   "real-seven": withMigrations(migrations.slice(0, 7)),
   "real-eight": withMigrations(migrations.slice(0, 8)),
+  "real-nine": withMigrations(migrations.slice(0, 9)),
+  "real-ten": withMigrations(migrations.slice(0, 10)),
   // The same, on a database that can grow by only 64 pages: a disk that fills while a turn runs.
   "full-disk": {
     migrations,

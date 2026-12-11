@@ -6,6 +6,8 @@ import type {
   AgentCapabilities,
   AgentState,
   Answer,
+  AttachmentKind,
+  ImageMediaType,
   OfferedMode,
   PermissionMode,
 } from "@whaleshark/protocol";
@@ -117,8 +119,12 @@ export interface AdapterTools {
 
 /** A session as an adapter holds it. */
 export interface AdapterSession {
-  /** Starts a turn with the user's text. The server calls it only when no turn runs. */
-  startTurn(text: string): void | Promise<void>;
+  /**
+   * Starts a turn with the user's text and the message's attachments, in the order sent. The
+   * server calls it only when no turn runs, and with attachments only of the kinds the adapter's
+   * capabilities have.
+   */
+  startTurn(text: string, attachments: readonly AdapterAttachment[]): void | Promise<void>;
   /**
    * Starts a turn that compacts the conversation, reported as a `compaction` item. The server
    * calls it only for an adapter whose capabilities have `compact`, only when no turn runs.
@@ -130,13 +136,14 @@ export interface AdapterSession {
    */
   interrupt(): void;
   /**
-   * Hands the user's text to the agent, to be taken into the running turn, and reports
+   * Hands the user's text and the message's attachments, as `startTurn` takes them, to the
+   * agent, to be taken into the running turn, and reports
    * `message-taken` with the key once the agent took it. The server calls it only for an adapter
    * whose capabilities have `steer`, only while a turn runs and after `startTurn`, and at most once
    * per key. It never throws. A turn whose adapter declares `steer` ends normally only once the
    * agent has finished with every message handed to it in the turn.
    */
-  steer(key: string, text: string): void;
+  steer(key: string, text: string, attachments: readonly AdapterAttachment[]): void;
   /**
    * Hands a person's answer to a request the adapter reported, by its key, to the agent. The
    * server calls it at most once per request, only while the request is open, and only after the
@@ -167,6 +174,22 @@ export interface AdapterSession {
   close(): Promise<void>;
 }
 
+/**
+ * An attachment of a message, as the server hands it to an adapter. Its file stays at `path` at
+ * least until the turn that received it ends; an adapter does not rely on it after that.
+ */
+export interface AdapterAttachment {
+  kind: AttachmentKind;
+  /** For people and for the agent: it holds no `/` and no control character. */
+  name: string;
+  /** For an image, its media type, read from its bytes. For a file, `null`. */
+  mediaType: ImageMediaType | null;
+  /** In bytes. */
+  size: number;
+  /** The absolute path of its stored file. */
+  path: string;
+}
+
 export type ModeSwitch =
   | { outcome: "switched" }
   | { outcome: "refused"; text: string }
@@ -191,6 +214,9 @@ export type ReportedTurnEnd =
   | { outcome: "failed"; error: string }
   /** The agent ended the turn after an interrupt. */
   | { outcome: "interrupted" };
+
+/** A command as an adapter reports it, checked by the server against the protocol's schema. */
+export type ReportedCommand = Readonly<Record<string, unknown>>;
 
 /** What an adapter reports, as one ordered stream per session. */
 export type AdapterEvent =
@@ -226,5 +252,11 @@ export type AdapterEvent =
    */
   | { type: "context"; used: number; limit: number }
   | { type: "message-taken"; key: string }
+  /**
+   * The agent's whole list of slash commands: each report replaces the one before. Only an adapter
+   * whose capabilities have `commands` reports it, at any time its agent's process is open, in a
+   * turn or not.
+   */
+  | { type: "commands"; commands: readonly ReportedCommand[] }
   /** The agent's process ended. The adapter session can do nothing more. */
   | { type: "exited"; code: number | null; signal: string | null };
