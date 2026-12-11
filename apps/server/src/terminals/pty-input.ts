@@ -1,7 +1,6 @@
 import { write } from "node:fs";
 import type { SessionClock } from "../timeline.ts";
 
-/** How long a write waits before it tries again when the pseudo-terminal takes nothing. */
 const retryMs = 10;
 
 /**

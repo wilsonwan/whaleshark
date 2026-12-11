@@ -15,7 +15,6 @@ export function terminalTitle(text: string): string | null {
   return count === 0 ? null : title;
 }
 
-/** C0 and C1 controls, DEL, and the bidirectional marks, embeddings, overrides and isolates. */
 function hidden(code: number): boolean {
   return (
     code <= 0x1f ||

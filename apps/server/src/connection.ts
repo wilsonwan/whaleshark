@@ -54,10 +54,7 @@ function encodeEvent<N extends EventName>(name: N, data: EventData<N>): Uint8Arr
   return bytes;
 }
 
-/**
- * The data transfers of one connection, by the numbers its client chose. A module opens one, writes
- * its data in data frames, and closes it.
- */
+/** The data transfers of one connection, by the numbers its client chose. */
 export interface Transfers {
   /**
    * Opens a transfer. Returns false when the connection has one open by this number, or is
@@ -132,7 +129,6 @@ export class ServerConnection {
   #escalate: (error: unknown) => void;
   /** The connection's subscription to each stream. */
   #subscriptions = new Map<string, { unsubscribe: () => void }>();
-  /** The open transfers, each with what runs if the connection closes first. */
   #transfers = new Map<number, () => void>();
   #strayFrames = 0;
   readonly #transferPort: Transfers = {
@@ -394,7 +390,6 @@ export class ServerConnection {
     for (const callback of afterReply) callback();
   }
 
-  /** A data frame from the client on an open transfer, which takes none in this version. */
   #strayData(transfer: number): void {
     if (!this.#transfers.has(transfer)) return;
     if (++this.#strayFrames <= loggedStrayFrames) {

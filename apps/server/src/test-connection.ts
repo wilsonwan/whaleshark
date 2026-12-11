@@ -151,7 +151,6 @@ export function setupConnection(options: ConnectionSetupOptions = {}) {
     connection,
     directory,
     sent,
-    /** The data frames it sends, each with how many messages came before it. */
     data,
     logs,
     closes: () => closes,

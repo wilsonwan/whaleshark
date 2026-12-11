@@ -8,13 +8,12 @@ export const hostEntryPath = fileURLToPath(new URL("./host-main.ts", import.meta
 /** The variable that keeps a server from starting its terminal host under the service manager. */
 export const hostModeVariable = "WHALESHARK_TERMINAL_HOST";
 
-/** How the server starts a terminal host: a command, and whether it runs as a user unit. */
 export type HostLaunch =
   | { kind: "detached"; command: string; args: string[] }
   | { kind: "unit"; command: string; args: string[]; unit: string };
 
 export interface LaunchContext {
-  /** Whether this server may use the service manager at all. Only the production entry sets it. */
+  /** Whether this server may use the service manager at all. */
   serviceManager: boolean;
   env: NodeJS.ProcessEnv;
   /** The data folder, by its real path. */
@@ -24,7 +23,6 @@ export interface LaunchContext {
   findProgram?: (name: string, path: string | undefined) => string | undefined;
 }
 
-/** The transient unit of a data folder's terminal host. */
 export function hostUnitName(dataDir: string): string {
   const digest = createHash("sha256").update(dataDir).digest("hex");
   return `whaleshark-terminals-${digest.slice(0, 12)}`;

@@ -102,7 +102,7 @@ export interface HandlerOptions {
   dictation: DictationHandlerOptions;
   /**
    * Whether the server may start its terminal host as a user unit when it runs under the service
-   * manager. Only the production entry sets it.
+   * manager.
    */
   serviceManager?: boolean;
 }

@@ -34,10 +34,6 @@ export interface HostedTerminalOptions {
   onChanged: (terminal: HostedTerminal) => void;
 }
 
-/**
- * One terminal in the host: the shell on its pseudo-terminal, the headless terminal that reads all
- * its output, and the output and input on their way.
- */
 export class HostedTerminal {
   readonly record: HostTerminal;
   #options: HostedTerminalOptions;
@@ -45,7 +41,6 @@ export class HostedTerminal {
   #screen: headless.Terminal;
   #serializer: serializeAddon.SerializeAddon;
   #input: PtyInput;
-  /** Output read and not yet acknowledged by the server, or dropped while none is connected. */
   #waiting = 0;
   #paused = false;
   #outbox: Uint8Array[] = [];
@@ -235,7 +230,7 @@ export class HostedTerminal {
     this.#killTimer = this.#options.clock.setTimeout(() => killProcessGroup(group), killGraceMs);
   }
 
-  /** Clears the timer of a close, for a host that ends before it runs. */
+  /** Clears the timer of a close. */
   stopTimers(): void {
     this.#options.clock.clearTimeout(this.#killTimer);
   }

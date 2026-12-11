@@ -14,7 +14,6 @@ function setup() {
   return { clock, waits };
 }
 
-/** The outcome of a wait once it settles, or undefined while it runs. */
 function watch(promise: Promise<WaitOutcome>): () => WaitOutcome | Error | undefined {
   let outcome: WaitOutcome | Error | undefined;
   promise.then(

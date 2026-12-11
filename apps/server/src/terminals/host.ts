@@ -35,17 +35,14 @@ export const idleExitMs = 60_000;
 export interface HostOptions {
   dataDir: string;
   log: (line: string) => void;
-  /** Ends the process with an exit code. */
   exit: (code: number) => void;
   clock?: SessionClock;
-  /** The host's version of the messages, which only a test changes. */
   hostProtocol?: number;
 }
 
 interface Peer {
   socket: Socket;
   reader: HostReader;
-  /** Whether the server's hello arrived, with this host's version. */
   ready: boolean;
 }
 
@@ -371,7 +368,6 @@ export class TerminalHost {
     setImmediate(() => this.#flush());
   }
 
-  /** Sends the output read so far, or drops it while no server is connected. */
   #flush(): void {
     this.#flushing = false;
     const peer = this.#peer;

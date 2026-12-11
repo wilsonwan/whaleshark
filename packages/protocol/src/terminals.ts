@@ -4,12 +4,6 @@ import { gitTargetSchema } from "./git.ts";
 import { boundedText, safeCount } from "./messages.ts";
 import { realPathSchema } from "./paths.ts";
 
-/**
- * Terminals that live on the server's machine: `terminals.*`, the events that follow them, and the
- * data frames that carry their output. The README describes the rules; this file holds their
- * schemas. Field names are binding, because the Kotlin parser reads the same bytes.
- */
-
 /** The most terminals one target holds. */
 export const maxTerminalsPerTarget = 8;
 /** The most terminals the machine holds. */
@@ -55,7 +49,6 @@ export const terminalSizeSchema = z.object({
   rows: terminalRowsSchema,
 });
 
-/** The bytes of a string as UTF-8, with a lone surrogate counted as -1 so that it is refused. */
 function utf8Length(text: string): number {
   let bytes = 0;
   for (let i = 0; i < text.length; i++) {

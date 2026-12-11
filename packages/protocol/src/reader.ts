@@ -18,7 +18,6 @@ export type ReadResult =
   /** Nothing until more bytes arrive. */
   | undefined;
 
-/** What a reader does with the data frames it reads. */
 export interface ReaderOptions {
   /**
    * Called inside `next`, once per data frame, in stream order with the messages. Without it, data

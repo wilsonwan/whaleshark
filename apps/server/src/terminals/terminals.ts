@@ -57,7 +57,7 @@ export interface TerminalsOptions {
   dataDir: string;
   log: (line: string) => void;
   clock: SessionClock;
-  /** The working folder of a target, by its real path, or the MethodError of #55's function. */
+  /** The working folder of a target, by its real path, or a MethodError. */
   folder: (target: Target) => Promise<string>;
   environment: () => Promise<AgentEnvironment>;
   shell: () => string;
@@ -67,18 +67,12 @@ export interface TerminalsOptions {
 
 interface Entry {
   terminal: Terminal;
-  /** The number the current host's output frames carry, while it holds the terminal. */
   number: number | undefined;
   attachments: Set<Attachment>;
   lastChangeAt: number | undefined;
   changeTimer: unknown;
 }
 
-/**
- * One transfer of a terminal on one connection. `starting` waits for its snapshot, `pending` has
- * it and queues output until the reply is written, `live` sends output, `behind` sends nothing
- * until it is caught up with a new snapshot.
- */
 interface Attachment {
   entry: Entry;
   transfers: Transfers;
@@ -379,7 +373,6 @@ export class Terminals {
     for (const send of this.#watchers) send("terminals.removed", { terminal: id });
   }
 
-  /** Takes in a terminal's new record from the host, and tells the watchers. */
   #update(entry: Entry, record: HostTerminal, now: boolean): void {
     const { number: _, offset: __, ...fields } = record;
     Object.assign(entry.terminal, fields);
@@ -454,7 +447,6 @@ export class Terminals {
     }
   }
 
-  /** A host of this version answered: it is the server's host, with its terminals. */
   #connected(hello: HostHello, connection: HostConnection, how: "adopted" | "started"): void {
     if (this.#host.kind === "stopped") {
       connection.close();
@@ -493,7 +485,6 @@ export class Terminals {
     }
   }
 
-  /** Starts a host, and waits up to 10 seconds for it to answer. */
   async #start(): Promise<HostConnection> {
     const { log, clock } = this.#options;
     const limitMs = this.#options.startLimitMs ?? hostStartLimitMs;
@@ -607,10 +598,6 @@ export class Terminals {
     this.#checkBehind();
   }
 
-  /**
-   * Catches up the connections that fell behind, each once its unsent output is below 256 KiB, one
-   * transfer at a time, so that a connection holds at most one resync's snapshot at once.
-   */
   #checkBehind(): void {
     if (this.#behindTimer !== undefined) return;
     this.#behindTimer = this.#options.clock.setTimeout(() => {
@@ -639,10 +626,6 @@ export class Terminals {
     });
   }
 
-  /**
-   * Asks the host for a terminal's snapshot. As the reply is read, before any output after it, the
-   * attachment moves to `next`: for a resync, the event and the snapshot are sent there and then.
-   */
   async #snapshot(
     connection: HostConnection,
     attachment: Attachment,
@@ -674,7 +657,6 @@ export class Terminals {
     return taken;
   }
 
-  /** Writes the snapshot and the output queued after it, once the attach's reply is written. */
   #begin(attachment: Attachment, snapshot: Uint8Array): void {
     if (!this.#isAttached(attachment) || attachment.state !== "pending") return;
     this.#writeFrames(attachment, snapshot);

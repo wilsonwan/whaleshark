@@ -70,12 +70,9 @@ export class ControlStripper {
 
 interface Kept {
   chunks: Uint8Array[];
-  /** The index of the first chunk still kept. */
   head: number;
   bytes: number;
-  /** The offset of the first kept byte. */
   start: number;
-  /** The offset after the last byte. */
   end: number;
 }
 
@@ -89,8 +86,8 @@ interface Wait {
 }
 
 /**
- * The waits on terminals' output, for the agent's tools. Each terminal's last 64 KiB of output is
- * kept, so that a wait can look back to an offset a little before it started.
+ * The waits on terminals' output. Each terminal's last 64 KiB of output is kept, so that a wait can
+ * look back to an offset a little before it started.
  */
 export class OutputWaits {
   #clock: SessionClock;

@@ -56,7 +56,6 @@ interface Pending {
   timer: unknown;
 }
 
-/** The server's connection to its terminal host. */
 export class HostConnection {
   #socket: Socket;
   #events: HostEvents;
@@ -67,7 +66,6 @@ export class HostConnection {
   #nextId = 1;
   #closed = false;
   #helloSeen = false;
-  /** A host of another version: nothing it sends after its hello is read. */
   #muted = false;
   #onFirst: (value: Record<string, unknown> | undefined) => void;
 

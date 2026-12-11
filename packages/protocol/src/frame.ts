@@ -49,7 +49,6 @@ export const maxTransfer = 0xffff_ffff;
 /** The most bytes of data one data frame holds: 1 MiB. */
 export const maxDataBytes = 1_048_576;
 
-/** The size of the transfer number that starts a data frame's body. */
 const transferLength = 4;
 
 /**

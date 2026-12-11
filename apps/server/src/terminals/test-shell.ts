@@ -1,10 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-/**
- * The shell every terminal test runs instead of the user's: a `/bin/sh` script that prints its
- * pid and a prompt, echoes each line it reads, and knows a few commands of its own.
- */
 export const testShellScript = String.raw`#!/bin/sh
 set -f
 printf 'pid %s\n' "$$"
@@ -48,7 +44,6 @@ while :; do
 done
 `;
 
-/** Writes the test shell into a folder, and returns its path. */
 export function writeTestShell(folder: string): string {
   mkdirSync(folder, { recursive: true });
   const path = join(folder, "test-shell");

@@ -14,10 +14,7 @@ export interface SeenEvent {
   dataBefore: number;
 }
 
-/**
- * The package's client connection with `onData`, keeping what each transfer received. A transfer
- * in `counted` only has its bytes counted, so that an endless print keeps nothing.
- */
+/** A transfer in `counted` only has its bytes counted, so that an endless print keeps nothing. */
 export class TerminalClient {
   readonly client: ClientConnection;
   readonly socket: Socket;

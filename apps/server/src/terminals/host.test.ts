@@ -91,7 +91,6 @@ function shellPid(connection: HostClient, terminal: HostTerminal): number {
   return Number(match[1]);
 }
 
-/** Writes a snapshot into a headless terminal of the same size, as a client does. */
 async function restore(snapshot: string, cols: number, rows: number): Promise<headless.Terminal> {
   const screen = new headless.Terminal({ cols, rows, scrollback: 1000, allowProposedApi: true });
   await new Promise<void>((resolve) => screen.write(Buffer.from(snapshot, "base64"), resolve));

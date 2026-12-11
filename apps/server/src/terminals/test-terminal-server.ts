@@ -7,15 +7,14 @@ import { TerminalClient } from "./test-terminal-client.ts";
 import { writeTestShell } from "./test-shell.ts";
 import { killProcessesWith, processesWith, until } from "./test-terminals.ts";
 
-/** The test shell of the running test. */
 export let shell: string;
 
 const clients: TerminalClient[] = [];
 
 /**
  * Registers the hooks of a file that starts servers with terminals: the session servers' folders,
- * the test shell, and after each test every process whose environment holds the test's folder
- * ended, the terminal host and its shells included.
+ * the test shell, and after each test every process whose environment or command line holds the
+ * test's folder ended, the terminal host and its shells included.
  */
 export function useTerminalServers(): void {
   useSessionServers();

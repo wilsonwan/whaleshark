@@ -6,7 +6,6 @@ import { setupConnection, setupHandlers } from "../test-connection.ts";
 
 const peer = '; the client is "test-client" version "1.0.0" on protocol 1';
 
-/** Handlers whose `ping` opens transfer 5 and writes to it once its reply is written. */
 function transferring(ended: () => void) {
   const opened: boolean[] = [];
   const handlers: Handlers = {

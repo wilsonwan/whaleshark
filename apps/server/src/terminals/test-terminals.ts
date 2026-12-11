@@ -34,7 +34,6 @@ export function processesWith(marker: string): number[] {
   return pids;
 }
 
-/** Kills every process whose environment holds `marker`, and returns how many there were. */
 export function killProcessesWith(marker: string): number {
   const pids = processesWith(marker);
   for (const pid of pids) {
@@ -62,7 +61,6 @@ export async function until<T>(
   }
 }
 
-/** Starts a terminal host on a data folder, as the server starts one but attached to the test. */
 export function startHost(dataDir: string, env: NodeJS.ProcessEnv, version?: number): ChildProcess {
   const args =
     version === undefined
@@ -75,7 +73,6 @@ export function startHost(dataDir: string, env: NodeJS.ProcessEnv, version?: num
 
 type Reply = Extract<HostMessage, { type: "reply" }>;
 
-/** A test's side of the host's socket, speaking the host's messages. */
 export class HostClient {
   readonly socket: Socket;
   readonly messages: HostMessage[] = [];
