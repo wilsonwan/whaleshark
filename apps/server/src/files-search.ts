@@ -145,9 +145,10 @@ async function workTreePrefix(
     cwd,
     ["rev-parse", "--is-inside-work-tree", "--show-prefix"],
     maxScopeOutputBytes,
-    "fail",
+    "cut",
     signal,
   );
+  if (output.cut) throw gitFailed();
   if (output.code !== 0) {
     if (/not a git repository|must be run in a work tree/.test(output.stderr)) return undefined;
     throw gitFailed();
