@@ -2,8 +2,10 @@
  * The one interface every agent is driven through. An adapter is code in the server; its agent
  * runs as a child process. The server's side, which every adapter shares, is in `sessions.ts`.
  *
- * The interface grows later without changing what is here: resume and history, answering and
- * reporting requests, steering, the model and the thinking level, and capabilities.
+ * Resuming a session's conversation is part of the contract: every adapter reports a reference to
+ * its conversation, and is opened with it again. The interface grows later without changing what
+ * is here: answering and reporting requests, steering, the model and the thinking level, and
+ * capabilities.
  */
 import type { AgentEnvironment } from "./agent-environment.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
@@ -26,6 +28,11 @@ export interface AdapterOpenOptions {
   sessionId: string;
   /** The folder the session runs in: its project's folder. */
   folder: string;
+  /**
+   * The reference the adapter reported earlier, or undefined when there is none. With one, the
+   * adapter resumes that conversation; without, it starts a new one.
+   */
+  reference: string | undefined;
   /** Reports an event. The server applies one session's events strictly in this order. */
   report: (event: AdapterEvent) => void;
   /**
@@ -79,5 +86,16 @@ export type AdapterEvent =
   /** Text added to the end of an item's growing text: a message's, thinking's or a tool's output. */
   | { type: "text-appended"; key: string; text: string }
   | ({ type: "turn-ended" } & ReportedTurnEnd)
+  /**
+   * The reference by which the agent can find its conversation again: an opaque string of 1 to
+   * 1,024 characters, reported at most once per adapter session, and only once the agent has
+   * recorded the conversation. The server stores it and never sends it to a client.
+   */
+  | { type: "reference"; reference: string }
+  /**
+   * The agent could not find the conversation the reference names. The server clears the
+   * reference, fails the running turn and closes the adapter session.
+   */
+  | { type: "conversation-gone" }
   /** The agent's process ended. The adapter session can do nothing more. */
   | { type: "exited"; code: number | null; signal: string | null };

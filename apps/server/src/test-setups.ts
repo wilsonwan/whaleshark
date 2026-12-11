@@ -17,7 +17,7 @@ import {
 import { migrations, type Migration } from "./migrations.ts";
 import { maxProjects } from "./projects.ts";
 import type { ServerSetup } from "./server.ts";
-import { maxSessions } from "./sessions.ts";
+import { idleCloseMs, maxSessions } from "./sessions.ts";
 import {
   editorAdapter,
   loudAdapter,
@@ -39,6 +39,7 @@ const realHandlers = (parts: ServerParts): Handlers =>
   createHandlers(parts, {
     maxProjects,
     maxSessions,
+    idleCloseMs,
     adapters: [],
     environment: serverEnvironmentReader,
   });
@@ -66,6 +67,9 @@ export const testAgents: readonly AgentAdapter[] = [
   editorAdapter,
   strayAdapter,
 ];
+
+/** The idle time of the `idle` setup. */
+export const shortIdleMs = 300;
 
 /** How many pages the database of the `full-disk` setup can grow by. */
 export const fullDiskPages = 64;
@@ -230,6 +234,7 @@ function onlyClaudeCode(locate: () => ClaudeCodeProgram | undefined): ServerSetu
       createHandlers(parts, {
         maxProjects,
         maxSessions,
+        idleCloseMs,
         adapters: [claudeCodeAdapter({ locate })],
         environment: serverEnvironmentReader,
       }),
@@ -283,6 +288,7 @@ export const testSetups: Record<string, ServerSetup> = {
       createHandlers(parts, {
         maxProjects: fewProjects,
         maxSessions,
+        idleCloseMs,
         adapters: [],
         environment: serverEnvironmentReader,
       }),
@@ -301,9 +307,45 @@ export const testSetups: Record<string, ServerSetup> = {
       createHandlers(parts, {
         maxProjects,
         maxSessions,
+        idleCloseMs,
         adapters: testAgents,
         environment: serverEnvironmentReader,
       }),
+    hostName: systemHostName,
+  },
+  // The same, with an agent closed after a short idle time.
+  idle: {
+    migrations,
+    handlers: (parts) =>
+      createHandlers(parts, {
+        maxProjects,
+        maxSessions,
+        idleCloseMs: shortIdleMs,
+        adapters: testAgents,
+        environment: serverEnvironmentReader,
+      }),
+    hostName: systemHostName,
+  },
+  // The same, after giving every stored session a reference that the fake agent cannot find.
+  "gone-references": {
+    migrations,
+    handlers: (parts) => {
+      parts.db.exec("UPDATE sessions SET agent_reference = 'gone-' || id");
+      return createHandlers(parts, {
+        maxProjects,
+        maxSessions,
+        idleCloseMs,
+        adapters: testAgents,
+        environment: serverEnvironmentReader,
+      });
+    },
+    hostName: systemHostName,
+  },
+  // Only the real migrations 1 to 4 with the project handlers: a database as a server before
+  // references left it.
+  "real-four": {
+    migrations: migrations.slice(0, 4),
+    handlers: projectOnlyHandlers,
     hostName: systemHostName,
   },
   // The same, on a database that can grow by only 64 pages: a disk that fills while a turn runs.
@@ -313,6 +355,7 @@ export const testSetups: Record<string, ServerSetup> = {
       const handlers = createHandlers(parts, {
         maxProjects,
         maxSessions,
+        idleCloseMs,
         adapters: testAgents,
         environment: serverEnvironmentReader,
       });
@@ -331,6 +374,7 @@ export const testSetups: Record<string, ServerSetup> = {
       createHandlers(parts, {
         maxProjects,
         maxSessions: fewSessions,
+        idleCloseMs,
         adapters: testAgents,
         environment: serverEnvironmentReader,
       }),

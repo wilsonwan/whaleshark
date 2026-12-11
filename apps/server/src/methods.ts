@@ -81,6 +81,8 @@ export interface HandlerOptions {
   maxSessions: number;
   /** The clock of the sessions. The system's unless a test gives a fake. */
   sessionClock?: SessionClock;
+  /** How long an agent may sit idle after its turn ended before the server closes it. */
+  idleCloseMs: number;
   environment: EnvironmentReader;
 }
 
@@ -146,6 +148,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     environment: () => environments.get(),
     fail: parts.fail,
     processes: parts.processes,
+    idleCloseMs: options.idleCloseMs,
     clock: sessionClock,
   });
   sessions.recover();

@@ -18,6 +18,8 @@ export interface SessionRecord {
   lastActivity: number;
   /** The session's sequence number: the last `seq` or `rev` it gave. It only grows. */
   seq: number;
+  /** The reference by which the agent finds its conversation again, or undefined when none. */
+  reference: string | undefined;
 }
 
 /** A stored item: its JSON, with what the server reads without parsing it. */
@@ -62,6 +64,7 @@ export class SessionStore {
   readonly db: DatabaseSync;
   #insertSession: StatementSync;
   #updateSession: StatementSync;
+  #setReference: StatementSync;
   #insertItem: StatementSync;
   #updateItem: StatementSync;
   #page: StatementSync;
@@ -75,6 +78,7 @@ export class SessionStore {
     this.#updateSession = db.prepare(
       "UPDATE sessions SET state = ?, last_activity = ?, seq = ? WHERE id = ?",
     );
+    this.#setReference = db.prepare("UPDATE sessions SET agent_reference = ? WHERE id = ?");
     this.#insertItem = db.prepare(
       "INSERT INTO timeline_items (session_id, seq, id, rev, open, body) VALUES (?, ?, ?, ?, ?, ?)",
     );
@@ -93,7 +97,7 @@ export class SessionStore {
   sessions(): SessionRecord[] {
     return this.db
       .prepare(
-        "SELECT id, project_id, agent, title, state, created, last_activity, seq FROM sessions ORDER BY rowid",
+        "SELECT id, project_id, agent, title, state, created, last_activity, seq, agent_reference FROM sessions ORDER BY rowid",
       )
       .all()
       .map((row) => ({
@@ -105,6 +109,7 @@ export class SessionStore {
         created: Number(row.created),
         lastActivity: Number(row.last_activity),
         seq: Number(row.seq),
+        reference: typeof row.agent_reference === "string" ? row.agent_reference : undefined,
       }));
   }
 
@@ -123,6 +128,11 @@ export class SessionStore {
 
   updateSession(session: SessionRecord): void {
     this.#updateSession.run(session.state, session.lastActivity, session.seq, session.id);
+  }
+
+  /** Sets a session's reference, or clears it with undefined. */
+  setReference(sessionId: string, reference: string | undefined): void {
+    this.#setReference.run(reference ?? null, sessionId);
   }
 
   insertItem(sessionId: string, item: StoredItem): void {

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -8,9 +9,13 @@ import { deafScripts, scriptName, scripts, type Player } from "./fake-scripts.ts
   adapter starts its agent. It reads one command per line on stdin, as JSON: `turn`, with the
   user's text, and `interrupt`. It writes one event per line on stdout, as JSON, in the shape of
   the adapter interface's events. It ends when its input closes, so it never outlives the server.
+  Its arguments are the session's id and, when it was opened with one, the reference.
 */
 
+const [sessionId = "", reference] = process.argv.slice(2);
+
 let keys = 0;
+let started = false;
 let running: { controller: AbortController; deaf: boolean } | undefined;
 
 process.stdout.on("error", () => process.exit(0));
@@ -34,8 +39,18 @@ async function play(text: string): Promise<void> {
       process.exit(code);
     },
     key: () => `${process.pid}-${++keys}`,
+    reference,
   };
   try {
+    if (!started) {
+      started = true;
+      if (reference?.startsWith("gone-")) {
+        await emit({ type: "conversation-gone" });
+        return;
+      }
+      const digest = createHash("sha256").update(sessionId).digest("hex");
+      await emit({ type: "reference", reference: `fake-${digest}` });
+    }
     await scripts[name]?.(player);
   } catch (error) {
     if (controller.signal.aborted) {

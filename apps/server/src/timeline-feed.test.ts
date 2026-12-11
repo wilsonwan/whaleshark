@@ -13,7 +13,7 @@ import {
 import { describe, expect, test } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
 import { Directory } from "./directory.ts";
-import { maxSessions, Sessions } from "./sessions.ts";
+import { idleCloseMs, maxSessions, Sessions } from "./sessions.ts";
 import type { StoredItem } from "./session-store.ts";
 import { memoryDatabase, setupConnection, setupHandlers } from "./test-connection.ts";
 import { MemoryProcesses, TestClock, testAdapter } from "./test-sessions.ts";
@@ -48,6 +48,7 @@ function setup() {
       throw error;
     },
     processes: new MemoryProcesses(),
+    idleCloseMs,
     clock,
   });
   sessions.load();
