@@ -20,7 +20,6 @@ afterEach(async () => {
   root = undefined;
 });
 
-/** A host that sends its hello and then answers nothing. */
 async function silentHost(): Promise<string> {
   root = mkdtempSync(join(tmpdir(), "ws-"));
   const path = join(root, "terminals.sock");

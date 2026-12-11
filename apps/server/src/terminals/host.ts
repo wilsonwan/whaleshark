@@ -120,7 +120,6 @@ export class TerminalHost {
     this.#options.exit(0);
   }
 
-  /** Whether the socket file is still the one this host bound, and not a newer host's. */
   #ownsSocket(): boolean {
     try {
       return lstatSync(this.#socketPath).ino === this.#socketInode;
