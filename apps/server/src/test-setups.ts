@@ -7,6 +7,7 @@ import type { AgentAdapter } from "./adapter.ts";
 import { checkCacheMs } from "./agent-checks.ts";
 import { serverEnvironmentReader } from "./agent-environment.ts";
 import { claudeCodeAdapter, type ClaudeCodeProgram } from "./claude-code.ts";
+import { codexAdapter, type CodexProgram } from "./codex.ts";
 import { createDictationHandlers } from "./dictation/handlers.ts";
 import { fakeDictation, testDictation } from "./dictation/test-dictation.ts";
 import { fakeAdapter, fakeAdapterWith } from "./fake-agent.ts";
@@ -383,6 +384,62 @@ async function untilReleased(file: string): Promise<void> {
   while (!existsSync(file)) await new Promise((resolve) => setTimeout(resolve, 20));
 }
 
+export const codexStandInPath = fileURLToPath(new URL("./codex-stand-in.ts", import.meta.url));
+
+/** The version the Codex stand-in reports in the `codex` setup: the oldest Codex supported. */
+export const codexStandInVersion = "0.177.1";
+
+/** A version older than the minimum, which the `codex-old` setup's stand-in reports. */
+export const oldCodexVersion = "0.170.0";
+
+export type CodexStandInLogin = "signed-out" | "hang";
+
+export function codexStandIn(version: string, login?: CodexStandInLogin): CodexProgram {
+  return {
+    command: process.execPath,
+    args: [
+      "--disable-sigusr1",
+      codexStandInPath,
+      version,
+      login === "signed-out" ? "1" : (login ?? "0"),
+      "--",
+    ],
+  };
+}
+
+function onlyCodex(
+  locateIn: (dataDir: string) => () => CodexProgram | undefined,
+  { cacheMs = checkCacheMs, idleMs = idleCloseMs } = {},
+): ServerSetup {
+  return {
+    migrations,
+    handlers: (parts) =>
+      createHandlers(parts, {
+        maxProjects,
+        maxSessions,
+        idleCloseMs: idleMs,
+        checkCacheMs: cacheMs,
+        adapters: [codexAdapter({ locate: locateIn(parts.dataDir) })],
+        environment: serverEnvironmentReader,
+        dictation: fakeDictation,
+        tools: firstTools(),
+      }),
+    hostName: systemHostName,
+  };
+}
+
+/** The program `before` finds until the test creates the program-changed file, `after` then. */
+function onlyCodexChanging(
+  before: () => CodexProgram | undefined,
+  after: () => CodexProgram | undefined,
+  cacheMs?: number,
+): ServerSetup {
+  return onlyCodex(
+    (dataDir) => () => (existsSync(programChangedFile(dataDir)) ? after() : before()),
+    { cacheMs },
+  );
+}
+
 export const testSetups: Record<string, ServerSetup> = {
   // Only the real migration 1: a database as a server before projects left it.
   one: withMigrations([first]),
@@ -618,4 +675,33 @@ export const testSetups: Record<string, ServerSetup> = {
   ),
   "claude-code-old-later": onlyClaudeCodeChanging(() => standIn(oldStandInVersion)),
   "claude-code-unreadable-later": onlyClaudeCodeChanging(() => standIn("unreadable")),
+  codex: onlyCodex(() => () => codexStandIn(codexStandInVersion)),
+  "codex-idle": onlyCodex(() => () => codexStandIn(codexStandInVersion), { idleMs: shortIdleMs }),
+  "codex-missing": onlyCodex(() => () => undefined),
+  "codex-old": onlyCodex(() => () => codexStandIn(oldCodexVersion)),
+  "codex-unreadable": onlyCodex(() => () => codexStandIn("unreadable")),
+  "codex-hanging-version": onlyCodex(() => () => codexStandIn("hang")),
+  "codex-signed-out": onlyCodex(() => () => codexStandIn(codexStandInVersion, "signed-out")),
+  "codex-hanging-status": onlyCodex(() => () => codexStandIn(codexStandInVersion, "hang")),
+  "codex-missing-later": onlyCodexChanging(
+    () => codexStandIn(codexStandInVersion),
+    () => undefined,
+  ),
+  "codex-old-later": onlyCodexChanging(
+    () => codexStandIn(codexStandInVersion),
+    () => codexStandIn(oldCodexVersion),
+  ),
+  "codex-unreadable-later": onlyCodexChanging(
+    () => codexStandIn(codexStandInVersion),
+    () => codexStandIn("unreadable"),
+  ),
+  "codex-hanging-version-later": onlyCodexChanging(
+    () => codexStandIn(codexStandInVersion),
+    () => codexStandIn("hang"),
+  ),
+  "codex-installed-later-short-cache": onlyCodexChanging(
+    () => undefined,
+    () => codexStandIn(codexStandInVersion),
+    shortCheckCacheMs,
+  ),
 };

@@ -19,7 +19,12 @@ import {
   startSession,
   useSessionServers,
 } from "./test-session-server.ts";
-import { oldStandInVersion, programChangedFile, standInVersion } from "./test-setups.ts";
+import {
+  codexStandInVersion,
+  oldStandInVersion,
+  programChangedFile,
+  standInVersion,
+} from "./test-setups.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -31,6 +36,22 @@ const claudeCodeModes = [
   { mode: "auto", enforcedBy: "agent" },
   { mode: "full-access", enforcedBy: "agent" },
 ];
+
+const codexRow = {
+  id: "codex",
+  name: "Codex",
+  tools: false,
+  permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],
+  capabilities: {
+    models: false,
+    compact: false,
+    contextUsage: false,
+    steer: false,
+    images: false,
+    files: false,
+    commands: false,
+  },
+};
 
 const secrets = ["stand-in-secret@example.com", "Stand-in secret org"];
 
@@ -265,15 +286,15 @@ function executable(path: string, text: string): void {
   chmodSync(path, 0o755);
 }
 
-/** A login shell whose environment is exactly a HOME and a PATH to an empty folder. */
-function bareLoginShell(): string {
+/** A login shell whose environment is exactly a HOME and a PATH to an empty folder, or to `path`. */
+function bareLoginShell(path?: string): string {
   const tools = join(root, "tools");
   const empty = join(root, "empty");
   const agentHome = join(root, "agent-home");
   for (const folder of [tools, empty, agentHome]) mkdirSync(folder);
   executable(
     join(tools, "env"),
-    `#!/bin/sh\nexec /usr/bin/env -i HOME=${agentHome} PATH=${empty} /usr/bin/env "$@"\n`,
+    `#!/bin/sh\nexec /usr/bin/env -i HOME=${agentHome} PATH=${path ?? empty} /usr/bin/env "$@"\n`,
   );
   const shell = join(root, "login-shell");
   executable(shell, `#!/bin/sh\nPATH=${tools} exec /bin/sh -c "$3"\n`);
@@ -311,6 +332,12 @@ describe("the production server on a machine without Claude Code", () => {
         version: null,
         message: expect.stringContaining("not installed"),
       },
+      {
+        ...codexRow,
+        state: "missing",
+        version: null,
+        message: expect.stringContaining("not installed"),
+      },
     ]);
     const project = await addProject(client);
     expect(
@@ -318,5 +345,38 @@ describe("the production server on a machine without Claude Code", () => {
     ).toMatchObject({ code: errorCode.agentUnavailable, message: missingMessage });
     const snapshot = await client.client.call("directory.subscribe", {});
     expect(snapshot.entities.filter((entity) => entity.kind === "session")).toEqual([]);
+  });
+});
+
+describe("the production server with Codex installed", () => {
+  test("lists codex after claudecode, and starts a session with it without sending it a message", async () => {
+    const serverBin = join(root, "server-bin");
+    const programs = join(root, "programs");
+    mkdirSync(serverBin);
+    mkdirSync(programs);
+    executable(join(serverBin, "codex"), "#!/bin/sh\nexit 1\n");
+    executable(
+      join(programs, "codex"),
+      `#!/bin/sh\ncase "$1" in\n  --version) echo "codex-cli ${codexStandInVersion}" ;;\n  login) exit 0 ;;\n  *) exit 1 ;;\nesac\n`,
+    );
+    const server = await start("production", {
+      SHELL: bareLoginShell(programs),
+      PATH: `${serverBin}:/usr/bin:/bin`,
+      HOME: home,
+    });
+    const client = await connect();
+    const { agents } = await client.client.call("agents.list", {});
+    expect(agents.map((agent) => agent.id)).toEqual(["claudecode", "codex"]);
+    expect(agents[1]).toEqual({
+      ...codexRow,
+      state: "ready",
+      version: codexStandInVersion,
+      message: null,
+    });
+    const session = await startSession(client, "codex");
+    expect(session).toEqual(expect.any(String));
+    const snapshot = await client.client.call("directory.subscribe", {});
+    expect(snapshot.entities.filter((entity) => entity.kind === "session")).toHaveLength(1);
+    expect(server.stderr()).not.toContain("Started the agent process");
   });
 });

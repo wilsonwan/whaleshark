@@ -116,6 +116,8 @@ describe("the modules only tests use", () => {
     "dictation/fake-backend.ts",
     "claude-code-stand-in.ts",
     "claude-code-stand-in-scripts.ts",
+    "codex-stand-in.ts",
+    "codex-stand-in-scripts.ts",
   ])("%s is one", (path) => {
     expect(testModules([`${src}/${path}`], [src])).toEqual([`${src}/${path}`]);
   });

@@ -1,0 +1,761 @@
+import { maxItemBytes } from "@whaleshark/protocol";
+
+export type Fields = Record<string, unknown>;
+
+/** What the client answered to a request the stand-in made of it. */
+export type ClientAnswer = { result: unknown } | { error: { code?: unknown; message?: unknown } };
+
+export interface ThreadRequest {
+  method: "thread/start" | "thread/resume";
+  /** The names of the fields the request set, sorted. */
+  fields: readonly string[];
+  params: Fields;
+}
+
+export interface StandInPlayer {
+  readonly thread: string;
+  readonly turn: string;
+  readonly folder: string;
+  /** The turns the thread held before this one. */
+  readonly priorTurns: number;
+  readonly environmentNames: readonly string[];
+  /** What follows the program's name on its command line. */
+  readonly programArguments: readonly string[];
+  readonly threadRequest: ThreadRequest;
+  readonly client: { name: unknown; title: unknown; experimental: unknown };
+  /** Writes one message of the protocol, as one JSON line. */
+  write(message: Fields): Promise<void>;
+  writeLine(line: string): Promise<void>;
+  notify(method: string, params: Fields): Promise<void>;
+  /** An item id no other of the turn has. Each turn counts from `item-1`. */
+  itemId(): string;
+  /** The turn as `turn/start` and `turn/completed` carry it. */
+  turnObject(
+    status: "inProgress" | "completed" | "interrupted" | "failed",
+    error: Fields | null,
+  ): Fields;
+  /** Answers `turn/start` with the turn. A script that does not call it leaves the call open. */
+  answerTurn(): Promise<void>;
+  /** Answers `turn/start` with an error. */
+  refuseTurn(message: string): Promise<void>;
+  /** Waits. It throws when the turn is interrupted, unless the script ignores interrupts. */
+  sleep(ms: number): Promise<void>;
+  /** Waits until the test creates the file with this name in the stand-in's folder. */
+  waitForFile(name: string): Promise<void>;
+  /** Ends the program with an exit code, once what was written is out. */
+  exit(code: number): Promise<never>;
+  /** Writes a request to the client and waits for its answer. */
+  ask(method: string, params: Fields): Promise<ClientAnswer>;
+}
+
+export type StandInScript = (player: StandInPlayer) => Promise<void>;
+
+/** What the test writes to the `start` file before a process starts, to change how it starts. */
+export const startModes = [
+  "startup",
+  "no-initialize",
+  "thread-error",
+  "other-policy",
+  "other-sandbox",
+] as const;
+
+export type StartMode = (typeof startModes)[number];
+
+/** The file of the stand-in's folder, under the home folder, that `late` waits for. */
+export const releaseFileName = "release";
+
+export const standInModel = "codex-stand-in";
+
+export const startupError = "The stand-in cannot start: its configuration is invalid";
+export const threadError = "The stand-in cannot open a thread";
+export const turnRefusedText = "The stand-in refuses this turn";
+export const notInitializedText = "Not initialized";
+
+/** The line the app server writes to its standard error when it starts. */
+export const standInStderrLine = "codex-stand-in: serving the app server";
+
+export const loginStatusText = "Logged in using ChatGPT as stand-in-secret@example.com";
+
+export const reasoningParts = [
+  ["Reading the request. ", "The user asked for the default script."],
+  ["Every kind of item will be shown."],
+];
+
+export const defaultText = [
+  "Here is the plan:\n\n",
+  "1. Run the tests.\n",
+  "2. Read the names module.\n\n",
+  "```ts\n",
+  "export const answer = 42;\n",
+  "```\n",
+];
+
+export const closingText = "All done: every kind of item is in the timeline.";
+
+export const commandText = "pnpm test";
+export const commandPieces = ["✓ 10 tests passed\n", "warning: one test was slow\n"];
+export const addedPath = "src/new.ts";
+export const addedContent = "export const created = true;\n";
+export const modifiedPath = "src/names.ts";
+export const modifiedDiff =
+  "@@ -3,3 +3,3 @@\n export function names(listing) {\n-  return listing;\n+  return listing.map(trim);\n }\n";
+export const mcpServer = "notes";
+export const mcpTool = "lookup";
+export const mcpInput = { query: "stand-in" };
+export const mcpText = "Found one note about the stand-in.";
+export const searchQuery = "whaleshark";
+export const imagePath = "docs/diagram.png";
+
+export const failedCommandOutput = "error: two tests failed\n";
+export const mcpErrorText = "The notes server is not running";
+
+export const compactIntroText = "The conversation is long, so it will be compacted.";
+export const compactClosingText = "The conversation was compacted.";
+
+export const failedText = "I started on it, but something went wrong.";
+export const retryText = "Reconnecting... 1/5";
+export const failureError = "The stand-in failed on purpose";
+export const failureDetails = "It was told to fail.";
+export const authError = "Missing bearer or basic authentication in header";
+export const lastError = "The stand-in reported an error and then said nothing more";
+export const crashText = "Starting the build";
+export const crashCommand = "make build";
+export const exitText = "Done for now.";
+export const malformedText = "Only this message is valid.";
+export const retriedText = "The retry worked.";
+export const earlyText = "This message arrived before the answer to turn/start.";
+export const earlyClosingText = "The turn started after its first item.";
+
+export const subagentIntroText = "I will ask a subagent to look around.";
+export const subagentPrompt = "Look around\nand report what you find";
+export const subagentReportText = "The subagent found nothing odd.";
+export const subagentClosingText = "The subagent finished.";
+export const subagentSecretText = "Text only the subagent should say.";
+export const subagentOutput = "subagent-only-output\n";
+
+export const approvalCommand = "rm -rf build";
+export const approvalAllowedText = "The request was answered with a result";
+export const approvalRefusedPrefix = "The request was answered with an error: ";
+
+/** The text `slow` and `deaf` start with, and the piece they add every 100 ms. */
+export const slowStart = "Working";
+export const slowPiece = " and working";
+export const slowPieces = 600;
+
+export const floodBytes = 64 * 1024 * 1024;
+export const floodMessages = 8;
+const floodDeltaChars = 16 * 1024;
+
+/** More than twice what an item can hold, so that the command's output is cut. */
+export function floodOutput(): string {
+  const lines: string[] = [];
+  let total = 0;
+  for (let number = 1; total < 2 * maxItemBytes; number++) {
+    const line = `Line ${String(number).padStart(6, "0")}: the output goes on.\n`;
+    lines.push(line);
+    total += line.length;
+  }
+  return lines.join("");
+}
+
+export const unknownThreadText = (thread: string) => `no rollout found for thread id ${thread}`;
+
+const startedAtMs = 1_700_000_000_000;
+
+const agentMessage = (id: string, text: string, phase = "final_answer"): Fields => ({
+  type: "agentMessage",
+  id,
+  text,
+  phase,
+  memoryCitation: null,
+  moderation: null,
+  delivery: null,
+  questions: null,
+});
+
+const reasoning = (id: string, summary: readonly string[]): Fields => ({
+  type: "reasoning",
+  id,
+  summary,
+  content: [],
+});
+
+const commandItem = (
+  player: StandInPlayer,
+  id: string,
+  command: string,
+  finish: { status: string; output: string | null; exitCode: number | null } | undefined,
+): Fields => ({
+  type: "commandExecution",
+  id,
+  pluginId: null,
+  scriptPath: null,
+  command,
+  cwd: player.folder,
+  processId: null,
+  source: "agent",
+  status: finish?.status ?? "inProgress",
+  commandActions: [],
+  aggregatedOutput: finish?.output ?? null,
+  exitCode: finish?.exitCode ?? null,
+  durationMs: finish === undefined ? null : 5,
+});
+
+const fileChange = (
+  id: string,
+  path: string,
+  kind: Fields,
+  diff: string,
+  status: string,
+): Fields => ({
+  type: "fileChange",
+  id,
+  changes: [{ path, kind, diff }],
+  status,
+});
+
+const mcpCall = (
+  id: string,
+  status: string,
+  result: Fields | null,
+  error: Fields | null,
+): Fields => ({
+  type: "mcpToolCall",
+  id,
+  server: mcpServer,
+  environmentId: null,
+  tool: mcpTool,
+  status,
+  arguments: mcpInput,
+  appContext: null,
+  mcpAppUi: null,
+  pluginId: null,
+  readOnlyHint: null,
+  result,
+  error,
+  durationMs: status === "inProgress" ? null : 5,
+});
+
+const mcpResult = (text: string): Fields => ({
+  content: [{ type: "text", text }],
+  structuredContent: null,
+  _meta: null,
+});
+
+const webSearch = (id: string, query: string): Fields => ({
+  type: "webSearch",
+  id,
+  query,
+  action: null,
+  results: null,
+});
+
+const imageView = (id: string): Fields => ({ type: "imageView", id, path: imagePath });
+
+const contextCompaction = (id: string): Fields => ({ type: "contextCompaction", id });
+
+const collabCall = (
+  player: StandInPlayer,
+  id: string,
+  finish: { receiver: string; message: string } | undefined,
+): Fields => ({
+  type: "collabAgentToolCall",
+  id,
+  tool: "spawnAgent",
+  status: finish === undefined ? "inProgress" : "completed",
+  senderThreadId: player.thread,
+  receiverThreadIds: finish === undefined ? [] : [finish.receiver],
+  prompt: subagentPrompt,
+  model: null,
+  reasoningEffort: null,
+  agentsStates:
+    finish === undefined
+      ? {}
+      : { [finish.receiver]: { status: "completed", message: finish.message } },
+});
+
+const delta = (player: StandInPlayer, item: string, text: string): Fields => ({
+  threadId: player.thread,
+  turnId: player.turn,
+  itemId: item,
+  delta: text,
+});
+
+function item(player: StandInPlayer, phase: "started" | "completed", body: Fields): Promise<void> {
+  const at = phase === "started" ? { startedAtMs } : { completedAtMs: startedAtMs + 5 };
+  return player.notify(`item/${phase}`, {
+    item: body,
+    threadId: player.thread,
+    turnId: player.turn,
+    ...at,
+  });
+}
+
+const agentDelta = (player: StandInPlayer, id: string, text: string) =>
+  player.notify("item/agentMessage/delta", delta(player, id, text));
+
+/** An agent message, started empty and streamed, or reported once it is complete. */
+async function say(
+  player: StandInPlayer,
+  pieces: readonly string[],
+  streamed: boolean,
+): Promise<void> {
+  const id = player.itemId();
+  if (streamed) {
+    await item(player, "started", agentMessage(id, ""));
+    for (const piece of pieces) await agentDelta(player, id, piece);
+  }
+  await item(player, "completed", agentMessage(id, pieces.join("")));
+}
+
+async function think(player: StandInPlayer, streamed: boolean): Promise<void> {
+  const id = player.itemId();
+  const summary = reasoningParts.map((part) => part.join(""));
+  if (streamed) {
+    await item(player, "started", reasoning(id, []));
+    for (const [index, part] of reasoningParts.entries()) {
+      await player.notify("item/reasoning/summaryPartAdded", {
+        threadId: player.thread,
+        turnId: player.turn,
+        itemId: id,
+        summaryIndex: index,
+      });
+      for (const piece of part) {
+        await player.notify("item/reasoning/summaryTextDelta", {
+          ...delta(player, id, piece),
+          summaryIndex: index,
+        });
+      }
+    }
+  }
+  await item(player, "completed", reasoning(id, summary));
+}
+
+async function runCommand(
+  player: StandInPlayer,
+  command: string,
+  pieces: readonly string[],
+  end: { status: string; exitCode: number | null },
+  streamed: boolean,
+): Promise<void> {
+  const id = player.itemId();
+  if (streamed) {
+    await item(player, "started", commandItem(player, id, command, undefined));
+    for (const piece of pieces) {
+      await player.notify("item/commandExecution/outputDelta", delta(player, id, piece));
+    }
+  }
+  await item(
+    player,
+    "completed",
+    commandItem(player, id, command, { ...end, output: pieces.join("") }),
+  );
+}
+
+async function change(
+  player: StandInPlayer,
+  path: string,
+  kind: Fields,
+  diff: string,
+  streamed: boolean,
+): Promise<void> {
+  const id = player.itemId();
+  if (streamed) await item(player, "started", fileChange(id, path, kind, diff, "inProgress"));
+  await item(player, "completed", fileChange(id, path, kind, diff, "completed"));
+}
+
+/** The answer to `turn/start`, the notifications every turn begins with, and the user's message. */
+async function begin(player: StandInPlayer, text: string): Promise<void> {
+  await player.answerTurn();
+  await player.notify("thread/status/changed", {
+    threadId: player.thread,
+    status: { type: "active", activeFlags: [] },
+  });
+  await player.notify("turn/started", {
+    threadId: player.thread,
+    turn: player.turnObject("inProgress", null),
+  });
+  const id = player.itemId();
+  const user = {
+    type: "userMessage",
+    id,
+    clientId: null,
+    content: [{ type: "text", text, text_elements: [] }],
+  };
+  await item(player, "started", user);
+  await item(player, "completed", user);
+}
+
+const emptyUsage = {
+  totalTokens: 2,
+  inputTokens: 1,
+  cachedInputTokens: 0,
+  cacheWriteInputTokens: 0,
+  outputTokens: 1,
+  reasoningOutputTokens: 0,
+};
+
+/** Ends the turn with its status. The turn's error is Codex's, as `TurnError` has it. */
+export async function finish(
+  player: StandInPlayer,
+  status: "completed" | "interrupted" | "failed" = "completed",
+  error: Fields | null = null,
+): Promise<void> {
+  await player.notify("thread/tokenUsage/updated", {
+    threadId: player.thread,
+    turnId: player.turn,
+    tokenUsage: { total: emptyUsage, last: emptyUsage, modelContextWindow: null },
+  });
+  await player.notify("turn/completed", {
+    threadId: player.thread,
+    turn: player.turnObject(status, error),
+  });
+}
+
+const errorOf = (message: string, info: unknown, details: string | null = null): Fields => ({
+  message,
+  codexErrorInfo: info,
+  additionalDetails: details,
+  misalignment: null,
+});
+
+async function playItems(player: StandInPlayer, text: string, streamed: boolean): Promise<void> {
+  await begin(player, text);
+  await think(player, streamed);
+  await say(player, defaultText, streamed);
+  await runCommand(
+    player,
+    commandText,
+    commandPieces,
+    { status: "completed", exitCode: 0 },
+    streamed,
+  );
+  await change(player, addedPath, { type: "add" }, addedContent, streamed);
+  await change(player, modifiedPath, { type: "update", move_path: null }, modifiedDiff, streamed);
+  const call = player.itemId();
+  if (streamed) await item(player, "started", mcpCall(call, "inProgress", null, null));
+  await item(player, "completed", mcpCall(call, "completed", mcpResult(mcpText), null));
+  const search = player.itemId();
+  if (streamed) await item(player, "started", webSearch(search, ""));
+  await item(player, "completed", webSearch(search, searchQuery));
+  const image = player.itemId();
+  if (streamed) await item(player, "started", imageView(image));
+  await item(player, "completed", imageView(image));
+  await say(player, [closingText], streamed);
+  await finish(player);
+}
+
+async function playSlow(player: StandInPlayer, text: string): Promise<void> {
+  await begin(player, text);
+  const id = player.itemId();
+  await item(player, "started", agentMessage(id, ""));
+  await agentDelta(player, id, slowStart);
+  let said = slowStart;
+  try {
+    for (let piece = 0; piece < slowPieces; piece++) {
+      await player.sleep(100);
+      await agentDelta(player, id, slowPiece);
+      said += slowPiece;
+    }
+  } catch (error) {
+    await item(player, "completed", agentMessage(id, said));
+    throw error;
+  }
+  await item(player, "completed", agentMessage(id, said));
+  await finish(player);
+}
+
+async function playFlood(player: StandInPlayer, text: string): Promise<void> {
+  await begin(player, text);
+  const piece = "y".repeat(floodDeltaChars);
+  const perMessage = floodBytes / floodMessages;
+  for (let message = 0; message < floodMessages; message++) {
+    const id = player.itemId();
+    await item(player, "started", agentMessage(id, ""));
+    for (let written = 0; written < perMessage; written += piece.length) {
+      await agentDelta(player, id, piece);
+    }
+    await item(player, "completed", agentMessage(id, "y".repeat(perMessage)));
+  }
+  const output = floodOutput();
+  const id = player.itemId();
+  await item(player, "started", commandItem(player, id, "yes", undefined));
+  for (let at = 0; at < output.length; at += floodDeltaChars) {
+    await player.notify(
+      "item/commandExecution/outputDelta",
+      delta(player, id, output.slice(at, at + floodDeltaChars)),
+    );
+  }
+  await item(
+    player,
+    "completed",
+    commandItem(player, id, "yes", { status: "completed", output, exitCode: 0 }),
+  );
+  await finish(player);
+}
+
+async function playOne(
+  player: StandInPlayer,
+  text: string,
+  say_: readonly string[],
+): Promise<void> {
+  await begin(player, text);
+  await say(player, say_, true);
+  await finish(player);
+}
+
+export const standInScripts: Record<string, StandInScript> = {
+  default: (player) => playItems(player, "default", true),
+
+  nodelta: (player) => playItems(player, "nodelta", false),
+
+  async errors(player) {
+    await begin(player, "errors");
+    await runCommand(
+      player,
+      "pnpm test",
+      [failedCommandOutput],
+      { status: "failed", exitCode: 1 },
+      true,
+    );
+    const call = player.itemId();
+    await item(player, "started", mcpCall(call, "inProgress", null, null));
+    await item(player, "completed", mcpCall(call, "failed", null, { message: mcpErrorText }));
+    await finish(player);
+  },
+
+  async subagent(player) {
+    const sub = `${player.thread}-sub`;
+    const subTurn = "sub-turn-1";
+    await begin(player, "subagent");
+    await say(player, [subagentIntroText], true);
+    const call = player.itemId();
+    await item(player, "started", collabCall(player, call, undefined));
+    await player.notify("turn/started", {
+      threadId: sub,
+      turn: { ...player.turnObject("inProgress", null), id: subTurn },
+    });
+    const message = "sub-item-1";
+    const own = { threadId: sub, turnId: subTurn };
+    await player.notify("item/started", {
+      ...own,
+      item: agentMessage(message, ""),
+      startedAtMs,
+    });
+    await player.notify("item/agentMessage/delta", {
+      ...own,
+      itemId: message,
+      delta: subagentSecretText,
+    });
+    await player.notify("item/completed", {
+      ...own,
+      item: agentMessage(message, subagentSecretText),
+      completedAtMs: startedAtMs,
+    });
+    const output = "sub-item-2";
+    await player.notify("item/started", {
+      ...own,
+      item: commandItem(player, output, "ls", undefined),
+      startedAtMs,
+    });
+    await player.notify("item/commandExecution/outputDelta", {
+      ...own,
+      itemId: output,
+      delta: subagentOutput,
+    });
+    await player.notify("turn/completed", {
+      threadId: sub,
+      turn: { ...player.turnObject("completed", null), id: subTurn },
+    });
+    await item(
+      player,
+      "completed",
+      collabCall(player, call, { receiver: sub, message: subagentReportText }),
+    );
+    await say(player, [subagentClosingText], true);
+    await finish(player);
+  },
+
+  async compact(player) {
+    await begin(player, "compact");
+    await say(player, [compactIntroText], true);
+    const id = player.itemId();
+    await item(player, "started", contextCompaction(id));
+    await item(player, "completed", contextCompaction(id));
+    await say(player, [compactClosingText], true);
+    await finish(player);
+  },
+
+  async fail(player) {
+    await begin(player, "fail");
+    await say(player, [failedText], true);
+    await player.notify("error", {
+      error: errorOf(retryText, "responseStreamDisconnected"),
+      willRetry: true,
+      threadId: player.thread,
+      turnId: player.turn,
+    });
+    await finish(player, "failed", errorOf(failureError, "other", failureDetails));
+  },
+
+  async retry(player) {
+    await begin(player, "retry");
+    await say(player, [failedText], true);
+    await player.notify("error", {
+      error: errorOf(retryText, "responseStreamDisconnected"),
+      willRetry: true,
+      threadId: player.thread,
+      turnId: player.turn,
+    });
+    await say(player, [retriedText], true);
+    await finish(player);
+  },
+
+  async lasterror(player) {
+    await begin(player, "lasterror");
+    await say(player, [failedText], true);
+    await player.notify("error", {
+      error: errorOf(lastError, "other"),
+      willRetry: false,
+      threadId: player.thread,
+      turnId: player.turn,
+    });
+    await finish(player, "failed");
+  },
+
+  async auth(player) {
+    await begin(player, "auth");
+    await player.notify("error", {
+      error: errorOf(authError, "unauthorized"),
+      willRetry: false,
+      threadId: player.thread,
+      turnId: player.turn,
+    });
+    await finish(player, "failed", errorOf(authError, "unauthorized"));
+  },
+
+  async early(player) {
+    const id = player.itemId();
+    await item(player, "started", agentMessage(id, ""));
+    await agentDelta(player, id, earlyText);
+    await item(player, "completed", agentMessage(id, earlyText));
+    await begin(player, "early");
+    await say(player, [earlyClosingText], true);
+    await finish(player);
+  },
+
+  "turn-error": (player) => player.refuseTurn(turnRefusedText),
+
+  slow: (player) => playSlow(player, "slow"),
+
+  deaf: (player) => playSlow(player, "deaf"),
+
+  async late(player) {
+    await player.waitForFile(releaseFileName);
+    await playSlow(player, "late");
+  },
+
+  async crash(player) {
+    await begin(player, "crash");
+    const id = player.itemId();
+    await item(player, "started", agentMessage(id, ""));
+    await agentDelta(player, id, crashText);
+    const command = player.itemId();
+    await item(player, "started", commandItem(player, command, crashCommand, undefined));
+    await player.exit(1);
+  },
+
+  async exit(player) {
+    await playOne(player, "exit", [exitText]);
+    await player.exit(0);
+  },
+
+  async silent() {},
+
+  async approval(player) {
+    await begin(player, "approval");
+    const id = player.itemId();
+    await item(player, "started", commandItem(player, id, approvalCommand, undefined));
+    const answer = await player.ask("item/commandExecution/requestApproval", {
+      kind: "command",
+      threadId: player.thread,
+      turnId: player.turn,
+      itemId: id,
+      startedAtMs,
+      environmentId: null,
+      command: approvalCommand,
+      cwd: player.folder,
+    });
+    const text =
+      "error" in answer
+        ? `${approvalRefusedPrefix}${String(answer.error.code)}`
+        : approvalAllowedText;
+    await item(
+      player,
+      "completed",
+      commandItem(player, id, approvalCommand, {
+        status: "declined",
+        output: null,
+        exitCode: null,
+      }),
+    );
+    await say(player, [text], true);
+    await finish(player);
+  },
+
+  async malformed(player) {
+    await begin(player, "malformed");
+    await player.writeLine("this line is not JSON {");
+    await player.notify("banana/split", { threadId: player.thread });
+    await player.notify("item/started", {
+      item: { type: "hologram", id: "item-9", data: "?" },
+      threadId: player.thread,
+      turnId: player.turn,
+      startedAtMs,
+    });
+    await player.notify("item/started", {
+      item: { ...agentMessage("item-10", ""), text: 7 },
+      threadId: player.thread,
+      turnId: player.turn,
+      startedAtMs,
+    });
+    await player.notify("item/agentMessage/delta", delta(player, "item-never-started", "Lost."));
+    await player.write({ id: 987654, result: {} });
+    await player.writeLine("x".repeat(17 * 1024 * 1024));
+    await say(player, [malformedText], true);
+    await finish(player);
+  },
+
+  flood: (player) => playFlood(player, "flood"),
+
+  async env(player) {
+    const { threadRequest } = player;
+    const sandbox = threadRequest.params.sandbox;
+    const lines = [
+      ...player.environmentNames,
+      `cwd: ${player.folder}`,
+      `arguments: ${player.programArguments.join(" ")}`,
+      `request: ${threadRequest.method}`,
+      `fields: ${threadRequest.fields.join(", ")}`,
+      `cwd named: ${"cwd" in threadRequest.params}`,
+      `config named: ${"config" in threadRequest.params}`,
+      `approvalPolicy: ${String(threadRequest.params.approvalPolicy)}`,
+      `sandbox: ${typeof sandbox === "string" ? sandbox : "none"}`,
+      `client: ${String(player.client.name)}, ${String(player.client.title)}`,
+      `experimental: ${String(player.client.experimental)}`,
+    ];
+    await playOne(player, "env", [lines.join("\n")]);
+  },
+
+  async history(player) {
+    await playOne(player, "history", [`Earlier turns: ${player.priorTurns}`]);
+  },
+};
+
+export const deafScripts: ReadonlySet<string> = new Set(["deaf"]);
+
+/** The name of the script a message plays: its first word, or `default`. */
+export function standInScriptName(text: string): string {
+  const [first = ""] = text.trim().split(/\s+/u);
+  return Object.hasOwn(standInScripts, first) ? first : "default";
+}
