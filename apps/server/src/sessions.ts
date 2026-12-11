@@ -131,6 +131,8 @@ export class Sessions {
   #adapters: Map<string, AgentAdapter>;
   #sessions = new Map<string, Live>();
   #closed = false;
+  /** The errors escalated already. */
+  #escalated = new WeakSet<object>();
 
   constructor(options: SessionsOptions) {
     this.#options = options;
@@ -244,7 +246,7 @@ export class Sessions {
     live.turn = turn;
     this.#put(live);
     queueMicrotask(() => {
-      this.#begin(live, turn, adapter, params.text).catch(this.#options.fail);
+      this.#begin(live, turn, adapter, params.text).catch(this.#escalate);
     });
     return {};
   }
@@ -337,7 +339,7 @@ export class Sessions {
         if (live) live.record = { ...live.record, seq };
         this.#store.updateSession({ ...(live?.record ?? record), seq });
       },
-      fail: this.#options.fail,
+      fail: this.#escalate,
       publish: (batch) => feed.publish(batch),
     });
     return { record, timeline, feed, generation: 0, drops: 0 };
@@ -494,9 +496,21 @@ export class Sessions {
     try {
       work();
     } catch (error) {
-      this.#options.fail(error);
+      this.#escalate(error);
     }
   }
+
+  /**
+   * Escalates an error once: a timeline escalates the error of its failed transaction itself, and
+   * the caller that ran the transaction gets the same error thrown.
+   */
+  #escalate = (error: unknown): void => {
+    if (typeof error === "object" && error !== null) {
+      if (this.#escalated.has(error)) return;
+      this.#escalated.add(error);
+    }
+    this.#options.fail(error);
+  };
 
   #stopTimedOut(live: Live, turn: Turn): void {
     this.#guard(() => this.#closeLate(live, turn));

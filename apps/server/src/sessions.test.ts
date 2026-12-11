@@ -989,6 +989,47 @@ describe("database errors", () => {
     expect(failed).toHaveLength(1);
   });
 
+  /** Makes every later new item fail with an error the server would not exit for by itself. */
+  const refuseItems = (db: DatabaseSync) =>
+    db.exec(
+      "CREATE TEMP TRIGGER refuse BEFORE INSERT ON timeline_items BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    );
+
+  test("a message whose transaction fails with any error is escalated as well as thrown, since the timeline's seq went past what was published", () => {
+    const { sessions, failed, db } = setup();
+    const { id } = sessions.start({ project: projectId, agent: "test" }).session;
+    refuseItems(db);
+    let thrown: unknown;
+    try {
+      sessions.send({ session: id, text: "go" });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(Error);
+    expect(isStorageError(thrown)).toBe(false);
+    expect(failed).toEqual([thrown]);
+  });
+
+  test("a turn end whose settling fails with any error is escalated once, not thrown into the adapter", async () => {
+    const { running, report, failed, db } = setup();
+    await running();
+    refuseItems(db);
+    report({ type: "item-added", key: "m", content: message("Hi") });
+    expect(() => report({ type: "turn-ended", outcome: "done" })).not.toThrow();
+    expect(failed).toHaveLength(1);
+    expect(isStorageError(failed[0])).toBe(false);
+  });
+
+  test("a batch the timer commits that fails with any error is escalated once", async () => {
+    const { running, report, failed, db, clock } = setup();
+    await running();
+    refuseItems(db);
+    report({ type: "item-added", key: "m", content: message("Hi") });
+    clock.advance(batchMs);
+    expect(failed).toHaveLength(1);
+    expect(isStorageError(failed[0])).toBe(false);
+  });
+
   test("what waits at a server stop, to a database that cannot be written, is escalated", async () => {
     const { running, report, sessions, failed, db } = setup();
     await running();

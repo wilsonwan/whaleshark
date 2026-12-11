@@ -81,7 +81,12 @@ export interface TimelineOptions {
   seq: number;
   /** Stores the session's sequence number. Called inside each transaction the timeline runs. */
   save: (seq: number) => void;
-  /** Escalates an error of a batch the timer commits, such as a database that cannot be written. */
+  /**
+   * Escalates the error of every transaction the timeline runs that fails, whoever ran it: the
+   * versions it gave `seq` and `rev` were not stored, so what the timeline holds in memory no
+   * longer follows on from what was published. The server exits, and starts again from what it
+   * stored.
+   */
   fail: (error: unknown) => void;
   /**
    * Receives each committed batch of versions, once it has been committed: the `seq` before it,
@@ -120,6 +125,8 @@ export class Timeline {
   #published: number;
   /** The versions written since the last batch was published or discarded, in `rev` order. */
   #unpublished: StoredItem[] = [];
+  /** Whether a transaction failed, and was escalated. */
+  #failed = false;
 
   constructor(options: TimelineOptions) {
     this.#options = options;
@@ -215,13 +222,16 @@ export class Timeline {
 
   /**
    * Runs a change in one transaction and, once it committed, publishes what it wrote to the
-   * timeline. When it fails, nothing it wrote is published.
+   * timeline. When it fails, nothing it wrote is published, and the error is escalated as well as
+   * thrown.
    */
   commit(change: () => void): void {
     try {
       inTransaction(this.#options.store.db, change);
     } catch (error) {
       this.#unpublished = [];
+      this.#failed = true;
+      this.#options.fail(error);
       throw error;
     }
     this.#publish();
@@ -433,7 +443,8 @@ export class Timeline {
         try {
           this.flush();
         } catch (error) {
-          this.#options.fail(error);
+          // A failed transaction was escalated already.
+          if (!this.#failed) this.#options.fail(error);
         }
       },
       Math.max(at - clock.now(), 0),
