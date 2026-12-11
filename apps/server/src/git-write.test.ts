@@ -481,7 +481,7 @@ describe("git.commit", () => {
     expect(git(env, repo, "log", "-1", "--format=%B")).toBe("The message\n\n");
   });
 
-  test.each(["pre-commit", "commit-msg"])(
+  test.each(["pre-commit", "prepare-commit-msg", "commit-msg"])(
     "a failing %s hook gives hook_failed with its reason, and the files stay staged",
     async (name) => {
       write(repo, "base.txt", "x\n");
@@ -496,6 +496,46 @@ describe("git.commit", () => {
       });
       expect(head(repo)).toBe(before);
       expect(porcelain(repo)).toBe("A  a.txt\n");
+    },
+  );
+
+  test("a failing hook in the folder core.hooksPath names gives hook_failed", async () => {
+    write(repo, "a.txt", "x\n");
+    git(env, repo, "add", "a.txt");
+    const hooks = join(root, "hooks");
+    program(join(hooks, "commit-msg"), `echo "message too short" >&2\nexit 1`);
+    git(env, repo, "config", "core.hooksPath", hooks);
+    expect(await failure(open().commit("Message"))).toEqual({
+      code: errorCode.hookFailed,
+      message: "A Git hook stopped the commit: message too short",
+    });
+  });
+
+  test.each<[string, string, { code: string; message: string }, string]>([
+    [
+      "nothing_to_commit when the files were unstaged before Git's commit ran",
+      '"$real" reset -q',
+      { code: errorCode.nothingToCommit, message: "Nothing is staged. Stage files first." },
+      "?? a.txt\n",
+    ],
+    [
+      "git_failed with Git's reason when the files are still staged",
+      'echo "error: the index is unreadable." >&2; exit 1',
+      { code: errorCode.gitFailed, message: "error: the index is unreadable." },
+      "A  a.txt\n",
+    ],
+  ])(
+    "a commit Git ends with 1 while no commit hook runs gives %s",
+    async (_, before, expected, after) => {
+      write(repo, "a.txt", "x\n");
+      git(env, repo, "add", "a.txt");
+      hook(repo, "pre-commit", "exit 1");
+      git(env, repo, "config", "core.hooksPath", join(root, "no-hooks"));
+      const bin = join(root, "bin");
+      writeGitWrapper(bin, env, `case " $* " in *" commit "*) ${before};; esac`);
+      const scene = open(repo, { environment: { ...env, PATH: pathWith(env, bin) } });
+      expect(await failure(scene.commit("Message"))).toEqual(expected);
+      expect(porcelain(repo)).toBe(after);
     },
   );
 
@@ -821,6 +861,19 @@ describe("git.pull", () => {
     expect(git(env, work, "stash", "list")).toBe("");
   });
 
+  test("a branch that tracks a local branch keeps the full stops in Git's reason", async () => {
+    write(repo, "a.txt", "x\n");
+    commitAll(env, repo);
+    git(env, repo, "branch", "v1.2");
+    git(env, repo, "branch", "-q", "--track", "feature", "v1.2");
+    git(env, repo, "checkout", "-q", "feature");
+    git(env, repo, "branch", "-q", "-D", "v1.2");
+    expect(await failure(open().pull())).toEqual({
+      code: errorCode.gitFailed,
+      message: "from the remote, but no such ref was fetched.",
+    });
+  });
+
   test("a change the fast-forward would overwrite fails with Git's reason, and nothing changes", async () => {
     const { remote, work } = remoteWithClone();
     commitInOtherClone(remote, "a.txt");
@@ -961,6 +1014,67 @@ describe("git.push", () => {
     });
     expect(git(env, remote, "for-each-ref")).toBe(before);
   });
+
+  test("a push that fails before the pre-push hook runs is git_failed, though the hook exists", async () => {
+    const { work } = remoteWithClone();
+    hook(work, "pre-push", "cat > /dev/null\nexit 0");
+    git(env, work, "remote", "set-url", "origin", join(root, "missing.git"));
+    write(work, "m.txt", "x\n");
+    commitAll(env, work, "m");
+    expect(await failure(open(work).push())).toEqual({
+      code: errorCode.gitFailed,
+      message: "fatal: Could not read from remote repository.",
+    });
+  });
+});
+
+describe("remote names", () => {
+  function onlyRemote(work: string, remote: string, name: string, extra = ""): void {
+    git(env, work, "remote", "remove", "origin");
+    writeFileSync(
+      join(work, ".git", "config"),
+      `[remote "${name}"]\n\turl = ${remote}\n${extra}[branch "main"]\n\tremote = ${name}\n\tmerge = refs/heads/main\n`,
+      { flag: "a" },
+    );
+    expect(git(env, work, "remote")).toBe(`${name}\n`);
+  }
+
+  const refused = {
+    code: errorCode.noRemote,
+    message:
+      "Every remote of this repository has a name that starts with a dash or holds an equals sign, which the app does not pass to Git. Rename the remote in a terminal.",
+  };
+
+  test("a remote named as an option of fetch is never used, and its program never runs", async () => {
+    const { remote, work } = remoteWithClone();
+    const marker = join(root, "marker");
+    const upload = program(join(root, "upload"), `: > '${marker}'\nexit 1`);
+    onlyRemote(work, remote, `--upload-pack=${upload}`);
+    expect(await failure(open(work).fetch())).toEqual(refused);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  test("a remote named as an option of push is never used, and its program never runs", async () => {
+    const { remote, work } = remoteWithClone();
+    const marker = join(root, "marker");
+    program(join(work, "refs/heads/main:refs/heads/main"), `: > '${marker}'\nexit 1`);
+    onlyRemote(work, remote, "--receive-pack");
+    write(work, "m.txt", "x\n");
+    commitAll(env, work, "m");
+    const before = git(env, remote, "for-each-ref");
+    expect(await failure(open(work).push())).toEqual(refused);
+    expect(existsSync(marker)).toBe(false);
+    expect(git(env, remote, "for-each-ref")).toBe(before);
+  });
+
+  test("a remote whose name holds an equals sign is never pushed to, so its mirror setting cannot apply", async () => {
+    const { remote, work } = remoteWithClone();
+    onlyRemote(work, remote, "a=b", "\tmirror = true\n");
+    git(env, work, "branch", "local-only");
+    const before = git(env, remote, "for-each-ref");
+    expect(await failure(open(work).push())).toEqual(refused);
+    expect(git(env, remote, "for-each-ref")).toBe(before);
+  });
 });
 
 describe("authentication", () => {
@@ -1062,6 +1176,21 @@ describe("authentication", () => {
     });
     expect(scene.logs.join("\n")).not.toContain(token);
     expect(scene.logs.join("\n")).not.toContain("example.invalid");
+  });
+
+  test("a URL in Git's output that is not the remote's is replaced too", async () => {
+    const { work } = remoteWithClone();
+    hook(
+      work,
+      "pre-push",
+      `echo "fatal: mirror https://ada:t0ken@mirror.example.invalid/r.git refused"\nexit 1`,
+    );
+    write(work, "m.txt", "x\n");
+    commitAll(env, work, "m");
+    expect(await failure(open(work).push())).toEqual({
+      code: errorCode.hookFailed,
+      message: "A Git hook stopped the push: fatal: mirror the remote refused",
+    });
   });
 });
 

@@ -176,6 +176,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
   });
   const runGit = gitRunner({ environment: () => environments.get(), clock: sessionClock });
   const gitTargets = new GitTargets({ db: parts.db, projects });
+  const gitSlots = new GitWriteSlots();
   const git = new GitReader({
     runGit,
     clock: sessionClock,
@@ -186,7 +187,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     runGit,
     clock: sessionClock,
     targets: gitTargets,
-    slots: new GitWriteSlots(),
+    slots: gitSlots,
     log: parts.log,
   });
   settings.load();

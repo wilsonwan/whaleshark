@@ -29,6 +29,8 @@ const remoteTimeLimitMs = 120_000;
 export const writeBusyMessage =
   "Another Git action is running in this folder. Try again when it ends.";
 
+const nothingStagedMessage = "Nothing is staged. Stage files first.";
+
 const maxWriteStdoutBytes = 64 * 1024;
 const maxRemoteLines = 10;
 const maxRemoteLinesLength = 2000;
@@ -164,7 +166,7 @@ export class GitWriter {
       const before = await statusBefore(scene);
       checkNoOperation(before);
       if (before.counts.staged === 0) {
-        throw new MethodError(errorCode.nothingToCommit, "Nothing is staged. Stage files first.");
+        throw new MethodError(errorCode.nothingToCommit, nothingStagedMessage);
       }
       if (before.counts.conflicted > 0) {
         throw new MethodError(
@@ -194,7 +196,7 @@ export class GitWriter {
       const remote = await chooseRemote(scene, before.branch, "fetch");
       const output = await scene.run({
         cwd: scene.repository.root,
-        args: ["fetch", "--no-write-fetch-head", remote],
+        args: ["fetch", "--no-write-fetch-head", "--end-of-options", remote],
         maxStdout: maxWriteStdoutBytes,
         overflow: "drop",
       });
@@ -257,6 +259,7 @@ export class GitWriter {
           "push",
           "--porcelain",
           ...(before.upstream === null ? ["--set-upstream"] : []),
+          "--end-of-options",
           remote,
           `${ref}:${ref}`,
         ],
@@ -335,11 +338,14 @@ function failed(scene: Scene, stderr: string, files?: readonly string[]): Method
   return new MethodError(errorCode.gitFailed, message(scene, stderr, files));
 }
 
+const minRemotePathLength = 4;
+
 const urlPattern = /[a-z][a-z0-9+.-]*:\/\/[^\s'"]+/gi;
 
 function withoutRemotes(text: string, urls: readonly string[]): string {
   let result = text;
-  for (const url of urls.filter((url) => url !== "").sort((a, b) => b.length - a.length)) {
+  const replaced = urls.filter((url) => url.length >= minRemotePathLength);
+  for (const url of replaced.sort((a, b) => b.length - a.length)) {
     result = result.replaceAll(url, () => "the remote");
   }
   return result.replace(urlPattern, "the remote");
@@ -457,13 +463,23 @@ async function headCommit(scene: Scene): Promise<string | null> {
   return id;
 }
 
+const commitHooks = ["pre-commit", "prepare-commit-msg", "commit-msg"];
+
 async function commitFailure(scene: Scene, output: GitOutput): Promise<MethodError> {
-  // With something staged and a message that is not empty, Git exits with 1 only when a hook stopped the commit; it dies with 128 otherwise.
+  // Git exits with 1 when a hook stopped the commit or when it found nothing to commit, and dies with 128 otherwise. It prints the nothing-to-commit line after the whole status, which can pass the output kept, so the status is read again instead.
   if (output.code === 1) {
-    return new MethodError(
-      errorCode.hookFailed,
-      `A Git hook stopped the commit: ${message(scene, output.stderr)}`,
-    );
+    for (const hook of commitHooks) {
+      if (await hookRuns(scene, hook)) {
+        return new MethodError(
+          errorCode.hookFailed,
+          `A Git hook stopped the commit: ${message(scene, output.stderr)}`,
+        );
+      }
+    }
+    const after = await statusAfter(scene);
+    if (after?.repository?.counts.staged === 0) {
+      return new MethodError(errorCode.nothingToCommit, nothingStagedMessage);
+    }
   }
   if (output.stderr.includes("failed to write commit object") && (await signsCommits(scene))) {
     return new MethodError(
@@ -507,7 +523,8 @@ async function chooseRemote(
   branch: string | null,
   purpose: "fetch" | "push",
 ): Promise<string> {
-  const names = await remoteNames(scene);
+  const configured = await remoteNames(scene);
+  const names = configured.filter(usableRemote);
   const keys = [
     ...(purpose === "push"
       ? [branch === null ? undefined : `branch.${branch}.pushRemote`, "remote.pushDefault"]
@@ -524,10 +541,16 @@ async function chooseRemote(
   if (only !== undefined && names.length === 1) return useRemote(scene, only);
   throw new MethodError(
     errorCode.noRemote,
-    names.length === 0
-      ? "This repository has no remote."
-      : "This repository has several remotes and none is chosen for this branch. Set the branch's upstream in a terminal.",
+    names.length > 0
+      ? "This repository has several remotes and none is chosen for this branch. Set the branch's upstream in a terminal."
+      : configured.length > 0
+        ? "Every remote of this repository has a name that starts with a dash or holds an equals sign, which the app does not pass to Git. Rename the remote in a terminal."
+        : "This repository has no remote.",
   );
+}
+
+function usableRemote(remote: string): boolean {
+  return !remote.startsWith("-") && !remote.includes("=");
 }
 
 async function upstreamRemote(scene: Scene, branch: string): Promise<string> {
@@ -542,7 +565,7 @@ async function useRemote(scene: Scene, remote: string): Promise<string> {
   for (const push of [false, true]) {
     const output = await scene.run({
       cwd: scene.repository.root,
-      args: ["remote", "get-url", ...(push ? ["--push"] : []), "--all", remote],
+      args: ["remote", "get-url", ...(push ? ["--push"] : []), "--all", "--end-of-options", remote],
       maxStdout: maxSmallOutputBytes,
       overflow: "fail",
     });
@@ -585,8 +608,8 @@ async function pushFailure(
       "The remote has commits this branch does not, so it refused the push. Pull first, then push again.",
     );
   }
-  // Git runs `pre-push` after it matched the refs and before it sends them, so a failing hook leaves no line for the ref. The hook's standard output is Git's.
-  if (summary === undefined && (await hookRuns(scene, "pre-push"))) {
+  // Git runs `pre-push` after it matched the refs and before it sends them, so a failing hook leaves no line for the ref and an exit code of 1; a push that fails before the hook dies with 128. The hook's standard output is Git's.
+  if (output.code === 1 && summary === undefined && (await hookRuns(scene, "pre-push"))) {
     const hookOutput = [
       output.stdout.toString("utf8"),
       ...output.stderr
