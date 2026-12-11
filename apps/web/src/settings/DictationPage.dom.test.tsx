@@ -248,13 +248,17 @@ describe("the model table", () => {
   });
 });
 
-function setDownload(dictation: MockDictationSource, name: string, download: ModelDownload) {
+function setModelDownload(dictation: MockDictationSource, name: string, download: ModelDownload) {
   const status = dictation.state();
   if (status.status !== "available") throw new Error("Dictation is not available");
   const models = status.state.models.map((model) =>
     model.name === name ? { ...model, download } : model,
   );
-  act(() => dictation.update({ models }));
+  dictation.update({ models });
+}
+
+function setDownload(dictation: MockDictationSource, name: string, download: ModelDownload) {
+  act(() => setModelDownload(dictation, name, download));
 }
 
 describe("announcements", () => {
@@ -279,7 +283,43 @@ describe("announcements", () => {
     setDownload(dictation, qwen, { state: "failed", code: "no_space", message: "No space" });
     await waitFor(() => expect(news()).toBe(`The download of ${qwen} failed: No space`));
   });
+
+  test("a download started again after a cancel is announced again", async () => {
+    const { user } = await openPage();
+    const button = action(`Download ${cohere}`);
+    await user.click(button);
+    await waitFor(() => expect(news()).toBe(`Downloading ${cohere}`));
+    await user.click(button);
+    expect(within(row(cohere)).getByText("Not downloaded")).toBeTruthy();
+    const changed = watchNews();
+    await user.click(button);
+    await waitFor(() => expect(changed()).toBe(true));
+    expect(news()).toBe(`Downloading ${cohere}`);
+  });
+
+  test("the same failure twice is announced twice, even when the retry's start and failure come together", async () => {
+    const { dictation } = mockDictation();
+    await openPage(dictation);
+    const failure = { state: "failed", code: "no_space", message: "No space" } as const;
+    setDownload(dictation, cohere, failure);
+    await waitFor(() => expect(news()).toBe(`The download of ${cohere} failed: No space`));
+    const changed = watchNews();
+    act(() => {
+      setModelDownload(dictation, cohere, { state: "downloading", received: 0, total: 10 });
+      setModelDownload(dictation, cohere, failure);
+    });
+    await waitFor(() => expect(changed()).toBe(true));
+    expect(news()).toBe(`The download of ${cohere} failed: No space`);
+  });
 });
+
+function watchNews() {
+  let changed = false;
+  new MutationObserver(() => {
+    changed = true;
+  }).observe(newsRegion(), { childList: true, characterData: true, subtree: true });
+  return () => changed;
+}
 
 describe("the compute device", () => {
   test("choosing a device calls configure once with it", async () => {
@@ -385,6 +425,28 @@ describe("on the server", () => {
     );
     expect(disabled(button)).toBe(false);
     expect(document.activeElement).toBe(button);
+    dictation.close();
+  });
+
+  test("each action holds its own button: another action ending does not free it", async () => {
+    const fake = fakeServer(connectedState(1, "0.0.0", ["dictation"]));
+    const dictation = createDictationServerSource(fake.server);
+    const { user } = renderApp({ dictation });
+    await waitFor(() => expect(fake.waiting()).toContain("dictation.subscribe"));
+    const { dictating: _dictating, ...state } = sampleDictation();
+    fake.replyTo("dictation.subscribe", { outcome: "result", connection: 1, result: state });
+    act(() => openSettings("dictation"));
+    const button = await screen.findByRole("button", { name: `Download ${cohere}` });
+    await user.click(button);
+    await user.click(screen.getByRole("radio", { name: qwen }));
+    fake.replyTo("dictation.configure", { outcome: "result", connection: 1, result: {} });
+    await waitFor(() => expect(fake.waiting()).not.toContain("dictation.configure"));
+    await act(() => Promise.resolve());
+    expect(disabled(button)).toBe(true);
+    await user.click(button);
+    expect(fake.waiting().filter((method) => method === "dictation.download")).toHaveLength(1);
+    fake.replyTo("dictation.download", { outcome: "result", connection: 1, result: {} });
+    await waitFor(() => expect(disabled(button)).toBe(false));
     dictation.close();
   });
 });

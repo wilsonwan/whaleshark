@@ -86,24 +86,32 @@ function DictationControls({
   source: DictationSource;
 }) {
   const [failure, setFailure] = useState<ActionFailure | null>(null);
-  const [pending, setPending] = useState<ActionPlace | null>(null);
+  const [pending, setPending] = useState<readonly { place: ActionPlace }[]>([]);
   const [deleting, setDeleting] = useState<DictationModel | null>(null);
   const [confirming, setConfirming] = useState(false);
-  const [news, setNews] = useState("");
+  const [news, setNews] = useState({ count: 0, text: "" });
   const actionButtons = useRef(new Map<string, HTMLButtonElement>());
-  const before = useRef(state.models);
+  const firstModels = useRef(state.models);
 
   useEffect(() => {
-    const said = downloadNews(before.current, state.models);
-    before.current = state.models;
-    if (said.length > 0) setNews(said.join(". "));
-  }, [state.models]);
+    let before = firstModels.current;
+    return source.subscribe(() => {
+      const status = source.state();
+      if (status.status !== "available") return;
+      const said = downloadNews(before, status.state.models);
+      before = status.state.models;
+      if (said.length > 0) {
+        setNews((last) => ({ count: last.count + 1, text: said.join(". ") }));
+      }
+    });
+  }, [source]);
 
   async function run(place: ActionPlace, action: () => Promise<Outcome<void>>) {
+    const entry = { place };
     setFailure(null);
-    setPending(place);
+    setPending((all) => [...all, entry]);
     const outcome = await action();
-    setPending(null);
+    setPending((all) => all.filter((other) => other !== entry));
     if (!outcome.ok) setFailure({ place, message: outcome.failure.message });
   }
 
@@ -112,7 +120,7 @@ function DictationControls({
   return (
     <>
       <div aria-live="polite" className="sr-only">
-        {news}
+        <p key={news.count}>{news.text}</p>
       </div>
       <SettingsGroup title="Engine">
         <SettingsRow
@@ -168,7 +176,7 @@ function DictationControls({
                     downloading && downloading.id !== model.id ? downloading : undefined
                   }
                   dictating={state.dictating}
-                  pending={pending !== null && isModel(pending, model.id)}
+                  pending={pending.some((entry) => isModel(entry.place, model.id))}
                   failure={failure && isModel(failure.place, model.id) ? failure.message : null}
                   buttonRef={(button) => {
                     if (button) actionButtons.current.set(model.id, button);
