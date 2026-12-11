@@ -298,7 +298,13 @@ describe("the agent picker", () => {
     await waitFor(() => expect(fake.waiting().filter((m) => m === "agents.list")).toHaveLength(2));
     const [older, newer] = fake.requests.filter((request) => request.method === "agents.list");
     const reply = (request: typeof older, agents: Agent[]) =>
-      act(() => request!.resolve({ outcome: "result", connection: 1, result: { agents } }));
+      act(() =>
+        request!.resolve({
+          outcome: "result",
+          connection: 1,
+          result: { agents: agents.map(({ capabilities: _none, ...listed }) => listed) },
+        }),
+      );
     reply(newer, [agent("new")]);
     reply(older, [agent("old")]);
     act(() =>
