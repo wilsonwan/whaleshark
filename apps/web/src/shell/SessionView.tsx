@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Composer } from "../composer/Composer";
 import { composerColumn } from "../composer/MessageField";
 import { remember } from "../new-session/memory";
+import { SessionModePicker } from "../permissions/ModePicker";
 import { ApprovalsPanel } from "../requests/ApprovalsPanel";
 import { arrivalWords } from "../requests/model";
 import type { Session } from "../sessions/model";
@@ -54,6 +55,9 @@ export function SessionView({ session }: { session: Session }) {
             session={session}
             onSent={() => timeline.current?.followEnd()}
           />
+          <div className="px-3 pt-1.5 empty:hidden">
+            <SessionModePicker key={session.id} session={session} />
+          </div>
         </div>
       </div>
       <div aria-live="polite" className="sr-only">

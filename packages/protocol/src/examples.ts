@@ -1073,6 +1073,22 @@ const sessionRefusals = [
   refusal(418, "not_found", "No project has the id 3b9e1f4a-0000-4000-8000-000000000000"),
 ];
 
+const gitRefusals = [
+  refusal(
+    501,
+    "git_unavailable",
+    "Git 2.30.2 is older than 2.34.0, the oldest Whaleshark works with. Update Git on this machine.",
+  ),
+  refusal(502, "not_a_repository", "The working folder is not in a Git repository."),
+  refusal(503, "git_busy", "The server is running too many Git commands. Try again in a moment."),
+  refusal(
+    504,
+    "git_failed",
+    "fatal: detected dubious ownership in repository at '/home/ada/code/whaleshark'",
+  ),
+  refusal(505, "timed_out", "Git did not answer within 30 seconds."),
+];
+
 const dictationModel = (
   id: string,
   name: string,
@@ -1362,6 +1378,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...dictationRefusals,
     ...projectRefusals,
     ...sessionRefusals,
+    ...gitRefusals,
     {
       type: "reply",
       id: 42,
@@ -1414,6 +1431,305 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
   ],
 };
 
+const headCommit = "7154d8d982607159990765d4ccdda1f12ee8eaa7";
+const rebaseCommit = "3745b8db7592874dd0ce34d4c45e396030cd03f7";
+const gitStatusRepository = (fields: Record<string, unknown>) => ({
+  root: "/home/ada/code/api",
+  branch: "main",
+  head: headCommit,
+  upstream: { name: "origin/main", gone: false, ahead: 0, behind: 0 },
+  operation: null,
+  entries: [],
+  counts: { conflicted: 0, staged: 0, unstaged: 0, untracked: 0 },
+  complete: true,
+  truncated: false,
+  unlisted: 0,
+  ...fields,
+});
+const cutStatusEntries = [
+  { kind: "changed", path: "package.json", staged: "modified", unstaged: null, submodule: false },
+  { kind: "changed", path: "src/app.ts", staged: null, unstaged: "modified", submodule: false },
+  ...Array.from({ length: 998 }, (_, index) => ({
+    kind: "untracked",
+    path: `fixtures/recordings/run-${String(index).padStart(4, "0")}.json`,
+    submodule: false,
+  })),
+];
+
+const gitStatus = {
+  params: [{ target: { project: apiId } }, { target: { session: sessionId } }],
+  result: [
+    {
+      folder: "/home/ada/code/api",
+      repository: gitStatusRepository({
+        upstream: { name: "origin/main", gone: false, ahead: 2, behind: 1 },
+        entries: [
+          {
+            kind: "changed",
+            path: "README.md",
+            staged: "modified",
+            unstaged: null,
+            submodule: false,
+          },
+          {
+            kind: "changed",
+            path: "src/server/routes.ts",
+            staged: "renamed",
+            unstaged: "modified",
+            oldPath: "src/routes.ts",
+            submodule: false,
+          },
+          {
+            kind: "changed",
+            path: "src/app.ts",
+            staged: null,
+            unstaged: "modified",
+            submodule: false,
+          },
+          {
+            kind: "changed",
+            path: "vendor/ui",
+            staged: null,
+            unstaged: "modified",
+            submodule: true,
+          },
+          { kind: "untracked", path: "docs/setup.md", submodule: false },
+        ],
+        counts: { conflicted: 0, staged: 2, unstaged: 3, untracked: 1 },
+      }),
+    },
+    {
+      folder: "/home/ada/code/monorepo/services/api",
+      repository: gitStatusRepository({
+        root: "/home/ada/code/monorepo",
+        entries: [
+          {
+            kind: "changed",
+            path: "services/api/src/app.ts",
+            staged: null,
+            unstaged: "modified",
+            submodule: false,
+          },
+        ],
+        counts: { conflicted: 0, staged: 0, unstaged: 1, untracked: 0 },
+      }),
+    },
+    {
+      folder: "/home/ada/code/api",
+      repository: gitStatusRepository({
+        entries: cutStatusEntries,
+        counts: { conflicted: 0, staged: 1, unstaged: 1, untracked: 5000 },
+        truncated: true,
+      }),
+    },
+    {
+      folder: "/home/ada/code/api",
+      repository: gitStatusRepository({
+        entries: cutStatusEntries,
+        counts: { conflicted: 0, staged: 1, unstaged: 1, untracked: 412337 },
+        complete: false,
+        truncated: true,
+        unlisted: 2,
+      }),
+    },
+    {
+      folder: "/home/ada/code/api",
+      repository: gitStatusRepository({
+        upstream: { name: "origin/main", gone: false, ahead: 3, behind: 0 },
+        operation: "merge",
+        entries: [
+          { kind: "conflicted", path: "src/app.ts", conflict: "both-modified", submodule: false },
+          {
+            kind: "conflicted",
+            path: "src/config.ts",
+            conflict: "deleted-by-them",
+            submodule: false,
+          },
+          {
+            kind: "changed",
+            path: "src/auth.ts",
+            staged: "modified",
+            unstaged: null,
+            submodule: false,
+          },
+          {
+            kind: "changed",
+            path: "src/legacy.ts",
+            staged: "deleted",
+            unstaged: null,
+            submodule: false,
+          },
+        ],
+        counts: { conflicted: 2, staged: 2, unstaged: 0, untracked: 0 },
+      }),
+    },
+    {
+      folder: "/home/ada/code/api",
+      repository: gitStatusRepository({
+        branch: "feature/login",
+        upstream: { name: "origin/feature/login", gone: true, ahead: null, behind: null },
+      }),
+    },
+    {
+      folder: "/home/ada/code/api",
+      repository: gitStatusRepository({
+        branch: null,
+        head: rebaseCommit,
+        upstream: null,
+        operation: "rebase",
+        entries: [
+          { kind: "conflicted", path: "src/app.ts", conflict: "both-modified", submodule: false },
+        ],
+        counts: { conflicted: 1, staged: 0, unstaged: 0, untracked: 0 },
+      }),
+    },
+    {
+      folder: "/home/ada/code/api",
+      repository: gitStatusRepository({
+        head: null,
+        upstream: null,
+        entries: [
+          {
+            kind: "changed",
+            path: "package.json",
+            staged: "added",
+            unstaged: null,
+            submodule: false,
+          },
+          {
+            kind: "changed",
+            path: "src/app.ts",
+            staged: "added",
+            unstaged: "modified",
+            submodule: false,
+          },
+        ],
+        counts: { conflicted: 0, staged: 2, unstaged: 1, untracked: 0 },
+      }),
+    },
+    { folder: "/home/ada/notes", repository: null },
+  ],
+};
+
+const gitDiff = {
+  params: [
+    { target: { project: apiId }, path: "src/app.ts", side: "unstaged" },
+    { target: { session: sessionId }, path: "src/app.ts", side: "staged" },
+    {
+      target: { session: sessionId },
+      path: "src/server/routes.ts",
+      oldPath: "src/routes.ts",
+      side: "staged",
+    },
+  ],
+  result: [
+    {
+      diff: {
+        change: "modified",
+        path: "src/app.ts",
+        binary: false,
+        hunks: [
+          {
+            oldStart: 12,
+            newStart: 12,
+            lines: [
+              { kind: "context", text: "export function start(port: number) {" },
+              { kind: "removed", text: "  const server = createServer();" },
+              { kind: "added", text: "  const server = createServer({ logger });" },
+              { kind: "added", text: '  server.on("error", report);' },
+              { kind: "context", text: "  return server.listen(port);" },
+            ],
+          },
+        ],
+        linesOmitted: 0,
+      },
+      shown: true,
+      added: 2,
+      removed: 1,
+    },
+    {
+      diff: {
+        change: "renamed",
+        path: "src/server/routes.ts",
+        oldPath: "src/routes.ts",
+        binary: false,
+        hunks: [
+          {
+            oldStart: 1,
+            newStart: 1,
+            lines: [
+              { kind: "removed", text: 'import { app } from "./app.ts";' },
+              { kind: "added", text: 'import { app } from "../app.ts";' },
+              { kind: "context", text: "" },
+            ],
+          },
+        ],
+        linesOmitted: 0,
+      },
+      shown: true,
+      added: 1,
+      removed: 1,
+    },
+    {
+      diff: {
+        change: "added",
+        path: "docs/setup.md",
+        binary: false,
+        hunks: [
+          {
+            oldStart: 0,
+            newStart: 1,
+            lines: [
+              { kind: "added", text: "# Setup" },
+              { kind: "added", text: "" },
+              { kind: "added", text: "Run `pnpm install`, then `pnpm dev`." },
+            ],
+          },
+        ],
+        linesOmitted: 0,
+      },
+      shown: true,
+      added: 3,
+      removed: 0,
+    },
+    {
+      diff: { change: "modified", path: "src/app.ts", binary: false, hunks: [], linesOmitted: 0 },
+      shown: true,
+      added: 0,
+      removed: 0,
+    },
+    {
+      diff: { change: "modified", path: "assets/logo.png", binary: true, linesOmitted: 0 },
+      shown: "binary",
+      added: null,
+      removed: null,
+    },
+    {
+      diff: { change: "modified", path: "data/cities.csv", binary: true, linesOmitted: 0 },
+      shown: "too-large",
+      added: 30000,
+      removed: 12,
+    },
+    {
+      diff: { change: "added", path: "recordings/demo.log", binary: true, linesOmitted: 0 },
+      shown: "too-large",
+      added: null,
+      removed: null,
+    },
+    {
+      diff: {
+        change: "modified",
+        path: "legacy/strings-latin1.txt",
+        binary: true,
+        linesOmitted: 0,
+      },
+      shown: "not-utf8",
+      added: 3,
+      removed: 1,
+    },
+  ],
+};
+
 /** Example params and results of each method in the method table. */
 export const methodExamples: Record<
   MethodName,
@@ -1435,6 +1751,8 @@ export const methodExamples: Record<
   "timeline.fetch": timelineFetch,
   "timeline.subscribe": timelineSubscribe,
   "timeline.unsubscribe": timelineUnsubscribe,
+  "git.status": gitStatus,
+  "git.diff": gitDiff,
   "dictation.subscribe": dictationSubscribe,
   "dictation.configure": dictationConfigure,
   "dictation.download": dictationDownload,

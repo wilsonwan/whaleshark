@@ -3,6 +3,9 @@ import "./jitless";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { startupDesktop } from "./desktop/desktop";
+import { chooseDictationSource } from "./dictation/choose";
+import { createMockDictationSource, intervalTicker } from "./dictation/mock-source";
+import { DictationProvider } from "./dictation/source";
 import { initLayout } from "./layout/layout";
 import { chooseSource } from "./sessions/choose";
 import { createMockSource } from "./sessions/mock";
@@ -15,5 +18,14 @@ initLayout();
 // The server in the desktop app, and sample data in a plain browser. The mock source delivers
 // its first state as it is made, before the first render.
 const source = chooseSource(startupDesktop, () => createMockSource(sampleSet(Date.now())));
+const dictation = chooseDictationSource(startupDesktop, () =>
+  createMockDictationSource({ ticker: intervalTicker(400) }),
+);
 const root = document.getElementById("root");
-if (root) createRoot(root).render(<App desktop={startupDesktop} source={source} />);
+if (root) {
+  createRoot(root).render(
+    <DictationProvider source={dictation}>
+      <App desktop={startupDesktop} source={source} />
+    </DictationProvider>,
+  );
+}

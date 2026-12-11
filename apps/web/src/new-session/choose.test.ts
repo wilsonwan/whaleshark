@@ -9,6 +9,7 @@ const agent = (id: string, state: AgentState = "ready"): Agent => ({
   state,
   version: null,
   message: state === "ready" ? null : "Not ready",
+  modes: null,
 });
 
 describe("the starting project", () => {

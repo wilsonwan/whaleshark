@@ -44,14 +44,20 @@ export function approvalChoices<const C extends readonly ApprovalChoice[]>(
 /** What an approval is for. */
 export type ApprovalSubject =
   | { kind: "command"; command: string }
-  | { kind: "edit"; changes: readonly FileChange[] }
+  | {
+      kind: "edit";
+      changes: readonly FileChange[];
+      /** How many changes after these the server dropped to keep the request within its limit. */
+      changesOmitted?: number;
+    }
   /** Another tool, by the name the agent gave it, with its input as text. */
-  | { kind: "tool"; name: string; input: string };
+  | { kind: "tool"; name: string; input: string | null };
 
 export interface ApprovalDetails {
   kind: "approval";
   /** Such as "Run a command". */
   title: string;
+  reason: string | null;
   subject: ApprovalSubject;
   choices: ApprovalChoices;
 }
@@ -97,8 +103,18 @@ export type RequestDetails = ApprovalDetails | QuestionDetails | SecretDetails |
 /** A request with its id, as an agent asks it. */
 export type Request = RequestDetails & { id: string };
 
-/** A request the agent is waiting on a person to answer, with when it was made. */
-export type OpenRequest = Request & { at: number };
+export type SummaryKind = RequestKind | "unknown";
+
+/**
+  The oldest open request of a session that needs the user. Its details are in the timeline's
+  request item whose `seq` this names.
+*/
+export interface RequestSummary {
+  id: string;
+  kind: SummaryKind;
+  at: number;
+  seq: number;
+}
 
 /** The answer to one question: the labels of the options chosen, and the written answer. */
 export interface QuestionAnswer {
@@ -138,20 +154,24 @@ export type RequestRecord =
 export type ClosedRecord = Exclude<RequestRecord, { outcome: "open" | "cancelled" }>;
 
 /** The words for each kind, as its badge shows them. */
-export const requestLabels: Record<RequestKind, string> = {
+export const requestLabels: Record<SummaryKind, string> = {
   approval: "Approval",
   question: "Question",
   secret: "Secret",
   trust: "Trust",
+  unknown: "Request",
 };
 
 /** What the live region says when a request of each kind arrives. */
-export const arrivalWords: Record<RequestKind, string> = {
+export const arrivalWords: Record<SummaryKind, string> = {
   approval: "Approval needed",
   question: "Question from the agent",
   secret: "Secret requested",
   trust: "Trust needed",
+  unknown: "The agent needs you",
 };
+
+export const requestClosedText = "This request was already answered or has ended.";
 
 /** A request's title, as the panel and the timeline show it. */
 export function requestTitle(details: RequestDetails): string {

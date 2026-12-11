@@ -151,6 +151,14 @@ export const errorCode = {
   tooManySessions: "too_many_sessions",
   /** The connection already holds its most timeline subscriptions. */
   tooManySubscriptions: "too_many_subscriptions",
+  /** Git is missing, older than the oldest version the server works with, or unreadable. */
+  gitUnavailable: "git_unavailable",
+  /** The folder is not inside a Git working tree. */
+  notARepository: "not_a_repository",
+  /** The server already holds its most waiting Git commands. */
+  gitBusy: "git_busy",
+  /** Git ran and failed for a reason with no code of its own. */
+  gitFailed: "git_failed",
   /** A download is already running on the machine. */
   downloadBusy: "download_busy",
   /** The data folder's file system has too little free space for a download. */

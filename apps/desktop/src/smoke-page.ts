@@ -6,7 +6,8 @@
   Then it starts the smoke run's `smoke-session` project's first session through the New session
   view and follows it, and it opens the Add project dialog from the sidebar, types the path of the smoke run's
   `smoke-project` folder, adds it, and rejects unless the Projects page then shows a row named
-  `smoke-project`. The preload fails the run on any content security policy violation.
+  `smoke-project`. Last, it opens the Dictation page of the settings window and rejects unless it
+  lists the server's models. The preload fails the run on any content security policy violation.
 */
 
 export interface SmokeChannel {
@@ -20,6 +21,8 @@ export interface SmokeChannel {
 export const smokeProjectName = "smoke-project";
 
 export const smokeSessionName = "smoke-session";
+
+export const approvalCommand = "pnpm install";
 
 const sessionStates = ["Idle", "Working", "Done", "Stopped", "Error"] as const;
 const sessionRowLabel = new RegExp(
@@ -41,7 +44,14 @@ function until(condition: () => boolean, what: string | (() => string), timeoutM
   return new Promise<void>((resolve, reject) => {
     const started = performance.now();
     function poll() {
-      if (condition()) resolve();
+      let met: boolean;
+      try {
+        met = condition();
+      } catch (error) {
+        reject(error);
+        return;
+      }
+      if (met) resolve();
       else if (performance.now() - started > timeoutMs)
         reject(new Error(`Timed out: ${typeof what === "string" ? what : what()}`));
       else requestAnimationFrame(poll);
@@ -86,6 +96,48 @@ export function pickerText(root: ParentNode, label: "Project" | "Agent"): string
     `main[aria-label="Main"] [data-view="new-session"] [role="combobox"][aria-label="${label}"]`,
   );
   return picker ? (picker.textContent ?? "") : null;
+}
+
+export function modePicker(root: ParentNode, view: "new-session" | "session"): HTMLElement | null {
+  return root.querySelector<HTMLElement>(
+    `main[aria-label="Main"] [data-view="${view}"] [role="combobox"][aria-label="Permission mode"]`,
+  );
+}
+
+/** What the picker shows, or null while it is missing or busy switching. */
+export function modePickerText(root: ParentNode, view: "new-session" | "session"): string | null {
+  const picker = modePicker(root, view);
+  return picker && picker.getAttribute("aria-busy") !== "true" ? (picker.textContent ?? "") : null;
+}
+
+/** The option of the open list whose name starts with the label, if any. */
+export function optionNamed(root: ParentNode, label: string): HTMLElement | null {
+  const options = root.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]');
+  return [...options].find((option) => option.textContent?.startsWith(label)) ?? null;
+}
+
+export function panelTitle(root: ParentNode): string | null {
+  for (const section of root.querySelectorAll<HTMLElement>(
+    'main[aria-label="Main"] [data-view="session"] section[aria-labelledby]',
+  )) {
+    const heading = section.ownerDocument.getElementById(section.getAttribute("aria-labelledby")!);
+    if (heading?.tagName === "H2") return heading.textContent;
+  }
+  return null;
+}
+
+/** The button of the approvals panel with exactly this text, once its request is loaded. */
+export function panelButton(root: ParentNode, text: string): HTMLButtonElement | null {
+  const buttons = root.querySelectorAll<HTMLButtonElement>(
+    'main[aria-label="Main"] [data-view="session"] section[aria-labelledby] button',
+  );
+  return [...buttons].find((button) => button.textContent === text) ?? null;
+}
+
+export function ranCount(root: ParentNode, command: string): number {
+  return conversationParts(root, "button").filter((line) =>
+    line.getAttribute("aria-label")?.startsWith(`Ran ${command}`),
+  ).length;
 }
 
 export function sessionRowCount(root: ParentNode): number {
@@ -150,10 +202,12 @@ export function defaultTurnMissing(root: ParentNode): string | null {
 }
 
 export function replyStreaming(root: ParentNode): boolean {
-  const second = conversationParts(root, 'article[aria-label="You"]')[1];
-  if (!second) return false;
+  const slow = conversationParts(root, 'article[aria-label="You"]').findLast((message) =>
+    message.textContent?.includes("slow"),
+  );
+  if (!slow) return false;
   return conversationParts(root, 'article[aria-label="Fake agent"]').some(
-    (message) => follows(message, second) && message.textContent?.includes("Working"),
+    (message) => follows(message, slow) && message.textContent?.includes("Working"),
   );
 }
 
@@ -211,6 +265,35 @@ export function projectRowShown(root: ParentNode, name: string): boolean {
   return false;
 }
 
+export function settingsPageButton(root: ParentNode, title: string): HTMLButtonElement | null {
+  const buttons = root.querySelectorAll<HTMLButtonElement>(
+    '[role="dialog"] nav[aria-label="Settings pages"] button',
+  );
+  return [...buttons].find((button) => button.textContent === title) ?? null;
+}
+
+export function dictationModels(root: ParentNode): string[] {
+  const page = dialogTitled(root, "Dictation");
+  if (!page) return [];
+  const radios = page.querySelectorAll('[role="radiogroup"][aria-label="Model"] [role="radio"]');
+  return [...radios].map((radio) => {
+    const name = radio.getAttribute("aria-labelledby");
+    return (name ? page.ownerDocument.getElementById(name)?.textContent : null) ?? "";
+  });
+}
+
+export async function checkDictation() {
+  await until(
+    () => settingsPageButton(document, "Dictation") !== null,
+    "the settings window's Dictation page button",
+  );
+  settingsPageButton(document, "Dictation")!.click();
+  await until(
+    () => dictationModels(document).length > 0,
+    "the Dictation page to list the server's models",
+  );
+}
+
 /**
   Types text into a field of the page. The check runs in the preload's isolated world, so the
   page's own handlers see the change as they see typing: an input event on a new value.
@@ -251,6 +334,52 @@ export async function checkAddProject(channel: SmokeChannel) {
   }
 }
 
+const turnTimeoutMs = 30_000;
+
+/** Base UI's Select opens on a mouse button going down, and takes an option on a press that began on it. */
+export async function choose(picker: HTMLElement, label: string) {
+  picker.focus();
+  picker.dispatchEvent(
+    new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }),
+  );
+  picker.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+  await until(
+    () => picker.getAttribute("aria-expanded") === "true" && optionNamed(document, label) !== null,
+    `the option ${label} to be listed`,
+  );
+  const option = optionNamed(document, label)!;
+  option.dispatchEvent(
+    new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }),
+  );
+  option.click();
+  await until(
+    () => picker.getAttribute("aria-expanded") === "false",
+    `the list to close after choosing ${label}`,
+  );
+}
+
+async function chooseMode(view: "new-session" | "session", label: string) {
+  await until(
+    () => modePickerText(document, view) !== null,
+    `the ${view} view's Permission mode picker`,
+  );
+  await choose(modePicker(document, view)!, label);
+  await until(
+    () => modePickerText(document, view)?.includes(label) === true,
+    () => `the Permission mode picker to show ${label}, not "${modePickerText(document, view)}"`,
+  );
+}
+
+async function answerInPanel(title: string, button: string) {
+  await until(
+    () => panelTitle(document) === title && panelButton(document, button) !== null,
+    () => `the approvals panel to show "${title}" with ${button}, not "${panelTitle(document)}"`,
+    turnTimeoutMs,
+  );
+  panelButton(document, button)!.click();
+  await until(() => panelTitle(document) === null, `the panel "${title}" to go`, turnTimeoutMs);
+}
+
 async function sendFromComposer(text: string) {
   await until(() => messageField(document) !== null, "the composer's message field");
   typeInto(messageField(document)!, text);
@@ -260,8 +389,6 @@ async function sendFromComposer(text: string) {
   }, `the Send button to take ${text}`);
   sendButton(document)!.click();
 }
-
-const turnTimeoutMs = 30_000;
 
 export async function checkSession() {
   await until(() => newSessionButton(document) !== null, "the sidebar's New session button");
@@ -275,7 +402,9 @@ export async function checkSession() {
     () => pickerText(document, "Agent")?.includes("Fake agent") === true,
     () => `the agent picker to show Fake agent, not "${pickerText(document, "Agent")}"`,
   );
+  await chooseMode("new-session", "Ask for everything");
   await sendFromComposer("default");
+  await answerInPanel("Trust this folder?", "Trust");
   await until(() => onlySmokeSessionShown(document), "the sidebar to show only the smoke session");
   await until(
     () => smokeSessionState(document) === "Done",
@@ -285,6 +414,25 @@ export async function checkSession() {
   await until(
     () => defaultTurnMissing(document) === null,
     () => `the conversation to show ${defaultTurnMissing(document)}`,
+    turnTimeoutMs,
+  );
+  await sendFromComposer("approval");
+  await answerInPanel("Run a command", "Allow once");
+  await until(
+    () => ranCount(document, approvalCommand) === 1 && smokeSessionState(document) === "Done",
+    "the approved command to run and the smoke session to be done",
+    turnTimeoutMs,
+  );
+  await chooseMode("session", "Full access");
+  await sendFromComposer("approval");
+  await until(
+    () => {
+      if (panelTitle(document) !== null) {
+        throw new Error(`In Full access, the panel asked "${panelTitle(document)}"`);
+      }
+      return ranCount(document, approvalCommand) === 2 && smokeSessionState(document) === "Done";
+    },
+    "the command to run without a request and the smoke session to be done",
     turnTimeoutMs,
   );
   await sendFromComposer("slow");
@@ -322,4 +470,5 @@ export async function checkShell(channel: SmokeChannel) {
   if (sampleRowShown(document)) throw new Error("A row from the sample set is shown");
   await checkSession();
   await checkAddProject(channel);
+  await checkDictation();
 }
