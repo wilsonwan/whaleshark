@@ -196,31 +196,31 @@ class DirectoryStoreTest {
     fun theStoreHoldsAtMost10000Entities() = runTest {
         val store = store()
         val subscribe = subscribing(store)
-        server.send(reply(0, 1, true, *Array(MAX_ENTITIES) { project(it) }))
+        server.send(reply(0, 1, true, *Array(10_000) { project(it) }))
         subscribe.await().getOrThrow()
-        assertEquals(MAX_ENTITIES, store.snapshot.value.entities.size)
+        assertEquals(10_000, store.snapshot.value.entities.size)
         assertTrue(server.connection.state.value is ConnectionState.Open)
 
-        server.send(changed(1, 2, project(MAX_ENTITIES)))
+        server.send(changed(1, 2, project(10_000)))
         assertEquals(
-            "a change past $MAX_ENTITIES entities ends the connection",
+            "a change past 10,000 entities ends the connection",
             ConnectionState.Ended(
                 ConnectionEnd.ProtocolError("the directory holds more than 10000 entities")
             ),
             server.connection.state.value,
         )
         assertEquals("protocol_error", server.lastSent.string("reason"))
-        assertEquals(MAX_ENTITIES, store.snapshot.value.entities.size)
+        assertEquals(10_000, store.snapshot.value.entities.size)
     }
 
     @Test
     fun aReplyOfMoreThan10000EntitiesEndsTheConnection() = runTest {
         val store = store()
         val subscribe = subscribing(store)
-        server.send(reply(0, 1, true, *Array(MAX_ENTITIES + 1) { project(it) }))
+        server.send(reply(0, 1, true, *Array(10_001) { project(it) }))
         subscribe.await().getOrThrow()
         assertEquals(
-            "a reply of ${MAX_ENTITIES + 1} entities ends the connection",
+            "a reply of 10,001 entities ends the connection",
             ConnectionState.Ended(
                 ConnectionEnd.ProtocolError("the directory holds more than 10000 entities")
             ),
@@ -233,13 +233,13 @@ class DirectoryStoreTest {
     fun upTo10000EventsAreHeldWhileASubscribeIsInFlight() = runTest {
         val store = store()
         val subscribe = subscribing(store)
-        server.send(*Array(MAX_HELD_EVENTS) { changed(it.toLong(), it + 1L, machine(it + 1L)) })
+        server.send(*Array(10_000) { changed(it.toLong(), it + 1L, machine(it + 1L)) })
         server.send(reply(0, 0, true))
         subscribe.await().getOrThrow()
         testScheduler.runCurrent()
         assertEquals(
-            "$MAX_HELD_EVENTS held events are all judged",
-            Cursor("e", MAX_HELD_EVENTS.toLong()),
+            "10,000 held events are all judged",
+            Cursor("e", 10_000L),
             store.cursor,
         )
         assertEquals(1, subscribes().size)
@@ -249,12 +249,12 @@ class DirectoryStoreTest {
     fun pastTheHeldEventsBoundTheyAreDroppedAndTheStoreSubscribesAgain() = runTest {
         val store = store()
         val subscribe = subscribing(store)
-        server.send(*Array(MAX_HELD_EVENTS + 1) { changed(it.toLong(), it + 1L, machine(it + 1L)) })
+        server.send(*Array(10_001) { changed(it.toLong(), it + 1L, machine(it + 1L)) })
         server.send(reply(0, 0, true))
         subscribe.await().getOrThrow()
         testScheduler.runCurrent()
         assertEquals(
-            "past $MAX_HELD_EVENTS held events none is applied",
+            "past 10,000 held events none is applied",
             Cursor("e", 0),
             store.cursor,
         )

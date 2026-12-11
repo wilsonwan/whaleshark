@@ -261,7 +261,7 @@ class ClientConnectionTest {
         val server = FakeServer()
         server.accept()
         val calls =
-            List(MAX_WAITING_CALLS) {
+            List(256) {
                 async(start = CoroutineStart.UNDISPATCHED) {
                     runCatching { server.connection.call("m") }
                 }
@@ -282,7 +282,7 @@ class ClientConnectionTest {
             async(start = CoroutineStart.UNDISPATCHED) {
                 runCatching { server.connection.call("m") }
             }
-        assertEquals(MAX_WAITING_CALLS.toLong(), server.lastSent.getValue("id").jsonPrimitive.long)
+        assertEquals(256L, server.lastSent.getValue("id").jsonPrimitive.long)
         server.connection.close()
         (calls.drop(1) + next).forEach { it.await() }
     }
@@ -295,12 +295,12 @@ class ClientConnectionTest {
             async(start = CoroutineStart.UNDISPATCHED) { server.connection.call("slow") }
         cancelled.cancel()
         val calls =
-            List(MAX_WAITING_CALLS) {
+            List(256) {
                 async(start = CoroutineStart.UNDISPATCHED) {
                     runCatching { server.connection.call("m") }
                 }
             }
-        assertEquals(MAX_WAITING_CALLS, server.sent.count { it["method"] == JsonPrimitive("m") })
+        assertEquals(256, server.sent.count { it["method"] == JsonPrimitive("m") })
         server.send("""{"type":"reply","id":0,"result":{}}""")
         assertTrue(server.connection.state.value is ConnectionState.Open)
         assertTrue(calls.none { it.isCompleted })
