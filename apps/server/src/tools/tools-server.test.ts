@@ -47,6 +47,7 @@ import {
 } from "./calls.ts";
 import { maxResultBytes } from "./catalogue.ts";
 import { maxConnections, serverName, unauthorizedBody } from "./endpoint.ts";
+import { maxRunningCalls } from "./tokens.ts";
 import { noMatchText } from "./find-tools.ts";
 import {
   holdEndedText,
@@ -634,6 +635,86 @@ describe("revoking", () => {
       "the waiting call to end",
     );
     expect(ended?.outcome).toBe(`tool error: ${stoppingText}`);
+  });
+});
+
+async function rawSession(port: number, token: string): Promise<string> {
+  const answer = await send(port, { headers: json(token), body: initialize });
+  const id = answer.headers["mcp-session-id"];
+  if (answer.status !== 200 || typeof id !== "string") throw new Error("No MCP session was made");
+  const initialised = await send(port, {
+    headers: { ...json(token), "mcp-session-id": id },
+    body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+  });
+  expect(initialised.status).toBe(202);
+  return id;
+}
+
+const listRequest = JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" });
+
+describe("MCP sessions", () => {
+  test("a token keeps at most 4 MCP sessions: a fifth closes the oldest", async () => {
+    const { port } = await startWithSink();
+    const client = await connect();
+    const { token } = await startWithToolsMessage(client);
+    const ids: string[] = [];
+    for (let index = 0; index < 5; index++) {
+      ids.push(await rawSession(port, token));
+    }
+    const listed = await Promise.all(
+      ids.map((id) =>
+        send(port, { headers: { ...json(token), "mcp-session-id": id }, body: listRequest }),
+      ),
+    );
+    expect(listed.map((answer) => answer.status)).toEqual([404, 200, 200, 200, 200]);
+  });
+
+  test("a DELETE ends the MCP session, and its id then answers 404", async () => {
+    const { port } = await startWithSink();
+    const client = await connect();
+    const { token } = await startWithToolsMessage(client);
+    const id = await rawSession(port, token);
+    const headers = { ...json(token), "mcp-session-id": id };
+    expect((await send(port, { method: "DELETE", headers })).status).toBe(200);
+    expect((await send(port, { headers, body: listRequest })).status).toBe(404);
+  });
+
+  test("calls whose connections close free their running slots, so the next call runs", async () => {
+    const { server, port, url } = await startWithSink();
+    const client = await connect();
+    const { session, token } = await startWithToolsMessage(client);
+    const id = await rawSession(port, token);
+    const waiting = Array.from({ length: maxRunningCalls }, (_, index) =>
+      request({
+        host: "127.0.0.1",
+        port,
+        method: "POST",
+        path: "/mcp",
+        headers: { host: `127.0.0.1:${port}`, ...json(token), "mcp-session-id": id },
+        agent: false,
+      })
+        .on("error", () => {})
+        .end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 10 + index,
+            method: "tools/call",
+            params: { name: "test_wait", arguments: {} },
+          }),
+        ),
+    );
+    await waitForNotices(client, session, waitingText, maxRunningCalls);
+    for (const call of waiting) call.destroy();
+    const ended = new RegExp(`^Tool call in session ${session}: test_wait, `, "gm");
+    const start = Date.now();
+    while ((server.stderr().match(ended) ?? []).length < maxRunningCalls) {
+      if (Date.now() - start > 10_000) throw new Error("The dropped calls did not end");
+      await sleep(20);
+    }
+    const { client: mcp } = await mcpClient(url, token);
+    const result = await mcp.callTool({ name: "test_lookup", arguments: {} });
+    expect(result.isError).not.toBe(true);
+    expect((result.content as { text: string }[])[0]?.text).toBe(lookupResult);
   });
 });
 

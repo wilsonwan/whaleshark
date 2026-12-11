@@ -255,6 +255,18 @@ describe("a hold", () => {
     expect(last().closes).toBe(1);
   });
 
+  test("a turn that starts and ends during a hold leaves the hold in place, and the idle close does not run", async () => {
+    const { afterTurn, hold, sessions, data, report, last, clock } = setup();
+    const id = await afterTurn();
+    hold(id, 30);
+    sessions.send({ session: id, text: "more" });
+    await tick();
+    report({ type: "turn-ended", outcome: "done" });
+    clock.advance(idleCloseMs + 1);
+    expect(last().closes).toBe(0);
+    expect(data(id)).toMatchObject({ state: "working", hold: { reason: "pnpm build" } });
+  });
+
   test("a stop with no turn closes the agent, ends the hold and leaves the session stopped, with no item", async () => {
     const { afterTurn, hold, sessions, data, items, last, grants } = setup();
     const id = await afterTurn();

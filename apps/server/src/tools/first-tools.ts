@@ -44,7 +44,7 @@ function showMessage(): ToolEntry {
 const keepWorking = defineTool({
   name: "keep_working",
   title: "Keep the session working",
-  description: `Keeps this session marked working after your turn ends, while something you started goes on, such as a build in the background, so that the user sees it is not done and your process is not closed for being idle. Give what is running as the reason and how many minutes to hold, at most ${maxHoldMinutes}. A later call replaces the hold; 0 minutes ends it. The hold also ends when the user stops the session. Returns when the hold ends.`,
+  description: `Keeps this session marked working after your turn ends, while something you started goes on, such as a build in the background, so that the user sees it is not done and your process is not closed for being idle. Give what is running as the reason and how many minutes to hold, at most ${maxHoldMinutes}. A later call replaces the hold; 0 minutes ends it. The hold also ends when the user stops the session. Returns at once with the time the hold ends.`,
   area: "sessions",
   input: z.object({
     reason: textInput(maxHoldReasonLength),
