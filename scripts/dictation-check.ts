@@ -198,6 +198,10 @@ export async function runDictationCheck(
       const text = await hold.transcribe(pcm, { wordList: [] });
       out(`Transcription took ${Math.round(performance.now() - transcribeStart)} ms`);
       out(`Text: ${text}`);
+      const secondStart = performance.now();
+      const secondText = await hold.transcribe(pcm, { wordList: [] });
+      out(`Second transcription took ${Math.round(performance.now() - secondStart)} ms`);
+      out(`Second text: ${secondText}`);
       if (parsed.model === liveTextModel && hold.model.liveText) {
         await hold.startPreview();
         for (let at = 0; at < pcm.length; at += previewStepSamples) {
