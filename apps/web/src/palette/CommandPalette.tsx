@@ -4,7 +4,6 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { commandMatches, commands, runCommand, type Command } from "../commands/registry";
 import { composerOf, focusComposer } from "../composer/focus";
 import { useSource, useSourceState, type SessionSource } from "../sessions/data";
-import type { Session } from "../sessions/model";
 import { openSession } from "../sessions/open";
 import { newSessionTitle, TitleText } from "../sessions/SessionRow";
 import { matchingSessions, type SessionMatch } from "../sessions/search";
@@ -66,26 +65,11 @@ function ItemContent({ item }: { item: PaletteItem }) {
   );
 }
 
-interface Found {
-  text: string;
-  sessions: readonly Session[];
-}
-
+/** Makes the source hold the archived sessions that match. They arrive in its state. */
 function useArchivedSearch(source: SessionSource, open: boolean, query: string) {
-  const [found, setFound] = useState<Found | null>(null);
-  if (!open && found !== null) setFound(null);
   useEffect(() => {
-    if (!open || !query.trim()) return;
-    let current = true;
-    void source.searchArchived(query).then((result) => {
-      if (!current || result === null || !result.ok) return;
-      setFound({ text: query, sessions: result.value });
-    });
-    return () => {
-      current = false;
-    };
+    if (open && query.trim()) void source.searchArchived(query);
   }, [source, open, query]);
-  return found !== null && found.text === query ? found : null;
 }
 
 interface Highlight {
@@ -100,6 +84,7 @@ interface Highlight {
 */
 function useKeptHighlight(list: React.RefObject<HTMLDivElement | null>, query: string) {
   const wanted = useRef<Highlight>({ query, key: null });
+  const [, look] = useState<object>();
   useLayoutEffect(() => {
     const items = [...(list.current?.querySelectorAll<HTMLElement>("[data-key]") ?? [])];
     const item = items.find((element) => element.dataset.key === wanted.current.key);
@@ -112,6 +97,8 @@ function useKeptHighlight(list: React.RefObject<HTMLDivElement | null>, query: s
   });
   return (key: string | null, reason: string) => {
     if (reason !== "none" || wanted.current.query !== query) wanted.current = { query, key };
+    // Base UI moved it on its own, after the palette's layout effect ran.
+    else if (wanted.current.key !== key) look({});
   };
 }
 
@@ -122,7 +109,7 @@ export function CommandPalette() {
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const list = useRef<HTMLDivElement>(null);
-  const found = useArchivedSearch(source, palette, query);
+  useArchivedSearch(source, palette, query);
   const highlighted = useKeptHighlight(list, query);
   // The commands are taken when the palette opens, and kept while it closes.
   const [openedFor, setOpenedFor] = useState(false);
@@ -136,7 +123,7 @@ export function CommandPalette() {
   }
   const groups: PaletteGroup[] = [];
   // Sessions show only while the field has text, above the commands.
-  const sessions = query.trim() ? matchingSessions(state, query, Date.now(), found?.sessions) : [];
+  const sessions = query.trim() ? matchingSessions(state, query, Date.now()) : [];
   if (sessions.length > 0) {
     groups.push({
       value: "Sessions",

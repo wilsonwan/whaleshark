@@ -19,22 +19,17 @@ export interface SessionMatch {
 
 /**
   The sessions that match, snoozed and archived ones included, newest activity first, at most 10.
-  `found` are archived sessions a search of the server returned for the same text: each is added
-  unless the source holds it, whose own version is matched instead.
 */
 export function matchingSessions(
   state: SourceState | undefined,
   query: string,
   now: number,
-  found: readonly Session[] = [],
 ): SessionMatch[] {
   if (!state) return [];
-  const held = new Set(state.sessions.map((session) => session.id));
   const matched = state.sessions.filter((session) =>
     sessionMatches(session, projectName(state, session.project), query),
   );
-  const added = found.filter((session) => !held.has(session.id));
-  return byLastActivity([...matched, ...new Map(added.map((s) => [s.id, s])).values()])
+  return byLastActivity(matched)
     .slice(0, paletteSessionLimit)
     .map((session) => ({
       session,

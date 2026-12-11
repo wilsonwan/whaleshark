@@ -41,7 +41,7 @@ function useMarkSeen(source: SessionSource, session: Session) {
       if (unreadNow.current && document.hasFocus()) void source.markSeen(id);
     };
     window.addEventListener("focus", see);
-    const stop = source.subscribeTimeline(id, { item: see, reload: () => {} });
+    const stop = source.subscribeTimeline(id, { item: see, reload: see });
     return () => {
       window.removeEventListener("focus", see);
       stop();

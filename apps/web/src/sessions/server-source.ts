@@ -18,6 +18,7 @@ import {
 } from "@whaleshark/protocol";
 import type {
   DesktopServer,
+  RequestOptions,
   RequestOutcome,
   ServerEventMessage,
   ServerState,
@@ -98,7 +99,7 @@ export const archivedChangedText = "The server's sessions changed while it answe
 export interface ServerSource extends SessionSource {
   /** The cursor the source holds, if any. */
   readonly cursor: Cursor | undefined;
-  /** Stops listening to the server part. */
+  /** Stops for good: nothing more is sent or reported, and every later call fails. */
   close(): void;
 }
 
@@ -207,9 +208,17 @@ interface Follow {
   subscribing: boolean;
   held: TimelineChanged[];
   retryTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The newest cursor the user has seen the timeline at. */
+  seen: Cursor | undefined;
+  /** The newest of those the server has taken as read. */
+  marked: Cursor | undefined;
+  marking: Promise<Outcome<void>> | undefined;
 }
 
+const sameCursor = (a: Cursor, b: Cursor | undefined) => a.epoch === b?.epoch && a.seq === b.seq;
+
 export function createServerSource(server: DesktopServer): ServerSource {
+  let closed = false;
   let state: ServerState = { state: "connecting", socket: "" };
   /** The connection the source subscribed on, while the state is connected. */
   let connection: number | undefined;
@@ -221,6 +230,8 @@ export function createServerSource(server: DesktopServer): ServerSource {
   /** The sessions held, the one that arrived or was retained longest ago first. */
   const used = new Set<string>();
   let retained = new Set<string>();
+  /** The sessions the last search found, kept as the retained ones are. */
+  let found = new Set<string>();
   let awaited: string[] = [];
   let settings: MachineSettings | null = null;
   let archivedCount: number | null = null;
@@ -261,6 +272,18 @@ export function createServerSource(server: DesktopServer): ServerSource {
   let stateSeen = false;
   const dataListeners = new Set<(change: SourceChange) => void>();
   const connectionListeners = new Set<() => void>();
+
+  function ask<M extends MethodName>(
+    method: M,
+    params: Params<M>,
+    options?: RequestOptions,
+  ): Promise<RequestOutcome<M>> {
+    return closed
+      ? Promise.resolve({ outcome: "failure", reason: "not_connected" })
+      : server.request(method, params, options);
+  }
+
+  const isKept = (id: string) => retained.has(id) || found.has(id);
 
   function currentStatus(): ConnectionStatus {
     const machine = machines.values().next().value;
@@ -350,7 +373,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
     const inDrawer = new Set(shown.map((session) => session.id));
     for (const id of used) {
       if (count <= maxHeldArchived) break;
-      if (sessions.get(id)?.archivedAt == null || retained.has(id) || inDrawer.has(id)) continue;
+      if (sessions.get(id)?.archivedAt == null || isKept(id) || inDrawer.has(id)) continue;
       forget(id);
       removed.push(id);
       count--;
@@ -358,7 +381,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
     let cut = shown.length;
     while (count > maxHeldArchived && cut > 0) {
       const { id } = shown[--cut]!;
-      if (retained.has(id)) continue;
+      if (isKept(id)) continue;
       forget(id);
       removed.push(id);
       count--;
@@ -374,14 +397,20 @@ export function createServerSource(server: DesktopServer): ServerSource {
     void listAgents();
   }
 
+  const isFull = (shown: readonly Session[]) =>
+    shown.length > maxHeldArchived - maxArchivedPageSessions;
+
   function report(change: Omit<SourceChange, "archivedCount" | "archived">, first = false) {
+    if (closed) return;
     const evicted = letGoOfLongestUnused();
     const machine = machines.values().next().value;
     const count = machine?.data.archivedSessions ?? null;
+    const shown = drawerSessions(sessions.values(), end);
     const list = keepIdentity(archived, {
-      sessions: drawerSessions(sessions.values(), end),
+      sessions: shown,
       loaded: end !== undefined,
       more: end !== null,
+      full: end !== null && isFull(shown),
       loading: pagesLoading,
       failure: pagesFailure,
     });
@@ -428,31 +457,31 @@ export function createServerSource(server: DesktopServer): ServerSource {
     follow.subscribing = true;
     follow.held = [];
     const { cursor } = follow;
-    void server
-      .request("timeline.subscribe", cursor ? { session, cursor } : { session })
-      .then((outcome) => {
-        if (follows.get(session) !== follow || generation !== follow.generation) return;
-        follow.subscribing = false;
-        const pending = follow.held;
-        follow.held = [];
-        if (outcome.outcome === "result" && outcome.connection === on) {
-          const { result } = outcome;
-          follow.cursor = { epoch: result.epoch, seq: result.seq };
-          const items = result.items.map(timelineItem);
-          if (result.reset) {
-            const page = { items, hasOlder: result.older };
-            deliver(follow, (listener) => listener.reload(page));
-          } else {
-            for (const item of items) deliver(follow, (listener) => listener.item(item));
-          }
-          for (const change of pending) {
-            judgeTimeline(session, follow, change);
-            if (follow.subscribing) break;
-          }
-        } else if (outcome.outcome !== "error" && !connectionGone(outcome)) {
-          follow.retryTimer = setTimeout(() => followTimeline(session, follow), subscribeRetryMs);
+    void ask("timeline.subscribe", cursor ? { session, cursor } : { session }).then((outcome) => {
+      if (follows.get(session) !== follow || generation !== follow.generation) return;
+      follow.subscribing = false;
+      const pending = follow.held;
+      follow.held = [];
+      if (outcome.outcome === "result" && outcome.connection === on) {
+        const { result } = outcome;
+        follow.cursor = { epoch: result.epoch, seq: result.seq };
+        const items = result.items.map(timelineItem);
+        if (result.reset) {
+          follow.seen = undefined;
+          const page = { items, hasOlder: result.older };
+          deliver(follow, (listener) => listener.reload(page));
+        } else {
+          for (const item of items) deliver(follow, (listener) => listener.item(item));
         }
-      });
+        for (const change of pending) {
+          judgeTimeline(session, follow, change);
+          if (follow.subscribing) break;
+        }
+        void sendSeen(session, follow);
+      } else if (outcome.outcome !== "error" && !connectionGone(outcome)) {
+        follow.retryTimer = setTimeout(() => followTimeline(session, follow), subscribeRetryMs);
+      }
+    });
   }
 
   function judgeTimeline(session: string, follow: Follow, change: TimelineChanged) {
@@ -482,6 +511,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
   }
 
   function applyState(next: ServerState) {
+    if (closed) return;
     state = next;
     if (next.state === "connected") {
       if (next.connection !== connection) {
@@ -511,7 +541,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
     const on = connection;
     subscribing = true;
     held = [];
-    void server.request("directory.subscribe", cursor ? { cursor } : {}).then((outcome) => {
+    void ask("directory.subscribe", cursor ? { cursor } : {}).then((outcome) => {
       if (generation !== subscription) return;
       subscribing = false;
       const pending = held;
@@ -555,7 +585,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
     );
     const kept = new Map<string, Session>();
     for (const [id, session] of sessions) {
-      if (!given.has(id) && retained.has(id)) kept.set(id, session);
+      if (!given.has(id) && isKept(id)) kept.set(id, session);
     }
     for (const id of sessions.keys()) {
       if (kept.has(id)) continue;
@@ -582,15 +612,17 @@ export function createServerSource(server: DesktopServer): ServerSource {
   }
 
   async function drainGets() {
-    if (getting || connection === undefined || getQueue.length === 0) return;
+    if (getting || !live || getQueue.length === 0) return;
     getting = true;
+    const on = connection;
     const generation = getGeneration;
     const batch = getQueue.splice(0, maxGetSessions);
     const sentOn = cursor?.epoch;
-    const outcome = await server.request("sessions.get", { sessions: batch });
+    const outcome = await ask("sessions.get", { sessions: batch });
     getting = false;
     if (generation === getGeneration) settleGets(batch, outcome, sentOn);
-    void drainGets();
+    // A lost batch waits for the next subscription, unless that has replied already.
+    if (!connectionGone(outcome) || connection !== on) void drainGets();
   }
 
   function settleGets(
@@ -598,15 +630,19 @@ export function createServerSource(server: DesktopServer): ServerSource {
     outcome: RequestOutcome<"sessions.get">,
     sentOn: string | undefined,
   ) {
+    if (connectionGone(outcome)) {
+      getQueue = [...batch, ...getQueue];
+      return;
+    }
     if (outcome.outcome !== "result") {
       const ended = batch.filter((id) => awaited.includes(id));
       awaited = awaited.filter((id) => !ended.includes(id));
       report({ ...noChange, removedSessions: ended });
       return;
     }
-    const { epoch, sessions: found, missing } = outcome.result;
+    const { epoch, sessions: given, missing } = outcome.result;
     if (epoch !== cursor?.epoch) return staleReply(epoch, sentOn);
-    const changed = holdAll(found, epoch);
+    const changed = holdAll(given, epoch);
     const gone = missing.filter((id) => sessions.has(id) || awaited.includes(id));
     for (const id of gone) forget(id);
     awaited = awaited.filter((id) => !gone.includes(id));
@@ -618,7 +654,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
     else askingArchived = true;
     try {
       const sentOn = cursor?.epoch;
-      const outcome = await server.request("sessions.archived", params);
+      const outcome = await ask("sessions.archived", params);
       return { outcome, sentOn };
     } finally {
       const next = archivedTurns.shift();
@@ -629,9 +665,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
 
   function loadArchived() {
     if (pagesLoading || end === null) return;
-    if (drawerSessions(sessions.values(), end).length > maxHeldArchived - maxArchivedPageSessions) {
-      return;
-    }
+    if (isFull(drawerSessions(sessions.values(), end))) return;
     pagesLoading = true;
     pagesFailure = null;
     report(noChange);
@@ -651,6 +685,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
       const { epoch, sessions: page, next } = outcome.result;
       if (epoch !== cursor?.epoch) {
         pagesLoading = false;
+        pagesFailure = { message: archivedChangedText };
         report(noChange);
         staleReply(epoch, sentOn);
         return;
@@ -688,12 +723,13 @@ export function createServerSource(server: DesktopServer): ServerSource {
     if (next) void runSearch(next.text, next.token, next.resolve);
     if (token !== searchToken) return resolve(null);
     if (outcome.outcome !== "result") return resolve({ ok: false, failure: failureOf(outcome) });
-    const { epoch, sessions: found } = outcome.result;
+    const { epoch, sessions: matches } = outcome.result;
     if (epoch !== cursor?.epoch) {
       staleReply(epoch, sentOn);
       return resolve(failed(archivedChangedText));
     }
-    const taken = found.slice(0, maxSearchResults);
+    const taken = matches.slice(0, maxSearchResults);
+    found = new Set(taken.map((entity) => entity.id));
     report({ ...noChange, sessions: holdAll(taken, epoch) });
     resolve(
       ok(
@@ -785,11 +821,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
     value: (result: Result<M>) => T,
     timeoutMs?: number,
   ): Promise<Outcome<T>> {
-    const outcome = await server.request(
-      method,
-      params,
-      timeoutMs === undefined ? undefined : { timeoutMs },
-    );
+    const outcome = await ask(method, params, timeoutMs === undefined ? undefined : { timeoutMs });
     return outcome.outcome === "result"
       ? ok(value(outcome.result))
       : { ok: false, failure: failureOf(outcome) };
@@ -798,9 +830,35 @@ export function createServerSource(server: DesktopServer): ServerSource {
   const done = () => undefined;
 
   async function markSeen(session: string): Promise<Outcome<void>> {
-    const seq = follows.get(session)?.cursor?.seq;
-    if (seq === undefined) return ok(undefined);
-    return call("sessions.markRead", { session, seq }, done);
+    const follow = follows.get(session);
+    if (!follow?.cursor) return ok(undefined);
+    follow.seen = follow.cursor;
+    return sendSeen(session, follow);
+  }
+
+  /** Marks the session read up to what was seen, one call at a time, each with the newest cursor. */
+  function sendSeen(session: string, follow: Follow): Promise<Outcome<void>> {
+    if (follow.marking) return follow.marking;
+    if (!follow.seen || sameCursor(follow.seen, follow.marked)) {
+      return Promise.resolve(ok(undefined));
+    }
+    follow.marking = markUpToSeen(session, follow, follow.seen);
+    return follow.marking;
+  }
+
+  async function markUpToSeen(
+    session: string,
+    follow: Follow,
+    first: Cursor,
+  ): Promise<Outcome<void>> {
+    for (let sent = first; ; sent = follow.seen) {
+      const outcome = await call("sessions.markRead", { session, seq: sent.seq }, done);
+      if (outcome.ok) follow.marked = sent;
+      if (!follow.seen || sameCursor(follow.seen, sent)) {
+        follow.marking = undefined;
+        return outcome;
+      }
+    }
   }
 
   async function turn<T>(run: () => Promise<T>): Promise<T> {
@@ -816,9 +874,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
   }
 
   async function fetchDetails(session: string, seq: number, request: string) {
-    const outcome = await turn(() =>
-      server.request("timeline.fetch", { session, before: seq + 1 }),
-    );
+    const outcome = await turn(() => ask("timeline.fetch", { session, before: seq + 1 }));
     if (outcome.outcome === "error") {
       return failed<Request>(
         outcome.code === "request_closed" ? requestClosedText : outcome.message,
@@ -885,6 +941,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
       return cursor;
     },
     close() {
+      closed = true;
       stopStates();
       stopEvents();
       clearTimeout(retryTimer);
@@ -906,7 +963,9 @@ export function createServerSource(server: DesktopServer): ServerSource {
         connectionListeners.delete(listener);
       };
     },
-    retryConnection: () => server.retry(),
+    retryConnection: () => {
+      if (!closed) server.retry();
+    },
     pin: (session) => call("sessions.pin", { session, pinned: true }, done),
     unpin: (session) => call("sessions.pin", { session, pinned: false }, done),
     rename: (session, title) => {
@@ -985,7 +1044,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
       call("projects.setTrust", { project, trust }, () => undefined),
     updateSettings: (change) => call("settings.update", change, () => undefined),
     fetchTimeline: async (session, before) => {
-      const outcome = await server.request(
+      const outcome = await ask(
         "timeline.fetch",
         before === undefined ? { session } : { session, before },
       );
@@ -1005,6 +1064,9 @@ export function createServerSource(server: DesktopServer): ServerSource {
           subscribing: false,
           held: [],
           retryTimer: undefined,
+          seen: undefined,
+          marked: undefined,
+          marking: undefined,
         };
         follows.set(session, follow);
         followTimeline(session, follow);
@@ -1014,7 +1076,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
         if (!followed.listeners.delete(entry) || followed.listeners.size > 0) return;
         follows.delete(session);
         stopFollowing(followed);
-        if (connection !== undefined) void server.request("timeline.unsubscribe", { session });
+        if (connection !== undefined) void ask("timeline.unsubscribe", { session });
       };
     },
     listFolder: ({ path, hidden }) => {

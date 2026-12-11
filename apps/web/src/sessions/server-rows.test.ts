@@ -1,7 +1,18 @@
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { maxArchivedPageSessions, type Entity, type SessionEntity } from "@whaleshark/protocol";
-import type { RequestOutcome } from "../desktop/server";
-import { connectedState, fakeServer, machine, type FakeServer } from "../test/server";
+import {
+  agent,
+  archivedEntity,
+  connectedState,
+  fakeServer,
+  flush,
+  liveSource,
+  machine,
+  restart,
+  result,
+  sessionEntity,
+  type FakeServer,
+} from "../test/server";
 import { maxEmptyPages, maxHeldArchived } from "./archived";
 import { noArchived, type SourceChange } from "./data";
 import { appFailures, titleRule } from "./project-actions";
@@ -12,42 +23,9 @@ import {
   unknownAgentRetryMs,
 } from "./server-source";
 
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
-
 afterEach(() => {
   vi.useRealTimers();
 });
-
-const agent = (id: string, name: string) => ({
-  id,
-  name,
-  state: "ready",
-  version: null,
-  message: null,
-});
-
-const result = (value: object, connection = 1) =>
-  ({ outcome: "result", connection, result: value }) as never as RequestOutcome<never>;
-
-function sessionEntity(id: string, seq: number, data: object = {}): SessionEntity {
-  return {
-    kind: "session",
-    id,
-    seq,
-    data: {
-      project: "p1",
-      agent: "fake",
-      title: `Title ${id}`,
-      state: "idle",
-      created: 1,
-      lastActivity: 1,
-      ...data,
-    },
-  } as SessionEntity;
-}
-
-const archivedEntity = (id: string, seq: number, at: number, data: object = {}) =>
-  sessionEntity(id, seq, { state: "done", archivedAt: at, ...data });
 
 const machineWith = (seq: number, archivedSessions?: number): Entity => ({
   kind: "machine",
@@ -61,18 +39,7 @@ async function live({
   agents = [agent("fake", "Fake agent")],
   seq = 1,
 } = {}) {
-  const fake = fakeServer(connectedState(1));
-  const source = createServerSource(fake.server);
-  await flush();
-  fake.replyTo("agents.list", result({ agents }));
-  await flush();
-  fake.subscribed(1, {
-    epoch: "e1",
-    seq,
-    reset: true,
-    entities: [machine("forge", 1), ...entities],
-  });
-  await flush();
+  const { fake, source } = await liveSource({ entities, agents, seq });
   const changes: SourceChange[] = [];
   source.subscribe((change) => changes.push(change));
   return { fake, source, changes };
@@ -87,12 +54,6 @@ const page = (
   next: { at: number; id: string } | null,
   epoch = "e1",
 ) => fake.replyTo("sessions.archived", result({ epoch, sessions, next }));
-
-async function restart(fake: FakeServer, entities: Entity[] = [], epoch = "e2") {
-  fake.setState(connectedState(2));
-  fake.subscribed(2, { epoch, seq: 1, reset: true, entities: [machine("forge", 1), ...entities] });
-  await flush();
-}
 
 describe("sessions", () => {
   test("a session entity with each new field becomes a session with them, and its agent's name", async () => {
@@ -155,33 +116,61 @@ describe("sessions", () => {
 
 describe("actions", () => {
   test.each([
-    ["pin", (s) => s.pin("s1"), "sessions.pin", { session: "s1", pinned: true }],
-    ["unpin", (s) => s.unpin("s1"), "sessions.pin", { session: "s1", pinned: false }],
+    ["pin", (s) => s.pin("s1"), "sessions.pin", { session: "s1", pinned: true }, {}],
+    [
+      "unpin",
+      (s) => s.unpin("s1"),
+      "sessions.pin",
+      { session: "s1", pinned: false },
+      { pinnedAt: 10 },
+    ],
     [
       "rename",
       (s) => s.rename("s1", "  New \n"),
       "sessions.rename",
       { session: "s1", title: "New" },
+      {},
     ],
-    ["snooze", (s) => s.snooze("s1", 99), "sessions.snooze", { session: "s1", until: 99 }],
-    ["wake", (s) => s.wake("s1"), "sessions.snooze", { session: "s1", until: null }],
-    ["archive", (s) => s.archive("s1"), "sessions.archive", { session: "s1", archived: true }],
-    ["unarchive", (s) => s.unarchive("s1"), "sessions.archive", { session: "s1", archived: false }],
-    ["mark read", (s) => s.markRead("s1"), "sessions.markRead", { session: "s1" }],
-    ["mark unread", (s) => s.markUnread("s1"), "sessions.markUnread", { session: "s1" }],
+    ["snooze", (s) => s.snooze("s1", 99), "sessions.snooze", { session: "s1", until: 99 }, {}],
+    [
+      "wake",
+      (s) => s.wake("s1"),
+      "sessions.snooze",
+      { session: "s1", until: null },
+      { snoozedUntil: 20 },
+    ],
+    ["archive", (s) => s.archive("s1"), "sessions.archive", { session: "s1", archived: true }, {}],
+    [
+      "unarchive",
+      (s) => s.unarchive("s1"),
+      "sessions.archive",
+      { session: "s1", archived: false },
+      { archivedAt: 30 },
+    ],
+    [
+      "mark read",
+      (s) => s.markRead("s1"),
+      "sessions.markRead",
+      { session: "s1" },
+      { unread: true },
+    ],
+    ["mark unread", (s) => s.markUnread("s1"), "sessions.markUnread", { session: "s1" }, {}],
   ] as const satisfies readonly (readonly [
     string,
     (source: ReturnType<typeof createServerSource>) => Promise<unknown>,
     string,
     object,
+    object,
   ])[])(
-    "%s calls its method with its params, and succeeds with its reply",
-    async (_, act, method, params) => {
-      const { fake, source } = await live();
+    "%s calls its method with its params, succeeds with its reply, and changes no session itself",
+    async (_, act, method, params, data) => {
+      const { fake, source, changes } = await live({ entities: [sessionEntity("s1", 1, data)] });
       const outcome = act(source);
       expect(fake.requests).toEqual([expect.objectContaining({ method, params })]);
+      expect(changes).toEqual([]);
       fake.reply(result({}));
       expect(await outcome).toEqual({ ok: true, value: undefined });
+      expect(changes).toEqual([]);
     },
   );
 
@@ -243,6 +232,114 @@ describe("actions", () => {
     source.subscribeTimeline("s1", { item: () => {}, reload: () => {} });
     expect(await source.markSeen("s1")).toEqual({ ok: true, value: undefined });
     expect(fake.waiting()).toEqual(["timeline.subscribe"]);
+  });
+
+  describe("mark seen on a session that is followed", () => {
+    const marks = (fake: FakeServer) =>
+      fake.requests.flatMap((r) => (r.method === "sessions.markRead" ? [r.params] : []));
+
+    async function followed(item?: (source: ReturnType<typeof createServerSource>) => void) {
+      const context = await live({ entities: [sessionEntity("s1", 1)] });
+      const { fake, source } = context;
+      const stop = source.subscribeTimeline("s1", {
+        item: () => item?.(source),
+        reload: () => {},
+      });
+      fake.replyTo(
+        "timeline.subscribe",
+        result({ epoch: "t1", seq: 10, reset: true, older: false, items: [] }),
+      );
+      await flush();
+      const advance = (seq: number) =>
+        fake.emit({
+          kind: "event",
+          connection: 1,
+          name: "timeline.changed",
+          data: {
+            session: "s1",
+            epoch: "t1",
+            previous: seq - 1,
+            seq,
+            items: [{ id: `i${seq}`, seq, rev: seq, time: 1, kind: "user", text: "Hello" }],
+          },
+        });
+      return { ...context, stop, advance };
+    }
+
+    test("200 items marked seen send two calls: the first cursor, then the newest", async () => {
+      const { fake, advance } = await followed((source) => void source.markSeen("s1"));
+      for (let seq = 11; seq <= 210; seq++) advance(seq);
+      expect(marks(fake)).toEqual([{ session: "s1", seq: 11 }]);
+      fake.replyTo("sessions.markRead", result({}));
+      await flush();
+      expect(marks(fake)).toEqual([{ session: "s1", seq: 210 }]);
+      fake.replyTo("sessions.markRead", result({}));
+      await flush();
+      expect(marks(fake)).toEqual([]);
+    });
+
+    test("a cursor already sent is not sent again", async () => {
+      const { fake, source } = await followed();
+      void source.markSeen("s1");
+      fake.replyTo("sessions.markRead", result({}));
+      await flush();
+      expect(await source.markSeen("s1")).toEqual({ ok: true, value: undefined });
+      expect(marks(fake)).toEqual([]);
+    });
+
+    test("what arrives while a call is out is not marked until it is seen", async () => {
+      const { fake, source, advance } = await followed();
+      void source.markSeen("s1");
+      advance(11);
+      void source.markSeen("s1");
+      advance(12);
+      fake.replyTo("sessions.markRead", result({}));
+      await flush();
+      expect(marks(fake)).toEqual([{ session: "s1", seq: 11 }]);
+      fake.replyTo("sessions.markRead", result({}));
+      await flush();
+      expect(marks(fake)).toEqual([]);
+    });
+
+    test("a cursor whose call failed is sent again when next seen", async () => {
+      const { fake, source } = await followed();
+      const first = source.markSeen("s1");
+      fake.replyTo("sessions.markRead", { outcome: "failure", reason: "timeout" });
+      expect(await first).toMatchObject({ ok: false });
+      await flush();
+      expect(marks(fake)).toEqual([]);
+      void source.markSeen("s1");
+      expect(marks(fake)).toEqual([{ session: "s1", seq: 10 }]);
+    });
+
+    test("a mark lost with the connection is sent again once the timeline is followed again", async () => {
+      const { fake, source } = await followed();
+      void source.markSeen("s1");
+      fake.replyTo("sessions.markRead", { outcome: "failure", reason: "connection_lost" });
+      await flush();
+      fake.setState(connectedState(2));
+      expect(marks(fake)).toEqual([]);
+      fake.replyTo(
+        "timeline.subscribe",
+        result({ epoch: "t1", seq: 10, reset: false, older: false, items: [] }, 2),
+      );
+      await flush();
+      expect(marks(fake)).toEqual([{ session: "s1", seq: 10 }]);
+    });
+
+    test("a mark lost with the connection is dropped when the timeline starts over", async () => {
+      const { fake, source } = await followed();
+      void source.markSeen("s1");
+      fake.replyTo("sessions.markRead", { outcome: "failure", reason: "connection_lost" });
+      await flush();
+      fake.setState(connectedState(2));
+      fake.replyTo(
+        "timeline.subscribe",
+        result({ epoch: "t2", seq: 12, reset: true, older: false, items: [] }, 2),
+      );
+      await flush();
+      expect(marks(fake)).toEqual([]);
+    });
   });
 });
 
@@ -353,7 +450,11 @@ describe("archived pages", () => {
     source.loadArchived();
     page(fake, [archivedEntity("a1", 1, 100)], null, "e9");
     await flush();
-    expect(source.getState()!.archived).toMatchObject({ loading: false, loaded: false });
+    expect(source.getState()!.archived).toMatchObject({
+      loading: false,
+      loaded: false,
+      failure: { message: archivedChangedText },
+    });
     expect(held(source)).toEqual([]);
     expect(fake.waiting()).toEqual(["directory.subscribe"]);
     fake.subscribed(1, { epoch: "e1", seq: 1, reset: false, entities: [] });
@@ -362,6 +463,74 @@ describe("archived pages", () => {
     page(fake, [], null, "e9");
     await flush();
     expect(fake.requests).toEqual([]);
+  });
+
+  async function resetAgain(fake: FakeServer) {
+    fake.emit({ kind: "invalid" });
+    fake.subscribed(1, { epoch: "e1", seq: 5, reset: true, entities: [machine("forge", 1)] });
+    await flush();
+  }
+
+  test("a page asked for before a reset in the same epoch is dropped", async () => {
+    const { fake, source } = await live();
+    source.loadArchived();
+    await resetAgain(fake);
+    page(fake, [archivedEntity("a1", 1, 100)], null);
+    await flush();
+    expect(source.getState()!.archived).toEqual(noArchived);
+    expect(held(source)).toEqual([]);
+  });
+
+  test("a reply to a sessions.get sent before a reset in the same epoch is dropped", async () => {
+    const { fake, source } = await live({ entities: [archivedEntity("r1", 1, 100)] });
+    source.retain(["r1"]);
+    await resetAgain(fake);
+    await resetAgain(fake);
+    expect(fake.waiting()).toEqual(["sessions.get"]);
+    const missing = result({ epoch: "e1", sessions: [], missing: ["r1"] });
+    fake.replyTo("sessions.get", missing);
+    await flush();
+    expect(held(source)).toEqual(["r1"]);
+    expect(fake.waiting()).toEqual(["sessions.get"]);
+    fake.replyTo("sessions.get", missing);
+    await flush();
+    expect(held(source)).toEqual([]);
+  });
+
+  test.each(["connection_lost", "not_connected"] as const)(
+    "a sessions.get batch that ends as %s is asked for again after a reconnect with no reset",
+    async (reason) => {
+      const { fake, source } = await live({ entities: [sessionEntity("r1", 1)] });
+      source.retain(["r1"]);
+      await restart(fake);
+      fake.replyTo("sessions.get", { outcome: "failure", reason });
+      await flush();
+      expect(fake.waiting()).not.toContain("sessions.get");
+      fake.setState(connectedState(3));
+      fake.subscribed(3, { epoch: "e2", seq: 1, reset: false, entities: [] });
+      await flush();
+      expect(fake.requests.find((r) => r.method === "sessions.get")!.params).toEqual({
+        sessions: ["r1"],
+      });
+      fake.replyTo(
+        "sessions.get",
+        result({ epoch: "e2", sessions: [archivedEntity("r1", 1, 100)], missing: [] }, 3),
+      );
+      await flush();
+      expect(source.getState()!.sessions).toEqual([expect.objectContaining({ archivedAt: 100 })]);
+    },
+  );
+
+  test("a lost batch is asked for again even when the next subscription replied first", async () => {
+    const { fake, source } = await live({ entities: [sessionEntity("r1", 1)] });
+    source.retain(["r1"]);
+    await restart(fake);
+    fake.setState(connectedState(3));
+    fake.subscribed(3, { epoch: "e2", seq: 1, reset: false, entities: [] });
+    await flush();
+    fake.replyTo("sessions.get", { outcome: "failure", reason: "connection_lost" });
+    await flush();
+    expect(fake.waiting().filter((method) => method === "sessions.get")).toEqual(["sessions.get"]);
   });
 
   test("a reset drops the pages, and asks for the retained sessions in calls of at most 100, one at a time", async () => {
@@ -474,8 +643,105 @@ test("the drawer loads no more once it shows nearly as many sessions as the sour
   );
   await flush();
   expect(source.getState()!.archived.sessions).toHaveLength(shown);
+  expect(source.getState()!.archived).toMatchObject({ more: true, full: true });
   source.loadArchived();
   expect(fake.requests).toEqual([]);
+  fake.changed(1, "e1", 1, 2, [sessionEntity("d0", 2)]);
+  expect(source.getState()!.archived).toMatchObject({ more: true, full: false });
+});
+
+test("a drawer that shows every archived session is not full, however many there are", async () => {
+  const { fake, source } = await live();
+  source.loadArchived();
+  page(
+    fake,
+    Array.from({ length: maxHeldArchived }, (_, index) => archivedEntity(`d${index}`, 1, 1)),
+    null,
+  );
+  await flush();
+  expect(source.getState()!.archived).toMatchObject({ more: false, full: false });
+});
+
+describe("after close", () => {
+  const many = Array.from({ length: 250 }, (_, index) => `r${index}`);
+
+  async function closing() {
+    const context = await live({ entities: many.map((id) => archivedEntity(id, 1, 100)) });
+    const { fake, source, changes } = context;
+    const statuses = vi.fn();
+    source.subscribeConnection(statuses);
+    return {
+      ...context,
+      quietAfter: async (reply: () => void) => {
+        const before = source.getState();
+        changes.length = 0;
+        statuses.mockClear();
+        source.close();
+        reply();
+        await flush();
+        expect(fake.waiting()).toEqual([]);
+        expect(changes).toEqual([]);
+        expect(statuses).not.toHaveBeenCalled();
+        expect(source.getState()).toBe(before);
+      },
+    };
+  }
+
+  test("a sessions.get reply changes nothing, and the next batch is not sent", async () => {
+    const { fake, source, quietAfter } = await closing();
+    source.retain(many);
+    await restart(fake);
+    fake.replyTo("agents.list", result({ agents: [agent("fake", "Fake agent")] }));
+    await flush();
+    await quietAfter(() =>
+      fake.replyTo("sessions.get", result({ epoch: "e2", sessions: [], missing: ["r0"] }, 2)),
+    );
+  });
+
+  test("a page changes nothing, and the one after an empty page is not asked for", async () => {
+    const { fake, source, quietAfter } = await closing();
+    source.loadArchived();
+    await quietAfter(() => page(fake, [], { at: 5, id: "x" }));
+  });
+
+  test("a search's reply changes nothing, and the waiting search fails unsent", async () => {
+    const { fake, source, quietAfter } = await closing();
+    void source.searchArchived("a");
+    const waiting = source.searchArchived("b");
+    await quietAfter(() => page(fake, [archivedEntity("x", 1, 1)], null));
+    expect(await waiting).toEqual({ ok: false, failure: { message: appFailures.not_connected } });
+  });
+
+  test("a listing of the agents renames nothing", async () => {
+    const { fake, source, quietAfter } = await closing();
+    void source.listAgents();
+    await quietAfter(() =>
+      fake.replyTo("agents.list", result({ agents: [agent("fake", "Renamed")] })),
+    );
+  });
+
+  test("no action is sent, and each fails as not connected", async () => {
+    const { fake, source, quietAfter } = await closing();
+    await quietAfter(() => {});
+    expect(await source.pin("r1")).toEqual({
+      ok: false,
+      failure: { message: appFailures.not_connected },
+    });
+    source.retryConnection();
+    expect(fake.retry).not.toHaveBeenCalled();
+    expect(fake.requests).toEqual([]);
+  });
+
+  test("a state read that answers late starts nothing", async () => {
+    const fake = fakeServer(connectedState(1));
+    const source = createServerSource(fake.server);
+    const statuses = vi.fn();
+    source.subscribeConnection(statuses);
+    source.close();
+    await flush();
+    expect(fake.requests).toEqual([]);
+    expect(statuses).not.toHaveBeenCalled();
+  });
 });
 
 describe("a start that is waiting", () => {
@@ -541,7 +807,7 @@ describe("a start that is waiting", () => {
 
   test.each([
     ["reported missing", result({ epoch: "e2", sessions: [], missing: ["s9"] }, 2)],
-    ["the call fails", { outcome: "failure", reason: "connection_lost" } as const],
+    ["the call fails", { outcome: "failure", reason: "timeout" } as const],
   ])("ends as removed when %s", async (_, outcome) => {
     const { fake, changes } = await started();
     fake.replyTo("sessions.get", outcome as never);
@@ -607,6 +873,50 @@ describe("search", () => {
     expect(fake.requests).toEqual([expect.objectContaining({ params: { query: "a" } })]);
     page(fake, [], null);
     expect(await found).toEqual({ ok: true, value: [] });
+  });
+
+  test("what it found is kept through a reset and read again, until the next search answers", async () => {
+    const { fake, source, changes } = await live();
+    const first = source.searchArchived("x");
+    page(fake, [archivedEntity("x1", 1, 2), archivedEntity("x2", 1, 1)], null);
+    await first;
+    await restart(fake);
+    expect(held(source)).toEqual(["x1", "x2"]);
+    expect(fake.requests.find((r) => r.method === "sessions.get")!.params).toEqual({
+      sessions: ["x1", "x2"],
+    });
+    fake.replyTo(
+      "sessions.get",
+      result({ epoch: "e2", sessions: [archivedEntity("x1", 1, 2)], missing: ["x2"] }, 2),
+    );
+    await flush();
+    expect(changes.at(-1)!.removedSessions).toEqual(["x2"]);
+    const second = source.searchArchived("y");
+    page(fake, [archivedEntity("y1", 1, 2)], null, "e2");
+    await second;
+    await restart(fake, [], "e3", 3);
+    expect(held(source)).toEqual(["y1"]);
+  });
+
+  test("it finds sessions past a drawer that fills the bound, and the drawer gives up its last", async () => {
+    const { fake, source } = await live();
+    source.loadArchived();
+    page(
+      fake,
+      Array.from({ length: maxHeldArchived }, (_, index) =>
+        archivedEntity(`d${index}`, 1, 10_000 - index),
+      ),
+      { at: 10_000 - maxHeldArchived + 1, id: `d${maxHeldArchived - 1}` },
+    );
+    await flush();
+    const search = source.searchArchived("x");
+    page(fake, [archivedEntity("x1", 1, 2), archivedEntity("x2", 1, 1)], null);
+    const outcome = await search;
+    expect(outcome?.ok && outcome.value.map((s) => s.id)).toEqual(["x1", "x2"]);
+    expect(held(source)).toHaveLength(maxHeldArchived);
+    const { sessions, full } = source.getState()!.archived;
+    expect(sessions.at(-1)!.id).toBe(`d${maxHeldArchived - 3}`);
+    expect(full).toBe(true);
   });
 
   test("a failed search gives the failure, and one from another epoch is dropped", async () => {

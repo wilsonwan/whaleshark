@@ -3,6 +3,7 @@ import { describe, expect, test, vi } from "vite-plus/test";
 import { createMockSource, type MockOptions } from "../sessions/mock";
 import type { Session } from "../sessions/model";
 import { renderApp } from "../test/app";
+import { archivedEntity, flush, liveSource, restart, result, sessionEntity } from "../test/server";
 import { hour, minute, project, session } from "../test/sessions";
 
 // Base UI's dialog does not move focus while a fake Date stands still, so these run on the
@@ -265,22 +266,47 @@ describe("archived sessions from the server in the palette", () => {
     expect(sessionOptions(dialog)).toEqual(["Reconnect n1"]);
   });
 
-  test("results for an earlier text are not shown once the text changes", async () => {
-    const { user, source } = start([session("n1", { title: "Reconnect n1" })]);
-    const unheld = session("u", { title: "Reconnect unheld", archivedAt: T0, lastActivity: T0 });
-    let hold = false;
-    vi.spyOn(source, "searchArchived").mockImplementation(() =>
-      hold ? new Promise(() => {}) : Promise.resolve({ ok: true, value: [unheld] }),
-    );
-    const dialog = await openPalette(user);
-    await user.keyboard("reconnect");
-    await waitFor(() =>
-      expect(sessionOptions(dialog)).toEqual(["Reconnect unheld", "Reconnect n1"]),
-    );
-    hold = true;
-    await user.clear(within(dialog).getByRole("combobox"));
-    await user.keyboard("n1");
-    expect(sessionOptions(dialog)).toEqual(["Reconnect n1"]);
+  describe("when the server restarts while one is listed", () => {
+    async function listed() {
+      const { fake, source } = await liveSource({ entities: [sessionEntity("b", 1)] });
+      const { user } = renderApp({ source });
+      const dialog = await openPalette(user);
+      await user.click(within(dialog).getByRole("combobox"));
+      await user.paste("old work");
+      await act(async () => {
+        fake.replyTo(
+          "sessions.archived",
+          result({
+            epoch: "e1",
+            sessions: [archivedEntity("a", 1, 100, { title: "Old work" })],
+            next: null,
+          }),
+        );
+        await flush();
+      });
+      expect(sessionOptions(dialog)).toEqual(["Old work"]);
+      await act(() => restart(fake, [sessionEntity("b", 1)]));
+      return { fake, user, dialog };
+    }
+
+    test("it stays, and opens its session", async () => {
+      const { user, dialog } = await listed();
+      expect(sessionOptions(dialog)).toEqual(["Old work"]);
+      await user.click(within(dialog).getByRole("option", { name: /Old work/ }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      const main = screen.getByRole("main", { name: "Main" });
+      expect(within(main).getByText("Old work")).toBeTruthy();
+      expect(document.querySelector('[data-view="session"]')).not.toBeNull();
+    });
+
+    test("it leaves the list when the server no longer has it", async () => {
+      const { fake, dialog } = await listed();
+      await act(async () => {
+        fake.replyTo("sessions.get", result({ epoch: "e2", sessions: [], missing: ["a"] }, 2));
+        await flush();
+      });
+      expect(sessionOptions(dialog)).toEqual([]);
+    });
   });
 
   test("opening an archived match opens its session", async () => {

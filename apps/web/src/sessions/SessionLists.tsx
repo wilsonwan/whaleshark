@@ -127,7 +127,13 @@ function DrawerPart({
 
 function ArchivedEnd({ archived, onRetry }: { archived: ArchivedList; onRetry: () => void }) {
   if (archived.loading) return <li className="px-2.5 py-1.5 text-muted">Loading…</li>;
-  if (!archived.failure) return null;
+  if (!archived.failure) {
+    return archived.full ? (
+      <li className="px-2.5 py-1.5 text-small text-muted">
+        Older archived sessions are not listed here. Use Search to find them.
+      </li>
+    ) : null;
+  }
   return (
     <li className="flex min-w-0 items-center gap-2 py-1 pr-1 pl-2.5">
       <span className="min-w-0 flex-1 text-small text-muted [overflow-wrap:anywhere]">
@@ -148,7 +154,7 @@ function useArchivedPages(
     if (open && !archived.loaded && !archived.loading && !archived.failure) load();
   }, [load, open, archived]);
   useEffect(() => {
-    if (!open || !archived.more || archived.loading || archived.failure) return;
+    if (!open || !archived.more || archived.full || archived.loading || archived.failure) return;
     const last = [...(list.current?.querySelectorAll("li[data-row-item]") ?? [])].at(-1);
     if (!last || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver((entries) => {

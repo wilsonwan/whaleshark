@@ -44,6 +44,7 @@ export function keepIdentity(before: ArchivedList, next: ArchivedList): Archived
   const same =
     before.loaded === next.loaded &&
     before.more === next.more &&
+    before.full === next.full &&
     before.loading === next.loading &&
     before.failure === next.failure &&
     before.sessions.length === next.sessions.length &&

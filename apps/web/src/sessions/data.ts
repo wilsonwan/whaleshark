@@ -36,6 +36,8 @@ export interface ArchivedList {
   loaded: boolean;
   /** Whether more archived sessions may follow the last one. */
   more: boolean;
+  /** Whether more may follow but the list is at its most, so no more are loaded. */
+  full: boolean;
   loading: boolean;
   /** Why the last load failed, until the next load starts. */
   failure: Failure | null;
@@ -45,6 +47,7 @@ export const noArchived: ArchivedList = {
   sessions: [],
   loaded: false,
   more: true,
+  full: false,
   loading: false,
   failure: null,
 };
@@ -231,8 +234,8 @@ export interface SessionSource {
   loadArchived: () => void;
   /**
     Up to 10 archived sessions whose title or project's name holds every word of the text,
-    newest archived first. The source then holds them. Null when a newer search replaced this
-    one before its answer was used.
+    newest archived first. The source then holds them as it holds retained sessions, until the
+    next search answers. Null when a newer search replaced this one before its answer was used.
   */
   searchArchived: (text: string) => Promise<Outcome<readonly Session[]> | null>;
   /**

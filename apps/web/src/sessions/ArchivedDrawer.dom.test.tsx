@@ -1,6 +1,14 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { renderApp } from "../test/app";
+import {
+  archivedEntity,
+  connectedState,
+  flush,
+  liveSource,
+  result,
+  type FakeServer,
+} from "../test/server";
 import { minute, project, session, T0, useFakeClock } from "../test/sessions";
 import type { SessionSource, SourceState } from "./data";
 import { createMockSource, mockArchivedPageSize, type MockOptions } from "./mock";
@@ -178,6 +186,67 @@ describe("the Archived drawer", () => {
     await within(archivedList()).findByText("No");
     await act(async () => {});
     expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  test("pages from a restarted server whose directory cannot be read end in Try again, not in a loop", async () => {
+    const machine = { kind: "machine", id: "machine-1", seq: 1, data: { archivedSessions: 3 } };
+    const { fake, source } = await liveSource();
+    fake.changed(1, "e1", 1, 2, [
+      { ...machine, data: { name: "forge", ...machine.data } } as never,
+    ]);
+    const { user } = renderApp({ source });
+    act(() => fake.setState(connectedState(2)));
+    const failSubscribe = () =>
+      fake.replyTo("directory.subscribe", { outcome: "error", code: "internal", message: "No" });
+    failSubscribe();
+    await user.click(drawer()!);
+    const answerPages = async (server: FakeServer) => {
+      let answered = 0;
+      for (let round = 0; round < 5; round++) {
+        if (!server.waiting().includes("sessions.archived")) break;
+        answered++;
+        await act(async () => {
+          server.replyTo(
+            "sessions.archived",
+            result({ epoch: "e2", sessions: [archivedEntity("x", 1, 100)], next: null }, 2),
+          );
+          await flush();
+        });
+      }
+      return answered;
+    };
+    expect(await answerPages(fake)).toBe(1);
+    expect(within(archivedList()).getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(fake.waiting()).toContain("directory.subscribe");
+    failSubscribe();
+    await act(flush);
+    await user.click(within(archivedList()).getByRole("button", { name: "Try again" }));
+    expect(await answerPages(fake)).toBe(1);
+    expect(fake.waiting()).not.toContain("directory.subscribe");
+  });
+
+  test("a full list ends with a row that points to Search, and loads no more", async () => {
+    const mock = createMockSource({ projects, sessions: [session("a"), ...archivedSessions(30)] });
+    let last: SourceState | undefined;
+    let shown: SourceState | undefined;
+    const source: SessionSource = {
+      ...mock,
+      getState: () => {
+        const state = mock.getState();
+        if (state !== last) {
+          last = state;
+          shown = state && { ...state, archived: { ...state.archived, full: true } };
+        }
+        return shown;
+      },
+    };
+    const { user } = renderApp({ source });
+    await user.click(drawer()!);
+    await waitFor(() => expect(archivedTitles()).toHaveLength(20));
+    expect(within(archivedList()).getAllByRole("listitem").at(-1)!.textContent).toBe(
+      "Older archived sessions are not listed here. Use Search to find them.",
+    );
+    expect(lastObserved()).toBeUndefined();
   });
 
   test("a session archived elsewhere while it is open appears at the top", async () => {

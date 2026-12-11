@@ -404,6 +404,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       sessions: drawerSessions(sessions, end),
       loaded: end !== undefined,
       more: end !== null,
+      full: false,
       loading: pagesLoading,
       failure: pagesFailure,
     });
