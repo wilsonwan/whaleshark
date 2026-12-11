@@ -1,5 +1,7 @@
 import { vi } from "vite-plus/test";
+import type { Request } from "../requests/model";
 import type { Project, RequestKind, Session, SessionState } from "../sessions/model";
+import { requestOf } from "./requests";
 
 /*
   Sessions and projects for tests, and a fixed clock. T0 is Wednesday 18 March 2026, 12:00,
@@ -40,11 +42,13 @@ export function session(
   } as Session;
 }
 
+/** A session that needs the user, with a request of the kind, whose id is the session's id and "-r". */
 export function needing(
   id: string,
   kind: RequestKind = "approval",
   at = T0 - minute,
   fields: Fields = {},
+  request: Request = requestOf(kind, `${id}-r`),
 ): Session {
-  return { ...session(id, fields), state: "needs-you", request: { kind, at } } as Session;
+  return { ...session(id, fields), state: "needs-you", request: { ...request, at } } as Session;
 }

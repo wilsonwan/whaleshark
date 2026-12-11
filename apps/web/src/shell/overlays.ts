@@ -16,6 +16,11 @@ export interface Overlays {
 
 let current: Overlays = { palette: false, settings: null };
 let returnFocus: HTMLElement | null = null;
+/**
+  Where focus goes when the palette closes, in place of where it was before it opened. It holds
+  for that one close only: opening a layer again clears it.
+*/
+let focusNext: (() => HTMLElement | null) | null = null;
 const listeners = new Set<() => void>();
 
 function publish(next: Overlays) {
@@ -51,16 +56,23 @@ export function overlayOpen() {
 export function openPalette() {
   if (overlayOpen()) return;
   returnFocus = focused();
+  focusNext = null;
   publish({ palette: true, settings: null });
 }
 
-export function closePalette() {
-  if (current.palette) publish({ ...current, palette: false });
+/** Closes the palette. With `focus`, focus goes where it points, not back where it was. */
+export function closePalette({ focus }: { focus?: () => HTMLElement | null } = {}) {
+  if (!current.palette) return;
+  if (focus) focusNext = focus;
+  publish({ ...current, palette: false });
 }
 
 /** Opens settings on a page. Opened from the palette, it closes the palette first. */
 export function openSettings(page: SettingsPage) {
-  if (!current.palette && current.settings === null) returnFocus = focused();
+  if (!current.palette && current.settings === null) {
+    returnFocus = focused();
+    focusNext = null;
+  }
   publish({ palette: false, settings: page });
 }
 
@@ -79,11 +91,13 @@ export function closeSettings() {
 */
 export function focusAfterClose(): HTMLElement | boolean {
   if (overlayOpen()) return false;
+  if (focusNext) return focusNext() ?? false;
   return returnFocus?.isConnected ? returnFocus : true;
 }
 
 /** For tests: closes every layer. */
 export function resetOverlays() {
   returnFocus = null;
+  focusNext = null;
   publish({ palette: false, settings: null });
 }

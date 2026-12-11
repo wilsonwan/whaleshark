@@ -1,3 +1,4 @@
+import { approvalChoices, type Request } from "../requests/model";
 import type { ItemDraft, Script, ScriptStep } from "./mock";
 import {
   addedFile,
@@ -34,6 +35,81 @@ export const toolSession = "s01";
 export const scriptedSessions = ["s07", "s08"] as const;
 
 const fence = "```";
+
+/**
+  The open request of each sample session that needs the user, with how long ago it was made.
+  Each is also the last item of its session's timeline.
+*/
+export const sampleRequests: Readonly<Record<string, readonly [request: Request, ago: number]>> = {
+  s01: [
+    {
+      id: "req1",
+      kind: "approval",
+      title: "Run a command",
+      subject: { kind: "command", command: "systemctl --user restart whaleshark-tunnel.service" },
+      choices: approvalChoices([
+        { id: "once", label: "Approve once", allows: true },
+        { id: "session", label: "Approve for session", allows: true },
+        { id: "deny", label: "Deny", allows: false },
+      ]),
+    },
+    2 * minute,
+  ],
+  s02: [
+    {
+      id: "req1",
+      kind: "question",
+      questions: [
+        {
+          header: "Retry-After",
+          text: "Which form of the Retry-After header should the gateway send?",
+          multiple: false,
+          written: true,
+          options: [
+            { label: "Seconds", description: "A delay in seconds, such as 120." },
+            { label: "HTTP date", description: "The time to retry, as an HTTP date." },
+            {
+              label: "Both",
+              description: "Seconds to clients that ask for them, a date to others.",
+            },
+          ],
+        },
+      ],
+    },
+    6 * minute,
+  ],
+  s03: [
+    {
+      id: "req1",
+      kind: "secret",
+      what: "Passphrase for the release signing key",
+      why: "To sign the Linux and Android builds.",
+    },
+    25 * minute,
+  ],
+  s04: [
+    {
+      id: "req1",
+      kind: "trust",
+      folder: "/home/dev/code/api-gateway",
+      why: "The vendored migration scripts run only in a folder you trust.",
+    },
+    50 * minute,
+  ],
+};
+
+/** The open request item at the end of a sample session's timeline. */
+function openRequestItem(session: string, start: number): ItemDraft {
+  const [{ id, ...details }, ago] = sampleRequests[session]!;
+  return {
+    id,
+    kind: "request",
+    request: id,
+    details,
+    outcome: "open",
+    time: start - ago,
+  } as ItemDraft;
+}
 
 const markdownShowcase = `# Reconnect audit
 
@@ -296,10 +372,20 @@ export function sampleTimelines(start: number): Record<string, ItemDraft[]> {
         streaming: false,
         time: ago(11 * minute),
       },
+      openRequestItem("s01", start),
     ],
-    s02: exchange("Fix the rate-limit retry headers", ago(21 * minute), codex),
-    s03: exchange("Sign the release builds", ago(41 * minute), claude),
-    s04: exchange("Run the vendored migration scripts", ago(56 * minute), codex),
+    s02: [
+      ...exchange("Fix the rate-limit retry headers", ago(21 * minute), codex),
+      openRequestItem("s02", start),
+    ],
+    s03: [
+      ...exchange("Sign the release builds", ago(41 * minute), claude),
+      openRequestItem("s03", start),
+    ],
+    s04: [
+      ...exchange("Run the vendored migration scripts", ago(56 * minute), codex),
+      openRequestItem("s04", start),
+    ],
     s05: [
       { id: "u1", kind: "user", text: edgeCases.user, time: ago(70 * minute) },
       {
@@ -702,15 +788,27 @@ The token index is 18 MB on disk. It is rebuilt when the tokenizer version chang
 Two things are worth a look before this ships. First, files larger than 2 MB are skipped, which leaves out three generated fixtures that people do search for. Second, the index is written to the project folder, so it shows up in the status of every worktree until the ignore file lists it. I added it to the ignore file, and I left the size limit as it is for now.`,
 };
 
-/** Splits a reply into steps of a few words, about every 50ms, for about ten seconds. */
-function streamSteps(id: string, text: string): ScriptStep[] {
+/**
+  A reply that streams in a few words about every 50ms, for about ten seconds. It is added with
+  its first words, so a reply stopped before it starts leaves no empty message.
+*/
+function replySteps(
+  id: string,
+  author: { author: string; model: string | null },
+  text: string,
+  delay: number,
+): ScriptStep[] {
   const words = text.match(/\S+\s*|\s+/g) ?? [];
   const per = Math.max(1, Math.floor(words.length / 200));
-  const steps: ScriptStep[] = [];
+  const parts: string[] = [];
   for (let index = 0; index < words.length; index += per) {
-    steps.push({ delay: 50, append: { id, text: words.slice(index, index + per).join("") } });
+    parts.push(words.slice(index, index + per).join(""));
   }
-  return steps;
+  const [first = "", ...rest] = parts;
+  return [
+    { delay, add: { id, kind: "agent", ...author, text: first, streaming: true } },
+    ...rest.map((part) => ({ delay: 50, append: { id, text: part } })),
+  ];
 }
 
 /** A command whose output grows a line every 100ms for about three seconds, then succeeds. */
@@ -754,17 +852,7 @@ export function sampleScripts(): Script[] {
       ...commandSteps("c1"),
       { delay: 300, add: runningTool("e1", scriptedEdit) },
       { delay: 900, tool: { id: "e1", status: "done" } },
-      {
-        delay: 600,
-        add: {
-          id: "a1",
-          kind: "agent",
-          ...(session === "s07" ? claude : codex),
-          text: "",
-          streaming: true,
-        },
-      },
-      ...streamSteps("a1", replies[session]),
+      ...replySteps("a1", session === "s07" ? claude : codex, replies[session], 600),
       { delay: 50, finish: "a1" },
       { delay: 0, state: "done" },
     ],

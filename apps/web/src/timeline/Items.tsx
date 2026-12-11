@@ -12,12 +12,13 @@ import {
 } from "./model";
 import { EditCards, type EditCall } from "./EditCards";
 import { fullTime, messageTime } from "./time";
+import { RequestLine } from "./RequestLine";
 import { ToolLine, type LineCall } from "./ToolLine";
 
 /**
   Whether an agent message gets a header: after a user message or a turn end, after an agent
-  message by another author, or as the first item loaded. Tool calls are part of the agent's
-  turn, so the item looked at is the last one before that is not a tool call.
+  message by another author, or as the first item loaded. Tool calls and requests are part of the
+  agent's turn, so the item looked at is the last one before that is neither.
 */
 export function showsHeader(previous: TimelineItem | undefined, item: AgentMessage): boolean {
   return !previous || previous.kind !== "agent" || previous.author !== item.author;
@@ -26,6 +27,13 @@ export function showsHeader(previous: TimelineItem | undefined, item: AgentMessa
 /** A tool call drawn as a line, not as edit cards. */
 export const isToolLine = (item: TimelineItem | undefined): item is LineCall =>
   item?.kind === "tool" && item.tool.kind !== "edit";
+
+/** An item drawn as one line: a tool line or a request. */
+export const isLine = (item: TimelineItem | undefined) =>
+  isToolLine(item) || item?.kind === "request";
+
+/** An item the agent's turn holds between its messages: a tool call or a request. */
+export const isTurnPart = (item: TimelineItem) => item.kind === "tool" || item.kind === "request";
 
 function UserMessageView({ item }: { item: UserMessage }) {
   return (
@@ -106,7 +114,7 @@ export const TimelineEntry = memo(function TimelineEntry({
   item: TimelineItem;
   /** For an agent message, whether it shows its header. */
   header: boolean;
-  /** Whether it follows a tool line closely, as a tool line after another does. */
+  /** Whether it follows a line closely, as a line after another does. */
   tight?: boolean;
   /** The time the view opened, which decides how times read. */
   now: number;
@@ -130,9 +138,12 @@ export const TimelineEntry = memo(function TimelineEntry({
           <ToolLine call={item as LineCall} />
         );
       break;
+    case "request":
+      content = <RequestLine item={item} />;
+      break;
   }
   return (
-    // Items sit 16px apart, and consecutive tool lines 4px.
+    // Items sit 16px apart, and consecutive lines 4px.
     <div data-seq={item.seq} className={cx("min-w-0", tight && "-mt-[12px]")}>
       {content}
     </div>

@@ -1,7 +1,12 @@
 import { expect, test } from "vite-plus/test";
 import {
+  columnSpread,
   conversation,
   firstOnScreen,
+  messageField,
+  replyFinished,
+  sendButton,
+  smokeMessage,
   sampleRowTitle,
   sessionRow,
   sessionsRendered,
@@ -48,4 +53,37 @@ test("the smoke check finds a Needs you row, and counts tool lines and highlight
   );
   expect(toolCallsRendered(root)).toEqual({ lines: 2, highlightedDiffs: 1 });
   expect(toolCallsRendered(page(""))).toEqual({ lines: 0, highlightedDiffs: 0 });
+});
+
+test("the smoke check finds the composer, and sees when a sent message has its reply", () => {
+  const working = sessions.replace("Idle", "Working");
+  const done = sessions.replace("Idle", "Done");
+  const timeline = `<section aria-label="Conversation"><article aria-label="You">${smokeMessage}</article></section>`;
+  const composer = '<textarea aria-label="Message"></textarea><button aria-label="Send"></button>';
+  const root = page(done + timeline + composer);
+  expect(messageField(root)?.tagName).toBe("TEXTAREA");
+  expect(sendButton(root)?.tagName).toBe("BUTTON");
+  expect(sendButton(page(""))).toBeNull();
+  expect(replyFinished(root, sampleRowTitle, smokeMessage)).toBe(true);
+  expect(replyFinished(page(working + timeline), sampleRowTitle, smokeMessage)).toBe(false);
+  expect(replyFinished(page(done), sampleRowTitle, smokeMessage)).toBe(false);
+});
+
+test("the smoke check measures how far apart the session's column parts are, by their edges", () => {
+  const root = page(
+    '<div data-view="session"><div data-column></div><div data-column></div><div data-column></div></div>',
+  );
+  const boxes = [
+    new DOMRect(100, 0, 600, 10),
+    new DOMRect(104, 0, 600, 10),
+    new DOMRect(90, 0, 620, 10),
+  ];
+  const parts = [...root.querySelectorAll("[data-column]")];
+  for (const [index, part] of parts.entries()) part.getBoundingClientRect = () => boxes[index]!;
+  // Same centres, different widths: still apart.
+  expect(columnSpread(root)).toBe(14);
+  boxes[1] = new DOMRect(100, 0, 600, 10);
+  boxes[2] = new DOMRect(100, 0, 600, 10);
+  expect(columnSpread(root)).toBe(0);
+  expect(columnSpread(page('<div data-view="session"><div data-column></div></div>'))).toBeNull();
 });

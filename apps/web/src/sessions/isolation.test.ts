@@ -16,9 +16,12 @@ function sourceFiles(directory: string): string[] {
 test("only the place that creates the source, and tests, import the mock source or the sample set", () => {
   const importers = sourceFiles(source)
     .filter((path) => !/\.test\.tsx?$/.test(path) && !path.includes("/test/"))
-    .filter((path) => !/\/sessions\/(mock|sample|sample-timelines|sample-tools)\.ts$/.test(path))
+    .filter(
+      (path) =>
+        !/\/sessions\/(mock|mock-agent|sample|sample-timelines|sample-tools)\.ts$/.test(path),
+    )
     .filter((path) =>
-      /from\s+["'][^"']*\/(mock|sample|sample-timelines|sample-tools)["']/.test(
+      /from\s+["'][^"']*\/(mock|mock-agent|sample|sample-timelines|sample-tools)["']/.test(
         readFileSync(path, "utf8"),
       ),
     )

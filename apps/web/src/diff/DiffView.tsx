@@ -247,13 +247,16 @@ const lines = (value: number) => (value === 1 ? "line" : "lines");
 export const DiffView = memo(function DiffView({
   path,
   hunks,
+  full = false,
 }: {
   /** The file's path, which gives its language. */
   path: string;
   hunks: readonly Hunk[];
+  /** Shows every line up to the limit from the start, with no "Show more". */
+  full?: boolean;
 }) {
   const keepInPlace = useKeepInPlace();
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(full);
   const scroller = useRef<HTMLDivElement>(null);
   const showMore = () => {
     keepInPlace(() => setExpanded(true));

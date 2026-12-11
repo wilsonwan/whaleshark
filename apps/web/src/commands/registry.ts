@@ -1,6 +1,7 @@
 import { canGoBack, canGoForward, goBack, goForward } from "../history/history";
 import { getAppearance, setAppearance } from "../theme/appearance";
 import { toggleBottom, toggleSidebar, toggleTools } from "../layout/layout";
+import { agentRunning, openedSession } from "../sessions/current";
 import { getOverlays, openPalette, openSettings } from "../shell/overlays";
 import { matchesShortcut } from "./shortcuts";
 
@@ -115,6 +116,19 @@ export const commands: readonly Command[] = [
     words: ["theme", "mode", "color", "appearance", "automatic"],
     available: () => getAppearance().mode !== "system",
     run: () => setAppearance({ mode: "system" }),
+  },
+  {
+    id: "session.stop",
+    title: "Stop the agent",
+    words: ["session", "interrupt", "cancel", "halt", "reply"],
+    available: () => {
+      const opened = openedSession();
+      return opened !== null && agentRunning(opened.session);
+    },
+    run: () => {
+      const opened = openedSession();
+      if (opened) void opened.source.stop(opened.session.id);
+    },
   },
 ];
 

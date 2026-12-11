@@ -1,3 +1,5 @@
+import type { OpenRequest } from "../requests/model";
+
 /*
   Projects and sessions as the UI sees them, and the pure rules for where a session is shown
   and in what order. Times are milliseconds since the epoch.
@@ -10,15 +12,7 @@ export interface Project {
   path: string;
 }
 
-export const requestKinds = ["approval", "question", "secret", "trust"] as const;
-export type RequestKind = (typeof requestKinds)[number];
-
-/** A request the agent is waiting on a person to answer. */
-export interface OpenRequest {
-  kind: RequestKind;
-  /** When it was made. */
-  at: number;
-}
+export { requestKinds, type OpenRequest, type RequestKind } from "../requests/model";
 
 export const sessionStates = ["needs-you", "error", "working", "done", "stopped", "idle"] as const;
 export type SessionState = (typeof sessionStates)[number];

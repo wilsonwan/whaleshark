@@ -5,6 +5,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import type { Answer } from "../requests/model";
 import type { TimelineItem, TimelinePage } from "../timeline/model";
 import type { Project, Session } from "./model";
 
@@ -45,6 +46,19 @@ export interface SessionSource {
   unarchive: (id: string) => Promise<void>;
   markRead: (id: string) => Promise<void>;
   markUnread: (id: string) => Promise<void>;
+
+  /**
+    Sends the user's message to the session's agent. The source adds the message and starts a
+    reply. It ignores a send while the session is working or needs the user.
+  */
+  send: (session: string, text: string) => Promise<void>;
+  /** Stops the reply that is running. Ignored unless the session is working or needs the user. */
+  stop: (session: string) => Promise<void>;
+  /**
+    Answers the session's open request. Ignored for any other request. Only a person answers a
+    request, so only the UI calls this, on the user's action.
+  */
+  answer: (session: string, request: string, answer: Answer) => Promise<void>;
 
   /**
     A page of a session's timeline: the newest items placed before `before`, or the newest of

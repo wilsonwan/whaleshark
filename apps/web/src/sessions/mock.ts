@@ -5,12 +5,15 @@ import {
   type ToolCall,
   type ToolStatus,
 } from "../timeline/model";
+import { closeRecord, type Answer, type ClosedRecord, type Request } from "../requests/model";
 import type { SessionSource, SourceChange, SourceState } from "./data";
+import { mockAgent, type MockAgent, type ReplyContext } from "./mock-agent";
 import type { Project, Session, SessionState } from "./model";
 
 /*
   A source held in memory. It starts from a sample set and keeps its changes until the page
   reloads. Nothing is stored. Tests make their own, and change entities in it to drive the UI.
+  A scripted agent answers each message the user sends.
 */
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
@@ -36,7 +39,9 @@ export interface ToolUpdate {
 /**
   One timed step of a script. `delay` is the time after the step before it, in milliseconds.
   `append` adds text to an agent message, or output to a tool call. `finish` ends an agent
-  message's streaming, and `tool` changes a tool call.
+  message's streaming, and `tool` changes a tool call. `ask` asks a person a request: the
+  session needs the user, the request is added to the timeline, and the script waits for the
+  answer. It goes on with the steps `after` gives for the answer, or with the agent's follow-up when it has none.
 */
 export type ScriptStep = { delay: number } & (
   | { add: ScriptItem }
@@ -44,6 +49,7 @@ export type ScriptStep = { delay: number } & (
   | { finish: string }
   | { tool: ToolUpdate }
   | { state: Exclude<SessionState, "needs-you"> }
+  | { ask: Request; after?: (record: ClosedRecord) => readonly ScriptStep[] }
 );
 
 /** Data that lists timed steps for one session. */
@@ -71,9 +77,20 @@ export interface MockSource extends SessionSource {
     item with the same id, which keeps its place and its time. Returns the version written.
   */
   write(session: string, item: ItemDraft): TimelineItem;
-  /** Plays a script with timers. Returns a way to stop it. */
+  /**
+    Plays a script with timers, in place of any the session is playing. Returns a way to stop
+    it.
+  */
   play(script: Script): () => void;
 }
+
+export interface MockOptions {
+  /** The agent that answers messages. The scripted mock agent unless a test gives its own. */
+  agent?: MockAgent;
+}
+
+/** The author of a reply when the session has no agent message. */
+export const defaultAuthor = { author: "Mock agent", model: null } as const;
 
 /** The delay of a page older than the first, so the loading state can be seen. */
 export const olderPageDelay = 300;
@@ -108,10 +125,23 @@ function updateTool(call: ToolCall, update: ToolUpdate): ToolCall {
   return { ...call, tool, status, duration };
 }
 
-export function createMockSource(sample: SampleSet): MockSource {
+/** A script playing in a session. */
+interface Player {
+  /** Stops its timer, and drops what it waits for. */
+  stop(): void;
+  /** Goes on after an answer, when it waits on that request. Returns whether it did. */
+  resume(request: string, record: ClosedRecord): boolean;
+}
+
+export function createMockSource(sample: SampleSet, options: MockOptions = {}): MockSource {
+  const agent = options.agent ?? mockAgent;
   let state: SourceState = { projects: [...sample.projects], sessions: [...sample.sessions] };
   const listeners = new Set<(change: SourceChange) => void>();
   const timelines = new Map<string, StoredTimeline>();
+  /** The script each session plays. */
+  const players = new Map<string, Player>();
+  /** The number of messages sent so far, which keeps the ids of replies apart. */
+  let sent = 0;
 
   function publish(change: Partial<SourceChange>) {
     const full: SourceChange = {
@@ -139,11 +169,18 @@ export function createMockSource(sample: SampleSet): MockSource {
     for (const listener of listeners) listener(full);
   }
 
+  const find = (id: string) => state.sessions.find((candidate) => candidate.id === id);
+
   /** Applies a rule to one session and reports the whole session. */
   function update(id: string, change: (session: Session) => Session): Promise<void> {
-    const session = state.sessions.find((candidate) => candidate.id === id);
+    const session = find(id);
     if (session) publish({ sessions: [change(session)] });
     return Promise.resolve();
+  }
+
+  /** Sets a session's state other than needs you, which clears its request. */
+  function setState(id: string, next: Exclude<SessionState, "needs-you">) {
+    void update(id, ({ request: _request, ...session }) => ({ ...session, state: next }));
   }
 
   function timeline(session: string): StoredTimeline {
@@ -182,8 +219,29 @@ export function createMockSource(sample: SampleSet): MockSource {
     return position === undefined ? undefined : stored!.items[position];
   }
 
+  /** Asks a request: the request item is added open, and the session needs the user. */
+  function ask(session: string, request: Request) {
+    const { id, ...details } = request;
+    const at = Date.now();
+    write(session, {
+      id,
+      kind: "request",
+      request: id,
+      details,
+      outcome: "open",
+      time: at,
+    } as ItemDraft);
+    void update(session, (entry) => ({
+      ...entry,
+      state: "needs-you",
+      request: { ...request, at },
+    }));
+  }
+
   function playStep(session: string, step: ScriptStep) {
-    if ("add" in step) {
+    if ("ask" in step) {
+      ask(session, step.ask);
+    } else if ("add" in step) {
       write(session, { ...step.add, time: Date.now() } as ItemDraft);
     } else if ("append" in step) {
       const item = latest(session, step.append.id);
@@ -196,24 +254,131 @@ export function createMockSource(sample: SampleSet): MockSource {
       const item = latest(session, step.finish);
       if (item?.kind === "agent") write(session, { ...item, streaming: false });
     } else {
-      void update(session, ({ request: _request, ...entry }) => ({ ...entry, state: step.state }));
+      setState(session, step.state);
     }
   }
 
   function play(script: Script) {
-    let index = 0;
+    const { session } = script;
+    players.get(session)?.stop();
+    let queue = [...script.steps];
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const next = () => {
-      const step = script.steps[index];
-      if (!step) return;
-      timer = setTimeout(() => {
-        index++;
-        playStep(script.session, step);
+    let waiting: Extract<ScriptStep, { ask: Request }> | null = null;
+    const player: Player = {
+      stop() {
+        clearTimeout(timer);
+        waiting = null;
+        if (players.get(session) === player) players.delete(session);
+      },
+      resume(request, record) {
+        if (waiting?.ask.id !== request) return false;
+        const after = waiting.after ?? ((closed) => agent.followUp(closed, replyContext(session)));
+        waiting = null;
+        queue = [...after(record), ...queue];
         next();
+        return true;
+      },
+    };
+    const next = () => {
+      const step = queue.shift();
+      if (!step) {
+        player.stop();
+        return;
+      }
+      timer = setTimeout(() => {
+        playStep(session, step);
+        if ("ask" in step) waiting = step;
+        else next();
       }, step.delay);
     };
+    players.set(session, player);
     next();
-    return () => clearTimeout(timer);
+    return () => player.stop();
+  }
+
+  /** Who writes a reply in a session, a fresh prefix for its ids, and its project's folder. */
+  function replyContext(session: string): ReplyContext {
+    const items = timelines.get(session)?.items ?? [];
+    const last = items.findLast((item) => item.kind === "agent");
+    const entry = find(session);
+    const folder = state.projects.find((project) => project.id === entry?.project)?.path ?? "/";
+    return {
+      prefix: freshPrefix(session),
+      author: last?.kind === "agent" ? { author: last.author, model: last.model } : defaultAuthor,
+      folder,
+    };
+  }
+
+  /** A prefix that no item id in the session starts with. */
+  function freshPrefix(session: string) {
+    const ids = [...(timelines.get(session)?.index.keys() ?? [])];
+    let prefix: string;
+    do prefix = `reply${++sent}.`;
+    while (ids.some((id) => id.startsWith(prefix)));
+    return prefix;
+  }
+
+  function send(session: string, text: string): Promise<void> {
+    const entry = find(session);
+    if (!entry || entry.state === "working" || entry.state === "needs-you")
+      return Promise.resolve();
+    const context = replyContext(session);
+    const now = Date.now();
+    write(session, { id: `${context.prefix}message`, kind: "user", text, time: now });
+    publish({
+      sessions: [
+        {
+          ...entry,
+          state: "working",
+          lastActivity: now,
+          snoozedUntil: null,
+          archivedAt: null,
+        },
+      ],
+    });
+    play({ session, steps: agent.reply(text, context) });
+    return Promise.resolve();
+  }
+
+  function stop(session: string): Promise<void> {
+    const entry = find(session);
+    if (!entry || (entry.state !== "working" && entry.state !== "needs-you")) {
+      return Promise.resolve();
+    }
+    players.get(session)?.stop();
+    for (const item of timelines.get(session)?.items ?? []) {
+      if (item.kind === "agent" && item.streaming) write(session, { ...item, streaming: false });
+      if (item.kind === "tool" && item.status === "running") {
+        write(session, updateTool(item, { id: item.id, status: "cancelled" }));
+      }
+      if (item.kind === "request" && item.outcome === "open") {
+        write(session, { ...item, outcome: "cancelled" } as ItemDraft);
+      }
+    }
+    write(session, {
+      id: `${freshPrefix(session)}end`,
+      kind: "turn-end",
+      outcome: "stopped",
+      time: Date.now(),
+    });
+    setState(session, "stopped");
+    return Promise.resolve();
+  }
+
+  function answer(session: string, request: string, given: Answer): Promise<void> {
+    const entry = find(session);
+    if (entry?.state !== "needs-you" || entry.request.id !== request) return Promise.resolve();
+    const { id: _id, at: _at, ...details } = entry.request;
+    // The record never holds a secret's value, and nothing here keeps the answer.
+    const record = closeRecord(details, given);
+    if (!record) return Promise.resolve();
+    const item = latest(session, request);
+    if (item?.kind === "request") write(session, { ...item, ...record } as ItemDraft);
+    setState(session, "working");
+    if (!players.get(session)?.resume(request, record)) {
+      play({ session, steps: agent.followUp(record, replyContext(session)) });
+    }
+    return Promise.resolve();
   }
 
   function page(session: string, before: number | undefined): TimelinePage {
@@ -259,6 +424,9 @@ export function createMockSource(sample: SampleSet): MockSource {
     unarchive: (id) => update(id, (session) => ({ ...session, archivedAt: null })),
     markRead: (id) => update(id, (session) => ({ ...session, unread: false })),
     markUnread: (id) => update(id, (session) => ({ ...session, unread: true })),
+    send,
+    stop,
+    answer,
     fetchTimeline(session, before) {
       const result = page(session, before);
       if (before === undefined) return Promise.resolve(result);
@@ -274,8 +442,10 @@ export function createMockSource(sample: SampleSet): MockSource {
       };
     },
     put: ({ projects = [], sessions = [] }) => publish({ projects, sessions }),
-    remove: ({ projects = [], sessions = [] }) =>
-      publish({ removedProjects: projects, removedSessions: sessions }),
+    remove: ({ projects = [], sessions = [] }) => {
+      for (const session of sessions) players.get(session)?.stop();
+      publish({ removedProjects: projects, removedSessions: sessions });
+    },
     write,
     play,
   };

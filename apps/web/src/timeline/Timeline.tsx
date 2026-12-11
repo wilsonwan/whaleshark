@@ -1,12 +1,20 @@
 import { ArrowDown, LoaderCircle } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import { flushSync } from "react-dom";
 import { useSource } from "../sessions/data";
 import type { Session } from "../sessions/model";
 import { openFeed, type Feed, type FeedView } from "./feed";
 import { distanceFromEnd, nextFollowing, type FollowInput } from "./follow";
 import { KeepInPlaceContext, ScrollRootContext } from "../ui/keep-in-place";
-import { isToolLine, showsHeader, TimelineEntry, WorkingIndicator } from "./Items";
+import { isLine, isTurnPart, showsHeader, TimelineEntry, WorkingIndicator } from "./Items";
 import type { TimelineItem } from "./model";
 import { emptyTimeline } from "./merge";
 
@@ -70,14 +78,20 @@ function drawnItems(items: readonly TimelineItem[]) {
   let speaker: TimelineItem | undefined;
   return items.map((item, index) => {
     const header = item.kind === "agent" && showsHeader(speaker, item);
-    const tight = isToolLine(item) && isToolLine(items[index - 1]);
-    if (item.kind !== "tool") speaker = item;
+    const tight = isLine(item) && isLine(items[index - 1]);
+    if (!isTurnPart(item)) speaker = item;
     return { item, header, tight };
   });
 }
 
+/** What the session view can ask of its timeline. */
+export interface TimelineHandle {
+  /** Goes to the end at once, and follows it. */
+  followEnd(): void;
+}
+
 /** The open session's conversation. It fills the session view's body and scrolls on its own. */
-export function Timeline({ session }: { session: Session }) {
+export function Timeline({ session, handle }: { session: Session; handle?: Ref<TimelineHandle> }) {
   const { view, said, loadOlder } = useFeed(session.id);
   const { items, loaded } = view.timeline;
   const now = useNow();
@@ -298,6 +312,18 @@ export function Timeline({ session }: { session: Session }) {
     }
   };
 
+  useImperativeHandle(
+    handle,
+    () => ({
+      followEnd() {
+        follow({ kind: "jump" });
+        const element = scroller.current;
+        if (element) element.scrollTop = element.scrollHeight;
+      },
+    }),
+    [follow],
+  );
+
   const dot = newestAtStop !== null && newest > newestAtStop;
 
   return (
@@ -306,7 +332,7 @@ export function Timeline({ session }: { session: Session }) {
         ref={scrollerRef}
         aria-label="Conversation"
         tabIndex={0}
-        className="min-h-0 flex-1 overflow-y-auto outline-offset-[-2px] select-text [overflow-anchor:none]"
+        className="min-h-0 flex-1 overflow-y-auto outline-offset-[-2px] select-text [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]"
       >
         {empty ? (
           <div
@@ -320,6 +346,7 @@ export function Timeline({ session }: { session: Session }) {
           <div
             key="column"
             ref={content}
+            data-column
             className="mx-auto flex w-full max-w-[calc(780px+32px)] min-w-0 flex-col gap-[16px] px-[16px] pt-4 pb-6"
           >
             {view.loadingOlder ? (

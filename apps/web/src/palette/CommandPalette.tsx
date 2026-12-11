@@ -2,6 +2,7 @@ import { Autocomplete } from "@base-ui/react/autocomplete";
 import { Search } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { commandMatches, commands, runCommand, type Command } from "../commands/registry";
+import { composerOf, focusComposer } from "../composer/focus";
 import { useSource, useSourceState } from "../sessions/data";
 import { openSession } from "../sessions/open";
 import { newSessionTitle } from "../sessions/SessionRow";
@@ -100,8 +101,11 @@ export function CommandPalette() {
     if (item.kind === "command") {
       runFromPalette(item.command);
     } else {
+      const id = item.session.id;
       openSession(source, item.session);
-      closePalette();
+      // A session opened from the palette takes focus in its composer.
+      focusComposer(id);
+      closePalette({ focus: () => composerOf(id) });
     }
   };
   return (
