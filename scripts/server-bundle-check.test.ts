@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import { protocolMajor } from "../packages/protocol/src/index.ts";
 import { defaultBundleDir, writeManifest } from "./server-bundle.ts";
 import {
+  builtEngineProgram,
   bundleEnvironment,
   checkServerBundle,
   parseCheckArgs,
@@ -156,4 +157,35 @@ test("a server that ends before it listens fails with its output, and nothing is
   standInBundle("v26.15.0");
   await expect(check().done).rejects.toThrow(/ended with 3 before it listened.*stand-in failure/);
   expect(leftovers()).toEqual([]);
+});
+
+const locate = 'var engineProgramPath = programBeside(import.meta.url, "engine-program");\n';
+
+test("the engine program is started from where the built server locates it", () => {
+  put(bundle, { "lib/main.js": locate, "lib/engine-program.js": "" });
+  expect(builtEngineProgram(bundle)).toBe(join(bundle, "lib", "engine-program.js"));
+  put(bundle, { "lib/main.js": locate.replace("programBeside", "programBeside$1") });
+  expect(builtEngineProgram(bundle)).toBe(join(bundle, "lib", "engine-program.js"));
+});
+
+test.each([
+  [
+    "no module locates it",
+    { "lib/main.js": 'fork(new URL("./engine-program.ts", import.meta.url));' },
+    "in 0 places",
+  ],
+  ["two modules locate it", { "lib/main.js": locate, "lib/chunk.js": locate }, "in 2 places"],
+  [
+    "it is located beside another kind of file",
+    { "lib/main.mjs": locate },
+    "engine-program.mjs, not",
+  ],
+])("the engine step fails when %s", (_, files, message) => {
+  put(bundle, files);
+  expect(() => builtEngineProgram(bundle)).toThrow(message);
+});
+
+test("a built module over 16 MiB is not read", () => {
+  put(bundle, { "lib/main.js": Buffer.alloc(16 * 1024 * 1024 + 1, " ") });
+  expect(() => builtEngineProgram(bundle)).toThrow("larger than 16777216 bytes");
 });

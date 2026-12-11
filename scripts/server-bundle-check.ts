@@ -1,13 +1,24 @@
 import { fork, spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, sep } from "node:path";
+import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { checkServer } from "../apps/server/src/check.ts";
 import { readManifest, verifyBundle } from "../apps/server/src/bundle/manifest.ts";
 import { parseChildMessage } from "../apps/server/src/dictation/engine-messages.ts";
 import { quote } from "../apps/server/src/log.ts";
-import { socketFileName } from "../apps/server/src/paths.ts";
+import { programBeside, socketFileName } from "../apps/server/src/paths.ts";
 import { bundleProblem, maxBundleBytes } from "./bundle-problems.ts";
 import { readNodeRuntime } from "./node-runtime.ts";
 import { defaultBundleDir } from "./server-bundle.ts";
@@ -17,6 +28,43 @@ const shownOutput = 1500;
 const quickMs = 30_000;
 const startMs = 60_000;
 const stopMs = 15_000;
+const maxBuiltFileBytes = 16 * 1024 * 1024;
+const engineProgramName = "engine-program";
+const engineProgramCall = /\bprogramBeside(?:\$\d+)?\(import\.meta\.url, "engine-program"\)/g;
+
+/**
+ * The path the built server starts the speech engine's program from, worked out as the one built
+ * module in `lib` that locates it does. Throws unless exactly one module locates it and the path
+ * is the built entry `lib/engine-program.js`.
+ */
+export function builtEngineProgram(bundle: string): string {
+  const lib = join(bundle, "lib");
+  const callers: string[] = [];
+  for (const name of readdirSync(lib).sort()) {
+    const path = join(lib, name);
+    const stats = lstatSync(path);
+    if (!stats.isFile()) continue;
+    if (stats.size > maxBuiltFileBytes) {
+      throw new Error(`${path} is larger than ${maxBuiltFileBytes} bytes`);
+    }
+    const calls = readFileSync(path, "utf8").match(engineProgramCall)?.length ?? 0;
+    for (let count = 0; count < calls; count++) callers.push(path);
+  }
+  if (callers.length !== 1) {
+    throw new Error(
+      `The built server locates the engine program in ${callers.length} places, not in one`,
+    );
+  }
+  const [caller = ""] = callers;
+  const located = programBeside(pathToFileURL(caller).href, engineProgramName);
+  const entry = join(lib, `${engineProgramName}.js`);
+  if (located !== entry) {
+    throw new Error(
+      `The built server would start the engine program from ${located}, not ${entry}`,
+    );
+  }
+  return located;
+}
 
 /** Reads the command line, or returns a message for people when it is wrong. */
 export function parseCheckArgs(args: readonly string[]): { bundle: string } | string {
@@ -251,7 +299,7 @@ export async function checkServerBundle(options: {
     log(`ok: transcribe-cpp loads its library from the bundle: ${library.slice(copy.length + 1)}`);
 
     const engine = observe(
-      fork(join(copy, "lib", "engine-program.js"), ["real"], {
+      fork(builtEngineProgram(copy), ["real"], {
         execPath: node,
         execArgv: [],
         serialization: "advanced",
@@ -278,7 +326,9 @@ export async function checkServerBundle(options: {
     });
     const version = await within(ready, startMs, "the engine program's ready message");
     if (version === "") throw new Error("The engine program names no library version");
-    log(`ok: the engine program is ready with library ${quote(version, 100)}`);
+    log(
+      `ok: the engine program, started from lib/engine-program.js where the built server locates it, is ready with library ${quote(version, 100)}`,
+    );
     engine.child.send({ id: 0, op: "close" });
     const closed = await finished(engine, stopMs, "the engine program to end");
     if (closed.code !== 0) {
