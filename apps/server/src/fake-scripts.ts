@@ -29,6 +29,9 @@ export interface Player {
   key(): string;
   /** Waits for a person's answer to the request with this key. It throws when the turn is interrupted. */
   answer(key: string): Promise<Answer>;
+  /** Takes every steered message kept so far, in the order they arrived. */
+  take(): Promise<void>;
+  hasSteered(): boolean;
   reference: string | undefined;
   opened: { mode: string; trusted: boolean };
   mode(): string;
@@ -114,6 +117,11 @@ function pieces(text: string, size: number): string[] {
   for (let start = 0; start < text.length; start += size)
     result.push(text.slice(start, start + size));
   return result;
+}
+
+export async function takeSteered(player: Player, key: string, text: string): Promise<void> {
+  await player.emit({ type: "message-taken", key });
+  await Item.add(player, agent(`Steered: ${text}`, false));
 }
 
 const done = { type: "turn-ended", outcome: "done" };
@@ -514,6 +522,20 @@ export const scripts: Record<string, Script> = {
     await slow(player);
   },
 
+  async steps(player) {
+    await steps(player, true);
+  },
+
+  async "deaf-steer"(player) {
+    await steps(player, false);
+  },
+
+  async "late-steer"(player) {
+    await Item.add(player, agent("Waiting for a steered message.", false));
+    for (let wait = 0; wait < 120 && !player.hasSteered(); wait++) await player.sleep(500);
+    await player.emit(done);
+  },
+
   async deaf(player) {
     await slow(player);
   },
@@ -746,7 +768,22 @@ async function slow(player: Player): Promise<void> {
   await player.emit(done);
 }
 
+async function steps(player: Player, takes: boolean): Promise<void> {
+  for (let step = 1; step <= 5; step++) {
+    const command = await Item.add(player, running(commandTool(`pnpm run step-${step}`)));
+    await player.sleep(500);
+    await command.changeTool({ exitCode: 0 }, { status: "done" });
+    if (step === 5) break;
+    if (takes) await player.take();
+    await player.sleep(500);
+  }
+  await Item.add(player, agent("All five steps are done.", false));
+  await player.emit(done);
+}
+
 export const exitOnSwitchScript = "switch-exit";
+
+export const noTakeScript = "deaf-steer";
 
 /** The scripts that ignore an interrupt. */
 export const deafScripts: ReadonlySet<string> = new Set(["deaf"]);

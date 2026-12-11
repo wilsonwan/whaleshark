@@ -66,6 +66,7 @@ export class AgentChecks {
           version: check.version,
           message: "message" in check ? check.message : null,
           permissionModes: this.#options.modes.offered(adapter.id),
+          capabilities: adapter.capabilities,
         };
       }),
     );

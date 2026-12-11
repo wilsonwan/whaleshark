@@ -5,7 +5,9 @@ import {
   maxItemBytes,
   maxModeIdLength,
   maxPageBytes,
+  maxSessionQueue,
   settingsEntityId,
+  type AgentCapabilities,
   type Entity,
   type KnownItem,
   type OfferedMode,
@@ -24,9 +26,11 @@ import { isStorageError } from "./database.ts";
 import {
   conversationGoneText,
   idleCloseMs,
+  maxQueued,
   maxSessions,
   modeSwitchMs,
   lateSwitchText,
+  loggedDrops,
   noErrorGiven,
   Sessions,
   stopTimeoutMs,
@@ -50,8 +54,10 @@ function setup(
     db?: DatabaseSync;
     clock?: TestClock;
     limit?: number;
+    maxQueued?: number;
     trust?: ProjectTrust;
     offered?: readonly OfferedMode[];
+    capabilities?: AgentCapabilities;
     defaultMode?: PermissionMode;
     onEnvironment?: () => void;
   } = {},
@@ -70,7 +76,7 @@ function setup(
   const failed: unknown[] = [];
   const environmentReads = { count: 0 };
   const defaults = { mode: options.defaultMode ?? ("full-access" as PermissionMode) };
-  const test = testAdapter("test", options.offered);
+  const test = testAdapter("test", options.offered, options.capabilities);
   const modes = new AgentModes([test.adapter], (line) => logs.push(line));
   const projects = new Projects({
     db,
@@ -97,6 +103,7 @@ function setup(
     fail: (error) => failed.push(error),
     processes: new MemoryProcesses(),
     idleCloseMs,
+    maxQueued: options.maxQueued ?? maxQueued,
     clock,
   });
   sessions.recover();
@@ -196,6 +203,7 @@ describe("starting and sending", () => {
       lastActivity: clock.time,
       mode: "full-access",
       request: null,
+      queue: { count: 0, version: 0 },
     });
     expect(directory.get("session", session.id)?.data).toEqual(session.data);
     // No process starts with the session.
@@ -274,6 +282,7 @@ describe("starting and sending", () => {
       },
       processes: new MemoryProcesses(),
       idleCloseMs,
+      maxQueued,
       clock: first.clock,
     });
     other.recover();
@@ -807,7 +816,7 @@ describe("the directory's snapshot", () => {
     return path;
   }
 
-  test("1,000 projects and 2,000 sessions at their largest, each waiting on a request, fit in one frame", () => {
+  test("1,000 projects and 2,000 sessions at their largest, each waiting on a request with a full queue, fit in one frame", () => {
     expect(maxSessions).toBe(2000);
     const max = Number.MAX_SAFE_INTEGER;
     const uuid = (index: number) => `3b9e1f4a-62c8-4d0e-a7b5-${String(index).padStart(12, "0")}`;
@@ -848,6 +857,7 @@ describe("the directory's snapshot", () => {
             lastActivity: max,
             request: { id: "r".repeat(64), kind: "question", at: max, seq: max },
             mode: "m".repeat(maxModeIdLength),
+            queue: { count: maxSessionQueue, version: max },
           },
         });
       }
@@ -3122,5 +3132,731 @@ describe("a project's trust that changes", () => {
     expect(opened).toHaveLength(1);
     expect(opened[0]?.closes).toBe(0);
     expect(state(a)).toBe("working");
+  });
+});
+
+describe("the follow-up queue", () => {
+  type Context = ReturnType<typeof setup>;
+  type QueueEnding = (context: Context, id: string) => Promise<void> | void;
+
+  const queueOf = (context: Context, id: string) => context.sessions.queue({ session: id }).entries;
+  const summary = (context: Context, id: string) =>
+    context.directory.get("session", id)?.data.queue;
+  const userTexts = (context: Context, id: string) =>
+    context.items(id).flatMap((item) => (item.kind === "user" ? [item.text] : []));
+  const queueSend = (context: Context, id: string, text: string) =>
+    context.sessions.send({ session: id, text, delivery: "queue" });
+  const steerSend = (context: Context, id: string, text: string) =>
+    context.sessions.send({ session: id, text, delivery: "steer" });
+  const ends = async (context: Context) => {
+    context.report({ type: "turn-ended", outcome: "done" });
+    await tick();
+  };
+  const sessionChanges = (context: Context, id: string) => {
+    const states: (SessionState | undefined)[] = [];
+    context.directory.subscribe(undefined, (change) => {
+      for (const entity of change.entities) {
+        if (entity.kind === "session" && entity.id === id) states.push(entity.data.state);
+      }
+    });
+    return states;
+  };
+  const ticks = async (count: number) => {
+    for (let index = 0; index < count; index++) await tick();
+  };
+
+  const otherEndings: [string, QueueEnding, SessionState][] = [
+    [
+      "failed",
+      ({ report }) => report({ type: "turn-ended", outcome: "failed", error: "It broke" }),
+      "error",
+    ],
+    [
+      "interrupted",
+      ({ report }) => report({ type: "turn-ended", outcome: "interrupted" }),
+      "stopped",
+    ],
+    [
+      "stopped",
+      async ({ sessions, report }, id) => {
+        const stopping = sessions.stop({ session: id });
+        report({ type: "turn-ended", outcome: "interrupted" });
+        await stopping;
+      },
+      "stopped",
+    ],
+    [
+      "ended by the agent's exit",
+      ({ report }) => report({ type: "exited", code: 1, signal: null }),
+      "error",
+    ],
+    [
+      "ended by a lost conversation",
+      ({ report }) => report({ type: "conversation-gone" }),
+      "error",
+    ],
+  ];
+
+  describe("sending", () => {
+    test.each([
+      ["queue", { steer: true }],
+      ["steer", { steer: true }],
+      ["steer", { steer: false }],
+    ] as const)(
+      "a %s send while no turn runs starts a turn (steering %o), and the queue stays as it was",
+      async (delivery, capabilities) => {
+        const context = setup({ capabilities });
+        const { id } = context.sessions.start({ project: projectId, agent: "test" }).session;
+        context.sessions.send({ session: id, text: "now", delivery });
+        await tick();
+        expect(context.state(id)).toBe("working");
+        expect(context.opened[0]?.turns).toEqual(["now"]);
+        expect(summary(context, id)).toEqual({ count: 0, version: 0 });
+        expect(queueOf(context, id)).toEqual([]);
+      },
+    );
+
+    test("a queue send while no turn runs starts a turn even when follow-ups wait, and they run after it", async () => {
+      const context = setup();
+      const id = await context.running();
+      queueSend(context, id, "waiting");
+      context.report({ type: "turn-ended", outcome: "interrupted" });
+      context.sessions.send({ session: id, text: "now", delivery: "queue" });
+      await tick();
+      expect(context.last().turns).toEqual(["go", "now"]);
+      await ends(context);
+      expect(context.last().turns).toEqual(["go", "now", "waiting"]);
+    });
+
+    test("a start send while a turn runs is still refused with session_busy", async () => {
+      const context = setup();
+      const id = await context.running();
+      expect(
+        refusalOf(() => context.sessions.send({ session: id, text: "again", delivery: "start" })),
+      ).toEqual({
+        code: "session_busy",
+        message: "The session is working on a turn, so it cannot take a message",
+      });
+      expect(summary(context, id)).toEqual({ count: 0, version: 0 });
+    });
+
+    test("a queue send while a turn runs adds a follow-up at the end in one directory change, sets lastActivity, and hands nothing to the agent", async () => {
+      const context = setup();
+      const { clock, directory, last, logs } = context;
+      const id = await context.running();
+      const states = sessionChanges(context, id);
+      clock.advance(1000);
+      const firstAt = clock.time;
+      queueSend(context, id, "Then update the changelog");
+      expect(states).toEqual(["working"]);
+      clock.advance(1000);
+      queueSend(context, id, "And bump the version");
+      expect(states).toEqual(["working", "working"]);
+      const entries = queueOf(context, id);
+      expect(entries).toEqual([
+        {
+          id: expect.stringMatching(/^[A-Za-z0-9-]{1,64}$/),
+          kind: "follow-up",
+          text: "Then update the changelog",
+          at: firstAt,
+        },
+        {
+          id: expect.stringMatching(/^[A-Za-z0-9-]{1,64}$/),
+          kind: "follow-up",
+          text: "And bump the version",
+          at: clock.time,
+        },
+      ]);
+      expect(entries[0]?.id).not.toBe(entries[1]?.id);
+      expect(summary(context, id)).toEqual({ count: 2, version: 2 });
+      expect(directory.get("session", id)?.data.lastActivity).toBe(clock.time);
+      expect(last().turns).toEqual(["go"]);
+      expect(last().steers).toEqual([]);
+      expect(userTexts(context, id)).toEqual(["go"]);
+      expect(logs).toContain(
+        `Queued the message ${entries[0]?.id} in session ${id} as a follow-up`,
+      );
+      expect(logs.join("\n")).not.toContain("changelog");
+    });
+
+    test("a steer send while a turn runs adds a steer and hands it to the agent at once", async () => {
+      const context = setup();
+      const id = await context.running();
+      steerSend(context, id, "Look at the tests too");
+      const [entry] = queueOf(context, id);
+      expect(entry).toMatchObject({ kind: "steer", text: "Look at the tests too" });
+      expect(context.last().steers).toEqual([{ key: entry?.id, text: "Look at the tests too" }]);
+      expect(summary(context, id)).toEqual({ count: 1, version: 1 });
+      expect(context.logs).toContain(
+        `Queued the message ${entry?.id} in session ${id} to steer the running turn`,
+      );
+      expect(context.logs).toContain(
+        `Handed the queued message ${entry?.id} of session ${id} to its agent`,
+      );
+      expect(context.logs.join("\n")).not.toContain("Look at the tests");
+    });
+
+    test("a steer send to an agent that does not steer, while a turn runs, fails with unsupported and changes nothing", async () => {
+      const context = setup({ capabilities: { steer: false } });
+      const id = await context.running();
+      const before = context.directory.get("session", id)?.data;
+      context.clock.advance(1000);
+      expect(refusalOf(() => steerSend(context, id, "Also this"))).toEqual({
+        code: "unsupported",
+        message: 'The agent "test" cannot take a message during a turn',
+      });
+      expect(context.directory.get("session", id)?.data).toEqual(before);
+      expect(queueOf(context, id)).toEqual([]);
+      expect(context.last().steers).toEqual([]);
+      queueSend(context, id, "Also this");
+      expect(summary(context, id)).toEqual({ count: 1, version: 1 });
+    });
+
+    test("a send to an unknown session is not_found", () => {
+      const { sessions } = setup();
+      expect(
+        refusalOf(() => sessions.send({ session: "nope", text: "x", delivery: "queue" })),
+      ).toMatchObject({ code: "not_found" });
+      expect(refusalOf(() => sessions.queue({ session: "nope" }))).toMatchObject({
+        code: "not_found",
+      });
+    });
+  });
+
+  describe("steering", () => {
+    test("a steer sent while the adapter session opens waits, and is handed once the turn started", async () => {
+      const context = setup();
+      const { sessions, failures, opened } = context;
+      let release = () => {};
+      failures.hold = new Promise<void>((resolve) => (release = resolve));
+      const { id } = sessions.start({ project: projectId, agent: "test" }).session;
+      sessions.send({ session: id, text: "go" });
+      await tick();
+      steerSend(context, id, "Also this");
+      expect(opened).toHaveLength(0);
+      release();
+      await ticks(3);
+      const [entry] = queueOf(context, id);
+      expect(opened[0]?.turns).toEqual(["go"]);
+      expect(opened[0]?.steers).toEqual([{ key: entry?.id, text: "Also this" }]);
+      steerSend(context, id, "And this");
+      expect(opened[0]?.steers).toHaveLength(2);
+    });
+
+    test("a steer sent before the turn's start reaches an open agent waits for the start", async () => {
+      const context = setup();
+      const id = await context.running();
+      await ends(context);
+      context.sessions.send({ session: id, text: "next" });
+      steerSend(context, id, "Also this");
+      expect(context.last().steers).toEqual([]);
+      await tick();
+      expect(context.last().turns).toEqual(["go", "next"]);
+      expect(context.last().steers).toHaveLength(1);
+    });
+
+    test("a steer sent while the turn is being stopped is not handed, and becomes a follow-up", async () => {
+      const context = setup();
+      const id = await context.running();
+      const stopping = context.sessions.stop({ session: id });
+      steerSend(context, id, "Also this");
+      expect(context.last().steers).toEqual([]);
+      context.report({ type: "turn-ended", outcome: "interrupted" });
+      await stopping;
+      expect(queueOf(context, id).map(({ kind }) => kind)).toEqual(["follow-up"]);
+    });
+
+    test("a turn that ends before its start is acknowledged hands nothing, so the next turn's steer is handed once", async () => {
+      const context = setup();
+      const { sessions, failures, last } = context;
+      let release = () => {};
+      failures.holdTurn = new Promise<void>((resolve) => (release = resolve));
+      const id = await context.running();
+      context.report({ type: "turn-ended", outcome: "interrupted" });
+      sessions.send({ session: id, text: "next" });
+      await tick();
+      steerSend(context, id, "Also this");
+      release();
+      await ticks(3);
+      expect(last().turns).toEqual(["go", "next"]);
+      expect(last().steers).toHaveLength(1);
+    });
+
+    test("a steer sent while a trust request is open waits, and is handed once the project is trusted and the agent opens", async () => {
+      const context = setup({ trust: "ask" });
+      const { sessions, opened, state } = context;
+      const { id } = sessions.start({ project: projectId, agent: "test" }).session;
+      sessions.send({ session: id, text: "go" });
+      await tick();
+      expect(state(id)).toBe("needs-you");
+      steerSend(context, id, "Also this");
+      const request = context.items(id).find((item) => item.kind === "request");
+      sessions.answer({
+        session: id,
+        request: request?.kind === "request" ? request.request : "",
+        answer: { kind: "trust", trusted: true },
+      });
+      await ticks(3);
+      const [entry] = queueOf(context, id);
+      expect(opened[0]?.steers).toEqual([{ key: entry?.id, text: "Also this" }]);
+    });
+
+    test("a steer sent while a trust request is open becomes a follow-up when the turn is stopped instead, and the queue waits", async () => {
+      const context = setup({ trust: "ask" });
+      const { sessions, opened, state } = context;
+      const { id } = sessions.start({ project: projectId, agent: "test" }).session;
+      sessions.send({ session: id, text: "go" });
+      await tick();
+      steerSend(context, id, "Also this");
+      await sessions.stop({ session: id });
+      await ticks(3);
+      expect(state(id)).toBe("stopped");
+      expect(opened).toHaveLength(0);
+      expect(queueOf(context, id)).toEqual([
+        expect.objectContaining({ kind: "follow-up", text: "Also this" }),
+      ]);
+      expect(summary(context, id)).toEqual({ count: 1, version: 2 });
+    });
+
+    test("a steer sent while the session needs you on an approval is handed at once", async () => {
+      const context = setup();
+      const id = await context.running();
+      context.report({
+        type: "request",
+        key: "approve",
+        details: {
+          kind: "approval",
+          title: "Run a command",
+          reason: null,
+          subject: { kind: "command", command: "make" },
+          choices: [
+            { id: "yes", label: "Allow", allows: true },
+            { id: "no", label: "Deny", allows: false },
+          ],
+        },
+      });
+      expect(context.state(id)).toBe("needs-you");
+      steerSend(context, id, "Also this");
+      expect(context.last().steers).toHaveLength(1);
+    });
+
+    test("a taken message removes its entry and adds a user item after what came before it, in one transaction and one directory change", async () => {
+      const context = setup();
+      const { report, clock, logs } = context;
+      const id = await context.running();
+      report({ type: "item-added", key: "c", content: runningCommand });
+      steerSend(context, id, "Also this");
+      const [entry] = queueOf(context, id);
+      const states = sessionChanges(context, id);
+      clock.advance(500);
+      report({ type: "message-taken", key: entry?.id as string });
+      expect(context.items(id).map((item) => item.kind)).toEqual(["user", "tool", "user"]);
+      expect(context.items(id).at(-1)).toMatchObject({
+        kind: "user",
+        text: "Also this",
+        time: clock.time,
+      });
+      expect(queueOf(context, id)).toEqual([]);
+      expect(summary(context, id)).toEqual({ count: 0, version: 2 });
+      expect(states).toEqual(["working"]);
+      expect(logs).toContain(`The agent of session ${id} took the queued message ${entry?.id}`);
+      report({ type: "item-added", key: "m", content: message("Steered", false) });
+      await ends(context);
+      expect(context.items(id).map((item) => item.kind)).toEqual(["user", "tool", "user", "agent"]);
+      expect(context.last().turns).toEqual(["go"]);
+    });
+
+    test("a taken message whose transaction fails leaves the entry queued and adds no item", async () => {
+      const context = setup();
+      const { report, db, failed } = context;
+      const id = await context.running();
+      steerSend(context, id, "Also this");
+      const [entry] = queueOf(context, id);
+      db.exec(
+        "CREATE TEMP TRIGGER refuse BEFORE INSERT ON timeline_items BEGIN SELECT RAISE(ABORT, 'refused'); END",
+      );
+      expect(() => report({ type: "message-taken", key: entry?.id as string })).not.toThrow();
+      expect(failed).toHaveLength(1);
+      expect(queueOf(context, id)).toEqual([entry]);
+      expect(summary(context, id)).toEqual({ count: 1, version: 1 });
+      expect(userTexts(context, id)).toEqual(["go"]);
+    });
+
+    test.each(otherEndings)(
+      "untaken steers become follow-ups at the front, in the order sent, when the turn is %s, and nothing runs",
+      async (_, ending, settled) => {
+        const context = setup();
+        const id = await context.running();
+        queueSend(context, id, "follow-up");
+        steerSend(context, id, "first steer");
+        steerSend(context, id, "second steer");
+        const sent = queueOf(context, id);
+        await ending(context, id);
+        await tick();
+        expect(context.state(id)).toBe(settled);
+        expect(queueOf(context, id).map(({ kind, text }) => ({ kind, text }))).toEqual([
+          { kind: "follow-up", text: "first steer" },
+          { kind: "follow-up", text: "second steer" },
+          { kind: "follow-up", text: "follow-up" },
+        ]);
+        expect(summary(context, id)).toEqual({ count: 3, version: 4 });
+        expect(context.opened.flatMap((record) => record.turns)).toEqual(["go"]);
+        expect(userTexts(context, id)).toEqual(["go"]);
+        for (const entry of sent.slice(1)) {
+          expect(context.logs).toContain(
+            `Turned the queued message ${entry.id} of session ${id} back into a follow-up: the agent did not take it`,
+          );
+        }
+      },
+    );
+
+    test("an untaken steer of a turn that ends normally becomes a follow-up at the front, and starts the next turn at once", async () => {
+      const context = setup();
+      const id = await context.running();
+      queueSend(context, id, "follow-up");
+      steerSend(context, id, "steer");
+      await ends(context);
+      expect(context.last().turns).toEqual(["go", "steer"]);
+      expect(queueOf(context, id).map(({ text }) => text)).toEqual(["follow-up"]);
+      expect(userTexts(context, id)).toEqual(["go", "steer"]);
+    });
+
+    test("a steer handed before a late mode switch closed the agent is a follow-up afterwards, never handed again, and runs once at the next normal end", async () => {
+      const context = setup({ defaultMode: "ask" });
+      const { sessions, manual, pending, opened, clock, state } = context;
+      manual.switches = true;
+      const id = await context.running();
+      steerSend(context, id, "steer");
+      const failure = failureOf(sessions.setMode({ session: id, mode: "full-access" }));
+      clock.advance(modeSwitchMs);
+      expect((await failure).code).toBe("timed_out");
+      pending[0]?.settle({ outcome: "switched" });
+      await tick();
+      expect(state(id)).toBe("error");
+      expect(opened[0]?.closes).toBe(1);
+      expect(queueOf(context, id).map(({ kind, text }) => ({ kind, text }))).toEqual([
+        { kind: "follow-up", text: "steer" },
+      ]);
+      sessions.send({ session: id, text: "again" });
+      await tick();
+      expect(opened[1]?.steers).toEqual([]);
+      await ends(context);
+      expect(opened[1]?.turns).toEqual(["again", "steer"]);
+      expect(opened[0]?.steers).toHaveLength(1);
+      expect(queueOf(context, id)).toEqual([]);
+    });
+  });
+
+  describe("draining", () => {
+    test("after each normal end the oldest follow-up starts the next turn, one per turn, until the queue is empty", async () => {
+      const context = setup();
+      const { clock, directory, last, logs } = context;
+      const id = await context.running();
+      clock.advance(1000);
+      queueSend(context, id, "one");
+      clock.advance(1000);
+      queueSend(context, id, "two");
+      const queuedAt = clock.time;
+      const [first, second] = queueOf(context, id);
+      clock.advance(1000);
+      const states = sessionChanges(context, id);
+      await ends(context);
+      expect(states).toEqual(["done", "working"]);
+      expect(last().turns).toEqual(["go", "one"]);
+      expect(context.items(id).at(-1)).toMatchObject({
+        kind: "user",
+        text: "one",
+        time: clock.time,
+      });
+      expect(directory.get("session", id)?.data.lastActivity).toBe(queuedAt);
+      expect(queueOf(context, id)).toEqual([second]);
+      expect(summary(context, id)).toEqual({ count: 1, version: 3 });
+      expect(logs).toContain(`Sent the queued message ${first?.id} of session ${id} as a new turn`);
+      await ends(context);
+      expect(last().turns).toEqual(["go", "one", "two"]);
+      await ends(context);
+      expect(context.state(id)).toBe("done");
+      expect(last().turns).toEqual(["go", "one", "two"]);
+      expect(userTexts(context, id)).toEqual(["go", "one", "two"]);
+      expect(summary(context, id)).toEqual({ count: 0, version: 4 });
+    });
+
+    test.each(otherEndings)(
+      "after a turn %s the queue waits, and the next normal end drains it",
+      async (_, ending) => {
+        const context = setup();
+        const id = await context.running();
+        queueSend(context, id, "one");
+        queueSend(context, id, "two");
+        await ending(context, id);
+        await tick();
+        expect(context.opened.flatMap((record) => record.turns)).toEqual(["go"]);
+        expect(queueOf(context, id).map(({ text }) => text)).toEqual(["one", "two"]);
+        context.sessions.send({ session: id, text: "again" });
+        await tick();
+        await ends(context);
+        await ends(context);
+        expect(context.opened.flatMap((record) => record.turns)).toEqual([
+          "go",
+          "again",
+          "one",
+          "two",
+        ]);
+      },
+    );
+
+    test("a drained turn that cannot start fails, and the rest of the queue waits", async () => {
+      const context = setup();
+      const id = await context.running();
+      queueSend(context, id, "one");
+      queueSend(context, id, "two");
+      context.failures.turn = new Error("The agent cannot start");
+      await ends(context);
+      await tick();
+      expect(context.state(id)).toBe("error");
+      expect(userTexts(context, id)).toEqual(["go", "one"]);
+      expect(queueOf(context, id).map(({ text }) => text)).toEqual(["two"]);
+    });
+
+    test("a project's trust change during a turn closes the agent at its end, and the queue drains into an agent opened with the new trust", async () => {
+      const context = setup();
+      const { projects, sessions, opened } = context;
+      const id = await context.running();
+      queueSend(context, id, "one");
+      if (projects.setTrust(projectId, "untrusted")) sessions.trustChanged(projectId);
+      await ends(context);
+      await tick();
+      expect(opened[0]?.closes).toBe(1);
+      expect(opened[0]?.turns).toEqual(["go"]);
+      expect(opened[1]?.options.trusted).toBe(false);
+      expect(opened[1]?.turns).toEqual(["one"]);
+    });
+
+    test("a server that stops drains nothing", async () => {
+      const context = setup();
+      const id = await context.running();
+      queueSend(context, id, "one");
+      const report = context.last().options.report;
+      await context.sessions.close();
+      report({ type: "turn-ended", outcome: "done" });
+      expect(context.last().turns).toEqual(["go"]);
+      expect(queueOf(context, id)).toHaveLength(1);
+    });
+  });
+
+  describe("removing", () => {
+    test("unqueue removes a follow-up in one directory change; an unknown id is not_found and a steer already_sent", async () => {
+      const context = setup();
+      const { sessions, logs } = context;
+      const id = await context.running();
+      queueSend(context, id, "one");
+      queueSend(context, id, "two");
+      steerSend(context, id, "steer");
+      const [first, second, steer] = queueOf(context, id);
+      const states = sessionChanges(context, id);
+      expect(sessions.unqueue({ session: id, entry: first?.id as string })).toEqual({});
+      expect(states).toEqual(["working"]);
+      expect(queueOf(context, id)).toEqual([second, steer]);
+      expect(summary(context, id)).toEqual({ count: 2, version: 4 });
+      expect(logs).toContain(`Removed the queued message ${first?.id} from session ${id}`);
+      expect(
+        refusalOf(() => sessions.unqueue({ session: id, entry: first?.id as string })),
+      ).toEqual({
+        code: "not_found",
+        message: `The session has no queued message with the id "${first?.id}"`,
+      });
+      expect(
+        refusalOf(() => sessions.unqueue({ session: id, entry: steer?.id as string })),
+      ).toEqual({
+        code: "already_sent",
+        message:
+          "The message was already handed to the agent, so it cannot be removed from the queue",
+      });
+      expect(summary(context, id)).toEqual({ count: 2, version: 4 });
+    });
+
+    test("an entry that drained into a turn is not_found, and one removed never runs", async () => {
+      const context = setup();
+      const { sessions } = context;
+      const id = await context.running();
+      queueSend(context, id, "one");
+      queueSend(context, id, "two");
+      const [first, second] = queueOf(context, id);
+      await ends(context);
+      expect(
+        refusalOf(() => sessions.unqueue({ session: id, entry: first?.id as string })),
+      ).toMatchObject({ code: "not_found" });
+      sessions.unqueue({ session: id, entry: second?.id as string });
+      await ends(context);
+      expect(context.last().turns).toEqual(["go", "one"]);
+      expect(context.state(id)).toBe("done");
+    });
+  });
+
+  describe("limits", () => {
+    test("a session holds at most 20 entries: the 21st queue or steer is queue_full, and nothing changes", async () => {
+      expect(maxSessionQueue).toBe(20);
+      const context = setup();
+      const { sessions, clock, directory } = context;
+      const id = await context.running();
+      for (let index = 0; index < 20; index++) {
+        if (index % 2 === 0) queueSend(context, id, `follow-up ${index}`);
+        else steerSend(context, id, `steer ${index}`);
+      }
+      const before = directory.get("session", id)?.data;
+      clock.advance(1000);
+      for (const send of [queueSend, steerSend]) {
+        expect(refusalOf(() => send(context, id, "one more"))).toEqual({
+          code: "queue_full",
+          message:
+            "The session's queue already holds 20 messages, its most, so it cannot take another",
+        });
+      }
+      expect(directory.get("session", id)?.data).toEqual(before);
+      expect(queueOf(context, id)).toHaveLength(20);
+      const [first] = queueOf(context, id);
+      sessions.unqueue({ session: id, entry: first?.id as string });
+      queueSend(context, id, "one more");
+      expect(summary(context, id)?.count).toBe(20);
+    });
+
+    test("the server holds at most 1,000 entries across every session: the 1,001st is queue_full", async () => {
+      expect(maxQueued).toBe(1000);
+      const context = setup();
+      const full = 1000 / maxSessionQueue;
+      const ids: string[] = [];
+      for (let index = 0; index <= full; index++) ids.push(await context.running());
+      for (const id of ids.slice(0, full)) {
+        for (let index = 0; index < maxSessionQueue; index++) queueSend(context, id, "later");
+      }
+      const last = ids[full] as string;
+      expect(refusalOf(() => queueSend(context, last, "one more"))).toEqual({
+        code: "queue_full",
+        message:
+          "The server already holds 1000 queued messages, its most, so it cannot take another",
+      });
+      expect(refusalOf(() => steerSend(context, last, "one more"))).toMatchObject({
+        code: "queue_full",
+      });
+      expect(queueOf(context, last)).toEqual([]);
+      const [entry] = queueOf(context, ids[0] as string);
+      context.sessions.unqueue({ session: ids[0] as string, entry: entry?.id as string });
+      queueSend(context, last, "one more");
+      expect(summary(context, last)?.count).toBe(1);
+    });
+
+    test("the server's limit comes from its options, and entries freed by draining make room", async () => {
+      const context = setup({ maxQueued: 2 });
+      const id = await context.running();
+      queueSend(context, id, "one");
+      queueSend(context, id, "two");
+      expect(refusalOf(() => queueSend(context, id, "three"))).toMatchObject({
+        code: "queue_full",
+      });
+      await ends(context);
+      queueSend(context, id, "three");
+      expect(queueOf(context, id).map(({ text }) => text)).toEqual(["two", "three"]);
+    });
+
+    test("the count of entries across sessions is read again at a restart", async () => {
+      const first = setup({ maxQueued: 2 });
+      const id = await first.running();
+      queueSend(first, id, "one");
+      queueSend(first, id, "two");
+      await first.sessions.close();
+      const next = setup({ db: first.db, clock: first.clock, maxQueued: 2 });
+      const other = await next.running();
+      expect(refusalOf(() => queueSend(next, other, "three"))).toMatchObject({
+        code: "queue_full",
+      });
+    });
+  });
+
+  describe("dropped events", () => {
+    test("a taken message for a key it does not know, for one taken already, or while no turn runs is dropped and logged", async () => {
+      const context = setup();
+      const { report, dropped } = context;
+      const id = await context.running();
+      steerSend(context, id, "steer");
+      queueSend(context, id, "follow-up");
+      const [steer, followUp] = queueOf(context, id);
+      report({ type: "message-taken", key: "never-handed" });
+      report({ type: "message-taken", key: followUp?.id as string });
+      report({ type: "message-taken", key: steer?.id as string });
+      report({ type: "message-taken", key: steer?.id as string });
+      report({ type: "turn-ended", outcome: "interrupted" });
+      report({ type: "message-taken", key: followUp?.id as string });
+      const unknown = `Dropped an event of session ${id}: a taken message whose key is not a steer waiting in the queue`;
+      expect(dropped(id)).toEqual([
+        unknown,
+        unknown,
+        unknown,
+        `Dropped an event of session ${id}: a taken message while no turn runs`,
+      ]);
+      expect(userTexts(context, id)).toEqual(["go", "steer"]);
+      expect(queueOf(context, id).map(({ text }) => text)).toEqual(["follow-up"]);
+    });
+
+    test("taken messages past the first ten dropped in a turn are counted, not logged one by one", async () => {
+      const context = setup();
+      const id = await context.running();
+      for (let index = 0; index < loggedDrops + 3; index++) {
+        context.report({ type: "message-taken", key: `unknown-${index}` });
+      }
+      expect(context.dropped(id)).toHaveLength(loggedDrops);
+      await ends(context);
+      expect(context.logs).toContain(
+        `Dropped 3 more events of session ${id}, past the first ${loggedDrops} it logged`,
+      );
+    });
+  });
+
+  describe("restarts", () => {
+    test("a turn cut by a server stop with an untaken steer: at the next start the steer is a follow-up at the front, and nothing runs", async () => {
+      const first = setup();
+      const id = await first.running();
+      queueSend(first, id, "one");
+      steerSend(first, id, "steer");
+      queueSend(first, id, "two");
+      await first.sessions.close();
+      const next = setup({ db: first.db, clock: first.clock });
+      await tick();
+      expect(next.state(id)).toBe("stopped");
+      expect(queueOf(next, id).map(({ kind, text }) => ({ kind, text }))).toEqual([
+        { kind: "follow-up", text: "steer" },
+        { kind: "follow-up", text: "one" },
+        { kind: "follow-up", text: "two" },
+      ]);
+      expect(summary(next, id)).toEqual({ count: 3, version: 4 });
+      expect(next.opened).toHaveLength(0);
+      const [steer] = queueOf(next, id);
+      expect(next.logs).toContain(
+        `Turned the queued message ${steer?.id} of session ${id} back into a follow-up: the agent did not take it`,
+      );
+      next.sessions.send({ session: id, text: "again" });
+      await tick();
+      await ends(next);
+      expect(next.last().turns).toEqual(["again", "steer"]);
+    });
+
+    test("a turn that ended normally before the next one started is not settled again at the next start, and nothing is sent", async () => {
+      const first = setup();
+      const id = await first.running();
+      queueSend(first, id, "one");
+      const stopping = first.sessions.stop({ session: id });
+      first.report({ type: "turn-ended", outcome: "interrupted" });
+      await stopping;
+      await first.sessions.close();
+      first.db.prepare("UPDATE sessions SET state = 'done' WHERE id = ?").run(id);
+      const items = first.items(id).length;
+      const next = setup({ db: first.db, clock: first.clock });
+      await tick();
+      expect(next.state(id)).toBe("done");
+      expect(next.items(id)).toHaveLength(items);
+      expect(next.logs.filter((line) => line.startsWith("Recorded the turn"))).toEqual([]);
+      expect(next.opened).toHaveLength(0);
+      expect(queueOf(next, id).map(({ text }) => text)).toEqual(["one"]);
+      expect(summary(next, id)).toEqual({ count: 1, version: 1 });
+    });
   });
 });

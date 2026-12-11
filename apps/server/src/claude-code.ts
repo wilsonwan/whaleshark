@@ -130,6 +130,7 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
   return {
     id: claudeCodeId,
     name: claudeCodeName,
+    capabilities: { steer: false },
     permissionModes: [
       { mode: "ask", enforcedBy: "agent" },
       { mode: "accept-edits", enforcedBy: "agent" },
@@ -417,6 +418,8 @@ class ClaudeCodeSession implements AdapterSession {
     this.#turnRunning = true;
     this.#input.push(text);
   }
+
+  steer(): void {}
 
   interrupt(): void {
     if (!this.#turnRunning || this.#closed) return;

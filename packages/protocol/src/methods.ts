@@ -64,6 +64,8 @@ import {
 import {
   sessionsAnswerParamsSchema,
   sessionsAnswerResultSchema,
+  sessionsQueueParamsSchema,
+  sessionsQueueResultSchema,
   sessionsSendParamsSchema,
   sessionsSendResultSchema,
   sessionsSetModeParamsSchema,
@@ -72,6 +74,8 @@ import {
   sessionsStartResultSchema,
   sessionsStopParamsSchema,
   sessionsStopResultSchema,
+  sessionsUnqueueParamsSchema,
+  sessionsUnqueueResultSchema,
   timelineFetchParamsSchema,
   timelineFetchResultSchema,
 } from "./sessions.ts";
@@ -131,6 +135,10 @@ export const methods = {
   "sessions.answer": { params: sessionsAnswerParamsSchema, result: sessionsAnswerResultSchema },
   /** Stops a session's running turn. */
   "sessions.stop": { params: sessionsStopParamsSchema, result: sessionsStopResultSchema },
+  /** Reads a session's follow-up queue. */
+  "sessions.queue": { params: sessionsQueueParamsSchema, result: sessionsQueueResultSchema },
+  /** Removes a follow-up from a session's queue. */
+  "sessions.unqueue": { params: sessionsUnqueueParamsSchema, result: sessionsUnqueueResultSchema },
   /** Reads a page of a session's timeline. */
   "timeline.fetch": { params: timelineFetchParamsSchema, result: timelineFetchResultSchema },
   /**
