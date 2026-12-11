@@ -16,6 +16,16 @@ export function newEpoch(): string {
   return randomBytes(16).toString("base64url");
 }
 
+/** The most archived sessions the directory holds. */
+export const maxDirectoryArchived = 2000;
+
+/** The most sessions a catch-up holds; past it the reply is a reset. */
+export const maxCatchUpSessions = 2000;
+
+function isArchived(entity: Entity): boolean {
+  return entity.kind === "session" && typeof entity.data.archivedAt === "number";
+}
+
 /** A subscription to the directory: the reply that starts it, and how to end it. */
 export interface DirectorySubscription {
   result: DirectorySubscribeResult;
@@ -35,6 +45,8 @@ export class Directory {
   #seq = 0;
   /** Each entity by its kind and id, in the order of their last change. */
   #entities = new Map<string, Entity>();
+  #archived = new Set<string>();
+  #forgotten = 0;
   #listeners = new Set<{ listener: (change: DirectoryChanged) => void }>();
 
   constructor(epoch = newEpoch()) {
@@ -67,6 +79,11 @@ export class Directory {
     // Deleting first keeps the map in the order of the last change.
     this.#entities.delete(name);
     this.#entities.set(name, entity);
+    this.#archived.delete(name);
+    if (isArchived(entity)) {
+      this.#archived.add(name);
+      if (this.#archived.size > maxDirectoryArchived) this.#forgetOldestArchived();
+    }
     const event: DirectoryChanged = {
       epoch: this.epoch,
       previous: seq - 1,
@@ -79,21 +96,30 @@ export class Directory {
     return entity;
   }
 
+  #forgetOldestArchived(): void {
+    const [oldest] = this.#archived;
+    if (oldest === undefined) return;
+    this.#archived.delete(oldest);
+    const entity = this.#entities.get(oldest);
+    this.#entities.delete(oldest);
+    if (entity) this.#forgotten = Math.max(this.#forgotten, entity.seq);
+  }
+
   /**
    * Builds the reply to `directory.subscribe` for a cursor and attaches the listener, in one step.
-   * Without a cursor, with one from another epoch or with one ahead of the directory, the reply is
-   * a reset that holds every entity. Otherwise it holds every entity changed after the cursor, at
-   * its latest state.
+   * Without a cursor, with one from another epoch, with one ahead of the directory or below a
+   * change it let go of, or when more than `maxCatchUpSessions` sessions changed after it, the reply is a reset
+   * that holds every entity but the archived sessions. Otherwise it holds every entity changed
+   * after the cursor, at its latest state, archived sessions among them.
    */
   subscribe(
     cursor: Cursor | undefined,
     listener: (change: DirectoryChanged) => void,
   ): DirectorySubscription {
-    const reset = cursor === undefined || cursor.epoch !== this.epoch || cursor.seq > this.#seq;
-    const entities: Entity[] = [];
-    for (const entity of this.#entities.values()) {
-      if (reset || entity.seq > cursor.seq) entities.push(entity);
-    }
+    const caughtUp = cursor === undefined ? undefined : this.#catchUp(cursor);
+    const reset = caughtUp === undefined;
+    const entities =
+      caughtUp ?? [...this.#entities.values()].filter((entity) => !isArchived(entity));
     const entry = { listener };
     this.#listeners.add(entry);
     return {
@@ -102,6 +128,20 @@ export class Directory {
         this.#listeners.delete(entry);
       },
     };
+  }
+
+  #catchUp(cursor: Cursor): Entity[] | undefined {
+    if (cursor.epoch !== this.epoch || cursor.seq > this.#seq || cursor.seq < this.#forgotten) {
+      return undefined;
+    }
+    const entities: Entity[] = [];
+    let sessions = 0;
+    for (const entity of this.#entities.values()) {
+      if (entity.seq <= cursor.seq) continue;
+      if (entity.kind === "session" && ++sessions > maxCatchUpSessions) return undefined;
+      entities.push(entity);
+    }
+    return entities;
   }
 }
 

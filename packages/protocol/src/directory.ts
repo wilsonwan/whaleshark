@@ -121,7 +121,13 @@ export type SessionHold = z.output<typeof sessionHoldSchema>;
  */
 export const entityKinds = {
   /** The machine the server runs on. There is exactly one, and it is never removed. */
-  machine: { data: z.object({ name: boundedText(maxMachineNameLength) }) },
+  machine: {
+    data: z.object({
+      name: boundedText(maxMachineNameLength),
+      /** The number of archived sessions. Absent from older servers: unknown. */
+      archivedSessions: safeCount().optional(),
+    }),
+  },
   /** A folder on the machine, added by the user. None is removed in this version. */
   project: {
     data: z.object({
@@ -165,6 +171,14 @@ export const entityKinds = {
        * since the epoch. Otherwise null. Absent from older servers.
        */
       hold: sessionHoldSchema.nullable().optional(),
+      /** Whether there is something the user has not seen. Absent from older servers: read as false. */
+      unread: z.boolean().optional(),
+      /** When it was pinned, in milliseconds since the epoch. Absent from older servers: read as null. */
+      pinnedAt: safeCount().nullable().optional(),
+      /** When it wakes, in milliseconds since the epoch. Absent from older servers: read as null. */
+      snoozedUntil: safeCount().nullable().optional(),
+      /** When it was archived, in milliseconds since the epoch. Absent from older servers: read as null. */
+      archivedAt: safeCount().nullable().optional(),
     }),
   },
   /** The machine's default settings. There is exactly one, with the id `machine`. */

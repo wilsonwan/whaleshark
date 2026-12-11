@@ -145,6 +145,24 @@ export const migrations: readonly Migration[] = [
       `);
     },
   },
+  {
+    number: 10,
+    name: "add read marks, pins, snoozes, archiving and the user's titles to sessions",
+    run(db) {
+      // `unread_by` is null for a read session, `activity` with the `seq` of the change that made
+      // it unread in `unread_seq`, or `user` for the user's own mark.
+      db.exec(`
+        ALTER TABLE sessions ADD COLUMN title_by_user INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE sessions ADD COLUMN unread_by TEXT;
+        ALTER TABLE sessions ADD COLUMN unread_seq INTEGER;
+        ALTER TABLE sessions ADD COLUMN pinned_at INTEGER;
+        ALTER TABLE sessions ADD COLUMN snoozed_until INTEGER;
+        ALTER TABLE sessions ADD COLUMN archived_at INTEGER;
+        CREATE INDEX sessions_archived ON sessions (archived_at, id) WHERE archived_at IS NOT NULL;
+        CREATE INDEX sessions_snoozed ON sessions (snoozed_until) WHERE snoozed_until IS NOT NULL;
+      `);
+    },
+  },
 ];
 
 /**

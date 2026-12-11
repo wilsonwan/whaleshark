@@ -4,9 +4,14 @@ import {
   errorCode,
   itemContentSchema,
   maxAgentTextLength,
+  maxArchivedPageSessions,
+  maxArchivedReads,
+  maxQueryWords,
   maxSessionQueue,
+  maxSnoozeMs,
   permissionModes,
   requestDetailsSchema,
+  type ArchivedPlace,
   type ItemContent,
   type ParsedParams,
   type Delivery,
@@ -45,10 +50,12 @@ import {
 import {
   inTransaction,
   SessionStore,
+  type ArchivedRow,
   type QueuedEntry,
   type QueueKind,
   type SessionRecord,
   type StoredItem,
+  type Unread,
 } from "./session-store.ts";
 import { cutString, fitContent } from "./item-size.ts";
 import { closed, systemSessionClock, Timeline, type SessionClock } from "./timeline.ts";
@@ -57,11 +64,14 @@ import type { SessionTools } from "./tools/endpoint.ts";
 import type { ToolSessions } from "./tools/catalogue.ts";
 import { releasing } from "./tools/releasing.ts";
 
-/**
- * The most sessions the production server holds. With the limit on projects it keeps the
- * directory's snapshot inside one frame. Only a test entry gives the start code another limit.
- */
+/** The most sessions that are not archived the production server holds. */
 export const maxSessions = 2000;
+
+/** The most archived sessions held in memory that no timeline subscriber follows. */
+export const maxHeldArchived = 100;
+
+/** The longest the server waits between two checks of the snoozed sessions. */
+export const wakeCheckMs = 60_000;
 
 /**
  * The most queue entries the production server holds across every session. Only a test entry
@@ -157,6 +167,10 @@ export interface SessionsOptions {
   models: Pick<AgentModels, "checkChoice">;
   clock?: SessionClock;
   tools?: SessionTools;
+  /** Told the number of archived sessions at load and at each change of it. */
+  archivedCount?: (count: number) => void;
+  /** Closes the terminals of a session. It never rejects. */
+  closeTerminals?: (sessionId: string) => Promise<void>;
 }
 
 type TurnInput = { kind: "message"; text: string } | { kind: "compact" };
@@ -257,6 +271,9 @@ export class Sessions implements ToolSessions {
   #clock: SessionClock;
   #adapters: Map<string, AgentAdapter>;
   #sessions = new Map<string, Live>();
+  #heldArchived = new Map<string, Live>();
+  #archivedCount = 0;
+  #wakeTimer: unknown;
   #closed = false;
   #queuedEverywhere = 0;
   #commands = new SessionCommands((id) => {
@@ -273,9 +290,14 @@ export class Sessions implements ToolSessions {
     this.#adapters = new Map(options.adapters.map((adapter) => [adapter.id, adapter]));
   }
 
-  /** The number of sessions. */
+  /** The number of sessions that are not archived. */
   get size(): number {
     return this.#sessions.size;
+  }
+
+  /** The number of sessions held in memory, archived or not. */
+  get held(): number {
+    return this.#sessions.size + this.#heldArchived.size;
   }
 
   /**
@@ -283,8 +305,7 @@ export class Sessions implements ToolSessions {
    * cut, as interrupted, each in its own transaction. Nothing resumes on its own.
    */
   recover(): void {
-    for (const record of this.#store.sessions()) {
-      if (record.state !== "working" && record.state !== "needs-you") continue;
+    for (const record of this.#store.interrupted()) {
       const now = this.#clock.now();
       const cancelled: { id: string; kind: string }[] = [];
       const compactions: string[] = [];
@@ -303,7 +324,13 @@ export class Sessions implements ToolSessions {
         const turnEnd = fitContent({ kind: "turn-end", outcome: "interrupted" }).content;
         const body = JSON.stringify({ id, seq: rev, rev, time: now, ...turnEnd });
         this.#store.insertItem(record.id, { seq: rev, id, rev, open: false, body });
-        this.#store.updateSession({ ...record, state: "stopped", seq });
+        this.#store.updateSession({
+          ...record,
+          state: "stopped",
+          seq,
+          unread: afterActivity(record.unread, seq),
+          snoozedUntil: null,
+        });
         returned = this.#store.steersToFront(record.id);
       });
       for (const request of cancelled) {
@@ -315,15 +342,33 @@ export class Sessions implements ToolSessions {
     }
   }
 
-  /** Reads every stored session and puts each in the directory, in the order they started. */
+  /**
+   * Wakes, in one transaction, every snoozed session whose time passed while the server was not
+   * running, then reads every stored session that is not archived and puts each in the directory,
+   * in the order they started.
+   */
   load(): void {
+    const now = this.#clock.now();
+    const due = this.#store.snoozesDue(now);
+    if (due.length > 0) {
+      inTransaction(this.#options.db, () => this.#store.wakeSnoozes(now));
+      for (const id of due) this.#logWoken(id);
+    }
     for (const record of this.#store.sessions()) {
       const live = this.#live(record);
       live.queue = this.#store.queue(record.id);
-      this.#queuedEverywhere += live.queue.length;
       this.#sessions.set(record.id, live);
       this.#put(live);
     }
+    this.#queuedEverywhere = this.#store.queuedCount();
+    this.#archivedCount = this.#store.archivedCount();
+    const { limit } = this.#options;
+    if (this.#sessions.size > limit) {
+      this.#options.log(
+        `The server holds ${this.#sessions.size} sessions that are not archived, more than its most of ${limit}: no session can be started or unarchived until some are archived`,
+      );
+    }
+    this.#scheduleWake();
   }
 
   checkStart(params: ParsedParams<"sessions.start">): {
@@ -342,13 +387,7 @@ export class Sessions implements ToolSessions {
     }
     if (params.model !== undefined) this.#checkModels(adapter);
     const mode = this.#startMode(params.agent, params.mode);
-    const { limit } = this.#options;
-    if (this.#sessions.size >= limit) {
-      throw new MethodError(
-        errorCode.tooManySessions,
-        `The server already holds ${limit} sessions, its most, so no session can be started`,
-      );
-    }
+    this.#checkCap();
     return { adapter, mode };
   }
 
@@ -371,6 +410,11 @@ export class Sessions implements ToolSessions {
       model: params.model ?? null,
       thinkingLevel: params.thinkingLevel ?? null,
       context: null,
+      titleByUser: false,
+      unread: null,
+      pinnedAt: null,
+      snoozedUntil: null,
+      archivedAt: null,
     };
     inTransaction(this.#options.db, () => this.#store.insertSession(record));
     const live = this.#live(record);
@@ -472,6 +516,12 @@ export class Sessions implements ToolSessions {
         "The session has no conversation to compact yet: send it a message first",
       );
     }
+    if (live.record.archivedAt !== null) {
+      throw new MethodError(
+        errorCode.sessionArchived,
+        "The session is archived, so it cannot compact its conversation",
+      );
+    }
     this.#startTurn(live, adapter, { kind: "compact" }, { lastActivity: this.#clock.now() });
     return {};
   }
@@ -497,8 +547,12 @@ export class Sessions implements ToolSessions {
     const live = this.#get(params.session);
     const adapter = this.adapter(live.record.agent);
     const now = this.#clock.now();
+    const archived = live.record.archivedAt !== null;
+    if (archived) this.#checkCap();
+    const written = { lastActivity: now, unread: null, snoozedUntil: null, archivedAt: null };
     if (live.turn === undefined) {
-      this.#startTurn(live, adapter, { kind: "message", text: params.text }, { lastActivity: now });
+      this.#startTurn(live, adapter, { kind: "message", text: params.text }, written);
+      if (archived) this.#unarchived(live);
       return {};
     }
     const kind = queueKind(params.delivery ?? "start");
@@ -518,9 +572,9 @@ export class Sessions implements ToolSessions {
     const entry: QueuedEntry = { id: randomUUID(), kind, at: now };
     inTransaction(this.#options.db, () => {
       this.#store.appendEntry(live.record.id, { ...entry, text: params.text });
-      this.#store.updateSession({ ...live.record, lastActivity: now });
+      this.#store.updateSession({ ...live.record, ...written });
     });
-    this.#changeQueue(live, { lastActivity: now });
+    this.#changeQueue(live, written);
     this.#put(live);
     this.#options.log(
       `Queued the message ${entry.id} in session ${live.record.id} ${kind === "steer" ? "to steer the running turn" : "as a follow-up"}`,
@@ -558,6 +612,144 @@ export class Sessions implements ToolSessions {
     this.#put(live);
     this.#options.log(`Removed the queued message ${entry.id} from session ${live.record.id}`);
     return {};
+  }
+
+  /** Sets the title as the user's own. A title the user set is never replaced automatically. */
+  rename(params: ParsedParams<"sessions.rename">): Result<"sessions.rename"> {
+    const live = this.#get(params.session);
+    if (live.record.title !== params.title || !live.record.titleByUser) {
+      this.#change(live, { title: params.title, titleByUser: true });
+    }
+    return {};
+  }
+
+  pin(params: ParsedParams<"sessions.pin">): Result<"sessions.pin"> {
+    const live = this.#get(params.session);
+    if (!params.pinned) {
+      if (live.record.pinnedAt !== null) this.#change(live, { pinnedAt: null });
+      return {};
+    }
+    this.#refuseArchived(live, "pinned");
+    if (live.record.pinnedAt === null) this.#change(live, { pinnedAt: this.#clock.now() });
+    return {};
+  }
+
+  /** Snoozes until a time after now and at most 366 days after now, or wakes the session. */
+  snooze(params: ParsedParams<"sessions.snooze">): Result<"sessions.snooze"> {
+    const live = this.#get(params.session);
+    const { until } = params;
+    if (until === null) {
+      if (live.record.snoozedUntil !== null) this.#change(live, { snoozedUntil: null });
+      return {};
+    }
+    const now = this.#clock.now();
+    if (until <= now || until > now + maxSnoozeMs) {
+      throw new MethodError(
+        errorCode.invalidParams,
+        "A session is snoozed until a time after now and at most 366 days after now",
+      );
+    }
+    this.#refuseArchived(live, "snoozed");
+    if (live.record.snoozedUntil !== until) {
+      this.#change(live, { snoozedUntil: until });
+      this.#scheduleWake();
+    }
+    return {};
+  }
+
+  /**
+   * Archives a session that runs no turn, clearing its pin and snooze in the same transaction, and
+   * closes its agent and then its terminals; or unarchives it. The directory changes, the
+   * session's then the machine's, before the terminals close.
+   */
+  async archive(params: ParsedParams<"sessions.archive">): Promise<Result<"sessions.archive">> {
+    const live = this.#get(params.session);
+    if (!params.archived) {
+      if (live.record.archivedAt === null) return {};
+      this.#checkCap();
+      this.#change(live, { archivedAt: null });
+      this.#unarchived(live);
+      return {};
+    }
+    if (live.record.archivedAt !== null) return {};
+    if (turnRuns(this.#data(live).state)) {
+      throw new MethodError(
+        errorCode.sessionBusy,
+        "The session is working on a turn, so it cannot be archived until the turn ends",
+      );
+    }
+    const { id } = live.record;
+    this.#change(live, { archivedAt: this.#clock.now(), pinnedAt: null, snoozedUntil: null });
+    this.#sessions.delete(id);
+    this.#holdArchived(live);
+    this.#countArchived(1);
+    this.#options.log(`Archived session ${id}`);
+    this.#closeAgent(live, "its session was archived");
+    await this.#options.closeTerminals?.(id);
+    return {};
+  }
+
+  /**
+   * Reads the session. With `seq`, only a mark that activity at or below that `seq` made is
+   * cleared; the user's own mark stays.
+   */
+  markRead(params: ParsedParams<"sessions.markRead">): Result<"sessions.markRead"> {
+    const live = this.#get(params.session);
+    const { unread } = live.record;
+    if (unread === null) return {};
+    if (params.seq !== undefined && (unread.by === "user" || unread.seq > params.seq)) return {};
+    this.#change(live, { unread: null });
+    return {};
+  }
+
+  markUnread(params: ParsedParams<"sessions.markUnread">): Result<"sessions.markUnread"> {
+    const live = this.#get(params.session);
+    if (live.record.unread?.by !== "user") this.#change(live, { unread: { by: "user" } });
+    return {};
+  }
+
+  /**
+   * A page of the archived sessions, newest archived first, read from the database one row at a
+   * time: at most `maxArchivedPageSessions` sessions, from at most `maxArchivedReads` rows read.
+   */
+  archivedPage(params: ParsedParams<"sessions.archived">): Result<"sessions.archived"> {
+    const words = params.query === undefined ? [] : queryWords(params.query);
+    const found: SessionRecord[] = [];
+    let read = 0;
+    let last: ArchivedPlace | undefined;
+    for (const row of this.#store.archived(params.before, maxArchivedReads)) {
+      read++;
+      last = { at: row.record.archivedAt, id: row.record.id };
+      if (!matches(row, words)) continue;
+      found.push(row.record);
+      if (found.length === maxArchivedPageSessions) break;
+    }
+    const full = found.length === maxArchivedPageSessions || read === maxArchivedReads;
+    const next = last !== undefined && full && this.#store.archivedAfter(last) ? last : null;
+    const seq = this.#options.directory.seq;
+    return {
+      epoch: this.#options.directory.epoch,
+      sessions: found.map((record) => this.#entity(record, seq)),
+      next,
+    };
+  }
+
+  isArchived(id: string): boolean {
+    const record = this.#find(id)?.record ?? this.#store.session(id);
+    return record !== undefined && record.archivedAt !== null;
+  }
+
+  /** Reads sessions by id, archived or not. */
+  read(params: ParsedParams<"sessions.get">): Result<"sessions.get"> {
+    const seq = this.#options.directory.seq;
+    const sessions: Result<"sessions.get">["sessions"] = [];
+    const missing: string[] = [];
+    for (const id of params.sessions) {
+      const record = this.#find(id)?.record ?? this.#store.session(id);
+      if (record === undefined) missing.push(id);
+      else sessions.push(this.#entity(record, seq));
+    }
+    return { epoch: this.#options.directory.epoch, sessions, missing };
   }
 
   /**
@@ -683,8 +875,9 @@ export class Sessions implements ToolSessions {
   async close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
+    this.#clock.clearTimeout(this.#wakeTimer);
     const closing: Promise<void>[] = [];
-    for (const live of this.#sessions.values()) {
+    for (const live of [...this.#sessions.values(), ...this.#heldArchived.values()]) {
       if (live.turn?.stop) this.#clock.clearTimeout(live.turn.stop.timer);
       this.#guard(() => live.timeline.flushAll());
       this.#guard(() => this.#writeContext(live));
@@ -709,7 +902,7 @@ export class Sessions implements ToolSessions {
       clock: this.#clock,
       seq: record.seq,
       save: (seq) => {
-        const live = this.#sessions.get(record.id);
+        const live = this.#find(record.id);
         if (live) live.record = { ...live.record, seq };
         this.#store.updateSession({ ...(live?.record ?? record), seq });
       },
@@ -729,10 +922,105 @@ export class Sessions implements ToolSessions {
     };
   }
 
+  #find(id: string): Live | undefined {
+    return this.#sessions.get(id) ?? this.#heldArchived.get(id);
+  }
+
   #get(id: string): Live {
-    const live = this.#sessions.get(id);
-    if (!live) throw new MethodError(errorCode.notFound, `No session has the id ${quote(id, 200)}`);
+    const live = this.#sessions.get(id) ?? this.#heldArchived.get(id) ?? this.#read(id);
+    if (live.record.archivedAt !== null) this.#holdArchived(live);
     return live;
+  }
+
+  #read(id: string): Live {
+    const record = this.#store.session(id);
+    if (record === undefined) {
+      throw new MethodError(errorCode.notFound, `No session has the id ${quote(id, 200)}`);
+    }
+    const live = this.#live(record);
+    live.queue = this.#store.queue(id);
+    return live;
+  }
+
+  #holdArchived(live: Live): void {
+    const { id } = live.record;
+    this.#heldArchived.delete(id);
+    this.#heldArchived.set(id, live);
+    for (const [other, held] of this.#heldArchived) {
+      if (this.#heldArchived.size <= maxHeldArchived) return;
+      if (held === live || held.feed.subscribers > 0) continue;
+      held.timeline.dispose();
+      this.#heldArchived.delete(other);
+    }
+  }
+
+  #unarchived(live: Live): void {
+    const { id } = live.record;
+    this.#heldArchived.delete(id);
+    this.#sessions.set(id, live);
+    this.#countArchived(-1);
+    this.#options.log(`Unarchived session ${id}`);
+  }
+
+  #countArchived(change: number): void {
+    this.#archivedCount += change;
+    this.#options.archivedCount?.(this.#archivedCount);
+  }
+
+  #checkCap(): void {
+    const { limit } = this.#options;
+    if (this.#sessions.size >= limit) {
+      throw new MethodError(
+        errorCode.tooManySessions,
+        `This machine already has ${limit.toLocaleString("en-GB")} sessions that are not archived, its most. Archive some to make room.`,
+      );
+    }
+  }
+
+  #refuseArchived(live: Live, done: "pinned" | "snoozed"): void {
+    if (live.record.archivedAt !== null) {
+      throw new MethodError(
+        errorCode.sessionArchived,
+        `The session is archived, so it cannot be ${done}`,
+      );
+    }
+  }
+
+  #change(live: Live, changed: Partial<SessionRecord>): void {
+    const next: SessionRecord = { ...live.record, ...changed };
+    inTransaction(this.#options.db, () => this.#store.updateSession(next));
+    live.record = next;
+    this.#put(live);
+  }
+
+  #scheduleWake(): void {
+    this.#clock.clearTimeout(this.#wakeTimer);
+    this.#wakeTimer = undefined;
+    const next = this.#store.nextSnooze();
+    if (next === undefined) return;
+    const delay = Math.min(next - this.#clock.now(), wakeCheckMs);
+    this.#wakeTimer = this.#clock.setTimeout(() => this.#guard(() => this.#wakeDue()), delay);
+  }
+
+  #wakeDue(): void {
+    this.#wakeTimer = undefined;
+    for (const id of this.#store.snoozesDue(this.#clock.now())) {
+      this.#change(this.#get(id), { snoozedUntil: null });
+      this.#logWoken(id);
+    }
+    this.#scheduleWake();
+  }
+
+  #logWoken(id: string): void {
+    this.#options.log(`Woke session ${id}: its snooze ended`);
+  }
+
+  #entity(record: SessionRecord, seq: number): Result<"sessions.get">["sessions"][number] {
+    const live = this.#find(record.id);
+    const data = live
+      ? this.#data(live)
+      : session(record, undefined, this.#store.queueLength(record.id)).data;
+    return { kind: "session", id: record.id, seq, data };
   }
 
   #projectOf(live: Live): { path: string; trust: ProjectTrust } | undefined {
@@ -1158,6 +1446,7 @@ export class Sessions implements ToolSessions {
   #writeRequest(live: Live, details: RequestDetails): WrittenRequest {
     const id = randomUUID();
     const at = this.#clock.now();
+    const becomes = live.record.state !== "needs-you";
     const next: SessionRecord = { ...live.record, state: "needs-you" };
     let seq = 0;
     live.timeline.commit(() => {
@@ -1167,6 +1456,7 @@ export class Sessions implements ToolSessions {
         at,
       ).seq;
       next.seq = live.timeline.seq;
+      if (becomes) next.unread = afterActivity(next.unread, next.seq);
       this.#store.updateSession(next);
     });
     return { id, seq, at, next };
@@ -1424,6 +1714,8 @@ export class Sessions implements ToolSessions {
       }
       ended = live.timeline.settle(now, turnEnd);
       next.seq = live.timeline.seq;
+      next.unread = afterActivity(next.unread, next.seq);
+      next.snoozedUntil = null;
       this.#store.updateSession(next);
       if (context !== undefined) this.#store.setContext(live.record.id, context.figure);
       returned = this.#store.steersToFront(live.record.id);
@@ -1458,15 +1750,11 @@ export class Sessions implements ToolSessions {
     live: Live,
     adapter: AgentAdapter,
     input: TurnInput,
-    from: { lastActivity: number; entry?: string },
+    from: Partial<SessionRecord> & { lastActivity: number },
+    entry?: string,
   ): void {
     const now = this.#clock.now();
-    const next: SessionRecord = {
-      ...live.record,
-      state: "working",
-      lastActivity: from.lastActivity,
-    };
-    const { entry } = from;
+    const next: SessionRecord = { ...live.record, ...from, state: "working" };
     this.#cancelIdle(live);
     live.timeline.commit(() => {
       if (entry !== undefined) this.#store.removeEntry(live.record.id, entry);
@@ -1493,10 +1781,8 @@ export class Sessions implements ToolSessions {
       live,
       this.adapter(live.record.agent),
       { kind: "message", text },
-      {
-        lastActivity: live.record.lastActivity,
-        entry: entry.id,
-      },
+      { lastActivity: live.record.lastActivity },
+      entry.id,
     );
     this.#options.log(
       `Sent the queued message ${entry.id} of session ${live.record.id} as a new turn`,
@@ -1560,7 +1846,7 @@ export class Sessions implements ToolSessions {
     }
   }
 
-  #changeQueue(live: Live, changed: { lastActivity?: number } = {}): void {
+  #changeQueue(live: Live, changed: Partial<SessionRecord> = {}): void {
     const queue = this.#store.queue(live.record.id);
     this.#queuedEverywhere += queue.length - live.queue.length;
     live.queue = queue;
@@ -1622,10 +1908,13 @@ export class Sessions implements ToolSessions {
     this.#options.log(`A ${trigger} compaction of session ${sessionId} ended as ${status}`);
   }
 
-  #put(live: Live): void {
+  #data(live: Live): Session["data"] {
     const oldest = live.turn?.requests.values().next().value;
-    const { id, data } = session(live.record, oldest, live.queue.length, live.hold);
-    this.#options.directory.put({ kind: "session", id, data });
+    return session(live.record, oldest, live.queue.length, live.hold).data;
+  }
+
+  #put(live: Live): void {
+    this.#options.directory.put({ kind: "session", id: live.record.id, data: this.#data(live) });
   }
 
   /** Ordered after every version still waiting in a running turn. */
@@ -1707,14 +1996,13 @@ function session(
   queued: number,
   hold?: SessionHold,
 ): Session {
-  const turnRuns = record.state === "working" || record.state === "needs-you";
   return {
     id: record.id,
     data: {
       project: record.project,
       agent: record.agent,
       title: record.title,
-      state: hold !== undefined && !turnRuns ? "working" : record.state,
+      state: hold !== undefined && !turnRuns(record.state) ? "working" : record.state,
       created: record.created,
       lastActivity: record.lastActivity,
       mode: record.mode,
@@ -1727,8 +2015,34 @@ function session(
           : { id: oldest.id, kind: oldest.kind, at: oldest.at, seq: oldest.seq },
       queue: { count: queued, version: record.queueVersion },
       hold: hold === undefined ? null : { reason: hold.reason, until: hold.until },
+      unread: record.unread !== null,
+      pinnedAt: record.pinnedAt,
+      snoozedUntil: record.snoozedUntil,
+      archivedAt: record.archivedAt,
     },
   };
+}
+
+function turnRuns(state: SessionState): boolean {
+  return state === "working" || state === "needs-you";
+}
+
+function afterActivity(unread: Unread, seq: number): Unread {
+  return unread?.by === "user" ? unread : { by: "activity", seq };
+}
+
+function queryWords(query: string): string[] {
+  return query
+    .toLowerCase()
+    .split(/\s+/u)
+    .filter((word) => word !== "")
+    .slice(0, maxQueryWords);
+}
+
+function matches(row: ArchivedRow, words: readonly string[]): boolean {
+  const title = row.record.title.toLowerCase();
+  const project = row.projectName.toLowerCase();
+  return words.every((word) => title.includes(word) || project.includes(word));
 }
 
 /** A stored item that was open when its turn was cut, closed with a new `rev`. */

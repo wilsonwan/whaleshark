@@ -48,6 +48,19 @@ export class TestClock implements SessionClock {
     this.#timers.delete(handle as number);
   }
 
+  get pending(): number {
+    return this.#timers.size;
+  }
+
+  /**
+   * Moves the time on without running a timer; timers keep their distance ahead, as Node's do
+   * after a machine sleeps.
+   */
+  jump(ms: number): void {
+    this.time += ms;
+    for (const timer of this.#timers.values()) timer.at += ms;
+  }
+
   /** Moves time on, running each timer that falls due, in the order they fall due. */
   advance(ms: number): void {
     const end = this.time + ms;
