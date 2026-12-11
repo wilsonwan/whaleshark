@@ -28,10 +28,17 @@ import {
 } from "./files.ts";
 import { foldersListParamsSchema, foldersListResultSchema } from "./folders.ts";
 import {
+  gitCommitParamsSchema,
+  gitCommitResultSchema,
   gitDiffParamsSchema,
   gitDiffResultSchema,
+  gitPathsParamsSchema,
+  gitPullResultSchema,
+  gitPushResultSchema,
   gitStatusParamsSchema,
   gitStatusResultSchema,
+  gitTargetParamsSchema,
+  gitWriteResultSchema,
 } from "./git.ts";
 import {
   projectsAddParamsSchema,
@@ -130,6 +137,18 @@ export const methods = {
   "git.status": { params: gitStatusParamsSchema, result: gitStatusResultSchema },
   /** Reads the staged or unstaged diff of one file of a working folder. */
   "git.diff": { params: gitDiffParamsSchema, result: gitDiffResultSchema },
+  /** Stages paths of a working folder's repository, or every change in it. */
+  "git.stage": { params: gitPathsParamsSchema, result: gitWriteResultSchema },
+  /** Returns staged paths, or every staged path, to what the HEAD holds. */
+  "git.unstage": { params: gitPathsParamsSchema, result: gitWriteResultSchema },
+  /** Commits what is staged with the user's message. */
+  "git.commit": { params: gitCommitParamsSchema, result: gitCommitResultSchema },
+  /** Fetches from the current branch's remote. */
+  "git.fetch": { params: gitTargetParamsSchema, result: gitWriteResultSchema },
+  /** Fast-forwards the current branch to its upstream. */
+  "git.pull": { params: gitTargetParamsSchema, result: gitPullResultSchema },
+  /** Pushes the current branch to the branch of the same name on its remote. */
+  "git.push": { params: gitTargetParamsSchema, result: gitPushResultSchema },
   /** Lists one folder of a project's or a session's working folder. */
   "files.list": { params: filesListParamsSchema, result: filesListResultSchema },
   /** Reads a page of one file of a project's or a session's working folder. */

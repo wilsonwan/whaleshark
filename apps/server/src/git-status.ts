@@ -1,4 +1,7 @@
+import { lstat } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
 import {
+  gitOperations,
   isGitPath,
   maxGitStatusEntries,
   maxGitStatusEntriesBytes,
@@ -6,7 +9,82 @@ import {
   type GitRepository,
   type GitStatusEntry,
   gitConflicts,
+  type Result,
 } from "@whaleshark/protocol";
+import {
+  checkExit,
+  hiddenFolders,
+  maxSmallOutputBytes,
+  outputLines,
+  type Repository,
+  type Run,
+} from "./git-target.ts";
+
+export const maxStatusOutputBytes = 32 * 1024 * 1024;
+
+const operationFiles: readonly [string, (typeof gitOperations)[number]][] = [
+  ["rebase-merge", "rebase"],
+  ["rebase-apply", "rebase"],
+  ["MERGE_HEAD", "merge"],
+  ["CHERRY_PICK_HEAD", "cherry-pick"],
+  ["REVERT_HEAD", "revert"],
+  ["BISECT_LOG", "bisect"],
+];
+
+/**
+ * `visitPath` is given each path of the status, old paths of renames included, listed or not.
+ */
+export async function readStatus(
+  run: Run,
+  folder: string,
+  repository: Repository,
+  visitPath?: (path: Buffer) => void,
+): Promise<Result<"git.status"> & { repository: GitRepository }> {
+  const output = await run({
+    cwd: repository.root,
+    args: [
+      "status",
+      "--porcelain=v2",
+      "--branch",
+      "-z",
+      "--untracked-files=all",
+      "--ignore-submodules=dirty",
+    ],
+    maxStdout: maxStatusOutputBytes,
+    overflow: "cut",
+  });
+  const folders = hiddenFolders(folder, repository.root);
+  checkExit(output, { folders });
+  const status = parseStatus(output.stdout, output.cut, visitPath);
+  const operation = await readOperation(run, repository.root, folders);
+  return { folder, repository: { root: repository.root, operation, ...status } };
+}
+
+async function readOperation(
+  run: Run,
+  root: string,
+  folders: readonly string[],
+): Promise<(typeof gitOperations)[number] | null> {
+  const output = await run({
+    cwd: root,
+    args: ["rev-parse", ...operationFiles.flatMap(([file]) => ["--git-path", file])],
+    maxStdout: maxSmallOutputBytes,
+    overflow: "fail",
+  });
+  checkExit(output, { folders });
+  const paths = outputLines(output.stdout, operationFiles.length);
+  for (const [index, [, operation]] of operationFiles.entries()) {
+    const path = paths[index];
+    if (path === undefined) break;
+    try {
+      await lstat(isAbsolute(path) ? path : join(root, path));
+      return operation;
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
 
 type Conflict = (typeof gitConflicts)[number];
 type Staged = Extract<GitStatusEntry, { kind: "changed" }>["staged"];
@@ -93,7 +171,11 @@ function afterFields(record: Buffer, count: number): Buffer | undefined {
  * ended early: its last, unfinished record is left out and `complete` is false. Work is linear in
  * the output's size, and at most twice `maxGitStatusEntries` entries are held at once.
  */
-export function parseStatus(output: Buffer, cut: boolean): ParsedStatus {
+export function parseStatus(
+  output: Buffer,
+  cut: boolean,
+  visitPath: (path: Buffer) => void = () => {},
+): ParsedStatus {
   let start = 0;
   const nextRecord = (): Buffer | undefined => {
     const end = output.indexOf(0, start);
@@ -159,6 +241,8 @@ export function parseStatus(output: Buffer, cut: boolean): ParsedStatus {
       }
       const path = afterFields(record, type === "1" ? 8 : 9);
       if (path === undefined) continue;
+      visitPath(path);
+      if (oldPath !== undefined) visitPath(oldPath);
       const staged = stagedChanges[xy[0] ?? ""] ?? null;
       const unstaged = unstagedChanges[xy[1] ?? ""] ?? null;
       if (staged !== null) status.counts.staged++;
@@ -181,6 +265,7 @@ export function parseStatus(output: Buffer, cut: boolean): ParsedStatus {
     } else if (type === "u") {
       const path = afterFields(record, 10);
       if (path === undefined) continue;
+      visitPath(path);
       status.counts.conflicted++;
       keep(group.conflicted, path, (text) => ({
         kind: "conflicted",
@@ -193,6 +278,7 @@ export function parseStatus(output: Buffer, cut: boolean): ParsedStatus {
       const path = record.subarray(2);
       // Git lists an untracked folder that holds a repository of its own with a trailing `/`.
       const file = path.at(-1) === 0x2f ? path.subarray(0, -1) : path;
+      visitPath(file);
       keep(group.untracked, file, (text) => ({ kind: "untracked", path: text, submodule: false }));
     }
   }

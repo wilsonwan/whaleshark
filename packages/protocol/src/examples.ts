@@ -1087,6 +1087,73 @@ const gitRefusals = [
     "fatal: detected dubious ownership in repository at '/home/ada/code/whaleshark'",
   ),
   refusal(505, "timed_out", "Git did not answer within 30 seconds."),
+  refusal(
+    506,
+    "operation_in_progress",
+    "A merge is in progress, so this is not done here. Finish or abort it in a terminal, or ask the agent to.",
+  ),
+  refusal(
+    507,
+    "operation_in_progress",
+    "Some files are in conflict. Resolve and stage them first.",
+  ),
+  refusal(508, "no_branch", "HEAD is not on a branch, so there is nothing to pull or push."),
+  refusal(509, "nothing_to_commit", "Nothing is staged. Stage files first."),
+  refusal(
+    510,
+    "no_upstream",
+    "This branch has no upstream, so there is nothing to pull. Push it first.",
+  ),
+  refusal(511, "no_remote", "This repository has no remote."),
+  refusal(
+    512,
+    "no_remote",
+    "This repository has several remotes and none is chosen for this branch. Set the branch's upstream in a terminal.",
+  ),
+  refusal(513, "hook_failed", "A Git hook stopped the commit: lint found 2 errors in src/app.ts"),
+  refusal(514, "hook_failed", "A Git hook stopped the push: tests failed"),
+  refusal(
+    515,
+    "signing_failed",
+    "Git could not sign the commit. Unlock the signing key on this machine, or sign from a terminal, then try again.",
+  ),
+  refusal(
+    516,
+    "diverged",
+    "feature/login and origin/feature/login have each gained commits, so the pull cannot fast-forward. Merge or rebase in a terminal, or ask the agent to.",
+  ),
+  refusal(
+    517,
+    "rejected",
+    "The remote has commits this branch does not, so it refused the push. Pull first, then push again.",
+  ),
+  refusal(
+    518,
+    "rejected",
+    "The remote refused the push:\nmain is protected\nOpen a pull request instead",
+  ),
+  refusal(
+    519,
+    "authentication_failed",
+    "Git could not sign in to origin. Set up a credential helper or an SSH key that works without a prompt on this machine, then try again.",
+  ),
+  refusal(
+    530,
+    "authentication_failed",
+    "The SSH host key of origin is not trusted on this machine. Connect once with ssh in a terminal to check it.",
+  ),
+  refusal(531, "git_busy", "Another Git action is running in this folder. Try again when it ends."),
+  refusal(
+    532,
+    "timed_out",
+    "The commit did not finish within 5 minutes and was stopped. It may or may not have been made: the status shows where the branch is.",
+  ),
+  refusal(
+    533,
+    "invalid_params",
+    "Invalid params for git.commit at params.message: Write a commit message first.",
+  ),
+  refusal(534, "not_found", "A path names a folder. Name each file in it instead."),
 ];
 
 const filesRefusals = [
@@ -1671,6 +1738,69 @@ const gitDiff = {
   ],
 };
 
+const pushedCommit = "9f2c4e6a8b0d1f3a5c7e9b1d3f5a7c9e1b3d5f70";
+const statusAfterWrite = gitStatus.result[0];
+const noRepositoryStatus = gitStatus.result[gitStatus.result.length - 1];
+const gitTarget = { project: apiId };
+const gitSessionTarget = { session: sessionId };
+
+const gitStage = {
+  params: [
+    { target: gitTarget, paths: ["src/app.ts", "docs/release notes.md", "-draft.txt"] },
+    { target: gitSessionTarget, paths: ["README.md"] },
+    { target: gitTarget, all: true },
+    { target: gitSessionTarget, all: true },
+  ],
+  result: [{ status: statusAfterWrite }, { status: null }],
+};
+
+const gitUnstage = {
+  params: [
+    { target: gitTarget, paths: ["src/old name.ts", "src/new-name.ts"] },
+    { target: gitSessionTarget, paths: ["-draft.txt"] },
+    { target: gitTarget, all: true },
+    { target: gitSessionTarget, all: true },
+  ],
+  result: [{ status: statusAfterWrite }, { status: noRepositoryStatus }, { status: null }],
+};
+
+const gitCommit = {
+  params: [
+    { target: gitTarget, message: "Add the login form" },
+    {
+      target: gitSessionTarget,
+      message:
+        "Fix the login redirect\n\nThe redirect dropped the query string.\n# kept as written",
+    },
+  ],
+  result: [
+    { commit: pushedCommit, status: statusAfterWrite },
+    { commit: pushedCommit, status: null },
+  ],
+};
+
+const gitFetch = {
+  params: [{ target: gitTarget }, { target: gitSessionTarget }],
+  result: [{ status: statusAfterWrite }, { status: null }],
+};
+
+const gitPull = {
+  params: [{ target: gitTarget }, { target: gitSessionTarget }],
+  result: [
+    { updated: true, status: statusAfterWrite },
+    { updated: false, status: statusAfterWrite },
+    { updated: true, status: null },
+  ],
+};
+
+const gitPush = {
+  params: [{ target: gitTarget }, { target: gitSessionTarget }],
+  result: [
+    { remote: "origin", branch: "main", status: statusAfterWrite },
+    { remote: "origin", branch: "feature/login", status: null },
+  ],
+};
+
 const fileVersion = "2049-1835521-4182-1765451100123456789";
 const runLine = '{"run": 1, "status": "passed"}\n';
 const runPage = runLine.repeat(Math.floor((1024 * 1024) / runLine.length));
@@ -1832,6 +1962,12 @@ export const methodExamples: Record<
   "timeline.unsubscribe": timelineUnsubscribe,
   "git.status": gitStatus,
   "git.diff": gitDiff,
+  "git.stage": gitStage,
+  "git.unstage": gitUnstage,
+  "git.commit": gitCommit,
+  "git.fetch": gitFetch,
+  "git.pull": gitPull,
+  "git.push": gitPush,
   "files.list": filesList,
   "files.read": filesRead,
   "dictation.subscribe": dictationSubscribe,
