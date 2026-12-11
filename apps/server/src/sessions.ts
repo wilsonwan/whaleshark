@@ -16,6 +16,7 @@ import {
   type RequestDetails,
   type Result,
   type Session,
+  type SessionHold,
   type SessionState,
 } from "@whaleshark/protocol";
 import type { AdapterEvent, AdapterSession, AgentAdapter, ModeSwitch } from "./adapter.ts";
@@ -49,6 +50,9 @@ import {
 import { cutString, fitContent } from "./item-size.ts";
 import { closed, systemSessionClock, Timeline, type SessionClock } from "./timeline.ts";
 import { TimelineFeed, type TimelineListener } from "./timeline-feed.ts";
+import type { SessionTools } from "./tools/endpoint.ts";
+import type { ToolSessions } from "./tools/catalogue.ts";
+import { releasing } from "./tools/releasing.ts";
 
 /**
  * The most sessions the production server holds. With the limit on projects it keeps the
@@ -145,6 +149,7 @@ export interface SessionsOptions {
   idleCloseMs: number;
   maxQueued: number;
   clock?: SessionClock;
+  tools?: SessionTools;
 }
 
 /** A running turn. */
@@ -194,6 +199,7 @@ interface Live {
   switching: boolean;
   closeAfterTurn: boolean;
   queue: QueuedEntry[];
+  hold?: SessionHold & { timer: unknown; adapterGeneration: number };
 }
 
 /**
@@ -204,7 +210,7 @@ interface Live {
  * before the directory changes, so a client that follows both sees a turn's last items before the
  * state that ends it.
  */
-export class Sessions {
+export class Sessions implements ToolSessions {
   #options: SessionsOptions;
   #store: SessionStore;
   #clock: SessionClock;
@@ -465,7 +471,12 @@ export class Sessions {
   async stop(params: ParsedParams<"sessions.stop">): Promise<Result<"sessions.stop">> {
     const live = this.#get(params.session);
     const turn = live.turn;
+    if (turn === undefined && live.hold !== undefined) {
+      this.#stopHeld(live);
+      return {};
+    }
     if (turn === undefined) return {};
+    this.#endHold(live);
     if (turn.requests.size > 0) {
       this.#closeRequests(live, turn, [...turn.requests.values()], { outcome: "cancelled" });
     }
@@ -581,6 +592,8 @@ export class Sessions {
       live.timeline.dispose();
       this.#cancelIdle(live);
       this.#endDrops(live);
+      if (live.hold) this.#clock.clearTimeout(live.hold.timer);
+      live.hold = undefined;
       live.generation++;
       if (live.adapter) closing.push(live.adapter.close());
       if (live.opening) closing.push(live.opening.then((opened) => opened?.close()));
@@ -736,21 +749,38 @@ export class Sessions {
         if (this.#closed || generation !== live.generation) return;
         const project = this.#projectOf(live);
         if (project === undefined) throw new Error("The session's project no longer exists");
-        const opening = adapter.open({
-          sessionId: id,
-          folder: project.path,
-          mode: live.record.mode,
-          trusted: project.trust === "trusted",
-          reference: live.record.reference,
-          report: (event) => this.#report(live, generation, event),
-          drop: (reason) => {
-            if (!this.#closed && generation === live.generation) this.#drop(live, reason);
-          },
-          rawLog: (line) => this.#options.rawLog.write(id, line),
-          log: this.#options.log,
-          env,
-          processes: this.#options.processes,
-        });
+        const granted = adapter.tools === undefined ? undefined : this.#options.tools?.grant(id);
+        const release = () => {
+          granted?.revoke();
+          this.#endHold(live, generation);
+        };
+        const opening = adapter
+          .open({
+            sessionId: id,
+            folder: project.path,
+            mode: live.record.mode,
+            trusted: project.trust === "trusted",
+            reference: live.record.reference,
+            ...(granted && { tools: granted.tools }),
+            report: (event) => {
+              if (event.type === "exited") release();
+              this.#report(live, generation, event);
+            },
+            drop: (reason) => {
+              if (!this.#closed && generation === live.generation) this.#drop(live, reason);
+            },
+            rawLog: (line) => this.#options.rawLog.write(id, line),
+            log: this.#options.log,
+            env,
+            processes: this.#options.processes,
+          })
+          .then(
+            (session) => (granted ? releasing(session, release) : session),
+            (error: unknown) => {
+              release();
+              throw error;
+            },
+          );
         live.opening = opening.then(
           (value) => value,
           () => undefined,
@@ -1224,6 +1254,7 @@ export class Sessions {
     if (returned.length > 0) this.#changeQueue(live);
     this.#endDrops(live);
     this.#put(live);
+    this.#options.tools?.turnEnded(live.record.id, outcome.kind === "stopped");
     for (const request of requests) {
       this.#logClosed(live.record.id, request.id, request.kind, "cancelled");
     }
@@ -1232,7 +1263,7 @@ export class Sessions {
     live.closeAfterTurn = false;
     if (live.adapter !== undefined && !this.#closed) {
       if (closeForTrust) this.#closeAgent(live, trustChangedReason);
-      else this.#startIdle(live);
+      else if (live.hold === undefined) this.#startIdle(live);
     }
     turn.stop?.resolve();
     if (outcome.kind === "done") this.#drain(live);
@@ -1359,8 +1390,68 @@ export class Sessions {
 
   #put(live: Live): void {
     const oldest = live.turn?.requests.values().next().value;
-    const { id, data } = session(live.record, oldest, live.queue.length);
+    const { id, data } = session(live.record, oldest, live.queue.length, live.hold);
     this.#options.directory.put({ kind: "session", id, data });
+  }
+
+  /** Ordered after every version still waiting in a running turn. */
+  addNotice(sessionId: string, text: string): void {
+    const live = this.#get(sessionId);
+    const next: SessionRecord = { ...live.record };
+    live.timeline.commit(() => {
+      live.timeline.addNow(randomUUID(), { kind: "notice", text }, this.#clock.now());
+      next.seq = live.timeline.seq;
+      this.#store.updateSession(next);
+    });
+    live.record = next;
+  }
+
+  /**
+   * Holds the session `working` until `until`, replacing an earlier hold, or ends the hold. While
+   * held, the idle close waits; when the hold ends, the session shows the state its last turn ended
+   * with, and the idle close starts.
+   */
+  setHold(sessionId: string, hold: SessionHold | undefined): void {
+    const live = this.#get(sessionId);
+    if (hold === undefined) return this.#endHold(live);
+    if (live.hold) this.#clock.clearTimeout(live.hold.timer);
+    const timer = this.#clock.setTimeout(
+      () => this.#guard(() => this.#endHold(live)),
+      hold.until - this.#clock.now(),
+    );
+    live.hold = { ...hold, timer, adapterGeneration: live.generation };
+    this.#cancelIdle(live);
+    this.#put(live);
+    this.#options.log(`Held session ${sessionId} working until ${hold.until}`);
+  }
+
+  turnRunning(sessionId: string): boolean {
+    return this.#sessions.get(sessionId)?.turn !== undefined;
+  }
+
+  /** With `generation` given, ends only a hold that adapter session set. */
+  #endHold(live: Live, generation?: number): void {
+    const hold = live.hold;
+    if (hold === undefined || (generation !== undefined && hold.adapterGeneration !== generation))
+      return;
+    this.#clock.clearTimeout(hold.timer);
+    live.hold = undefined;
+    if (this.#closed) return;
+    this.#put(live);
+    this.#options.log(`Ended the hold of session ${live.record.id}`);
+    if (live.adapter !== undefined && live.turn === undefined) this.#startIdle(live);
+  }
+
+  #stopHeld(live: Live): void {
+    const hold = live.hold;
+    if (hold === undefined) return;
+    this.#clock.clearTimeout(hold.timer);
+    live.hold = undefined;
+    this.#closeAgent(live, "the user stopped it while it was held");
+    const next: SessionRecord = { ...live.record, state: "stopped" };
+    inTransaction(this.#options.db, () => this.#store.updateSession(next));
+    live.record = next;
+    this.#put(live);
   }
 }
 
@@ -1376,14 +1467,20 @@ function queueKind(delivery: Delivery): QueueKind | undefined {
 }
 
 /** A session as a method returns it and the directory holds it. */
-function session(record: SessionRecord, oldest: OpenRequest | undefined, queued: number): Session {
+function session(
+  record: SessionRecord,
+  oldest: OpenRequest | undefined,
+  queued: number,
+  hold?: SessionHold,
+): Session {
+  const turnRuns = record.state === "working" || record.state === "needs-you";
   return {
     id: record.id,
     data: {
       project: record.project,
       agent: record.agent,
       title: record.title,
-      state: record.state,
+      state: hold !== undefined && !turnRuns ? "working" : record.state,
       created: record.created,
       lastActivity: record.lastActivity,
       mode: record.mode,
@@ -1392,6 +1489,7 @@ function session(record: SessionRecord, oldest: OpenRequest | undefined, queued:
           ? null
           : { id: oldest.id, kind: oldest.kind, at: oldest.at, seq: oldest.seq },
       queue: { count: queued, version: record.queueVersion },
+      hold: hold === undefined ? null : { reason: hold.reason, until: hold.until },
     },
   };
 }

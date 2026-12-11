@@ -10,6 +10,8 @@ import { claudeCodeAdapter, type ClaudeCodeProgram } from "./claude-code.ts";
 import { createDictationHandlers } from "./dictation/handlers.ts";
 import { fakeDictation, testDictation } from "./dictation/test-dictation.ts";
 import { fakeAdapter } from "./fake-agent.ts";
+import { firstTools } from "./tools/first-tools.ts";
+import { badTools, testTools } from "./tools/test-catalogue.ts";
 import { createHandlers, directoryHandlers, type Handlers, type ServerParts } from "./methods.ts";
 import { migrations, type Migration } from "./migrations.ts";
 import { maxProjects } from "./projects.ts";
@@ -45,6 +47,7 @@ const realHandlers = (parts: ServerParts): Handlers =>
     adapters: [],
     environment: serverEnvironmentReader,
     dictation: fakeDictation,
+    tools: firstTools(),
   });
 
 export const standInPath = fileURLToPath(new URL("./claude-code-stand-in.ts", import.meta.url));
@@ -272,6 +275,7 @@ function onlyClaudeCode(
         adapters: [claudeCodeAdapter({ locate: locateIn(parts.dataDir) })],
         environment: serverEnvironmentReader,
         dictation: fakeDictation,
+        tools: firstTools(),
       }),
     hostName: systemHostName,
   };
@@ -300,6 +304,7 @@ function withAdapters(adapters: readonly AgentAdapter[]): ServerSetup {
         adapters,
         environment: serverEnvironmentReader,
         dictation: fakeDictation,
+        tools: firstTools(),
       }),
     hostName: systemHostName,
   };
@@ -356,6 +361,7 @@ export const testSetups: Record<string, ServerSetup> = {
         adapters: [],
         environment: serverEnvironmentReader,
         dictation: fakeDictation,
+        tools: firstTools(),
       }),
     hostName: systemHostName,
   },
@@ -372,6 +378,7 @@ export const testSetups: Record<string, ServerSetup> = {
         adapters: testAgents,
         environment: serverEnvironmentReader,
         dictation: fakeDictation,
+        tools: testTools(),
       }),
     hostName: systemHostName,
   },
@@ -386,6 +393,7 @@ export const testSetups: Record<string, ServerSetup> = {
         adapters: testAgents,
         environment: serverEnvironmentReader,
         dictation: fakeDictation,
+        tools: testTools(),
       }),
     hostName: systemHostName,
   },
@@ -401,6 +409,7 @@ export const testSetups: Record<string, ServerSetup> = {
         adapters: testAgents,
         environment: serverEnvironmentReader,
         dictation: fakeDictation,
+        tools: testTools(),
       });
     },
     hostName: systemHostName,
@@ -420,6 +429,7 @@ export const testSetups: Record<string, ServerSetup> = {
         adapters: testAgents,
         environment: serverEnvironmentReader,
         dictation: fakeDictation,
+        tools: testTools(),
       });
       const { page_count: pages } = parts.db.prepare("PRAGMA page_count").get() as {
         page_count: number;
@@ -427,6 +437,21 @@ export const testSetups: Record<string, ServerSetup> = {
       parts.db.exec(`PRAGMA max_page_count = ${pages + fullDiskPages}`);
       return handlers;
     },
+    hostName: systemHostName,
+  },
+  "bad-catalogue": {
+    migrations,
+    handlers: (parts) =>
+      createHandlers(parts, {
+        maxProjects,
+        maxSessions,
+        idleCloseMs,
+        checkCacheMs,
+        adapters: testAgents,
+        environment: serverEnvironmentReader,
+        dictation: fakeDictation,
+        tools: badTools(),
+      }),
     hostName: systemHostName,
   },
   // The same, with a smaller limit on sessions.
@@ -441,6 +466,7 @@ export const testSetups: Record<string, ServerSetup> = {
         adapters: testAgents,
         environment: serverEnvironmentReader,
         dictation: fakeDictation,
+        tools: testTools(),
       }),
     hostName: systemHostName,
   },
@@ -456,6 +482,7 @@ export const testSetups: Record<string, ServerSetup> = {
         adapters: testAgents,
         environment: serverEnvironmentReader,
         dictation: fakeDictation,
+        tools: testTools(),
       }),
     hostName: systemHostName,
   },
@@ -470,6 +497,7 @@ export const testSetups: Record<string, ServerSetup> = {
         adapters: [],
         environment: serverEnvironmentReader,
         dictation: testDictation({ name: "stream" }),
+        tools: firstTools(),
       }),
     hostName: systemHostName,
   },

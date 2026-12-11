@@ -33,6 +33,9 @@ import { createTerminalHandlers } from "./terminals/handlers.ts";
 import { hostLaunch } from "./terminals/launch.ts";
 import { Terminals } from "./terminals/terminals.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
+import type { ToolEntry } from "./tools/catalogue.ts";
+import type { ToolsEndpoint } from "./tools/endpoint.ts";
+import { catalogueOf } from "./tools/find-tools.ts";
 
 /** What a handler can do on the connection its request came from. */
 export interface Call {
@@ -82,6 +85,8 @@ export interface ServerParts {
    */
   fail: (error: unknown) => void;
   processes: AgentProcessRecorder;
+  /** Must already be listening. */
+  tools: Pick<ToolsEndpoint, "serve">;
 }
 
 /** What the handlers are built with, apart from the running server's parts. */
@@ -109,6 +114,8 @@ export interface HandlerOptions {
    * manager.
    */
   serviceManager?: boolean;
+  /** Excludes `find_tools`. An entry that breaks a catalogue rule fails the start. */
+  tools: readonly ToolEntry[];
 }
 
 /** The handlers of the project methods, with the projects they serve. */
@@ -166,7 +173,13 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     clock: sessionClock,
     log: parts.log,
   });
+  const sessionTools = parts.tools.serve({
+    catalogue: catalogueOf(options.tools),
+    sessions: () => sessions,
+    clock: sessionClock,
+  });
   const sessions = new Sessions({
+    tools: sessionTools,
     db: parts.db,
     directory: parts.directory,
     adapters: options.adapters,

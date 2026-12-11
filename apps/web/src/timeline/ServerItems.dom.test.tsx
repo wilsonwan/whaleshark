@@ -140,6 +140,12 @@ describe("items from the server that were once unknown", () => {
     expect(screen.getByText("Waiting for you")).toBeTruthy();
   });
 
+  test("a notice shows as an unknown item", () => {
+    const notice = itemExamples.find((item) => (item as { kind: string }).kind === "notice");
+    draw(timelineItem(timelineItemSchema.parse(notice)));
+    expect(screen.getByText("This item needs a newer version of the app.")).toBeTruthy();
+  });
+
   test("a declined tool shows as declined", () => {
     const tool = items.find((item) => item.kind === "tool" && item.status === "declined")!;
     draw(tool);

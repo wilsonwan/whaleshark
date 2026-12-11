@@ -13,6 +13,7 @@ import { checkCacheMs } from "./agent-checks.ts";
 import { idleCloseMs, maxSessions } from "./sessions.ts";
 import { MemoryProcesses } from "./test-sessions.ts";
 import { clientHello } from "./test-support.ts";
+import { firstTools } from "./tools/first-tools.ts";
 
 /** A database in memory, brought to the real migrations' version. */
 export function memoryDatabase(): DatabaseSync {
@@ -48,6 +49,14 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
       log: options.log ?? (() => {}),
       onStop: () => {},
       processes: new MemoryProcesses(),
+      tools: {
+        serve: () => ({
+          grant: () => {
+            throw new Error("The handlers without a socket serve no tools");
+          },
+          turnEnded: () => {},
+        }),
+      },
       // A test that meets an error the server would exit for fails with it.
       fail: (error) => {
         throw error;
@@ -61,6 +70,7 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
       adapters: options.adapters ?? [],
       environment: serverEnvironmentReader,
       dictation: fakeDictation,
+      tools: firstTools(),
       ...(options.reader ? { reader: options.reader } : {}),
       ...(options.clock ? { clock: options.clock } : {}),
     },

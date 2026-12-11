@@ -28,12 +28,14 @@ const otherSessionId = "f1e2d3c4-b5a6-4978-8a9b-0c1d2e3f4a5b";
 const requestId = "7c1e5b3a-4d2f-4e8a-9b6c-0a1b2c3d4e5f";
 const questionRequestId = "2a9d6e4c-8b1f-4c3a-a5d7-9e0f1a2b3c4d";
 const trustRequestId = "9b3c5d7e-1a2f-4b4c-8d6e-0f1a2b3c4d5e";
+const sessionHold = { reason: "pnpm build in the background", until: 1765451400000 };
 const sessionRequest = { id: requestId, kind: "approval", at: 1765451100500, seq: 32 };
 const sessionData = (
   state: string,
   lastActivity = 1765450800000,
   request: unknown = null,
   mode?: string,
+  hold?: unknown,
 ) => ({
   project: apiId,
   agent: "fake",
@@ -43,6 +45,7 @@ const sessionData = (
   lastActivity,
   request,
   ...(mode === undefined ? {} : { mode }),
+  ...(hold === undefined ? {} : { hold }),
 });
 const session = (
   seq: number,
@@ -51,11 +54,12 @@ const session = (
   lastActivity?: number,
   request?: unknown,
   mode?: string,
+  hold?: unknown,
 ) => ({
   kind: "session",
   id,
   seq,
-  data: sessionData(state, lastActivity, request, mode),
+  data: sessionData(state, lastActivity, request, mode, hold),
 });
 
 const queuedSession = (seq: number, id: string, state: string, count: number, version: number) => ({
@@ -136,6 +140,17 @@ const directorySubscribe = {
         session(6, sessionId, "needs-you", 1765451100000, sessionRequest),
       ],
     },
+    {
+      epoch,
+      seq: 6,
+      reset: true,
+      entities: [
+        machine(1, "workstation"),
+        project(2, apiId, "api", "/home/ada/code/api"),
+        session(5, sessionId, "working", 1765451100000, null, undefined, sessionHold),
+        session(6, otherSessionId, "idle", undefined, null, undefined, null),
+      ],
+    },
     // A catch-up: the machine was renamed after the client's cursor.
     { epoch, seq: 4, reset: false, entities: [machine(4, "workstation.lan")] },
     // A catch-up from the current cursor: nothing changed.
@@ -197,6 +212,18 @@ const directoryChanged = [
   { epoch, previous: 15, seq: 16, entities: [queuedSession(16, sessionId, "working", 1, 1)] },
   // The turn ended normally and the queue drained into the next turn.
   { epoch, previous: 16, seq: 17, entities: [queuedSession(17, sessionId, "working", 0, 2)] },
+  {
+    epoch,
+    previous: 17,
+    seq: 18,
+    entities: [session(18, sessionId, "working", 1765451100000, null, undefined, sessionHold)],
+  },
+  {
+    epoch,
+    previous: 18,
+    seq: 19,
+    entities: [session(19, sessionId, "done", 1765451100000, null, undefined, null)],
+  },
 ];
 
 /** Example params and results of `folders.list`. */
@@ -335,6 +362,7 @@ const agentsList = {
           version: "2.1.4",
           message: null,
           permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],
+          tools: false,
         },
         {
           id: "fake",
@@ -348,6 +376,7 @@ const agentsList = {
             { mode: "auto", enforcedBy: "agent" },
             { mode: "full-access", enforcedBy: "app" },
           ],
+          tools: true,
         },
       ],
     },
@@ -904,6 +933,7 @@ export const itemExamples: readonly unknown[] = [
     outcome: "failed",
     error: "The agent stopped unexpectedly with exit code 1",
   },
+  { ...envelope(61), kind: "notice", text: "The build finished with **2 warnings**." },
 ];
 
 /**
@@ -930,6 +960,10 @@ export const unknownItemExamples: readonly { item: unknown; read: unknown }[] = 
       duration: null,
     },
     read: { ...envelope(41, 42), kind: "unknown" },
+  },
+  {
+    item: { ...envelope(62), kind: "notice", text: "" },
+    read: { ...envelope(62), kind: "unknown" },
   },
 ];
 
