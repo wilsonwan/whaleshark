@@ -86,6 +86,7 @@ describe("examples", () => {
       "unknown_agent",
       "session_busy",
       "too_many_sessions",
+      "too_many_subscriptions",
     ]);
     expect(Object.values(byeReason)).toEqual([
       "incompatible",

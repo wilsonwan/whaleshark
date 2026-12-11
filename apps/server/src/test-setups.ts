@@ -77,6 +77,8 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => ({
   "sessions.send": noSessions,
   "sessions.stop": noSessions,
   "timeline.fetch": noSessions,
+  "timeline.subscribe": noSessions,
+  "timeline.unsubscribe": noSessions,
 });
 
 /**
@@ -93,6 +95,8 @@ const projectOnlyHandlers = (parts: ServerParts): Handlers => {
     "sessions.send": noSessions,
     "sessions.stop": noSessions,
     "timeline.fetch": noSessions,
+    "timeline.subscribe": noSessions,
+    "timeline.unsubscribe": noSessions,
   };
 };
 

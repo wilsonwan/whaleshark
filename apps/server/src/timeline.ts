@@ -83,12 +83,28 @@ export interface TimelineOptions {
   save: (seq: number) => void;
   /** Escalates an error of a batch the timer commits, such as a database that cannot be written. */
   fail: (error: unknown) => void;
+  /**
+   * Receives each committed batch of versions, once it has been committed: the `seq` before it,
+   * the `seq` after it, and its versions in `rev` order.
+   */
+  publish?: (batch: CommittedBatch) => void;
+}
+
+/** A batch of versions, committed together. */
+export interface CommittedBatch {
+  /** The session's `seq` before the batch. */
+  previous: number;
+  /** The session's `seq` after it. */
+  seq: number;
+  /** Its versions, in `rev` order. */
+  versions: readonly StoredItem[];
 }
 
 /**
  * The server's side of one session's timeline: it turns what an adapter reports into versions of
  * items, gives them their `seq` and `rev`, keeps each version within the size rules and commits
- * them in batches. Every version is committed before any client can read it.
+ * them in batches. Every version is committed before any client can read it, and each committed
+ * batch is published after its commit, by the caller that ran the transaction.
  */
 export class Timeline {
   #options: TimelineOptions;
@@ -100,10 +116,15 @@ export class Timeline {
   #waitingBytes = 0;
   #timer: unknown;
   #timerAt = 0;
+  /** The `seq` of the last batch published. */
+  #published: number;
+  /** The versions written since the last batch was published or discarded, in `rev` order. */
+  #unpublished: StoredItem[] = [];
 
   constructor(options: TimelineOptions) {
     this.#options = options;
     this.#seq = options.seq;
+    this.#published = options.seq;
   }
 
   /** The session's sequence number: the last `seq` or `rev` it gave. */
@@ -111,7 +132,7 @@ export class Timeline {
     return this.#seq;
   }
 
-  /** Adds the user's message. The caller runs it inside its transaction, while no turn runs. */
+  /** Adds the user's message. The caller runs it through `commit`, while no turn runs. */
   addUser(text: string, now: number): void {
     this.#write([this.#version(this.#entry(undefined, { kind: "user", text }, now), now)]);
   }
@@ -192,19 +213,33 @@ export class Timeline {
     return undefined;
   }
 
+  /**
+   * Runs a change in one transaction and, once it committed, publishes what it wrote to the
+   * timeline. When it fails, nothing it wrote is published.
+   */
+  commit(change: () => void): void {
+    try {
+      inTransaction(this.#options.store.db, change);
+    } catch (error) {
+      this.#unpublished = [];
+      throw error;
+    }
+    this.#publish();
+  }
+
   /** Commits the waiting versions, but holds back a large item's version within its second. */
   flush(): void {
     this.#clearTimer();
     const now = this.#options.clock.now();
     const versions = this.#plan(now, false);
-    if (versions.length > 0) inTransaction(this.#options.store.db, () => this.#write(versions));
+    if (versions.length > 0) this.commit(() => this.#write(versions));
     this.#schedule(now);
   }
 
   /**
    * Ends the turn's items: every item still streaming stops streaming, and every tool call still
    * running becomes `cancelled`. It writes them with every waiting version and, when given, the
-   * turn's end. The caller runs it inside the transaction that changes the session's state.
+   * turn's end. The caller runs it through `commit`, with the change of the session's state.
    */
   settle(now: number, turnEnd: ItemContent | undefined): void {
     this.#clearTimer();
@@ -228,7 +263,7 @@ export class Timeline {
     this.#clearTimer();
     const now = this.#options.clock.now();
     const versions = this.#plan(now, true);
-    if (versions.length > 0) inTransaction(this.#options.store.db, () => this.#write(versions));
+    if (versions.length > 0) this.commit(() => this.#write(versions));
   }
 
   /** Stops the batch timer, for a server that stops. */
@@ -361,8 +396,19 @@ export class Timeline {
     for (const version of versions) {
       if (version.seq === version.rev) store.insertItem(sessionId, version);
       else store.updateItem(sessionId, version);
+      this.#unpublished.push(version);
     }
     this.#options.save(this.#seq);
+  }
+
+  /** Hands the versions written since the last batch to the subscribers, as one batch. */
+  #publish(): void {
+    const versions = this.#unpublished;
+    if (versions.length === 0) return;
+    this.#unpublished = [];
+    const previous = this.#published;
+    this.#published = this.#seq;
+    this.#options.publish?.({ previous, seq: this.#seq, versions });
   }
 
   /** Sets the timer for what is still waiting: a held-back large item, or nothing. */

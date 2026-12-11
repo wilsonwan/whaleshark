@@ -1,5 +1,11 @@
 import type { DatabaseSync, StatementSync } from "node:sqlite";
-import { maxPageBytes, maxPageItems, type SessionState } from "@whaleshark/protocol";
+import {
+  maxCatchUpBytes,
+  maxCatchUpItems,
+  maxPageBytes,
+  maxPageItems,
+  type SessionState,
+} from "@whaleshark/protocol";
 
 /** A session as it is stored. */
 export interface SessionRecord {
@@ -59,6 +65,7 @@ export class SessionStore {
   #insertItem: StatementSync;
   #updateItem: StatementSync;
   #page: StatementSync;
+  #changed: StatementSync;
 
   constructor(db: DatabaseSync) {
     this.db = db;
@@ -76,6 +83,9 @@ export class SessionStore {
     );
     this.#page = db.prepare(
       "SELECT body FROM timeline_items WHERE session_id = ? AND seq < ? ORDER BY seq DESC",
+    );
+    this.#changed = db.prepare(
+      "SELECT body FROM timeline_items WHERE session_id = ? AND rev > ? ORDER BY rev",
     );
   }
 
@@ -137,6 +147,24 @@ export class SessionStore {
         open: true,
         body: String(row.body),
       }));
+  }
+
+  /**
+   * Every item whose latest version is above `rev`, in `rev` order: at most 500, and at most 8 MiB
+   * of encoded items. When there are more, it returns undefined, having read no more than one row
+   * past the limit.
+   */
+  changedSince(sessionId: string, rev: number): string[] | undefined {
+    const bodies: string[] = [];
+    let bytes = 0;
+    for (const row of this.#changed.iterate(sessionId, rev)) {
+      const body = String(row.body);
+      // The commas between items count too, as on a page.
+      bytes += Buffer.byteLength(body) + 1;
+      if (bodies.length === maxCatchUpItems || bytes > maxCatchUpBytes) return undefined;
+      bodies.push(body);
+    }
+    return bodies;
   }
 
   /**

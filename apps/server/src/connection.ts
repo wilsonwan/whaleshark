@@ -180,6 +180,15 @@ export class ServerConnection {
     this.#closed();
   }
 
+  /**
+   * Cuts the connection at once, without a bye, and logs one line with the problem: the server
+   * does this to the connection that holds the most unsent output when all of them hold too much.
+   */
+  cut(problem: string): void {
+    if (this.#state === "closed") return;
+    this.#fail(problem, true);
+  }
+
   /** Tells the connection that its socket closed, normally or not. */
   closed(): void {
     this.#closed();
@@ -256,6 +265,11 @@ export class ServerConnection {
         started.push({ stream, entry });
         this.#subscribe(stream, entry);
       },
+      unsubscribe: (stream) => {
+        const entry = this.#subscriptions.get(stream);
+        if (entry) this.#unsubscribe(stream, entry);
+      },
+      subscriptions: () => this.subscriptions,
     };
     const failed = (error?: unknown) => {
       abandon();
@@ -366,6 +380,8 @@ export class ServerConnection {
       this.#fail("writing to the client failed");
       return false;
     }
+    // Writing may have cut this connection, when the output of every connection passed its limit.
+    if (this.#failed) return false;
     const unsent = this.#io.unsentBytes();
     if (unsent > maxHeldOutputBytes) {
       this.#fail(

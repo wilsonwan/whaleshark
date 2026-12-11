@@ -927,7 +927,7 @@ describe("the production entry", () => {
   });
 });
 
-describe("migration 3", () => {
+describe("migrations 3 and 4", () => {
   test("a database at version 2 is backed up and migrated, its projects remain, and a session can start", async () => {
     const old = await start("two");
     let client = await connect();
@@ -946,12 +946,18 @@ describe("migration 3", () => {
     expect(version(dbPath)).toBe(2);
 
     const server = await start();
-    expect(version(dbPath)).toBe(3);
-    expect(latestVersion(migrations)).toBe(3);
+    expect(version(dbPath)).toBe(latestVersion(migrations));
+    expect(latestVersion(migrations)).toBe(4);
     const backups = readdirSync(join(dataDir, "backups"));
     expect(backups).toEqual([expect.stringMatching(/^server-v2-\d{8}T\d{6}Z\.db$/)]);
     expect(version(join(dataDir, "backups", backups[0] ?? ""))).toBe(2);
     expect(server.stderr()).toContain("Running migration 3: add the sessions and timeline tables");
+    expect(server.stderr()).toContain("Running migration 4: index the timeline by rev");
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    expect(
+      db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'timeline_items_rev'").get()?.sql,
+    ).toBe("CREATE INDEX timeline_items_rev ON timeline_items (session_id, rev)");
+    db.close();
     client = await connect();
     const snapshot = await client.client.call("directory.subscribe", {});
     expect(snapshot.entities).toContainEqual(

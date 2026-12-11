@@ -23,6 +23,7 @@ import {
 } from "./session-store.ts";
 import { fitContent } from "./item-size.ts";
 import { closed, systemSessionClock, Timeline, type SessionClock } from "./timeline.ts";
+import { TimelineFeed, type TimelineListener } from "./timeline-feed.ts";
 
 /**
  * The most sessions the production server holds. With the limit on projects it keeps the
@@ -101,6 +102,8 @@ interface Turn {
 interface Live {
   record: SessionRecord;
   timeline: Timeline;
+  /** The subscribers to its timeline. */
+  feed: TimelineFeed;
   /** The open adapter session, if any. */
   adapter?: AdapterSession;
   /** An adapter session being opened. */
@@ -117,6 +120,9 @@ interface Live {
  * The sessions: each belongs to one project and one agent, is stored in the database and is put
  * in the directory. The server owns them and their agents' processes; a client is only a view.
  * Every change to a session is one transaction, and the directory changes after it committed.
+ * What a transaction wrote to a timeline reaches the timeline's subscribers after the commit and
+ * before the directory changes, so a client that follows both sees a turn's last items before the
+ * state that ends it.
  */
 export class Sessions {
   #options: SessionsOptions;
@@ -227,7 +233,7 @@ export class Sessions {
     }
     const now = this.#clock.now();
     const next: SessionRecord = { ...live.record, state: "working", lastActivity: now };
-    inTransaction(this.#options.db, () => {
+    live.timeline.commit(() => {
       live.timeline.addUser(params.text, now);
       next.seq = live.timeline.seq;
       this.#store.updateSession(next);
@@ -281,6 +287,23 @@ export class Sessions {
     };
   }
 
+  /** Fails with `not_found` when no session has the id. */
+  check(id: string): void {
+    this.#get(id);
+  }
+
+  /**
+   * Builds the reply to `timeline.subscribe` and attaches the listener to the session's timeline,
+   * in one step, so that every version committed after the reply's `seq` reaches the listener.
+   */
+  subscribe(
+    params: ParsedParams<"timeline.subscribe">,
+    listener: TimelineListener,
+  ): { result: Result<"timeline.subscribe">; unsubscribe: () => void } {
+    const live = this.#get(params.session);
+    return live.feed.subscribe(this.#store, live.timeline.seq, params.cursor, listener);
+  }
+
   /**
    * Closes every adapter session, for a server that stops. What waits in a batch is committed,
    * and a working session stays `working` in the database, for the next start to settle.
@@ -303,6 +326,7 @@ export class Sessions {
   }
 
   #live(record: SessionRecord): Live {
+    const feed = new TimelineFeed(record.id, this.#options.directory.epoch);
     const timeline = new Timeline({
       sessionId: record.id,
       store: this.#store,
@@ -314,8 +338,9 @@ export class Sessions {
         this.#store.updateSession({ ...(live?.record ?? record), seq });
       },
       fail: this.#options.fail,
+      publish: (batch) => feed.publish(batch),
     });
-    return { record, timeline, generation: 0, drops: 0 };
+    return { record, timeline, feed, generation: 0, drops: 0 };
   }
 
   #get(id: string): Live {
@@ -501,7 +526,7 @@ export class Sessions {
     const { turnEnd, state } = settlement(outcome);
     const now = this.#clock.now();
     const next: SessionRecord = { ...live.record, state };
-    inTransaction(this.#options.db, () => {
+    live.timeline.commit(() => {
       live.timeline.settle(now, turnEnd);
       next.seq = live.timeline.seq;
       this.#store.updateSession(next);

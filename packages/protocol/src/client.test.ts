@@ -313,6 +313,87 @@ describe("event table", () => {
     expect(fake.client.end).toBeUndefined();
   });
 
+  test("it reports a valid timeline.changed, with an unknown item kept as an unknown item", async () => {
+    const fake = opened();
+    await fake.client.ready;
+    const session = "8e2d4c6a-1f3b-4a5c-9d7e-0b1c2d3e4f5a";
+    const time = 1765451100000;
+    fake.send(
+      ...eventExamples["timeline.changed"].map(
+        (data) => ({ type: "event", name: "timeline.changed", data }) as Message,
+      ),
+      {
+        type: "event",
+        name: "timeline.changed",
+        data: {
+          session,
+          epoch,
+          previous: 7,
+          seq: 9,
+          delta: "ignored",
+          items: [
+            { id: "a", seq: 2, rev: 8, time, kind: "user", text: "Hi", later: 1 },
+            { id: "b", seq: 9, rev: 9, time, kind: "approval", question: "Deploy?" },
+          ],
+        },
+      },
+    );
+    expect(fake.events).toEqual([
+      ...eventExamples["timeline.changed"].map((data) => ({ name: "timeline.changed", data })),
+      {
+        name: "timeline.changed",
+        data: {
+          session,
+          epoch,
+          previous: 7,
+          seq: 9,
+          items: [
+            { id: "a", seq: 2, rev: 8, time, kind: "user", text: "Hi" },
+            { id: "b", seq: 9, rev: 9, time, kind: "unknown" },
+          ],
+        },
+      },
+    ]);
+    expect(fake.client.end).toBeUndefined();
+  });
+
+  test.each([
+    ["no session", { epoch, previous: 0, seq: 1, items: [] }],
+    [
+      "a seq that does not follow previous",
+      { session: "s", epoch, previous: 2, seq: 2, items: [] },
+    ],
+    [
+      "an epoch of 500 characters",
+      { session: "s", epoch: "e".repeat(500), previous: 0, seq: 1, items: [] },
+    ],
+    [
+      "an item with no rev",
+      {
+        session: "s",
+        epoch,
+        previous: 0,
+        seq: 1,
+        items: [{ id: "a", seq: 1, time: 1, kind: "user", text: "Hi" }],
+      },
+    ],
+  ])(
+    "a timeline.changed with %s: bye with protocol_error, and the connection closes",
+    async (_, data) => {
+      const fake = opened();
+      const call = fake.client.call("ping");
+      fake.send({ type: "event", name: "timeline.changed", data });
+      expect(fake.client.end).toEqual({
+        kind: "protocol_error",
+        problem: expect.stringMatching(/^a timeline\.changed event is invalid: data/) as string,
+      });
+      expect(fake.received.at(-1)).toMatchObject({ type: "bye", reason: "protocol_error" });
+      expect(fake.closed()).toBe(1);
+      expect(fake.events).toEqual([]);
+      expect((await failure(call)).kind).toBe("ended");
+    },
+  );
+
   test("events that arrive with a reply reach onEvent before the code that awaits the reply runs", async () => {
     const fake = opened();
     await fake.client.ready;
