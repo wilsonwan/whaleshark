@@ -1114,3 +1114,83 @@ describe("database errors in the methods", () => {
     expect(changes.length).toBe(from);
   });
 });
+
+describe("the worktree of a session", () => {
+  const worktree = {
+    id: "5e0c1a2b-3d4e-4f60-8a1b-2c3d4e5f6a7b",
+    branch: "ws/held",
+    state: "ready",
+    folder: "/nonexistent/worktrees/held",
+    sessionFolder: "/nonexistent/worktrees/held",
+    repository: "/nonexistent/repo/.git",
+  } as const;
+
+  function inWorktree(scene: ReturnType<typeof setup>): string {
+    scene.db
+      .prepare(
+        "INSERT INTO worktrees (id, project_id, session_id, repository, folder, session_folder, branch, base, base_commit, state, created, removed) VALUES (?, ?, NULL, ?, ?, ?, ?, '{\"kind\":\"current\"}', ?, 'creating', 0, NULL)",
+      )
+      .run(
+        worktree.id,
+        projectId,
+        worktree.repository,
+        worktree.folder,
+        worktree.sessionFolder,
+        worktree.branch,
+        "0".repeat(40),
+      );
+    return scene.sessions.start({ project: projectId, agent: "test" }, worktree).session.id;
+  }
+
+  test("a session held working, working on a turn or asking the user keeps its worktree", async () => {
+    const scene = setup();
+    const { sessions, clock, report } = scene;
+    const id = inWorktree(scene);
+    const removals: string[] = [];
+    const remove = async () => {
+      removals.push(id);
+      return { removed: true };
+    };
+    const busy = {
+      code: "session_busy",
+      message:
+        "The session is working on a turn, so its worktree cannot be removed until the turn ends",
+    };
+    sessions.send({ session: id, text: "go" });
+    await tick();
+    expect(await asyncRefusalOf(() => sessions.removeWorktree(id, remove))).toEqual(busy);
+    report(approval);
+    expect(scene.data(id).state).toBe("needs-you");
+    expect(await asyncRefusalOf(() => sessions.removeWorktree(id, remove))).toEqual(busy);
+    report({ type: "turn-ended", outcome: "done" });
+    sessions.setHold(id, { reason: "a build", until: clock.now() + minute });
+    expect(await asyncRefusalOf(() => sessions.removeWorktree(id, remove))).toEqual(busy);
+    expect(removals).toEqual([]);
+    expect(scene.last().closes).toBe(0);
+    clock.advance(minute);
+    const seen: { closes: number; terminals: readonly string[] }[] = [];
+    await sessions.removeWorktree(id, async () => {
+      seen.push({ closes: scene.last().closes, terminals: [...scene.closedTerminals] });
+      return { removed: true };
+    });
+    expect(seen).toEqual([{ closes: 1, terminals: [id] }]);
+    expect(scene.data(id).worktree).toEqual({ branch: "ws/held", state: "removed" });
+  });
+
+  test("a removal that fails changes nothing", async () => {
+    const scene = setup();
+    const id = inWorktree(scene);
+    await expect(
+      scene.sessions.removeWorktree(id, () => Promise.reject(new MethodError("git_failed", "no"))),
+    ).rejects.toThrow("no");
+    expect(scene.data(id).worktree).toEqual({ branch: "ws/held", state: "ready" });
+    expect(scene.db.prepare("SELECT state, removed FROM worktrees").get()).toEqual({
+      state: "ready",
+      removed: null,
+    });
+    expect(await scene.sessions.removeWorktree(id, async () => ({ removed: false }))).toEqual({
+      removed: false,
+    });
+    expect(scene.data(id).worktree?.state).toBe("ready");
+  });
+});

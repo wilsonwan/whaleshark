@@ -120,7 +120,7 @@ describe("whether a worktree is present", () => {
     await checking;
     expect(answer).toBe(true);
     expect(slow.logs).toEqual([
-      `The check of the worktree ${worktree.folder} took more than 2 seconds, so it counts as present`,
+      `The check of the worktree "${worktree.folder}" took more than 2 seconds, so it counts as present`,
     ]);
     expect(slow.clock.pending).toBe(0);
   });
