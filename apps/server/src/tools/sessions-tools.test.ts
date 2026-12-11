@@ -7,7 +7,7 @@ import { Directory } from "../directory.ts";
 import { maxProjects, Projects } from "../projects.ts";
 import { idleCloseMs, maxQueued, maxSessions, Sessions, stopTimeoutMs } from "../sessions.ts";
 import { memoryDatabase } from "../test-connection.ts";
-import { MemoryProcesses, TestClock, testAdapter } from "../test-sessions.ts";
+import { MemoryProcesses, TestClock, testAdapter, testAttachments } from "../test-sessions.ts";
 import type { SessionTools } from "./endpoint.ts";
 
 const projectId = "3b9e1f4a-62c8-4d0e-a7b5-8c1d2e3f4a5b";
@@ -70,6 +70,7 @@ function setup(options: { db?: DatabaseSync; clock?: TestClock; takesTools?: boo
     idleCloseMs,
     models: { checkChoice: async () => {} },
     clock,
+    attachments: testAttachments(db, clock),
   });
   sessions.recover();
   projects.load();

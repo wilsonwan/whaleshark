@@ -58,9 +58,11 @@ function encodeEvent<N extends EventName>(name: N, data: EventData<N>): Uint8Arr
 export interface Transfers {
   /**
    * Opens a transfer. Returns false when the connection has one open by this number, or is
-   * closed. `ended` runs if the connection closes while the transfer is open.
+   * closed. `ended` runs if the connection closes while the transfer is open. With `received`,
+   * the client's data frames of the transfer go to it, in order, as views of the frames that are
+   * valid only during the call; without, they are skipped and logged as stray.
    */
-  open(transfer: number, ended: () => void): boolean;
+  open(transfer: number, ended: () => void, received?: (data: Uint8Array) => void): boolean;
   /** Closes a transfer without running its `ended`. */
   close(transfer: number): void;
   /** Writes one data frame of an open transfer, while the connection is open. */
@@ -119,7 +121,7 @@ export class ServerConnection {
   #log: (line: string) => void;
   #clock: Clock;
   #hello: Hello;
-  #reader = new MessageReader({ onData: (transfer) => this.#strayData(transfer) });
+  #reader = new MessageReader({ onData: (transfer, data) => this.#data(transfer, data) });
   #state: "new" | "hello" | "open" | "closed" = "new";
   #peer: Hello | undefined;
   #features: string[] = [];
@@ -129,12 +131,12 @@ export class ServerConnection {
   #escalate: (error: unknown) => void;
   /** The connection's subscription to each stream. */
   #subscriptions = new Map<string, { unsubscribe: () => void }>();
-  #transfers = new Map<number, () => void>();
+  #transfers = new Map<number, { ended: () => void; received?: (data: Uint8Array) => void }>();
   #strayFrames = 0;
   readonly #transferPort: Transfers = {
-    open: (transfer, ended) => {
+    open: (transfer, ended, received) => {
       if (this.#state === "closed" || this.#transfers.has(transfer)) return false;
-      this.#transfers.set(transfer, ended);
+      this.#transfers.set(transfer, received ? { ended, received } : { ended });
       return true;
     },
     close: (transfer) => {
@@ -390,8 +392,10 @@ export class ServerConnection {
     for (const callback of afterReply) callback();
   }
 
-  #strayData(transfer: number): void {
-    if (!this.#transfers.has(transfer)) return;
+  #data(transfer: number, data: Uint8Array): void {
+    const open = this.#transfers.get(transfer);
+    if (open === undefined) return;
+    if (open.received) return open.received(data);
     if (++this.#strayFrames <= loggedStrayFrames) {
       this.#log(
         `Skipped a data frame from the client on its transfer ${transfer}${this.#peerText()}`,
@@ -518,7 +522,7 @@ export class ServerConnection {
     this.#clock.clearTimeout(this.#helloTimer);
     const transfers = [...this.#transfers.values()];
     this.#transfers.clear();
-    for (const ended of transfers) ended();
+    for (const { ended } of transfers) ended();
     const subscriptions = [...this.#subscriptions.values()];
     this.#subscriptions.clear();
     for (const subscription of subscriptions) subscription.unsubscribe();

@@ -102,6 +102,10 @@ const noSessions = () => {
   throw new Error("This test setup has no sessions table");
 };
 
+const noAttachments = () => {
+  throw new Error("This test setup has no attachments table");
+};
+
 const noSettings = () => {
   throw new Error("This test setup has no settings table");
 };
@@ -170,6 +174,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "terminals.resize": noProjects,
     "terminals.close": noProjects,
     "files.search": noProjects,
+    "attachments.upload": noAttachments,
     "files.find": noProjects,
   };
 };
@@ -331,6 +336,17 @@ function withAdapters(adapters: readonly AgentAdapter[]): ServerSetup {
   };
 }
 
+function diskFull(): number {
+  throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+}
+
+export const filesOnlyAdapter: AgentAdapter = {
+  ...fakeAdapter,
+  id: "filesonly",
+  name: "Files only",
+  capabilities: { ...fakeAdapter.capabilities, images: false },
+};
+
 export const refusedModel = {
   id: `${refusedModelPrefix}fake`,
   name: "Refused",
@@ -439,6 +455,23 @@ export const testSetups: Record<string, ServerSetup> = {
       }),
     hostName: systemHostName,
   },
+  "disk-full": {
+    migrations,
+    handlers: (parts) =>
+      createHandlers(parts, {
+        maxProjects,
+        maxSessions,
+        idleCloseMs,
+        checkCacheMs,
+        adapters: testAgents,
+        environment: serverEnvironmentReader,
+        dictation: fakeDictation,
+        tools: testTools(),
+        attachments: { write: diskFull },
+      }),
+    hostName: systemHostName,
+  },
+  "files-only": withAdapters([fakeAdapter, filesOnlyAdapter]),
   idle: {
     migrations,
     handlers: (parts) =>
@@ -477,6 +510,7 @@ export const testSetups: Record<string, ServerSetup> = {
   "real-seven": withMigrations(migrations.slice(0, 7)),
   "real-eight": withMigrations(migrations.slice(0, 8)),
   "real-nine": withMigrations(migrations.slice(0, 9)),
+  "real-ten": withMigrations(migrations.slice(0, 10)),
   // The same, on a database that can grow by only 64 pages: a disk that fills while a turn runs.
   "full-disk": {
     migrations,

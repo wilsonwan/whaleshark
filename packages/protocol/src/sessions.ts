@@ -15,6 +15,11 @@ import {
   timelineItemSchema,
   maxChoiceIdLength,
 } from "./timeline.ts";
+import {
+  attachmentIdSchema,
+  maxMessageAttachments,
+  messageAttachmentsSchema,
+} from "./attachments.ts";
 import { boundedText, safeCount } from "./messages.ts";
 import { permissionModeSchema } from "./permissions.ts";
 
@@ -33,6 +38,24 @@ export const messageTextSchema = z.string().refine((text) => {
   }
   return /\S/u.test(text);
 }, `expected 1 to ${maxMessageLength} characters, not only white space`);
+
+/** The text of a message with attachments: up to `maxMessageLength` characters, which may be white space or none. */
+export const attachedMessageTextSchema = z.string().refine((text) => {
+  let count = 0;
+  for (const _ of text) {
+    if (++count > maxMessageLength) return false;
+  }
+  return true;
+}, `expected at most ${maxMessageLength} characters`);
+
+function textOrAttachments(message: { text: string; attachments?: readonly unknown[] }): boolean {
+  return (message.attachments?.length ?? 0) > 0 || /\S/u.test(message.text);
+}
+
+const noText = {
+  path: ["text"],
+  message: "expected text that is not only white space, or an attachment",
+};
 
 /** A session as a method returns it: its id, and its data as in the directory. */
 export const sessionSchema = z.object({
@@ -95,14 +118,18 @@ export const sessionsCompactResultSchema = z.object({});
 export const deliveries = ["start", "steer", "queue"] as const;
 export type Delivery = (typeof deliveries)[number];
 
-export const sessionsSendParamsSchema = z.object({
-  /** The session's id. */
-  session: entityIdSchema,
-  /** The user's message. */
-  text: messageTextSchema,
-  /** `start` when absent. */
-  delivery: z.enum(deliveries).optional(),
-});
+export const sessionsSendParamsSchema = z
+  .object({
+    /** The session's id. */
+    session: entityIdSchema,
+    /** The user's message. Empty or only white space only when `attachments` holds an id. */
+    text: attachedMessageTextSchema,
+    /** `start` when absent. */
+    delivery: z.enum(deliveries).optional(),
+    /** Pending attachments, by their ids, in the order the message carries them. */
+    attachments: z.array(attachmentIdSchema).max(maxMessageAttachments).optional(),
+  })
+  .refine(textOrAttachments, noText);
 
 export const sessionsSendResultSchema = z.object({});
 
@@ -123,14 +150,18 @@ export const maxQueueEntryKindLength = 64;
  * An entry of a session's follow-up queue. `kind` is an open set: `follow-up` waits for the turn
  * to end, and `steer` was handed to the running turn and not yet taken by the agent.
  */
-export const queueEntrySchema = z.object({
-  /** Unique within the session. */
-  id: queueEntryIdSchema,
-  kind: boundedText(maxQueueEntryKindLength),
-  text: messageTextSchema,
-  /** When the user sent it, in milliseconds since the epoch. */
-  at: safeCount(),
-});
+export const queueEntrySchema = z
+  .object({
+    /** Unique within the session. */
+    id: queueEntryIdSchema,
+    kind: boundedText(maxQueueEntryKindLength),
+    text: attachedMessageTextSchema,
+    /** When the user sent it, in milliseconds since the epoch. */
+    at: safeCount(),
+    /** Present only when the message has at least one, in the order sent. */
+    attachments: messageAttachmentsSchema.optional(),
+  })
+  .refine(textOrAttachments, noText);
 
 export type QueueEntry = z.output<typeof queueEntrySchema>;
 

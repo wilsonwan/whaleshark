@@ -25,8 +25,16 @@ import {
   type SessionHold,
   type SessionState,
 } from "@whaleshark/protocol";
-import type { AdapterEvent, AdapterSession, AgentAdapter, ModeSwitch } from "./adapter.ts";
+import type {
+  AdapterAttachment,
+  AdapterEvent,
+  AdapterSession,
+  AgentAdapter,
+  ModeSwitch,
+} from "./adapter.ts";
 import type { AgentModels } from "./agent-models.ts";
+import type { SessionAttachments } from "./attachments/attachments.ts";
+import { publicAttachment, type StoredAttachment } from "./attachments/store.ts";
 import { SessionCommands } from "./agent-commands.ts";
 import { chooseMode, type AgentModes } from "./agent-modes.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
@@ -58,7 +66,13 @@ import {
   type Unread,
 } from "./session-store.ts";
 import { cutString, fitContent } from "./item-size.ts";
-import { closed, systemSessionClock, Timeline, type SessionClock } from "./timeline.ts";
+import {
+  closed,
+  systemSessionClock,
+  Timeline,
+  userContent,
+  type SessionClock,
+} from "./timeline.ts";
 import { TimelineFeed, type TimelineListener } from "./timeline-feed.ts";
 import type { SessionTools } from "./tools/endpoint.ts";
 import type { ToolSessions } from "./tools/catalogue.ts";
@@ -167,13 +181,16 @@ export interface SessionsOptions {
   models: Pick<AgentModels, "checkChoice">;
   clock?: SessionClock;
   tools?: SessionTools;
+  attachments: SessionAttachments;
   /** Told the number of archived sessions at load and at each change of it. */
   archivedCount?: (count: number) => void;
   /** Closes the terminals of a session. It never rejects. */
   closeTerminals?: (sessionId: string) => Promise<void>;
 }
 
-type TurnInput = { kind: "message"; text: string } | { kind: "compact" };
+type TurnInput =
+  | { kind: "message"; text: string; attachments: readonly StoredAttachment[] }
+  | { kind: "compact" };
 
 type SwitchKind = "mode" | "model";
 
@@ -546,12 +563,17 @@ export class Sessions implements ToolSessions {
   send(params: ParsedParams<"sessions.send">): Result<"sessions.send"> {
     const live = this.#get(params.session);
     const adapter = this.adapter(live.record.agent);
+    const attachments = this.#options.attachments.check(
+      params.attachments ?? [],
+      adapter.id,
+      adapter.capabilities,
+    );
     const now = this.#clock.now();
     const archived = live.record.archivedAt !== null;
     if (archived) this.#checkCap();
     const written = { lastActivity: now, unread: null, snoozedUntil: null, archivedAt: null };
     if (live.turn === undefined) {
-      this.#startTurn(live, adapter, { kind: "message", text: params.text }, written);
+      this.#startTurn(live, adapter, { kind: "message", text: params.text, attachments }, written);
       if (archived) this.#unarchived(live);
       return {};
     }
@@ -572,6 +594,7 @@ export class Sessions implements ToolSessions {
     const entry: QueuedEntry = { id: randomUUID(), kind, at: now };
     inTransaction(this.#options.db, () => {
       this.#store.appendEntry(live.record.id, { ...entry, text: params.text });
+      this.#options.attachments.queue(ids(attachments), live.record.id, entry.id, now);
       this.#store.updateSession({ ...live.record, ...written });
     });
     this.#changeQueue(live, written);
@@ -579,16 +602,20 @@ export class Sessions implements ToolSessions {
     this.#options.log(
       `Queued the message ${entry.id} in session ${live.record.id} ${kind === "steer" ? "to steer the running turn" : "as a follow-up"}`,
     );
-    if (kind === "steer") this.#handSteer(live, live.turn, entry.id, params.text);
+    if (kind === "steer") this.#handSteer(live, live.turn, entry.id, params.text, attachments);
     return {};
   }
 
   queue(params: ParsedParams<"sessions.queue">): Result<"sessions.queue"> {
     const live = this.#get(params.session);
+    const attached = this.#options.attachments.ofSession(live.record.id);
     return {
       entries: this.#store
         .queueWithTexts(live.record.id)
-        .map(({ id, kind, text, at }): QueueEntry => ({ id, kind, text, at })),
+        .map(({ id, kind, text, at }): QueueEntry => {
+          const attachments = attached.get(id)?.map(publicAttachment) ?? [];
+          return { id, kind, text, at, ...(attachments.length > 0 && { attachments }) };
+        }),
     };
   }
 
@@ -607,7 +634,10 @@ export class Sessions implements ToolSessions {
         "The message was already handed to the agent, so it cannot be removed from the queue",
       );
     }
-    inTransaction(this.#options.db, () => this.#store.removeEntry(live.record.id, entry.id));
+    inTransaction(this.#options.db, () => {
+      this.#store.removeEntry(live.record.id, entry.id);
+      this.#options.attachments.returnEntry(live.record.id, entry.id, this.#clock.now());
+    });
     this.#changeQueue(live);
     this.#put(live);
     this.#options.log(`Removed the queued message ${entry.id} from session ${live.record.id}`);
@@ -1254,12 +1284,18 @@ export class Sessions implements ToolSessions {
       if (turn.stop) outcome = { kind: "stopped" };
       else if (input.kind === "compact") await opened.compact();
       else {
-        await opened.startTurn(input.text);
+        await opened.startTurn(input.text, this.#handed(input.attachments));
         if (live.turn !== turn) return;
         turn.startedIn = opened;
         for (const entry of live.queue) {
           if (entry.kind === "steer")
-            this.#handSteer(live, turn, entry.id, this.#text(live, entry));
+            this.#handSteer(
+              live,
+              turn,
+              entry.id,
+              this.#text(live, entry),
+              this.#entryAttachments(live, entry),
+            );
         }
       }
     } catch (error) {
@@ -1725,6 +1761,7 @@ export class Sessions implements ToolSessions {
       live.unwrittenContext = undefined;
     }
     live.turn = undefined;
+    this.#options.attachments.release(turn);
     if (turn.stop) this.#clock.clearTimeout(turn.stop.timer);
     live.record = next;
     if (returned.length > 0) this.#changeQueue(live);
@@ -1758,7 +1795,10 @@ export class Sessions implements ToolSessions {
     this.#cancelIdle(live);
     live.timeline.commit(() => {
       if (entry !== undefined) this.#store.removeEntry(live.record.id, entry);
-      if (input.kind === "message") live.timeline.addUser(input.text, now);
+      if (input.kind === "message") {
+        this.#options.attachments.send(ids(input.attachments), now);
+        live.timeline.addUser(input.text, now, input.attachments.map(publicAttachment));
+      }
       next.seq = live.timeline.seq;
       this.#store.updateSession(next);
     });
@@ -1766,6 +1806,7 @@ export class Sessions implements ToolSessions {
     if (entry !== undefined) this.#changeQueue(live);
     this.#endDrops(live);
     const turn: Turn = { requests: new Map(), requestKeys: new Set() };
+    if (input.kind === "message") this.#options.attachments.hold(turn, ids(input.attachments));
     live.turn = turn;
     this.#put(live);
     queueMicrotask(() => {
@@ -1780,7 +1821,7 @@ export class Sessions implements ToolSessions {
     this.#startTurn(
       live,
       this.adapter(live.record.agent),
-      { kind: "message", text },
+      { kind: "message", text, attachments: this.#entryAttachments(live, entry) },
       { lastActivity: live.record.lastActivity },
       entry.id,
     );
@@ -1789,10 +1830,17 @@ export class Sessions implements ToolSessions {
     );
   }
 
-  #handSteer(live: Live, turn: Turn, id: string, text: string): void {
+  #handSteer(
+    live: Live,
+    turn: Turn,
+    id: string,
+    text: string,
+    attachments: readonly StoredAttachment[],
+  ): void {
     if (turn.startedIn === undefined || turn.stop) return;
+    this.#options.attachments.hold(turn, ids(attachments));
     try {
-      turn.startedIn.steer(id, text);
+      turn.startedIn.steer(id, text, this.#handed(attachments));
       this.#options.log(
         `Handed the queued message ${id} of session ${live.record.id} to its agent`,
       );
@@ -1810,11 +1858,13 @@ export class Sessions implements ToolSessions {
       return this.#drop(live, "a taken message whose key is not a steer waiting in the queue");
     }
     const text = this.#text(live, entry);
+    const attachments = this.#entryAttachments(live, entry);
     const now = this.#clock.now();
     const next: SessionRecord = { ...live.record };
     live.timeline.commit(() => {
       this.#store.removeEntry(live.record.id, entry.id);
-      live.timeline.addNow(randomUUID(), { kind: "user", text }, now);
+      this.#options.attachments.send(ids(attachments), now);
+      live.timeline.addNow(randomUUID(), userContent(text, attachments.map(publicAttachment)), now);
       next.seq = live.timeline.seq;
       this.#store.updateSession(next);
     });
@@ -1822,6 +1872,14 @@ export class Sessions implements ToolSessions {
     this.#changeQueue(live);
     this.#put(live);
     this.#options.log(`The agent of session ${live.record.id} took the queued message ${entry.id}`);
+  }
+
+  #entryAttachments(live: Live, entry: QueuedEntry): StoredAttachment[] {
+    return this.#options.attachments.ofEntry(live.record.id, entry.id);
+  }
+
+  #handed(attachments: readonly StoredAttachment[]): AdapterAttachment[] {
+    return this.#options.attachments.handed(attachments);
   }
 
   #text(live: Live, entry: QueuedEntry): string {
@@ -1976,6 +2034,10 @@ export class Sessions implements ToolSessions {
     live.record = next;
     this.#put(live);
   }
+}
+
+function ids(attachments: readonly StoredAttachment[]): string[] {
+  return attachments.map((attachment) => attachment.id);
 }
 
 function queueKind(delivery: Delivery): QueueKind | undefined {

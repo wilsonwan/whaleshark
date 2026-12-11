@@ -1,0 +1,32 @@
+package io.github.wilsonwan.whaleshark.protocol
+
+import java.lang.reflect.Modifier
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class ProtocolLimitsTest {
+    @Test
+    fun everyLimitEqualsTheExportedOne() {
+        val exported = ExportedExamples.table("limits").mapValues { it.value.jsonPrimitive.int }
+        assertEquals(exported, kotlinLimits())
+    }
+
+    @Test
+    fun constantNamesBecomeThePackageNames() {
+        assertEquals("maxFrameLengthBeforeHello", packageName("MAX_FRAME_LENGTH_BEFORE_HELLO"))
+    }
+
+    private fun kotlinLimits(): Map<String, Int> =
+        ProtocolLimits::class
+            .java
+            .declaredFields
+            .filter { Modifier.isStatic(it.modifiers) && it.type == Int::class.javaPrimitiveType }
+            .associate { packageName(it.name) to it.getInt(null) }
+
+    private fun packageName(constant: String): String =
+        constant.lowercase().split('_').let { words ->
+            words.first() + words.drop(1).joinToString("") { it.replaceFirstChar(Char::uppercase) }
+        }
+}

@@ -163,6 +163,29 @@ export const migrations: readonly Migration[] = [
       `);
     },
   },
+  {
+    number: 11,
+    name: "add the attachments table",
+    run(db) {
+      db.exec(`
+        CREATE TABLE attachments (
+          id TEXT NOT NULL PRIMARY KEY,
+          kind TEXT NOT NULL,
+          name TEXT NOT NULL,
+          size INTEGER NOT NULL,
+          media_type TEXT,
+          file TEXT NOT NULL,
+          state TEXT NOT NULL,
+          since INTEGER NOT NULL,
+          session_id TEXT,
+          entry_id TEXT,
+          position INTEGER
+        ) STRICT;
+        CREATE INDEX attachments_entry ON attachments (session_id, entry_id) WHERE entry_id IS NOT NULL;
+        CREATE INDEX attachments_since ON attachments (state, since);
+      `);
+    },
+  },
 ];
 
 /**

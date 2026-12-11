@@ -341,7 +341,7 @@ describe("migration 6", () => {
       branchPrefix: "ws/",
     });
     const migrated = new DatabaseSync(dbPath, { readOnly: true });
-    expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(10);
+    expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(11);
     expect(migrated.prepare("SELECT trust FROM projects").all()).toEqual([{ trust: "ask" }]);
     expect(migrated.prepare("SELECT mode FROM sessions").all()).toEqual([{ mode: "full-access" }]);
     expect(migrated.prepare("SELECT count(*) AS count FROM settings").get()?.count).toBe(0);
