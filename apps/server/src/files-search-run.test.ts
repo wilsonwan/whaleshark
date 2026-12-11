@@ -256,8 +256,7 @@ describe("a search that a newer one replaces", () => {
     const searches = controllers.map((controller) =>
       h.rawSearch("needle", {}, controller.signal).catch((error: unknown) => error),
     );
-    await readPid(pidFile(h, "grep.pid"));
-    await vi.waitFor(() => expect(h.gitRuns.count).toBeGreaterThanOrEqual(9));
+    await vi.waitFor(() => expect(h.gitRuns.count).toBe(searches.length * 2));
     expect([h.files.running, h.files.waiting]).toEqual([0, 0]);
     expect((await h.read("a.txt")).size).toBe(7);
     for (const controller of controllers) controller.abort(superseded());
