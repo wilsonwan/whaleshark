@@ -199,11 +199,13 @@ function readBounded(path: string, max: number): Buffer {
 }
 
 /**
- * The SHA-256 of a file, as hex. The file is opened without following a symbolic link, and read
- * only up to `size` bytes. Returns undefined when it holds more.
+ * The SHA-256 of a file, as hex. A path is opened without following a symbolic link; an open
+ * descriptor is read from its current offset and left open. The file is read only up to `size`
+ * bytes. Returns undefined when it holds more.
  */
-export function hashFile(path: string, size: number): string | undefined {
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+export function hashFile(file: string | number, size: number): string | undefined {
+  const fd =
+    typeof file === "number" ? file : openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const hash = createHash("sha256");
     const buffer = Buffer.alloc(Math.min(readChunkBytes, size + 1));
@@ -217,7 +219,7 @@ export function hashFile(path: string, size: number): string | undefined {
     }
     return hash.digest("hex");
   } finally {
-    closeSync(fd);
+    if (typeof file !== "number") closeSync(fd);
   }
 }
 
