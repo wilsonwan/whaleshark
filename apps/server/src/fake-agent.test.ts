@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent, AdapterSession } from "./adapter.ts";
 import { fakeAdapter } from "./fake-agent.ts";
 import { MemoryProcesses } from "./test-sessions.ts";
@@ -35,6 +35,59 @@ async function open(report: (event: AdapterEvent) => void): Promise<AdapterSessi
   });
   return session;
 }
+
+function waitFor(events: AdapterEvent[], match: (event: AdapterEvent) => boolean) {
+  return vi.waitFor(() => {
+    if (!events.some(match)) throw new Error("The event has not come yet");
+  });
+}
+
+const turnEnded = (event: AdapterEvent) => event.type === "turn-ended";
+
+describe("the fake agent's steering", () => {
+  test("it takes a message at the end of the turn, and replies before it ends", async () => {
+    const events: AdapterEvent[] = [];
+    const adapter = await open((event) => events.push(event));
+    await adapter.startTurn("late-steer");
+    adapter.steer("one", "go left");
+    await waitFor(events, turnEnded);
+    const taken = events.findIndex((event) => event.type === "message-taken");
+    const reply = events.findIndex(
+      (event) =>
+        event.type === "item-added" &&
+        event.content.kind === "agent" &&
+        event.content.text === "Steered: go left",
+    );
+    const end = events.findIndex(turnEnded);
+    expect(events[taken]).toEqual({ type: "message-taken", key: "one" });
+    expect(taken).toBeLessThan(reply);
+    expect(reply).toBeLessThan(end);
+    expect(events[end]).toEqual({ type: "turn-ended", outcome: "done" });
+  });
+
+  test("a message kept when the turn is interrupted is never taken later", async () => {
+    const events: AdapterEvent[] = [];
+    const adapter = await open((event) => events.push(event));
+    await adapter.startTurn("slow");
+    adapter.steer("one", "too late");
+    adapter.interrupt();
+    await waitFor(events, turnEnded);
+    await adapter.startTurn("settings");
+    await vi.waitFor(() => {
+      if (events.filter(turnEnded).length < 2) throw new Error("The turn has not ended yet");
+    });
+    expect(events.some((event) => event.type === "message-taken")).toBe(false);
+  });
+
+  test("a message that arrives while no script runs is ignored", async () => {
+    const events: AdapterEvent[] = [];
+    const adapter = await open((event) => events.push(event));
+    adapter.steer("one", "nobody listens");
+    await adapter.startTurn("settings");
+    await waitFor(events, turnEnded);
+    expect(events.some((event) => event.type === "message-taken")).toBe(false);
+  });
+});
 
 describe("the fake agent's mode switch", () => {
   test("a program that exits while the switch is pending gives failed, not refused", async () => {
