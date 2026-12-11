@@ -172,6 +172,7 @@ export class Recording {
   async #run(hold: DictationHold): Promise<void> {
     try {
       await hold.resetVoice();
+      if (hold.model.liveText) await hold.endPreview();
       while (!this.#over()) {
         if (await this.#transcribeNext(hold)) continue;
         if (await this.#detectNext(hold)) continue;
@@ -322,10 +323,7 @@ export class Recording {
     this.#transcribing = 0;
     const hold = this.#hold;
     this.#hold = undefined;
-    if (hold !== undefined) {
-      if (this.#previewOpen) hold.endPreview().catch(() => {});
-      hold.release();
-    }
+    hold?.release();
     this.#previewOpen = false;
     this.#signal();
     const { log, onEnd, send } = this.#options;

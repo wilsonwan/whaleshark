@@ -336,14 +336,17 @@ describe("the end of a dictation", () => {
     expect(world.ended()).toHaveLength(1);
   });
 
-  test("an open live text stream is ended before the hold is released", async () => {
+  test("a cancel makes no engine call, and the next dictation ends a live text stream left open", async () => {
     const world = make({ liveText: true });
     world.send(speech(400));
     await settle();
     expect(world.hold.count("feedPreview")).toBeGreaterThan(0);
     world.recording.cancel();
     await settle();
-    expect(world.hold.log.slice(-2)).toEqual(["endPreview", "release"]);
+    expect(world.hold.log.at(-1)).toBe("release");
+    const next = make({ liveText: true });
+    await settle();
+    expect(next.hold.log).toEqual(["resetVoice", "endPreview"]);
   });
 
   test("the log line of an end holds the reason and the engine's message, never the text", async () => {
@@ -570,12 +573,13 @@ describe("previews", () => {
     world.send(speech(400));
     await settle();
     expect(world.hold.count("startPreview")).toBe(1);
+    const ended = world.hold.count("endPreview");
     world.hold.pause();
     world.send(speech(3300), 16_000);
     await settle();
     world.hold.resume();
     await settle();
-    expect(world.hold.count("endPreview")).toBe(1);
+    expect(world.hold.count("endPreview")).toBe(ended + 1);
     expect(world.named("dictation.preview")).toHaveLength(1);
   });
 
