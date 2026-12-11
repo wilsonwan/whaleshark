@@ -48,8 +48,8 @@ export interface ToolUpdate {
 
 /**
   One timed step of a script. `delay` is the time after the step before it, in milliseconds.
-  `append` adds text to an agent message or thinking, or output to a tool call. `finish` ends an
-  agent message's or thinking's streaming, and `tool` changes a tool call. `ask` asks a person a request: the
+  `append` adds text to an agent message or thinking, or output to a tool call. `finish` ends
+  the streaming of either, and `tool` changes a tool call. `ask` asks a person a request: the
   session needs the user, the request is added to the timeline, and the script waits for the
   answer. It goes on with the steps `after` gives for the answer, or with the agent's follow-up when it has none.
 */

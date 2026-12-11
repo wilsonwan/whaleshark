@@ -1,10 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
 
-/*
-  The failure of each session's last send or stop, as the composer shows it, until the user
-  types or sends again. It is kept for the life of the page and never stored.
-*/
-
 const failures = new Map<string, string>();
 const listeners = new Set<() => void>();
 

@@ -5,8 +5,7 @@ import { outcomeLabels, type TimelineItem } from "./model";
 /*
   One open session's timeline, read through the data interface. It subscribes to the live
   stream first and then fetches the newest page, so nothing written in between is lost.
-  Versions from the stream are merged at most once per animation frame. A reload replaces
-  everything held with its page at once.
+  Versions from the stream are merged at most once per animation frame.
 */
 
 export interface FeedView {

@@ -2,11 +2,8 @@
   The smoke check's side in the page. It runs in the preload's isolated world, in an app
   connected to a real server on a temporary data folder. It rejects when the shell does not
   render with its window controls, a bundled font does not load, the canvas does not follow the
-  system colour scheme, the Connections button does not reach "Connected to" a machine name, the
-  sidebar does not show exactly one session row, the smoke session, or a row from the web app's
-  sample set shows. Then it opens the smoke session from the sidebar, sends `default` and checks
-  the finished turn, sends `slow`, stops it while the reply streams, and checks that the session
-  stops. Then it opens the Add project dialog from the sidebar, types the path of the smoke run's
+  system colour scheme, or the Connections button does not reach "Connected to" a machine name.
+  Then it opens the Add project dialog from the sidebar, types the path of the smoke run's
   `smoke-project` folder, adds it, and rejects unless the Projects page then shows a row named
   `smoke-project`. The preload fails the run on any content security policy violation.
 */
@@ -79,14 +76,12 @@ export function connectedToMachine(root: ParentNode): boolean {
   return /^Connected to \S/.test(connectionText(root) ?? "");
 }
 
-/** How many session rows the sidebar shows, in any of its lists. */
 export function sessionRowCount(root: ParentNode): number {
   return root.querySelectorAll(
     'aside[aria-label="Sidebar"] ul[aria-label="Sessions"] li, aside[aria-label="Sidebar"] ul[aria-label="Needs you"] li',
   ).length;
 }
 
-/** The smoke session's row button in the sidebar's Sessions list, if it shows. */
 export function smokeSessionRow(root: ParentNode): HTMLButtonElement | null {
   const rows = root.querySelectorAll<HTMLButtonElement>(
     'aside[aria-label="Sidebar"] ul[aria-label="Sessions"] button[aria-label]',
@@ -94,7 +89,6 @@ export function smokeSessionRow(root: ParentNode): HTMLButtonElement | null {
   return [...rows].find((row) => sessionRowLabel.test(row.getAttribute("aria-label")!)) ?? null;
 }
 
-/** The smoke session's state as its row says it, or null while the row is missing. */
 export function smokeSessionState(root: ParentNode): string | null {
   const label = smokeSessionRow(root)?.getAttribute("aria-label");
   return label ? (sessionRowLabel.exec(label)?.[1] ?? null) : null;
@@ -143,7 +137,6 @@ export function defaultTurnMissing(root: ParentNode): string | null {
   return null;
 }
 
-/** Whether an agent message with the text "Working" follows the conversation's second user message. */
 export function replyStreaming(root: ParentNode): boolean {
   const second = conversationParts(root, 'article[aria-label="You"]')[1];
   if (!second) return false;

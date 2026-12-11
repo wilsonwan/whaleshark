@@ -27,7 +27,7 @@ export interface SmokeFolders {
   home: string;
   /** A folder named `smoke-project` in the home folder, for the check to add as a project. */
   project: string;
-  /** A folder named `smoke-session` in the home folder, a project with one session before the check runs. */
+  /** A folder named `smoke-session` in the home folder: a project with one session. */
   session: string;
 }
 
@@ -88,11 +88,9 @@ export async function seedSession(dataDir: string, folder: string): Promise<stri
 /**
   Runs a check against a server from this checkout. It makes the temporary folders: the data
   folder, the app's user data folder, and a home folder for the server that holds only the folders
-  `smoke-project`, for the check to add as a project, and `smoke-session`. It starts
-  `run --data-dir <folder>` on this Node through the server's test entry with its `sessions`
-  setup, which offers the fake agent, and waits until the server logs that it listens. It adds
-  `smoke-session` as a project and starts a session in it, as `seedSession` does, and runs the
-  check. Then it stops the server with SIGTERM and removes the folders, whether the check
+  `smoke-project`, for the check to add as a project, and `smoke-session`, a project with a
+  session of the fake agent when the check runs. It starts `run --data-dir <folder>` on this
+  Node, waits until the server logs that it listens, and runs the check. Then it stops the server with SIGTERM and removes the folders, whether the check
   passed or failed. A SIGINT or SIGTERM at any point stops the server, lets the check end, and
   removes the folders too; the run then resolves with 128 plus the signal's number. Otherwise it
   resolves with the check's exit code, or 1 when the server did not start or exited with a code

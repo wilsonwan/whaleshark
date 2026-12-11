@@ -31,8 +31,7 @@ import { timelineItem } from "./server-items";
   The source the desktop app uses: the server on this computer, reached through the desktop
   interface's `server` part. It subscribes to the directory on each connection, keeps it with a
   cursor across reconnects, and keeps what it holds while the connection is down. It keeps the
-  machine, the projects and the sessions, and reports each change as whole entities. Each
-  session timeline that has a listener has its own subscription and cursor, kept the same way.
+  machine, the projects and the sessions, and reports each change as whole entities.
 */
 
 /** Why the session row actions fail: the server cannot do them yet. */

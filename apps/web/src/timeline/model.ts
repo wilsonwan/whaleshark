@@ -56,7 +56,6 @@ export const toolStatuses = ["running", "done", "failed", "declined", "cancelled
 /** Declined means a person refused the call. Cancelled means the turn ended before it finished. */
 export type ToolStatus = (typeof toolStatuses)[number];
 
-/** Output whose start the server may have dropped to keep the item within its size limit. */
 interface Output {
   output: string | null;
   outputTruncated?: boolean;
