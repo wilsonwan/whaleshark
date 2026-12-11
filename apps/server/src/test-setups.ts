@@ -147,6 +147,8 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => ({
   "git.push": noProjects,
   "files.list": noProjects,
   "files.read": noProjects,
+  "worktrees.bases": noProjects,
+  "projects.setWorktreeSettings": noProjects,
   "terminals.list": noProjects,
   "terminals.create": noProjects,
   "terminals.attach": noProjects,
@@ -458,6 +460,7 @@ export const testSetups: Record<string, ServerSetup> = {
   "real-five": withMigrations(migrations.slice(0, 5)),
   "real-six": withMigrations(migrations.slice(0, 6)),
   "real-seven": withMigrations(migrations.slice(0, 7)),
+  "real-eight": withMigrations(migrations.slice(0, 8)),
   // The same, on a database that can grow by only 64 pages: a disk that fills while a turn runs.
   "full-disk": {
     migrations,

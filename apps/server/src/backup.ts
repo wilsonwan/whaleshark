@@ -34,11 +34,15 @@ const unfinishedPattern = /^server-v\d+-\d{8}T\d{6}Z\.db\.partial(?:-journal|-wa
 
 /** The name of a backup of a database at `version`, taken at `time`. */
 export function backupName(version: number, time: Date): string {
-  const stamp = time
+  return `server-v${version}-${timeStamp(time)}.db`;
+}
+
+/** A time in UTC to the second, as `YYYYMMDDTHHMMSSZ`. */
+export function timeStamp(time: Date): string {
+  return time
     .toISOString()
     .replace(/\.\d{3}Z$/, "Z")
     .replace(/[-:]/g, "");
-  return `server-v${version}-${stamp}.db`;
 }
 
 /** A backup found in the folder, with what its name says. */

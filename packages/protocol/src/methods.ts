@@ -90,6 +90,12 @@ import {
 } from "./sessions.ts";
 import { settingsUpdateParamsSchema, settingsUpdateResultSchema } from "./settings.ts";
 import {
+  projectsSetWorktreeSettingsParamsSchema,
+  projectsSetWorktreeSettingsResultSchema,
+  worktreesBasesParamsSchema,
+  worktreesBasesResultSchema,
+} from "./worktrees.ts";
+import {
   terminalsAttachParamsSchema,
   terminalsAttachResultSchema,
   terminalsChangedSchema,
@@ -268,6 +274,12 @@ export const methods = {
   "dictation.cancel": {
     params: dictationCancelParamsSchema,
     result: dictationCancelResultSchema,
+  },
+  /** Lists the bases a project's new worktree can start from, and the project's worktree defaults. */
+  "worktrees.bases": { params: worktreesBasesParamsSchema, result: worktreesBasesResultSchema },
+  "projects.setWorktreeSettings": {
+    params: projectsSetWorktreeSettingsParamsSchema,
+    result: projectsSetWorktreeSettingsResultSchema,
   },
   /** Lists the terminals, and with `watch` starts sending each later change as an event. */
   "terminals.list": { params: terminalsListParamsSchema, result: terminalsListResultSchema },

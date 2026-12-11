@@ -8,6 +8,7 @@ import {
   hashFile,
   manifestFileName,
   maxBundleFiles,
+  maxDatabaseVersion,
   maxManifestBytes,
   maxPathBytes,
   maxVersionBytes,
@@ -124,9 +125,30 @@ describe("parseManifest", () => {
     },
   );
 
+  test.each(["x64", "arm64"] as const)("accepts the arch %s", (arch) => {
+    expect(parseManifest({ ...manifestOf(sample), arch }).arch).toBe(arch);
+  });
+
+  test("accepts a manifest without database and keeps database when it is given", () => {
+    expect(parseManifest(manifestOf(sample))).not.toHaveProperty("database");
+    expect(parseManifest({ ...manifestOf(sample), database: 7 }).database).toBe(7);
+  });
+
+  test(`accepts a database from 1 to ${maxDatabaseVersion} and refuses anything else`, () => {
+    const withDatabase = (database: unknown) => () =>
+      parseManifest({ ...manifestOf(sample), database });
+    expect(withDatabase(1)).not.toThrow();
+    expect(withDatabase(maxDatabaseVersion)).not.toThrow();
+    for (const database of [0, maxDatabaseVersion + 1, 1.5, "7", null]) {
+      expect(withDatabase(database)).toThrow(`from 1 to ${maxDatabaseVersion}`);
+    }
+  });
+
   test.each([
     ["platform", "darwin"],
-    ["arch", "arm64"],
+    ["arch", "arm"],
+    ["arch", "aarch64"],
+    ["arch", "x86_64"],
     ["node", "v26.15.0"],
     ["protocol", 0],
     ["protocol", 1.5],

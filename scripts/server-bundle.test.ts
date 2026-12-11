@@ -17,14 +17,18 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
 import { parseManifest, readManifest, verifyBundle } from "../apps/server/src/bundle/manifest.ts";
 import { keptPackages } from "../apps/server/src/bundle/native.ts";
+import { latestVersion, migrations } from "../apps/server/src/migrations.ts";
 import { protocolMajor } from "../packages/protocol/src/index.ts";
 import {
   buildLib,
   buildServerBundle,
+  bundleDir,
   bundleVersion,
   checkoutRoot,
   copyKeptPackages,
   libProblem,
+  machinePlatform,
+  parseBundleArgs,
   replaceFolder,
   testModules,
   writeManifest,
@@ -57,6 +61,46 @@ describe("the version", () => {
 
   test("a package version that is not a version is refused", () => {
     expect(() => bundleVersion("one", undefined)).toThrow("not a version");
+  });
+});
+
+describe("the platform", () => {
+  test("is the machine's own, for x64 and arm64 only", () => {
+    expect(machinePlatform("x64")).toBe("linux-x64");
+    expect(machinePlatform("arm64")).toBe("linux-arm64");
+    expect(() => machinePlatform("ia32")).toThrow("this machine is ia32");
+    expect(bundleDir("linux-arm64")).toBe(
+      join(checkoutRoot, "apps", "server", "dist", "bundle", "linux-arm64"),
+    );
+  });
+
+  test("is the machine's own unless --platform names it", () => {
+    expect(parseBundleArgs([], "x64")).toEqual({ platform: "linux-x64", buildId: undefined });
+    expect(parseBundleArgs([], "arm64")).toEqual({ platform: "linux-arm64", buildId: undefined });
+    expect(parseBundleArgs(["--platform", "linux-arm64", "--build", "abc"], "arm64")).toEqual({
+      platform: "linux-arm64",
+      buildId: "abc",
+    });
+  });
+
+  test("another machine's platform is refused, because its parts must run where they are built", () => {
+    expect(parseBundleArgs(["--platform", "linux-arm64"], "x64")).toBe(
+      "This machine builds only linux-x64: the native packages and the bundle check must run on the CPU they are for",
+    );
+    expect(parseBundleArgs(["--platform", "linux-x64"], "arm64")).toContain(
+      "This machine builds only linux-arm64",
+    );
+  });
+
+  test.each([
+    [["--platform", "linux-ia32"], "x64", "The platform is linux-x64 or linux-arm64"],
+    [["--platform", "darwin-x64"], "x64", "The platform is linux-x64 or linux-arm64"],
+    [[], "ppc64", "this machine is ppc64"],
+    [["--build", "a b"], "x64", "The build id is"],
+    [["--other"], "x64", "--other"],
+    [["extra"], "x64", "extra"],
+  ])("the command line %j on %s is refused", (args, arch, message) => {
+    expect(parseBundleArgs(args, arch)).toContain(message);
   });
 });
 
@@ -115,13 +159,23 @@ describe("the modules only tests use", () => {
       libProblem([{ ...(entries[0] as BuiltFile), isEntry: false }, ...entries.slice(1)], [src]),
     ).toContain("main.js is not built");
   });
+
+  test("the build fails when the entry is built anywhere but lib/main.js", () => {
+    const [main, ...programs] = entries as [BuiltFile, ...BuiltFile[]];
+    expect(libProblem([{ ...main, fileName: "bin/main.js" }, ...programs], [src])).toBe(
+      "bin/main.js is built into a folder of lib",
+    );
+    expect(libProblem([{ ...main, fileName: "index.js" }, ...programs], [src])).toBe(
+      "lib/main.js is not built",
+    );
+  });
 });
 
 describe("the built server", () => {
   let lib: string;
   beforeEach(async () => {
     lib = join(root, "lib");
-    await buildLib(checkoutRoot, lib);
+    await buildLib(checkoutRoot, lib, "x64");
   });
 
   test("holds its programs beside each other, and the stand-in for the fake backend", () => {
@@ -210,10 +264,10 @@ describe("the kept packages", () => {
     expect(() => copyKeptPackages(packages, server, join(root, "out"))).toThrow("no links");
   });
 
-  test("the real ones are all found", () => {
+  test("the real ones for x64 are all found", () => {
     const into = join(root, "out");
-    copyKeptPackages(keptPackages, join(checkoutRoot, "apps", "server"), into);
-    for (const entry of keptPackages) {
+    copyKeptPackages(keptPackages("x64"), join(checkoutRoot, "apps", "server"), into);
+    for (const entry of keptPackages("x64")) {
       expect(existsSync(join(into, "node_modules", entry.name, "package.json"))).toBe(true);
     }
     expect(existsSync(join(into, "node_modules", "@koromix", "koffi-linux-x64", "musl_x64"))).toBe(
@@ -222,12 +276,40 @@ describe("the kept packages", () => {
     expect(existsSync(join(into, "node_modules", "@koromix", "koffi-linux-x64", "linux_x64"))).toBe(
       true,
     );
+    expect(readdirSync(join(into, "node_modules", "node-pty", "prebuilds"))).toEqual(["linux-x64"]);
+  });
+
+  test("for arm64 are the arm64 platform packages, and node-pty keeps only its arm64 prebuild", () => {
+    const x64 = keptPackages("x64");
+    const arm64 = keptPackages("arm64");
+    expect(arm64.map((entry) => entry.name)).toEqual([
+      "transcribe-cpp",
+      "koffi",
+      "@koromix/koffi-linux-arm64",
+      "@transcribe-cpp/linux-arm64-cpu-vulkan",
+      "node-pty",
+      "@xterm/headless",
+      "@xterm/addon-serialize",
+    ]);
+    expect(arm64.find((entry) => entry.name === "@koromix/koffi-linux-arm64")?.skip).toEqual([
+      "musl_arm64",
+    ]);
+    const prebuilds = (list: typeof x64) =>
+      list
+        .find((entry) => entry.name === "node-pty")
+        ?.skip?.filter((path) => path.startsWith("prebuilds/"));
+    expect(prebuilds(arm64)).toContain("prebuilds/linux-x64");
+    expect(prebuilds(arm64)).not.toContain("prebuilds/linux-arm64");
+    expect(prebuilds(x64)).toContain("prebuilds/linux-arm64");
+    expect(prebuilds(x64)).not.toContain("prebuilds/linux-x64");
+    expect(prebuilds(arm64)).toHaveLength(5);
   });
 });
 
 describe("the manifest", () => {
   const fields = {
     version: "1.2.3",
+    arch: "x64" as const,
     node: "26.15.0",
     protocol: protocolMajor,
     entry: "lib/main.js",
@@ -250,6 +332,14 @@ describe("the manifest", () => {
     expect(readManifest(root)).toEqual(parseManifest(manifest));
     expect(verifyBundle(root, manifest)).toBeUndefined();
     expect(manifest).toMatchObject({ platform: "linux", arch: "x64", protocol: protocolMajor });
+  });
+
+  test("names the arch it is given and the newest migration's schema number", () => {
+    put(root, { "lib/main.js": "main" });
+    const manifest = writeManifest(root, { ...fields, arch: "arm64" });
+    expect(manifest.arch).toBe("arm64");
+    expect(manifest.database).toBe(latestVersion(migrations));
+    expect(readManifest(root).database).toBe(latestVersion(migrations));
   });
 
   test("a symbolic link in the bundle fails", () => {
@@ -325,6 +415,7 @@ describe("building the whole bundle", () => {
     const result = await buildServerBundle({
       checkout: checkoutRoot,
       outDir,
+      platform: "linux-x64",
       buildId: "abc123",
       node,
       cacheDir,
@@ -338,7 +429,9 @@ describe("building the whole bundle", () => {
       "node_modules",
       "package.json",
     ]);
-    expect(readdirSync(join(root, "dist", "bundle"))).toEqual(["linux-x64"]);
+    const tarball = `whaleshark-server-${result.version}-linux-x64.tar.gz`;
+    expect(result.tarball).toBe(join(root, "dist", "bundle", tarball));
+    expect(readdirSync(join(root, "dist", "bundle")).sort()).toEqual(["linux-x64", tarball]);
     expect(statSync(join(outDir, "node")).mode & 0o777).toBe(0o755);
     expect(statSync(join(outDir, "NODE-LICENSE")).mode & 0o777).toBe(0o644);
     expect(readFileSync(join(outDir, "NODE-LICENSE"), "utf8")).toBe("The licence");
@@ -351,8 +444,10 @@ describe("building the whole bundle", () => {
     const manifest = readManifest(outDir);
     expect(manifest).toMatchObject({
       version: result.version,
+      arch: "x64",
       node: version,
       protocol: protocolMajor,
+      database: latestVersion(migrations),
       entry: "lib/main.js",
     });
     expect(verifyBundle(outDir, manifest)).toBeUndefined();
@@ -375,7 +470,14 @@ describe("building the whole bundle", () => {
     put(outDir, { "old.txt": "old" });
     const node = runtimeIn(cacheDir);
     await expect(
-      buildServerBundle({ checkout: checkoutRoot, outDir, node, cacheDir, maxBytes: 1000 }),
+      buildServerBundle({
+        checkout: checkoutRoot,
+        outDir,
+        platform: "linux-x64",
+        node,
+        cacheDir,
+        maxBytes: 1000,
+      }),
     ).rejects.toThrow("over the limit of 1000");
     expect(readdirSync(join(root, "dist", "bundle"))).toEqual(["linux-x64"]);
     expect(readdirSync(outDir)).toEqual(["old.txt"]);
@@ -386,7 +488,7 @@ describe("building the whole bundle", () => {
     const outDir = join(root, "dist", "bundle", "linux-x64");
     const node = { ...runtimeIn(cacheDir), sha256: "0".repeat(64) };
     await expect(
-      buildServerBundle({ checkout: checkoutRoot, outDir, node, cacheDir }),
+      buildServerBundle({ checkout: checkoutRoot, outDir, platform: "linux-x64", node, cacheDir }),
     ).rejects.toThrow("not the pinned");
     expect(readdirSync(join(root, "dist", "bundle"))).toEqual([]);
   }, 60_000);

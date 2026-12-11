@@ -16,6 +16,8 @@ export interface OpenFileStat {
   ino: bigint;
   size: bigint;
   mtimeNs: bigint;
+  /** The permission bits, as `stat` gives them in `st_mode & 0o7777`. */
+  mode: number;
 }
 
 export interface OpenFile {
@@ -122,6 +124,7 @@ export const systemFiles: FilesSystem = {
           ino: stats.ino,
           size: stats.size,
           mtimeNs: stats.mtimeNs,
+          mode: Number(stats.mode & 0o7777n),
         };
       },
       read: async (buffer, offset, length, position) =>
