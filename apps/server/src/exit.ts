@@ -9,8 +9,17 @@ export const exitCode = {
   usage: 2,
   /** Another server holds the lock for the data folder. */
   locked: 3,
-  /** The data folder or the socket path cannot be used. */
+  /**
+   * The data folder, the socket path, the database files or the backups folder cannot be used, or
+   * a backup could not be written or checked.
+   */
   unusable: 4,
+  /** The database was written by a newer server. */
+  newer: 5,
+  /** A migration failed. The database is left at the version it had. */
+  migrationFailed: 6,
+  /** The database is damaged, or is not a Whaleshark database. */
+  damaged: 7,
 } as const;
 
 /** A failure that ends the process with a given exit code and a message for the log. */

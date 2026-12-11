@@ -1,11 +1,13 @@
 import { unlinkSync } from "node:fs";
 import { join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
 import { serverApp } from "./app.ts";
 import { ConnectionPool } from "./connections.ts";
 import { prepareDataDir } from "./data-dir.ts";
 import { ExitError, exitCode } from "./exit.ts";
 import { acquireLock } from "./lock.ts";
 import { log } from "./log.ts";
+import type { Migration } from "./migrations.ts";
 import { socketFileName } from "./paths.ts";
 import {
   checkSocketPathLength,
@@ -15,6 +17,7 @@ import {
   socketIdentity,
   type Listener,
 } from "./socket.ts";
+import { damagedDatabaseFailure, openStorage, stopSeen } from "./storage.ts";
 
 /** How often the server checks that its socket file is still the one it created. */
 const socketCheckMs = 1000;
@@ -23,10 +26,11 @@ const stopSignals = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
 type StopSignal = (typeof stopSignals)[number];
 
 /**
- * Runs the server in the foreground until a signal stops it. It never returns: the process
- * exits with code 0 after a clean stop, or with the code of the failure that ended it.
+ * Runs the server in the foreground until a signal stops it, with the given list of migrations.
+ * It never returns: the process exits with code 0 after a clean stop, or with the code of the
+ * failure that ended it.
  */
-export async function runServer(dataDir: string): Promise<never> {
+export async function runServer(dataDir: string, migrations: readonly Migration[]): Promise<never> {
   let running: Running | undefined;
   let pendingSignal: StopSignal | undefined;
   for (const signal of stopSignals) {
@@ -40,7 +44,7 @@ export async function runServer(dataDir: string): Promise<never> {
   process.on("SIGUSR1", () => {});
 
   log(`Starting the server, pid ${process.pid}, data folder ${dataDir}`);
-  const started = await start(dataDir).catch(fail);
+  const started = await start(dataDir, migrations, () => pendingSignal).catch(fail);
   running = started;
   if (pendingSignal) started.stop(pendingSignal);
   return new Promise<never>(() => {});
@@ -48,9 +52,11 @@ export async function runServer(dataDir: string): Promise<never> {
 
 /** Logs a failure and exits with its code. */
 export function fail(error: unknown): never {
-  if (error instanceof ExitError) {
-    log(error.message);
-    process.exit(error.exitCode);
+  const failure = error instanceof ExitError ? error : damagedDatabaseFailure(error);
+  if (failure) {
+    log(failure.message);
+    log(`Exiting with code ${failure.exitCode}`);
+    process.exit(failure.exitCode);
   }
   log(
     `Unexpected error: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`,
@@ -62,13 +68,29 @@ interface Running {
   stop(signal: StopSignal): void;
 }
 
-async function start(dataDir: string): Promise<Running> {
+async function start(
+  dataDir: string,
+  migrations: readonly Migration[],
+  pendingSignal: () => StopSignal | undefined,
+): Promise<Running> {
   const realDataDir = prepareDataDir(dataDir);
   const socketPath = join(realDataDir, socketFileName);
   checkSocketPathLength(socketPath);
   const uid = process.getuid?.();
   if (uid === undefined) throw new Error("The server runs only on Linux");
   const lock = await acquireLock(uid, realDataDir);
+  const stopRequested = () => pendingSignal() !== undefined;
+  const storage = await openStorage({ dataDir: realDataDir, uid, migrations, stopRequested });
+  const { db } = storage;
+  if (storage.stopped || (await stopSeen(stopRequested))) {
+    // A stop before the server listens: the database is at its old version or at the new one,
+    // and no socket is made.
+    log(`Stopping after ${pendingSignal() ?? "a signal"}, before listening`);
+    closeDatabase(db, storage.path);
+    lock.close();
+    log("Stopped");
+    process.exit(exitCode.stopped);
+  }
   await clearStaleSocket(socketPath, realDataDir);
   const pool = new ConnectionPool({ app: serverApp, log });
   const listener = await listen(socketPath, (socket) => pool.accept(socket));
@@ -85,6 +107,7 @@ async function start(dataDir: string): Promise<Running> {
     if (ours) return;
     // Exit without closing the listener: closing it would unlink whatever is at the path now.
     log(`The socket file ${socketPath} was removed or replaced, so the server stops`);
+    closeDatabase(db, storage.path);
     process.exit(exitCode.failed);
   }, socketCheckMs);
 
@@ -95,7 +118,7 @@ async function start(dataDir: string): Promise<Running> {
       stopping = true;
       log(`Stopping after ${signal}`);
       clearInterval(watch);
-      stopListener(listener, pool, socketPath, isOurs);
+      stopListener(listener, pool, socketPath, isOurs, () => closeDatabase(db, storage.path));
       lock.close();
       log("Stopped");
       process.exit(exitCode.stopped);
@@ -104,15 +127,28 @@ async function start(dataDir: string): Promise<Running> {
 }
 
 /**
+ * Closes the database, which leaves it consistent: SQLite checkpoints its log into the file and
+ * removes the `-wal` and `-shm` files.
+ */
+function closeDatabase(db: DatabaseSync, path: string): void {
+  try {
+    if (db.isOpen) db.close();
+  } catch (error) {
+    log(`Cannot close the database ${path} cleanly: ${String(error)}`);
+  }
+}
+
+/**
  * Stops accepting connections, says `bye` to every client that can take it, closes every open
- * connection and removes the socket file if it is still the one this server created. It all runs
- * in one turn of the event loop, so no connection is accepted once it begins.
+ * connection, closes the database and removes the socket file if it is still the one this server
+ * created. It all runs in one turn of the event loop, so no connection is accepted once it begins.
  */
 function stopListener(
   listener: Listener,
   pool: ConnectionPool,
   socketPath: string,
   isOurs: () => boolean,
+  closeStorage: () => void,
 ): void {
   let ours = false;
   try {
@@ -121,6 +157,7 @@ function stopListener(
     log(`Cannot check the socket file ${socketPath}: ${String(error)}`);
   }
   pool.stop();
+  closeStorage();
   if (!ours) {
     log(
       `The socket file ${socketPath} is no longer the one this server created, so it is left alone`,

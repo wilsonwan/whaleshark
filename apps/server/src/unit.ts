@@ -59,8 +59,10 @@ export interface UnitOptions {
 
 /**
  * The text of the user unit. It uses no directive newer than systemd 240. The server is restarted
- * two seconds after any exit but a clean stop (0) or a usage error (2), which means the unit itself
- * is wrong, and the start limit is off so it never stops retrying.
+ * two seconds after any exit but a clean stop (0), a usage error (2), which means the unit itself
+ * is wrong, a database written by a newer server (5), a failed migration (6) or a damaged or
+ * foreign database (7). Each of those needs a person or another server version, so a restart
+ * would only repeat it. The start limit is off so the server never stops retrying the others.
  */
 export function unitText({ nodePath, entryPath }: UnitOptions): string {
   const execStart = [
@@ -79,7 +81,7 @@ ExecStart=${execStart}
 WorkingDirectory=%h
 Restart=on-failure
 RestartSec=2
-RestartPreventExitStatus=2
+RestartPreventExitStatus=2 5 6 7
 KillSignal=SIGTERM
 TimeoutStopSec=10
 SyslogIdentifier=${journalTag}

@@ -1,5 +1,6 @@
 import { parseArgs } from "node:util";
 import { exitCode } from "./exit.ts";
+import type { Migration } from "./migrations.ts";
 import { resolveDataDir } from "./paths.ts";
 import { fail, runServer } from "./server.ts";
 import { defaultServiceContext, install, status, uninstall } from "./service.ts";
@@ -43,8 +44,11 @@ export function parseCommand(argv: readonly string[]): Command | { error: string
   return { name, dataDir };
 }
 
-/** Runs a command and ends the process with its exit code. */
-export async function runCli(argv: readonly string[]): Promise<void> {
+/** Runs a command, with the server's list of migrations, and ends the process with its exit code. */
+export async function runCli(
+  argv: readonly string[],
+  migrations: readonly Migration[],
+): Promise<void> {
   process.on("uncaughtException", fail);
   process.on("unhandledRejection", fail);
   const command = parseCommand(argv);
@@ -55,7 +59,7 @@ export async function runCli(argv: readonly string[]): Promise<void> {
   }
   switch (command.name) {
     case "run":
-      await runServer(resolveDataDir(command.dataDir));
+      await runServer(resolveDataDir(command.dataDir), migrations);
       break;
     case "install":
       process.exitCode = install(defaultServiceContext());

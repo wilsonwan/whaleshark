@@ -1,0 +1,43 @@
+import type { DatabaseSync } from "node:sqlite";
+import { applicationId } from "./database.ts";
+
+/**
+ * One step of the schema. Its body runs inside the transaction that applies every pending
+ * migration, and may run SQL and code against the open database. It never opens a file outside
+ * the database and never starts a process. Once merged into `first-version`, a migration is never
+ * edited, renumbered or removed: a change to the schema is a new migration.
+ */
+export interface Migration {
+  /** Its place in the list, from 1, without gaps. The database's version is the last one applied. */
+  number: number;
+  /** What it does, for the log. */
+  name: string;
+  run(db: DatabaseSync): void;
+}
+
+/** Every migration this server knows, in order. Fixed at build time. */
+export const migrations: readonly Migration[] = [
+  {
+    number: 1,
+    name: "mark the database as Whaleshark's",
+    run(db) {
+      db.exec(`PRAGMA application_id = ${applicationId}`);
+    },
+  },
+];
+
+/**
+ * The version a list brings a database to: the number of its last migration. It throws when the
+ * list is empty or its numbers do not run from 1 without gaps, which is a mistake in the code.
+ */
+export function latestVersion(list: readonly Migration[]): number {
+  if (list.length === 0) throw new Error("The list of migrations is empty");
+  list.forEach((migration, index) => {
+    if (migration.number !== index + 1) {
+      throw new Error(
+        `Migration ${migration.number} is at place ${index + 1} in the list: numbers must run from 1 without gaps`,
+      );
+    }
+  });
+  return list.length;
+}

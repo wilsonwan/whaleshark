@@ -1,0 +1,224 @@
+import { join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import {
+  backupsFolderName,
+  describeNewestBackup,
+  prepareBackupsFolder,
+  pruneBackups,
+  removeUnfinishedBackups,
+  writeBackup,
+} from "./backup.ts";
+import {
+  applicationId,
+  checkDatabaseFiles,
+  classifyDatabase,
+  createDatabaseFile,
+  databaseFileName,
+  databaseFiles,
+  isBusyError,
+  isDamageError,
+  isStorageError,
+  lockedMessage,
+  openDatabase,
+  readDatabaseInfo,
+  useWriteAheadLog,
+  type DatabaseInfo,
+} from "./database.ts";
+import { ExitError, exitCode, osReason } from "./exit.ts";
+import { log } from "./log.ts";
+import { runMigrations } from "./migrate.ts";
+import { latestVersion, type Migration } from "./migrations.ts";
+
+export interface StorageOptions {
+  /** The data folder, by its real path. The caller holds its lock. */
+  dataDir: string;
+  uid: number;
+  migrations: readonly Migration[];
+  /** Whether a stop signal has arrived. */
+  stopRequested: () => boolean;
+}
+
+/** The open database, and whether a stop signal ended the start before it was ready. */
+export interface Storage {
+  db: DatabaseSync;
+  path: string;
+  backupsFolder: string;
+  /** A stop signal arrived before the database reached the server's version. */
+  stopped: boolean;
+}
+
+/** Where the database is, for a message about a damaged database while the server runs. */
+let current: { path: string; backupsFolder: string } | undefined;
+
+/**
+ * Opens the database and brings it to the version of the last migration. It checks the files,
+ * opens the one connection, reads what the database is before writing anything, refuses one that
+ * is newer or not Whaleshark's, switches it to write-ahead logging and, when it is behind, backs
+ * it up and runs the pending migrations in one transaction.
+ */
+export async function openStorage(options: StorageOptions): Promise<Storage> {
+  const { dataDir, uid, migrations } = options;
+  const latest = latestVersion(migrations);
+  const files = databaseFiles(join(dataDir, databaseFileName));
+  const path = files.db;
+  const backupsFolder = join(dataDir, backupsFolderName);
+  const backupNote = () => describeNewestBackup(backupsFolder);
+
+  const existing = checkDatabaseFiles(files, uid, backupNote);
+  if (!existing.db) createDatabaseFile(path);
+
+  let db: DatabaseSync;
+  try {
+    db = openDatabase(path);
+  } catch (error) {
+    throw openFailure(error, path, `open the database ${path}`, backupNote);
+  }
+  const refuse = (error: unknown): never => {
+    // Closing would checkpoint a `-wal` file that was there before into the database file, so
+    // the connection is closed only when the database had no log beside it.
+    if (!existing.wal && !existing.shm) closeQuietly(db);
+    throw error;
+  };
+
+  let info: DatabaseInfo;
+  try {
+    info = readDatabaseInfo(db);
+  } catch (error) {
+    return refuse(openFailure(error, path, `read the database ${path}`, backupNote));
+  }
+  const kind = classifyDatabase(info, latest);
+  if (kind === "newer") {
+    refuse(
+      new ExitError(
+        exitCode.newer,
+        `The database ${path} is at version ${info.version}, which a newer server wrote. This server knows versions up to ${latest}, so it leaves the database alone and does not start`,
+      ),
+    );
+  }
+  if (kind === "foreign") {
+    refuse(
+      new ExitError(
+        exitCode.damaged,
+        `${path} is not a Whaleshark database (application_id ${info.applicationId}, user_version ${info.version}, ${info.tables} schema ${info.tables === 1 ? "entry" : "entries"}), so the server leaves it alone and does not start. ${backupNote()}`,
+      ),
+    );
+  }
+  log(
+    kind === "new"
+      ? `Opened the new database ${path}, at version 0`
+      : `Opened the database ${path}, at version ${info.version}`,
+  );
+  current = { path, backupsFolder };
+
+  try {
+    useWriteAheadLog(db, path);
+  } catch (error) {
+    throw openFailure(
+      error,
+      path,
+      `switch the database ${path} to write-ahead logging`,
+      backupNote,
+    );
+  }
+  const storage: Storage = { db, path, backupsFolder, stopped: false };
+  if (kind === "current") return storage;
+  try {
+    const stopped = await bringUpToDate({ ...options, db, path, backupsFolder, info });
+    return { ...storage, stopped };
+  } catch (error) {
+    // The database is ours and was left at its old version: closing it leaves it tidy. A damaged
+    // one is left as it is.
+    const damaged =
+      isDamageError(error) || (error instanceof ExitError && error.exitCode === exitCode.damaged);
+    if (!damaged) closeQuietly(db);
+    throw error;
+  }
+}
+
+/**
+ * Backs up a database that is behind, unless it is new, and runs the pending migrations. Returns
+ * true when a stop signal ended the start before the migrations ran.
+ */
+async function bringUpToDate(
+  options: StorageOptions & {
+    db: DatabaseSync;
+    path: string;
+    backupsFolder: string;
+    info: DatabaseInfo;
+  },
+): Promise<boolean> {
+  const { db, path, backupsFolder, info, uid, migrations, stopRequested } = options;
+  let note = "";
+  if (info.version > 0) {
+    if (await stopSeen(stopRequested)) return true;
+    prepareBackupsFolder(backupsFolder, uid);
+    removeUnfinishedBackups(backupsFolder);
+    const result = await writeBackup({
+      db,
+      dbPath: path,
+      folder: backupsFolder,
+      version: info.version,
+      applicationId,
+      stopRequested,
+    });
+    if (result.kind === "abandoned") return true;
+    pruneBackups(backupsFolder, result.path.slice(backupsFolder.length + 1));
+    note = `The backup ${result.path} is kept.`;
+  }
+  if (await stopSeen(stopRequested)) return true;
+  runMigrations({
+    db,
+    path,
+    pending: migrations.slice(info.version),
+    from: info.version,
+    backupNote: note,
+  });
+  return false;
+}
+
+/**
+ * Lets a stop signal that arrived while the server ran synchronous work reach its handler, then
+ * says whether one did.
+ */
+export async function stopSeen(stopRequested: () => boolean): Promise<boolean> {
+  await new Promise((resolve) => setImmediate(resolve));
+  return stopRequested();
+}
+
+/** The exit code and message for an error that says the database is damaged, or undefined. */
+export function damagedDatabaseFailure(error: unknown): ExitError | undefined {
+  if (!isDamageError(error)) return undefined;
+  const stack = error instanceof Error ? (error.stack ?? error.message) : String(error);
+  const where = current
+    ? `The database ${current.path} is damaged. ${describeNewestBackup(current.backupsFolder)}`
+    : "The database is damaged.";
+  return new ExitError(exitCode.damaged, `${where}\n${stack}`);
+}
+
+function openFailure(
+  error: unknown,
+  path: string,
+  what: string,
+  backupNote: () => string,
+): unknown {
+  if (error instanceof ExitError) return error;
+  if (isDamageError(error)) {
+    return new ExitError(
+      exitCode.damaged,
+      `Cannot ${what}: it is damaged or is not a database (${osReason(error)}), so the server leaves it alone and does not start. ${backupNote()}`,
+    );
+  }
+  if (isBusyError(error)) return new ExitError(exitCode.unusable, lockedMessage(what));
+  if (isStorageError(error)) {
+    return new ExitError(exitCode.unusable, `Cannot ${what}: ${osReason(error)}`);
+  }
+  return error;
+}
+
+function closeQuietly(db: DatabaseSync): void {
+  try {
+    db.close();
+  } catch {
+    // The server is exiting with the reason it refused the database.
+  }
+}

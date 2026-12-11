@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   encodeMessage,
   MessageReader,
@@ -84,6 +85,18 @@ export interface StartOptions {
 /** Starts a server command in the isolated environment. */
 export function startServer(args: readonly string[], options: StartOptions = {}): ServerProcess {
   return startProcess(serverArgs(args), options);
+}
+
+/** The entry that starts the server with a named test list of migrations. */
+const testEntryPath = fileURLToPath(new URL("./test-entry.ts", import.meta.url));
+
+/** Starts a server command through the test entry, with the named test list of migrations. */
+export function startTestServer(
+  list: string,
+  args: readonly string[],
+  options: StartOptions = {},
+): ServerProcess {
+  return startProcess(["--disable-sigusr1", testEntryPath, list, ...args], options);
 }
 
 /** Starts Node with the given arguments in the isolated environment. */

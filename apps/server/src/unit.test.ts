@@ -30,10 +30,13 @@ test("control characters are written as hexadecimal escapes", () => {
   expect(quoteExecArgument("a\nb\tc")).toBe(String.raw`"a\x0ab\x09c"`);
 });
 
-test("the unit restarts after any exit but 0 and 2, without a start limit", () => {
+test("the unit restarts after any exit but 0, 2, 5, 6 and 7, without a start limit", () => {
   const service = directives("Service");
+  // on-failure restarts after every code but 0, and after a signal other than a clean stop's.
   expect(service.get("Restart")).toBe("on-failure");
-  expect(service.get("RestartPreventExitStatus")).toBe("2");
+  const prevented = (service.get("RestartPreventExitStatus") ?? "").split(" ").map(Number);
+  expect(prevented.sort((a, b) => a - b)).toEqual([2, 5, 6, 7]);
+  for (const code of [1, 3, 4]) expect(prevented).not.toContain(code);
   expect(Number(service.get("RestartSec"))).toBeLessThan(5);
   expect(directives("Unit").get("StartLimitIntervalSec")).toBe("0");
 });
