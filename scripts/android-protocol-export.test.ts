@@ -1,0 +1,94 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import {
+  eventExamples,
+  messageExamples,
+  methodExamples,
+  protocolMajor,
+  sessionStates,
+} from "../packages/protocol/src/index.ts";
+import {
+  exportText,
+  maxExportBytes,
+  packageSource,
+  writeExport,
+} from "./android-protocol-export.ts";
+
+const entry = new URL("./android-protocol-examples.ts", import.meta.url);
+
+let root: string;
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "ws-protocol-export-"));
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+function runEntry(out: string): Buffer {
+  execFileSync(process.execPath, [entry.pathname, out]);
+  return readFileSync(out);
+}
+
+test("the export holds the major, the limits, the states and every example of every name", () => {
+  const exported = JSON.parse(exportText());
+  expect(exported.protocolMajor).toBe(protocolMajor);
+  expect(exported.limits).toEqual(packageSource.limits);
+  expect(exported.limits.maxFrameLength).toBe(16 * 1024 * 1024);
+  expect(exported.sessionStates).toEqual([...sessionStates]);
+  expect(Object.keys(exported.messages).sort()).toEqual(Object.keys(messageExamples).sort());
+  expect(Object.keys(exported.methods).sort()).toEqual(Object.keys(methodExamples).sort());
+  expect(Object.keys(exported.events).sort()).toEqual(Object.keys(eventExamples).sort());
+  expect(exported.messages).toEqual(JSON.parse(JSON.stringify(messageExamples)));
+  expect(exported.methods).toEqual(JSON.parse(JSON.stringify(methodExamples)));
+  expect(exported.events).toEqual(JSON.parse(JSON.stringify(eventExamples)));
+  expect(exported.items.length).toBeGreaterThan(0);
+  expect(exported.unknownItems.length).toBeGreaterThan(0);
+});
+
+test("the script writes the same bytes on every run, under the bound", () => {
+  const first = runEntry(join(root, "first.json"));
+  const second = runEntry(join(root, "second.json"));
+  expect(first.equals(second)).toBe(true);
+  expect(first.length).toBeGreaterThan(0);
+  expect(first.length).toBeLessThanOrEqual(maxExportBytes);
+  expect(JSON.parse(first.toString("utf8"))).toEqual(JSON.parse(exportText()));
+});
+
+test("an export over the bound fails and leaves no file", () => {
+  const out = join(root, "examples.json");
+  writeFileSync(out, "an older export");
+  const huge = { ...packageSource, items: ["x".repeat(maxExportBytes)] };
+  expect(() => writeExport(out, huge)).toThrow(/over the limit/);
+  expect(existsSync(out)).toBe(false);
+  expect(existsSync(`${out}.partial`)).toBe(false);
+});
+
+test("an export just under the bound is written", () => {
+  const out = join(root, "examples.json");
+  const base = Buffer.byteLength(exportText({ ...packageSource, items: [""] }));
+  const filler = "x".repeat(maxExportBytes - base);
+  writeExport(out, { ...packageSource, items: [filler] });
+  expect(readFileSync(out).length).toBe(maxExportBytes);
+});
+
+test("a name without examples fails the export", () => {
+  expect(() =>
+    exportText({ ...packageSource, events: { ...packageSource.events, "directory.changed": [] } }),
+  ).toThrow("directory.changed has no examples");
+  expect(() =>
+    exportText({
+      ...packageSource,
+      methods: { ...packageSource.methods, ping: { params: [{}], result: [] } },
+    }),
+  ).toThrow("ping has no examples");
+  expect(() => exportText({ ...packageSource, messages: { ...packageSource.messages, bye: [] } })).toThrow(
+    "bye has no examples",
+  );
+});
+
+test("the script fails loudly without its argument", () => {
+  expect(() => execFileSync(process.execPath, [entry.pathname], { stdio: "pipe" })).toThrow(
+    /Expected one argument/,
+  );
+});

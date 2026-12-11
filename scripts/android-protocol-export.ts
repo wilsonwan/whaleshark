@@ -1,0 +1,108 @@
+import { renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  eventExamples,
+  itemExamples,
+  maxAgentIdLength,
+  maxAppTextLength,
+  maxEntityIdLength,
+  maxEpochLength,
+  maxFeatureNameLength,
+  maxFeatures,
+  maxFrameLength,
+  maxFrameLengthBeforeHello,
+  maxMachineNameLength,
+  maxModeIdLength,
+  maxPathLength,
+  maxProjectNameLength,
+  maxProjectTrustLength,
+  maxRequestIdLength,
+  maxRequestKindLength,
+  messageExamples,
+  methodExamples,
+  protocolMajor,
+  sessionStates,
+  unknownItemExamples,
+} from "../packages/protocol/src/index.ts";
+
+/** The most bytes the export may hold. The examples are about 100 KiB. */
+export const maxExportBytes = 4 * 1024 * 1024;
+
+/** What the export holds, in the order it is written. */
+export interface ExportSource {
+  protocolMajor: number;
+  limits: Readonly<Record<string, number>>;
+  sessionStates: readonly string[];
+  messages: Readonly<Record<string, readonly unknown[]>>;
+  methods: Readonly<Record<string, { params: readonly unknown[]; result: readonly unknown[] }>>;
+  events: Readonly<Record<string, readonly unknown[]>>;
+  items: readonly unknown[];
+  unknownItems: readonly unknown[];
+}
+
+export const packageSource: ExportSource = {
+  protocolMajor,
+  limits: {
+    maxFrameLength,
+    maxFrameLengthBeforeHello,
+    maxFeatures,
+    maxFeatureNameLength,
+    maxAppTextLength,
+    maxEntityIdLength,
+    maxEpochLength,
+    maxMachineNameLength,
+    maxProjectNameLength,
+    maxPathLength,
+    maxProjectTrustLength,
+    maxModeIdLength,
+    maxAgentIdLength,
+    maxRequestKindLength,
+    maxRequestIdLength,
+  },
+  sessionStates,
+  messages: messageExamples,
+  methods: methodExamples,
+  events: eventExamples,
+  items: itemExamples,
+  unknownItems: unknownItemExamples,
+};
+
+/** The export as JSON text. Throws when a name has no examples or the text is over `maxExportBytes`. */
+export function exportText(source: ExportSource = packageSource): string {
+  const counts = [
+    ...Object.entries(source.messages).map(([name, list]) => [name, list.length] as const),
+    ...Object.entries(source.methods).map(
+      ([name, { params, result }]) => [name, Math.min(params.length, result.length)] as const,
+    ),
+    ...Object.entries(source.events).map(([name, list]) => [name, list.length] as const),
+  ];
+  for (const [name, count] of counts) {
+    if (count === 0) throw new Error(`${name} has no examples`);
+  }
+  const text = JSON.stringify({
+    protocolMajor: source.protocolMajor,
+    limits: source.limits,
+    sessionStates: source.sessionStates,
+    messages: source.messages,
+    methods: source.methods,
+    events: source.events,
+    items: source.items,
+    unknownItems: source.unknownItems,
+  });
+  const bytes = Buffer.byteLength(text);
+  if (bytes > maxExportBytes) {
+    throw new Error(`The export is ${bytes} bytes, over the limit of ${maxExportBytes}`);
+  }
+  return text;
+}
+
+/** Writes the export to `path` whole. When it fails, it throws and leaves no file at `path`. */
+export function writeExport(path: string, source: ExportSource = packageSource): void {
+  const partial = `${path}.partial`;
+  rmSync(path, { force: true });
+  try {
+    writeFileSync(partial, exportText(source));
+    renameSync(partial, path);
+  } finally {
+    rmSync(partial, { force: true });
+  }
+}
