@@ -9,14 +9,20 @@ class BuildRulesTest {
     private val androidRoot = File("..").canonicalFile
     private val catalog = androidRoot.resolve("gradle/libs.versions.toml")
 
+    private fun androidFiles(name: (String) -> Boolean) =
+        androidRoot
+            .walk()
+            .onEnter { it.name != "build" && !it.name.startsWith(".") }
+            .filter { it.isFile && name(it.name) }
+            .toList()
+
+    private fun buildFiles() = androidFiles { it.endsWith(".gradle.kts") }
+
+    private fun lintXmlFiles() = androidFiles { it == "lint.xml" }
+
     @Test
     fun everyVersionIsExact() {
-        val buildFiles =
-            androidRoot
-                .walk()
-                .onEnter { it.name != "build" && !it.name.startsWith(".") }
-                .filter { it.name.endsWith(".gradle.kts") }
-                .toList()
+        val buildFiles = buildFiles()
         assertTrue(
             buildFiles
                 .map { it.name }
@@ -52,6 +58,30 @@ class BuildRulesTest {
     }
 
     @Test
+    fun lintTurnsOffOnlyTheReleaseChecks() {
+        val overrides =
+            lintXmlFiles().flatMap { lintIssueOverrides(it.readText()) } +
+                buildFiles().flatMap { lintDslOverrides(it.readText()) }
+        assertEquals(releaseChecks, overrides.toSet())
+    }
+
+    @Test
+    fun anotherLintOverrideIsCaught() {
+        val lintXml = androidRoot.resolve("app/lint.xml").readText()
+        val planted =
+            lintXml.replace(
+                "</lint>",
+                """<issue id="UnusedResources" severity="ignore" /></lint>""",
+            )
+        assertEquals(releaseChecks + "UnusedResources", lintIssueOverrides(planted).toSet())
+        assertEquals(
+            listOf("disable"),
+            lintDslOverrides("""lint { disable += "UnusedResources" }"""),
+        )
+        assertEquals(listOf("baseline"), lintDslOverrides("""lint { baseline = file("b.xml") }"""))
+    }
+
+    @Test
     fun projectsCannotDeclareRepositories() {
         val settings = androidRoot.resolve("settings.gradle.kts").readText()
         assertTrue(settings.contains("repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS"))
@@ -63,6 +93,25 @@ class BuildRulesTest {
         assertTrue(metadata.contains("<verify-metadata>true</verify-metadata>"))
     }
 }
+
+private val releaseChecks =
+    setOf("AndroidGradlePluginVersion", "GradleDependency", "NewerVersionAvailable")
+private val lintIssue = Regex("""<issue\b[^>]*\bid\s*=\s*"([^"]*)"""")
+private val lintDslOverride =
+    Regex(
+        """\b(disable|enable|checkOnly|informational|error|fatal|warning|baseline|lintConfig|ignoreWarnings|ignoreTestSources|checkReleaseBuilds|quiet)\b\s*(?:\+=|=|\()"""
+    )
+
+fun lintIssueOverrides(lintXml: String): List<String> =
+    lintIssue.findAll(lintXml).flatMap { it.groupValues[1].split(',') }.map(String::trim).toList()
+
+fun lintDslOverrides(buildScript: String): List<String> =
+    lintDslOverride
+        .findAll(buildScript.substringAfter("lint {", "").substringBefore("}"))
+        .map {
+            it.groupValues[1]
+        }
+        .toList()
 
 private val catalogVersion = Regex("""(?m)^\s*[\w.-]+\s*=\s*"([^"\n]*)"""")
 private val declaredVersion = Regex("""\bversion\s*=?\s*\(?\s*"([^"\n]*)"""")
