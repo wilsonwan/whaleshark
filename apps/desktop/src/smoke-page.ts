@@ -159,9 +159,11 @@ export function panelButton(root: ParentNode, text: string): HTMLButtonElement |
 }
 
 export function ranCount(root: ParentNode, command: string): number {
-  return conversationParts(root, "button").filter((line) =>
-    line.getAttribute("aria-label")?.startsWith(`Ran ${command}`),
-  ).length;
+  const names = [
+    ...conversationParts(root, "button[aria-label]").map((line) => line.getAttribute("aria-label")),
+    ...conversationParts(root, ".sr-only").map((name) => name.textContent),
+  ];
+  return names.filter((name) => name?.startsWith(`Ran ${command}`)).length;
 }
 
 export function sessionRowCount(root: ParentNode): number {

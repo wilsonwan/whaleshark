@@ -351,6 +351,16 @@ test("the smoke check counts the command lines that ran", () => {
   expect(ranCount(page(line("Ran pnpm install")), "pnpm install")).toBe(0);
 });
 
+test("the smoke check counts a command line with no output, named by its hidden text", () => {
+  const quiet = (name: string) =>
+    `<article><div><span class="sr-only">${name}</span></div></article>`;
+  const root = page(
+    conversation(quiet("Ran pnpm run step-1, done, 0.5s") + quiet("Running pnpm run step-2")),
+  );
+  expect(ranCount(root, "pnpm run step-1")).toBe(1);
+  expect(ranCount(root, "pnpm run step-2")).toBe(0);
+});
+
 test("choosing opens a Select by a mouse press, then presses the option, and waits for the Select to say it is closed", async () => {
   const root = page(
     main(
