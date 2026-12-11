@@ -342,7 +342,8 @@ const minRemotePathLength = 4;
 
 const urlPattern = /[a-z][a-z0-9+.-]*:\/\/[^\s'"]+/gi;
 
-function withoutRemotes(text: string, urls: readonly string[]): string {
+/** The text with each of the remote's URLs, and any other URL, replaced by "the remote". */
+export function withoutRemotes(text: string, urls: readonly string[]): string {
   let result = text;
   const replaced = urls.filter((url) => url.length >= minRemotePathLength);
   for (const url of replaced.sort((a, b) => b.length - a.length)) {
@@ -576,14 +577,21 @@ async function useRemote(scene: Scene, remote: string): Promise<string> {
 }
 
 function authenticationFailure(stderr: string, remote: string): MethodError | undefined {
+  const message = authenticationMessage(stderr, remote);
+  if (message === undefined) return undefined;
+  return new MethodError(errorCode.authenticationFailed, message);
+}
+
+/**
+ * The message for people when Git's standard error says it could not sign in to the remote or
+ * did not trust its SSH host key, else undefined.
+ */
+export function authenticationMessage(stderr: string, remote: string): string | undefined {
   const kind = authenticationPhrases.find(([phrase]) => stderr.includes(phrase))?.[1];
   if (kind === undefined) return undefined;
-  return new MethodError(
-    errorCode.authenticationFailed,
-    kind === "host-key"
-      ? `The SSH host key of ${name(remote)} is not trusted on this machine. Connect once with ssh in a terminal to check it.`
-      : `Git could not sign in to ${name(remote)}. Set up a credential helper or an SSH key that works without a prompt on this machine, then try again.`,
-  );
+  return kind === "host-key"
+    ? `The SSH host key of ${name(remote)} is not trusted on this machine. Connect once with ssh in a terminal to check it.`
+    : `Git could not sign in to ${name(remote)}. Set up a credential helper or an SSH key that works without a prompt on this machine, then try again.`;
 }
 
 async function pushFailure(
