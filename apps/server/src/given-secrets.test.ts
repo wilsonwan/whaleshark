@@ -217,7 +217,7 @@ describe("the end of a text that could be the start of a value", () => {
     expect(new GivenSecrets().heldTail("tok-4f")).toBe(0);
   });
 
-  test("is left out of every string of the content, except a kind, a state or an id", () => {
+  test("is left out of the output of a tool, and of no other field", () => {
     const content: ItemContent = {
       kind: "tool",
       tool: {
@@ -233,18 +233,29 @@ describe("the end of a text that could be the start of a value", () => {
     const secrets = holding(value);
     expect(secrets.withheld(content)).toEqual({
       ...content,
-      tool: { ...content.tool, command: "echo ", output: "TOKEN=" },
-    });
-    expect(holding("toolbox", "running-late").withheld(content)).toMatchObject({
-      kind: "tool",
-      status: "running",
+      tool: { ...content.tool, output: "TOKEN=" },
     });
     expect((content as { tool: { output: string } }).tool.output).toBe("TOKEN=tok-4f");
   });
 
-  test("returns the content itself when nothing is held", () => {
+  test("is left out of the text of a message or thinking, and of no other field", () => {
+    const secrets = holding("Fake agent-0", "model-x1");
+    const message: ItemContent = {
+      kind: "agent",
+      author: "Fake agent",
+      model: "model-x",
+      text: "from Fake",
+      streaming: true,
+    };
+    expect(secrets.withheld(message)).toEqual({ ...message, text: "from " });
+    const thinking: ItemContent = { kind: "thinking", text: "so model-", streaming: true };
+    expect(secrets.withheld(thinking)).toEqual({ ...thinking, text: "so " });
+  });
+
+  test("returns the content itself when nothing is held, or when it has no text that grows", () => {
     const content: ItemContent = { kind: "notice", text: "tok-4f" };
     expect(new GivenSecrets().withheld(content)).toBe(content);
+    expect(holding(value).withheld(content)).toBe(content);
   });
 });
 

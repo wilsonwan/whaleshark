@@ -99,7 +99,7 @@ export class GivenSecrets {
    */
   scrubContent(content: ItemContent): ItemContent {
     if (this.#forms.length === 0) return content;
-    return this.#mapStrings(content, (text) => this.scrub(text)) as ItemContent;
+    return this.#scrubValue(content) as ItemContent;
   }
 
   /**
@@ -124,25 +124,30 @@ export class GivenSecrets {
   }
 
   /**
-   * The content with the end of every string that could be the start of a held value left out,
-   * except keys and fields that name a kind, a state or an id. The text left out is the text
-   * `heldTail` counts.
+   * The content with the end of the text that grows, an agent's or thinking's text or a tool's
+   * output, left out where it could be the start of a held value. The text left out is the text
+   * `heldTail` counts. Every other field, and every other kind, is returned as it is.
    */
   withheld(content: ItemContent): ItemContent {
     if (this.#forms.length === 0) return content;
-    return this.#mapStrings(content, (text) =>
-      text.slice(0, text.length - this.heldTail(text)),
-    ) as ItemContent;
+    const cut = (text: string) => text.slice(0, text.length - this.heldTail(text));
+    if (content.kind === "agent" || content.kind === "thinking") {
+      return { ...content, text: cut(content.text) };
+    }
+    if (content.kind === "tool" && "output" in content.tool && content.tool.output !== null) {
+      return { ...content, tool: { ...content.tool, output: cut(content.tool.output) } };
+    }
+    return content;
   }
 
-  #mapStrings(value: unknown, change: (text: string) => string): unknown {
-    if (typeof value === "string") return change(value);
-    if (Array.isArray(value)) return value.map((each) => this.#mapStrings(each, change));
+  #scrubValue(value: unknown): unknown {
+    if (typeof value === "string") return this.scrub(value);
+    if (Array.isArray(value)) return value.map((each) => this.#scrubValue(each));
     if (typeof value !== "object" || value === null) return value;
     return Object.fromEntries(
       Object.entries(value).map(([key, each]) => [
         key,
-        typeof each === "string" && structural.has(key) ? each : this.#mapStrings(each, change),
+        typeof each === "string" && structural.has(key) ? each : this.#scrubValue(each),
       ]),
     );
   }

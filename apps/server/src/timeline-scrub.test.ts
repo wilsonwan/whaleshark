@@ -214,7 +214,7 @@ describe("a version of an item that is still growing", () => {
     const { timeline, now } = fixture;
     timeline.add("a", agentText("The token is tok-4f9a"), now());
     timeline.flush();
-    expect(fixture.parsed()[0]).toMatchObject({ text: "The token is " });
+    expect(fixture.parsed()[0]).toMatchObject({ author: "Fake agent", text: "The token is " });
     timeline.append("a", "2c7e, thanks", now());
     timeline.commit(() => timeline.settle(now(), undefined));
     expect(texts(fixture)).toEqual(["The token is ", `The token is ${secretMark}, thanks`]);
