@@ -1,5 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
+import { noCapabilities } from "../sessions/data";
 import { App } from "../App";
 import { getDraft } from "../composer/drafts";
 import { showView } from "../history/history";
@@ -28,6 +29,7 @@ const agent = (
   version: null,
   message: state === "ready" ? null : (message ?? `${id} cannot run`),
   modes,
+  capabilities: noCapabilities,
 });
 
 const quiet: MockOptions = { agent: { reply: () => [], followUp: () => [] } };

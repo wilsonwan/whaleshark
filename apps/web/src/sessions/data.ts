@@ -73,6 +73,25 @@ export interface TimelineListener {
 /** `unknown` stands for any state this app does not know. Only `ready` can run. */
 export type AgentState = "ready" | "missing" | "outdated" | "signed-out" | "unknown";
 
+/** What an agent can do beyond what every agent does. */
+export interface AgentCapabilities {
+  /** It can take a message during a turn. */
+  steer: boolean;
+  /** It offers a choice of model. */
+  models: boolean;
+  /** It can compact its conversation on request. */
+  compact: boolean;
+  /** It reports how full its context is. */
+  contextUsage: boolean;
+}
+
+export const noCapabilities: AgentCapabilities = {
+  steer: false,
+  models: false,
+  compact: false,
+  contextUsage: false,
+};
+
 export interface Agent {
   id: string;
   name: string;
@@ -82,6 +101,41 @@ export interface Agent {
   message: string | null;
   /** The modes it offers now, in ladder order. Null when the source does not say. */
   modes: readonly OfferedMode[] | null;
+  /** All false when the source does not say. */
+  capabilities: AgentCapabilities;
+}
+
+/**
+  How a send is delivered. With no turn running, each starts one. While a turn runs, `start`
+  fails as busy, `steer` hands the message to the running turn, and `queue` adds a follow-up.
+*/
+export type Delivery = "start" | "steer" | "queue";
+
+/**
+  An entry of a session's queue. A `steer` entry was handed to the running turn and not yet
+  taken; a `follow-up` waits for a turn to end. `unknown` is a kind this app does not know.
+*/
+export interface QueueEntry {
+  id: string;
+  kind: "steer" | "follow-up" | "unknown";
+  text: string;
+  /** When the user sent it, in milliseconds since the epoch. */
+  at: number;
+}
+
+export interface ThinkingLevel {
+  id: string;
+  name: string;
+}
+
+export interface Model {
+  id: string;
+  name: string;
+  description: string | null;
+  /** Whether the agent runs it when no model is chosen. */
+  isDefault: boolean;
+  /** From the least thinking to the most. */
+  levels: readonly ThinkingLevel[];
 }
 
 export interface StartRequest {
@@ -91,6 +145,10 @@ export interface StartRequest {
   text: string;
   /** Null to let the source choose, as for an agent that offers no modes. */
   mode: PermissionMode | null;
+  /** Null for the agent's default. */
+  model: string | null;
+  /** Null for the model's default. Always null when `model` is. */
+  thinkingLevel: string | null;
 }
 
 /**
@@ -125,11 +183,21 @@ export interface SessionSource {
   markRead: (id: string) => Promise<void>;
   markUnread: (id: string) => Promise<void>;
 
+  /** Sends the user's message to the session's agent, delivered as `delivery` says. */
+  send: (session: string, text: string, delivery: Delivery) => Promise<Outcome<void>>;
+  /** The session's queue, oldest first. */
+  queue: (session: string) => Promise<Outcome<readonly QueueEntry[]>>;
+  /** Removes a follow-up from the session's queue. */
+  unqueue: (session: string, entry: string) => Promise<Outcome<void>>;
+  /** The agent's models, in the agent's order. */
+  listModels: (agent: string) => Promise<Outcome<readonly Model[]>>;
   /**
-    Sends the user's message to the session's agent. The source adds the message and starts a
-    reply. The mock source ignores a send while the session is working or needs the user.
+    Switches the session's model and thinking level together. Resolves once the source has
+    switched; the new values reach the UI through a change.
   */
-  send: (session: string, text: string) => Promise<Outcome<void>>;
+  setModel: (session: string, model: string | null, level: string | null) => Promise<Outcome<void>>;
+  /** Starts a turn that compacts the session's conversation. Resolves once it has started. */
+  compact: (session: string) => Promise<Outcome<void>>;
   /** Stops the reply that is running. The mock source ignores it unless one is running. */
   stop: (session: string) => Promise<Outcome<void>>;
   /**

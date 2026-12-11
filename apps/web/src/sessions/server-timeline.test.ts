@@ -371,7 +371,7 @@ describe("timeline actions", () => {
 
   test("send and stop call their methods", async () => {
     const { fake, source } = await live();
-    const sent = source.send("s1", "Hello");
+    const sent = source.send("s1", "Hello", "start");
     const stopped = source.stop("s1");
     expect(fake.requests.slice(-2)).toEqual([
       expect.objectContaining({
@@ -388,7 +388,7 @@ describe("timeline actions", () => {
 
   test("a server error, and each failure of the app's own, becomes a failure with its message", async () => {
     const { fake, source } = await live();
-    const busy = source.send("s1", "Hello");
+    const busy = source.send("s1", "Hello", "start");
     fake.replyTo("sessions.send", {
       outcome: "error",
       code: "busy",
@@ -400,7 +400,7 @@ describe("timeline actions", () => {
     });
     for (const reason of ["not_connected", "connection_lost", "timeout", "invalid"] as const) {
       const outcome: RequestOutcome = { outcome: "failure", reason };
-      const sent = source.send("s1", "Hello");
+      const sent = source.send("s1", "Hello", "start");
       fake.replyTo("sessions.send", outcome);
       expect(await sent).toEqual({ ok: false, failure: { message: appFailures[reason] } });
       const stopped = source.stop("s1");

@@ -260,6 +260,10 @@ function build(
     snoozedUntil: draft.snoozed === undefined ? null : start + draft.snoozed,
     archivedAt: draft.archived === undefined ? null : start - draft.archived,
     lastActivity: start - draft.activity,
+    queue: { count: 0, version: 0 },
+    model: null,
+    thinkingLevel: null,
+    context: null,
   };
   if (draft.state === "needs-you") {
     const [request, ago] = sampleRequests[draft.id]!;

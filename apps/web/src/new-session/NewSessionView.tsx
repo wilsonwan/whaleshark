@@ -109,7 +109,14 @@ export function NewSessionView() {
   const send = () => {
     if (!canStart) return;
     clearFailure(newSessionKey);
-    void startNewSession(source, { project, agent, text: message, mode }).then((outcome) => {
+    void startNewSession(source, {
+      project,
+      agent,
+      text: message,
+      mode,
+      model: null,
+      thinkingLevel: null,
+    }).then((outcome) => {
       if (outcome?.outcome === "not-started") reload();
     });
   };

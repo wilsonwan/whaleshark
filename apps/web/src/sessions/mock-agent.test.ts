@@ -38,7 +38,7 @@ const last = <T>(list: readonly T[]) => list.at(-1)!;
 /** Sends a message to an idle session and plays the reply until it ends or asks. */
 async function reply(text: string, sessions?: Session[]) {
   const context = setUp(sessions);
-  await context.source.send("a", text);
+  await context.source.send("a", text, "start");
   await playOut();
   return context;
 }
@@ -64,7 +64,7 @@ describe("send", () => {
       session("a", { state: "done", snoozedUntil: T0 + minute, archivedAt: T0 - minute }),
     ]);
     vi.setSystemTime(T0 + 5000);
-    await source.send("a", "Hello there");
+    await source.send("a", "Hello there", "start");
     expect(entry()).toMatchObject({
       state: "working",
       lastActivity: T0 + 5000,
@@ -76,7 +76,7 @@ describe("send", () => {
 
   test("the reply starts about 500ms later", async () => {
     const { source, timeline } = setUp();
-    await source.send("a", "Hello");
+    await source.send("a", "Hello", "start");
     await vi.advanceTimersByTimeAsync(replyDelay - 1);
     expect(kinds(await timeline())).toEqual(["user"]);
     await vi.advanceTimersByTimeAsync(1);
@@ -87,7 +87,7 @@ describe("send", () => {
     for (const busy of [session("a", { state: "working" }), needing("a")]) {
       const { source, entry, timeline } = setUp([busy]);
       const before = entry();
-      await source.send("a", "Hello");
+      await source.send("a", "Hello", "start");
       await playOut();
       expect(entry()).toBe(before);
       expect(await timeline()).toEqual([]);
@@ -97,7 +97,7 @@ describe("send", () => {
   test("works from done, idle, stopped and error", async () => {
     for (const state of ["done", "idle", "stopped", "error"] as const) {
       const { source, entry } = setUp([session("a", { state })]);
-      await source.send("a", "Hello");
+      await source.send("a", "Hello", "start");
       expect(entry()?.state).toBe("working");
     }
   });
@@ -129,7 +129,7 @@ describe("stop", () => {
 
   test("ends the reply: streaming stops, a running tool is cancelled, and a stopped turn end follows", async () => {
     const { source, entry, timeline } = setUp(undefined, undefined, slowAgent);
-    await source.send("a", "Go");
+    await source.send("a", "Go", "start");
     await vi.advanceTimersByTimeAsync(300);
     await source.stop("a");
     const items = await timeline();
@@ -146,7 +146,7 @@ describe("stop", () => {
 
   test("before the reply's first text, adds no agent message", async () => {
     const { source, timeline } = setUp(undefined, undefined, slowAgent);
-    await source.send("a", "Go");
+    await source.send("a", "Go", "start");
     await vi.advanceTimersByTimeAsync(50);
     await source.stop("a");
     expect(kinds(await timeline())).toEqual(["user", "turn-end"]);
@@ -156,7 +156,7 @@ describe("stop", () => {
     "just after the %s reply starts, leaves no empty agent message",
     async (text) => {
       const { source, timeline } = setUp();
-      await source.send("a", text);
+      await source.send("a", text, "start");
       await vi.advanceTimersByTimeAsync(replyDelay + 10);
       await source.stop("a");
       const items = await timeline();
@@ -295,7 +295,7 @@ describe("the scripted agent", () => {
       if (item?.kind !== "thinking") throw new Error("No thinking");
       return item;
     };
-    await source.send("a", "Hello");
+    await source.send("a", "Hello", "start");
     await vi.advanceTimersByTimeAsync(replyDelay);
     const first = await thinking();
     expect(first.streaming).toBe(true);
@@ -325,7 +325,7 @@ describe("the scripted agent", () => {
         time: T0,
       },
     ]);
-    await source.send("a", "Hello");
+    await source.send("a", "Hello", "start");
     await playOut();
     expect(last(await timeline())).toMatchObject({ author: "Codex", model: "gpt" });
   });
@@ -492,7 +492,7 @@ describe("the scripted agent", () => {
         followUp: () => [],
       },
     });
-    await source.send("a", "hi");
+    await source.send("a", "hi", "start");
     await playOut();
     expect(last(await timeline())).toMatchObject({ text: "Echo hi" });
     expect(entry()?.state).toBe("idle");
@@ -525,7 +525,7 @@ describe("the scripted agent", () => {
         followUp: () => [],
       },
     });
-    await source.send("a", "go");
+    await source.send("a", "go", "start");
     await playOut();
     await source.answer("a", "q", { kind: "approval", choice: "deny" });
     await playOut();

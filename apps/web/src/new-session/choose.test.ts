@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
+import { noCapabilities } from "../sessions/data";
 import type { Agent, AgentState } from "../sessions/data";
 import { project } from "../test/sessions";
 import { startingAgent, startingProject } from "./choose";
@@ -10,6 +11,7 @@ const agent = (id: string, state: AgentState = "ready"): Agent => ({
   version: null,
   message: state === "ready" ? null : "Not ready",
   modes: null,
+  capabilities: noCapabilities,
 });
 
 describe("the starting project", () => {

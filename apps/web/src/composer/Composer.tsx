@@ -42,7 +42,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
     clearFailure(id);
     field.current?.focus();
     onSent();
-    void source.send(id, message).then((outcome) => {
+    void source.send(id, message, "start").then((outcome) => {
       if (outcome.ok) return;
       showFailure(id, outcome.failure.message);
       if (getDraft(id) === "") change(message);

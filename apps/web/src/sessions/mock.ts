@@ -17,6 +17,7 @@ import {
 import type {
   Agent,
   ConnectionStatus,
+  Delivery,
   MachineSettings,
   SettingsChange,
   SessionSource,
@@ -26,6 +27,7 @@ import type {
   StartRequest,
   TimelineListener,
 } from "./data";
+import { noCapabilities } from "./data";
 import { mockAgent, type MockAgent, type ReplyContext } from "./mock-agent";
 import { folder, maxProjects, mockFolders, projectNameFor, type FolderTree } from "./mock-folders";
 import type { Project, Session, SessionState } from "./model";
@@ -135,6 +137,7 @@ export const sampleAgents: readonly Agent[] = [
       { mode: "auto", enforcedBy: "agent" },
       { mode: "full-access", enforcedBy: "agent" },
     ],
+    capabilities: noCapabilities,
   },
   {
     id: "sample-careful",
@@ -147,6 +150,7 @@ export const sampleAgents: readonly Agent[] = [
       { mode: "accept-edits", enforcedBy: "agent" },
       { mode: "full-access", enforcedBy: "app" },
     ],
+    capabilities: noCapabilities,
   },
   {
     id: "sample-missing",
@@ -155,6 +159,7 @@ export const sampleAgents: readonly Agent[] = [
     version: null,
     message: "The sample agent is not installed. Install it, then try again.",
     modes: null,
+    capabilities: noCapabilities,
   },
   {
     id: "sample-outdated",
@@ -163,6 +168,7 @@ export const sampleAgents: readonly Agent[] = [
     version: "0.1.0",
     message: "The sample agent is too old. Update it, then try again.",
     modes: null,
+    capabilities: noCapabilities,
   },
   {
     id: "sample-signed-out",
@@ -171,6 +177,7 @@ export const sampleAgents: readonly Agent[] = [
     version: "1.0.0",
     message: "No one is signed in to the sample agent. Sign in, then try again.",
     modes: null,
+    capabilities: noCapabilities,
   },
   {
     id: "sample-unknown",
@@ -179,6 +186,7 @@ export const sampleAgents: readonly Agent[] = [
     version: null,
     message: "The sample agent's state could not be checked. Try again in a moment.",
     modes: null,
+    capabilities: noCapabilities,
   },
 ];
 
@@ -438,8 +446,9 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   }
 
   const done = Promise.resolve(ok(undefined));
+  const notYet = () => Promise.resolve(failed<never>("Not built yet"));
 
-  function send(session: string, text: string): Promise<Outcome<void>> {
+  function send(session: string, text: string, _delivery: Delivery): Promise<Outcome<void>> {
     const entry = find(session);
     if (!entry || entry.state === "working" || entry.state === "needs-you") return done;
     const context = replyContext(session);
@@ -503,10 +512,14 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
           snoozedUntil: null,
           archivedAt: null,
           lastActivity: Date.now(),
+          queue: { count: 0, version: 0 },
+          model: null,
+          thinkingLevel: null,
+          context: null,
         },
       ],
     });
-    void send(id, text);
+    void send(id, text, "start");
     return Promise.resolve({ outcome: "started", session: id });
   }
 
@@ -666,6 +679,11 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     markRead: (id) => update(id, (session) => ({ ...session, unread: false })),
     markUnread: (id) => update(id, (session) => ({ ...session, unread: true })),
     send,
+    queue: notYet,
+    unqueue: notYet,
+    listModels: notYet,
+    setModel: notYet,
+    compact: notYet,
     stop,
     answer,
     requestDetails,

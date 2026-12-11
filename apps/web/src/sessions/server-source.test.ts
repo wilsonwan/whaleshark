@@ -485,7 +485,14 @@ describe("agents and starting a session", () => {
       },
     },
   });
-  const request = { project: "p1", agent: "claudecode", text: "Hello", mode: null };
+  const request = {
+    project: "p1",
+    agent: "claudecode",
+    text: "Hello",
+    mode: null,
+    model: null,
+    thinkingLevel: null,
+  };
 
   test("listing agents sends agents.list and maps every field, an unknown state to unknown", async () => {
     const { fake, source } = await connected();
@@ -956,7 +963,14 @@ describe("answering and the other actions", () => {
 
   test("starting passes the mode when there is one, and leaves it out when null", async () => {
     const withMode = await call((source) =>
-      source.startSession({ project: "p1", agent: "fake", text: "Hi", mode: "ask" }),
+      source.startSession({
+        project: "p1",
+        agent: "fake",
+        text: "Hi",
+        mode: "ask",
+        model: null,
+        thinkingLevel: null,
+      }),
     );
     expect(withMode.fake.requests[0]!.params).toEqual({
       project: "p1",
@@ -964,7 +978,14 @@ describe("answering and the other actions", () => {
       mode: "ask",
     });
     const without = await call((source) =>
-      source.startSession({ project: "p1", agent: "fake", text: "Hi", mode: null }),
+      source.startSession({
+        project: "p1",
+        agent: "fake",
+        text: "Hi",
+        mode: null,
+        model: null,
+        thinkingLevel: null,
+      }),
     );
     expect(without.fake.requests[0]!.params).toEqual({ project: "p1", agent: "fake" });
   });

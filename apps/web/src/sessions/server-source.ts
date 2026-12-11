@@ -29,6 +29,7 @@ import type {
   StartRequest,
   TimelineListener,
 } from "./data";
+import { noCapabilities } from "./data";
 import type { Project, Session, SessionState } from "./model";
 import { appFailures, checkName, checkPath, failed, ok, type Outcome } from "./project-actions";
 import { requestDetails, timelineItem } from "./server-items";
@@ -98,6 +99,10 @@ function sessionOf({ id, data }: SessionEntity): Session {
     snoozedUntil: null,
     archivedAt: null,
     lastActivity: data.lastActivity,
+    queue: data.queue ?? { count: 0, version: 0 },
+    model: data.model ?? null,
+    thinkingLevel: data.thinkingLevel ?? null,
+    context: data.context ?? null,
   };
   if (data.state === "needs-you") {
     if (!data.request) return { ...fields, state: "working" };
@@ -384,6 +389,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
   });
 
   const noSessions = () => Promise.reject(new Error(noSessionsYet));
+  const notYet = () => Promise.resolve(failed<never>("Not built yet"));
 
   /** Calls a method, and turns its outcome into the action's. */
   async function call<M extends MethodName, T>(
@@ -500,7 +506,13 @@ export function createServerSource(server: DesktopServer): ServerSource {
     unarchive: noSessions,
     markRead: noSessions,
     markUnread: noSessions,
-    send: (session, text) => call("sessions.send", { session, text }, () => undefined),
+    send: (session, text, delivery) =>
+      call("sessions.send", { session, text, delivery }, () => undefined),
+    queue: notYet,
+    unqueue: notYet,
+    listModels: notYet,
+    setModel: notYet,
+    compact: notYet,
     stop: (session) => call("sessions.stop", { session }, () => undefined),
     answer: (session, request, answer) => {
       if (answer.kind === "secret") return Promise.resolve(failed(noSecretsYet));
@@ -571,13 +583,21 @@ export function createServerSource(server: DesktopServer): ServerSource {
     },
     listAgents: () =>
       call("agents.list", {}, ({ agents }) =>
-        agents.map(({ id, name, state, version, message, permissionModes }) => ({
+        agents.map(({ id, name, state, version, message, permissionModes, capabilities }) => ({
           id,
           name,
           state: Object.hasOwn(agentStates, state) ? agentStates[state]! : "unknown",
           version,
           message,
           modes: permissionModes ?? null,
+          capabilities: capabilities
+            ? {
+                steer: capabilities.steer,
+                models: capabilities.models,
+                compact: capabilities.compact,
+                contextUsage: capabilities.contextUsage,
+              }
+            : noCapabilities,
         })),
       ),
     startSession,
