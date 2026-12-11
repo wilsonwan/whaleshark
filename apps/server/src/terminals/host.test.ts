@@ -1,7 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { connect } from "node:net";
+import { connect, createServer } from "node:net";
 import { join } from "node:path";
 import headless from "@xterm/headless";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
@@ -311,6 +311,22 @@ describe("the terminal host", () => {
       alternate: false,
       offset: connection.received(terminal.number),
     });
+  });
+
+  test("a host that ends leaves alone a socket another host bound in its place", async () => {
+    const connection = await connectHost();
+    const path = join(dataDir, terminalsSocketName);
+    rmSync(path);
+    const newer = createServer();
+    await new Promise<void>((resolve) => newer.listen(path, resolve));
+    try {
+      connection.send({ type: "stop" });
+      await until(() => connection.closed, "the host to end");
+      await until(() => host?.exitCode !== null, "the host to exit");
+      expect(existsSync(path)).toBe(true);
+    } finally {
+      await new Promise((resolve) => newer.close(resolve));
+    }
   });
 
   test("a server of this version adopts the terminals a host holds", async () => {

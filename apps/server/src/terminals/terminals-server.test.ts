@@ -163,6 +163,28 @@ describe("terminals on the server", () => {
     );
   });
 
+  test("a host whose terminal prints without end is adopted after a restart", async () => {
+    let server = await startTerminalServer();
+    let client = await terminalClient();
+    const project = await addProject(client, folder);
+    const terminal = await createTerminal(client, { project });
+    await attach(client, terminal.id, 1);
+    client.counted.add(1);
+    await input(client, terminal.id, "flood\r");
+    await until(() => client.received(1) > 1024 * 1024, "the flood to arrive");
+    await stop(server);
+    server = await startTerminalServer();
+    await server.waitForLog(/Adopted the terminal host, pid \d+, with 1 terminals/);
+    client = await terminalClient();
+    expect((await client.client.call("terminals.list", {})).terminals).toMatchObject([
+      { id: terminal.id, state: "running" },
+    ]);
+    await client.client.call("terminals.attach", { terminal: terminal.id, transfer: 1 });
+    client.counted.add(1);
+    const after = client.received(1);
+    await until(() => client.received(1) > after + 1024 * 1024, "the flood after the restart");
+  });
+
   test("a host of another protocol is stopped with its terminals, and a create starts a new one", async () => {
     mkdirSync(dataDir, { mode: 0o700 });
     const host = startHost(dataDir, { HOME: home, PATH: "/usr/bin:/bin" }, 2);

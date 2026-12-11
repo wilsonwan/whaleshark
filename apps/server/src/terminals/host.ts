@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { accessSync, chmodSync, constants, statSync, unlinkSync } from "node:fs";
+import { accessSync, chmodSync, constants, lstatSync, statSync, unlinkSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -73,6 +73,7 @@ export class TerminalHost {
   #idleTimer: unknown;
   #flushing = false;
   #ending = false;
+  #socketInode: number | undefined;
 
   constructor(options: HostOptions) {
     this.#options = options;
@@ -96,6 +97,7 @@ export class TerminalHost {
       this.#server = await this.#bind();
     }
     chmodSync(this.#socketPath, 0o600);
+    this.#socketInode = lstatSync(this.#socketPath).ino;
     this.#options.log(`Started the terminal host, pid ${process.pid}`);
     this.#checkIdle();
   }
@@ -107,13 +109,24 @@ export class TerminalHost {
     this.#clock.clearTimeout(this.#idleTimer);
     this.#options.log(`Ending the terminal host ${reason}, with ${this.#terminals.size} terminals`);
     for (const terminal of this.#terminals.values()) terminal.stopTimers();
-    this.#server?.close();
-    try {
-      unlinkSync(this.#socketPath);
-    } catch {
-      // Already gone.
+    if (this.#ownsSocket()) {
+      this.#server?.close();
+      try {
+        unlinkSync(this.#socketPath);
+      } catch {
+        // Already gone.
+      }
     }
     this.#options.exit(0);
+  }
+
+  /** Whether the socket file is still the one this host bound, and not a newer host's. */
+  #ownsSocket(): boolean {
+    try {
+      return lstatSync(this.#socketPath).ino === this.#socketInode;
+    } catch {
+      return false;
+    }
   }
 
   #bind(): Promise<Server> {
@@ -144,12 +157,15 @@ export class TerminalHost {
       this.#options.log("The server disconnected");
     });
     socket.write(preamble);
-    this.#send({
-      type: "hello",
-      hostProtocol: this.#version,
-      pid: process.pid,
-      terminals: this.#records(),
-    });
+    socket.write(
+      encodeHostMessage({
+        type: "hello",
+        hostProtocol: this.#version,
+        pid: process.pid,
+        terminals: [...this.#terminals.values()].map(({ record }) => record),
+      }),
+    );
+    this.#flush();
   }
 
   #receive(peer: Peer, chunk: Buffer): void {
@@ -355,11 +371,6 @@ export class TerminalHost {
         idleExitMs,
       );
     }
-  }
-
-  #records(): HostTerminal[] {
-    this.#flush();
-    return [...this.#terminals.values()].map(({ record }) => record);
   }
 
   #scheduleFlush(): void {

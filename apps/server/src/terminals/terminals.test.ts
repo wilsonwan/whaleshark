@@ -1,8 +1,9 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { errorCode, type EventData, type EventName } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import type { Transfers } from "../connection.ts";
 import { systemSessionClock } from "../timeline.ts";
 import { hostLaunch } from "./launch.ts";
 import { changeIntervalMs, Terminals } from "./terminals.ts";
@@ -30,9 +31,8 @@ afterEach(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-function start(): Terminals {
+function start(shell = writeTestShell(join(root, "bin"))): Terminals {
   const dataDir = join(root, "data");
-  const shell = writeTestShell(join(root, "bin"));
   terminals = new Terminals({
     dataDir,
     log: (line) => log.push(line),
@@ -131,6 +131,70 @@ describe("the terminals module, for the agent's tools", () => {
     expect(next.name).toBe("Terminal 2");
     await module.close(terminal.id);
     expect(module.list().map(({ id }) => id)).toEqual([next.id]);
+  });
+});
+
+describe("the terminals module, at its edges", () => {
+  test("a shell that prints and exits at once is listed as exited, with what it printed", async () => {
+    const shell = join(root, "quick-shell");
+    writeFileSync(shell, "#!/bin/sh\nprintf 'bye'\nexit 5\n", { mode: 0o755 });
+    const module = start(shell);
+    const terminal = await module.create({ project: "p1" }, { cols: 80, rows: 24 }, "user");
+    expect((await module.waitFor(terminal.id, { kind: "exit" }, 10_000)).kind).toBe("exited");
+    expect(module.list()).toMatchObject([
+      { id: terminal.id, state: "exited", exit: { code: 5, signal: null } },
+    ]);
+    const read = await module.read(terminal.id, 1);
+    expect(read.lines).toEqual(["bye"]);
+    expect(module.list()[0]!.offset).toBe(read.offset);
+  });
+
+  test("a connection's attaches wait for its unsent output to fall below 1 MiB, one snapshot at a time", async () => {
+    const module = start();
+    const terminal = await module.create({ project: "p1" }, { cols: 400, rows: 200 }, "user");
+    await module.waitFor(terminal.id, { kind: "text", text: "ws$ ", after: 0 }, 10_000);
+    await module.input(terminal.id, "colours 300\r", "user");
+    await module.waitFor(terminal.id, { kind: "text", text: "coloured", after: 0 }, 30_000);
+    let held = 0;
+    const heldAtStart: number[] = [];
+    const started = new Set<number>();
+    const transfers: Transfers = {
+      open: () => true,
+      close: () => {},
+      write: (transfer, data) => {
+        if (!started.has(transfer)) {
+          started.add(transfer);
+          heldAtStart.push(held);
+        }
+        held += data.length;
+      },
+      unsentBytes: () => {
+        const now = held;
+        held = Math.max(0, held - 256 * 1024);
+        return now;
+      },
+    };
+    const attaches = [];
+    for (let transfer = 1; transfer <= 16; transfer++) {
+      const replied: (() => void)[] = [];
+      const call = {
+        transfers,
+        sendEvent: () => {},
+        afterReply: (callback: () => void) => replied.push(callback),
+      };
+      attaches.push(
+        module.attach(terminal.id, transfer, call).then((result) => {
+          for (const callback of replied) callback();
+          return result;
+        }),
+      );
+    }
+    const results = await Promise.all(attaches);
+    expect(Math.min(...results.map(({ snapshotBytes }) => snapshotBytes))).toBeGreaterThan(
+      1024 * 1024,
+    );
+    expect(heldAtStart).toHaveLength(16);
+    expect(Math.max(...heldAtStart)).toBeLessThan(1024 * 1024);
   });
 });
 

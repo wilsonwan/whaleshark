@@ -81,11 +81,13 @@ interface Attachment {
   state: "starting" | "pending" | "live" | "behind" | "resyncing";
   queued: Uint8Array[];
   queuedBytes: number;
+  release: () => void;
 }
 
 interface Peer {
   attachments: Map<number, Attachment>;
   behind: boolean;
+  turn: Promise<void>;
 }
 
 type HostState =
@@ -154,23 +156,20 @@ export class Terminals {
   /** Types into a terminal. An agent's input sets `agentInputAt`. */
   async input(id: string, data: string, from: TerminalStartedBy): Promise<void> {
     const entry = this.#running(id);
-    const { terminal } = await this.#connection().request<HostResults["input"]>({
-      op: "input",
-      terminal: id,
-      data,
-      from,
-    });
-    if (from === "agent") this.#update(entry, terminal, false);
+    await this.#connection().request<HostResults["input"]>(
+      { op: "input", terminal: id, data, from },
+      ({ terminal }) => {
+        if (from === "agent") this.#update(entry, terminal, false);
+      },
+    );
   }
 
   async resize(id: string, size: TerminalSize): Promise<Terminal> {
     const entry = this.#running(id);
-    const { terminal } = await this.#connection().request<HostResults["resize"]>({
-      op: "resize",
-      terminal: id,
-      ...size,
-    });
-    this.#update(entry, terminal, true);
+    await this.#connection().request<HostResults["resize"]>(
+      { op: "resize", terminal: id, ...size },
+      ({ terminal }) => this.#update(entry, terminal, true),
+    );
     return { ...entry.terminal };
   }
 
@@ -218,7 +217,11 @@ export class Terminals {
     const entry = this.#get(id);
     if (entry.number === undefined) throw lost();
     const connection = this.#connection();
-    const peer = this.#peers.get(call.transfers) ?? { attachments: new Map(), behind: false };
+    const peer = this.#peers.get(call.transfers) ?? {
+      attachments: new Map(),
+      behind: false,
+      turn: Promise.resolve(),
+    };
     if (peer.attachments.size >= maxConnectionAttachments) {
       throw new MethodError(
         errorCode.tooManyAttachments,
@@ -239,6 +242,7 @@ export class Terminals {
       state: "starting",
       queued: [],
       queuedBytes: 0,
+      release: () => {},
     };
     if (!call.transfers.open(transfer, () => this.#detach(attachment))) {
       throw new MethodError(
@@ -250,9 +254,13 @@ export class Terminals {
     peer.attachments.set(transfer, attachment);
     entry.attachments.add(attachment);
     this.#attachments++;
+    const previous = peer.turn;
+    peer.turn = new Promise((resolve) => (attachment.release = resolve));
     let snapshot: Uint8Array;
     let offset: number;
     try {
+      await previous;
+      await this.#drained(attachment);
       ({ snapshot, offset } = await this.#snapshot(connection, attachment, "pending"));
     } catch (error) {
       this.#detach(attachment);
@@ -327,20 +335,25 @@ export class Terminals {
     while (names.has(`Terminal ${n}`)) n++;
     const env = { ...(await this.#options.environment()) };
     const connection = await this.#ensureHost();
-    const reply = await connection.request<HostResults["create"]>({
-      op: "create",
-      target,
-      name: `Terminal ${n}`,
-      folder,
-      shell: this.#options.shell(),
-      env,
-      startedBy,
-      ...size,
-    });
-    const record = parseHostTerminal(reply.terminal);
-    if (record === undefined) throw unavailable("The terminal host sent an invalid reply.");
-    const entry = this.#add(record);
-    this.#options.log(`Created terminal ${record.id} for ${targetText(target)}`);
+    let entry: Entry | undefined;
+    await connection.request<HostResults["create"]>(
+      {
+        op: "create",
+        target,
+        name: `Terminal ${n}`,
+        folder,
+        shell: this.#options.shell(),
+        env,
+        startedBy,
+        ...size,
+      },
+      (result) => {
+        const record = parseHostTerminal(result.terminal);
+        if (record !== undefined) entry = this.#add(record);
+      },
+    );
+    if (entry === undefined) throw unavailable("The terminal host sent an invalid reply.");
+    this.#options.log(`Created terminal ${entry.terminal.id} for ${targetText(target)}`);
     this.#broadcast(entry);
     return { ...entry.terminal };
   }
@@ -374,7 +387,9 @@ export class Terminals {
   }
 
   #update(entry: Entry, record: HostTerminal, now: boolean): void {
+    if (this.#entries.get(record.id) !== entry) return;
     const { number: _, offset: __, ...fields } = record;
+    if (fields.exit === undefined) delete entry.terminal.exit;
     Object.assign(entry.terminal, fields);
     if (now) this.#broadcast(entry);
     else this.#broadcastLater(entry);
@@ -593,7 +608,9 @@ export class Terminals {
     peer.behind = true;
     for (const attachment of peer.attachments.values()) {
       clearQueue(attachment);
-      if (attachment.state === "live") attachment.state = "behind";
+      if (attachment.state === "live" || attachment.state === "resyncing") {
+        attachment.state = "behind";
+      }
     }
     this.#checkBehind();
   }
@@ -605,12 +622,17 @@ export class Terminals {
       let waiting = false;
       for (const [transfers, peer] of this.#peers) {
         const attachments = [...peer.attachments.values()];
-        const lagging = attachments.filter(({ state }) => state === "behind");
+        const lagging = attachments.filter(
+          ({ state, entry }) => state === "behind" && entry.number !== undefined,
+        );
         const resyncing = attachments.some(({ state }) => state === "resyncing");
-        if (lagging.length === 0 && !resyncing) continue;
-        waiting = true;
-        if (transfers.unsentBytes() >= resumeTerminalOutputBelow) continue;
+        if (!peer.behind && lagging.length === 0 && !resyncing) continue;
+        if (transfers.unsentBytes() >= resumeTerminalOutputBelow) {
+          waiting = true;
+          continue;
+        }
         peer.behind = false;
+        if (lagging.length > 0 || resyncing) waiting = true;
         const next = lagging[0];
         if (next !== undefined && !resyncing) this.#resync(next);
       }
@@ -657,7 +679,17 @@ export class Terminals {
     return taken;
   }
 
+  async #drained(attachment: Attachment): Promise<void> {
+    while (attachment.transfers.unsentBytes() >= maxHeldTerminalOutput) {
+      if (!this.#isAttached(attachment)) return;
+      await new Promise<void>((resolve) =>
+        this.#options.clock.setTimeout(() => resolve(), behindCheckMs),
+      );
+    }
+  }
+
   #begin(attachment: Attachment, snapshot: Uint8Array): void {
+    attachment.release();
     if (!this.#isAttached(attachment) || attachment.state !== "pending") return;
     this.#writeFrames(attachment, snapshot);
     const peer = this.#peers.get(attachment.transfers);
@@ -693,6 +725,7 @@ export class Terminals {
     if (peer.attachments.size === 0) this.#peers.delete(attachment.transfers);
     attachment.entry.attachments.delete(attachment);
     clearQueue(attachment);
+    attachment.release();
     this.#attachments--;
   }
 
