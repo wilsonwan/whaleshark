@@ -1,0 +1,149 @@
+import { errorCode } from "@whaleshark/protocol";
+import { isSystemError } from "./exit.ts";
+import type { GitOutput, RunGit } from "./git-run.ts";
+import type { FilesSystem } from "./files-system.ts";
+import { MethodError } from "./method-error.ts";
+
+/** How long a files call has, from the arrival of its request. */
+export const filesTimeLimitMs = 10_000;
+
+export class Abandoned extends Error {}
+
+export type Noun = "file" | "folder";
+
+const slash = 0x2f;
+
+function notFound(noun: Noun): MethodError {
+  return new MethodError(errorCode.notFound, `This ${noun} does not exist.`);
+}
+
+export function permissionDenied(noun: Noun): MethodError {
+  return new MethodError(
+    errorCode.permissionDenied,
+    noun === "file" ? "The server cannot read this file." : "The server cannot list this folder.",
+  );
+}
+
+export function outsideFolder(): MethodError {
+  return new MethodError(errorCode.outsideFolder, "This path leads outside the working folder.");
+}
+
+/**
+ * The refusal for an error the file system gave about a path a client named. An error that is
+ * not the path's own is returned unchanged, to fail the call.
+ */
+export function pathRefusal(error: unknown, noun: Noun): unknown {
+  if (!isSystemError(error)) return error;
+  switch (error.code) {
+    case "ENOENT":
+    case "ENOTDIR":
+    case "ELOOP":
+    case "ENAMETOOLONG":
+      return notFound(noun);
+    case "EACCES":
+    case "EPERM":
+      return permissionDenied(noun);
+    default:
+      return error;
+  }
+}
+
+function isGitFolderName(part: Buffer): boolean {
+  return part.length === 4 && part.toString("latin1").toLowerCase() === ".git";
+}
+
+/**
+ * One files call after its turn came: the working folder's real path, and every file system call
+ * and Git command the call makes, none of which starts once its time limit has passed.
+ */
+export class FileCall {
+  readonly root: Buffer;
+  readonly #prefix: Buffer;
+  readonly #system: FilesSystem;
+  readonly #runGit: RunGit;
+  readonly #startedAt: number;
+  readonly #abandon: { abandoned: boolean };
+
+  constructor(options: {
+    root: Buffer;
+    system: FilesSystem;
+    runGit: RunGit;
+    startedAt: number;
+    abandon: { abandoned: boolean };
+  }) {
+    this.root = options.root;
+    this.#prefix =
+      options.root.at(-1) === slash
+        ? options.root
+        : Buffer.concat([options.root, Buffer.of(slash)]);
+    this.#system = options.system;
+    this.#runGit = options.runGit;
+    this.#startedAt = options.startedAt;
+    this.#abandon = options.abandon;
+  }
+
+  get abandoned(): boolean {
+    return this.#abandon.abandoned;
+  }
+
+  fs<T>(run: (system: FilesSystem) => Promise<T>): Promise<T> {
+    if (this.#abandon.abandoned) return Promise.reject(new Abandoned("The call timed out"));
+    return run(this.#system);
+  }
+
+  git(cwd: string, args: readonly string[], maxStdout: number): Promise<GitOutput> {
+    if (this.#abandon.abandoned) return Promise.reject(new Abandoned("The call timed out"));
+    return this.#runGit({
+      cwd,
+      args,
+      startedAt: this.#startedAt,
+      timeLimitMs: filesTimeLimitMs,
+      maxStdout,
+      overflow: "fail",
+    });
+  }
+
+  entryPath(folder: Buffer, name: string): Buffer {
+    const parts = [folder, Buffer.from(name)];
+    if (folder.at(-1) !== slash) parts.splice(1, 0, Buffer.of(slash));
+    return Buffer.concat(parts);
+  }
+
+  /**
+   * A real path relative to the root, as bytes, `""` for the root itself. Undefined when the path
+   * is outside the root or has a part named `.git` in any case below it.
+   */
+  relative(real: Buffer): Buffer | undefined {
+    if (real.equals(this.root)) return Buffer.alloc(0);
+    if (
+      real.length <= this.#prefix.length ||
+      !real.subarray(0, this.#prefix.length).equals(this.#prefix)
+    ) {
+      return undefined;
+    }
+    const relative = real.subarray(this.#prefix.length);
+    for (let start = 0; start <= relative.length;) {
+      let end = relative.indexOf(slash, start);
+      if (end === -1) end = relative.length;
+      if (isGitFolderName(relative.subarray(start, end))) return undefined;
+      start = end + 1;
+    }
+    return relative;
+  }
+
+  /**
+   * The real path of a path a client sent, or of the root when it sent none, once it is checked
+   * to be the root or inside it, with no part named `.git`.
+   */
+  async resolve(path: string | undefined, noun: Noun): Promise<Buffer> {
+    const asked = path === undefined ? this.root : this.entryPath(this.root, path);
+    let real: Buffer;
+    try {
+      real = await this.fs((system) => system.realPath(asked));
+    } catch (error) {
+      throw pathRefusal(error, noun);
+    }
+    if (this.relative(real) === undefined) throw outsideFolder();
+    return real;
+  }
+}
