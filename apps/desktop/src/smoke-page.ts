@@ -3,7 +3,8 @@
   connected to a real server on a temporary data folder. It rejects when the shell does not
   render with its window controls, a bundled font does not load, the canvas does not follow the
   system colour scheme, or the Connections button does not reach "Connected to" a machine name.
-  Then it opens the Add project dialog from the sidebar, types the path of the smoke run's
+  Then it starts the smoke run's `smoke-session` project's first session through the New session
+  view and follows it, and it opens the Add project dialog from the sidebar, types the path of the smoke run's
   `smoke-project` folder, adds it, and rejects unless the Projects page then shows a row named
   `smoke-project`. The preload fails the run on any content security policy violation.
 */
@@ -18,7 +19,7 @@ export interface SmokeChannel {
 /** The name of the folder the smoke check adds as a project. */
 export const smokeProjectName = "smoke-project";
 
-/** The name of the folder the smoke run started a session in, before the page runs. */
+/** The name of the folder the smoke run adds as a project before the page runs. */
 export const smokeSessionName = "smoke-session";
 
 const sessionStates = ["Idle", "Working", "Done", "Stopped", "Error"] as const;
@@ -53,10 +54,9 @@ function until(condition: () => boolean, what: string | (() => string), timeoutM
 /** The shell's parts the smoke check waits for. */
 export function shellRendered(root: ParentNode) {
   const named = (label: string) => root.querySelector(`[aria-label="${label}"]`) !== null;
-  const text = root.querySelector('main[aria-label="Main"]')?.textContent ?? "";
   return (
     root.querySelector('aside[aria-label="Sidebar"]') !== null &&
-    text.includes("No session open") &&
+    root.querySelector('main[aria-label="Main"] [data-view="new-session"]') !== null &&
     named("Minimise") &&
     (named("Maximise") || named("Restore")) &&
     named("Close")
@@ -74,6 +74,21 @@ export function connectionText(root: ParentNode): string | null {
 /** Whether the Connections button says it is connected to a machine by name. */
 export function connectedToMachine(root: ParentNode): boolean {
   return /^Connected to \S/.test(connectionText(root) ?? "");
+}
+
+/** The sidebar's New session button, if it shows. */
+export function newSessionButton(root: ParentNode): HTMLButtonElement | null {
+  return root.querySelector<HTMLButtonElement>(
+    'aside[aria-label="Sidebar"] button[aria-label="New session"]',
+  );
+}
+
+/** What the New session view's picker of the given label shows as its value, or null. */
+export function pickerText(root: ParentNode, label: "Project" | "Agent"): string | null {
+  const picker = root.querySelector(
+    `main[aria-label="Main"] [data-view="new-session"] [role="combobox"][aria-label="${label}"]`,
+  );
+  return picker ? (picker.textContent ?? "") : null;
 }
 
 export function sessionRowCount(root: ParentNode): number {
@@ -252,9 +267,19 @@ async function sendFromComposer(text: string) {
 const turnTimeoutMs = 30_000;
 
 export async function checkSession() {
-  await until(() => smokeSessionRow(document) !== null, "the smoke session's row");
-  smokeSessionRow(document)!.click();
+  await until(() => newSessionButton(document) !== null, "the sidebar's New session button");
+  newSessionButton(document)!.click();
+  await until(
+    () => pickerText(document, "Project")?.includes(smokeSessionName) === true,
+    () =>
+      `the project picker to show ${smokeSessionName}, not "${pickerText(document, "Project")}"`,
+  );
+  await until(
+    () => pickerText(document, "Agent")?.includes("Fake agent") === true,
+    () => `the agent picker to show Fake agent, not "${pickerText(document, "Agent")}"`,
+  );
   await sendFromComposer("default");
+  await until(() => onlySmokeSessionShown(document), "the sidebar to show only the smoke session");
   await until(
     () => smokeSessionState(document) === "Done",
     "the smoke session to be done",
@@ -297,7 +322,6 @@ export async function checkShell(channel: SmokeChannel) {
     () => connectedToMachine(document),
     `the Connections button to say "Connected to" a machine, not "${connectionText(document)}"`,
   );
-  await until(() => onlySmokeSessionShown(document), "the sidebar to show only the smoke session");
   if (sampleRowShown(document)) throw new Error("A row from the sample set is shown");
   await checkSession();
   await checkAddProject(channel);

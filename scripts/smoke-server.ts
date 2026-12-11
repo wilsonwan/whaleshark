@@ -14,7 +14,7 @@ export const listenTimeoutMs = 30_000;
 /** The name of the folder the smoke check adds as a project. */
 export const smokeProjectName = "smoke-project";
 
-/** The name of the folder the smoke run adds as a project and starts a session in. */
+/** The name of the folder the smoke run adds as a project, and the app starts a session in. */
 export const smokeSessionName = "smoke-session";
 
 /** The temporary folders of one smoke run. */
@@ -27,7 +27,7 @@ export interface SmokeFolders {
   home: string;
   /** A folder named `smoke-project` in the home folder, for the check to add as a project. */
   project: string;
-  /** A folder named `smoke-session` in the home folder: a project with one session. */
+  /** A folder named `smoke-session` in the home folder: a project with no session. */
   session: string;
 }
 
@@ -49,11 +49,8 @@ export interface SmokeOptions {
 
 const stopSignals = ["SIGINT", "SIGTERM"] as const;
 
-/**
-  Adds the folder as a project, starts a session of the agent `fake` in it, and resolves with
-  the session's id.
-*/
-export async function seedSession(dataDir: string, folder: string): Promise<string> {
+/** Adds the folder as a project, and resolves with the project's id. */
+export async function addSmokeProject(dataDir: string, folder: string): Promise<string> {
   const socket = connect(join(dataDir, "server.sock"));
   const client = new ClientConnection({
     app: { name: "smoke", version: "0.0.0" },
@@ -71,11 +68,7 @@ export async function seedSession(dataDir: string, folder: string): Promise<stri
       (async () => {
         await client.ready;
         const { project } = await client.call("projects.add", { path: folder });
-        const { session } = await client.call("sessions.start", {
-          project: project.id,
-          agent: "fake",
-        });
-        return session.id;
+        return project.id;
       })(),
       failed,
     ]);
@@ -88,8 +81,8 @@ export async function seedSession(dataDir: string, folder: string): Promise<stri
 /**
   Runs a check against a server from this checkout. It makes the temporary folders: the data
   folder, the app's user data folder, and a home folder for the server that holds only the folders
-  `smoke-project`, for the check to add as a project, and `smoke-session`, a project with a
-  session of the fake agent when the check runs. It starts `run --data-dir <folder>` on this
+  `smoke-project`, for the check to add as a project, and `smoke-session`, a project with no
+  session when the check runs. It starts `run --data-dir <folder>` on this
   Node, waits until the server logs that it listens, and runs the check. Then it stops the server with SIGTERM and removes the folders, whether the check
   passed or failed. A SIGINT or SIGTERM at any point stops the server, lets the check end, and
   removes the folders too; the run then resolves with 128 plus the signal's number. Otherwise it
@@ -179,9 +172,9 @@ export async function runSmoke(
     if (interrupted) return interruptedCode();
     if (!listening) return fail("The server did not start listening");
     try {
-      await seedSession(dataDir, session);
+      await addSmokeProject(dataDir, session);
     } catch (error) {
-      return fail(`Starting the smoke session failed: ${String(error)}`);
+      return fail(`Adding the smoke project failed: ${String(error)}`);
     }
     if (interrupted) return interruptedCode();
     const result = await check({ dataDir, userData, home, project, session });
