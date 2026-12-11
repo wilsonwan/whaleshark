@@ -1170,11 +1170,18 @@ describe("the worktree of a session", () => {
     expect(scene.last().closes).toBe(0);
     clock.advance(minute);
     const seen: { closes: number; terminals: readonly string[] }[] = [];
-    await sessions.removeWorktree(id, async () => {
+    const look = () =>
       seen.push({ closes: scene.last().closes, terminals: [...scene.closedTerminals] });
+    await sessions.removeWorktree(id, async (_project, _worktree, close) => {
+      look();
+      await close();
+      look();
       return { removed: true };
     });
-    expect(seen).toEqual([{ closes: 1, terminals: [id] }]);
+    expect(seen).toEqual([
+      { closes: 0, terminals: [] },
+      { closes: 1, terminals: [id] },
+    ]);
     expect(scene.closedTerminals).toEqual([id, id]);
     expect(scene.data(id).worktree).toEqual({ branch: "ws/held", state: "removed" });
   });
@@ -1217,6 +1224,26 @@ describe("the worktree of a session", () => {
       removed: false,
     });
     expect(scene.data(id).worktree?.state).toBe("ready");
-    expect(scene.closedTerminals).toEqual([id, id]);
+    expect(scene.closedTerminals).toEqual([]);
+  });
+
+  test("the terminals close once the agent's process has ended", async () => {
+    const scene = setup();
+    const id = inWorktree(scene);
+    scene.sessions.send({ session: id, text: "go" });
+    await tick();
+    scene.report({ type: "turn-ended", outcome: "done" });
+    let ended = () => {};
+    scene.failures.holdClose = new Promise((settle) => (ended = settle));
+    const removing = scene.sessions.removeWorktree(id, async (_project, _worktree, close) => {
+      await close();
+      return { removed: false };
+    });
+    await tick();
+    expect(scene.last().closes).toBe(1);
+    expect(scene.closedTerminals).toEqual([]);
+    ended();
+    await removing;
+    expect(scene.closedTerminals).toEqual([id]);
   });
 });

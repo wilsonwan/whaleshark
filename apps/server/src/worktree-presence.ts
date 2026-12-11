@@ -8,7 +8,14 @@ import type { SessionClock } from "./timeline.ts";
 
 export const presenceLimitMs = 2000;
 
+/**
+ * A file the server writes into Git's record of a worktree it makes, holding the id of its own
+ * record. Git removes it with its record, so a worktree made later at the same path has none.
+ */
+export const markFile = "whaleshark";
+
 const maxLinkFileBytes = 8192;
+const maxMarkBytes = 256;
 
 export function worktreeMissing(folder: string): MethodError {
   return new MethodError(
@@ -49,6 +56,36 @@ export const systemPresenceFiles: PresenceFiles = {
   realPath: (path) => realpath(path),
 };
 
+export interface MadeWorktree {
+  /** The id the worktree was marked with when it was made. */
+  id: string;
+  folder: string;
+  repository: string;
+}
+
+/**
+ * The folder Git keeps its record of a worktree in, when the worktree at `folder` is a linked
+ * worktree of `repository` marked with `id`; otherwise null, also when it cannot be read.
+ */
+export async function linkedRecord(
+  worktree: MadeWorktree,
+  files: PresenceFiles = systemPresenceFiles,
+): Promise<string | null> {
+  try {
+    if (!(await files.isFolder(worktree.folder))) return null;
+    const link = await files.readStart(join(worktree.folder, ".git"), maxLinkFileBytes);
+    const named = /^gitdir: (.+)\n?$/.exec(link.toString("utf8"))?.[1];
+    if (named === undefined) return null;
+    const record = await files.realPath(resolve(worktree.folder, named));
+    if (dirname(record) !== join(worktree.repository, "worktrees")) return null;
+    const mark = await files.readStart(join(record, markFile), maxMarkBytes);
+    return mark.toString("utf8") === worktree.id ? record : null;
+  } catch (error) {
+    if (isSystemError(error)) return null;
+    throw error;
+  }
+}
+
 export interface PresenceOptions {
   clock: SessionClock;
   log: (line: string) => void;
@@ -56,10 +93,9 @@ export interface PresenceOptions {
 }
 
 /**
- * Whether a worktree's folder is still a linked worktree of its repository, by the file system
- * alone: the folder is a folder, its `.git` file names an administrative folder, and that folder
- * is in the repository's `worktrees` folder. A check that takes longer than 2 seconds counts the
- * worktree as present, and is logged.
+ * Whether a worktree's folder is still the linked worktree the server made, by the file system
+ * alone, as `linkedRecord` reads it. A check that takes longer than 2 seconds counts the worktree
+ * as present, and is logged.
  */
 export class WorktreePresence {
   #options: PresenceOptions;
@@ -70,13 +106,13 @@ export class WorktreePresence {
     this.#files = options.files ?? systemPresenceFiles;
   }
 
-  async present(worktree: { id: string; folder: string; repository: string }): Promise<boolean> {
+  async present(worktree: MadeWorktree): Promise<boolean> {
     const { clock, log } = this.#options;
     let timer: unknown;
     const late = new Promise<"late">((settle) => {
       timer = clock.setTimeout(() => settle("late"), presenceLimitMs);
     });
-    const probe = this.#probe(worktree);
+    const probe = linkedRecord(worktree, this.#files).then((record) => record !== null);
     try {
       const outcome = await Promise.race([probe, late]);
       if (outcome !== "late") return outcome;
@@ -87,20 +123,6 @@ export class WorktreePresence {
       return true;
     } finally {
       clock.clearTimeout(timer);
-    }
-  }
-
-  async #probe(worktree: { folder: string; repository: string }): Promise<boolean> {
-    try {
-      if (!(await this.#files.isFolder(worktree.folder))) return false;
-      const link = await this.#files.readStart(join(worktree.folder, ".git"), maxLinkFileBytes);
-      const admin = /^gitdir: (.+)\n?$/.exec(link.toString("utf8"))?.[1];
-      if (admin === undefined) return false;
-      const real = await this.#files.realPath(resolve(worktree.folder, admin));
-      return dirname(real) === join(worktree.repository, "worktrees");
-    } catch (error) {
-      if (isSystemError(error)) return false;
-      throw error;
     }
   }
 }

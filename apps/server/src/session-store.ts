@@ -52,6 +52,21 @@ export interface SessionWorktree {
   repository: string;
 }
 
+/** The folders and branches of the worktree records not `removed`, whatever their state. */
+export function heldWorktreeNames(db: DatabaseSync): {
+  folder(folder: string): boolean;
+  branch(repository: string, branch: string): boolean;
+} {
+  const holds = (condition: string, ...values: string[]) =>
+    db
+      .prepare(`SELECT 1 FROM worktrees WHERE state <> 'removed' AND ${condition}`)
+      .get(...values) !== undefined;
+  return {
+    folder: (folder) => holds("folder = ?", folder),
+    branch: (repository, branch) => holds("repository = ? AND branch = ?", repository, branch),
+  };
+}
+
 export interface StoredWorktree {
   id: string;
   project: string;

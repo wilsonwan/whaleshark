@@ -31,6 +31,7 @@ import { MethodError } from "./method-error.ts";
 import { Projects } from "./projects.ts";
 import { RawLog } from "./raw-log.ts";
 import { maxQueued, Sessions } from "./sessions.ts";
+import { heldWorktreeNames } from "./session-store.ts";
 import { SessionWorktrees } from "./session-worktrees.ts";
 import { Settings } from "./settings.ts";
 import { systemFiles } from "./files-system.ts";
@@ -272,6 +273,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     files: systemFiles,
     projects,
     settings: () => settings.values,
+    held: heldWorktreeNames(parts.db),
     dataDir: parts.dataDir,
     log: parts.log,
   });
@@ -435,7 +437,7 @@ async function closeSessionTerminals(
   for (const terminal of terminals.list({ session })) {
     await terminals.close(terminal.id).catch((error: unknown) => {
       log(
-        `Cannot close terminal ${terminal.id} of archived session ${session}: ${error instanceof Error ? error.message : String(error)}`,
+        `Cannot close terminal ${terminal.id} of session ${session}: ${error instanceof Error ? error.message : String(error)}`,
       );
     });
   }

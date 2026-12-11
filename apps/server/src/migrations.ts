@@ -206,6 +206,8 @@ export const migrations: readonly Migration[] = [
           removed INTEGER
         ) STRICT;
         CREATE INDEX worktrees_state ON worktrees (state);
+        CREATE UNIQUE INDEX worktrees_folder ON worktrees (folder) WHERE state <> 'removed';
+        CREATE UNIQUE INDEX worktrees_branch ON worktrees (repository, branch) WHERE state <> 'removed';
         ALTER TABLE sessions ADD COLUMN worktree_id TEXT REFERENCES worktrees (id);
       `);
     },

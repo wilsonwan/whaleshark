@@ -316,6 +316,7 @@ export class Sessions implements ToolSessions {
   #escalated = new WeakSet<object>();
   #reserved = 0;
   #removals = new Map<string, Promise<void>>();
+  #worktreeWork = new Map<string, Promise<unknown>>();
   #presence: Pick<WorktreePresence, "present">;
 
   constructor(options: SessionsOptions) {
@@ -747,7 +748,7 @@ export class Sessions implements ToolSessions {
     this.#holdArchived(live);
     this.#countArchived(1);
     this.#options.log(`Archived session ${id}`);
-    this.#closeAgent(live, "its session was archived");
+    void this.#closeAgent(live, "its session was archived");
     await this.#options.closeTerminals?.(id);
     return {};
   }
@@ -916,7 +917,7 @@ export class Sessions implements ToolSessions {
     for (const live of this.#sessions.values()) {
       if (live.record.project !== projectId) continue;
       if (live.adapter === undefined && live.opening === undefined) continue;
-      if (live.turn === undefined) this.#closeAgent(live, trustChangedReason);
+      if (live.turn === undefined) void this.#closeAgent(live, trustChangedReason);
       else live.closeAfterTurn = true;
     }
   }
@@ -1225,7 +1226,7 @@ export class Sessions implements ToolSessions {
 
   #closeSwitched(live: Live, adapter: AdapterSession, kind: SwitchKind): void {
     if (this.#closed || live.adapter !== adapter) return;
-    this.#closeAgent(live, lateSwitch[kind].reason);
+    void this.#closeAgent(live, lateSwitch[kind].reason);
     this.#settle(live, { kind: "failed", error: lateSwitch[kind].text });
   }
 
@@ -1743,7 +1744,7 @@ export class Sessions implements ToolSessions {
   #startIdle(live: Live): void {
     this.#cancelIdle(live);
     live.idleTimer = this.#clock.setTimeout(
-      () => this.#guard(() => this.#closeAgent(live, "it was idle after its turn ended")),
+      () => this.#guard(() => void this.#closeAgent(live, "it was idle after its turn ended")),
       this.#options.idleCloseMs,
     );
   }
@@ -1754,14 +1755,15 @@ export class Sessions implements ToolSessions {
     live.idleTimer = undefined;
   }
 
-  #closeAgent(live: Live, reason: string): void {
+  /** Resolves once the agent's process has ended. */
+  async #closeAgent(live: Live, reason: string): Promise<void> {
     this.#cancelIdle(live);
     const adapter = live.adapter;
     if (this.#closed || adapter === undefined) return;
     this.#options.log(`Closed the agent of session ${live.record.id}: ${reason}`);
     live.adapter = undefined;
     live.generation++;
-    void adapter.close();
+    await adapter.close();
   }
 
   #stopTimedOut(live: Live, turn: Turn): void {
@@ -1829,7 +1831,7 @@ export class Sessions implements ToolSessions {
     const closeForTrust = live.closeAfterTurn;
     live.closeAfterTurn = false;
     if (live.adapter !== undefined && !this.#closed) {
-      if (closeForTrust) this.#closeAgent(live, trustChangedReason);
+      if (closeForTrust) void this.#closeAgent(live, trustChangedReason);
       else if (live.hold === undefined) this.#startIdle(live);
     }
     turn.stop?.resolve();
@@ -2095,13 +2097,14 @@ export class Sessions implements ToolSessions {
 
   /**
    * Removes a session's worktree with `remove`, once the session runs no turn and is not held
-   * working. While it runs, sends, draining and the session's working folder wait for it. The
-   * agent's process closes first, then the session's terminals. When `remove` reports the worktree
-   * removed, it is marked so; when it fails, nothing changes.
+   * working. While it runs, sends, draining and the session's working folder wait for it. `remove`
+   * calls `close` once nothing refuses the removal: the agent's process ends, then the session's
+   * terminals close. When `remove` reports the worktree removed, it is marked so; when it fails,
+   * the worktree's state stays.
    */
   async removeWorktree<T extends { removed: boolean }>(
     sessionId: string,
-    remove: (project: string, worktree: SessionWorktree) => Promise<T>,
+    remove: (project: string, worktree: SessionWorktree, close: () => Promise<void>) => Promise<T>,
   ): Promise<T> {
     const live = this.#get(sessionId);
     const { project, worktree } = this.worktreeOf(sessionId, "refused");
@@ -2117,9 +2120,10 @@ export class Sessions implements ToolSessions {
     let finished = () => {};
     this.#removals.set(sessionId, new Promise<void>((settle) => (finished = settle)));
     try {
-      this.#closeAgent(live, "its worktree is being removed");
-      await this.#options.closeTerminals?.(sessionId);
-      const result = await remove(project, worktree);
+      const result = await remove(project, worktree, async () => {
+        await this.#closeAgent(live, "its worktree is being removed");
+        await this.#options.closeTerminals?.(sessionId);
+      });
       if (result.removed) {
         this.#setWorktreeState(this.#get(sessionId), "removed");
         await this.#options.closeTerminals?.(sessionId);
@@ -2144,8 +2148,9 @@ export class Sessions implements ToolSessions {
 
   /**
    * Runs `work`, a send or a compaction, at once for a session with no worktree. For one with a
-   * worktree, it runs once no removal of the worktree runs, right after the worktree's presence was
-   * checked and marked; `work` refuses a worktree that is missing or removed.
+   * worktree, it runs after the session's work that came before it, once no removal of the worktree
+   * runs, right after the worktree's presence was checked and marked; `work` refuses a worktree that
+   * is missing or removed.
    */
   inWorktree<T>(sessionId: string, work: () => T): T | Promise<T> {
     if (this.#get(sessionId).record.worktree === null) return work();
@@ -2153,6 +2158,20 @@ export class Sessions implements ToolSessions {
   }
 
   async #inWorktree<T>(sessionId: string, work: () => T): Promise<T> {
+    const before = this.#worktreeWork.get(sessionId);
+    const own = (async () => {
+      await before?.catch(() => {});
+      return this.#whenPresent(sessionId, work);
+    })();
+    this.#worktreeWork.set(sessionId, own);
+    try {
+      return await own;
+    } finally {
+      if (this.#worktreeWork.get(sessionId) === own) this.#worktreeWork.delete(sessionId);
+    }
+  }
+
+  async #whenPresent<T>(sessionId: string, work: () => T): Promise<T> {
     for (;;) {
       await this.whenRemoved(sessionId);
       const worktree = this.#get(sessionId).record.worktree;
@@ -2298,7 +2317,7 @@ export class Sessions implements ToolSessions {
     if (hold === undefined) return;
     this.#clock.clearTimeout(hold.timer);
     live.hold = undefined;
-    this.#closeAgent(live, "the user stopped it while it was held");
+    void this.#closeAgent(live, "the user stopped it while it was held");
     const next: SessionRecord = { ...live.record, state: "stopped" };
     inTransaction(this.#options.db, () => this.#store.updateSession(next));
     live.record = next;

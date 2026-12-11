@@ -1,4 +1,5 @@
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -20,7 +21,12 @@ import {
   type GitEnvironment,
 } from "./git-test-support.ts";
 import { TestClock } from "./test-sessions.ts";
-import { presenceLimitMs, systemPresenceFiles, WorktreePresence } from "./worktree-presence.ts";
+import {
+  markFile,
+  presenceLimitMs,
+  systemPresenceFiles,
+  WorktreePresence,
+} from "./worktree-presence.ts";
 
 let root: string;
 let env: GitEnvironment;
@@ -37,6 +43,7 @@ beforeEach(() => {
   const folder = join(root, "worktrees", "linked");
   git(env, repo, "worktree", "add", "-q", "-b", "linked", folder);
   worktree = { id: "w1", folder, repository: join(repo, ".git") };
+  writeFileSync(join(worktree.repository, "worktrees", "linked", markFile), worktree.id);
 });
 
 afterEach(() => {
@@ -56,6 +63,19 @@ function presence(files = systemPresenceFiles) {
 describe("whether a worktree is present", () => {
   test("a linked worktree of the repository is present", async () => {
     expect(await presence().presence.present(worktree)).toBe(true);
+  });
+
+  test("one made again at the same path, with no mark or another's, is not", async () => {
+    const { presence: check } = presence();
+    git(env, repo, "worktree", "remove", worktree.folder);
+    git(env, repo, "worktree", "add", "-q", worktree.folder, "linked");
+    const mark = join(worktree.repository, "worktrees", "linked", markFile);
+    expect(existsSync(mark)).toBe(false);
+    expect(await check.present(worktree)).toBe(false);
+    writeFileSync(mark, "w2");
+    expect(await check.present(worktree)).toBe(false);
+    writeFileSync(mark, "w1");
+    expect(await check.present(worktree)).toBe(true);
   });
 
   test("one deleted, moved, or removed with Git outside the server is not", async () => {

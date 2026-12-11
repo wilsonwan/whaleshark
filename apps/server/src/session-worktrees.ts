@@ -4,10 +4,10 @@ import { errorCode, type ParsedParams, type Result } from "@whaleshark/protocol"
 import type { Files } from "./files-methods.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
-import { inTransaction, SessionStore } from "./session-store.ts";
+import { inTransaction, SessionStore, type StoredWorktree } from "./session-store.ts";
 import type { Sessions } from "./sessions.ts";
 import type { SessionClock } from "./timeline.ts";
-import type { CreatedWorktree, PlannedWorktree, Worktrees } from "./worktrees.ts";
+import type { Worktrees } from "./worktrees.ts";
 
 export const maxWorktreeStarts = 4;
 export const worktreeStartsBusyMessage =
@@ -41,6 +41,7 @@ export class SessionWorktrees {
   #options: SessionWorktreesOptions;
   #store: SessionStore;
   #starts = 0;
+  #rolledBack: Promise<unknown> = Promise.resolve();
   #fingerprints: { fingerprint: string; session: string; at: number }[] = [];
 
   constructor(options: SessionWorktreesOptions) {
@@ -51,7 +52,8 @@ export class SessionWorktrees {
   /**
    * Starts a session in a new worktree: its record is written `creating` before `worktree add`,
    * and becomes `ready` in the transaction that inserts the session. A failed creation fails with
-   * the worktree module's error and leaves no record behind, unless the roll-back failed too.
+   * the worktree module's error and leaves no record behind, unless the roll-back failed too. While
+   * `recover` rolls back what earlier starts left, the start waits for it.
    */
   async start(
     params: StartParams & { worktree: WantedWorktree },
@@ -70,12 +72,21 @@ export class SessionWorktrees {
   }
 
   async recover(): Promise<void> {
+    const left = new Map<string, StoredWorktree[]>();
     for (const stored of this.#store.worktreesIn(["creating"])) {
-      const plan = { ...stored, commit: stored.baseCommit };
-      if (await this.#rollBack(stored.id, stored.project, plan)) {
-        this.#options.log(`Rolled back the worktree ${stored.id} that a start left unfinished`);
-      }
+      left.set(stored.repository, [...(left.get(stored.repository) ?? []), stored]);
     }
+    this.#rolledBack = Promise.all(
+      [...left.values()].map(async (records) => {
+        for (const stored of records) {
+          const plan = { ...stored, commit: stored.baseCommit };
+          if (await this.#rollBack(stored.project, plan)) {
+            this.#options.log(`Rolled back the worktree ${stored.id} that a start left unfinished`);
+          }
+        }
+      }),
+    );
+    await this.#rolledBack;
     await this.#options.sessions.checkWorktrees();
   }
 
@@ -111,10 +122,11 @@ export class SessionWorktrees {
         now - kept.at <= fingerprintKeptMs,
     );
     if (!checked) throw new MethodError(errorCode.invalidParams, uncheckedRemovalMessage);
-    const result = await this.#options.sessions.removeWorktree(session, (project, current) =>
+    const result = await this.#options.sessions.removeWorktree(session, (project, current, close) =>
       this.#options.worktrees.remove(project, current, {
         fingerprint,
         deleteUnpushed: params.deleteUnpushedBranch ?? false,
+        close,
       }),
     );
     if (!result.removed) {
@@ -132,38 +144,32 @@ export class SessionWorktrees {
   ): Promise<Result<"sessions.start">> {
     const { db, worktrees, sessions, clock, log } = this.#options;
     const id = randomUUID();
-    const written: { plan?: PlannedWorktree } = {};
-    let made: CreatedWorktree;
-    try {
-      made = await worktrees.create({
-        project: params.project,
-        base: wanted.base,
-        ...(wanted.branch === undefined ? {} : { branch: wanted.branch }),
-        ...(wanted.hint === undefined ? {} : { hint: wanted.hint }),
-        planned: (plan) => {
-          inTransaction(db, () =>
-            this.#store.insertWorktree({
-              id,
-              project: params.project,
-              session: null,
-              repository: plan.repository,
-              folder: plan.folder,
-              sessionFolder: plan.sessionFolder,
-              branch: plan.branch,
-              base: wanted.base,
-              baseCommit: plan.commit,
-              state: "creating",
-              created: clock.now(),
-              removed: null,
-            }),
-          );
-          written.plan = plan;
-        },
-      });
-    } catch (error) {
-      if (written.plan !== undefined) await this.#rollBack(id, params.project, written.plan);
-      throw error;
-    }
+    await this.#rolledBack;
+    const made = await worktrees.create({
+      id,
+      project: params.project,
+      base: wanted.base,
+      ...(wanted.branch === undefined ? {} : { branch: wanted.branch }),
+      ...(wanted.hint === undefined ? {} : { hint: wanted.hint }),
+      planned: (plan) =>
+        inTransaction(db, () =>
+          this.#store.insertWorktree({
+            id,
+            project: params.project,
+            session: null,
+            repository: plan.repository,
+            folder: plan.folder,
+            sessionFolder: plan.sessionFolder,
+            branch: plan.branch,
+            base: wanted.base,
+            baseCommit: plan.commit,
+            state: "creating",
+            created: clock.now(),
+            removed: null,
+          }),
+        ),
+      undone: () => this.#forget(id),
+    });
     try {
       release();
       const { session } = sessions.start(params, {
@@ -179,32 +185,32 @@ export class SessionWorktrees {
       );
       return { session, copied: made.copy };
     } catch (error) {
-      await this.#rollBack(id, params.project, made);
+      await this.#rollBack(params.project, made);
       if (!(error instanceof MethodError)) this.#options.fail(error);
       throw error;
     }
   }
 
-  async #rollBack(
-    id: string,
-    project: string,
-    plan: Pick<PlannedWorktree, "folder" | "branch" | "repository" | "commit">,
-  ): Promise<boolean> {
+  async #rollBack(project: string, plan: Parameters<Worktrees["rollBack"]>[1]): Promise<boolean> {
     try {
       await this.#options.worktrees.rollBack(project, plan);
     } catch (error) {
       this.#options.log(
-        `Could not roll back the worktree ${id}, so it is tried again at the next start: ${error instanceof MethodError ? error.code : errorCode.internal}`,
+        `Could not roll back the worktree ${plan.id}, so it is tried again at the next start: ${error instanceof MethodError ? error.code : errorCode.internal}`,
       );
       return false;
     }
+    return this.#forget(plan.id);
+  }
+
+  #forget(id: string): boolean {
     try {
       inTransaction(this.#options.db, () => this.#store.deleteWorktree(id));
+      return true;
     } catch (error) {
       this.#options.fail(error);
       return false;
     }
-    return true;
   }
 
   #keep(fingerprint: string, session: string): void {
