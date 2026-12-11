@@ -37,22 +37,34 @@ export const replyDelay = 500;
 
 const fence = "```";
 
-/** Splits text into steps of a few words, about every 40ms, so it streams in. */
-export function streamSteps(id: string, text: string, steps = 60): ScriptStep[] {
+/**
+  An agent message that streams in a few words about every 40ms. It is added with its first
+  words, so a reply stopped before it starts leaves no empty message.
+*/
+function streamMessage(
+  id: string,
+  text: string,
+  context: ReplyContext,
+  delay: number,
+  steps = 60,
+): ScriptStep[] {
   const words = text.match(/\S+\s*|\s+/g) ?? [];
   const per = Math.max(1, Math.ceil(words.length / steps));
-  const result: ScriptStep[] = [];
+  const parts: string[] = [];
   for (let index = 0; index < words.length; index += per) {
-    result.push({ delay: 40, append: { id, text: words.slice(index, index + per).join("") } });
+    parts.push(words.slice(index, index + per).join(""));
   }
-  return result;
+  const [first = "", ...rest] = parts;
+  return [
+    { delay, add: { id, kind: "agent", ...context.author, text: first, streaming: true } },
+    ...rest.map((part) => ({ delay: 40, append: { id, text: part } })),
+  ];
 }
 
 /** An agent message that streams in and finishes. */
 function say(id: string, text: string, context: ReplyContext, delay = 0, steps?: number) {
   return [
-    { delay, add: { id, kind: "agent", ...context.author, text: "", streaming: true } },
-    ...streamSteps(id, text, steps),
+    ...streamMessage(id, text, context, delay, steps),
     { delay: 40, finish: id },
   ] satisfies ScriptStep[];
 }
@@ -415,11 +427,13 @@ const scripts: ReadonlyArray<
     (context) => {
       const id = `${context.prefix}a1`;
       return [
-        {
-          delay: replyDelay,
-          add: { id, kind: "agent", ...context.author, text: "", streaming: true },
-        },
-        ...streamSteps(id, "I started on the change and was reading the tunnel code when", 10),
+        ...streamMessage(
+          id,
+          "I started on the change and was reading the tunnel code when",
+          context,
+          replyDelay,
+          10,
+        ),
         { delay: 200, finish: id },
         {
           delay: 0,

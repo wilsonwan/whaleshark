@@ -7,6 +7,7 @@ import { createMockSource, defaultAuthor, type ItemDraft, type MockOptions } fro
 import { longReply, replyDelay, scriptWord } from "./mock-agent";
 import type { Session } from "./model";
 import { sampleSet } from "./sample";
+import { sampleScripts } from "./sample-timelines";
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: T0 });
@@ -141,6 +142,37 @@ describe("stop", () => {
     await vi.advanceTimersByTimeAsync(50);
     await source.stop("a");
     expect(kinds(await timeline())).toEqual(["user", "turn-end"]);
+  });
+
+  test.each(["hello", "approval", "edit", "question", "secret", "trust", "fail", "long"])(
+    "just after the %s reply starts, leaves no empty agent message",
+    async (text) => {
+      const { source, timeline } = setUp();
+      await source.send("a", text);
+      await vi.advanceTimersByTimeAsync(replyDelay + 10);
+      await source.stop("a");
+      const items = await timeline();
+      expect(last(items)).toMatchObject({ kind: "turn-end", outcome: "stopped" });
+      for (const item of items) {
+        if (item.kind === "agent") expect(item.text).not.toBe("");
+      }
+    },
+  );
+
+  test("a sample session stopped just after its reply starts leaves no empty agent message", async () => {
+    for (const script of sampleScripts()) {
+      const source = createMockSource(sampleSet(T0));
+      const start = script.steps.findIndex((step) => "add" in step && step.add.kind === "agent");
+      const at = script.steps.slice(0, start + 1).reduce((sum, step) => sum + step.delay, 0);
+      await vi.advanceTimersByTimeAsync(at + 10);
+      await source.stop(script.session);
+      const items = (await source.fetchTimeline(script.session)).items;
+      expect(last(items)).toMatchObject({ kind: "turn-end", outcome: "stopped" });
+      for (const item of items) {
+        if (item.kind === "agent") expect(item.text).not.toBe("");
+      }
+      vi.clearAllTimers();
+    }
   });
 
   test("cancels an open request and clears the session's request", async () => {
