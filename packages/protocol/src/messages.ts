@@ -179,6 +179,12 @@ export const errorCode = {
   outsideFolder: "outside_folder",
   /** The server already holds its most waiting file calls. */
   filesBusy: "files_busy",
+  /** The session's follow-up queue, or the server's, holds its most entries. */
+  queueFull: "queue_full",
+  /** The session's agent does not offer what was asked. */
+  unsupported: "unsupported",
+  /** A `sessions.unqueue` of an entry already handed to the agent. */
+  alreadySent: "already_sent",
 } as const;
 
 /** The `bye` reasons of this version. The set is open: a reader treats any other as a closing. */

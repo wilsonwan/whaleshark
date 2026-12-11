@@ -67,6 +67,17 @@ export const sessionRequestSchema = z.object({
 
 export type SessionRequest = z.output<typeof sessionRequestSchema>;
 
+export const maxSessionQueue = 20;
+
+/** The entries are read with `sessions.queue`. */
+export const sessionQueueSchema = z.object({
+  count: z.int().min(0).max(maxSessionQueue),
+  /** Starts at 0, and grows by one at every change. */
+  version: safeCount(),
+});
+
+export type SessionQueue = z.output<typeof sessionQueueSchema>;
+
 /**
  * The entity kinds: the schema of each kind's `data`. A later version adds a kind by adding an
  * entry, and a field to a kind's `data` by growth. Kinds are lowercase ASCII words.
@@ -104,6 +115,8 @@ export const entityKinds = {
       request: sessionRequestSchema.nullable().optional(),
       /** Its permission mode: an open string. Absent from older servers. */
       mode: boundedText(maxModeIdLength).optional(),
+      /** Absent from older servers. */
+      queue: sessionQueueSchema.optional(),
     }),
   },
   /** The machine's default settings. There is exactly one, with the id `machine`. */

@@ -107,6 +107,9 @@ describe("examples", () => {
       "not_a_file",
       "outside_folder",
       "files_busy",
+      "queue_full",
+      "unsupported",
+      "already_sent",
     ]);
     expect(Object.values(byeReason)).toEqual([
       "incompatible",
