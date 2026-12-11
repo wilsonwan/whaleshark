@@ -21,6 +21,8 @@ export const exitCode = {
   migrationFailed: 6,
   /** The database is damaged, or is not a Whaleshark database. */
   damaged: 7,
+  /** `install` was asked to replace the installed server with an older version. */
+  older: 8,
 } as const;
 
 /** Ends the process with a non-zero code, after logging the code. */
