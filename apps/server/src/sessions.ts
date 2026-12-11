@@ -203,15 +203,18 @@ export class Sessions {
     }
   }
 
-  /** Starts a session in a project with an agent. It starts no process. */
-  start(params: ParsedParams<"sessions.start">): Result<"sessions.start"> {
+  /**
+   * Checks what a start needs before the agent is: the project exists, the server offers the
+   * agent and holds fewer sessions than its limit. It gives the agent's adapter.
+   */
+  checkStart(params: ParsedParams<"sessions.start">): AgentAdapter {
     if (this.#options.projectFolder(params.project) === undefined) {
       throw new MethodError(
         errorCode.notFound,
         `No project has the id ${quote(params.project, 200)}`,
       );
     }
-    this.#adapter(params.agent);
+    const adapter = this.#adapter(params.agent);
     const { limit } = this.#options;
     if (this.#sessions.size >= limit) {
       throw new MethodError(
@@ -219,6 +222,12 @@ export class Sessions {
         `The server already holds ${limit} sessions, its most, so no session can be started`,
       );
     }
+    return adapter;
+  }
+
+  /** Starts a session in a project with an agent. It starts no process. */
+  start(params: ParsedParams<"sessions.start">): Result<"sessions.start"> {
+    this.checkStart(params);
     const now = this.#clock.now();
     const record: SessionRecord = {
       id: randomUUID(),

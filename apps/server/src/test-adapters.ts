@@ -15,6 +15,7 @@ function inProcess(
   return {
     id,
     name: `Test agent ${id}`,
+    check: async () => ({ state: "ready", version: null }),
     open: async (options) => ({
       startTurn: (text) => play(options, text),
       interrupt: () => options.report({ type: "turn-ended", outcome: "interrupted" }),
@@ -61,6 +62,7 @@ export const missingCommand = "/nonexistent/whaleshark-test-agent";
 export const missingAdapter: AgentAdapter = {
   id: "missing",
   name: "Test agent missing",
+  check: async () => ({ state: "ready", version: null }),
   async open({ sessionId, folder, report, rawLog, log, env, processes }) {
     const agent = await startAgentProcess({
       command: missingCommand,
@@ -147,6 +149,7 @@ process.stdin.setEncoding("utf8").on("data", (text) => {
 export const strayAdapter: AgentAdapter = {
   id: "stray",
   name: "Test agent stray",
+  check: async () => ({ state: "ready", version: null }),
   async open({ sessionId, folder, report, rawLog, log, env, processes }) {
     const agent = await startAgentProcess({
       command: process.execPath,

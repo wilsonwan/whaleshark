@@ -84,6 +84,7 @@ describe("examples", () => {
       "too_many_projects",
       "timed_out",
       "unknown_agent",
+      "agent_unavailable",
       "session_busy",
       "too_many_sessions",
       "too_many_subscriptions",

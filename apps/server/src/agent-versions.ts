@@ -27,7 +27,7 @@ export function formatVersion(version: Version): string {
   return version.join(".");
 }
 
-export interface VersionReadOptions {
+export interface ProgramRunOptions {
   command: string;
   args: readonly string[];
   env: AgentEnvironment;
@@ -35,27 +35,45 @@ export interface VersionReadOptions {
   clock: SessionClock;
   /** How long the program has, 10 seconds unless given. */
   timeoutMs?: number;
+  /** Ends the program's process group with `SIGKILL` when aborted. */
+  signal?: AbortSignal;
+}
+
+/** What a program that ended wrote to stdout, at most 64 KiB of it. */
+export interface ProgramOutput {
+  code: number | null;
+  stdout: string;
 }
 
 /**
- * Runs the program with `--version` after its arguments and gives the version it prints to
- * stdout. It gives undefined when the program cannot be started, exits with an error, prints no
- * version, or does not finish in time, in which case its process group gets `SIGKILL`. It never
- * rejects.
+ * Runs the program without a shell and gives its exit code and stdout. It gives undefined when
+ * the program cannot be started, or does not finish in time or before the signal is aborted, in
+ * which case its process group gets `SIGKILL`. It never rejects.
  */
-export function readProgramVersion(options: VersionReadOptions): Promise<Version | undefined> {
-  const { clock, timeoutMs = readLimitMs } = options;
+export function runProgram(options: ProgramRunOptions): Promise<ProgramOutput | undefined> {
+  const { clock, timeoutMs = readLimitMs, signal } = options;
   return new Promise((resolve) => {
     let settled = false;
-    const settle = (version: Version | undefined) => {
+    let child: ReturnType<typeof spawn> | undefined;
+    const settle = (output: ProgramOutput | undefined) => {
       if (settled) return;
       settled = true;
       clock.clearTimeout(timer);
-      resolve(version);
+      signal?.removeEventListener("abort", end);
+      resolve(output);
     };
-    let child: ReturnType<typeof spawn>;
+    const end = () => {
+      if (child?.pid !== undefined) killProcessGroup(child.pid);
+      settle(undefined);
+    };
+    const timer = clock.setTimeout(end, timeoutMs);
+    if (signal?.aborted) {
+      end();
+      return;
+    }
+    signal?.addEventListener("abort", end, { once: true });
     try {
-      child = spawn(options.command, [...options.args, "--version"], {
+      child = spawn(options.command, options.args, {
         cwd: options.cwd,
         env: options.env,
         detached: true,
@@ -63,13 +81,9 @@ export function readProgramVersion(options: VersionReadOptions): Promise<Version
         stdio: ["ignore", "pipe", "pipe"],
       });
     } catch {
-      resolve(undefined);
+      settle(undefined);
       return;
     }
-    const timer = clock.setTimeout(() => {
-      if (child.pid !== undefined) killProcessGroup(child.pid);
-      settle(undefined);
-    }, timeoutMs);
     const chunks: Buffer[] = [];
     let bytes = 0;
     child.stdout?.on("data", (chunk: Buffer) => {
@@ -82,7 +96,18 @@ export function readProgramVersion(options: VersionReadOptions): Promise<Version
     child.stderr?.on("error", () => {});
     child.once("error", () => settle(undefined));
     child.once("close", (code) => {
-      settle(code === 0 ? parseVersion(Buffer.concat(chunks).toString("utf8")) : undefined);
+      settle({ code, stdout: Buffer.concat(chunks).toString("utf8") });
     });
   });
+}
+
+/**
+ * Runs the program with `--version` after its arguments and gives the version it prints to
+ * stdout. It gives undefined when the program cannot be started, exits with an error, prints no
+ * version, or does not finish in time, in which case its process group gets `SIGKILL`. It never
+ * rejects.
+ */
+export async function readProgramVersion(options: ProgramRunOptions): Promise<Version | undefined> {
+  const output = await runProgram({ ...options, args: [...options.args, "--version"] });
+  return output?.code === 0 ? parseVersion(output.stdout) : undefined;
 }

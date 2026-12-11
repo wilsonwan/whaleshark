@@ -7,6 +7,7 @@
  * is here: answering and reporting requests, steering, the model and the thinking level, and
  * capabilities.
  */
+import type { AgentState } from "@whaleshark/protocol";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 
@@ -21,7 +22,25 @@ export interface AgentAdapter {
    * an error whose message is for people when the agent cannot be started.
    */
   open(options: AdapterOpenOptions): Promise<AdapterSession>;
+  /**
+   * Reports whether the agent can start a session now. It starts no session, no sign-in flow and
+   * no MCP server, and spends no model usage. It ends its work when the signal is aborted, which
+   * the server does after 10 seconds. It rejects only for a failure it did not foresee, which the
+   * server reads as `unknown`. Its messages and version are never output of the agent that the
+   * adapter did not read as a version or a state.
+   */
+  check(options: CheckOptions): Promise<AgentCheck>;
 }
+
+export interface CheckOptions {
+  env: AgentEnvironment;
+  signal: AbortSignal;
+}
+
+/** What a check found: the version as it read it, or null, and for any state but `ready` a text for people. */
+export type AgentCheck =
+  | { state: "ready"; version: string | null }
+  | { state: Exclude<AgentState, "ready">; version: string | null; message: string };
 
 export interface AdapterOpenOptions {
   /** The session's id. */

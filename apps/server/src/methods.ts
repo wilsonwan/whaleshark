@@ -9,6 +9,7 @@ import {
 } from "@whaleshark/protocol";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAdapter } from "./adapter.ts";
+import { AgentChecks } from "./agent-checks.ts";
 import { AgentEnvironments, type EnvironmentReader } from "./agent-environment.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Clock } from "./connection.ts";
@@ -151,6 +152,12 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     idleCloseMs: options.idleCloseMs,
     clock: sessionClock,
   });
+  const checks = new AgentChecks({
+    adapters: options.adapters,
+    environment: () => environments.get(),
+    clock: sessionClock,
+    log: parts.log,
+  });
   sessions.recover();
   projects.load();
   sessions.load();
@@ -161,7 +168,13 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
   return {
     ...directoryHandlers(parts.directory),
     ...handlers,
-    "sessions.start": (params) => sessions.start(params),
+    "agents.list": async () => ({ agents: await checks.list() }),
+    "sessions.start": async (params) => {
+      const adapter = sessions.checkStart(params);
+      const check = await checks.get(adapter);
+      if (check.state !== "ready") throw new MethodError(errorCode.agentUnavailable, check.message);
+      return sessions.start(params);
+    },
     "sessions.send": (params) => sessions.send(params),
     "sessions.stop": (params) => sessions.stop(params),
     "timeline.fetch": (params) => sessions.fetch(params),

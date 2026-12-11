@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { maxItemBytes, type KnownItem, type TimelineItem } from "@whaleshark/protocol";
@@ -63,7 +63,7 @@ import {
   waitForAgentItem,
   waitUntilGone,
 } from "./test-session-server.ts";
-import { oldStandInVersion, standInVersion } from "./test-setups.ts";
+import { oldStandInVersion, programChangedFile, standInVersion } from "./test-setups.ts";
 import { residentBytes, withTimeout } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -681,11 +681,12 @@ describe("restart", () => {
   });
 });
 
-describe("a program that cannot run", () => {
+describe("a program that cannot run after the session started", () => {
   test("not installed: the turn fails with the text, nothing is started, and the session is error", async () => {
-    const server = await start("claude-code-missing");
+    const server = await start("claude-code-missing-later");
     const client = await connect();
     const session = await claude(client);
+    writeFileSync(programChangedFile(dataDir), "");
     expect(await turn(client, session, "default")).toBe("error");
     const items = known(await timeline(client, session));
     expect(kinds(items)).toEqual(["user", "turn-end"]);
@@ -696,9 +697,10 @@ describe("a program that cannot run", () => {
   });
 
   test("too old: the turn fails with a text that names both versions", async () => {
-    const server = await start("claude-code-old");
+    const server = await start("claude-code-old-later");
     const client = await connect();
     const session = await claude(client);
+    writeFileSync(programChangedFile(dataDir), "");
     expect(await turn(client, session, "default")).toBe("error");
     const items = known(await timeline(client, session));
     expect(kinds(items)).toEqual(["user", "turn-end"]);
@@ -713,9 +715,10 @@ describe("a program that cannot run", () => {
   });
 
   test("an unreadable version: the turn fails with a text that says so", async () => {
-    const server = await start("claude-code-unreadable");
+    const server = await start("claude-code-unreadable-later");
     const client = await connect();
     const session = await claude(client);
+    writeFileSync(programChangedFile(dataDir), "");
     expect(await turn(client, session, "default")).toBe("error");
     const items = known(await timeline(client, session));
     expect(items[1]).toMatchObject({ outcome: "failed", error: unreadableVersionText });

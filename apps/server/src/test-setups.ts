@@ -52,9 +52,18 @@ export const standInVersion = "2.1.345";
 /** A version older than the minimum, which the `claude-code-old` setup's stand-in reports. */
 export const oldStandInVersion = "2.1.300";
 
-/** The stand-in, as a program for the Claude Code adapter, reporting the given version. */
-export function standIn(version: string): ClaudeCodeProgram {
-  return { command: process.execPath, args: ["--disable-sigusr1", standInPath, version] };
+/** What the stand-in's `auth status --json` does, when it is not signed in and well. */
+export type StandInAuthStatus = "signed-out" | "unreadable" | "hang";
+
+/**
+ * The stand-in, as a program for the Claude Code adapter, reporting the given version. Its
+ * sign-in status is the given one, or a signed-in user's.
+ */
+export function standIn(version: string, authStatus?: StandInAuthStatus): ClaudeCodeProgram {
+  return {
+    command: process.execPath,
+    args: ["--disable-sigusr1", standInPath, version, ...(authStatus ? [authStatus] : [])],
+  };
 }
 
 /** The agents the session setups offer. */
@@ -77,6 +86,10 @@ export const fullDiskPages = 64;
 /** The smaller limit on sessions of the `few-sessions` setup. */
 export const fewSessions = 3;
 
+const noAgents = () => {
+  throw new Error("This test setup offers no agents");
+};
+
 const noSessions = () => {
   throw new Error("This test setup has no sessions table");
 };
@@ -97,6 +110,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => ({
   "folders.list": noProjects,
   "projects.add": noProjects,
   "projects.rename": noProjects,
+  "agents.list": noAgents,
   "sessions.start": noSessions,
   "sessions.send": noSessions,
   "sessions.stop": noSessions,
@@ -115,6 +129,7 @@ const projectOnlyHandlers = (parts: ServerParts): Handlers => {
   return {
     ...directoryHandlers(parts.directory),
     ...handlers,
+    "agents.list": noAgents,
     "sessions.start": noSessions,
     "sessions.send": noSessions,
     "sessions.stop": noSessions,
@@ -227,7 +242,15 @@ function rapidHostName(): HostNameSetup {
   };
 }
 
-function onlyClaudeCode(locate: () => ClaudeCodeProgram | undefined): ServerSetup {
+/** The file whose presence turns the program of a `-later` setup into the broken one. */
+export function programChangedFile(dataDir: string): string {
+  return join(dirname(dataDir), "program-changed");
+}
+
+/** A server that offers only Claude Code, found by `locate` for the server's data folder. */
+function onlyClaudeCode(
+  locateIn: (dataDir: string) => () => ClaudeCodeProgram | undefined,
+): ServerSetup {
   return {
     migrations,
     handlers: (parts) =>
@@ -235,11 +258,19 @@ function onlyClaudeCode(locate: () => ClaudeCodeProgram | undefined): ServerSetu
         maxProjects,
         maxSessions,
         idleCloseMs,
-        adapters: [claudeCodeAdapter({ locate })],
+        adapters: [claudeCodeAdapter({ locate: locateIn(parts.dataDir) })],
         environment: serverEnvironmentReader,
       }),
     hostName: systemHostName,
   };
+}
+
+/** Claude Code as the stand-in, until the test writes `programChangedFile`, and then as `changed`. */
+function onlyClaudeCodeChanging(changed: () => ClaudeCodeProgram | undefined): ServerSetup {
+  return onlyClaudeCode(
+    (dataDir) => () =>
+      existsSync(programChangedFile(dataDir)) ? changed() : standIn(standInVersion),
+  );
 }
 
 export const testSetups: Record<string, ServerSetup> = {
@@ -380,7 +411,15 @@ export const testSetups: Record<string, ServerSetup> = {
       }),
     hostName: systemHostName,
   },
-  "claude-code-missing": onlyClaudeCode(() => undefined),
-  "claude-code-old": onlyClaudeCode(() => standIn(oldStandInVersion)),
-  "claude-code-unreadable": onlyClaudeCode(() => standIn("unreadable")),
+  "claude-code-missing": onlyClaudeCode(() => () => undefined),
+  "claude-code-old": onlyClaudeCode(() => () => standIn(oldStandInVersion)),
+  "claude-code-unreadable": onlyClaudeCode(() => () => standIn("unreadable")),
+  "claude-code-signed-out": onlyClaudeCode(() => () => standIn(standInVersion, "signed-out")),
+  "claude-code-unreadable-status": onlyClaudeCode(
+    () => () => standIn(standInVersion, "unreadable"),
+  ),
+  "claude-code-hanging-status": onlyClaudeCode(() => () => standIn(standInVersion, "hang")),
+  "claude-code-missing-later": onlyClaudeCodeChanging(() => undefined),
+  "claude-code-old-later": onlyClaudeCodeChanging(() => standIn(oldStandInVersion)),
+  "claude-code-unreadable-later": onlyClaudeCodeChanging(() => standIn("unreadable")),
 };

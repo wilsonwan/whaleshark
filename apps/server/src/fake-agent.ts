@@ -26,6 +26,7 @@ const eventTypes = new Set([
 export const fakeAdapter: AgentAdapter = {
   id: "fake",
   name: fakeAuthor,
+  check: async () => ({ state: "ready", version: null }),
   async open({ sessionId, folder, reference, report, drop, rawLog, log, env, processes }) {
     const lines = new LineSplitter(
       maxLine,

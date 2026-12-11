@@ -67,6 +67,7 @@ export function testAdapter(id = "test") {
   const adapter: AgentAdapter = {
     id,
     name: "Test agent",
+    check: async () => ({ state: "ready", version: null }),
     async open(options) {
       if (failures.hold) await failures.hold;
       if (failures.open) throw failures.open;

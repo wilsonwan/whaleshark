@@ -28,6 +28,7 @@ import {
   formatVersion,
   minimumVersions,
   readProgramVersion,
+  runProgram,
 } from "./agent-versions.ts";
 import { ClaudeCodeMapping } from "./claude-code-mapping.ts";
 import { cutString } from "./item-size.ts";
@@ -54,6 +55,19 @@ export const notInstalledText =
   "Claude Code is not installed on this machine. Install it, then send the message again.";
 export const unreadableVersionText =
   "Whaleshark could not read the version of Claude Code, so it did not start it. Check that Claude Code runs, then send the message again.";
+
+export const missingMessage =
+  "Claude Code is not installed on this machine. Install it, then check again.";
+export const unreadableVersionMessage =
+  "Whaleshark could not read the version of Claude Code. Check that Claude Code runs, then check again.";
+export const signedOutMessage =
+  "You are not signed in to Claude Code. Sign in to Claude Code in a terminal, then check again.";
+export const unreadableStatusMessage =
+  "Whaleshark could not tell whether you are signed in to Claude Code. Check that `claude auth status` runs, then check again.";
+
+export function outdatedMessage(found: string, minimum: string): string {
+  return `Claude Code ${found} is older than ${minimum}, the oldest version Whaleshark supports. Update Claude Code, then check again.`;
+}
 
 export function tooOldText(found: string, minimum: string): string {
   return `Claude Code ${found} is older than ${minimum}, the oldest version Whaleshark supports. Update Claude Code, then send the message again.`;
@@ -113,7 +127,47 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
       );
       return new ClaudeCodeSession(open, program, clock);
     },
+    async check({ env, signal }) {
+      const program = options.locate(env);
+      if (program === undefined)
+        return { state: "missing", version: null, message: missingMessage };
+      const cwd = env.HOME !== undefined && isAbsolute(env.HOME) ? env.HOME : homedir();
+      const run = { command: program.command, env, cwd, clock, signal };
+      const version = await readProgramVersion({ ...run, args: program.args });
+      if (version === undefined) {
+        return { state: "unknown", version: null, message: unreadableVersionMessage };
+      }
+      const found = formatVersion(version);
+      const minimum = formatVersion(minimumVersions.claudecode);
+      if (compareVersions(version, minimumVersions.claudecode) < 0) {
+        return { state: "outdated", version: found, message: outdatedMessage(found, minimum) };
+      }
+      const output = await runProgram({
+        ...run,
+        args: [...program.args, "auth", "status", "--json"],
+      });
+      const signedIn = output === undefined ? undefined : readSignedIn(output.stdout);
+      if (signedIn === undefined) {
+        return { state: "unknown", version: found, message: unreadableStatusMessage };
+      }
+      return signedIn
+        ? { state: "ready", version: found }
+        : { state: "signed-out", version: found, message: signedOutMessage };
+    },
   };
+}
+
+/** The `loggedIn` field of `claude auth status --json`, the only part of its output that is read. */
+function readSignedIn(stdout: string): boolean | undefined {
+  let status: unknown;
+  try {
+    status = JSON.parse(stdout);
+  } catch {
+    return undefined;
+  }
+  if (typeof status !== "object" || status === null) return undefined;
+  const { loggedIn } = status as { loggedIn?: unknown };
+  return typeof loggedIn === "boolean" ? loggedIn : undefined;
 }
 
 class UserMessages implements AsyncIterable<SDKUserMessage> {

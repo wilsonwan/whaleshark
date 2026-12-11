@@ -463,26 +463,32 @@ describe("the methods on a connection", () => {
     });
     client.hello();
     let id = 1;
-    const call = (method: string, params?: unknown): Message => {
-      const request = id++;
-      client.request(request, method, params);
+    const replyTo = (request: number, method: string): Message => {
       const reply = client.sent.find(
         (message) => message.type === "reply" && message.id === request,
       );
       if (!reply) throw new Error(`No reply to ${method}`);
       return reply;
     };
-    const start = () => {
-      const reply = call("sessions.start", { project: projectId, agent: "test" });
+    const call = (method: string, params?: unknown): Message => {
+      const request = id++;
+      client.request(request, method, params);
+      return replyTo(request, method);
+    };
+    const start = async () => {
+      const request = id++;
+      client.request(request, "sessions.start", { project: projectId, agent: "test" });
+      await new Promise((resolve) => setImmediate(resolve));
+      const reply = replyTo(request, "sessions.start");
       if (reply.type !== "reply" || !reply.result) throw new Error("The start failed");
       return (reply.result as { session: { id: string } }).session.id;
     };
     return { client, call, start, logs, directory };
   }
 
-  test("a cursor with a seq of -1 or an epoch of 500 characters gets invalid_params, and the connection stays open", () => {
+  test("a cursor with a seq of -1 or an epoch of 500 characters gets invalid_params, and the connection stays open", async () => {
     const { client, call, start, directory } = connected();
-    const session = start();
+    const session = await start();
     for (const cursor of [
       { epoch: directory.epoch, seq: -1 },
       { epoch: "e".repeat(500), seq: 1 },
@@ -504,9 +510,9 @@ describe("the methods on a connection", () => {
     expect(call("timeline.unsubscribe", { session: "nope" })).toMatchObject({ result: {} });
   });
 
-  test("a second subscribe to a session replaces the first, and unsubscribe ends it", () => {
+  test("a second subscribe to a session replaces the first, and unsubscribe ends it", async () => {
     const { client, call, start } = connected();
-    const session = start();
+    const session = await start();
     expect(call("timeline.subscribe", { session })).toMatchObject({ result: { reset: true } });
     expect(call("timeline.subscribe", { session })).toMatchObject({ result: { reset: true } });
     expect(client.connection.subscriptions).toEqual([`timeline:${session}`]);
@@ -514,9 +520,11 @@ describe("the methods on a connection", () => {
     expect(client.connection.subscriptions).toEqual([]);
   });
 
-  test("the 101st subscription gets too_many_subscriptions with one log line, and the others stay", () => {
+  test("the 101st subscription gets too_many_subscriptions with one log line, and the others stay", async () => {
     const { client, call, start, logs } = connected();
-    const sessions = Array.from({ length: maxTimelineSubscriptions + 1 }, start);
+    const sessions = await Promise.all(
+      Array.from({ length: maxTimelineSubscriptions + 1 }, () => start()),
+    );
     for (const session of sessions.slice(0, maxTimelineSubscriptions)) {
       expect(call("timeline.subscribe", { session })).toMatchObject({ result: { reset: true } });
     }

@@ -14,11 +14,40 @@ import {
   type StandInPlayer,
 } from "./claude-code-stand-in-scripts.ts";
 
-const [version = "0.0.0", ...sdkArguments] = process.argv.slice(2);
+const authStatuses = ["signed-in", "signed-out", "unreadable", "hang"];
+const [version = "0.0.0", ...afterVersion] = process.argv.slice(2);
+const authStatus =
+  afterVersion[0] !== undefined && authStatuses.includes(afterVersion[0])
+    ? afterVersion[0]
+    : "signed-in";
+const sdkArguments = authStatus === afterVersion[0] ? afterVersion.slice(1) : afterVersion;
 
 if (sdkArguments.includes("--version")) {
   process.stdout.write(`${version} (Claude Code)\n`);
   process.exit(0);
+}
+
+if (sdkArguments[0] === "auth" && sdkArguments[1] === "status") {
+  answerAuthStatus();
+  // The rest of the stand-in must not run: its input closing would end the process first.
+  await new Promise(() => {});
+}
+
+function answerAuthStatus(): void {
+  if (authStatus === "hang") {
+    setTimeout(() => process.exit(0), 60_000);
+  } else if (authStatus === "signed-out") {
+    process.stdout.write(`${JSON.stringify({ loggedIn: false })}\n`, () => process.exit(1));
+  } else if (authStatus === "unreadable") {
+    process.stdout.write("Claude Code could not say who is signed in\n", () => process.exit(0));
+  } else {
+    const account = {
+      loggedIn: true,
+      email: "stand-in-secret@example.com",
+      orgName: "Stand-in secret org",
+    };
+    process.stdout.write(`${JSON.stringify(account)}\n`, () => process.exit(0));
+  }
 }
 
 /** The Agent SDK writes an option as `--name=value`. */

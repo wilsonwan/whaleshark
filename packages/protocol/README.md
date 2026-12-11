@@ -51,6 +51,7 @@ Every message is a JSON object with a string `type`. Unknown fields are ignored 
 | `too_many_projects`      | The server already holds its most projects, 1,000.                                                                                                                                                                                 |
 | `timed_out`              | A listing, or the checks of `projects.add`, were not finished 10 seconds after the request arrived.                                                                                                                                |
 | `unknown_agent`          | No agent on this server has the id. For `sessions.send`, this includes a stored session whose agent this server does not offer.                                                                                                    |
+| `agent_unavailable`      | A `sessions.start` for an agent that is not `ready`. The message is the one `agents.list` gives for it.                                                                                                                            |
 | `session_busy`           | A `sessions.send` while the session is `working`.                                                                                                                                                                                  |
 | `too_many_sessions`      | The server already holds its most sessions, 20,000.                                                                                                                                                                                |
 | `too_many_subscriptions` | A `timeline.subscribe` for a new session on a connection that already follows 100 timelines.                                                                                                                                       |
@@ -105,6 +106,7 @@ The server also treats any message of a known type other than `hello` before the
 | `folders.list`         | `path`, optional: a path. `hidden`, optional: a boolean, `false` when absent.    | `path`, `parent`, `home`, `project`, optional, `entries` and `truncated`. See [Folders](#folders).                                |
 | `projects.add`         | `path`: a path.                                                                  | `project`: the new project's `id`, `name` and `path`. See [Projects](#projects).                                                  |
 | `projects.rename`      | `id`: a project's id. `name`: the new name.                                      | `project`: the project's `id`, `name` and `path`, after the change.                                                               |
+| `agents.list`          | None.                                                                            | `agents`: up to 64 entries, each with `id`, `name`, `state`, `version` and `message`. See [Agents](#agents).                      |
 | `sessions.start`       | `project`: a project's id. `agent`: an agent's id.                               | `session`: the new session's `id` and `data`, as in the directory. See [Sessions](#sessions).                                     |
 | `sessions.send`        | `session`: a session's id. `text`: the user's message.                           | An empty object.                                                                                                                  |
 | `sessions.stop`        | `session`: a session's id.                                                       | An empty object.                                                                                                                  |
@@ -241,6 +243,30 @@ A project is a folder on the server's machine, stored by its real path. The serv
 
 Adding a project, and renaming one to a different name, are each one change to the directory. The change is made before the reply is sent, so a subscriber on the same connection receives `directory.changed` before the reply.
 
+## Agents
+
+`agents.list` takes no params, an empty object. It gives `agents`: one entry per agent the server offers, in the server's order, at most 64. Each entry has these fields:
+
+| Field     | Meaning                                                                                                            |
+| --------- | ------------------------------------------------------------------------------------------------------------------ |
+| `id`      | The agent's id, as `sessions.start` takes it.                                                                      |
+| `name`    | Its display name, for people.                                                                                      |
+| `state`   | `ready`, `missing`, `outdated`, `signed-out` or `unknown`, below.                                                  |
+| `version` | The agent's version as the check read it, or `null`.                                                               |
+| `message` | For any `state` but `ready`, a text for people that says what is wrong and what the user can do. Otherwise `null`. |
+
+| `state`      | When                                                       |
+| ------------ | ---------------------------------------------------------- |
+| `ready`      | The agent can start a session.                             |
+| `missing`    | The agent's program is not installed.                      |
+| `outdated`   | Its version is older than the oldest this server supports. |
+| `signed-out` | The agent reports that no one is signed in.                |
+| `unknown`    | The check failed or did not finish in time.                |
+
+`name`, `version` and `message` are each at most 1,024 characters, counted as Unicode code points; a longer text fails the schema. A later version adds a state by growth. A client that meets a `state` it does not know treats the agent as not ready and shows its `message`, and `agentStateSchema` reads such a state as `unknown`.
+
+`sessions.start` fails with `agent_unavailable` for an agent that is not `ready`, and creates no session.
+
 ## Sessions
 
 A session is a conversation with one agent, in one project's folder. The server owns it, runs its agent, and keeps its timeline. A client sees sessions only through the directory, as entities of the kind `session`, and reads a timeline with `timeline.fetch`. Closing a client stops nothing.
@@ -255,7 +281,7 @@ A session is a conversation with one agent, in one project's folder. The server 
 
 A later version adds a state by growth. A client that meets a `state` it does not know treats the session as `idle`, and `sessionStateSchema` reads it as `idle`.
 
-- `sessions.start` creates a session as `idle`, with no items. It starts no agent. It fails with `not_found` for an unknown project, `unknown_agent` for an agent the server does not offer, and `too_many_sessions` when the server already holds 20,000 sessions.
+- `sessions.start` creates a session as `idle`, with no items. It starts no agent. It fails with `not_found` for an unknown project, `unknown_agent` for an agent the server does not offer, `agent_unavailable` for an agent that is not `ready`, and `too_many_sessions` when the server already holds 20,000 sessions.
 - `sessions.send` takes `text` of 1 to 100,000 characters, counted as Unicode code points, that is not only white space; other text fails with `invalid_params`. It adds a `user` item with the text, sets `lastActivity` to now and the state to `working`, and then starts the turn. A send while the session is `working` fails with `session_busy`, so only one turn runs at a time.
 - `sessions.stop` on a `working` session asks the agent to end its turn. The reply comes once the turn has ended, as `stopped`, which is within 6 seconds. On a session that is not `working` it changes nothing and succeeds.
 - Each change to a session is one directory change, made before the reply, so a subscriber on the same connection sees it first.

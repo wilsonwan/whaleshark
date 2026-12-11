@@ -139,6 +139,8 @@ export const errorCode = {
   timedOut: "timed_out",
   /** No agent this server offers has the agent's id. */
   unknownAgent: "unknown_agent",
+  /** The agent cannot start a session now: it is missing, outdated, signed out or not checked. */
+  agentUnavailable: "agent_unavailable",
   /** A message was sent to a session whose turn is running. */
   sessionBusy: "session_busy",
   /** The server already holds its most sessions. */
