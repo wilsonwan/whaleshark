@@ -1,5 +1,6 @@
 import { maxHoldReasonLength, maxNoticeLength } from "@whaleshark/protocol";
 import { z } from "zod";
+import { askForSecret } from "./ask-for-secret.ts";
 import { defineTool, textInput, type ToolEntry } from "./catalogue.ts";
 
 export const maxNoticesPerMinute = 20;
@@ -66,5 +67,5 @@ const keepWorking = defineTool({
 
 /** Excludes `find_tools`; `catalogueOf` adds it. */
 export function firstTools(): ToolEntry[] {
-  return [showMessage(), keepWorking];
+  return [showMessage(), keepWorking, askForSecret];
 }
