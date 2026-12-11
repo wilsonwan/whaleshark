@@ -1,9 +1,9 @@
 import { accessSync, constants } from "node:fs";
 import { createHash } from "node:crypto";
 import { delimiter, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { programBeside } from "../paths.ts";
 
-export const hostEntryPath = fileURLToPath(new URL("./host-main.ts", import.meta.url));
+export const hostEntryPath = programBeside(import.meta.url, "host-main");
 
 /** The variable that keeps a server from starting its terminal host under the service manager. */
 export const hostModeVariable = "WHALESHARK_TERMINAL_HOST";
