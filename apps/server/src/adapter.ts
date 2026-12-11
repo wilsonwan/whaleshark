@@ -192,6 +192,9 @@ export type ReportedTurnEnd =
   /** The agent ended the turn after an interrupt. */
   | { outcome: "interrupted" };
 
+/** A command as an adapter reports it, checked by the server against the protocol's schema. */
+export type ReportedCommand = Readonly<Record<string, unknown>>;
+
 /** What an adapter reports, as one ordered stream per session. */
 export type AdapterEvent =
   /** A new item, with a key of the adapter's own, unique within the session. */
@@ -226,5 +229,11 @@ export type AdapterEvent =
    */
   | { type: "context"; used: number; limit: number }
   | { type: "message-taken"; key: string }
+  /**
+   * The agent's whole list of slash commands: each report replaces the one before. Only an adapter
+   * whose capabilities have `commands` reports it, at any time its agent's process is open, in a
+   * turn or not.
+   */
+  | { type: "commands"; commands: readonly ReportedCommand[] }
   /** The agent's process ended. The adapter session can do nothing more. */
   | { type: "exited"; code: number | null; signal: string | null };

@@ -2,12 +2,16 @@ import { describe, expect, test } from "vite-plus/test";
 import { methodExamples } from "./examples.ts";
 import {
   fileEntrySchema,
+  filesFindParamsSchema,
+  filesFindResultSchema,
   filesListParamsSchema,
   filesListResultSchema,
   filesReadParamsSchema,
   filesReadResultSchema,
   filesSearchParamsSchema,
   filesSearchResultSchema,
+  maxFindPaths,
+  maxFindQueryLength,
   maxSearchFiles,
   maxSearchLineLength,
   maxSearchLines,
@@ -15,7 +19,10 @@ import {
   maxSearchQueryLength,
   searchCuts,
 } from "./files.ts";
-import { describeIssue } from "./messages.ts";
+import { maxFrameLength } from "./frame.ts";
+import { describeIssue, encodeMessage } from "./messages.ts";
+import { methods } from "./methods.ts";
+import { maxPathLength } from "./paths.ts";
 
 const project = "3b9e1f4a-62c8-4d0e-a7b5-8c1d2e3f4a5b";
 const target = { project };
@@ -339,5 +346,79 @@ describe("files.search", () => {
     expect(searched({ skipped: 7 })).toBe(true);
     expect(searched({ skipped: -1 })).toBe(false);
     expect(searched({ complete: "yes" })).toBe(false);
+  });
+});
+
+const findParams = (fields: Record<string, unknown> = {}) =>
+  filesFindParamsSchema.safeParse({ target, query: "rdme", ...fields });
+const found = (fields: Record<string, unknown> = {}) =>
+  filesFindResultSchema.safeParse({ paths: [], complete: true, ...fields }).success;
+
+describe("files.find", () => {
+  test("is in the method table with these schemas", () => {
+    expect(methods["files.find"]).toEqual({
+      params: filesFindParamsSchema,
+      result: filesFindResultSchema,
+    });
+  });
+
+  test("every example parses, and the examples hold each kind of params and a cut result", () => {
+    const params = methodExamples["files.find"].params.map((example) =>
+      filesFindParamsSchema.parse(example),
+    );
+    expect(params).toEqual(methodExamples["files.find"].params);
+    expect(params.some((example) => example.target.project !== undefined)).toBe(true);
+    expect(params.some((example) => example.target.session !== undefined)).toBe(true);
+    expect(params.some((example) => example.query === "")).toBe(true);
+    const results = methodExamples["files.find"].result.map((example) =>
+      filesFindResultSchema.parse(example),
+    );
+    expect(results).toEqual(methodExamples["files.find"].result);
+    expect(results.some((result) => !result.complete)).toBe(true);
+    expect(results.some((result) => result.paths.length === 0)).toBe(true);
+  });
+
+  test("the query is 0 to 200 characters, counted as code points", () => {
+    expect(findParams({ query: "" }).success).toBe(true);
+    expect(findParams({ query: "a".repeat(maxFindQueryLength) }).success).toBe(true);
+    expect(findParams({ query: "a".repeat(maxFindQueryLength + 1) }).success).toBe(false);
+    expect(findParams({ query: "\u{1F600}".repeat(maxFindQueryLength) }).success).toBe(true);
+    expect(findParams({ query: "\u{1F600}".repeat(maxFindQueryLength + 1) }).success).toBe(false);
+    expect(findParams({ query: 7 }).success).toBe(false);
+    expect(findParams({ query: undefined }).success).toBe(false);
+    expect(maxFindQueryLength).toBe(200);
+  });
+
+  test("the target names a session or a project, not both and not neither", () => {
+    const session = "8e2d4c6a-1f3b-4a5c-9d7e-0b1c2d3e4f5a";
+    expect(findParams({ target: { session } }).success).toBe(true);
+    expect(findParams({ target: { project } }).success).toBe(true);
+    expect(findParams({ target: { project, session } }).success).toBe(false);
+    expect(findParams({ target: {} }).success).toBe(false);
+  });
+
+  test("a result has at most 50 paths, each a Git path", () => {
+    const paths = (count: number) => Array.from({ length: count }, (_, index) => `f${index}`);
+    expect(found({ paths: paths(maxFindPaths) })).toBe(true);
+    expect(found({ paths: paths(maxFindPaths + 1) })).toBe(false);
+    expect(maxFindPaths).toBe(50);
+    for (const path of ["", "/a", "a/", ".git/a", "a/.GIT/b", "a/../b"]) {
+      expect(found({ paths: [path] })).toBe(false);
+    }
+    expect(found({ paths: ["a b/‮c.txt"] })).toBe(true);
+    expect(found({ complete: "yes" })).toBe(false);
+  });
+
+  test("the largest result fits in one frame", () => {
+    const largest = Array.from({ length: maxFindPaths }, (_, index) =>
+      `${index}/`.padEnd(maxPathLength, "\u0001"),
+    );
+    expect(found({ paths: largest, complete: false })).toBe(true);
+    const reply = encodeMessage({
+      type: "reply",
+      id: 1,
+      result: { paths: largest, complete: false },
+    });
+    expect(reply.length).toBeLessThanOrEqual(maxFrameLength + 4);
   });
 });

@@ -1,5 +1,6 @@
 import {
   errorCode,
+  type FilesFindResult,
   type FilesListResult,
   type FilesReadResult,
   type FilesSearchResult,
@@ -8,6 +9,8 @@ import {
 } from "@whaleshark/protocol";
 import { isSystemError } from "./exit.ts";
 import { Abandoned, FileCall, filesTimeLimitMs } from "./files-call.ts";
+import { FileListings } from "./files-find.ts";
+import { bestMatches } from "./files-find-match.ts";
 import { listFolder } from "./files-list.ts";
 import { readFile } from "./files-read.ts";
 import { searchFolder, searchTimedOutMessage, searchTimeLimitMs } from "./files-search.ts";
@@ -28,7 +31,7 @@ export interface FilesOptions {
   system?: FilesSystem;
 }
 
-type FilesMethod = "files.list" | "files.read" | "files.search";
+type FilesMethod = "files.list" | "files.read" | "files.search" | "files.find";
 
 interface CallSettings {
   timeLimitMs: number;
@@ -51,10 +54,16 @@ export class Files {
   #system: FilesSystem;
   #running = 0;
   #waiting = new Set<() => void>();
+  #listings: FileListings;
 
   constructor(options: FilesOptions) {
     this.#options = options;
     this.#system = options.system ?? systemFiles;
+    this.#listings = new FileListings(options.clock);
+  }
+
+  get heldListings(): number {
+    return this.#listings.size;
   }
 
   get running(): number {
@@ -108,6 +117,24 @@ export class Files {
         signal,
       },
       (call, _subject, release) => searchFolder(call, params, signal, release),
+    );
+  }
+
+  find(params: ParsedParams<"files.find">): Promise<FilesFindResult> {
+    return this.#call(
+      "files.find",
+      params.target,
+      {
+        timeLimitMs: filesTimeLimitMs,
+        timedOutMessage: "The folder took longer than 10 seconds to list.",
+        unloggedCode: errorCode.notFound,
+      },
+      async (call, subject) => {
+        const listing = await this.#listings.get(call, (reason) =>
+          this.#options.log(`${subject} listed the folder without Git: ${reason}`),
+        );
+        return { paths: bestMatches(listing.paths, params.query), complete: listing.complete };
+      },
     );
   }
 
