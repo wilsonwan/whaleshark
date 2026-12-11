@@ -13,6 +13,7 @@ import {
   maxSessionQueue,
   maxSettingsBytes,
   maxTitleLength,
+  maxWorktreeBranchBytes,
   settingsEntityId,
   type AgentCapabilities,
   type Entity,
@@ -877,6 +878,7 @@ describe("the directory's snapshot", () => {
             pinnedAt: max,
             snoozedUntil: max,
             archivedAt: max,
+            worktree: { branch: '"'.repeat(maxWorktreeBranchBytes), state: "missing" },
           },
         });
         const entities: unknown[] = [
