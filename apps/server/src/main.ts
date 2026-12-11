@@ -1,26 +1,47 @@
-import { checkCacheMs } from "./agent-checks.ts";
-import { loginShellReader } from "./agent-environment.ts";
-import { agents } from "./agents.ts";
-import { runCli } from "./cli.ts";
-import { systemHostName } from "./machine.ts";
-import { modelList } from "./dictation/models.ts";
-import { createHandlers } from "./methods.ts";
-import { migrations } from "./migrations.ts";
-import { maxProjects } from "./projects.ts";
-import { idleCloseMs, maxSessions } from "./sessions.ts";
+import { argv } from "node:process";
 
-await runCli(process.argv.slice(2), {
-  migrations,
-  handlers: (parts) =>
-    createHandlers(parts, {
-      maxProjects,
-      maxSessions,
-      idleCloseMs,
-      checkCacheMs,
-      adapters: agents,
-      environment: loginShellReader,
-      dictation: { list: modelList, program: () => ({ backend: "real" }) },
-      serviceManager: true,
-    }),
-  hostName: systemHostName,
-});
+const [command, ...args] = argv.slice(2);
+
+if (command === "attach") {
+  const { runAttach } = await import("./attach.ts");
+  await runAttach(args);
+} else {
+  const [
+    { checkCacheMs },
+    { loginShellReader },
+    { agents },
+    { runCli },
+    { systemHostName },
+    { modelList },
+    { createHandlers },
+    { migrations },
+    { maxProjects },
+    { idleCloseMs, maxSessions },
+  ] = await Promise.all([
+    import("./agent-checks.ts"),
+    import("./agent-environment.ts"),
+    import("./agents.ts"),
+    import("./cli.ts"),
+    import("./machine.ts"),
+    import("./dictation/models.ts"),
+    import("./methods.ts"),
+    import("./migrations.ts"),
+    import("./projects.ts"),
+    import("./sessions.ts"),
+  ]);
+  await runCli(argv.slice(2), {
+    migrations,
+    handlers: (parts) =>
+      createHandlers(parts, {
+        maxProjects,
+        maxSessions,
+        idleCloseMs,
+        checkCacheMs,
+        adapters: agents,
+        environment: loginShellReader,
+        dictation: { list: modelList, program: () => ({ backend: "real" }) },
+        serviceManager: true,
+      }),
+    hostName: systemHostName,
+  });
+}
