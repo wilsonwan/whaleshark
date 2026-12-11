@@ -9,7 +9,6 @@ import { DictationProvider } from "./dictation/source";
 import { chooseGitSource } from "./git/choose";
 import { createMockGitSource } from "./git/mock-source";
 import { sampleGitRepositories } from "./git/sample-repositories";
-import { GitProvider } from "./git/source";
 import { initLayout } from "./layout/layout";
 import { chooseSource } from "./sessions/choose";
 import { createMockSource } from "./sessions/mock";
@@ -36,9 +35,7 @@ const root = document.getElementById("root");
 if (root) {
   createRoot(root).render(
     <DictationProvider source={dictation}>
-      <GitProvider source={git}>
-        <App desktop={startupDesktop} source={source} />
-      </GitProvider>
+      <App desktop={startupDesktop} source={source} git={git} />
     </DictationProvider>,
   );
 }

@@ -6,7 +6,7 @@ import type { Desktop, DesktopWindow } from "../desktop/desktop";
 import { createMockDictationSource } from "../dictation/mock-source";
 import { DictationProvider, type DictationSource } from "../dictation/source";
 import { createMockGitSource } from "../git/mock-source";
-import { GitProvider, type GitSource } from "../git/source";
+import type { GitSource } from "../git/source";
 import { resetHistory } from "../history/history";
 import { initLayout } from "../layout/layout";
 import { resetNewSession } from "../new-session/memory";
@@ -97,10 +97,8 @@ export function renderApp({
   const user = userEvent.setup();
   const result = render(
     <DictationProvider source={dictation}>
-      <GitProvider source={git}>
-        <App desktop={desktop} source={source} />
-      </GitProvider>
+      <App desktop={desktop} source={source} git={git} />
     </DictationProvider>,
   );
-  return { user, source, ...result };
+  return { user, source, git, ...result };
 }

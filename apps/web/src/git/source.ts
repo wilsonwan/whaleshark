@@ -83,11 +83,6 @@ export function useGitSource(): GitSource {
   return source;
 }
 
-/** The Git source, or null where the app is drawn without one, which then has no Git view. */
-export function useOptionalGitSource(): GitSource | null {
-  return useContext(GitContext);
-}
-
 export function useGitConnection(): number | null {
   const source = useGitSource();
   return useSyncExternalStore(source.subscribeConnection, source.connection, source.connection);
