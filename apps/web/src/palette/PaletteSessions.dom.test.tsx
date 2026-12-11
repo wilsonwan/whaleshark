@@ -1,6 +1,6 @@
-import { screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, test } from "vite-plus/test";
-import { createMockSource } from "../sessions/mock";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, test, vi } from "vite-plus/test";
+import { createMockSource, type MockOptions } from "../sessions/mock";
 import type { Session } from "../sessions/model";
 import { renderApp } from "../test/app";
 import { hour, minute, project, session } from "../test/sessions";
@@ -11,8 +11,8 @@ const T0 = Date.now();
 
 const projects = [project("p1", "whaleshark"), project("p2", "api-gateway")];
 
-function start(sessions: Session[]) {
-  const source = createMockSource({ projects, sessions });
+function start(sessions: Session[], options: MockOptions = {}) {
+  const source = createMockSource({ projects, sessions }, options);
   return { ...renderApp({ source }), source };
 }
 
@@ -133,5 +133,169 @@ describe("sessions in the palette", () => {
     await user.clear(within(dialog).getByRole("combobox"));
     await user.keyboard("something");
     expect(within(dialog).queryByText("No matches")).toBeNull();
+  });
+});
+
+describe("archived sessions from the server in the palette", () => {
+  /** Three sessions that are not archived and twelve archived, by last activity in turn. */
+  function reconnect() {
+    const listed = [0, 1, 2].map((index) =>
+      session(`n${index}`, { title: `Reconnect n${index}`, lastActivity: T0 - 2 * index * minute }),
+    );
+    const archived = Array.from({ length: 12 }, (_, index) =>
+      session(`a${index}`, {
+        title: `Reconnect a${index}`,
+        lastActivity: T0 - (2 * index + 1) * minute,
+        archivedAt: T0 - index * minute,
+      }),
+    );
+    return [...listed, ...archived];
+  }
+
+  /** Holds every search until `release`, which can make them fail. */
+  function heldSearches() {
+    let release: (failure?: { message: string }) => void = () => {};
+    const opened = new Promise<{ message: string } | undefined>((resolve) => {
+      release = (failure) => resolve(failure);
+    });
+    const gate: MockOptions["gate"] = (action) =>
+      action === "search archived" ? opened : undefined;
+    return { gate, release: (failure?: { message: string }) => release(failure) };
+  }
+
+  test("the sessions not archived show at once, and the archived matches fill the group in order to 10", async () => {
+    const held = heldSearches();
+    const { user } = start(reconnect(), { gate: held.gate });
+    const dialog = await openPalette(user);
+    await user.keyboard("reconnect");
+    expect(sessionOptions(dialog)).toEqual(["Reconnect n0", "Reconnect n1", "Reconnect n2"]);
+    await act(async () => held.release());
+    await waitFor(() => expect(sessionOptions(dialog)).toHaveLength(10));
+    expect(sessionOptions(dialog)).toEqual([
+      "Reconnect n0",
+      "Reconnect a0",
+      "Reconnect n1",
+      "Reconnect a1",
+      "Reconnect n2",
+      "Reconnect a2",
+      "Reconnect a3",
+      "Reconnect a4",
+      "Reconnect a5",
+      "Reconnect a6",
+    ]);
+    const options = within(within(dialog).getByRole("group", { name: "Sessions" })).getAllByRole(
+      "option",
+    );
+    expect(options[1]!.textContent).toContain("Archived");
+    expect(options[0]!.textContent).not.toContain("Archived");
+  });
+
+  test("results that arrive later do not move the highlight", async () => {
+    const held = heldSearches();
+    const { user } = start(reconnect(), { gate: held.gate });
+    await openPalette(user);
+    await user.keyboard("reconnect");
+    await waitFor(() => expect(highlighted()).toBe("Reconnect n0"));
+    await user.keyboard("{ArrowDown}");
+    expect(highlighted()).toBe("Reconnect n1");
+    await act(async () => held.release());
+    await waitFor(() => expect(document.querySelectorAll("[role=option]")).toHaveLength(10));
+    expect(highlighted()).toBe("Reconnect n1");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      screen.getByRole("button", { name: /^Reconnect n1,/ }).getAttribute("aria-current"),
+    ).toBe("page");
+  });
+
+  test("a result newer than the highlighted session goes above it, and the highlight stays", async () => {
+    const held = heldSearches();
+    const { user } = start(
+      [
+        session("n", { title: "Reconnect listed", lastActivity: T0 - hour }),
+        session("a", { title: "Reconnect old", lastActivity: T0, archivedAt: T0 }),
+      ],
+      { gate: held.gate },
+    );
+    const dialog = await openPalette(user);
+    await user.keyboard("reconnect");
+    await waitFor(() => expect(highlighted()).toBe("Reconnect listed"));
+    await act(async () => held.release());
+    await waitFor(() =>
+      expect(sessionOptions(dialog)).toEqual(["Reconnect old", "Reconnect listed"]),
+    );
+    expect(highlighted()).toBe("Reconnect listed");
+  });
+
+  test("with nothing held, the first result to arrive is highlighted", async () => {
+    const held = heldSearches();
+    const { user } = start(
+      [session("a", { title: "Gone", archivedAt: T0, lastActivity: T0 }), session("b")],
+      { gate: held.gate },
+    );
+    const dialog = await openPalette(user);
+    await user.keyboard("gone");
+    expect(sessionOptions(dialog)).toEqual([]);
+    await act(async () => held.release());
+    await waitFor(() => expect(sessionOptions(dialog)).toEqual(["Gone"]));
+    await waitFor(() => expect(highlighted()).toBe("Gone"));
+  });
+
+  test("a failed search adds nothing and shows nothing", async () => {
+    const held = heldSearches();
+    const { user } = start(reconnect(), { gate: held.gate });
+    const dialog = await openPalette(user);
+    await user.keyboard("reconnect");
+    await act(async () => held.release({ message: "The server did not answer in time" }));
+    expect(sessionOptions(dialog)).toEqual(["Reconnect n0", "Reconnect n1", "Reconnect n2"]);
+    expect(within(dialog).queryByText(/did not answer/)).toBeNull();
+  });
+
+  test("a result for a text that is no longer the field's is not shown", async () => {
+    let release: () => void = () => {};
+    const { user, source } = start(reconnect());
+    const search = source.searchArchived;
+    vi.spyOn(source, "searchArchived").mockImplementation(
+      (text) => new Promise((resolve) => (release = () => void search(text).then(resolve))),
+    );
+    const dialog = await openPalette(user);
+    await user.keyboard("reconnect");
+    const stale = release;
+    await user.clear(within(dialog).getByRole("combobox"));
+    await user.keyboard("n1");
+    await act(async () => stale());
+    expect(sessionOptions(dialog)).toEqual(["Reconnect n1"]);
+  });
+
+  test("results for an earlier text are not shown once the text changes", async () => {
+    const { user, source } = start([session("n1", { title: "Reconnect n1" })]);
+    const unheld = session("u", { title: "Reconnect unheld", archivedAt: T0, lastActivity: T0 });
+    let hold = false;
+    vi.spyOn(source, "searchArchived").mockImplementation(() =>
+      hold ? new Promise(() => {}) : Promise.resolve({ ok: true, value: [unheld] }),
+    );
+    const dialog = await openPalette(user);
+    await user.keyboard("reconnect");
+    await waitFor(() =>
+      expect(sessionOptions(dialog)).toEqual(["Reconnect unheld", "Reconnect n1"]),
+    );
+    hold = true;
+    await user.clear(within(dialog).getByRole("combobox"));
+    await user.keyboard("n1");
+    expect(sessionOptions(dialog)).toEqual(["Reconnect n1"]);
+  });
+
+  test("opening an archived match opens its session", async () => {
+    const { user } = start([
+      session("a", { title: "Old work", archivedAt: T0 - minute, lastActivity: T0 - hour }),
+      session("b"),
+    ]);
+    const dialog = await openPalette(user);
+    await user.keyboard("old work");
+    await waitFor(() => expect(sessionOptions(dialog)).toEqual(["Old work"]));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const main = screen.getByRole("main", { name: "Main" });
+    expect(within(main).getByText("Old work")).toBeTruthy();
   });
 });

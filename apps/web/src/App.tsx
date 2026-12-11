@@ -5,7 +5,7 @@ import { dropMissingDrafts } from "./composer/drafts";
 import { startupDesktop, type Desktop } from "./desktop/desktop";
 import { dropMissingCommitDrafts } from "./git/drafts";
 import { GitProvider, type GitSource } from "./git/source";
-import { dropMissingViews } from "./history/history";
+import { dropMissingViews, getHistory, subscribeHistory } from "./history/history";
 import { useMouseHistoryButtons } from "./history/mouse";
 import { CommandPalette } from "./palette/CommandPalette";
 import { abandonStart } from "./new-session/start";
@@ -36,6 +36,18 @@ function useDropMissing(source: SessionSource) {
   }, [source]);
 }
 
+/** Tells the source which sessions the history of views may show again. */
+function useRetainHistory(source: SessionSource) {
+  useEffect(() => {
+    const retain = () => {
+      const ids = getHistory().views.flatMap((view) => (view.kind === "session" ? [view.id] : []));
+      source.retain([...new Set(ids)]);
+    };
+    retain();
+    return subscribeHistory(retain);
+  }, [source]);
+}
+
 export function App({
   desktop = startupDesktop,
   source,
@@ -48,6 +60,7 @@ export function App({
   useGlobalShortcuts();
   useMouseHistoryButtons();
   useDropMissing(source);
+  useRetainHistory(source);
   useLayoutEffect(() => {
     setCommandSource(source);
     return () => {

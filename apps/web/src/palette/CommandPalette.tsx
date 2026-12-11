@@ -1,11 +1,12 @@
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { Search } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { commandMatches, commands, runCommand, type Command } from "../commands/registry";
 import { composerOf, focusComposer } from "../composer/focus";
-import { useSource, useSourceState } from "../sessions/data";
+import { useSource, useSourceState, type SessionSource } from "../sessions/data";
+import type { Session } from "../sessions/model";
 import { openSession } from "../sessions/open";
-import { newSessionTitle } from "../sessions/SessionRow";
+import { newSessionTitle, TitleText } from "../sessions/SessionRow";
 import { matchingSessions, type SessionMatch } from "../sessions/search";
 import { closePalette, focusAfterClose, useOverlays } from "../shell/overlays";
 import { Badge } from "../ui/Badge";
@@ -56,7 +57,7 @@ function ItemContent({ item }: { item: PaletteItem }) {
   return (
     <>
       <span className={cx("min-w-0 shrink truncate", !item.session.title && "text-muted")}>
-        {itemText(item)}
+        <TitleText title={item.session.title} />
       </span>
       <span className="max-w-[40%] shrink-0 truncate text-meta text-subtle">{item.project}</span>
       {item.badge ? <Badge>{item.badge}</Badge> : null}
@@ -65,12 +66,68 @@ function ItemContent({ item }: { item: PaletteItem }) {
   );
 }
 
+interface Found {
+  text: string;
+  sessions: readonly Session[];
+}
+
+/**
+  Searches the server's archived sessions for the field's text while it has words. A result is
+  kept only while the field still holds the text it was for.
+*/
+function useArchivedSearch(source: SessionSource, open: boolean, query: string) {
+  const [found, setFound] = useState<Found | null>(null);
+  if (!open && found !== null) setFound(null);
+  useEffect(() => {
+    if (!open || !query.trim()) return;
+    let current = true;
+    void source.searchArchived(query).then((result) => {
+      if (!current || result === null || !result.ok) return;
+      setFound({ text: query, sessions: result.value });
+    });
+    return () => {
+      current = false;
+    };
+  }, [source, open, query]);
+  return found !== null && found.text === query ? found : null;
+}
+
+interface Highlight {
+  query: string;
+  key: string | null;
+}
+
+/**
+  Keeps the highlight on its item while the items change under the same text, as when results
+  arrive. Base UI keeps the highlight at its index instead, and offers no way to set it: moving
+  the pointer over an item is the one way it takes, so the item is given that event.
+*/
+function useKeptHighlight(list: React.RefObject<HTMLDivElement | null>, query: string) {
+  const wanted = useRef<Highlight>({ query, key: null });
+  useLayoutEffect(() => {
+    const items = [...(list.current?.querySelectorAll<HTMLElement>("[data-key]") ?? [])];
+    const item = items.find((element) => element.dataset.key === wanted.current.key);
+    if (wanted.current.query !== query || !item) {
+      const shown = items.find((element) => element.hasAttribute("data-highlighted"));
+      wanted.current = { query, key: shown?.dataset.key ?? null };
+    } else if (!item.hasAttribute("data-highlighted")) {
+      item.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, movementX: 1 }));
+    }
+  });
+  return (key: string | null, reason: string) => {
+    if (reason !== "none" || wanted.current.query !== query) wanted.current = { query, key };
+  };
+}
+
 export function CommandPalette() {
   const { palette } = useOverlays();
   const source = useSource();
   const state = useSourceState();
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
+  const list = useRef<HTMLDivElement>(null);
+  const found = useArchivedSearch(source, palette, query);
+  const highlighted = useKeptHighlight(list, query);
   // The commands are taken when the palette opens, and kept while it closes.
   const [openedFor, setOpenedFor] = useState(false);
   const [available, setAvailable] = useState<Command[]>([]);
@@ -83,7 +140,7 @@ export function CommandPalette() {
   }
   const groups: PaletteGroup[] = [];
   // Sessions show only while the field has text, above the commands.
-  const sessions = query.trim() ? matchingSessions(state, query, Date.now()) : [];
+  const sessions = query.trim() ? matchingSessions(state, query, Date.now(), found?.sessions) : [];
   if (sessions.length > 0) {
     groups.push({
       value: "Sessions",
@@ -129,6 +186,9 @@ export function CommandPalette() {
         itemToStringValue={itemText}
         autoHighlight="always"
         keepHighlight
+        onItemHighlighted={(item: PaletteItem | undefined, { reason }) =>
+          highlighted(item ? itemKey(item) : null, reason)
+        }
       >
         <div className="flex h-12 shrink-0 items-center gap-2.5 border-b border-line px-3.5">
           <Search aria-hidden className="size-4 shrink-0 text-muted" strokeWidth={1.75} />
@@ -140,7 +200,7 @@ export function CommandPalette() {
           />
           <KeyHint>Esc</KeyHint>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5">
+        <div ref={list} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5">
           <Autocomplete.Empty className="px-2.5 py-6 text-center text-muted empty:hidden">
             No matches
           </Autocomplete.Empty>
@@ -154,6 +214,7 @@ export function CommandPalette() {
                   {(item: PaletteItem) => (
                     <Autocomplete.Item
                       key={itemKey(item)}
+                      data-key={itemKey(item)}
                       value={item}
                       onClick={() => choose(item)}
                       className="flex h-8 cursor-default items-center gap-3 rounded-md px-2.5 text-ui outline-none select-none data-highlighted:bg-hover"

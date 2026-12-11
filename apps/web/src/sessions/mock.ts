@@ -1,4 +1,4 @@
-import { errorCode } from "@whaleshark/protocol";
+import { errorCode, maxSnoozeMs } from "@whaleshark/protocol";
 import {
   pageSize,
   type TimelineItem,
@@ -14,6 +14,14 @@ import {
   type ClosedRecord,
   type Request,
 } from "../requests/model";
+import {
+  compareArchived,
+  drawerSessions,
+  keepIdentity,
+  maxSearchResults,
+  placeOf,
+  type ArchivedPlace,
+} from "./archived";
 import type {
   Agent,
   AgentCapabilities,
@@ -22,6 +30,7 @@ import type {
   MachineSettings,
   Model,
   QueueEntry,
+  RowAction,
   SettingsChange,
   SessionSource,
   SourceChange,
@@ -30,7 +39,7 @@ import type {
   StartRequest,
   TimelineListener,
 } from "./data";
-import { noCapabilities } from "./data";
+import { noArchived, noCapabilities, projectName } from "./data";
 import {
   compactionTurn,
   mockAgent,
@@ -43,12 +52,15 @@ import type { ContextFigure, Project, Session, SessionState } from "./model";
 import {
   alreadySentText,
   checkName,
+  checkTitle,
   failed,
   ok,
   queueFullText,
   unsupportedText,
+  type Failure,
   type Outcome,
 } from "./project-actions";
+import { sessionMatches } from "./search";
 
 /*
   A source held in memory. It starts from a sample set and keeps its changes until the page
@@ -136,7 +148,22 @@ export interface MockOptions {
   /** The agents a session can be started with. The sample agents unless a test gives its own. */
   agents?: readonly Agent[];
   models?: Readonly<Record<string, readonly Model[]>>;
+  /**
+    Runs before each row action, Mark seen and each load or search of archived sessions, with
+    the session's id, or null for a load or a search. A failure makes the action fail with it,
+    or a load end with it as the list's failure. A promise holds the action until it settles.
+  */
+  gate?: (
+    action: RowAction | "mark seen" | "load archived" | "search archived",
+    session: string | null,
+  ) => Failure | undefined | Promise<Failure | undefined>;
 }
+
+/** The most sessions that are not archived, as the server holds. */
+export const maxSessions = 2000;
+
+/** The most archived sessions one page gives. */
+export const mockArchivedPageSize = 20;
 
 export const maxQueuedMessages = 20;
 
@@ -291,10 +318,33 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   const agent = options.agent ?? mockAgent;
   const agents = options.agents ?? sampleAgents;
   const models = options.models ?? sampleModels;
+  const nameOf = (id: string) => agents.find((candidate) => candidate.id === id)?.name ?? id;
+  const named = (session: Session): Session =>
+    session.agentName === nameOf(session.agent)
+      ? session
+      : { ...session, agentName: nameOf(session.agent) };
+  /** The archived sessions held in memory that the source has not given out. */
+  const hidden = new Map<string, Session>();
+  /** The sessions the user marked unread themselves. */
+  const userMarks = new Set<string>();
+  /** Where the drawer's last page ended: undefined before a page loads, null after the last one. */
+  let end: ArchivedPlace | null | undefined;
+  let pagesLoading = false;
+  let pagesFailure: Failure | null = null;
+  let searchToken = 0;
+  for (const session of sample.sessions) {
+    if (session.archivedAt !== null && session.state !== "needs-you") {
+      hidden.set(session.id, named(session));
+    }
+  }
+  const shownAtFirst = sample.sessions.filter((session) => !hidden.has(session.id)).map(named);
   let state: SourceState = {
     projects: [...sample.projects],
-    sessions: [...sample.sessions],
+    sessions: shownAtFirst,
     settings: sample.settings === undefined ? sampleSettings : sample.settings,
+    archivedCount:
+      hidden.size + shownAtFirst.filter((session) => session.archivedAt !== null).length,
+    archived: noArchived,
   };
   const listeners = new Set<(change: SourceChange) => void>();
   const timelines = new Map<string, StoredTimeline>();
@@ -313,10 +363,28 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     (realPath) => state.projects.find((project) => project.path === realPath)?.id,
   );
 
-  function publish(change: Partial<SourceChange>) {
-    const full: SourceChange = {
+  /**
+    Reports a change. A changed session that is archived and not given out stays in memory
+    unreported, unless `give` names it.
+  */
+  function publish(change: Partial<SourceChange>, give: readonly string[] = []) {
+    const shown: Session[] = [];
+    for (const session of (change.sessions ?? []).map(named)) {
+      if (!session.unread) userMarks.delete(session.id);
+      if (hidden.has(session.id) && session.archivedAt !== null && !give.includes(session.id)) {
+        hidden.set(session.id, session);
+      } else {
+        hidden.delete(session.id);
+        shown.push(session);
+      }
+    }
+    for (const id of change.removedSessions ?? []) {
+      hidden.delete(id);
+      userMarks.delete(id);
+    }
+    const partial = {
       projects: change.projects ?? [],
-      sessions: change.sessions ?? [],
+      sessions: shown,
       removedProjects: change.removedProjects ?? [],
       removedSessions: change.removedSessions ?? [],
       ...(change.settings !== undefined && { settings: change.settings }),
@@ -333,22 +401,33 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       const known = new Set(list.map((entity) => entity.id));
       return [...kept, ...changed.filter((entity) => !known.has(entity.id))];
     };
+    const sessions = replace(state.sessions, partial.sessions, partial.removedSessions);
+    const archivedCount =
+      hidden.size + sessions.filter((session) => session.archivedAt !== null).length;
+    const archived = keepIdentity(state.archived, {
+      sessions: drawerSessions(sessions, end),
+      loaded: end !== undefined,
+      more: end !== null,
+      loading: pagesLoading,
+      failure: pagesFailure,
+    });
+    const full: SourceChange = {
+      ...partial,
+      ...(archivedCount !== state.archivedCount && { archivedCount }),
+      ...(archived !== state.archived && { archived }),
+    };
     state = {
       projects: replace(state.projects, full.projects, full.removedProjects),
-      sessions: replace(state.sessions, full.sessions, full.removedSessions),
+      sessions,
       settings: full.settings === undefined ? state.settings : full.settings,
+      archivedCount,
+      archived,
     };
     for (const listener of listeners) listener(full);
   }
 
   const find = (id: string) => state.sessions.find((candidate) => candidate.id === id);
-
-  /** Applies a rule to one session and reports the whole session. */
-  function update(id: string, change: (session: Session) => Session): Promise<void> {
-    const session = find(id);
-    if (session) publish({ sessions: [change(session)] });
-    return Promise.resolve();
-  }
+  const findAny = (id: string) => find(id) ?? hidden.get(id);
 
   const capabilitiesOf = (session: Session): AgentCapabilities =>
     agents.find((candidate) => candidate.id === session.agent)?.capabilities ?? noCapabilities;
@@ -393,7 +472,12 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
             ...untaken.map((entry) => ({ ...entry, kind: "follow-up" as const })),
             ...held.filter((entry) => entry.kind !== "steer"),
           ];
-    const session: Session = { ...ended, context: contextAfterTurn(ended) };
+    const session: Session = {
+      ...ended,
+      context: contextAfterTurn(ended),
+      unread: true,
+      snoozedUntil: null,
+    };
     const [oldest, ...rest] = entries;
     if (ended.state === "done" && oldest?.kind === "follow-up") {
       beginTurn(withQueue(session, rest), oldest.text, {});
@@ -475,11 +559,18 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       outcome: "open",
       time: at,
     } as ItemDraft);
-    void update(session, (entry) => ({
-      ...entry,
-      state: "needs-you",
-      request: { id, kind: request.kind, at, seq },
-    }));
+    const entry = find(session);
+    if (!entry) return;
+    publish({
+      sessions: [
+        {
+          ...entry,
+          state: "needs-you",
+          unread: true,
+          request: { id, kind: request.kind, at, seq },
+        },
+      ],
+    });
   }
 
   function playStep(session: string, step: ScriptStep) {
@@ -593,10 +684,11 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   }
 
   function send(session: string, text: string, delivery: Delivery): Promise<Outcome<void>> {
-    const entry = find(session);
+    const entry = findAny(session);
     if (!entry) return noSuchSession(session);
+    if (entry.archivedAt !== null && atCap()) return capRefusal();
     const now = Date.now();
-    const fresh = { lastActivity: now, snoozedUntil: null, archivedAt: null };
+    const fresh = { lastActivity: now, unread: false, snoozedUntil: null, archivedAt: null };
     if (entry.state !== "working" && entry.state !== "needs-you") {
       beginTurn(entry, text, fresh);
       return done;
@@ -622,8 +714,163 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return done;
   }
 
+  const atCap = () =>
+    state.sessions.filter((session) => session.archivedAt === null).length >= maxSessions;
+
+  const capRefusal = () =>
+    refusal<void>(
+      `This machine already has ${maxSessions.toLocaleString("en-GB")} sessions that are not archived, its most. Archive some to make room.`,
+      errorCode.tooManySessions,
+    );
+
+  /** Runs the gate, then the action unless the gate refused it. */
+  function gated(
+    action: RowAction | "mark seen",
+    session: string,
+    run: (entry: Session) => Promise<Outcome<void>>,
+  ): Promise<Outcome<void>> {
+    const act = (refused: Failure | undefined): Promise<Outcome<void>> => {
+      if (refused) return Promise.resolve({ ok: false, failure: refused });
+      const entry = findAny(session);
+      return entry ? run(entry) : noSuchSession(session);
+    };
+    const verdict = options.gate?.(action, session);
+    return verdict instanceof Promise ? verdict.then(act) : act(verdict);
+  }
+
+  /** Reports the session with the fields changed, unless none of them changes. */
+  function change(entry: Session, fields: Partial<Session>): Promise<Outcome<void>> {
+    const next = { ...entry, ...fields } as Session;
+    if (JSON.stringify(next) !== JSON.stringify(entry)) publish({ sessions: [next] });
+    return done;
+  }
+
+  const refuseArchived = (entry: Session, what: "pinned" | "snoozed") =>
+    entry.archivedAt === null
+      ? undefined
+      : refusal<void>(
+          `The session is archived, so it cannot be ${what}`,
+          errorCode.sessionArchived,
+        );
+
+  function pin(id: string, pinned: boolean) {
+    return gated(pinned ? "pin" : "unpin", id, (entry) => {
+      if (!pinned) return change(entry, { pinnedAt: null });
+      return (
+        refuseArchived(entry, "pinned") ?? change(entry, { pinnedAt: entry.pinnedAt ?? Date.now() })
+      );
+    });
+  }
+
+  function snooze(id: string, until: number | null) {
+    return gated(until === null ? "wake" : "snooze", id, (entry) => {
+      if (until === null) return change(entry, { snoozedUntil: null });
+      const now = Date.now();
+      if (until <= now || until > now + maxSnoozeMs) {
+        return refusal(
+          "A session is snoozed until a time after now and at most 366 days after now",
+          errorCode.invalidParams,
+        );
+      }
+      return refuseArchived(entry, "snoozed") ?? change(entry, { snoozedUntil: until });
+    });
+  }
+
+  function archive(id: string, archived: boolean) {
+    return gated(archived ? "archive" : "unarchive", id, (entry) => {
+      if (!archived) {
+        if (entry.archivedAt === null) return done;
+        if (atCap()) return capRefusal();
+        return change(entry, { archivedAt: null });
+      }
+      if (entry.archivedAt !== null) return done;
+      if (entry.state === "working" || entry.state === "needs-you") {
+        return refusal(
+          "The session is working on a turn, so it cannot be archived until the turn ends",
+          errorCode.sessionBusy,
+        );
+      }
+      return change(entry, { archivedAt: Date.now(), pinnedAt: null, snoozedUntil: null });
+    });
+  }
+
+  function rename(id: string, title: string) {
+    return gated("rename", id, (entry) => {
+      const checked = checkTitle(title);
+      if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });
+      return change(entry, { title: checked.title });
+    });
+  }
+
+  function markUnread(id: string) {
+    return gated("mark as unread", id, (entry) => {
+      userMarks.add(id);
+      return change(entry, { unread: true });
+    });
+  }
+
+  function markSeen(id: string) {
+    return gated("mark seen", id, (entry) =>
+      userMarks.has(id) ? done : change(entry, { unread: false }),
+    );
+  }
+
+  /** Every archived session in memory, newest archived first. */
+  function allArchived(): Session[] {
+    return [
+      ...hidden.values(),
+      ...state.sessions.filter((session) => session.archivedAt !== null),
+    ].sort((a, b) => compareArchived(placeOf(a), placeOf(b)));
+  }
+
+  /** Reports archived sessions as given out, so that they are in the state from then on. */
+  function giveOut(sessions: readonly Session[]) {
+    publish(
+      { sessions },
+      sessions.map((session) => session.id),
+    );
+  }
+
+  function loadArchived() {
+    if (pagesLoading || end === null) return;
+    const after = end;
+    pagesLoading = true;
+    pagesFailure = null;
+    publish({});
+    const load = (refused: Failure | undefined) => {
+      pagesLoading = false;
+      if (refused) {
+        pagesFailure = refused;
+        publish({});
+        return;
+      }
+      const rest = allArchived().filter(
+        (session) => after === undefined || compareArchived(placeOf(session), after) > 0,
+      );
+      const page = rest.slice(0, mockArchivedPageSize);
+      end = rest.length > page.length ? placeOf(page.at(-1)!) : null;
+      giveOut(page);
+    };
+    const verdict = options.gate?.("load archived", null);
+    void Promise.resolve(verdict).then(load);
+  }
+
+  function searchArchived(text: string): Promise<Outcome<readonly Session[]> | null> {
+    const token = ++searchToken;
+    const search = (refused: Failure | undefined): Outcome<readonly Session[]> | null => {
+      if (token !== searchToken) return null;
+      if (refused) return { ok: false, failure: refused };
+      const found = allArchived()
+        .filter((session) => sessionMatches(session, projectName(state, session.project), text))
+        .slice(0, maxSearchResults);
+      giveOut(found);
+      return ok(found.map((session) => find(session.id) ?? session));
+    };
+    return Promise.resolve(options.gate?.("search archived", null)).then(search);
+  }
+
   function readQueue(session: string): Promise<Outcome<readonly QueueEntry[]>> {
-    return find(session) ? Promise.resolve(ok(queueOf(session))) : noSuchSession(session);
+    return findAny(session) ? Promise.resolve(ok(queueOf(session))) : noSuchSession(session);
   }
 
   function unqueue(session: string, entry: string): Promise<Outcome<void>> {
@@ -763,6 +1010,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
           id,
           project,
           agent: agentId,
+          agentName: chosen.name,
           mode,
           title: "",
           state: "idle",
@@ -925,21 +1173,19 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         listeners.delete(listener);
       };
     },
-    pin: (id) => update(id, (session) => ({ ...session, pinnedAt: Date.now() })),
-    unpin: (id) => update(id, (session) => ({ ...session, pinnedAt: null })),
-    rename: (id, title) => update(id, (session) => ({ ...session, title: title.trim() })),
-    snooze: (id, until) => update(id, (session) => ({ ...session, snoozedUntil: until })),
-    wake: (id) => update(id, (session) => ({ ...session, snoozedUntil: null })),
-    archive: (id) =>
-      update(id, (session) => ({
-        ...session,
-        archivedAt: Date.now(),
-        pinnedAt: null,
-        snoozedUntil: null,
-      })),
-    unarchive: (id) => update(id, (session) => ({ ...session, archivedAt: null })),
-    markRead: (id) => update(id, (session) => ({ ...session, unread: false })),
-    markUnread: (id) => update(id, (session) => ({ ...session, unread: true })),
+    pin: (id) => pin(id, true),
+    unpin: (id) => pin(id, false),
+    rename,
+    snooze: (id, until) => snooze(id, until),
+    wake: (id) => snooze(id, null),
+    archive: (id) => archive(id, true),
+    unarchive: (id) => archive(id, false),
+    markRead: (id) => gated("mark as read", id, (entry) => change(entry, { unread: false })),
+    markUnread,
+    markSeen,
+    loadArchived,
+    searchArchived,
+    retain: () => {},
     send,
     queue: readQueue,
     unqueue,
@@ -1011,7 +1257,11 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     updateSettings,
     listAgents: () => Promise.resolve(ok(agents)),
     startSession,
-    put: ({ projects = [], sessions = [] }) => publish({ projects, sessions }),
+    put: ({ projects = [], sessions = [] }) =>
+      publish(
+        { projects, sessions },
+        sessions.map((session) => session.id),
+      ),
     remove: ({ projects = [], sessions = [] }) => {
       for (const session of sessions) {
         players.get(session)?.stop();

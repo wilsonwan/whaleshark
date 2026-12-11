@@ -7,9 +7,9 @@ import {
 } from "@whaleshark/protocol";
 import { requestClosedText } from "../requests/model";
 import type { RequestOutcome } from "../desktop/server";
-import { connectedState, fakeServer, machine, socket } from "../test/server";
+import { connectedState, fakeServer, machine, socket, type FakeServer } from "../test/server";
 import { chooseSource } from "./choose";
-import { noCapabilities } from "./data";
+import { noArchived, noCapabilities } from "./data";
 import { createMockSource } from "./mock";
 import {
   alreadySentText,
@@ -31,13 +31,38 @@ import {
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-/** A source on a fake server part that is connected as connection 1. */
+const emptyState = {
+  projects: [],
+  sessions: [],
+  settings: null,
+  archivedCount: null,
+  archived: noArchived,
+};
+
+const fakeAgent = { id: "fake", name: "Fake agent", state: "ready", version: null, message: null };
+
+/** Answers the listing of agents the source makes on each connection. */
+async function listAgentsOnConnect(fake: FakeServer, connection = 1) {
+  fake.replyTo("agents.list", {
+    outcome: "result",
+    connection,
+    result: { agents: [fakeAgent] } as never,
+  });
+  await flush();
+}
+
+/** A source on a fake server part that is connected as connection 1, with its agents listed. */
 async function connected() {
   const fake = fakeServer(connectedState(1));
   const source = createServerSource(fake.server);
   await flush();
+  await listAgentsOnConnect(fake);
   return { fake, source };
 }
+
+/** The requests still waiting, apart from listings of agents. */
+const directoryRequests = (fake: FakeServer) =>
+  fake.requests.filter((request) => request.method !== "agents.list");
 
 function machineName(source: ReturnType<typeof createServerSource>) {
   const status = source.getConnection();
@@ -54,7 +79,7 @@ describe("subscribing", () => {
     source.subscribe(listener);
     fake.subscribed(1, { epoch: "e1", seq: 3, reset: true, entities: [machine("forge", 1)] });
     await flush();
-    expect(source.getState()).toEqual({ projects: [], sessions: [], settings: null });
+    expect(source.getState()).toEqual({ ...emptyState });
     expect(listener).toHaveBeenCalledOnce();
     expect(source.cursor).toEqual({ epoch: "e1", seq: 3 });
     expect(source.getConnection()).toMatchObject({
@@ -71,7 +96,9 @@ describe("subscribing", () => {
     await flush();
     fake.setState({ state: "not-running", connectedBefore: true, socket });
     fake.setState(connectedState(2));
-    expect(fake.requests[0]).toMatchObject({ params: { cursor: { epoch: "e1", seq: 1 } } });
+    expect(directoryRequests(fake)[0]).toMatchObject({
+      params: { cursor: { epoch: "e1", seq: 1 } },
+    });
     fake.subscribed(2, { epoch: "e2", seq: 1, reset: true, entities: [machine("new", 1, "b")] });
     await flush();
     expect(machineName(source)).toBe("new");
@@ -101,7 +128,7 @@ describe("subscribing", () => {
     });
     await flush();
     expect(machineName(source)).toBe("forge");
-    expect(source.getState()).toEqual({ projects: [], sessions: [], settings: null });
+    expect(source.getState()).toEqual({ ...emptyState });
   });
 
   test("unknown_method means the server is too old, and the call is not repeated on that connection", async () => {
@@ -115,7 +142,7 @@ describe("subscribing", () => {
     expect(fake.requests).toHaveLength(0);
     // A new connection asks again.
     fake.setState(connectedState(2));
-    expect(fake.requests).toHaveLength(1);
+    expect(directoryRequests(fake)).toHaveLength(1);
     expect(source.getConnection()).toMatchObject({ tooOld: false });
   });
 
@@ -125,7 +152,7 @@ describe("subscribing", () => {
     await flush();
     expect(fake.requests).toHaveLength(0);
     fake.setState(connectedState(2));
-    expect(fake.requests).toHaveLength(1);
+    expect(directoryRequests(fake)).toHaveLength(1);
     expect(source.getState()).toBeUndefined();
   });
 
@@ -135,11 +162,11 @@ describe("subscribing", () => {
       const fake = fakeServer(connectedState(1));
       createServerSource(fake.server);
       await vi.advanceTimersByTimeAsync(0);
-      fake.reply({ outcome: "failure", reason: "timeout" });
+      fake.replyTo("directory.subscribe", { outcome: "failure", reason: "timeout" });
       await vi.advanceTimersByTimeAsync(subscribeRetryMs - 1);
-      expect(fake.requests).toHaveLength(0);
+      expect(directoryRequests(fake)).toHaveLength(0);
       await vi.advanceTimersByTimeAsync(1);
-      expect(fake.requests).toHaveLength(1);
+      expect(directoryRequests(fake)).toHaveLength(1);
     } finally {
       vi.useRealTimers();
     }
@@ -200,7 +227,7 @@ describe("events", () => {
     fake.changed(1, "e1", 2, 3, [machine("from 1", 3)]);
     fake.changed(1, "e1", 9, 10);
     expect(machineName(source)).toBe("a");
-    expect(fake.requests).toHaveLength(0);
+    expect(directoryRequests(fake)).toHaveLength(0);
   });
 
   test("events that arrive before the reply are held, then judged", async () => {
@@ -232,7 +259,7 @@ describe("the connection", () => {
     fake.subscribed(1, { epoch: "e1", seq: 2, reset: true, entities: [machine("forge", 2)] });
     await flush();
     fake.setState({ state: "not-running", connectedBefore: true, socket });
-    expect(source.getState()).toEqual({ projects: [], sessions: [], settings: null });
+    expect(source.getState()).toEqual({ ...emptyState });
     expect(source.cursor).toEqual({ epoch: "e1", seq: 2 });
     expect(source.getConnection()).toMatchObject({ machine: "forge", live: false });
     fake.setState(connectedState(2));
@@ -274,9 +301,8 @@ describe("projects", () => {
     });
     await flush();
     expect(source.getState()).toEqual({
+      ...emptyState,
       projects: [{ id: "p1", name: "One", path: "/code/p1", trust: null }],
-      sessions: [],
-      settings: null,
     });
     expect(listener).toHaveBeenCalledWith({
       projects: [{ id: "p1", name: "One", path: "/code/p1", trust: null }],
@@ -1370,7 +1396,7 @@ describe("the queue, models, compaction and the session's new fields", () => {
 
 describe("choosing the source", () => {
   test("uses the server source with a valid server part, and the mock source without one", () => {
-    const mock = vi.fn(() => createMockSource({ projects: [], sessions: [], settings: null }));
+    const mock = vi.fn(() => createMockSource({ ...emptyState }));
     const server = chooseSource({ server: fakeServer().server }, mock);
     expect(server.getConnection().source).toBe("server");
     expect(mock).not.toHaveBeenCalled();

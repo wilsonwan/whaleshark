@@ -9,7 +9,13 @@ import type {
   SessionEntity,
   TimelineChanged,
 } from "@whaleshark/protocol";
-import { errorCode, settingsEntityId } from "@whaleshark/protocol";
+import {
+  errorCode,
+  maxArchivedPageSessions,
+  maxArchivedQueryLength,
+  maxGetSessions,
+  settingsEntityId,
+} from "@whaleshark/protocol";
 import type {
   DesktopServer,
   RequestOutcome,
@@ -18,8 +24,20 @@ import type {
 } from "../desktop/server";
 import { requestClosedText, type Request, type SummaryKind } from "../requests/model";
 import type { TimelineItem } from "../timeline/model";
+import {
+  compareArchived,
+  drawerSessions,
+  keepIdentity,
+  maxEmptyPages,
+  maxHeldArchived,
+  maxSearchResults,
+  placeOf,
+  type ArchivedPlace,
+} from "./archived";
 import type {
+  Agent,
   AgentState,
+  ArchivedList,
   ConnectionStatus,
   MachineSettings,
   SessionSource,
@@ -29,16 +47,18 @@ import type {
   StartRequest,
   TimelineListener,
 } from "./data";
-import { noCapabilities } from "./data";
+import { noArchived, noCapabilities } from "./data";
 import type { Project, Session, SessionState } from "./model";
 import {
   alreadySentText,
   appFailures,
   checkName,
   checkPath,
+  checkTitle,
   failed,
   failureTexts,
   ok,
+  type Failure,
   type Outcome,
 } from "./project-actions";
 import { requestDetails, timelineItem } from "./server-items";
@@ -49,9 +69,6 @@ import { requestDetails, timelineItem } from "./server-items";
   cursor across reconnects, and keeps what it holds while the connection is down. It keeps the
   machine, the projects and the sessions, and reports each change as whole entities.
 */
-
-/** Why the session row actions fail: the server cannot do them yet. */
-export const noSessionsYet = "The server has no sessions yet";
 
 export const noSecretsYet = "The server cannot take a secret yet, so this cannot be answered here";
 
@@ -71,6 +88,14 @@ export const modelCallTimeoutMs = 60_000;
 
 /** The wait before subscribing again after a subscription that failed on a live connection. */
 export const subscribeRetryMs = 5000;
+
+/** The shortest wait between two listings of the agents asked for by a session of an unknown agent. */
+export const unknownAgentRetryMs = 10_000;
+
+/** The most started sessions the source waits for at once. */
+export const maxAwaitedStarts = 8;
+
+export const archivedChangedText = "The server's sessions changed while it answered. Try again.";
 
 export interface ServerSource extends SessionSource {
   /** The cursor the source holds, if any. */
@@ -103,17 +128,18 @@ const agentStates: Readonly<Record<string, AgentState>> = {
   unknown: "unknown",
 };
 
-function sessionOf({ id, data }: SessionEntity): Session {
+function sessionOf({ id, data }: SessionEntity, agentName: string): Session {
   const fields = {
     id,
     project: data.project,
     agent: data.agent,
+    agentName,
     mode: data.mode ?? null,
-    title: "",
-    unread: false,
-    pinnedAt: null,
-    snoozedUntil: null,
-    archivedAt: null,
+    title: data.title,
+    unread: data.unread ?? false,
+    pinnedAt: data.pinnedAt ?? null,
+    snoozedUntil: data.snoozedUntil ?? null,
+    archivedAt: data.archivedAt ?? null,
     lastActivity: data.lastActivity,
     queue: data.queue ?? { count: 0, version: 0 },
     model: data.model ?? null,
@@ -130,6 +156,52 @@ function sessionOf({ id, data }: SessionEntity): Session {
     ...fields,
     state: Object.hasOwn(sessionStates, data.state) ? sessionStates[data.state]! : "idle",
   };
+}
+
+type ListedAgent = Result<"agents.list">["agents"][number];
+
+function agentOf({
+  id,
+  name,
+  state,
+  version,
+  message,
+  permissionModes,
+  capabilities,
+}: ListedAgent): Agent {
+  return {
+    id,
+    name,
+    state: Object.hasOwn(agentStates, state) ? agentStates[state]! : "unknown",
+    version,
+    message,
+    modes: permissionModes ?? null,
+    capabilities: capabilities
+      ? {
+          steer: capabilities.steer,
+          models: capabilities.models,
+          compact: capabilities.compact,
+          contextUsage: capabilities.contextUsage,
+        }
+      : noCapabilities,
+  };
+}
+
+type SearchResult = Outcome<readonly Session[]> | null;
+
+/** A failure's message: the app's own text, or the server's message for an error it sent. */
+function failureOf(outcome: Exclude<RequestOutcome, { outcome: "result" }>): Failure {
+  if (outcome.outcome === "failure") return { message: appFailures[outcome.reason] };
+  const message =
+    outcome.code === "request_closed"
+      ? requestClosedText
+      : (failureTexts[outcome.code] ?? outcome.message);
+  return { message, code: outcome.code };
+}
+
+/** The text cut to the longest query the server takes. */
+function cutQuery(text: string): string {
+  return Array.from(text).slice(0, maxArchivedQueryLength).join("");
 }
 
 interface Follow {
@@ -149,7 +221,40 @@ export function createServerSource(server: DesktopServer): ServerSource {
   let machines = new Map<string, MachineEntity>();
   let projects = new Map<string, Project>();
   let sessions = new Map<string, Session>();
+  /** The epoch and `seq` of the version of each session held. */
+  const versions = new Map<string, { epoch: string; seq: number }>();
+  /** The sessions held, the one that arrived or was retained longest ago first. */
+  const used = new Set<string>();
+  let retained = new Set<string>();
+  /** Sessions this source started and has not held yet, oldest first. */
+  let awaited: string[] = [];
   let settings: MachineSettings | null = null;
+  let archivedCount: number | null = null;
+  /** Where the drawer's last page ended: undefined before a page loads, null after the last page. */
+  let end: ArchivedPlace | null | undefined;
+  let pagesLoading = false;
+  let pagesFailure: Failure | null = null;
+  /** Counts resets of the drawer, so that a page asked for before one is ignored. */
+  let pagesGeneration = 0;
+  let archived: ArchivedList = noArchived;
+  let askingArchived = false;
+  /** The `sessions.archived` calls waiting for the one on its way, oldest first. */
+  const archivedTurns: (() => void)[] = [];
+  let searching = false;
+  let searchToken = 0;
+  let searchWaiting:
+    | { text: string; token: number; resolve: (result: SearchResult) => void }
+    | undefined;
+  let getQueue: string[] = [];
+  let getting = false;
+  let getGeneration = 0;
+  /** The epoch of a reply that made the source subscribe again, so that it does so once. */
+  let epochAsked: string | undefined;
+  let names = new Map<string, string>();
+  let listing: { on: number | undefined; result: Promise<Outcome<readonly Agent[]>> } | undefined;
+  let listings = 0;
+  let namedBy = 0;
+  let askedForUnknown = -Infinity;
   const details = new Map<string, { request: string; result: Promise<Outcome<Request>> }>();
   let fetching = 0;
   const waiting: (() => void)[] = [];
@@ -181,8 +286,41 @@ export function createServerSource(server: DesktopServer): ServerSource {
 
   const follows = new Map<string, Follow>();
 
+  const nameOf = (agent: string) => names.get(agent) ?? agent;
+
+  function touch(id: string) {
+    used.delete(id);
+    used.add(id);
+  }
+
+  function forget(id: string) {
+    sessions.delete(id);
+    versions.delete(id);
+    used.delete(id);
+    details.delete(id);
+  }
+
+  /** Holds a version of a session unless a newer one of the epoch is held. Returns it when it changed. */
+  function hold(entity: SessionEntity, epoch: string): Session | undefined {
+    const version = versions.get(entity.id);
+    if (version?.epoch === epoch && version.seq > entity.seq) return undefined;
+    versions.set(entity.id, { epoch, seq: entity.seq });
+    touch(entity.id);
+    awaited = awaited.filter((id) => id !== entity.id);
+    const session = sessionOf(entity, nameOf(entity.data.agent));
+    const before = sessions.get(session.id);
+    sessions.set(session.id, session);
+    if (before?.request && before.request.id !== session.request?.id) details.delete(session.id);
+    return JSON.stringify(before) === JSON.stringify(session) ? undefined : session;
+  }
+
+  function holdAll(entities: readonly SessionEntity[], epoch: string): Session[] {
+    return entities.flatMap((entity) => hold(entity, epoch) ?? []);
+  }
+
   function apply(
     entities: readonly Entity[],
+    epoch: string,
   ): Pick<SourceChange, "projects" | "sessions" | "settings"> {
     const changedProjects: Project[] = [];
     const changedSessions: Session[] = [];
@@ -198,12 +336,8 @@ export function createServerSource(server: DesktopServer): ServerSource {
         projects.set(project.id, project);
         if (JSON.stringify(before) !== JSON.stringify(project)) changedProjects.push(project);
       } else if (entity.kind === "session") {
-        const session = sessionOf(entity);
-        const before = sessions.get(session.id);
-        sessions.set(session.id, session);
-        if (before?.request && before.request.id !== session.request?.id)
-          details.delete(session.id);
-        if (JSON.stringify(before) !== JSON.stringify(session)) changedSessions.push(session);
+        const session = hold(entity, epoch);
+        if (session) changedSessions.push(session);
       } else if (entity.kind === "settings" && entity.id === settingsEntityId) {
         const { defaultPermissionMode, defaultProjectTrust } = entity.data;
         const next = { defaultPermissionMode, defaultProjectTrust };
@@ -218,17 +352,84 @@ export function createServerSource(server: DesktopServer): ServerSource {
     };
   }
 
-  function report(change: SourceChange, first: boolean) {
-    const empty =
-      change.projects.length === 0 &&
-      change.sessions.length === 0 &&
-      change.settings === undefined &&
-      change.removedProjects.length === 0 &&
-      change.removedSessions.length === 0;
-    if (!first && empty) return;
-    data = { projects: [...projects.values()], sessions: [...sessions.values()], settings };
-    for (const listener of dataListeners) listener(change);
+  /**
+    Lets go of the archived sessions longest unused past the bound, keeping those retained and
+    those in the drawer. When those alone pass it, the drawer gives up its last sessions.
+  */
+  function bound(): string[] {
+    let count = 0;
+    for (const session of sessions.values()) if (session.archivedAt !== null) count++;
+    if (count <= maxHeldArchived) return [];
+    const removed: string[] = [];
+    const shown = drawerSessions(sessions.values(), end);
+    const inDrawer = new Set(shown.map((session) => session.id));
+    for (const id of used) {
+      if (count <= maxHeldArchived) break;
+      if (sessions.get(id)?.archivedAt == null || retained.has(id) || inDrawer.has(id)) continue;
+      forget(id);
+      removed.push(id);
+      count--;
+    }
+    let cut = shown.length;
+    while (count > maxHeldArchived && cut > 0) {
+      const { id } = shown[--cut]!;
+      if (retained.has(id)) continue;
+      forget(id);
+      removed.push(id);
+      count--;
+    }
+    if (cut < shown.length) end = cut > 0 ? placeOf(shown[cut - 1]!) : undefined;
+    return removed;
   }
+
+  function askForUnknownAgents(arrived: readonly Session[]) {
+    if (connection === undefined || arrived.every((session) => names.has(session.agent))) return;
+    if (Date.now() - askedForUnknown < unknownAgentRetryMs) return;
+    askedForUnknown = Date.now();
+    void listAgents();
+  }
+
+  function report(change: Omit<SourceChange, "archivedCount" | "archived">, first = false) {
+    const evicted = bound();
+    const machine = machines.values().next().value;
+    const count = machine?.data.archivedSessions ?? null;
+    const list = keepIdentity(archived, {
+      sessions: drawerSessions(sessions.values(), end),
+      loaded: end !== undefined,
+      more: end !== null,
+      loading: pagesLoading,
+      failure: pagesFailure,
+    });
+    const full: SourceChange = {
+      ...change,
+      sessions: change.sessions.filter((session) => sessions.has(session.id)),
+      removedSessions: [...change.removedSessions, ...evicted],
+      ...(count !== archivedCount && { archivedCount: count }),
+      ...(list !== archived && { archived: list }),
+    };
+    archivedCount = count;
+    archived = list;
+    const empty =
+      full.projects.length === 0 &&
+      full.sessions.length === 0 &&
+      full.settings === undefined &&
+      full.removedProjects.length === 0 &&
+      full.removedSessions.length === 0 &&
+      full.archivedCount === undefined &&
+      full.archived === undefined;
+    if (!first && (empty || data === undefined)) return;
+    data = {
+      projects: [...projects.values()],
+      sessions: [...sessions.values()],
+      settings,
+      archivedCount,
+      archived,
+    };
+    for (const listener of dataListeners) listener(full);
+    askForUnknownAgents(full.sessions);
+  }
+
+  const noChange = { projects: [], sessions: [], removedProjects: [], removedSessions: [] };
 
   function deliver(follow: Follow, send: (listener: TimelineListener) => void) {
     for (const listener of follow.listeners) send(listener);
@@ -304,6 +505,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
         tooOld = false;
         subscribe();
         followAll();
+        void listAgents();
       }
     } else {
       connection = undefined;
@@ -332,14 +534,8 @@ export function createServerSource(server: DesktopServer): ServerSource {
       if (outcome.outcome === "result" && outcome.connection === on) {
         const { result } = outcome;
         const before = { projects, sessions, settings };
-        if (result.reset) {
-          machines = new Map();
-          projects = new Map();
-          sessions = new Map();
-          settings = null;
-          details.clear();
-        }
-        const changed = apply(result.entities);
+        if (result.reset) reset(result.entities);
+        const changed = apply(result.entities, result.epoch);
         cursor = { epoch: result.epoch, seq: result.seq };
         live = true;
         report(
@@ -352,6 +548,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
           data === undefined,
         );
         notifyConnection();
+        void drainGets();
         for (const event of pending) {
           judge(event);
           // Judging an event can start a new subscription, which covers the rest.
@@ -365,6 +562,204 @@ export function createServerSource(server: DesktopServer): ServerSource {
         retryTimer = setTimeout(subscribe, subscribeRetryMs);
       }
     });
+  }
+
+  /**
+    Starts over from a reset: the drawer's pages go, and of the sessions the reset leaves out
+    only those retained stay, to be asked for again with the starts still awaited.
+  */
+  function reset(entities: readonly Entity[]) {
+    const given = new Set(
+      entities.flatMap((entity) => (entity.kind === "session" ? entity.id : [])),
+    );
+    const kept = new Map<string, Session>();
+    for (const [id, session] of sessions) {
+      if (!given.has(id) && retained.has(id)) kept.set(id, session);
+    }
+    for (const id of sessions.keys()) {
+      if (kept.has(id)) continue;
+      versions.delete(id);
+      used.delete(id);
+    }
+    machines = new Map();
+    projects = new Map();
+    sessions = kept;
+    settings = null;
+    details.clear();
+    pagesGeneration++;
+    end = undefined;
+    pagesLoading = false;
+    pagesFailure = null;
+    getGeneration++;
+    getQueue = [...kept.keys(), ...awaited.filter((id) => !given.has(id))];
+  }
+
+  /** Drops a reply of another epoch, and subscribes again, once, when the server has a new one. */
+  function staleReply(epoch: string, sentOn: string | undefined) {
+    if (cursor === undefined || sentOn !== cursor.epoch || epoch === epochAsked) return;
+    epochAsked = epoch;
+    if (!subscribing) subscribe();
+  }
+
+  async function drainGets() {
+    if (getting || connection === undefined || getQueue.length === 0) return;
+    getting = true;
+    const generation = getGeneration;
+    const batch = getQueue.splice(0, maxGetSessions);
+    const sentOn = cursor?.epoch;
+    const outcome = await server.request("sessions.get", { sessions: batch });
+    getting = false;
+    if (generation === getGeneration) settleGets(batch, outcome, sentOn);
+    void drainGets();
+  }
+
+  function settleGets(
+    batch: readonly string[],
+    outcome: RequestOutcome<"sessions.get">,
+    sentOn: string | undefined,
+  ) {
+    if (outcome.outcome !== "result") {
+      const ended = batch.filter((id) => awaited.includes(id));
+      awaited = awaited.filter((id) => !ended.includes(id));
+      report({ ...noChange, removedSessions: ended });
+      return;
+    }
+    const { epoch, sessions: found, missing } = outcome.result;
+    if (epoch !== cursor?.epoch) return staleReply(epoch, sentOn);
+    const changed = holdAll(found, epoch);
+    const gone = missing.filter((id) => sessions.has(id) || awaited.includes(id));
+    for (const id of gone) forget(id);
+    awaited = awaited.filter((id) => !gone.includes(id));
+    report({ ...noChange, sessions: changed, removedSessions: gone });
+  }
+
+  /** Calls `sessions.archived` once the call before it has its answer. */
+  async function askArchived(params: Params<"sessions.archived">) {
+    if (askingArchived) await new Promise<void>((resume) => archivedTurns.push(resume));
+    else askingArchived = true;
+    try {
+      const sentOn = cursor?.epoch;
+      const outcome = await server.request("sessions.archived", params);
+      return { outcome, sentOn };
+    } finally {
+      const next = archivedTurns.shift();
+      if (next) next();
+      else askingArchived = false;
+    }
+  }
+
+  function loadArchived() {
+    if (pagesLoading || end === null) return;
+    if (drawerSessions(sessions.values(), end).length > maxHeldArchived - maxArchivedPageSessions) {
+      return;
+    }
+    pagesLoading = true;
+    pagesFailure = null;
+    report(noChange);
+    void loadPages(pagesGeneration);
+  }
+
+  async function loadPages(generation: number) {
+    for (let followed = 0; ; followed++) {
+      const { outcome, sentOn } = await askArchived(end ? { before: end } : {});
+      if (generation !== pagesGeneration) return;
+      if (outcome.outcome !== "result") {
+        pagesLoading = false;
+        pagesFailure = failureOf(outcome);
+        report(noChange);
+        return;
+      }
+      const { epoch, sessions: page, next } = outcome.result;
+      if (epoch !== cursor?.epoch) {
+        pagesLoading = false;
+        report(noChange);
+        staleReply(epoch, sentOn);
+        return;
+      }
+      const changed = holdAll(page, epoch);
+      end = next;
+      const follow = page.length === 0 && next !== null && followed < maxEmptyPages;
+      if (!follow) pagesLoading = false;
+      report({ ...noChange, sessions: changed });
+      if (!follow) return;
+    }
+  }
+
+  function searchArchived(text: string): Promise<SearchResult> {
+    const token = ++searchToken;
+    const query = cutQuery(text.trim());
+    if (query === "") {
+      searchWaiting?.resolve(null);
+      searchWaiting = undefined;
+      return Promise.resolve(ok([]));
+    }
+    return new Promise((resolve) => {
+      if (!searching) return void runSearch(query, token, resolve);
+      searchWaiting?.resolve(null);
+      searchWaiting = { text: query, token, resolve };
+    });
+  }
+
+  async function runSearch(query: string, token: number, resolve: (result: SearchResult) => void) {
+    searching = true;
+    const { outcome, sentOn } = await askArchived({ query });
+    searching = false;
+    const next = searchWaiting;
+    searchWaiting = undefined;
+    if (next) void runSearch(next.text, next.token, next.resolve);
+    if (token !== searchToken) return resolve(null);
+    if (outcome.outcome !== "result") return resolve({ ok: false, failure: failureOf(outcome) });
+    const { epoch, sessions: found } = outcome.result;
+    if (epoch !== cursor?.epoch) {
+      staleReply(epoch, sentOn);
+      return resolve(failed(archivedChangedText));
+    }
+    const taken = found.slice(0, maxSearchResults);
+    report({ ...noChange, sessions: holdAll(taken, epoch) });
+    resolve(
+      ok(
+        taken
+          .flatMap((entity) => sessions.get(entity.id) ?? [])
+          .filter((session) => session.archivedAt !== null)
+          .sort((a, b) => compareArchived(placeOf(a), placeOf(b))),
+      ),
+    );
+  }
+
+  function retain(ids: readonly string[]) {
+    retained = new Set(ids);
+    for (const id of ids) if (sessions.has(id)) touch(id);
+  }
+
+  function listAgents(): Promise<Outcome<readonly Agent[]>> {
+    if (listing && listing.on === connection) return listing.result;
+    const generation = ++listings;
+    const entry = {
+      on: connection,
+      result: call("agents.list", {}, ({ agents }) => agents.map(agentOf)).then((outcome) => {
+        if (listing === entry) listing = undefined;
+        if (outcome.ok && generation > namedBy) {
+          namedBy = generation;
+          nameAgents(outcome.value);
+        }
+        return outcome;
+      }),
+    };
+    listing = entry;
+    return entry.result;
+  }
+
+  function nameAgents(agents: readonly Agent[]) {
+    names = new Map(agents.map((agent) => [agent.id, agent.name]));
+    const renamed: Session[] = [];
+    for (const session of sessions.values()) {
+      const agentName = nameOf(session.agent);
+      if (agentName === session.agentName) continue;
+      const next = { ...session, agentName };
+      sessions.set(session.id, next);
+      renamed.push(next);
+    }
+    report({ ...noChange, sessions: renamed });
   }
 
   /** Applies an event that follows on, ignores an old one, and subscribes again on a gap. */
@@ -388,9 +783,9 @@ export function createServerSource(server: DesktopServer): ServerSource {
     if (change.epoch !== cursor.epoch) return subscribe();
     if (change.seq <= cursor.seq) return;
     if (change.previous !== cursor.seq) return subscribe();
-    const changed = apply(change.entities);
+    const changed = apply(change.entities, change.epoch);
     cursor = { epoch: change.epoch, seq: change.seq };
-    report({ ...changed, removedProjects: [], removedSessions: [] }, false);
+    report({ ...changed, removedProjects: [], removedSessions: [] });
     notifyConnection();
   }
 
@@ -404,8 +799,6 @@ export function createServerSource(server: DesktopServer): ServerSource {
     if (!stateSeen) applyState(first);
   });
 
-  const noSessions = () => Promise.reject(new Error(noSessionsYet));
-
   /** Calls a method, and turns its outcome into the action's. */
   async function call<M extends MethodName, T>(
     method: M,
@@ -418,16 +811,17 @@ export function createServerSource(server: DesktopServer): ServerSource {
       params,
       timeoutMs === undefined ? undefined : { timeoutMs },
     );
-    if (outcome.outcome === "result") return ok(value(outcome.result));
-    if (outcome.outcome === "error") {
-      return failed(
-        outcome.code === "request_closed"
-          ? requestClosedText
-          : (failureTexts[outcome.code] ?? outcome.message),
-        outcome.code,
-      );
-    }
-    return failed(appFailures[outcome.reason]);
+    return outcome.outcome === "result"
+      ? ok(value(outcome.result))
+      : { ok: false, failure: failureOf(outcome) };
+  }
+
+  const done = () => undefined;
+
+  async function markSeen(session: string): Promise<Outcome<void>> {
+    const seq = follows.get(session)?.cursor?.seq;
+    if (seq === undefined) return ok(undefined);
+    return call("sessions.markRead", { session, seq }, done);
   }
 
   async function turn<T>(run: () => Promise<T>): Promise<T> {
@@ -500,6 +894,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
     );
     if (!started.ok) return { outcome: "not-started", failure: started.failure };
     const session = started.value;
+    if (!sessions.has(session)) awaited = [...awaited, session].slice(-maxAwaitedStarts);
     const sent = await call("sessions.send", { session, text }, () => undefined);
     return sent.ok
       ? { outcome: "started", session }
@@ -533,15 +928,23 @@ export function createServerSource(server: DesktopServer): ServerSource {
       };
     },
     retryConnection: () => server.retry(),
-    pin: noSessions,
-    unpin: noSessions,
-    rename: noSessions,
-    snooze: noSessions,
-    wake: noSessions,
-    archive: noSessions,
-    unarchive: noSessions,
-    markRead: noSessions,
-    markUnread: noSessions,
+    pin: (session) => call("sessions.pin", { session, pinned: true }, done),
+    unpin: (session) => call("sessions.pin", { session, pinned: false }, done),
+    rename: (session, title) => {
+      const checked = checkTitle(title);
+      if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });
+      return call("sessions.rename", { session, title: checked.title }, done);
+    },
+    snooze: (session, until) => call("sessions.snooze", { session, until }, done),
+    wake: (session) => call("sessions.snooze", { session, until: null }, done),
+    archive: (session) => call("sessions.archive", { session, archived: true }, done),
+    unarchive: (session) => call("sessions.archive", { session, archived: false }, done),
+    markRead: (session) => call("sessions.markRead", { session }, done),
+    markUnread: (session) => call("sessions.markUnread", { session }, done),
+    markSeen,
+    loadArchived,
+    searchArchived,
+    retain,
     send: (session, text, delivery) =>
       call(
         "sessions.send",
@@ -653,25 +1056,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
       if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });
       return call("projects.rename", { id, name: checked.name }, () => undefined);
     },
-    listAgents: () =>
-      call("agents.list", {}, ({ agents }) =>
-        agents.map(({ id, name, state, version, message, permissionModes, capabilities }) => ({
-          id,
-          name,
-          state: Object.hasOwn(agentStates, state) ? agentStates[state]! : "unknown",
-          version,
-          message,
-          modes: permissionModes ?? null,
-          capabilities: capabilities
-            ? {
-                steer: capabilities.steer,
-                models: capabilities.models,
-                compact: capabilities.compact,
-                contextUsage: capabilities.contextUsage,
-              }
-            : noCapabilities,
-        })),
-      ),
+    listAgents,
     startSession,
   };
 }
