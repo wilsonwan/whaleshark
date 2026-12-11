@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { maxItemBytes } from "@whaleshark/protocol";
 
 export const standInSessionId = (number: number) => `stand-in-session-${number}`;
@@ -417,6 +419,13 @@ export const standInScripts: Record<string, StandInScript> = {
     return { stopReason: "end_turn" };
   },
 
+  async "ask-after-stop"(player) {
+    await say(player, [slowStart], "message_1");
+    while (!existsSync(join(player.folder, "release"))) await player.sleep(20);
+    await standInScripts.ask?.(player);
+    return { stopReason: "cancelled" };
+  },
+
   async malformed(player) {
     const notification = (params: unknown) => ({
       jsonrpc: "2.0",
@@ -514,7 +523,7 @@ export const standInScripts: Record<string, StandInScript> = {
 
 standInScripts.deaf = standInScripts.slow as StandInScript;
 
-export const deafScripts: ReadonlySet<string> = new Set(["deaf"]);
+export const deafScripts: ReadonlySet<string> = new Set(["deaf", "ask-after-stop"]);
 
 export const startScripts: ReadonlySet<string> = new Set([
   "startup",

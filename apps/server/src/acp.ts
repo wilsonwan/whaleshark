@@ -89,7 +89,8 @@ export function locateProgram(hooks: AcpHooks, env: AgentEnvironment): AcpProgra
 
 /**
  * Each adapter session is one process, started at the first turn, which serves every turn of the
- * session. Each permission request is answered with its allow-once option.
+ * session. Each permission request is answered with its allow-once option, or as cancelled once the
+ * turn is being stopped.
  */
 export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdapter {
   const clock = options.clock ?? systemSessionClock;
@@ -519,6 +520,9 @@ class AcpSession implements AdapterSession {
   }
 
   #permission(params: RequestPermissionRequest): RequestPermissionResponse {
+    if (this.#phase.type === "prompting" && this.#phase.cancelSent) {
+      return { outcome: { outcome: "cancelled" } };
+    }
     const choose = (kind: string) =>
       params.options.find(
         (option) => option.kind === kind && readId(option.optionId) !== undefined,

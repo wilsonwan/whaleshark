@@ -647,6 +647,17 @@ describe.each(hookSets)("permission requests to $name", (hooks) => {
     expect(itemsOf(run, "notice")).toHaveLength(1);
   });
 
+  test("a request that arrives after the stop is cancelled, with no notice", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("ask-after-stop", []);
+    await vi.waitFor(() => expect(agentTexts(run)).toHaveLength(1), wait);
+    run.session.interrupt();
+    writeFileSync(join(run.folder, "release"), "");
+    expect(await turnEnd(run)).toEqual({ type: "turn-ended", outcome: "interrupted" });
+    expect(agentTexts(run)).toContain(acpTextsAsked("cancelled"));
+    expect(itemsOf(run, "notice")).toEqual([]);
+  });
+
   test("an option id that is too long is not chosen", async () => {
     const run = await openWith(hooks);
     await run.session.startTurn("ask allow_once:long,reject_once", []);
