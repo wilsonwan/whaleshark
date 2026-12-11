@@ -49,7 +49,8 @@ export function isSystemError(error: unknown): error is NodeJS.ErrnoException & 
 /** The operating system's reason for an error, such as "read-only file system (EROFS)". */
 export function osReason(error: unknown): string {
   if (isSystemError(error) && typeof error.errno === "number") {
-    return `${getSystemErrorMessage(error.errno)} (${error.code})`;
+    // Node's recursive `rmSync` reports a positive errno, where every other call reports a negative one.
+    return `${getSystemErrorMessage(-Math.abs(error.errno))} (${error.code})`;
   }
   return error instanceof Error ? error.message : String(error);
 }
