@@ -22,7 +22,6 @@ import {
   sshSummary,
 } from "../test/machines";
 import { fakeServer, machine as machineEntity } from "../test/server";
-import { resetMachineMemory } from "./memory";
 import { setPickerOpen } from "./picker";
 import type { MachineSummary } from "./interface";
 
@@ -51,7 +50,6 @@ const hostKeyChanged = sshState(forgeId, {
 });
 
 beforeEach(() => {
-  resetMachineMemory();
   resetOverlays();
   resetDrafts();
   resetCommitDrafts();
@@ -367,6 +365,8 @@ describe("choosing a machine", () => {
 
   test("opens no conversation when the machine was left with none open", async () => {
     const harness = await renderDesktop({ sessions: ["s1"] });
+    act(() => showView({ kind: "session", id: "s1" }));
+    act(() => showView({ kind: "new" }));
     await leaveAndReturn(harness, { connection: 2, sessions: ["s1"] });
     expect(currentView(getHistory())).toEqual({ kind: "new" });
   });

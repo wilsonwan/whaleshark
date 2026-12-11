@@ -76,13 +76,14 @@ function onlyLink(folder: string): number {
   return call.pid;
 }
 
-function link(): { links: SshLinks; connection: ServerConnection } {
+function link(nextConnection?: () => number): { links: SshLinks; connection: ServerConnection } {
   const links = sshLinks({
     app: { name: "whaleshark-desktop", version: "0.0.0" },
     env,
     spawn: processes.spawn,
     log: (line) => log.push(line),
     random: () => 1,
+    nextConnection,
   });
   const connection = links.connect({
     id: entry.id,
@@ -116,6 +117,14 @@ describe("a link over the stand-in ssh to a real server", () => {
       XDG_RUNTIME_DIR: env.XDG_RUNTIME_DIR,
     });
     expect(log.filter((line) => line.startsWith("SSH "))).toEqual([]);
+  });
+
+  test("takes its connection's number from the app's counter", async () => {
+    server = await startServer(dataDir, home);
+    const { connection } = link(() => 41);
+    connection.start();
+    const state = await untilState(connection, (s) => s.state === "connected", "connected");
+    expect(state).toMatchObject({ connection: 41 });
   });
 
   test("runs ssh in its own process group and session, with no controlling terminal", async () => {

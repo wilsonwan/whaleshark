@@ -15,13 +15,11 @@ import {
 } from "../test/machines";
 import { fakeServer } from "../test/server";
 import type { MachineSummary, MachineView } from "./interface";
-import { resetMachineMemory } from "./memory";
 import { setPickerOpen } from "./picker";
 
 const flush = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
 beforeEach(() => {
-  resetMachineMemory();
   resetOverlays();
   setPickerOpen(false);
 });

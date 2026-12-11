@@ -1,10 +1,9 @@
 import { currentView, getHistory, showView, subscribeHistory } from "../history/history";
 import type { SessionSource } from "../sessions/data";
 
-const lastOpen = new Map<string, string>();
-
 /** Reopens the conversation last open on a machine when the source returns to that machine. */
 export function keepConversations(source: SessionSource): () => void {
+  const lastOpen = new Map<string, string>();
   let machine: string | undefined;
   let reopen: string | undefined;
   const machineOf = () => {
@@ -21,7 +20,7 @@ export function keepConversations(source: SessionSource): () => void {
   const follow = () => {
     const current = machineOf();
     if (current !== machine) {
-      reopen = machine !== undefined && current !== undefined ? lastOpen.get(current) : undefined;
+      reopen = current === undefined ? undefined : lastOpen.get(current);
       machine = current;
     }
     const sessions = source.getState()?.sessions;
@@ -36,8 +35,4 @@ export function keepConversations(source: SessionSource): () => void {
   return () => {
     for (const end of ends) end();
   };
-}
-
-export function resetMachineMemory() {
-  lastOpen.clear();
 }
