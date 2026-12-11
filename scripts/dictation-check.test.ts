@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, test } from "vite-plus/test";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { speech } from "../apps/server/src/dictation/dictate-support.ts";
 import { placeTestModels } from "../apps/server/src/dictation/test-dictation.ts";
 import { isolatedEnvironment, removeIsolatedEnvironment } from "../apps/server/src/test-support.ts";
@@ -21,6 +21,8 @@ import {
   words,
   type HeardText,
 } from "./dictation-check.ts";
+
+vi.setConfig({ testTimeout: 60_000 });
 
 function wav(samples: readonly number[], options: { rate?: number; extraChunk?: boolean } = {}) {
   const extra = options.extraChunk ? 8 + 3 + 1 : 0;

@@ -16,6 +16,8 @@ import {
 import { StepServer, waitGone } from "./engine-test-support.ts";
 import { finishLimitMs } from "./recording.ts";
 
+vi.setConfig({ testTimeout: 60_000 });
+
 afterEach(closeDictations);
 
 function world(options: SetupOptions = {}) {

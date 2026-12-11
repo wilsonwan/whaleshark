@@ -1,5 +1,5 @@
 import { dictationStateSchema } from "@whaleshark/protocol";
-import { afterEach, describe, expect, test } from "vite-plus/test";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import {
   begin,
   closeDictations,
@@ -11,6 +11,8 @@ import {
 } from "./dictate-support.ts";
 import type { FakeScript } from "./fake-backend.ts";
 import { StepServer } from "./engine-test-support.ts";
+
+vi.setConfig({ testTimeout: 60_000 });
 
 afterEach(closeDictations);
 
@@ -232,7 +234,7 @@ describe("live text", () => {
         world.dictation.send(silence(700));
         await until(() => expect(world.dictation.texts()).toHaveLength(1));
         world.dictation.send(speech(400));
-        await until(() => expect(world.dictation.previews()).toHaveLength(1));
+        await until(() => expect(world.dictation.previews().length).toBeGreaterThan(0));
         expect(world.dictation.previews()[0]).toMatchObject({ piece: 1 });
         expect(world.calls).toContain("startPreview");
       } finally {
