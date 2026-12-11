@@ -9,7 +9,8 @@ import { serverEnvironmentReader } from "./agent-environment.ts";
 import { claudeCodeAdapter, type ClaudeCodeProgram } from "./claude-code.ts";
 import { createDictationHandlers } from "./dictation/handlers.ts";
 import { fakeDictation, testDictation } from "./dictation/test-dictation.ts";
-import { fakeAdapter } from "./fake-agent.ts";
+import { fakeAdapter, fakeAdapterWith } from "./fake-agent.ts";
+import { fakeModels, refusedModelPrefix } from "./fake-scripts.ts";
 import { createHandlers, directoryHandlers, type Handlers, type ServerParts } from "./methods.ts";
 import { migrations, type Migration } from "./migrations.ts";
 import { maxProjects } from "./projects.ts";
@@ -300,6 +301,42 @@ function withAdapters(adapters: readonly AgentAdapter[]): ServerSetup {
   };
 }
 
+/** A model the fake lists and then refuses to switch to. */
+export const refusedModel = {
+  id: `${refusedModelPrefix}fake`,
+  name: "Refused",
+  description: null,
+  default: false,
+  thinkingLevels: [],
+  defaultThinkingLevel: null,
+};
+
+/** The file the `held-listing` setup's listing of models waits for, next to the data folder. */
+export function modelsReleaseFile(dataDir: string): string {
+  return join(dirname(dataDir), "release-models");
+}
+
+function withFake(fake: (dataDir: string) => AgentAdapter): ServerSetup {
+  return {
+    migrations,
+    handlers: (parts) =>
+      createHandlers(parts, {
+        maxProjects,
+        maxSessions,
+        idleCloseMs,
+        checkCacheMs,
+        adapters: testAgents.map((agent) => (agent.id === "fake" ? fake(parts.dataDir) : agent)),
+        environment: serverEnvironmentReader,
+        dictation: fakeDictation,
+      }),
+    hostName: systemHostName,
+  };
+}
+
+async function untilReleased(file: string): Promise<void> {
+  while (!existsSync(file)) await new Promise((resolve) => setTimeout(resolve, 20));
+}
+
 export const testSetups: Record<string, ServerSetup> = {
   // Only the real migration 1: a database as a server before projects left it.
   one: withMigrations([first]),
@@ -469,6 +506,10 @@ export const testSetups: Record<string, ServerSetup> = {
       }),
     hostName: systemHostName,
   },
+  "refusing-model": withFake(() => fakeAdapterWith({ models: [...fakeModels, refusedModel] })),
+  "held-listing": withFake((dataDir) =>
+    fakeAdapterWith({ listing: () => untilReleased(modelsReleaseFile(dataDir)) }),
+  ),
   "no-modes": withAdapters([modesAdapter("no-modes", [])]),
   "app-enforced-auto": withAdapters([
     modesAdapter("app-auto", [{ mode: "auto", enforcedBy: "app" } satisfies OfferedMode]),
