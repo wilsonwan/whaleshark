@@ -2,7 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
-import { PassThrough, Writable } from "node:stream";
+import { PassThrough, Readable, Writable } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { encodeMessage, MessageReader, preamble, type Message } from "@whaleshark/protocol";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
@@ -387,6 +387,50 @@ describe("the relay", () => {
       expect(socket.bytesRead).toBeLessThan(offered);
     } finally {
       socket.destroy();
+    }
+  });
+});
+
+describe("what attach holds from its input", () => {
+  test("with a server that does not read while the input offers 64 MiB, at most 1 MiB is held", async () => {
+    const offered = 64 * 1024 * 1024;
+    const bound = 1024 * 1024;
+    const socketPath = join(root, "server.sock");
+    await listenStandIn(socketPath, (socket) => socket.pause());
+    const socket = await new Promise<Socket>((resolve, reject) => {
+      const client = connect(socketPath, () => resolve(client));
+      client.once("error", reject);
+    });
+    const chunk = Buffer.alloc(64 * 1024);
+    let produced = 0;
+    const input = new Readable({
+      read() {
+        if (produced >= offered) return void this.push(null);
+        produced += chunk.length;
+        this.push(chunk);
+      },
+    });
+    void relay(socket, input, new PassThrough());
+    let maxHeld = 0;
+    const measure = () => {
+      maxHeld = Math.max(maxHeld, input.readableLength + socket.writableLength);
+    };
+    input.on("data", measure);
+    try {
+      await vi.waitFor(
+        () => {
+          measure();
+          if (input.readableFlowing !== false && maxHeld <= bound && produced < offered) {
+            throw new Error("still reading");
+          }
+        },
+        { timeout: 20_000, interval: 20 },
+      );
+      expect(maxHeld).toBeLessThanOrEqual(bound);
+      expect(produced).toBeLessThan(offered);
+    } finally {
+      socket.destroy();
+      input.destroy();
     }
   });
 });
