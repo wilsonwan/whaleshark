@@ -380,7 +380,14 @@ describe("the permission mode picker", () => {
       await listed();
       expect(queryModePicker()).toBeNull();
       await user.type(field(), "Go{Enter}");
-      expect(starts).toHaveBeenCalledWith({ project: "p1", agent: "a", text: "Go", mode: null });
+      expect(starts).toHaveBeenCalledWith({
+        project: "p1",
+        agent: "a",
+        text: "Go",
+        mode: null,
+        model: null,
+        thinkingLevel: null,
+      });
     },
   );
 
@@ -395,6 +402,8 @@ describe("the permission mode picker", () => {
       agent: "a",
       text: "Go",
       mode: "accept-edits",
+      model: null,
+      thinkingLevel: null,
     });
   });
 });
@@ -425,6 +434,8 @@ describe("sending", () => {
       agent: "b",
       text: "Add a test\nnow",
       mode: "full-access",
+      model: null,
+      thinkingLevel: null,
     });
   });
 

@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { Composer } from "../composer/Composer";
 import { composerColumn } from "../composer/MessageField";
+import { AgentLine } from "../agent-line/AgentLine";
+import { useListAgentsWhenShown } from "../new-session/agents";
 import { remember } from "../new-session/memory";
-import { SessionModePicker } from "../permissions/ModePicker";
 import { ApprovalsPanel } from "../requests/ApprovalsPanel";
 import { arrivalWords } from "../requests/model";
+import { useSource } from "../sessions/data";
 import type { Session } from "../sessions/model";
 import { Timeline, type TimelineHandle } from "../timeline/Timeline";
 
@@ -37,6 +39,7 @@ function useRequestArrivals(session: Session) {
 export function SessionView({ session }: { session: Session }) {
   const timeline = useRef<TimelineHandle>(null);
   const said = useRequestArrivals(session);
+  useListAgentsWhenShown(useSource(), session.id);
   useEffect(() => remember({ project: session.project }), [session.project]);
   return (
     <div data-view="session" className="flex min-h-0 flex-1 flex-col [container-type:size]">
@@ -50,14 +53,10 @@ export function SessionView({ session }: { session: Session }) {
           </div>
         ) : null}
         <div data-column className={`${composerColumn} pb-4`}>
-          <Composer
-            key={session.id}
-            session={session}
-            onSent={() => timeline.current?.followEnd()}
-          />
-          <div className="px-3 pt-1.5 empty:hidden">
-            <SessionModePicker key={session.id} session={session} />
-          </div>
+          <Fragment key={session.id}>
+            <Composer session={session} onSent={() => timeline.current?.followEnd()} />
+            <AgentLine session={session} />
+          </Fragment>
         </div>
       </div>
       <div aria-live="polite" className="sr-only">

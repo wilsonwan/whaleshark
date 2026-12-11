@@ -1,7 +1,6 @@
 import { LoaderCircle } from "lucide-react";
-import { useRef } from "react";
 import { showFailure } from "../composer/failures";
-import { useAgentList } from "../new-session/agents";
+import { useAgentList, useKnownAgent } from "../new-session/agents";
 import { useSource } from "../sessions/data";
 import type { Session } from "../sessions/model";
 import { Select, type SelectItem } from "../ui/Select";
@@ -26,16 +25,13 @@ export const modeItems = (offered: readonly OfferedMode[]): SelectItem<Permissio
 
 export function SessionModePicker({ session }: { session: Session }) {
   const source = useSource();
-  const { list, reload } = useAgentList(source);
+  const { reload } = useAgentList(source);
   const { busy: switching, wrapper, run } = useSelectAction();
-  const lastOffered = useRef<readonly OfferedMode[] | null>(null);
-  if (list.status === "listed") {
-    lastOffered.current = list.agents.find((agent) => agent.id === session.agent)?.modes ?? null;
-  }
+  const offered = useKnownAgent(source, session.agent)?.modes ?? null;
 
   const mode = session.mode;
-  if (mode === null || !lastOffered.current || lastOffered.current.length === 0) return null;
-  const items: SelectItem<string>[] = modeItems(lastOffered.current);
+  if (mode === null || !offered || offered.length === 0) return null;
+  const items: SelectItem<string>[] = modeItems(offered);
   if (!items.some((item) => item.value === mode)) {
     const current = { value: mode, label: modeName(mode), disabled: true };
     const rank = isPermissionMode(mode) ? permissionModes.indexOf(mode) : -1;
