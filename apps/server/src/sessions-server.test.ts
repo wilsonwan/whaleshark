@@ -276,8 +276,12 @@ describe("a turn", () => {
         exitCode: 0,
       },
     });
-    // The fake gave no duration, so the server filled it from when the command was added.
-    expect((command as KnownItem & { kind: "tool" }).duration).toBeGreaterThanOrEqual(900);
+    // The fake gave no duration, so the server filled it from when the command was added to when
+    // it was done, which is before the read was added. The fake's output takes about a second;
+    // the floor leaves room for a busy machine that reads the command's first event late.
+    const ran = (command as KnownItem & { kind: "tool" }).duration ?? 0;
+    expect(ran).toBeGreaterThanOrEqual(500);
+    expect((command?.time ?? 0) + ran).toBeLessThanOrEqual(read?.time ?? 0);
     expect(read).toMatchObject({ status: "done", tool: { lines: { first: 10, last: 42 } } });
     expect(search).toMatchObject({
       status: "done",
