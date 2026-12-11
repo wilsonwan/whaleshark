@@ -18,10 +18,12 @@ function inProcess(
     id,
     name: `Test agent ${id}`,
     permissionModes: fullAccessOnly,
+    capabilities: { steer: false },
     check: async () => ({ state: "ready", version: null }),
     open: async (options) => ({
       startTurn: (text) => play(options, text),
       interrupt: () => options.report({ type: "turn-ended", outcome: "interrupted" }),
+      steer: () => {},
       answer: () => {},
       setMode: async () => ({ outcome: "switched" }),
       close: async () => {},
@@ -34,6 +36,7 @@ export function modesAdapter(id: string, permissionModes: readonly OfferedMode[]
     id,
     name: `Test agent ${id}`,
     permissionModes,
+    capabilities: { steer: false },
     check: async () => ({ state: "ready", version: null }),
     open: () => Promise.reject(new Error("The test opens no session")),
   };
@@ -78,6 +81,7 @@ export const missingAdapter: AgentAdapter = {
   id: "missing",
   name: "Test agent missing",
   permissionModes: fullAccessOnly,
+  capabilities: { steer: false },
   check: async () => ({ state: "ready", version: null }),
   async open({ sessionId, folder, report, rawLog, log, env, processes }) {
     const agent = await startAgentProcess({
@@ -95,6 +99,7 @@ export const missingAdapter: AgentAdapter = {
     return {
       startTurn: () => {},
       interrupt: () => {},
+      steer: () => {},
       answer: () => {},
       setMode: async () => ({ outcome: "switched" }),
       close: () => agent.close(),
@@ -146,6 +151,7 @@ export const approverAdapter: AgentAdapter = {
   id: "approver",
   name: "Test agent approver",
   permissionModes: fullAccessOnly,
+  capabilities: { steer: false },
   check: async () => ({ state: "ready", version: null }),
   open: async ({ report }) => ({
     startTurn: () =>
@@ -164,6 +170,7 @@ export const approverAdapter: AgentAdapter = {
         },
       }),
     interrupt: () => report({ type: "turn-ended", outcome: "interrupted" }),
+    steer: () => {},
     answer: () => report({ type: "turn-ended", outcome: "done" }),
     setMode: async () => ({ outcome: "switched" }),
     close: async () => {},
@@ -200,6 +207,7 @@ export const strayAdapter: AgentAdapter = {
   id: "stray",
   name: "Test agent stray",
   permissionModes: fullAccessOnly,
+  capabilities: { steer: false },
   check: async () => ({ state: "ready", version: null }),
   async open({ sessionId, folder, report, rawLog, log, env, processes }) {
     const agent = await startAgentProcess({
@@ -219,6 +227,7 @@ export const strayAdapter: AgentAdapter = {
     return {
       startTurn: (text) => agent.write(`${JSON.stringify({ type: "turn", text })}\n`),
       interrupt: () => {},
+      steer: () => {},
       answer: () => {},
       setMode: async () => ({ outcome: "switched" }),
       close: () => agent.close(),

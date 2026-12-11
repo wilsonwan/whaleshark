@@ -7,18 +7,21 @@ import {
   deafScripts,
   exitOnSwitchScript,
   fakeModes,
+  noTakeScript,
   scriptName,
   scripts,
+  takeSteered,
   type Player,
 } from "./fake-scripts.ts";
 
 /*
   The scripted fake agent: a program its adapter starts as a child process, as a real agent's
   adapter starts its agent. It reads one command per line on stdin, as JSON: `turn`, with the
-  user's text; `interrupt`; `answer`, with a request's key and a person's answer; and `mode`, with
-  the mode to switch to. It writes one event per line on stdout, as JSON, in the shape of the
-  adapter interface's events, and one `mode-reply` line for each `mode` command. It ends when its
-  input closes, so it never outlives the server.
+  user's text; `interrupt`; `answer`, with a request's key and a person's answer; `steer`, with a
+  key and a text, which it keeps while a script runs and takes at a step of the script or before
+  the turn ends normally; and `mode`, with the mode to switch to. It writes one event per line on
+  stdout, as JSON, in the shape of the adapter interface's events, and one `mode-reply` line for
+  each `mode` command. It ends when its input closes, so it never outlives the server.
   Its arguments are the session's id, the mode it opens in, `trusted` or `untrusted`, and, when it
   was opened with one, the reference.
 */
@@ -33,6 +36,7 @@ let started = false;
 let running: { controller: AbortController; deaf: boolean; name: string } | undefined;
 const waiting = new Map<string, (answer: Answer) => void>();
 const answered = new Map<string, Answer>();
+let kept: { key: string; text: string }[] = [];
 
 process.stdout.on("error", () => process.exit(0));
 
@@ -47,7 +51,18 @@ async function play(text: string): Promise<void> {
   running = { controller, deaf, name };
   const signal = deaf ? undefined : controller.signal;
   const player: Player = {
-    emit,
+    emit: async (event) => {
+      if (event.type === "turn-ended" && event.outcome === "done" && name !== noTakeScript) {
+        while (kept.length > 0) await player.take();
+      }
+      return emit(event);
+    },
+    take: async () => {
+      for (let next = kept.shift(); next !== undefined; next = kept.shift()) {
+        await takeSteered(player, next.key, next.text);
+      }
+    },
+    hasSteered: () => kept.length > 0,
     sleep: (ms) => sleep(ms, undefined, signal ? { signal } : {}),
     check: () => signal?.throwIfAborted(),
     exit: async (code) => {
@@ -92,6 +107,7 @@ async function play(text: string): Promise<void> {
     }
   } finally {
     running = undefined;
+    kept = [];
     waiting.clear();
     answered.clear();
   }
@@ -114,7 +130,16 @@ input.on("line", (line) => {
   if (command.type === "turn" && typeof command.text === "string" && running === undefined) {
     void play(command.text);
   } else if (command.type === "interrupt" && running !== undefined && !running.deaf) {
+    kept = [];
     running.controller.abort();
+  } else if (
+    command.type === "steer" &&
+    typeof command.key === "string" &&
+    typeof command.text === "string"
+  ) {
+    if (running !== undefined && !running.controller.signal.aborted) {
+      kept.push({ key: command.key, text: command.text });
+    }
   } else if (command.type === "mode" && typeof command.mode === "string") {
     if (running?.name === exitOnSwitchScript) process.exit(1);
     const switched = (fakeModes as readonly string[]).includes(command.mode);

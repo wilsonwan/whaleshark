@@ -104,6 +104,24 @@ export const migrations: readonly Migration[] = [
       `);
     },
   },
+  {
+    number: 7,
+    name: "add the follow-up queue",
+    run(db) {
+      db.exec(`
+        ALTER TABLE sessions ADD COLUMN queue_version INTEGER NOT NULL DEFAULT 0;
+        CREATE TABLE queue_entries (
+          session_id TEXT NOT NULL REFERENCES sessions (id),
+          id TEXT NOT NULL,
+          position INTEGER NOT NULL,
+          kind TEXT NOT NULL,
+          text TEXT NOT NULL,
+          at INTEGER NOT NULL,
+          PRIMARY KEY (session_id, id)
+        ) STRICT;
+      `);
+    },
+  },
 ];
 
 /**

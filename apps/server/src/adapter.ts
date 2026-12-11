@@ -2,7 +2,13 @@
  * The one interface every agent is driven through. An adapter is code in the server; its agent
  * runs as a child process. The server's side, which every adapter shares, is in `sessions.ts`.
  */
-import type { AgentState, Answer, OfferedMode, PermissionMode } from "@whaleshark/protocol";
+import type {
+  AgentCapabilities,
+  AgentState,
+  Answer,
+  OfferedMode,
+  PermissionMode,
+} from "@whaleshark/protocol";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 
@@ -17,6 +23,7 @@ export interface AgentAdapter {
    * offered only with `enforcedBy` `agent`. The server refuses to start when an adapter breaks it.
    */
   readonly permissionModes: readonly OfferedMode[];
+  readonly capabilities: AgentCapabilities;
   /**
    * Prepares a session. It may start the agent's process now or at the first turn. It rejects with
    * an error whose message is for people when the agent cannot be started.
@@ -79,8 +86,19 @@ export interface AdapterOpenOptions {
 export interface AdapterSession {
   /** Starts a turn with the user's text. The server calls it only when no turn runs. */
   startTurn(text: string): void | Promise<void>;
-  /** Asks the running turn to end. The adapter reports the turn's end once the agent ended it. */
+  /**
+   * Asks the running turn to end. The adapter reports the turn's end once the agent ended it. It
+   * makes sure that the agent never acts later on a steered message it has not taken.
+   */
   interrupt(): void;
+  /**
+   * Hands the user's text to the agent, to be taken into the running turn, and reports
+   * `message-taken` with the key once the agent took it. The server calls it only for an adapter
+   * whose capabilities have `steer`, only while a turn runs and after `startTurn`, and at most once
+   * per key. It never throws. A turn whose adapter declares `steer` ends normally only once the
+   * agent has finished with every message handed to it in the turn.
+   */
+  steer(key: string, text: string): void;
   /**
    * Hands a person's answer to a request the adapter reported, by its key, to the agent. The
    * server calls it at most once per request, only while the request is open, and only after the
@@ -151,5 +169,6 @@ export type AdapterEvent =
    * offering the mode for the agent until it restarts.
    */
   | { type: "mode-refused"; mode: PermissionMode; text: string }
+  | { type: "message-taken"; key: string }
   /** The agent's process ended. The adapter session can do nothing more. */
   | { type: "exited"; code: number | null; signal: string | null };

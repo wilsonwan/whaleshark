@@ -58,6 +58,24 @@ const session = (
   data: sessionData(state, lastActivity, request, mode),
 });
 
+const queuedSession = (seq: number, id: string, state: string, count: number, version: number) => ({
+  ...session(seq, id, state, 1765451100000),
+  data: { ...sessionData(state, 1765451100000), queue: { count, version } },
+});
+
+const followUpEntry = {
+  id: "5f3a9c1e-7d24-4b8a-9e60-1c2d3e4f5a6b",
+  kind: "follow-up",
+  text: "Then run the whole suite",
+  at: 1765451101000,
+};
+const steerEntry = {
+  id: "a0b1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d",
+  kind: "steer",
+  text: "Use the existing helper instead",
+  at: 1765451102000,
+};
+
 /** Example params and results of `directory.subscribe`. */
 const directorySubscribe = {
   params: [
@@ -122,6 +140,18 @@ const directorySubscribe = {
     { epoch, seq: 4, reset: false, entities: [machine(4, "workstation.lan")] },
     // A catch-up from the current cursor: nothing changed.
     { epoch, seq: 4, reset: false, entities: [] },
+    // Sessions with a follow-up queue, and with an empty one.
+    {
+      epoch,
+      seq: 9,
+      reset: true,
+      entities: [
+        machine(1, "workstation"),
+        project(2, apiId, "api", "/home/ada/code/api"),
+        queuedSession(8, sessionId, "working", 2, 3),
+        queuedSession(9, otherSessionId, "done", 0, 4),
+      ],
+    },
   ],
 };
 
@@ -163,6 +193,10 @@ const directoryChanged = [
   },
   // The user changed the machine's default settings.
   { epoch, previous: 14, seq: 15, entities: [settings(15, "accept-edits", "untrusted")] },
+  // A message was queued during a turn.
+  { epoch, previous: 15, seq: 16, entities: [queuedSession(16, sessionId, "working", 1, 1)] },
+  // The turn ended normally and the queue drained into the next turn.
+  { epoch, previous: 16, seq: 17, entities: [queuedSession(17, sessionId, "working", 0, 2)] },
 ];
 
 /** Example params and results of `folders.list`. */
@@ -317,6 +351,27 @@ const agentsList = {
         },
       ],
     },
+    // Agents with and without steering.
+    {
+      agents: [
+        {
+          id: "claudecode",
+          name: "Claude Code",
+          state: "ready",
+          version: "2.1.4",
+          message: null,
+          capabilities: { steer: false },
+        },
+        {
+          id: "fake",
+          name: "Fake agent",
+          state: "ready",
+          version: null,
+          message: null,
+          capabilities: { steer: true },
+        },
+      ],
+    },
   ],
 };
 
@@ -366,7 +421,22 @@ const sessionsSend = {
   params: [
     { session: sessionId, text: "Add a test for the folder browser" },
     { session: sessionId, text: "default" },
+    { session: sessionId, text: "Add a test for the folder browser", delivery: "start" },
+    { session: sessionId, text: "Use the existing helper instead", delivery: "steer" },
+    { session: sessionId, text: "Then run the whole suite", delivery: "queue" },
   ],
+  result: [{}],
+};
+
+/** Example params and results of `sessions.queue`. */
+const sessionsQueue = {
+  params: [{ session: sessionId }],
+  result: [{ entries: [followUpEntry, steerEntry] }, { entries: [followUpEntry] }, { entries: [] }],
+};
+
+/** Example params and results of `sessions.unqueue`. */
+const sessionsUnqueue = {
+  params: [{ session: sessionId, entry: followUpEntry.id }],
   result: [{}],
 };
 
@@ -1071,6 +1141,32 @@ const sessionRefusals = [
     "Invalid params for settings.update at params: expected at least one setting",
   ),
   refusal(418, "not_found", "No project has the id 3b9e1f4a-0000-4000-8000-000000000000"),
+  refusal(
+    820,
+    "queue_full",
+    "The session's queue already holds 20 messages, its most, so it cannot take another",
+  ),
+  refusal(
+    821,
+    "queue_full",
+    "The server already holds 1000 queued messages, its most, so it cannot take another",
+  ),
+  refusal(822, "unsupported", 'The agent "claudecode" cannot take a message during a turn'),
+  refusal(
+    823,
+    "already_sent",
+    "The message was already handed to the agent, so it cannot be removed from the queue",
+  ),
+  refusal(
+    824,
+    "not_found",
+    'The session has no queued message with the id "c0ffee00-0000-4000-8000-000000000000"',
+  ),
+  refusal(
+    825,
+    "invalid_params",
+    "Invalid params for sessions.send at params.delivery: expected one of start, steer, queue",
+  ),
 ];
 
 const gitRefusals = [
@@ -1407,6 +1503,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.stop", 280, sessionsStop.params),
     ...requests("sessions.answer", 285, sessionsAnswer.params),
     ...requests("sessions.setMode", 600, sessionsSetMode.params),
+    ...requests("sessions.queue", 800, sessionsQueue.params),
+    ...requests("sessions.unqueue", 810, sessionsUnqueue.params),
     ...requests("projects.setTrust", 610, projectsSetTrust.params),
     ...requests("settings.update", 620, settingsUpdate.params),
     ...requests("timeline.fetch", 295, timelineFetch.params),
@@ -1439,6 +1537,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(280, sessionsStop.result),
     ...replies(285, sessionsAnswer.result),
     ...replies(600, sessionsSetMode.result),
+    ...replies(800, sessionsQueue.result),
+    ...replies(810, sessionsUnqueue.result),
     ...replies(610, projectsSetTrust.result),
     ...replies(620, settingsUpdate.result),
     ...replies(295, timelineFetch.result),
@@ -2029,6 +2129,8 @@ export const methodExamples: Record<
   "projects.setTrust": projectsSetTrust,
   "settings.update": settingsUpdate,
   "sessions.answer": sessionsAnswer,
+  "sessions.queue": sessionsQueue,
+  "sessions.unqueue": sessionsUnqueue,
   "timeline.fetch": timelineFetch,
   "timeline.subscribe": timelineSubscribe,
   "timeline.unsubscribe": timelineUnsubscribe,

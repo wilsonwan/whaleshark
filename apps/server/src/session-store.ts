@@ -22,6 +22,16 @@ export interface SessionRecord {
   seq: number;
   reference: string | undefined;
   mode: PermissionMode;
+  /** Grows by one at every change of the session's queue. */
+  queueVersion: number;
+}
+
+export type QueueKind = "follow-up" | "steer";
+
+export interface QueuedEntry {
+  id: string;
+  kind: QueueKind;
+  at: number;
 }
 
 /** A stored item: its JSON, with what the server reads without parsing it. */
@@ -79,6 +89,13 @@ export class SessionStore {
   #changed: StatementSync;
   #item: StatementSync;
   #itemKind: StatementSync;
+  #queue: StatementSync;
+  #queueTexts: StatementSync;
+  #entryText: StatementSync;
+  #insertEntry: StatementSync;
+  #placeEntry: StatementSync;
+  #deleteEntry: StatementSync;
+  #bumpQueue: StatementSync;
 
   constructor(db: DatabaseSync) {
     this.db = db;
@@ -108,13 +125,30 @@ export class SessionStore {
     this.#item = db.prepare(
       "SELECT seq, id, rev, open, body FROM timeline_items WHERE session_id = ? AND id = ?",
     );
+    this.#queue = db.prepare(
+      "SELECT id, kind, at FROM queue_entries WHERE session_id = ? ORDER BY position",
+    );
+    this.#queueTexts = db.prepare(
+      "SELECT id, kind, text, at FROM queue_entries WHERE session_id = ? ORDER BY position",
+    );
+    this.#entryText = db.prepare("SELECT text FROM queue_entries WHERE session_id = ? AND id = ?");
+    this.#insertEntry = db.prepare(
+      "INSERT INTO queue_entries (session_id, id, position, kind, text, at) VALUES (?, ?, (SELECT coalesce(max(position), 0) + 1 FROM queue_entries WHERE session_id = ?), ?, ?, ?)",
+    );
+    this.#placeEntry = db.prepare(
+      "UPDATE queue_entries SET position = ?, kind = ? WHERE session_id = ? AND id = ?",
+    );
+    this.#deleteEntry = db.prepare("DELETE FROM queue_entries WHERE session_id = ? AND id = ?");
+    this.#bumpQueue = db.prepare(
+      "UPDATE sessions SET queue_version = queue_version + 1 WHERE id = ?",
+    );
   }
 
   /** Every stored session, in the order they started. */
   sessions(): SessionRecord[] {
     return this.db
       .prepare(
-        "SELECT id, project_id, agent, title, state, created, last_activity, seq, agent_reference, mode FROM sessions ORDER BY rowid",
+        "SELECT id, project_id, agent, title, state, created, last_activity, seq, agent_reference, mode, queue_version FROM sessions ORDER BY rowid",
       )
       .all()
       .map((row) => ({
@@ -128,6 +162,7 @@ export class SessionStore {
         seq: Number(row.seq),
         reference: typeof row.agent_reference === "string" ? row.agent_reference : undefined,
         mode: storedMode(row.mode),
+        queueVersion: Number(row.queue_version),
       }));
   }
 
@@ -163,6 +198,58 @@ export class SessionStore {
 
   updateItem(sessionId: string, item: StoredItem): void {
     this.#updateItem.run(item.rev, item.open ? 1 : 0, item.body, sessionId, item.seq);
+  }
+
+  queue(sessionId: string): QueuedEntry[] {
+    return this.#queue.all(sessionId).map((row) => ({
+      id: String(row.id),
+      kind: String(row.kind) as QueueKind,
+      at: Number(row.at),
+    }));
+  }
+
+  queueWithTexts(sessionId: string): (QueuedEntry & { text: string })[] {
+    return this.#queueTexts.all(sessionId).map((row) => ({
+      id: String(row.id),
+      kind: String(row.kind) as QueueKind,
+      text: String(row.text),
+      at: Number(row.at),
+    }));
+  }
+
+  entryText(sessionId: string, id: string): string | undefined {
+    const text = this.#entryText.get(sessionId, id)?.text;
+    return typeof text === "string" ? text : undefined;
+  }
+
+  /** Adds an entry at the end of a session's queue, and grows its queue version. */
+  appendEntry(sessionId: string, entry: QueuedEntry & { text: string }): void {
+    this.#insertEntry.run(sessionId, entry.id, sessionId, entry.kind, entry.text, entry.at);
+    this.#bumpQueue.run(sessionId);
+  }
+
+  /** Removes an entry from a session's queue, and grows its queue version. */
+  removeEntry(sessionId: string, id: string): void {
+    this.#deleteEntry.run(sessionId, id);
+    this.#bumpQueue.run(sessionId);
+  }
+
+  /**
+   * Turns every `steer` entry of a session's queue into a `follow-up` at its front, in the order
+   * they were sent, and grows its queue version. It returns their ids, and changes nothing when
+   * there are none.
+   */
+  steersToFront(sessionId: string): string[] {
+    const queue = this.queue(sessionId);
+    const steers = queue.filter((entry) => entry.kind === "steer");
+    if (steers.length === 0) return [];
+    const order = [...steers, ...queue.filter((entry) => entry.kind !== "steer")];
+    order.forEach((entry, index) => {
+      const kind = entry.kind === "steer" ? "follow-up" : entry.kind;
+      this.#placeEntry.run(index + 1, kind, sessionId, entry.id);
+    });
+    this.#bumpQueue.run(sessionId);
+    return steers.map((entry) => entry.id);
   }
 
   itemKind(sessionId: string, id: string): string | undefined {
