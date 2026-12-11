@@ -53,6 +53,7 @@ import {
   tooManyIgnoredMessage,
   Worktrees,
   type CreatedWorktree,
+  type PlannedWorktree,
   type WorktreeRecord,
 } from "./worktrees.ts";
 
@@ -1222,6 +1223,122 @@ esac`,
         expect(await removing).toEqual({ removed: true, branchDeleted: true });
       }
     }
+  });
+});
+
+describe("the plan before worktree add", () => {
+  test("names the folder, branch, repository, session folder and base commit before anything is made", async () => {
+    write(repo, "app/main.ts", "export {};\n");
+    commitAll(env, repo, "app");
+    const scene = open();
+    const seen: { plan: PlannedWorktree; folderExisted: boolean; branches: string[] }[] = [];
+    const made = await scene.worktrees.create({
+      project: scene.add(join(repo, "app")),
+      base: { kind: "current" },
+      hint: "planned",
+      planned: (plan) => {
+        seen.push({ plan, folderExisted: existsSync(plan.folder), branches: branches() });
+      },
+    });
+    expect(seen).toEqual([
+      {
+        plan: {
+          folder: made.folder,
+          branch: "ws/planned",
+          repository: made.repository,
+          sessionFolder: join(made.folder, "app"),
+          commit: head(repo),
+        },
+        folderExisted: false,
+        branches: ["main"],
+      },
+    ]);
+    expect(made.sessionFolder).toBe(join(made.folder, "app"));
+  });
+
+  test("a plan that throws fails the creation with its error, and nothing is made", async () => {
+    const scene = open();
+    const refusal = new Error("The record could not be written");
+    await expect(
+      scene.worktrees.create({
+        project: scene.project,
+        base: { kind: "current" },
+        hint: "refused",
+        planned: () => Promise.reject(refusal),
+      }),
+    ).rejects.toBe(refusal);
+    expect(branches()).toEqual(["main"]);
+    expect(worktreeList()).toEqual([repo]);
+    expect(existsSync(join(dataDir, "worktrees", "repo", "ws-refused"))).toBe(false);
+  });
+});
+
+describe("rolling back a planned worktree", () => {
+  function planOf(made: CreatedWorktree) {
+    return { ...record(made), commit: made.commit };
+  }
+
+  test("removes the folder, Git's record and the branch, and a second roll-back changes nothing", async () => {
+    const scene = open();
+    const made = await create(scene, { hint: "undone" });
+    write(made.folder, "untracked.txt", "x\n");
+    await scene.worktrees.rollBack(scene.project, planOf(made));
+    expect(existsSync(made.folder)).toBe(false);
+    expect(worktreeList()).toEqual([repo]);
+    expect(branches()).toEqual(["main"]);
+    await scene.worktrees.rollBack(scene.project, planOf(made));
+    expect(branches()).toEqual(["main"]);
+    expect(scene.logs.at(-1)).toMatch(/^Worktree roll-back for the project .* ended with ok after/);
+  });
+
+  test("a plan whose folder and branch were never made is rolled back with nothing to do", async () => {
+    const scene = open();
+    await scene.worktrees.rollBack(scene.project, {
+      folder: join(dataDir, "worktrees", "repo", "ws-never"),
+      branch: "ws/never",
+      repository: join(repo, ".git"),
+      commit: head(repo),
+    });
+    expect(branches()).toEqual(["main"]);
+  });
+
+  test("a branch that moved on is kept, and the folder still goes", async () => {
+    const scene = open();
+    const made = await create(scene, { hint: "moved" });
+    write(made.folder, "b.txt", "b\n");
+    commitAll(env, made.folder, "moved on");
+    const moved = head(made.folder);
+    await scene.worktrees.rollBack(scene.project, planOf(made));
+    expect(existsSync(made.folder)).toBe(false);
+    expect(head(repo, "ws/moved")).toBe(moved);
+  });
+
+  test("a folder that is not a worktree of the repository is left as it is", async () => {
+    const scene = open();
+    const decoy = join(dataDir, "worktrees", "repo", "ws-decoy");
+    write(decoy, "keep.txt", "mine\n");
+    await scene.worktrees.rollBack(scene.project, {
+      folder: decoy,
+      branch: "ws/decoy",
+      repository: join(repo, ".git"),
+      commit: head(repo),
+    });
+    expect(readFileSync(join(decoy, "keep.txt"), "utf8")).toBe("mine\n");
+  });
+
+  test("a roll-back that cannot run Git fails, and leaves the worktree for a later one", async () => {
+    const made = await create(open(), { hint: "later" });
+    const empty = join(root, "empty-bin");
+    mkdirSync(empty);
+    const scene = open({ environment: { ...env, PATH: empty } });
+    expect(await failure(scene.worktrees.rollBack(scene.project, planOf(made)))).toMatchObject({
+      code: errorCode.gitUnavailable,
+    });
+    expect(existsSync(made.folder)).toBe(true);
+    const later = open();
+    await later.worktrees.rollBack(later.project, planOf(made));
+    expect(existsSync(made.folder)).toBe(false);
+    expect(branches()).toEqual(["main"]);
   });
 });
 
