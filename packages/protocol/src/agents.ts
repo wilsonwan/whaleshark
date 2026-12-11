@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { agentIdSchema } from "./directory.ts";
+import { offeredModesSchema } from "./permissions.ts";
 
 /** The states of an agent this version knows. A later version adds a state by growth. */
 export const agentStates = ["ready", "missing", "outdated", "signed-out", "unknown"] as const;
@@ -34,6 +35,8 @@ export const agentSchema = z.object({
   version: agentText.nullable(),
   /** For any state but `ready`, what is wrong and what the user can do. Otherwise `null`. */
   message: agentText.nullable(),
+  /** The modes it offers now, in ladder order. Absent from older servers. */
+  permissionModes: offeredModesSchema.optional(),
 });
 
 export type Agent = z.output<typeof agentSchema>;

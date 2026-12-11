@@ -10,19 +10,31 @@ const machine = (seq: number, name: string) => ({
 });
 const apiId = "3b9e1f4a-62c8-4d0e-a7b5-8c1d2e3f4a5b";
 const webId = "c7d4e2f1-0a9b-4c8d-b6e5-f4a3b2c1d0e9";
-const project = (seq: number, id: string, name: string, path: string) => ({
+const project = (seq: number, id: string, name: string, path: string, trust?: string) => ({
   kind: "project",
   id,
   seq,
-  data: { name, path },
+  data: trust === undefined ? { name, path } : { name, path, trust },
+});
+const settings = (seq: number, defaultPermissionMode: string, defaultProjectTrust: string) => ({
+  kind: "settings",
+  id: "machine",
+  seq,
+  data: { defaultPermissionMode, defaultProjectTrust },
 });
 
 const sessionId = "8e2d4c6a-1f3b-4a5c-9d7e-0b1c2d3e4f5a";
 const otherSessionId = "f1e2d3c4-b5a6-4978-8a9b-0c1d2e3f4a5b";
 const requestId = "7c1e5b3a-4d2f-4e8a-9b6c-0a1b2c3d4e5f";
 const questionRequestId = "2a9d6e4c-8b1f-4c3a-a5d7-9e0f1a2b3c4d";
+const trustRequestId = "9b3c5d7e-1a2f-4b4c-8d6e-0f1a2b3c4d5e";
 const sessionRequest = { id: requestId, kind: "approval", at: 1765451100500, seq: 32 };
-const sessionData = (state: string, lastActivity = 1765450800000, request: unknown = null) => ({
+const sessionData = (
+  state: string,
+  lastActivity = 1765450800000,
+  request: unknown = null,
+  mode?: string,
+) => ({
   project: apiId,
   agent: "fake",
   title: "",
@@ -30,6 +42,7 @@ const sessionData = (state: string, lastActivity = 1765450800000, request: unkno
   created: 1765450800000,
   lastActivity,
   request,
+  ...(mode === undefined ? {} : { mode }),
 });
 const session = (
   seq: number,
@@ -37,11 +50,12 @@ const session = (
   state: string,
   lastActivity?: number,
   request?: unknown,
+  mode?: string,
 ) => ({
   kind: "session",
   id,
   seq,
-  data: sessionData(state, lastActivity, request),
+  data: sessionData(state, lastActivity, request, mode),
 });
 
 /** Example params and results of `directory.subscribe`. */
@@ -64,6 +78,21 @@ const directorySubscribe = {
         machine(1, "workstation"),
         project(2, apiId, "api", "/home/ada/code/api"),
         project(3, webId, "Payments", "/srv/build/web"),
+      ],
+    },
+    // A reset after a start with the settings, a trust on each project and a mode on each session.
+    {
+      epoch,
+      seq: 7,
+      reset: true,
+      entities: [
+        machine(1, "workstation"),
+        settings(2, "full-access", "ask"),
+        project(3, apiId, "api", "/home/ada/code/api", "ask"),
+        project(4, webId, "Payments", "/srv/build/web", "trusted"),
+        project(5, "0d6b8a2c-4e1f-4a7b-9c3d-5e6f7a8b9c0d", "Scratch", "/tmp/scratch", "untrusted"),
+        session(6, sessionId, "done", 1765451100000, null, "full-access"),
+        session(7, otherSessionId, "stopped", undefined, null, "accept-edits"),
       ],
     },
     // A reset after a start with sessions: the machine, the projects, then every stored session.
@@ -118,6 +147,22 @@ const directoryChanged = [
     entities: [session(11, sessionId, "needs-you", 1765451100000, sessionRequest)],
   },
   { epoch, previous: 11, seq: 12, entities: [session(12, sessionId, "working", 1765451100000)] },
+  // The user trusted a project's folder.
+  {
+    epoch,
+    previous: 12,
+    seq: 13,
+    entities: [project(13, apiId, "API server", "/home/ada/code/api", "trusted")],
+  },
+  // A session was switched to another mode.
+  {
+    epoch,
+    previous: 13,
+    seq: 14,
+    entities: [session(14, sessionId, "idle", 1765451100000, null, "ask")],
+  },
+  // The user changed the machine's default settings.
+  { epoch, previous: 14, seq: 15, entities: [settings(15, "accept-edits", "untrusted")] },
 ];
 
 /** Example params and results of `folders.list`. */
@@ -192,6 +237,10 @@ const projectsAdd = {
     { project: { id: apiId, name: "api", path: "/home/ada/code/api" } },
     // The root folder's name is `/`.
     { project: { id: webId, name: "/", path: "/" } },
+    // A server that holds trust gives each project its trust.
+    { project: { id: apiId, name: "api", path: "/home/ada/code/api", trust: "ask" } },
+    { project: { id: webId, name: "Payments", path: "/srv/build/web", trust: "trusted" } },
+    { project: { id: webId, name: "Scratch", path: "/tmp/scratch", trust: "untrusted" } },
   ],
 };
 
@@ -242,13 +291,74 @@ const agentsList = {
         },
       ],
     },
+    // Agents that offer modes, in ladder order.
+    {
+      agents: [
+        {
+          id: "claudecode",
+          name: "Claude Code",
+          state: "ready",
+          version: "2.1.4",
+          message: null,
+          permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],
+        },
+        {
+          id: "fake",
+          name: "Fake agent",
+          state: "ready",
+          version: null,
+          message: null,
+          permissionModes: [
+            { mode: "ask", enforcedBy: "agent" },
+            { mode: "accept-edits", enforcedBy: "agent" },
+            { mode: "auto", enforcedBy: "agent" },
+            { mode: "full-access", enforcedBy: "app" },
+          ],
+        },
+      ],
+    },
   ],
 };
 
 /** Example params and results of `sessions.start`. */
 const sessionsStart = {
-  params: [{ project: apiId, agent: "fake" }],
-  result: [{ session: { id: sessionId, data: sessionData("idle") } }],
+  params: [
+    { project: apiId, agent: "fake" },
+    { project: apiId, agent: "fake", mode: "accept-edits" },
+  ],
+  result: [
+    { session: { id: sessionId, data: sessionData("idle") } },
+    { session: { id: sessionId, data: sessionData("idle", undefined, null, "accept-edits") } },
+  ],
+};
+
+/** Example params and results of `sessions.setMode`. */
+const sessionsSetMode = {
+  params: [
+    { session: sessionId, mode: "ask" },
+    { session: sessionId, mode: "full-access" },
+  ],
+  result: [{}],
+};
+
+/** Example params and results of `projects.setTrust`. */
+const projectsSetTrust = {
+  params: [
+    { project: apiId, trust: "trusted" },
+    { project: apiId, trust: "untrusted" },
+    { project: apiId, trust: "ask" },
+  ],
+  result: [{}],
+};
+
+/** Example params and results of `settings.update`. */
+const settingsUpdate = {
+  params: [
+    { defaultPermissionMode: "accept-edits" },
+    { defaultProjectTrust: "untrusted" },
+    { defaultPermissionMode: "ask", defaultProjectTrust: "trusted" },
+  ],
+  result: [{}],
 };
 
 /** Example params and results of `sessions.send`. */
@@ -290,6 +400,8 @@ const sessionsAnswer = {
       },
     },
     { session: sessionId, request: questionRequestId, answer: { kind: "question", answers: null } },
+    { session: sessionId, request: trustRequestId, answer: { kind: "trust", trusted: true } },
+    { session: sessionId, request: trustRequestId, answer: { kind: "trust", trusted: false } },
   ],
   result: [{}],
 };
@@ -381,6 +493,12 @@ const questionDetails = {
       written: true,
     },
   ],
+};
+
+const trustDetails = {
+  kind: "trust",
+  folder: "/home/ada/code/api",
+  why: "Trusting this folder lets an agent that starts here run the folder's own agent settings, hooks and MCP servers.",
 };
 
 /**
@@ -666,6 +784,36 @@ export const itemExamples: readonly unknown[] = [
     outcome: "cancelled",
   },
   {
+    ...envelope(54),
+    kind: "request",
+    request: trustRequestId,
+    details: trustDetails,
+    outcome: "open",
+  },
+  {
+    ...envelope(55, 56),
+    kind: "request",
+    request: "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+    details: trustDetails,
+    outcome: "answered",
+    trusted: true,
+  },
+  {
+    ...envelope(57, 58),
+    kind: "request",
+    request: "b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e",
+    details: trustDetails,
+    outcome: "answered",
+    trusted: false,
+  },
+  {
+    ...envelope(59, 60),
+    kind: "request",
+    request: "c3d4e5f6-a7b8-4c9d-8e1f-2a3b4c5d6e7f",
+    details: trustDetails,
+    outcome: "cancelled",
+  },
+  {
     ...envelope(52, 53),
     kind: "tool",
     tool: {
@@ -909,6 +1057,20 @@ const sessionRefusals = [
     "invalid_params",
     "Invalid params for sessions.answer at params.answer.answers[1].written: expected 1 to 10000 characters",
   ),
+  refusal(413, "mode_unavailable", "The agent Fake agent does not offer the mode auto"),
+  refusal(414, "mode_unavailable", "The agent refused the mode auto: it is not allowed here"),
+  refusal(
+    415,
+    "invalid_params",
+    "Invalid params for sessions.setMode at params.mode: expected one of the permission modes",
+  ),
+  refusal(416, "session_busy", "The session is already switching its mode"),
+  refusal(
+    417,
+    "invalid_params",
+    "Invalid params for settings.update at params: expected at least one setting",
+  ),
+  refusal(418, "not_found", "No project has the id 3b9e1f4a-0000-4000-8000-000000000000"),
 ];
 
 const gitRefusals = [
@@ -977,7 +1139,10 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.send", 270, sessionsSend.params),
     ...requests("sessions.stop", 280, sessionsStop.params),
     ...requests("sessions.answer", 285, sessionsAnswer.params),
-    ...requests("timeline.fetch", 290, timelineFetch.params),
+    ...requests("sessions.setMode", 600, sessionsSetMode.params),
+    ...requests("projects.setTrust", 610, projectsSetTrust.params),
+    ...requests("settings.update", 620, settingsUpdate.params),
+    ...requests("timeline.fetch", 295, timelineFetch.params),
     ...requests("timeline.subscribe", 500, timelineSubscribe.params),
     ...requests("timeline.unsubscribe", 520, timelineUnsubscribe.params),
   ],
@@ -996,7 +1161,10 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(270, sessionsSend.result),
     ...replies(280, sessionsStop.result),
     ...replies(285, sessionsAnswer.result),
-    ...replies(290, timelineFetch.result),
+    ...replies(600, sessionsSetMode.result),
+    ...replies(610, projectsSetTrust.result),
+    ...replies(620, settingsUpdate.result),
+    ...replies(295, timelineFetch.result),
     ...replies(500, timelineSubscribe.result),
     ...replies(520, timelineUnsubscribe.result),
     ...projectRefusals,
@@ -1363,6 +1531,9 @@ export const methodExamples: Record<
   "sessions.start": sessionsStart,
   "sessions.send": sessionsSend,
   "sessions.stop": sessionsStop,
+  "sessions.setMode": sessionsSetMode,
+  "projects.setTrust": projectsSetTrust,
+  "settings.update": settingsUpdate,
   "sessions.answer": sessionsAnswer,
   "timeline.fetch": timelineFetch,
   "timeline.subscribe": timelineSubscribe,

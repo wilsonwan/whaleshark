@@ -435,6 +435,19 @@ describe("requests", () => {
     expect(subject).toMatchObject({ command: expect.stringMatching(/^x{0,62}…$/) });
     expect(fittedApproval.details.choices).toEqual(choices);
   });
+
+  test("a trust request, open or answered, is kept whole at its largest, and a budget too small for it does not throw", () => {
+    for (const closing of [{ outcome: "open" }, { outcome: "answered", trusted: false }]) {
+      const trust = itemContentSchema.parse({
+        kind: "request",
+        request: "r1",
+        details: { kind: "trust", folder: "/".padEnd(4095, "f"), why: "w".repeat(4000) },
+        ...closing,
+      });
+      expect(fitContent(trust).content).toEqual(trust);
+      expect(() => fitContent(trust, 1_000)).not.toThrow();
+    }
+  });
 });
 
 describe("every version", () => {

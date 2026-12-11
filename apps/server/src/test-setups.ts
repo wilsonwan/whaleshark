@@ -8,15 +8,10 @@ import { checkCacheMs } from "./agent-checks.ts";
 import { serverEnvironmentReader } from "./agent-environment.ts";
 import { claudeCodeAdapter, type ClaudeCodeProgram } from "./claude-code.ts";
 import { fakeAdapter } from "./fake-agent.ts";
-import {
-  createHandlers,
-  createProjectHandlers,
-  directoryHandlers,
-  type Handlers,
-  type ServerParts,
-} from "./methods.ts";
+import { createHandlers, directoryHandlers, type Handlers, type ServerParts } from "./methods.ts";
 import { migrations, type Migration } from "./migrations.ts";
 import { maxProjects } from "./projects.ts";
+import type { OfferedMode } from "@whaleshark/protocol";
 import type { ServerSetup } from "./server.ts";
 import { idleCloseMs, maxSessions } from "./sessions.ts";
 import {
@@ -24,6 +19,7 @@ import {
   approverAdapter,
   loudAdapter,
   missingAdapter,
+  modesAdapter,
   pagerAdapter,
   strayAdapter,
 } from "./test-adapters.ts";
@@ -94,6 +90,10 @@ const noSessions = () => {
   throw new Error("This test setup has no sessions table");
 };
 
+const noSettings = () => {
+  throw new Error("This test setup has no settings table");
+};
+
 /** The smaller limit on projects of the `few-projects` setup. */
 export const fewProjects = 3;
 
@@ -110,8 +110,11 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => ({
   "folders.list": noProjects,
   "projects.add": noProjects,
   "projects.rename": noProjects,
+  "projects.setTrust": noProjects,
+  "settings.update": noSettings,
   "agents.list": noAgents,
   "sessions.start": noSessions,
+  "sessions.setMode": noSessions,
   "sessions.send": noSessions,
   "sessions.stop": noSessions,
   "sessions.answer": noSessions,
@@ -121,29 +124,6 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => ({
   "git.status": noProjects,
   "git.diff": noProjects,
 });
-
-/**
- * The handlers of a server at version 2, with projects and no sessions, to build a database that
- * a server with sessions then migrates.
- */
-const projectOnlyHandlers = (parts: ServerParts): Handlers => {
-  const { projects, handlers } = createProjectHandlers(parts, { maxProjects });
-  projects.load();
-  return {
-    ...directoryHandlers(parts.directory),
-    ...handlers,
-    "agents.list": noAgents,
-    "sessions.start": noSessions,
-    "sessions.send": noSessions,
-    "sessions.stop": noSessions,
-    "sessions.answer": noSessions,
-    "timeline.fetch": noSessions,
-    "timeline.subscribe": noSessions,
-    "timeline.unsubscribe": noSessions,
-    "git.status": noSessions,
-    "git.diff": noSessions,
-  };
-};
 
 const [first] = migrations;
 if (first === undefined) throw new Error("The real list of migrations is empty");
@@ -282,6 +262,22 @@ function onlyClaudeCodeChanging(
   );
 }
 
+function withAdapters(adapters: readonly AgentAdapter[]): ServerSetup {
+  return {
+    migrations,
+    handlers: (parts) =>
+      createHandlers(parts, {
+        maxProjects,
+        maxSessions,
+        idleCloseMs,
+        checkCacheMs,
+        adapters,
+        environment: serverEnvironmentReader,
+      }),
+    hostName: systemHostName,
+  };
+}
+
 export const testSetups: Record<string, ServerSetup> = {
   // Only the real migration 1: a database as a server before projects left it.
   one: withMigrations([first]),
@@ -335,12 +331,7 @@ export const testSetups: Record<string, ServerSetup> = {
       }),
     hostName: systemHostName,
   },
-  // The real migrations 1 and 2 with their handlers: a database as a server before sessions left it.
-  two: {
-    migrations: migrations.slice(0, 2),
-    handlers: projectOnlyHandlers,
-    hostName: systemHostName,
-  },
+  two: withMigrations(migrations.slice(0, 2)),
   // The real migrations and handlers, offering the fake agent and the test adapters.
   sessions: {
     migrations,
@@ -383,11 +374,8 @@ export const testSetups: Record<string, ServerSetup> = {
     },
     hostName: systemHostName,
   },
-  "real-four": {
-    migrations: migrations.slice(0, 4),
-    handlers: projectOnlyHandlers,
-    hostName: systemHostName,
-  },
+  "real-four": withMigrations(migrations.slice(0, 4)),
+  "real-five": withMigrations(migrations.slice(0, 5)),
   // The same, on a database that can grow by only 64 pages: a disk that fills while a turn runs.
   "full-disk": {
     migrations,
@@ -422,6 +410,10 @@ export const testSetups: Record<string, ServerSetup> = {
       }),
     hostName: systemHostName,
   },
+  "no-modes": withAdapters([modesAdapter("no-modes", [])]),
+  "app-enforced-auto": withAdapters([
+    modesAdapter("app-auto", [{ mode: "auto", enforcedBy: "app" } satisfies OfferedMode]),
+  ]),
   "claude-code-missing": onlyClaudeCode(() => () => undefined),
   "claude-code-old": onlyClaudeCode(() => () => standIn(oldStandInVersion)),
   "claude-code-unreadable": onlyClaudeCode(() => () => standIn("unreadable")),

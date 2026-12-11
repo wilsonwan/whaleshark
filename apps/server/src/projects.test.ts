@@ -3,6 +3,7 @@ import {
   maxFrameLength,
   type DirectoryChanged,
   type Entity,
+  type ProjectTrust,
 } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
 import { Directory } from "./directory.ts";
@@ -16,8 +17,15 @@ function setup(limit = maxProjects) {
   const logs: string[] = [];
   const changes: DirectoryChanged[] = [];
   directory.subscribe(undefined, (change) => changes.push(change));
-  const projects = new Projects({ db, directory, log: (line) => logs.push(line), limit });
-  return { db, directory, logs, changes, projects };
+  const defaults = { trust: "ask" as ProjectTrust };
+  const projects = new Projects({
+    db,
+    directory,
+    log: (line) => logs.push(line),
+    limit,
+    defaultTrust: () => defaults.trust,
+  });
+  return { db, directory, logs, changes, projects, defaults };
 }
 
 function refusal(run: () => unknown): { code: string; message: string } {
@@ -58,8 +66,11 @@ describe("projects", () => {
       id: expect.stringMatching(/^[0-9a-f-]{36}$/) as string,
       name: "api",
       path: "/home/ada/code/api",
+      trust: "ask",
     });
-    expect(db.prepare("SELECT id, name, path FROM projects").all()).toEqual([{ ...project }]);
+    expect(db.prepare("SELECT id, name, path, trust FROM projects").all()).toEqual([
+      { ...project },
+    ]);
     expect(changes).toEqual([
       {
         epoch: expect.any(String) as string,
@@ -70,7 +81,7 @@ describe("projects", () => {
             kind: "project",
             id: project.id,
             seq: 1,
-            data: { name: "api", path: "/home/ada/code/api" },
+            data: { name: "api", path: "/home/ada/code/api", trust: "ask" },
           },
         ],
       },
@@ -106,7 +117,12 @@ describe("projects", () => {
     const project = projects.add("/code/api");
     expect(projects.rename(project.id, "Payments")).toEqual({ ...project, name: "Payments" });
     expect(changes.at(-1)?.entities).toEqual([
-      { kind: "project", id: project.id, seq: 2, data: { name: "Payments", path: "/code/api" } },
+      {
+        kind: "project",
+        id: project.id,
+        seq: 2,
+        data: { name: "Payments", path: "/code/api", trust: "ask" },
+      },
     ]);
     expect(projects.rename(project.id, "Payments")).toEqual({ ...project, name: "Payments" });
     expect(changes).toHaveLength(2);
@@ -138,7 +154,13 @@ describe("projects", () => {
     const added = ["/z", "/a", "/m"].map((path) => projects.add(path));
     const directory = new Directory();
     directory.put({ kind: "machine", id: "m1", data: { name: "workstation" } });
-    const loaded = new Projects({ db, directory, log: () => {}, limit: maxProjects });
+    const loaded = new Projects({
+      db,
+      directory,
+      log: () => {},
+      limit: maxProjects,
+      defaultTrust: () => "ask",
+    });
     loaded.load();
     const { result } = directory.subscribe(undefined, () => {});
     expect(result.entities).toEqual([
@@ -147,10 +169,137 @@ describe("projects", () => {
         kind: "project",
         id: project.id,
         seq: index + 2,
-        data: { name: project.name, path: project.path },
+        data: { name: project.name, path: project.path, trust: "ask" },
       })),
     ]);
     expect(loaded.at("/a")?.id).toBe(added[1]?.id);
+  });
+});
+
+describe("a project's trust", () => {
+  const load = (db: ReturnType<typeof memoryDatabase>) => {
+    const directory = new Directory();
+    const projects = new Projects({
+      db,
+      directory,
+      log: () => {},
+      limit: maxProjects,
+      defaultTrust: () => "ask",
+    });
+    projects.load();
+    return { directory, projects };
+  };
+
+  test.each<ProjectTrust>(["ask", "trusted", "untrusted"])(
+    "an add gives the project the default trust %s, stores it and shows it",
+    (trust) => {
+      const { projects, defaults, db, directory } = setup();
+      defaults.trust = trust;
+      const project = projects.add("/code/api");
+      expect(project.trust).toBe(trust);
+      expect(db.prepare("SELECT trust FROM projects").all()).toEqual([{ trust }]);
+      expect(directory.get("project", project.id)?.data.trust).toBe(trust);
+    },
+  );
+
+  test("a new project takes the default as it is at the add, and later changes leave it alone", () => {
+    const { projects, defaults } = setup();
+    defaults.trust = "trusted";
+    const first = projects.add("/code/api");
+    defaults.trust = "untrusted";
+    expect(projects.add("/code/web").trust).toBe("untrusted");
+    expect(projects.get(first.id)?.trust).toBe("trusted");
+  });
+
+  test("a change stores the trust, changes the directory once and logs one line", () => {
+    const { projects, db, directory, changes, logs } = setup();
+    const { id } = projects.add("/code/api");
+    expect(projects.setTrust(id, "trusted")).toBe(true);
+    expect(projects.get(id)?.trust).toBe("trusted");
+    expect(db.prepare("SELECT trust FROM projects").all()).toEqual([{ trust: "trusted" }]);
+    expect(directory.get("project", id)?.data).toEqual({
+      name: "api",
+      path: "/code/api",
+      trust: "trusted",
+    });
+    expect(changes).toHaveLength(2);
+    expect(changes.at(-1)?.entities).toHaveLength(1);
+    expect(logs.at(-1)).toBe(`Set the trust of the project ${id} to trusted`);
+    expect(logs).toHaveLength(2);
+  });
+
+  test("the trust a project has changes nothing, and writes nothing", () => {
+    const { projects, changes, logs, db } = setup();
+    const { id } = projects.add("/code/api");
+    db.exec(
+      "CREATE TEMP TRIGGER refuse BEFORE UPDATE ON projects BEGIN SELECT RAISE(ABORT, 'written'); END",
+    );
+    expect(projects.setTrust(id, "ask")).toBe(false);
+    db.exec("DROP TRIGGER refuse");
+    projects.setTrust(id, "untrusted");
+    db.exec(
+      "CREATE TEMP TRIGGER refuse BEFORE UPDATE ON projects BEGIN SELECT RAISE(ABORT, 'written'); END",
+    );
+    expect(projects.setTrust(id, "untrusted")).toBe(false);
+    expect(changes).toHaveLength(2);
+    expect(logs).toHaveLength(2);
+  });
+
+  test("a project that does not exist is not_found", () => {
+    const { projects } = setup();
+    expect(refusal(() => projects.setTrust("nobody", "trusted"))).toEqual({
+      code: "not_found",
+      message: 'No project has the id "nobody"',
+    });
+  });
+
+  test("a change that fails in the database leaves the project, the directory and the log as they were", () => {
+    const { db, projects, directory, logs } = setup();
+    const { id } = projects.add("/code/api");
+    db.exec(
+      "CREATE TEMP TRIGGER refuse BEFORE UPDATE ON projects BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+    );
+    expect(() => projects.setTrust(id, "trusted")).toThrow(/disk full/);
+    expect(projects.get(id)?.trust).toBe("ask");
+    expect(directory.seq).toBe(1);
+    expect(logs).toHaveLength(1);
+    expect(db.isTransaction).toBe(false);
+  });
+
+  test("writeTrust only writes: memory and the directory follow when the caller says it committed", () => {
+    const { db, projects, directory, logs } = setup();
+    const { id } = projects.add("/code/api");
+    db.exec("BEGIN IMMEDIATE");
+    projects.writeTrust(id, "trusted");
+    db.exec("ROLLBACK");
+    expect(db.prepare("SELECT trust FROM projects").all()).toEqual([{ trust: "ask" }]);
+    expect(projects.get(id)?.trust).toBe("ask");
+    expect(directory.seq).toBe(1);
+    db.exec("BEGIN IMMEDIATE");
+    projects.writeTrust(id, "trusted");
+    db.exec("COMMIT");
+    expect(projects.get(id)?.trust).toBe("ask");
+    expect(projects.trustStored(id, "trusted")).toBe(true);
+    expect(projects.get(id)?.trust).toBe("trusted");
+    expect(directory.get("project", id)?.data.trust).toBe("trusted");
+    expect(logs.at(-1)).toBe(`Set the trust of the project ${id} to trusted`);
+    expect(projects.trustStored(id, "trusted")).toBe(false);
+    expect(directory.seq).toBe(2);
+  });
+
+  test("loading reads each stored trust, and one this server does not know is read as ask", () => {
+    const { db, projects } = setup();
+    const [a, b, c] = ["/a", "/b", "/c"].map((path) => projects.add(path));
+    db.prepare("UPDATE projects SET trust = ? WHERE id = ?").run("trusted", a?.id);
+    db.prepare("UPDATE projects SET trust = ? WHERE id = ?").run("untrusted", b?.id);
+    db.prepare("UPDATE projects SET trust = ? WHERE id = ?").run("sometimes", c?.id);
+    const loaded = load(db);
+    expect(["/a", "/b", "/c"].map((path) => loaded.projects.at(path)?.trust)).toEqual([
+      "trusted",
+      "untrusted",
+      "ask",
+    ]);
+    expect(loaded.directory.get("project", c?.id ?? "")?.data.trust).toBe("ask");
   });
 });
 
@@ -161,6 +310,7 @@ describe("the handlers", () => {
     const handlers = setupHandlers({ db, directory, home: "/", dataDir: "/nonexistent" });
     const client = setupConnection({ handlers, directory });
     client.hello();
+    const seq = directory.seq;
     db.exec(
       "CREATE TEMP TRIGGER refuse BEFORE INSERT ON projects BEGIN SELECT RAISE(ABORT, 'disk full'); END",
     );
@@ -171,7 +321,7 @@ describe("the handlers", () => {
       id: 1,
       error: { code: "internal", message: "The method projects.add failed in the server" },
     });
-    expect(directory.seq).toBe(0);
+    expect(directory.seq).toBe(seq);
   });
 
   test("a refusal is no failure: it is not logged", () => {
@@ -220,7 +370,7 @@ describe("the largest directory the rules allow", () => {
         id: `3b9e1f4a-62c8-4d0e-a7b5-${String(index).padStart(12, "0")}`,
         seq: Number.MAX_SAFE_INTEGER,
         // A name of 100 characters of four bytes each, the widest a name can be in JSON.
-        data: { name: "🐋".repeat(100), path },
+        data: { name: "🐋".repeat(100), path, trust: "untrusted" },
       });
     }
     return encodeMessage({

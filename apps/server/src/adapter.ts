@@ -2,7 +2,7 @@
  * The one interface every agent is driven through. An adapter is code in the server; its agent
  * runs as a child process. The server's side, which every adapter shares, is in `sessions.ts`.
  */
-import type { AgentState, Answer } from "@whaleshark/protocol";
+import type { AgentState, Answer, OfferedMode, PermissionMode } from "@whaleshark/protocol";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 
@@ -12,6 +12,11 @@ export interface AgentAdapter {
   readonly id: string;
   /** The agent's name, for people. */
   readonly name: string;
+  /**
+   * The permission modes it offers, in ladder order, each once, and at least one. `auto` is
+   * offered only with `enforcedBy` `agent`. The server refuses to start when an adapter breaks it.
+   */
+  readonly permissionModes: readonly OfferedMode[];
   /**
    * Prepares a session. It may start the agent's process now or at the first turn. It rejects with
    * an error whose message is for people when the agent cannot be started.
@@ -40,6 +45,15 @@ export interface AdapterOpenOptions {
   sessionId: string;
   /** The folder the session runs in: its project's folder. */
   folder: string;
+  mode: PermissionMode;
+  /**
+   * Whether the project is trusted. When it is not, the adapter starts its agent with none of the
+   * agent configuration from inside the project's folder: its settings files, hooks, MCP server
+   * lists, commands, skills, subagent definitions and instruction files. The user's own
+   * configuration still loads. An adapter whose agent cannot run so rejects with a text for
+   * people, and starts nothing.
+   */
+  trusted: boolean;
   /**
    * The reference the adapter reported earlier, or undefined when there is none. With one, the
    * adapter resumes that conversation; without, it starts a new one.
@@ -75,11 +89,19 @@ export interface AdapterSession {
    */
   answer(key: string, answer: Answer): void;
   /**
+   * Switches the agent to a mode. The server calls it only with a mode the adapter offers, waits
+   * at most 10 seconds for the result, and never calls it again for the session while it runs.
+   * It never rejects: an agent that does not switch gives `refused`.
+   */
+  setMode(mode: PermissionMode): Promise<ModeSwitch>;
+  /**
    * Ends the agent's process and frees what the session holds. It can be called at any time and
    * more than once, never fails, and resolves once the process has ended.
    */
   close(): Promise<void>;
 }
+
+export type ModeSwitch = { outcome: "switched" } | { outcome: "refused"; text: string };
 
 /**
  * An item's content as an adapter reports it: a kind and its fields, without `id`, `seq`, `rev`
@@ -119,5 +141,10 @@ export type AdapterEvent =
   /** `details` is checked against the protocol's schema. `key` is unique within the session. */
   | { type: "request"; key: string; details: ReportedContent }
   | { type: "request-withdrawn"; key: string }
+  /**
+   * The agent refused a mode during the session, with a text for people. The server stops
+   * offering the mode for the agent until it restarts.
+   */
+  | { type: "mode-refused"; mode: PermissionMode; text: string }
   /** The agent's process ended. The adapter session can do nothing more. */
   | { type: "exited"; code: number | null; signal: string | null };

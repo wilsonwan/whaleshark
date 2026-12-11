@@ -357,6 +357,18 @@ describe("request examples", () => {
     item.kind === "request" ? [item] : [],
   );
 
+  test("they cover a trust request open, answered each way and cancelled", () => {
+    const trust = requests.filter((item) => item.details.kind === "trust");
+    expect(trust.map((item) => [item.outcome, item.trusted])).toEqual(
+      expect.arrayContaining([
+        ["open", undefined],
+        ["answered", true],
+        ["answered", false],
+        ["cancelled", undefined],
+      ]),
+    );
+  });
+
   test("they cover each kind with each outcome, and each subject of an approval", () => {
     const seen = (kind: string, outcome: string) =>
       requests.some((item) => item.details.kind === kind && item.outcome === outcome);
@@ -390,6 +402,8 @@ describe("the request item", () => {
     answers,
   });
   const noChosen = { chosen: [], written: null };
+  const answeredQuestionWithTrusted = () =>
+    requestItem({ ...answeredQuestion([noChosen, noChosen]), trusted: true });
 
   test("each valid combination is accepted", () => {
     for (const fields of [
@@ -403,6 +417,59 @@ describe("the request item", () => {
     ]) {
       expect(accepts(requestItemSchema, requestItem(fields)), JSON.stringify(fields)).toBe(true);
     }
+  });
+
+  describe("a trust request", () => {
+    const trust = { kind: "trust", folder: "/home/ada/code/api", why: null };
+    const item = (fields: Record<string, unknown>) => requestItem({ details: trust, ...fields });
+
+    test("each valid combination is accepted", () => {
+      for (const fields of [
+        {},
+        { outcome: "answered", trusted: true },
+        { outcome: "answered", trusted: false },
+        { outcome: "cancelled" },
+      ]) {
+        expect(accepts(requestItemSchema, item(fields)), JSON.stringify(fields)).toBe(true);
+      }
+    });
+
+    test("an answered trust request needs trusted", () => {
+      expect(accepts(requestItemSchema, item({ outcome: "answered" }))).toBe(false);
+    });
+
+    test("trusted only on an answered trust request", () => {
+      for (const outcome of ["open", "cancelled"]) {
+        expect(accepts(requestItemSchema, item({ outcome, trusted: true })), outcome).toBe(false);
+      }
+      expect(accepts(requestItemSchema, requestItem({ ...answeredApproval, trusted: true }))).toBe(
+        false,
+      );
+      expect(accepts(requestItemSchema, answeredQuestionWithTrusted())).toBe(false);
+    });
+
+    test("a trust request is never dismissed", () => {
+      expect(accepts(requestItemSchema, item({ outcome: "dismissed" }))).toBe(false);
+    });
+
+    test("an answered trust request carries no choice or answers", () => {
+      const given = { outcome: "answered", trusted: true };
+      expect(
+        accepts(requestItemSchema, item({ ...given, choice: { label: "Yes", allows: true } })),
+      ).toBe(false);
+      expect(accepts(requestItemSchema, item({ ...given, answers: [] }))).toBe(false);
+    });
+
+    test("the folder is 1 to 4,096 characters and why is 1 to 4,000 or null", () => {
+      const details = (fields: Record<string, unknown>) =>
+        accepts(requestDetailsSchema, { ...trust, ...fields });
+      expect(details({ folder: "f".repeat(4096) })).toBe(true);
+      expect(details({ folder: "f".repeat(4097) })).toBe(false);
+      expect(details({ folder: "" })).toBe(false);
+      expect(details({ why: "w".repeat(4000) })).toBe(true);
+      expect(details({ why: "w".repeat(4001) })).toBe(false);
+      expect(details({ why: "" })).toBe(false);
+    });
   });
 
   test("an answered approval needs a choice", () => {

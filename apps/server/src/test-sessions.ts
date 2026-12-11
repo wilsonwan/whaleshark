@@ -1,5 +1,10 @@
-import type { Answer } from "@whaleshark/protocol";
-import type { AdapterEvent, AdapterOpenOptions, AgentAdapter } from "./adapter.ts";
+import {
+  permissionModes,
+  type Answer,
+  type OfferedMode,
+  type PermissionMode,
+} from "@whaleshark/protocol";
+import type { AdapterEvent, AdapterOpenOptions, AgentAdapter, ModeSwitch } from "./adapter.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { SessionClock } from "./timeline.ts";
 
@@ -52,6 +57,15 @@ export class TestClock implements SessionClock {
   }
 }
 
+export const everyMode: readonly OfferedMode[] = permissionModes.map((mode) => ({
+  mode,
+  enforcedBy: "agent",
+}));
+
+export const fullAccessOnly: readonly OfferedMode[] = [
+  { mode: "full-access", enforcedBy: "agent" },
+];
+
 /** One adapter session a test adapter opened, as the test sees it. */
 export interface Opened {
   options: AdapterOpenOptions;
@@ -59,20 +73,35 @@ export interface Opened {
   interrupts: number;
   answers: { key: string; answer: Answer }[];
   closes: number;
+  switches: PermissionMode[];
 }
 
-/** An adapter whose events the test reports by hand. */
-export function testAdapter(id = "test") {
+export interface PendingSwitch {
+  mode: PermissionMode;
+  settle: (result: ModeSwitch) => void;
+}
+
+export function testAdapter(id = "test", offered: readonly OfferedMode[] = everyMode) {
   const opened: Opened[] = [];
-  const failures: { open?: Error; turn?: Error; hold?: Promise<void> } = {};
+  const pending: PendingSwitch[] = [];
+  const manual = { switches: false };
+  const failures: { open?: Error; turn?: Error; hold?: Promise<void>; switch?: Error } = {};
   const adapter: AgentAdapter = {
     id,
     name: "Test agent",
+    permissionModes: offered,
     check: async () => ({ state: "ready", version: null }),
     async open(options) {
       if (failures.hold) await failures.hold;
       if (failures.open) throw failures.open;
-      const record: Opened = { options, turns: [], interrupts: 0, answers: [], closes: 0 };
+      const record: Opened = {
+        options,
+        turns: [],
+        interrupts: 0,
+        answers: [],
+        closes: 0,
+        switches: [],
+      };
       opened.push(record);
       return {
         startTurn(text) {
@@ -84,6 +113,12 @@ export function testAdapter(id = "test") {
         },
         answer(key, answer) {
           record.answers.push({ key, answer });
+        },
+        setMode(mode) {
+          record.switches.push(mode);
+          if (failures.switch) return Promise.reject(failures.switch);
+          if (!manual.switches) return Promise.resolve({ outcome: "switched" });
+          return new Promise((settle) => pending.push({ mode, settle }));
         },
         async close() {
           record.closes++;
@@ -100,6 +135,8 @@ export function testAdapter(id = "test") {
     adapter,
     opened,
     failures,
+    pending,
+    manual,
     last,
     report: (event: AdapterEvent) => last().options.report(event),
   };

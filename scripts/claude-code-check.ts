@@ -567,6 +567,7 @@ export async function runChecks(
   const directory = await client.call("directory.subscribe", {});
   view.applyEntities(directory.entities);
   const { project } = await client.call("projects.add", { path: projectPath });
+  await client.call("projects.setTrust", { project: project.id, trust: "trusted" });
   const { session } = await client.call("sessions.start", {
     project: project.id,
     agent: claudeCodeAgent,

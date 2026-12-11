@@ -1,7 +1,8 @@
 import { fileURLToPath } from "node:url";
-import type { AdapterEvent, AgentAdapter } from "./adapter.ts";
+import type { PermissionMode } from "@whaleshark/protocol";
+import type { AdapterEvent, AgentAdapter, ModeSwitch } from "./adapter.ts";
 import { LineSplitter, startAgentProcess } from "./agent-process.ts";
-import { fakeAuthor } from "./fake-scripts.ts";
+import { fakeAuthor, fakeModes } from "./fake-scripts.ts";
 
 /** The fake agent's program, which its adapter starts as a child process. */
 export const fakeProgramPath = fileURLToPath(new URL("./fake-agent-program.ts", import.meta.url));
@@ -28,13 +29,38 @@ const eventTypes = new Set([
 export const fakeAdapter: AgentAdapter = {
   id: "fake",
   name: fakeAuthor,
+  permissionModes: fakeModes.map((mode) => ({ mode, enforcedBy: "agent" })),
   check: async () => ({ state: "ready", version: null }),
-  async open({ sessionId, folder, reference, report, drop, rawLog, log, env, processes }) {
+  async open({
+    sessionId,
+    folder,
+    mode,
+    trusted,
+    reference,
+    report,
+    drop,
+    rawLog,
+    log,
+    env,
+    processes,
+  }) {
+    let switching: ((result: ModeSwitch) => void) | undefined;
     const lines = new LineSplitter(
       maxLine,
       (line) => {
         // Every event the program plays goes to the raw log, for debugging.
         rawLog(line);
+        const reply = parseModeReply(line);
+        if (reply !== undefined) {
+          const settle = switching;
+          switching = undefined;
+          settle?.(
+            reply.switched
+              ? { outcome: "switched" }
+              : { outcome: "refused", text: `The fake agent has no mode ${reply.mode}` },
+          );
+          return;
+        }
         const event = parseEvent(line);
         if (event) report(event);
         else drop("a line from the fake agent that is not an event");
@@ -50,6 +76,8 @@ export const fakeAdapter: AgentAdapter = {
         "--disable-sigusr1",
         fakeProgramPath,
         sessionId,
+        mode,
+        trusted ? "trusted" : "untrusted",
         ...(reference === undefined ? [] : [reference]),
       ],
       env,
@@ -61,6 +89,8 @@ export const fakeAdapter: AgentAdapter = {
       onOutput: (text) => lines.push(text),
       onExit: (exit) => {
         lines.end();
+        switching?.({ outcome: "refused", text: "The fake agent ended before it switched" });
+        switching = undefined;
         report({ type: "exited", ...exit });
       },
     });
@@ -68,10 +98,29 @@ export const fakeAdapter: AgentAdapter = {
       startTurn: (text) => agent.write(`${JSON.stringify({ type: "turn", text })}\n`),
       interrupt: () => agent.write(`${JSON.stringify({ type: "interrupt" })}\n`),
       answer: (key, answer) => agent.write(`${JSON.stringify({ type: "answer", key, answer })}\n`),
+      setMode: (next: PermissionMode) =>
+        new Promise<ModeSwitch>((resolve) => {
+          switching = resolve;
+          agent.write(`${JSON.stringify({ type: "mode", mode: next })}\n`);
+        }),
       close: () => agent.close(),
     };
   },
 };
+
+function parseModeReply(line: string): { mode: string; switched: boolean } | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+  if (typeof value !== "object" || value === null) return undefined;
+  const { type, mode, switched } = value as { type?: unknown; mode?: unknown; switched?: unknown };
+  return type === "mode-reply" && typeof mode === "string" && typeof switched === "boolean"
+    ? { mode, switched }
+    : undefined;
+}
 
 /** An event the program wrote, or undefined for a line that is not one. */
 function parseEvent(line: string): AdapterEvent | undefined {

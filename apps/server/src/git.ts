@@ -15,7 +15,6 @@ import { parseStatus } from "./git-status.ts";
 import { isSystemError } from "./exit.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
-import type { Projects } from "./projects.ts";
 import type { SessionClock } from "./timeline.ts";
 
 /** How long a Git method has, from the arrival of its request. */
@@ -58,7 +57,7 @@ export interface GitReaderOptions {
   runGit: RunGit;
   clock: SessionClock;
   db: DatabaseSync;
-  projects: Pick<Projects, "get">;
+  projects: { get(id: string): { path: string } | undefined };
   log: (line: string) => void;
 }
 

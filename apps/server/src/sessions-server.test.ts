@@ -767,10 +767,13 @@ describe("the production entry", () => {
 describe("migrations 3 and 4", () => {
   test("a database at version 2 is backed up and migrated, its projects remain, and a session can start", async () => {
     const old = await start("two");
-    let client = await connect();
-    const project = await addProject(client);
-    client.close();
     await stop(old);
+    const project = "4c1d2e3f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
+    const oldDb = new DatabaseSync(join(dataDir, "server.db"));
+    oldDb
+      .prepare("INSERT INTO projects (id, name, path) VALUES (?, 'project', ?)")
+      .run(project, folder);
+    oldDb.close();
     const version = (path: string) => {
       const db = new DatabaseSync(path, { readOnly: true });
       try {
@@ -784,7 +787,7 @@ describe("migrations 3 and 4", () => {
 
     const server = await start();
     expect(version(dbPath)).toBe(latestVersion(migrations));
-    expect(latestVersion(migrations)).toBe(5);
+    expect(latestVersion(migrations)).toBe(6);
     const backups = readdirSync(join(dataDir, "backups"));
     expect(backups).toEqual([expect.stringMatching(/^server-v2-\d{8}T\d{6}Z\.db$/)]);
     expect(version(join(dataDir, "backups", backups[0] ?? ""))).toBe(2);
@@ -795,15 +798,16 @@ describe("migrations 3 and 4", () => {
       db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'timeline_items_rev'").get()?.sql,
     ).toBe("CREATE INDEX timeline_items_rev ON timeline_items (session_id, rev)");
     db.close();
-    client = await connect();
+    const client = await connect();
     const snapshot = await client.client.call("directory.subscribe", {});
     expect(snapshot.entities).toContainEqual(
       expect.objectContaining({
         kind: "project",
         id: project,
-        data: { name: "project", path: folder },
+        data: { name: "project", path: folder, trust: "ask" },
       }),
     );
+    await client.client.call("projects.setTrust", { project, trust: "trusted" });
     const session = await startSession(client, "fake", project);
     expect(await turn(client, session, "silent")).toBe("done");
     expect(existsSync(join(folder, ".whaleshark"))).toBe(false);
