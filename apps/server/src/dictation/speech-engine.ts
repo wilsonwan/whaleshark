@@ -66,3 +66,11 @@ export class EngineError extends Error {
     this.code = code;
   }
 }
+
+/** A call or load ended because the engine was closed on purpose, not because it failed. */
+export class EngineClosed extends EngineError {
+  constructor() {
+    super("engine_failed", "The speech engine was closed");
+    this.name = "EngineClosed";
+  }
+}

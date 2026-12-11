@@ -6,10 +6,18 @@ import {
   type DictationDevice,
   type DictationState,
 } from "@whaleshark/protocol";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { MethodError } from "../method-error.ts";
 import type { EngineProgram } from "./child-engine.ts";
 import { Dictation } from "./dictation.ts";
@@ -17,7 +25,8 @@ import type { DownloadSource } from "./download-source.ts";
 import { fakeGpu, fakeLibraryVersion, type FakeScript } from "./fake-backend.ts";
 import { createDictationHandlers } from "./handlers.ts";
 import { modelList, type ModelEntry, type ModelFile, type ModelList } from "./models.ts";
-import { EngineError } from "./speech-engine.ts";
+import { StepServer } from "./engine-test-support.ts";
+import { EngineClosed, EngineError } from "./speech-engine.ts";
 import {
   TestClock,
   randomContent,
@@ -253,6 +262,59 @@ describe("the engine's process", () => {
     expect(await next.transcribe(speech(100), { wordList: [] })).toBe("piece 1: 100 ms");
     next.release();
   });
+});
+
+describe("a close", () => {
+  let steps: StepServer;
+  const slow = () => ({ name: "slow", steps: steps.path }) as const;
+
+  beforeEach(async () => {
+    steps = await StepServer.start();
+  });
+
+  afterEach(async () => {
+    await steps.stop();
+  });
+
+  test("during a call on the GPU settles the call, remembers no GPU failure and starts nothing", async () => {
+    const { dictation, pids, gpuFile } = setup({ scripts: [slow()] });
+    const opening = dictation.open();
+    steps.release(await steps.waiting());
+    const hold = await opening;
+    expect(dictation.state().using).toBe("gpu");
+    const call = rejection(hold.transcribe(speech(100), { wordList: [] }));
+    await steps.waiting();
+    await dictation.close();
+    expect(await call).toBeInstanceOf(EngineClosed);
+    expect(existsSync(gpuFile())).toBe(false);
+    expect(pids()).toHaveLength(1);
+    await gone(pids()[0]!);
+    expect(dictation.state()).toMatchObject({ engine: { state: "stopped" }, using: null });
+    expect(dictation.state().gpu).toEqual({ state: "available" });
+    hold.release();
+  });
+
+  test("during a load on the GPU settles the load, remembers no GPU failure and starts nothing", async () => {
+    const { dictation, pids, gpuFile } = setup({ scripts: [slow()] });
+    const opening = rejection(dictation.open());
+    await steps.waiting();
+    await dictation.close();
+    expect(await opening).toBeInstanceOf(EngineClosed);
+    expect(existsSync(gpuFile())).toBe(false);
+    expect(pids()).toHaveLength(1);
+    await gone(pids()[0]!);
+    expect(dictation.state().engine).toEqual({ state: "stopped" });
+  });
+
+  for (const device of ["auto", "cpu"] as const) {
+    test(`is final: a use after it starts no process, on the ${device} setting`, async () => {
+      const { dictation, pids } = setup({ device });
+      await dictation.close();
+      expect(await rejection(dictation.open())).toBeInstanceOf(EngineClosed);
+      expect(pids()).toEqual([]);
+      expect(dictation.state().engine).toEqual({ state: "stopped" });
+    });
+  }
 });
 
 describe("the GPU", () => {

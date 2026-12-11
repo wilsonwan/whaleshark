@@ -27,6 +27,7 @@ import {
   type GpuFailure,
 } from "./settings.ts";
 import {
+  EngineClosed,
   EngineError,
   type EngineDevice,
   type EngineSystem,
@@ -297,11 +298,16 @@ export class Dictation {
     };
   }
 
-  /** Ends a download, keeping what it received, and the engine. */
+  /**
+   * Ends a download, keeping what it received, and the engine. Calls and loads under way reject
+   * with `EngineClosed`, and none starts after.
+   */
   async close(): Promise<void> {
     this.#stopIdleTimer();
+    this.#loaded = undefined;
     this.#download?.controller.abort(new Error("The server is stopping"));
-    await this.#engine.close();
+    await this.#engine.shutDown();
+    this.#setEngine({ state: "stopped" });
   }
 
   #startLoading(): Promise<Loaded> {
@@ -331,7 +337,7 @@ export class Dictation {
     try {
       this.#system = await this.#engine.describe();
     } catch (error) {
-      this.#setEngine({ state: "failed", message: engineMessage(error) });
+      this.#setEngine(engineFailure(error));
       throw error;
     }
     const gpu = this.#system.gpu;
@@ -355,8 +361,8 @@ export class Dictation {
     try {
       model = await this.#engine.load(paths, device);
     } catch (error) {
-      if (device !== "gpu" || !(error instanceof EngineError)) {
-        this.#setEngine({ state: "failed", message: engineMessage(error) });
+      if (device !== "gpu" || !isGpuFailure(error)) {
+        this.#setEngine(engineFailure(error));
         throw error;
       }
       this.#gpuFailed(error);
@@ -382,7 +388,7 @@ export class Dictation {
       try {
         return await run();
       } catch (error) {
-        if (loaded?.device !== "gpu" || !(error instanceof EngineError)) throw error;
+        if (loaded?.device !== "gpu" || !isGpuFailure(error)) throw error;
         this.#gpuFailed(error);
         await this.#loadOn(this.#entry(loaded.id), "cpu");
         if (!options.retryOnCpu) throw error;
@@ -494,6 +500,15 @@ export class Dictation {
     const state = this.state();
     for (const listener of this.#listeners) listener(state);
   }
+}
+
+function isGpuFailure(error: unknown): error is EngineError {
+  return error instanceof EngineError && !(error instanceof EngineClosed);
+}
+
+function engineFailure(error: unknown): EngineState {
+  if (error instanceof EngineClosed) return { state: "stopped" };
+  return { state: "failed", message: engineMessage(error) };
 }
 
 function engineMessage(error: unknown): string {

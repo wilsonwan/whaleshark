@@ -17,6 +17,7 @@ import type { FakeScript } from "./fake-backend.ts";
 import { messageText } from "./message-text.ts";
 import { LineRateLimiter, LineReader, maxOutputLine } from "./output-lines.ts";
 import {
+  EngineClosed,
   EngineError,
   type EngineDevice,
   type EngineErrorCode,
@@ -110,6 +111,7 @@ export class ChildEngine implements SpeechEngine {
   #clock: SessionClock;
   #live: Live | undefined;
   #closing: Promise<void> | undefined;
+  #shut = false;
 
   constructor(options: ChildEngineOptions) {
     this.#options = options;
@@ -118,12 +120,14 @@ export class ChildEngine implements SpeechEngine {
 
   async describe(): Promise<EngineSystem> {
     if (this.#closing) await this.#closing;
+    if (this.#shut) throw new EngineClosed();
     this.#live ??= this.#start();
     return this.#live.ready.promise;
   }
 
   async load(model: ModelPaths, device: EngineDevice): Promise<LoadedModel> {
     if (this.#closing) await this.#closing;
+    if (this.#shut) throw new EngineClosed();
     this.#live ??= this.#start();
     const began = this.#clock.now();
     const loaded = await this.#call({ op: "load", model, device }, (system) =>
@@ -169,13 +173,19 @@ export class ChildEngine implements SpeechEngine {
     return this.#closing;
   }
 
+  /** Closes the engine for good: every later call rejects with `EngineClosed` and starts no child. */
+  shutDown(): Promise<void> {
+    this.#shut = true;
+    return this.close();
+  }
+
   async #close(): Promise<void> {
     const live = this.#live;
     if (!live) return;
     this.#live = undefined;
     live.closing = true;
     this.#clearTimers(live);
-    this.#rejectAll(live, new EngineError("engine_failed", "The speech engine was closed"));
+    this.#rejectAll(live, new EngineClosed());
     try {
       live.process.send({ id: 0, op: "close" }, () => {});
     } catch {}
