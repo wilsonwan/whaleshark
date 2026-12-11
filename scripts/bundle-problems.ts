@@ -2,6 +2,7 @@ import { closeSync, constants, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { keptPackages } from "../apps/server/src/bundle/native.ts";
 import { listTree, type BundleTree } from "../apps/server/src/bundle/manifest.ts";
+import type { BundlePlatform } from "./server-bundle.ts";
 
 export const maxBundleBytes = 256 * 1024 * 1024;
 
@@ -12,7 +13,7 @@ const topLevelFiles: ReadonlySet<string> = new Set([
   "bundle.json",
 ]);
 
-const foreignWords: ReadonlySet<string> = new Set([
+const otherSystemWords: readonly string[] = [
   "darwin",
   "macos",
   "osx",
@@ -26,24 +27,8 @@ const foreignWords: ReadonlySet<string> = new Set([
   "aix",
   "android",
   "musl",
-  "ia32",
-  "i386",
-  "i686",
-  "arm",
-  "arm64",
-  "armv7",
-  "armv7l",
-  "aarch64",
-  "riscv64",
-  "ppc64",
-  "ppc64le",
-  "s390x",
-  "mips",
-  "mipsel",
-  "loong64",
-]);
+];
 
-const elfMachineX64 = 0x3e;
 const elfClass64 = 2;
 const elfLittleEndian = 1;
 const elfHeaderBytes = 20;
@@ -54,8 +39,8 @@ function packageOf(parts: readonly string[]): string {
   return first.startsWith("@") ? `${first}/${second}` : first;
 }
 
-function layoutProblem(tree: BundleTree): string | undefined {
-  const kept = new Set(keptPackages.map((entry) => entry.name));
+function layoutProblem(tree: BundleTree, platform: BundlePlatform): string | undefined {
+  const kept = new Set(keptPackages(platform.arch).map((entry) => entry.name));
   for (const path of [...tree.keys()].sort()) {
     const parts = path.split("/");
     const [top = "", ...rest] = parts;
@@ -73,7 +58,8 @@ function layoutProblem(tree: BundleTree): string | undefined {
   return undefined;
 }
 
-function foreignFolderProblem(tree: BundleTree): string | undefined {
+function foreignFolderProblem(tree: BundleTree, platform: BundlePlatform): string | undefined {
+  const foreignWords = new Set([...otherSystemWords, ...platform.otherCpuWords]);
   const seen = new Set<string>();
   for (const path of [...tree.keys()].sort()) {
     const parts = path.split("/").slice(0, -1);
@@ -100,7 +86,7 @@ function readHeader(path: string): Buffer {
   }
 }
 
-export function foreignHeaderProblem(header: Buffer): string | undefined {
+export function foreignHeaderProblem(header: Buffer, platform: BundlePlatform): string | undefined {
   if (header.length >= 4 && machOMagics.includes(header.subarray(0, 4).toString("hex"))) {
     return "is a macOS binary";
   }
@@ -109,14 +95,20 @@ export function foreignHeaderProblem(header: Buffer): string | undefined {
     if (header[4] !== elfClass64) return "is an ELF file that is not 64-bit";
     if (header[5] !== elfLittleEndian) return "is an ELF file that is not little-endian";
     const machine = header.readUInt16LE(18);
-    if (machine !== elfMachineX64) return `is an ELF file for machine ${machine}, not x86-64`;
+    if (machine !== platform.elfMachine) {
+      return `is an ELF file for machine ${machine}, not ${platform.cpuName}`;
+    }
   }
   return undefined;
 }
 
-function foreignFileProblem(dir: string, tree: BundleTree): string | undefined {
+function foreignFileProblem(
+  dir: string,
+  tree: BundleTree,
+  platform: BundlePlatform,
+): string | undefined {
   for (const path of [...tree.keys()].sort()) {
-    const problem = foreignHeaderProblem(readHeader(join(dir, path)));
+    const problem = foreignHeaderProblem(readHeader(join(dir, path)), platform);
     if (problem) return `${path} ${problem}`;
   }
   return undefined;
@@ -133,8 +125,12 @@ function sizeProblem(tree: BundleTree, maxBytes: number): string | undefined {
   return `The bundle has ${total} bytes, over the limit of ${maxBytes}. The ten largest files:\n${largest.join("\n")}`;
 }
 
-/** The first reason the folder is not a Linux x64 bundle of at most `maxBytes` bytes, or undefined. */
-export function bundleProblem(dir: string, maxBytes = maxBundleBytes): string | undefined {
+/** The first reason the folder is not a bundle for `platform` of at most `maxBytes` bytes, or undefined. */
+export function bundleProblem(
+  dir: string,
+  platform: BundlePlatform,
+  maxBytes = maxBundleBytes,
+): string | undefined {
   let tree: BundleTree;
   try {
     tree = listTree(dir);
@@ -142,9 +138,9 @@ export function bundleProblem(dir: string, maxBytes = maxBundleBytes): string | 
     return (error as Error).message;
   }
   return (
-    layoutProblem(tree) ??
-    foreignFolderProblem(tree) ??
-    foreignFileProblem(dir, tree) ??
+    layoutProblem(tree, platform) ??
+    foreignFolderProblem(tree, platform) ??
+    foreignFileProblem(dir, tree, platform) ??
     sizeProblem(tree, maxBytes)
   );
 }

@@ -7,7 +7,7 @@ import { ToolsEndpoint } from "./tools/endpoint.ts";
 import { ConnectionPool } from "./connections.ts";
 import { AgentRecords, endLeftoverAgents, prepareRecordsFolder } from "./agent-records.ts";
 import { prepareDataDir } from "./data-dir.ts";
-import { ExitError, exitCode, exitWith } from "./exit.ts";
+import { ExitError, exitCode } from "./exit.ts";
 import { acquireLock } from "./lock.ts";
 import { log } from "./log.ts";
 import { isDamageError, isStorageError } from "./database.ts";
@@ -97,6 +97,11 @@ export function fail(error: unknown): never {
     `Unexpected error: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`,
   );
   exitWith(exitCode.failed);
+}
+
+function exitWith(code: number): never {
+  log(`Exiting with code ${code}`);
+  process.exit(code);
 }
 
 interface Running {
