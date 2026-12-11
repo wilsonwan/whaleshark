@@ -41,6 +41,35 @@ test("commands parse their options", () => {
   expect(parseCommand(["uninstall"])).toEqual({ name: "uninstall" });
   expect(parseCommand(["run", "--data-dir", ""])).toHaveProperty("error");
   expect(parseCommand(["run", "extra"])).toHaveProperty("error");
+  expect(parseCommand(["rollback"])).toEqual({ name: "rollback", dryRun: false, json: false });
+  expect(parseCommand(["rollback", "--dry-run", "--json"])).toEqual({
+    name: "rollback",
+    dryRun: true,
+    json: true,
+  });
+  expect(parseCommand(["rollback", "--json"])).toEqual({
+    name: "rollback",
+    dryRun: false,
+    json: true,
+  });
+  expect(parseCommand(["rollback", "--data-dir", "x"])).toHaveProperty("error");
+  expect(parseCommand(["rollback", "extra"])).toHaveProperty("error");
+  expect(parseCommand(["attach"])).toEqual({ error: "Unknown command: attach" });
+});
+
+test("the usage text names attach and rollback", () => {
+  expect(usage).toContain(
+    "  attach [--data-dir <path>]  Join standard input and output to the server's socket.\n",
+  );
+  expect(usage).toContain("  rollback [--dry-run] [--json]\n");
+});
+
+test("rollback from a checkout exits with 2", async () => {
+  const command = startServer(["rollback", "--json"]);
+  const { code } = await withTimeout(command.exited, 10_000, "rollback to exit");
+  expect(code).toBe(2);
+  expect(command.stderr()).toBe("Rollback works only on an installed server.\n");
+  expect(command.stdout()).toBe("");
 });
 
 test("every way the server is started runs Node with --disable-sigusr1", () => {

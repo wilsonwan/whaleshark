@@ -2,6 +2,7 @@ import { parseArgs } from "node:util";
 import { findRunningBundle, installBundle } from "./bundle/install.ts";
 import { ExitError, exitCode } from "./exit.ts";
 import { entryPath, resolveDataDir } from "./paths.ts";
+import { runRollback } from "./rollback.ts";
 import { fail, runServer, type ServerSetup } from "./server.ts";
 import {
   defaultServiceContext,
@@ -19,31 +20,49 @@ Commands:
                               copy the bundle into the program folder.
   uninstall                   Stop the user service and remove it.
   status [--data-dir <path>]  Report the user service and whether a server answers.
+  attach [--data-dir <path>]  Join standard input and output to the server's socket.
+  rollback [--dry-run] [--json]
+                              Move the installed server back to the kept previous version,
+                              restoring the database backup when the newer version migrated it.
 
 The data folder is ~/.whaleshark unless --data-dir gives another one.`;
 
 export type Command =
   | { name: "run" | "status"; dataDir: string | undefined }
-  | { name: "install" | "uninstall" };
+  | { name: "install" | "uninstall" }
+  | { name: "rollback"; dryRun: boolean; json: boolean };
 
 /** Parses the arguments into a command, or returns the reason they are wrong. */
 export function parseCommand(argv: readonly string[]): Command | { error: string } {
   const [name, ...rest] = argv;
   if (name === undefined) return { error: "No command given." };
-  if (name !== "run" && name !== "status" && name !== "install" && name !== "uninstall") {
+  if (
+    name !== "run" &&
+    name !== "status" &&
+    name !== "install" &&
+    name !== "uninstall" &&
+    name !== "rollback"
+  ) {
     return { error: `Unknown command: ${name}` };
   }
   const takesDataDir = name === "run" || name === "status";
-  let values: { "data-dir"?: string };
+  let values: { "data-dir"?: string; "dry-run"?: boolean; json?: boolean };
   try {
     ({ values } = parseArgs({
       args: rest,
-      options: takesDataDir ? { "data-dir": { type: "string" } } : {},
+      options: takesDataDir
+        ? { "data-dir": { type: "string" } }
+        : name === "rollback"
+          ? { "dry-run": { type: "boolean" }, json: { type: "boolean" } }
+          : {},
       strict: true,
       allowPositionals: false,
     }));
   } catch (error) {
     return { error: (error as Error).message };
+  }
+  if (name === "rollback") {
+    return { name, dryRun: values["dry-run"] ?? false, json: values.json ?? false };
   }
   if (!takesDataDir) return { name };
   const dataDir = values["data-dir"];
@@ -85,6 +104,9 @@ export async function runCli(argv: readonly string[], setup: ServerSetup): Promi
       break;
     case "status":
       process.exitCode = await status(defaultServiceContext(), resolveDataDir(command.dataDir));
+      break;
+    case "rollback":
+      process.exitCode = await runRollback(entryPath, defaultServiceContext(), command);
       break;
   }
 }

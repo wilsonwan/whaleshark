@@ -15,6 +15,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import { build, type Plugin } from "vite-plus";
 import {
   hashFile,
@@ -22,25 +23,115 @@ import {
   manifestFileName,
   maxManifestBytes,
   parseManifest,
+  type BundleArch,
   type BundleManifest,
 } from "../apps/server/src/bundle/manifest.ts";
 import { keptPackages, type KeptPackage } from "../apps/server/src/bundle/native.ts";
+import { serverPlatforms, type ServerPlatform } from "../apps/server/src/bundle/release.ts";
 import { buildIdPattern, parseVersion } from "../apps/server/src/bundle/version.ts";
+import { latestVersion, migrations } from "../apps/server/src/migrations.ts";
 import { protocolMajor } from "../packages/protocol/src/index.ts";
 import { bundleProblem, maxBundleBytes } from "./bundle-problems.ts";
 import { ensureArchive, extractNode, type NodeDownload } from "./node-runtime.ts";
+import { commitTime, packRelease } from "./server-tarball.ts";
 
 export const checkoutRoot = fileURLToPath(new URL("..", import.meta.url));
-export const platformKey = "linux-x64";
-export const bundleDirName = platformKey;
-export const defaultBundleDir = join(
-  checkoutRoot,
-  "apps",
-  "server",
-  "dist",
-  "bundle",
-  bundleDirName,
-);
+
+export interface BundlePlatform {
+  arch: BundleArch;
+  /** The ELF `e_machine` of the platform's programs. */
+  elfMachine: number;
+  cpuName: string;
+  /**
+   * Words that name another CPU in a folder's name, which is split into words at every character
+   * but a-z and 0-9, so `x86_64` is the words `x86` and `64`.
+   */
+  otherCpuWords: readonly string[];
+}
+
+const sharedOtherCpuWords = [
+  "ia32",
+  "i386",
+  "i686",
+  "arm",
+  "armv7",
+  "armv7l",
+  "riscv64",
+  "ppc64",
+  "ppc64le",
+  "s390x",
+  "mips",
+  "mipsel",
+  "loong64",
+];
+
+export const bundlePlatforms: Readonly<Record<ServerPlatform, BundlePlatform>> = {
+  "linux-x64": {
+    arch: "x64",
+    elfMachine: 0x3e,
+    cpuName: "x86-64",
+    otherCpuWords: [...sharedOtherCpuWords, "arm64", "aarch64"],
+  },
+  "linux-arm64": {
+    arch: "arm64",
+    elfMachine: 0xb7,
+    cpuName: "AArch64",
+    otherCpuWords: [...sharedOtherCpuWords, "x64", "x86", "amd64"],
+  },
+};
+
+/** The platform of a machine whose Node reports `arch`. Throws for a CPU the server is not built for. */
+export function machinePlatform(arch: string = process.arch): ServerPlatform {
+  const platform = serverPlatforms.find((candidate) => candidate === `linux-${arch}`);
+  if (platform === undefined) {
+    throw new Error(`The server is built for x64 and arm64, and this machine is ${arch}`);
+  }
+  return platform;
+}
+
+export function bundleDir(platform: ServerPlatform): string {
+  return join(checkoutRoot, "apps", "server", "dist", "bundle", platform);
+}
+
+export interface BundleArgs {
+  platform: ServerPlatform;
+  buildId: string | undefined;
+}
+
+/** Reads the build's command line, or returns a message for people when it is wrong. */
+export function parseBundleArgs(
+  args: readonly string[],
+  arch: string = process.arch,
+): BundleArgs | string {
+  let values: { platform?: string; build?: string };
+  try {
+    ({ values } = parseArgs({
+      args: [...args],
+      options: { platform: { type: "string" }, build: { type: "string" } },
+      strict: true,
+      allowPositionals: false,
+    }));
+  } catch (error) {
+    return (error as Error).message;
+  }
+  let machine: ServerPlatform;
+  try {
+    machine = machinePlatform(arch);
+  } catch (error) {
+    return (error as Error).message;
+  }
+  const platform = values.platform ?? machine;
+  if (!serverPlatforms.some((candidate) => candidate === platform)) {
+    return `The platform is ${serverPlatforms.join(" or ")}`;
+  }
+  if (platform !== machine) {
+    return `This machine builds only ${machine}: the native packages and the bundle check must run on the CPU they are for`;
+  }
+  if (values.build !== undefined && !buildIdPattern.test(values.build)) {
+    return "The build id is 1 to 40 characters of 0-9, A-Z, a-z, . and -";
+  }
+  return { platform: machine, buildId: values.build };
+}
 
 const executableMode = 0o755;
 const folderMode = 0o755;
@@ -140,7 +231,7 @@ export function libProblem(
  * Builds the server's programs and the code they share into `outDir` itself, with no subfolders,
  * which `programBeside` relies on.
  */
-export async function buildLib(checkout: string, outDir: string): Promise<void> {
+export async function buildLib(checkout: string, outDir: string, arch: BundleArch): Promise<void> {
   const root = realpathSync(checkout);
   const serverDir = join(root, "apps", "server");
   const serverSrc = join(serverDir, "src");
@@ -150,7 +241,7 @@ export async function buildLib(checkout: string, outDir: string): Promise<void> 
     logLevel: "warn",
     publicDir: false,
     plugins: [withoutFakeBackend(serverSrc)],
-    ssr: { noExternal: true, external: keptPackages.map((entry) => entry.name) },
+    ssr: { noExternal: true, external: keptPackages(arch).map((entry) => entry.name) },
     build: {
       ssr: true,
       outDir,
@@ -220,6 +311,7 @@ export function copyKeptPackages(
 
 export interface ManifestFields {
   version: string;
+  arch: BundleArch;
   node: string;
   protocol: number;
   entry: string;
@@ -234,7 +326,12 @@ export function writeManifest(dir: string, fields: ManifestFields): BundleManife
     if (sha256 === undefined) throw new Error(`${path} changed while it was hashed`);
     return { path, size, sha256 };
   });
-  const manifest = parseManifest({ ...fields, platform: "linux", arch: "x64", files });
+  const manifest = parseManifest({
+    ...fields,
+    platform: "linux",
+    database: latestVersion(migrations),
+    files,
+  });
   const text = `${JSON.stringify(manifest, null, 2)}\n`;
   if (Buffer.byteLength(text) > maxManifestBytes) throw new Error("The manifest is too large");
   writeFileSync(join(dir, manifestFileName), text, { flag: "wx" });
@@ -250,6 +347,7 @@ export function replaceFolder(partial: string, final: string): void {
 export interface BuildOptions {
   checkout: string;
   outDir: string;
+  platform: ServerPlatform;
   buildId?: string;
   node: NodeDownload & { version: string };
   cacheDir: string;
@@ -261,11 +359,13 @@ export interface BuildResult {
   dir: string;
   version: string;
   manifest: BundleManifest;
+  tarball: string;
 }
 
 /**
  * Builds the bundle in a temporary folder beside `outDir`, and replaces `outDir` with it only
- * when every check passed. The temporary folder is removed whatever happens.
+ * when every check passed, then packs it as the release file beside it. The temporary folder is
+ * removed whatever happens.
  */
 export async function buildServerBundle(options: BuildOptions): Promise<BuildResult> {
   const log = options.log ?? (() => {});
@@ -274,6 +374,8 @@ export async function buildServerBundle(options: BuildOptions): Promise<BuildRes
     JSON.parse(readFileSync(join(serverDir, "package.json"), "utf8")) as { version: string }
   ).version;
   const version = bundleVersion(packageVersion, options.buildId);
+  const platform = bundlePlatforms[options.platform];
+  const mtime = await commitTime(options.checkout);
   const parent = dirname(options.outDir);
   mkdirSync(parent, { recursive: true });
   const partial = mkdtempSync(join(parent, `.${basename(options.outDir)}.partial-`));
@@ -282,7 +384,7 @@ export async function buildServerBundle(options: BuildOptions): Promise<BuildRes
     const archive = await ensureArchive({ ...options.node, cacheDir: options.cacheDir });
     const extracted = mkdtempSync(join(tmpdir(), "wsb-node-"));
     try {
-      const files = await extractNode(archive, options.node.version, platformKey, extracted);
+      const files = await extractNode(archive, options.node.version, options.platform, extracted);
       copyFileSync(files.node, join(partial, "node"));
       chmodSync(join(partial, "node"), executableMode);
       copyFileSync(files.license, join(partial, "NODE-LICENSE"));
@@ -291,24 +393,36 @@ export async function buildServerBundle(options: BuildOptions): Promise<BuildRes
       rmSync(extracted, { recursive: true, force: true });
     }
     log("Building the server");
-    await buildLib(options.checkout, join(partial, "lib"));
+    await buildLib(options.checkout, join(partial, "lib"), platform.arch);
     log("Copying the native packages");
-    copyKeptPackages(keptPackages, join(realpathSync(options.checkout), "apps", "server"), partial);
+    copyKeptPackages(
+      keptPackages(platform.arch),
+      join(realpathSync(options.checkout), "apps", "server"),
+      partial,
+    );
     writeFileSync(
       join(partial, "package.json"),
       `${JSON.stringify({ name: "whaleshark-server", version, type: "module", private: true }, null, 2)}\n`,
     );
     const manifest = writeManifest(partial, {
       version,
+      arch: platform.arch,
       node: options.node.version,
       protocol: protocolMajor,
       entry: entryFile,
     });
-    const problem = bundleProblem(partial, options.maxBytes ?? maxBundleBytes);
+    const problem = bundleProblem(partial, platform, options.maxBytes ?? maxBundleBytes);
     if (problem !== undefined) throw new Error(problem);
     chmodSync(partial, folderMode);
     replaceFolder(partial, options.outDir);
-    return { dir: options.outDir, version, manifest };
+    log("Packing the release file");
+    const tarball = await packRelease({
+      bundleDir: options.outDir,
+      version,
+      arch: platform.arch,
+      mtime,
+    });
+    return { dir: options.outDir, version, manifest, tarball };
   } finally {
     rmSync(partial, { recursive: true, force: true });
   }

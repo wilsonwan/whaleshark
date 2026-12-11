@@ -744,8 +744,10 @@ describe("the production entry", () => {
       if (seen.has(file)) return;
       seen.add(file);
       const source = readFileSync(join(import.meta.dirname, file), "utf8");
-      for (const match of source.matchAll(/^import [^;]*? from "(\.\.?\/[^"]+)";$/gms))
-        visit(join(dirname(file), match[1] as string));
+      for (const match of source.matchAll(
+        /^import [^;]*? from "(\.\.?\/[^"]+)";$|\bimport\("(\.\.?\/[^"]+)"\)/gms,
+      ))
+        visit(join(dirname(file), (match[1] ?? match[2]) as string));
     };
     visit("main.ts");
     expect(seen.has("cli.ts")).toBe(true);
@@ -787,7 +789,7 @@ describe("migrations 3 and 4", () => {
 
     const server = await start();
     expect(version(dbPath)).toBe(latestVersion(migrations));
-    expect(latestVersion(migrations)).toBe(9);
+    expect(latestVersion(migrations)).toBe(10);
     const backups = readdirSync(join(dataDir, "backups"));
     expect(backups).toEqual([expect.stringMatching(/^server-v2-\d{8}T\d{6}Z\.db$/)]);
     expect(version(join(dataDir, "backups", backups[0] ?? ""))).toBe(2);

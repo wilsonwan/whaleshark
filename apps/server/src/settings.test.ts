@@ -28,6 +28,8 @@ describe("the defaults", () => {
     expect(settings.values).toEqual({
       defaultPermissionMode: "full-access",
       defaultProjectTrust: "ask",
+      worktreeFolder: null,
+      branchPrefix: "ws/",
     });
     expect(defaultSettings).toEqual(settings.values);
     expect(directory.get("settings", settingsEntityId)?.data).toEqual(settings.values);
@@ -52,6 +54,8 @@ describe("an update", () => {
     expect(settings.values).toEqual({
       defaultPermissionMode: "accept-edits",
       defaultProjectTrust: "trusted",
+      worktreeFolder: null,
+      branchPrefix: "ws/",
     });
     expect(stored(db)).toEqual([
       { name: "defaultPermissionMode", value: '"accept-edits"' },
@@ -63,7 +67,12 @@ describe("an update", () => {
         kind: "settings",
         id: settingsEntityId,
         seq: directory.seq,
-        data: { defaultPermissionMode: "accept-edits", defaultProjectTrust: "trusted" },
+        data: {
+          defaultPermissionMode: "accept-edits",
+          defaultProjectTrust: "trusted",
+          worktreeFolder: null,
+          branchPrefix: "ws/",
+        },
       },
     ]);
     expect(logs).toEqual([
@@ -79,6 +88,8 @@ describe("an update", () => {
     expect(settings.values).toEqual({
       defaultPermissionMode: "full-access",
       defaultProjectTrust: "untrusted",
+      worktreeFolder: null,
+      branchPrefix: "ws/",
     });
     expect(logs).toEqual(["Set the setting defaultProjectTrust to untrusted"]);
     settings.update({ defaultProjectTrust: "ask" });
@@ -111,6 +122,8 @@ describe("an update", () => {
     expect(next.settings.values).toEqual({
       defaultPermissionMode: "auto",
       defaultProjectTrust: "untrusted",
+      worktreeFolder: null,
+      branchPrefix: "ws/",
     });
     expect(next.logs).toEqual([]);
   });

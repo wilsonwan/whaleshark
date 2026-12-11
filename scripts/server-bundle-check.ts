@@ -1,21 +1,36 @@
 import { fork, spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import {
+  closeSync,
+  constants,
   cpSync,
   existsSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join, sep } from "node:path";
+import { delimiter, dirname, join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { parseArgs } from "node:util";
+import { isDeepStrictEqual, parseArgs } from "node:util";
+import { ClientConnection, type Hello } from "../packages/protocol/src/index.ts";
+import { serverApp } from "../apps/server/src/app.ts";
 import { checkServer } from "../apps/server/src/check.ts";
-import { readManifest, verifyBundle } from "../apps/server/src/bundle/manifest.ts";
+import {
+  readManifest,
+  verifyBundle,
+  type BundleManifest,
+} from "../apps/server/src/bundle/manifest.ts";
+import {
+  maxReleaseFileBytes,
+  serverReleaseFileName,
+  type ServerPlatform,
+} from "../apps/server/src/bundle/release.ts";
 import { parseChildMessage } from "../apps/server/src/dictation/engine-messages.ts";
 import { HostConnection, type HostEvents } from "../apps/server/src/terminals/host-connection.ts";
 import { terminalsSocketName } from "../apps/server/src/terminals/host-protocol.ts";
@@ -24,7 +39,8 @@ import { quote } from "../apps/server/src/log.ts";
 import { programBeside, socketFileName } from "../apps/server/src/paths.ts";
 import { bundleProblem, maxBundleBytes } from "./bundle-problems.ts";
 import { readNodeRuntime } from "./node-runtime.ts";
-import { defaultBundleDir } from "./server-bundle.ts";
+import { bundleDir, bundlePlatforms, machinePlatform } from "./server-bundle.ts";
+import { processEnded } from "./server-tarball.ts";
 
 const maxCaptured = 64 * 1024;
 const shownOutput = 1500;
@@ -35,6 +51,9 @@ const maxBuiltFileBytes = 16 * 1024 * 1024;
 const engineProgramName = "engine-program";
 const terminalHostProgramName = "host-main";
 const engineProgramCall = /\bprogramBeside(?:\$\d+)?\(import\.meta\.url, "engine-program"\)/g;
+const unpackTimeoutMs = 5 * 60_000;
+export const attachOkLine = "WHALESHARK-ATTACH 1 ok";
+export const maxStatusLineBytes = 256;
 
 /**
  * The path the built server starts the speech engine's program from, worked out as the one built
@@ -70,8 +89,14 @@ export function builtEngineProgram(bundle: string): string {
   return located;
 }
 
-/** Reads the command line, or returns a message for people when it is wrong. */
-export function parseCheckArgs(args: readonly string[]): { bundle: string } | string {
+/**
+ * Reads the command line, or returns a message for people when it is wrong. The bundle is the
+ * folder of the machine's own platform unless `--bundle` names another.
+ */
+export function parseCheckArgs(
+  args: readonly string[],
+  arch: string = process.arch,
+): { bundle: string } | string {
   try {
     const { values } = parseArgs({
       args: [...args],
@@ -79,10 +104,156 @@ export function parseCheckArgs(args: readonly string[]): { bundle: string } | st
       strict: true,
       allowPositionals: false,
     });
-    return { bundle: values.bundle ?? defaultBundleDir };
+    return { bundle: values.bundle ?? bundleDir(machinePlatform(arch)) };
   } catch (error) {
     return (error as Error).message;
   }
+}
+
+/**
+ * Splits `attach`'s output at the end of its first line. Returns undefined while that line has
+ * not ended, and throws once more than `maxStatusLineBytes` came without a line end.
+ */
+export function splitStatusLine(bytes: Buffer): { line: string; rest: Buffer } | undefined {
+  const end = bytes.indexOf(0x0a);
+  if (end > maxStatusLineBytes || (end === -1 && bytes.length > maxStatusLineBytes)) {
+    throw new Error(`attach wrote more than ${maxStatusLineBytes} bytes before a line end`);
+  }
+  if (end === -1) return undefined;
+  return { line: bytes.subarray(0, end).toString("utf8"), rest: bytes.subarray(end + 1) };
+}
+
+/**
+ * Speaks to the server through a running `attach` with piped standard streams: reads its status
+ * line, which must be the ok line, exchanges hellos, ends its input and waits for it to end with
+ * 0. Returns the server's hello. Throws at the first problem, within `ms` for each step, with the
+ * end of what it wrote to standard error; the caller ends the process then.
+ */
+export async function helloThroughAttach(attach: ChildProcess, ms: number): Promise<Hello> {
+  const { stdin, stdout, stderr } = attach;
+  if (!stdin || !stdout || !stderr) throw new Error("attach needs piped standard streams");
+  const errors: Captured = { text: "", listeners: new Set() };
+  stderr.setEncoding("utf8").on("data", (chunk: string) => capture(errors, chunk));
+  const errorsEnded = new Promise<void>((resolve) => stderr.once("close", () => resolve()));
+  stdin.on("error", () => {});
+  const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
+    attach.once("error", (error) => {
+      capture(errors, `${error.message}\n`);
+      resolve({ code: null, signal: null });
+    });
+    attach.once("exit", (code, signal) => resolve({ code, signal }));
+  });
+  const failed = (what: string) => new Error(`${what}: ${shown(errors.text)}`);
+  const client = new ClientConnection({
+    app: { name: "whaleshark-bundle-check", version: serverApp.version },
+    write: (bytes) => {
+      if (!stdin.destroyed) stdin.write(bytes);
+    },
+    close: () => stdin.end(),
+  });
+  let before: Buffer | undefined = Buffer.alloc(0);
+  const status = new Promise<void>((resolve, reject) => {
+    const fail = (error: Error) => {
+      stdout.destroy();
+      reject(error);
+    };
+    stdout.on("data", (chunk: Buffer) => {
+      if (before === undefined) return client.receive(chunk);
+      const bytes = Buffer.concat([before, chunk]);
+      let split: ReturnType<typeof splitStatusLine>;
+      try {
+        split = splitStatusLine(bytes);
+      } catch (error) {
+        return fail(error as Error);
+      }
+      if (split === undefined) {
+        before = bytes;
+        return;
+      }
+      if (split.line !== attachOkLine) {
+        const wrote = `attach wrote ${quote(split.line, 100)}, not ${attachOkLine}`;
+        stdout.destroy();
+        void within(errorsEnded, ms, "attach's standard error to end")
+          .catch(() => {})
+          .then(() => reject(failed(wrote)));
+        return;
+      }
+      before = undefined;
+      resolve();
+      client.open();
+      client.receive(split.rest);
+    });
+    stdout.once("end", () => {
+      client.streamClosed();
+      reject(failed("attach ended before its status line"));
+    });
+  });
+  await within(status, ms, "attach's status line");
+  const hello = await within(client.ready, ms, "the server's hello through attach").catch(
+    (error: unknown) => {
+      throw failed(`The server's hello did not come through attach (${(error as Error).message})`);
+    },
+  );
+  client.close();
+  const { code, signal } = await within(exited, ms, "attach to end after its input ended");
+  if (code !== 0) throw failed(`attach ended with ${code ?? signal} after its input ended`);
+  return hello;
+}
+
+/**
+ * Unpacks the release file that the build wrote beside the bundle folder into `into`, with the
+ * system `tar`, and throws unless it is a regular file of at most `maxBytes` that holds exactly
+ * one folder, named like the file without `.tar.gz`, whose manifest equals `manifest` and whose
+ * files match it. Returns the release file's path.
+ */
+export async function checkReleaseFile(
+  bundle: string,
+  manifest: BundleManifest,
+  into: string,
+  maxBytes = maxReleaseFileBytes,
+): Promise<string> {
+  const name = serverReleaseFileName(manifest.version, manifest.arch);
+  const top = name.slice(0, -".tar.gz".length);
+  const file = join(dirname(bundle), name);
+  const missing = new Error(`There is no release file ${name} beside the bundle`);
+  let fd: number;
+  try {
+    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch {
+    throw missing;
+  }
+  try {
+    const stats = fstatSync(fd);
+    if (!stats.isFile()) throw missing;
+    if (stats.size > maxBytes) {
+      throw new Error(
+        `The release file ${name} has ${stats.size} bytes, over the limit of ${maxBytes}`,
+      );
+    }
+    mkdirSync(into);
+    const tar = spawn("tar", ["-xzf", "-", "-C", into], {
+      stdio: [fd, "ignore", "pipe"],
+      timeout: unpackTimeoutMs,
+    });
+    await processEnded(tar, "tar").catch((error: unknown) => {
+      throw new Error(`The release file ${name} does not unpack: ${(error as Error).message}`);
+    });
+  } finally {
+    closeSync(fd);
+  }
+  const names = readdirSync(into);
+  if (names.length !== 1 || names[0] !== top) {
+    throw new Error(`The release file ${name} does not hold exactly the one folder ${top}`);
+  }
+  const unpacked = readManifest(join(into, top));
+  if (!isDeepStrictEqual(unpacked, manifest)) {
+    throw new Error(`The manifest in the release file ${name} is not the bundle's`);
+  }
+  const mismatch = verifyBundle(join(into, top), unpacked);
+  if (mismatch !== undefined) {
+    throw new Error(`The release file ${name} does not match its manifest: ${mismatch}`);
+  }
+  return file;
 }
 
 export function pathWithoutNode(
@@ -156,8 +327,11 @@ export async function checkServerBundle(options: {
   nodeVersion?: string;
   /** The folder the temporary copy is made in. The system's temporary folder when missing. */
   tmpRoot?: string;
+  /** The machine's own when missing. */
+  platform?: ServerPlatform;
 }): Promise<void> {
   const { log } = options;
+  const platform = bundlePlatforms[options.platform ?? machinePlatform()];
   const nodeVersion = options.nodeVersion ?? readNodeRuntime().version;
   const started = new Set<ChildProcess>();
   const root = mkdtempSync(join(options.tmpRoot ?? tmpdir(), "wsb-"));
@@ -215,9 +389,17 @@ export async function checkServerBundle(options: {
       throw new Error(`The bundle does not match its manifest: ${mismatch}`);
     log(`ok: the manifest matches ${manifest.files.length} files, and the folder holds no other`);
 
-    const problem = bundleProblem(copy, options.maxBytes ?? maxBundleBytes);
+    if (manifest.arch !== platform.arch) {
+      throw new Error(`The bundle is for ${manifest.arch}, and this machine is ${platform.arch}`);
+    }
+    const problem = bundleProblem(copy, platform, options.maxBytes ?? maxBundleBytes);
     if (problem !== undefined) throw new Error(problem);
-    log("ok: the bundle holds no file for another platform, and it is under the size limit");
+    log(
+      `ok: the bundle is for ${platform.arch}, holds no file for another platform, and is under the size limit`,
+    );
+
+    const releaseFile = await checkReleaseFile(options.bundle, manifest, join(root, "release"));
+    log(`ok: ${releaseFile} unpacks to one folder that matches the bundle's manifest`);
 
     if (manifest.node !== nodeVersion) {
       throw new Error(`The manifest names Node ${manifest.node}, not the pinned ${nodeVersion}`);
@@ -276,6 +458,21 @@ export async function checkServerBundle(options: {
       throw new Error(`status did not report that the server answers: ${shown(statusOut)}`);
     }
     log("ok: status reports that the server answers");
+
+    const attach = spawn(
+      node,
+      ["--disable-sigusr1", "lib/main.js", "attach", "--data-dir", dataDir],
+      { ...spawnOptions, stdio: ["pipe", "pipe", "pipe"] },
+    );
+    started.add(attach);
+    attach.once("exit", () => started.delete(attach));
+    const attached = await helloThroughAttach(attach, quickMs);
+    if (attached.app.version !== manifest.version) {
+      throw new Error(
+        `The server says through attach that it is version ${quote(attached.app.version)}, not ${manifest.version}`,
+      );
+    }
+    log("ok: attach relays a hello to the server and ends with 0 when its input ends");
 
     server.child.kill("SIGTERM");
     const stopped = await finished(server, stopMs, "the server to stop");

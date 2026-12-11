@@ -358,9 +358,9 @@ describe("many archived sessions", () => {
   });
 });
 
-describe("migration 9", () => {
-  test("a database at version 8 is backed up and migrated, and its sessions are read, not pinned, not snoozed and not archived", async () => {
-    const old = await start("real-eight");
+describe("migration 10", () => {
+  test("a database at version 9 is backed up and migrated, and its sessions are read, not pinned, not snoozed and not archived", async () => {
+    const old = await start("real-nine");
     await stop(old);
     const project = "4c1d2e3f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
     const sessions = [
@@ -369,7 +369,7 @@ describe("migration 9", () => {
     ];
     const dbPath = join(dataDir, "server.db");
     const db = new DatabaseSync(dbPath);
-    expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(8);
+    expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(9);
     db.prepare(
       "INSERT INTO projects (id, name, path, trust) VALUES (?, 'project', ?, 'trusted')",
     ).run(project, folder);
@@ -382,12 +382,12 @@ describe("migration 9", () => {
 
     const server = await start();
     expect(server.stderr()).toContain(
-      "Running migration 9: add read marks, pins, snoozes, archiving and the user's titles to sessions",
+      "Running migration 10: add read marks, pins, snoozes, archiving and the user's titles to sessions",
     );
     const backups = readdirSync(join(dataDir, "backups"));
-    expect(backups).toEqual([expect.stringMatching(/^server-v8-\d{8}T\d{6}Z\.db$/)]);
+    expect(backups).toEqual([expect.stringMatching(/^server-v9-\d{8}T\d{6}Z\.db$/)]);
     const backup = new DatabaseSync(join(dataDir, "backups", backups[0] ?? ""), { readOnly: true });
-    expect(backup.prepare("PRAGMA user_version").get()?.user_version).toBe(8);
+    expect(backup.prepare("PRAGMA user_version").get()?.user_version).toBe(9);
     backup.close();
 
     const client = await connect();
@@ -410,7 +410,7 @@ describe("migration 9", () => {
         .archivedSessions,
     ).toBe(0);
     const stored = new DatabaseSync(dbPath, { readOnly: true });
-    expect(stored.prepare("PRAGMA user_version").get()?.user_version).toBe(9);
+    expect(stored.prepare("PRAGMA user_version").get()?.user_version).toBe(10);
     expect(
       stored.prepare("SELECT DISTINCT title_by_user, unread_by, pinned_at FROM sessions").all(),
     ).toEqual([{ title_by_user: 0, unread_by: null, pinned_at: null }]);

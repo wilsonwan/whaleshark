@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
+  copyIgnoredSchema,
+  defaultCopyIgnored,
   errorCode,
   maxPathLength,
   maxProjectNameLength,
@@ -8,6 +10,9 @@ import {
   type ProjectEntity,
   projectTrustSchema,
   type ProjectTrust,
+  type ParsedParams,
+  type ProjectWorktreeSettings,
+  worktreeBaseSchema,
 } from "@whaleshark/protocol";
 import type { Directory } from "./directory.ts";
 import { quote } from "./log.ts";
@@ -96,6 +101,60 @@ export class Projects {
   /** The project whose path is this real path. */
   at(realPath: string): StoredProject | undefined {
     return this.#byPath.get(realPath);
+  }
+
+  /** The real paths of every project's folder. */
+  paths(): IterableIterator<string> {
+    return this.#byPath.keys();
+  }
+
+  /**
+   * A project's worktree settings, read from the database. A stored value this server cannot read
+   * gives the default.
+   */
+  worktreeSettings(id: string): ProjectWorktreeSettings {
+    if (!this.#byId.has(id)) {
+      throw new MethodError(errorCode.notFound, `No project has the id ${quote(id, 200)}`);
+    }
+    const row = this.#options.db
+      .prepare("SELECT copy_ignored, worktree_by_default, default_base FROM projects WHERE id = ?")
+      .get(id);
+    const copyIgnored = copyIgnoredSchema.safeParse(parseJson(row?.copy_ignored));
+    const defaultBase = worktreeBaseSchema.safeParse(parseJson(row?.default_base));
+    return {
+      copyIgnored: copyIgnored.success ? copyIgnored.data : [...defaultCopyIgnored],
+      worktreeByDefault: row?.worktree_by_default === 1,
+      defaultBase: defaultBase.success ? defaultBase.data : null,
+    };
+  }
+
+  /** Changes the worktree settings given, in one transaction. */
+  setWorktreeSettings(params: ParsedParams<"projects.setWorktreeSettings">): void {
+    const { project: id, copyIgnored, worktreeByDefault, defaultBase } = params;
+    if (!this.#byId.has(id)) {
+      throw new MethodError(errorCode.notFound, `No project has the id ${quote(id, 200)}`);
+    }
+    this.#transaction((db) => {
+      if (copyIgnored !== undefined) {
+        db.prepare("UPDATE projects SET copy_ignored = ? WHERE id = ?").run(
+          JSON.stringify(copyIgnored),
+          id,
+        );
+      }
+      if (worktreeByDefault !== undefined) {
+        db.prepare("UPDATE projects SET worktree_by_default = ? WHERE id = ?").run(
+          worktreeByDefault ? 1 : 0,
+          id,
+        );
+      }
+      if (defaultBase !== undefined) {
+        db.prepare("UPDATE projects SET default_base = ? WHERE id = ?").run(
+          defaultBase === null ? null : JSON.stringify(defaultBase),
+          id,
+        );
+      }
+    });
+    this.#options.log(`Changed the worktree settings of the project ${id}`);
   }
 
   /**
@@ -209,5 +268,14 @@ export class Projects {
       id: project.id,
       data: { name: project.name, path: project.path, trust: project.trust },
     }) as ProjectEntity;
+  }
+}
+
+function parseJson(text: unknown): unknown {
+  if (typeof text !== "string") return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
   }
 }

@@ -86,6 +86,7 @@ export function setUpFakeService(root: string): FakeService {
 export interface TestBundleOptions {
   version?: string;
   files?: Record<string, string>;
+  database?: number;
 }
 
 export function makeBundle(dir: string, options: TestBundleOptions = {}): RunningBundle {
@@ -114,6 +115,7 @@ export function makeBundle(dir: string, options: TestBundleOptions = {}): Runnin
     arch: "x64",
     node: "26.15.0",
     protocol: 1,
+    ...(options.database === undefined ? {} : { database: options.database }),
     entry: "lib/main.js",
     files,
   };

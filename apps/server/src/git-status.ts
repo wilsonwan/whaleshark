@@ -60,7 +60,7 @@ export async function readStatus(
   return { folder, repository: { root: repository.root, operation, ...status } };
 }
 
-async function readOperation(
+export async function readOperation(
   run: Run,
   root: string,
   folders: readonly string[],
