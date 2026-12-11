@@ -4,9 +4,11 @@ import type { DatabaseSync } from "node:sqlite";
 import { serverApp } from "./app.ts";
 import { ConnectionPool } from "./connections.ts";
 import { prepareDataDir } from "./data-dir.ts";
-import { ExitError, exitCode } from "./exit.ts";
+import { ExitError, exitCode, exitWith } from "./exit.ts";
 import { acquireLock } from "./lock.ts";
 import { log } from "./log.ts";
+import { isDamageError } from "./database.ts";
+import type { Handlers } from "./methods.ts";
 import type { Migration } from "./migrations.ts";
 import { socketFileName } from "./paths.ts";
 import {
@@ -22,15 +24,23 @@ import { damagedDatabaseFailure, openStorage, stopSeen } from "./storage.ts";
 /** How often the server checks that its socket file is still the one it created. */
 const socketCheckMs = 1000;
 
+/**
+ * What a server is built from. The production entry gives the real migrations and handlers; the
+ * test entry gives its own, and nothing at run time chooses between them.
+ */
+export interface ServerSetup {
+  migrations: readonly Migration[];
+  handlers: Handlers;
+}
+
 const stopSignals = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
 type StopSignal = (typeof stopSignals)[number];
 
 /**
- * Runs the server in the foreground until a signal stops it, with the given list of migrations.
- * It never returns: the process exits with code 0 after a clean stop, or with the code of the
- * failure that ended it.
+ * Runs the server in the foreground until a signal stops it. It never returns: the process exits
+ * with code 0 after a clean stop, or with the code of the failure that ended it.
  */
-export async function runServer(dataDir: string, migrations: readonly Migration[]): Promise<never> {
+export async function runServer(dataDir: string, setup: ServerSetup): Promise<never> {
   let running: Running | undefined;
   let pendingSignal: StopSignal | undefined;
   for (const signal of stopSignals) {
@@ -44,24 +54,26 @@ export async function runServer(dataDir: string, migrations: readonly Migration[
   process.on("SIGUSR1", () => {});
 
   log(`Starting the server, pid ${process.pid}, data folder ${dataDir}`);
-  const started = await start(dataDir, migrations, () => pendingSignal).catch(fail);
+  const started = await start(dataDir, setup, () => pendingSignal).catch(fail);
   running = started;
   if (pendingSignal) started.stop(pendingSignal);
   return new Promise<never>(() => {});
 }
 
-/** Logs a failure and exits with its code. */
+/**
+ * Logs a failure and exits with its code: an ExitError's own, 7 for an error that says the
+ * database is damaged, wherever it was found, and 1 for anything else.
+ */
 export function fail(error: unknown): never {
   const failure = error instanceof ExitError ? error : damagedDatabaseFailure(error);
   if (failure) {
     log(failure.message);
-    log(`Exiting with code ${failure.exitCode}`);
-    process.exit(failure.exitCode);
+    exitWith(failure.exitCode);
   }
   log(
     `Unexpected error: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`,
   );
-  process.exit(exitCode.failed);
+  exitWith(exitCode.failed);
 }
 
 interface Running {
@@ -70,7 +82,7 @@ interface Running {
 
 async function start(
   dataDir: string,
-  migrations: readonly Migration[],
+  { migrations, handlers }: ServerSetup,
   pendingSignal: () => StopSignal | undefined,
 ): Promise<Running> {
   const realDataDir = prepareDataDir(dataDir);
@@ -92,7 +104,15 @@ async function start(
     process.exit(exitCode.stopped);
   }
   await clearStaleSocket(socketPath, realDataDir);
-  const pool = new ConnectionPool({ app: serverApp, log });
+  const pool = new ConnectionPool({
+    app: serverApp,
+    log,
+    handlers,
+    // A damaged database ends the server with code 7, even when a method found it.
+    escalate: (error) => {
+      if (isDamageError(error)) fail(error);
+    },
+  });
   const listener = await listen(socketPath, (socket) => pool.accept(socket));
   log(`Listening on ${socketPath}`);
 
@@ -108,7 +128,7 @@ async function start(
     // Exit without closing the listener: closing it would unlink whatever is at the path now.
     log(`The socket file ${socketPath} was removed or replaced, so the server stops`);
     closeDatabase(db, storage.path);
-    process.exit(exitCode.failed);
+    exitWith(exitCode.failed);
   }, socketCheckMs);
 
   let stopping = false;

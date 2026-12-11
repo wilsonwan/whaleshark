@@ -1,5 +1,6 @@
 import type { Socket } from "node:net";
 import { ServerConnection } from "./connection.ts";
+import type { Handlers } from "./methods.ts";
 
 /** The most connections the server serves at once. A connection over it is refused as busy. */
 export const maxConnections = 256;
@@ -13,6 +14,10 @@ const closeGraceMs = 2000;
 export interface PoolOptions {
   app: { name: string; version: string };
   log: (line: string) => void;
+  /** The method handlers, given to every connection. */
+  handlers?: Handlers;
+  /** Called with every error a connection's method or message handling throws. */
+  escalate?: (error: unknown) => void;
 }
 
 /** The server's connections: each socket joined to its protocol logic. */
@@ -37,6 +42,8 @@ export class ConnectionPool {
     const connection = new ServerConnection({
       app: this.#options.app,
       log: this.#options.log,
+      handlers: this.#options.handlers,
+      escalate: this.#options.escalate,
       io: {
         write: (bytes) => {
           if (socket.destroyed) return;

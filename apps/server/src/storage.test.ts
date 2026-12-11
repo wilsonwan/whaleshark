@@ -16,11 +16,14 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { applicationId } from "./database.ts";
-import { releaseFile } from "./test-migrations.ts";
+import { releaseFile } from "./test-setups.ts";
 import {
   killStartedServers,
+  ping,
+  RawClient,
   removeIsolatedEnvironment,
   startListening,
+  startProcess,
   startServer,
   startTestServer,
   temporaryFolder,
@@ -224,6 +227,33 @@ describe("a migrating start", () => {
   });
 });
 
+describe("a migration body that returns a promise", () => {
+  test("fails with code 6, and its late work does not reach the database", async () => {
+    makeDatabase(1);
+    const server = startTestServer("async", ["run", "--data-dir", dataDir]);
+    expect((await exitOf(server)).code).toBe(6);
+    expect(server.stderr()).toMatch(/Migration 2 \(.*\) failed: Error: it returned a promise/);
+    expect(versionOf(dbPath)).toBe(1);
+    expect(tableNames(dbPath)).toEqual(["notes"]);
+  });
+});
+
+describe("a damaged database while running", () => {
+  test("a method that finds it ends the server with code 7 and the stack", async () => {
+    const server = startTestServer("damaged-ping", ["run", "--data-dir", dataDir]);
+    await server.waitForLog(/^Listening on /m);
+    const client = await RawClient.connect(join(dataDir, "server.sock"));
+    client.hello();
+    client.write(ping(1));
+    expect((await exitOf(server)).code).toBe(7);
+    expect(server.stderr()).toContain(`The database ${dbPath} is damaged. There is no backup.`);
+    expect(server.stderr()).toMatch(/file is not a database\n\s+at /);
+    expect(server.stderr()).toContain("Exiting with code 7");
+    expect(client.messages.some((message) => message.type === "reply")).toBe(false);
+    client.destroy();
+  });
+});
+
 describe("refused databases", () => {
   test("a database a newer server wrote gives code 5 and is left alone", async () => {
     makeDatabase(99);
@@ -234,21 +264,30 @@ describe("refused databases", () => {
     expect(server.stderr()).toMatch(/versions up to 1\b/);
     expect(server.stderr()).toContain("Exiting with code 5");
     expect(hash(dbPath)).toBe(before);
-    expect(existsSync(`${dbPath}-wal`)).toBe(false);
-    expect(existsSync(backups)).toBe(false);
-    expect(existsSync(join(dataDir, "server.sock"))).toBe(false);
+    // SQLite's log, made while the server read the database, is removed as it closes it.
+    expect(readdirSync(dataDir)).toEqual(["server.db"]);
   });
 
-  test("a database a newer server left with a log beside it keeps its log", async () => {
+  test("a database a newer server left with a log beside it keeps the database and its log", async () => {
     makeDatabase(99);
     // A server killed while running leaves committed data in the log.
-    const db = new DatabaseSync(dbPath);
-    db.exec("PRAGMA wal_autocheckpoint = 0; INSERT INTO notes (text) VALUES ('in the log')");
+    const writer = startProcess([
+      "--input-type=module",
+      "-e",
+      `import { DatabaseSync } from "node:sqlite";
+      const db = new DatabaseSync(${JSON.stringify(dbPath)});
+      db.exec("INSERT INTO notes (text) VALUES ('in the log')");
+      process.kill(process.pid, "SIGKILL");`,
+    ]);
+    await exitOf(writer);
     const before = { db: hash(dbPath), wal: hash(`${dbPath}-wal`) };
+    expect(readFileSync(`${dbPath}-wal`).length).toBeGreaterThan(0);
     const server = startServer(["run", "--data-dir", dataDir]);
     expect((await exitOf(server)).code).toBe(5);
     expect({ db: hash(dbPath), wal: hash(`${dbPath}-wal`) }).toEqual(before);
-    db.close();
+    // The server does not close a database that had a log beside it, so SQLite does not move the
+    // log into the file. Its shared-memory index, -shm, is rebuilt as SQLite reads, and stays.
+    expect(readdirSync(dataDir).sort()).toEqual(["server.db", "server.db-shm", "server.db-wal"]);
   });
 
   test("a SQLite database of another program gives code 7 and is unchanged", async () => {
@@ -260,7 +299,7 @@ describe("refused databases", () => {
     expect(server.stderr()).toContain(`${dbPath} is not a Whaleshark database`);
     expect(server.stderr()).toContain("There is no backup.");
     expect(hash(dbPath)).toBe(before);
-    expect(existsSync(join(dataDir, "server.sock"))).toBe(false);
+    expect(readdirSync(dataDir)).toEqual(["server.db"]);
   });
 
   test("a file of random bytes gives code 7 and is unchanged", async () => {
@@ -271,15 +310,57 @@ describe("refused databases", () => {
     expect((await exitOf(server)).code).toBe(7);
     expect(server.stderr()).toContain(dbPath);
     expect(hash(dbPath)).toBe(before);
+    expect(readdirSync(dataDir)).toEqual(["server.db"]);
   });
 
-  test("a log with no database beside it gives code 7, and nothing is created", async () => {
+  test("an empty log with no database beside it gives code 7, and nothing is created", async () => {
     mkdirSync(dataDir, { mode: 0o700 });
     writeFileSync(`${dbPath}-wal`, "", { mode: 0o600 });
     const server = startServer(["run", "--data-dir", dataDir]);
     expect((await exitOf(server)).code).toBe(7);
     expect(server.stderr()).toContain(`${dbPath}-wal`);
     expect(readdirSync(dataDir)).toEqual(["server.db-wal"]);
+    expect(readFileSync(`${dbPath}-wal`)).toHaveLength(0);
+  });
+
+  test("a log and its index with no database beside them give code 7 and are unchanged", async () => {
+    mkdirSync(dataDir, { mode: 0o700 });
+    writeFileSync(`${dbPath}-wal`, randomBytes(4096), { mode: 0o600 });
+    writeFileSync(`${dbPath}-shm`, randomBytes(32768), { mode: 0o600 });
+    const before = { wal: hash(`${dbPath}-wal`), shm: hash(`${dbPath}-shm`) };
+    const server = startServer(["run", "--data-dir", dataDir]);
+    expect((await exitOf(server)).code).toBe(7);
+    expect(server.stderr()).toContain(`${dbPath}-wal and ${dbPath}-shm`);
+    expect(readdirSync(dataDir).sort()).toEqual(["server.db-shm", "server.db-wal"]);
+    expect({ wal: hash(`${dbPath}-wal`), shm: hash(`${dbPath}-shm`) }).toEqual(before);
+  });
+
+  test("a damaged database that is behind gives code 7 when its backup fails its check", async () => {
+    makeDatabase(1);
+    withDatabase(dbPath, (db) =>
+      db.exec(`
+        CREATE TABLE bulk (data BLOB);
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)
+        INSERT INTO bulk SELECT randomblob(1000) FROM n;
+      `),
+    );
+    // Overwrite a page in the middle of the table, which the header and the schema do not use.
+    const bytes = readFileSync(dbPath);
+    randomBytes(4096).copy(bytes, 20 * 4096);
+    writeFileSync(dbPath, bytes);
+    const before = hash(dbPath);
+    const server = startTestServer("three", ["run", "--data-dir", dataDir]);
+    expect((await exitOf(server)).code).toBe(7);
+    expect(server.stderr()).toMatch(/fails its own quick check, so it is damaged/);
+    expect(hash(dbPath)).toBe(before);
+    expect(readdirSync(backups)).toEqual([]);
+    // A damaged database is not closed, so SQLite leaves the empty log and the index it made.
+    expect(readdirSync(dataDir).sort()).toEqual([
+      "backups",
+      "server.db",
+      "server.db-shm",
+      "server.db-wal",
+    ]);
     expect(readFileSync(`${dbPath}-wal`)).toHaveLength(0);
   });
 
@@ -360,44 +441,65 @@ describe("backups", () => {
     await stop(server);
   });
 
-  test.skipIf(isRoot)(
-    "a backups folder that cannot be written gives code 4 and changes nothing",
-    async () => {
+  test.skipIf(isRoot).each([0o500, 0o600, 0o400])(
+    "a backups folder with mode %o, which cannot be written, gives code 4 and changes nothing",
+    async (folderMode) => {
       makeDatabase(1);
       mkdirSync(backups, { mode: 0o700 });
-      chmodSync(backups, 0o500);
+      chmodSync(backups, folderMode);
       const server = startTestServer("three", ["run", "--data-dir", dataDir]);
       expect((await exitOf(server)).code).toBe(4);
       expect(server.stderr()).toMatch(/permission denied \(EACCES\)/);
+      expect(server.stderr()).toContain("Exiting with code 4");
+      chmodSync(backups, 0o700);
       expect(readdirSync(backups)).toEqual([]);
       expect(versionOf(dbPath)).toBe(1);
     },
   );
 
-  test("only the three newest backups are kept, and other files are left alone", async () => {
-    makeDatabase(1);
+  test("of four backups of earlier versions, the three newest stay, and other files are left alone", async () => {
+    makeDatabase(5);
     mkdirSync(backups, { mode: 0o700 });
-    const old = [1, 2, 3, 4].map((day) => `server-v1-2020010${day}T000000Z.db`);
+    const old = [1, 2, 3, 4].map((version) => `server-v${version}-2020010${version}T000000Z.db`);
     for (const name of old) writeFileSync(join(backups, name), "old backup");
     writeFileSync(join(backups, "notes.txt"), "mine");
     mkdirSync(join(backups, "server-v1-20190101T000000Z.db"));
-    const server = await startListeningWith("three");
+    const server = await startListeningWith("six");
+    expect(versionOf(dbPath)).toBe(6);
     const names = readdirSync(backups).sort();
-    const written = names.filter(
-      (name) => backupName.test(name) && !old.includes(name) && !name.startsWith("server-v1-2019"),
-    );
+    const written = names.filter((name) => /^server-v5-\d{8}T\d{6}Z\.db$/.test(name));
     expect(written).toHaveLength(1);
     expect(names).toEqual(
       [
         "notes.txt",
         "server-v1-20190101T000000Z.db",
-        "server-v1-20200103T000000Z.db",
-        "server-v1-20200104T000000Z.db",
+        "server-v3-20200103T000000Z.db",
+        "server-v4-20200104T000000Z.db",
         ...written,
       ].sort(),
     );
     expect(server.stderr()).toContain(`Removed the old backup ${join(backups, old[0] as string)}`);
+    expect(server.stderr()).toContain(`Removed the old backup ${join(backups, old[1] as string)}`);
     await stop(server);
+  });
+
+  test("starts that fail after their backup keep one backup of their version and the earlier ones", async () => {
+    makeDatabase(3);
+    mkdirSync(backups, { mode: 0o700 });
+    const earlier = ["server-v1-20200101T000000Z.db", "server-v2-20200102T000000Z.db"];
+    for (const name of earlier) writeFileSync(join(backups, name), "earlier backup");
+    const taken: string[] = [];
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const server = startTestServer("six-failing", ["run", "--data-dir", dataDir]);
+      expect((await exitOf(server)).code).toBe(6);
+      const match = /^Backed up the database to (.*)$/m.exec(server.stderr());
+      taken.push(match?.[1] ?? "");
+    }
+    expect(new Set(taken).size).toBe(3);
+    expect(readdirSync(backups).sort()).toEqual(
+      [...earlier, taken[2]?.slice(backups.length + 1)].sort(),
+    );
+    expect(versionOf(dbPath)).toBe(3);
   });
 
   test("a stop signal during a backup abandons it and exits with 0 before migrating", async () => {

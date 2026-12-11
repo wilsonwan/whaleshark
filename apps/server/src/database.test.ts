@@ -16,7 +16,7 @@ import {
   useWriteAheadLog,
 } from "./database.ts";
 import { exitCode } from "./exit.ts";
-import { latestVersion, migrations } from "./migrations.ts";
+import { latestVersion, migrations, type Migration } from "./migrations.ts";
 import { damagedDatabaseFailure } from "./storage.ts";
 
 let folder: string;
@@ -53,7 +53,10 @@ describe("settings on open", () => {
   test("extension loading is off", () => {
     const db = openDatabase(join(folder, "server.db"));
     try {
-      expect(() => db.loadExtension("/nonexistent")).toThrow();
+      // With loading allowed, the same call fails later, for a missing file, with another code.
+      expect(() => db.loadExtension("/nonexistent")).toThrow(
+        expect.objectContaining({ code: "ERR_INVALID_STATE" }),
+      );
     } finally {
       db.close();
     }
@@ -91,8 +94,21 @@ describe("migrations", () => {
     db.close();
   });
 
+  test("an async body is a type error", () => {
+    const asyncBody: Migration = {
+      number: 1,
+      name: "async",
+      // @ts-expect-error A body must finish its work before it returns.
+      async run(db) {
+        await Promise.resolve();
+        db.exec("SELECT 1");
+      },
+    };
+    expect(asyncBody.number).toBe(1);
+  });
+
   test("a list with a gap, out of order or empty is refused", () => {
-    const run = () => {};
+    const run = () => undefined;
     expect(() => latestVersion([])).toThrow(/empty/);
     expect(() =>
       latestVersion([

@@ -41,11 +41,20 @@ export function runMigrations({ db, path, pending, from, backupNote }: MigrateOp
       throw storageFailure(error, `start the migrations on ${path}`);
     }
     let current: Migration | undefined;
+    let escaped = false;
     try {
       for (const migration of pending) {
         current = migration;
         log(`Running migration ${migration.number}: ${migration.name}`);
-        migration.run(db);
+        const returned: unknown = migration.run(db);
+        if (isThenable(returned)) {
+          escaped = true;
+          // Whatever it does later fails on the closed database, and is not reported again.
+          returned.then(undefined, () => {});
+          throw new Error(
+            "it returned a promise, so part of its work would run after the transaction: a migration body finishes its work before it returns",
+          );
+        }
       }
       current = undefined;
       const broken = db.prepare("PRAGMA foreign_key_check").all();
@@ -59,7 +68,17 @@ export function runMigrations({ db, path, pending, from, backupNote }: MigrateOp
       db.exec("COMMIT");
     } catch (error) {
       if (db.isTransaction) db.exec("ROLLBACK");
-      throw migrationFailure(error, { db, path, from, failed: current, last: to, backupNote });
+      const failure = migrationFailure(error, {
+        db,
+        path,
+        from,
+        failed: current,
+        last: to,
+        backupNote,
+      });
+      // A body that went on in the background must not reach the database after the rollback.
+      if (escaped) db.close();
+      throw failure;
     }
   } finally {
     if (db.isOpen) db.exec("PRAGMA foreign_keys = ON");
@@ -68,6 +87,14 @@ export function runMigrations({ db, path, pending, from, backupNote }: MigrateOp
 }
 
 class ForeignKeyFailure extends Error {}
+
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return (
+    (typeof value === "object" || typeof value === "function") &&
+    value !== null &&
+    typeof (value as { then?: unknown }).then === "function"
+  );
+}
 
 function migrationFailure(
   error: unknown,

@@ -12,7 +12,11 @@ export interface Migration {
   number: number;
   /** What it does, for the log. */
   name: string;
-  run(db: DatabaseSync): void;
+  /**
+   * The body. It returns `undefined`, not `void`, so that an `async` body, whose work would run
+   * after the transaction, is a type error. A body that returns a promise anyway fails.
+   */
+  run(db: DatabaseSync): undefined;
 }
 
 /** Every migration this server knows, in order. Fixed at build time. */

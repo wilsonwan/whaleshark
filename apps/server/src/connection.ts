@@ -17,7 +17,7 @@ import {
   type Request,
 } from "@whaleshark/protocol";
 import { quote } from "./log.ts";
-import { handlers } from "./methods.ts";
+import { handlers as productionHandlers, type Handlers } from "./methods.ts";
 
 /** How long a client has, from the moment it connects, to send its preamble and a valid hello. */
 export const helloTimeoutMs = 30_000;
@@ -46,6 +46,14 @@ export interface ConnectionOptions {
   app: { name: string; version: string };
   log: (line: string) => void;
   clock?: Clock;
+  /** The method handlers. The production table unless a test gives its own. */
+  handlers?: Handlers;
+  /**
+   * Called with every error that a method or the handling of a message throws, before the
+   * connection deals with it. The server ends the process here for an error that only it can
+   * handle, such as a damaged database.
+   */
+  escalate?: (error: unknown) => void;
 }
 
 /**
@@ -63,11 +71,15 @@ export class ServerConnection {
   #features: string[] = [];
   #helloTimer: unknown;
   #failed = false;
+  #handlers: Handlers;
+  #escalate: (error: unknown) => void;
 
   constructor(options: ConnectionOptions) {
     this.#io = options.io;
     this.#log = options.log;
     this.#clock = options.clock ?? systemClock;
+    this.#handlers = options.handlers ?? productionHandlers;
+    this.#escalate = options.escalate ?? (() => {});
     this.#hello = {
       type: "hello",
       protocol: protocolMajor,
@@ -129,7 +141,8 @@ export class ServerConnection {
         if (result.kind === "protocol_error") return this.#protocolError(result.problem);
         this.#handle(result.message);
       }
-    } catch {
+    } catch (error) {
+      this.#escalate(error);
       this.#fail("handling what the client sent failed");
     }
   }
@@ -209,19 +222,20 @@ export class ServerConnection {
         message: `Invalid params for ${method} at ${describeIssue(params.error, "params")}`,
       });
     }
-    const failed = () => {
+    const failed = (error?: unknown) => {
+      if (error !== undefined) this.#escalate(error);
       this.#log(`The method ${method} failed`);
       this.#replyError(id, {
         code: errorCode.internal,
         message: `The method ${method} failed in the server`,
       });
     };
-    const handler = handlers[method] as (params: unknown) => unknown;
+    const handler = this.#handlers[method] as (params: unknown) => unknown;
     let result: unknown;
     try {
       result = handler(params.data);
-    } catch {
-      return failed();
+    } catch (error) {
+      return failed(error);
     }
     if (result instanceof Promise) {
       result.then((value: unknown) => this.#replyResult(id, value, failed), failed);

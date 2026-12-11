@@ -343,6 +343,7 @@ describe("socket removed", () => {
     unlinkSync(join(dataDir, "server.sock"));
     expect((await exitOf(server, 5000)).code).toBe(1);
     expect(server.stderr()).toMatch(/removed or replaced/);
+    expect(server.stderr()).toContain("Exiting with code 1");
   });
 
   test("removing the data folder gives code 1 within 5 seconds", async () => {

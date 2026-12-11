@@ -162,7 +162,7 @@ async function bringUpToDate(
       stopRequested,
     });
     if (result.kind === "abandoned") return true;
-    pruneBackups(backupsFolder, result.path.slice(backupsFolder.length + 1));
+    pruneBackups(backupsFolder, result.path.slice(backupsFolder.length + 1), info.version);
     note = `The backup ${result.path} is kept.`;
   }
   if (await stopSeen(stopRequested)) return true;

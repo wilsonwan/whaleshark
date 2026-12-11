@@ -1,8 +1,7 @@
 import { parseArgs } from "node:util";
 import { exitCode } from "./exit.ts";
-import type { Migration } from "./migrations.ts";
 import { resolveDataDir } from "./paths.ts";
-import { fail, runServer } from "./server.ts";
+import { fail, runServer, type ServerSetup } from "./server.ts";
 import { defaultServiceContext, install, status, uninstall } from "./service.ts";
 
 export const usage = `Usage: pnpm server <command> [options]
@@ -44,22 +43,19 @@ export function parseCommand(argv: readonly string[]): Command | { error: string
   return { name, dataDir };
 }
 
-/** Runs a command, with the server's list of migrations, and ends the process with its exit code. */
-export async function runCli(
-  argv: readonly string[],
-  migrations: readonly Migration[],
-): Promise<void> {
+/** Runs a command, with what the server is built from, and ends the process with its exit code. */
+export async function runCli(argv: readonly string[], setup: ServerSetup): Promise<void> {
   process.on("uncaughtException", fail);
   process.on("unhandledRejection", fail);
   const command = parseCommand(argv);
   if ("error" in command) {
-    process.stderr.write(`${command.error}\n\n${usage}\n`);
+    process.stderr.write(`${command.error}\n\n${usage}\nExiting with code ${exitCode.usage}\n`);
     process.exitCode = exitCode.usage;
     return;
   }
   switch (command.name) {
     case "run":
-      await runServer(resolveDataDir(command.dataDir), migrations);
+      await runServer(resolveDataDir(command.dataDir), setup);
       break;
     case "install":
       process.exitCode = install(defaultServiceContext());

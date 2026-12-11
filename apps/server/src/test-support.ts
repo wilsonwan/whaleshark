@@ -87,16 +87,16 @@ export function startServer(args: readonly string[], options: StartOptions = {})
   return startProcess(serverArgs(args), options);
 }
 
-/** The entry that starts the server with a named test list of migrations. */
+/** The entry that starts the server with a named test setup. */
 const testEntryPath = fileURLToPath(new URL("./test-entry.ts", import.meta.url));
 
-/** Starts a server command through the test entry, with the named test list of migrations. */
+/** Starts a server command through the test entry, with the named test setup. */
 export function startTestServer(
-  list: string,
+  setup: string,
   args: readonly string[],
   options: StartOptions = {},
 ): ServerProcess {
-  return startProcess(["--disable-sigusr1", testEntryPath, list, ...args], options);
+  return startProcess(["--disable-sigusr1", testEntryPath, setup, ...args], options);
 }
 
 /** Starts Node with the given arguments in the isolated environment. */

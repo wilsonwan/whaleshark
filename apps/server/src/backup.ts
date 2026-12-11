@@ -153,11 +153,13 @@ export function removeUnfinishedBackups(folder: string): void {
 }
 
 /**
- * Deletes all but the newest backups, by the time in their names. The backup this start wrote is
- * always kept, even when the clock has gone back. Only regular files whose names match the backup
- * pattern exactly are deleted; everything else in the folder is left alone.
+ * Prunes the backups after one is written, in two steps. First every other backup of the same
+ * schema version goes, so that a start retried after a failure does not push out the backups of
+ * earlier versions. Then all but the newest three, by the time in their names, go. The backup
+ * this start wrote is always kept, even when the clock has gone back. Only regular files whose
+ * names match the backup pattern exactly are deleted; everything else in the folder is left alone.
  */
-export function pruneBackups(folder: string, written: string): void {
+export function pruneBackups(folder: string, written: string, version: number): void {
   let found: FoundBackup[];
   try {
     found = listBackups(folder);
@@ -166,7 +168,9 @@ export function pruneBackups(folder: string, written: string): void {
     return;
   }
   const others = found.filter((backup) => backup.name !== written);
-  for (const backup of others.slice(keptBackups - 1)) {
+  const sameVersion = others.filter((backup) => backup.version === version);
+  const earlier = others.filter((backup) => backup.version !== version);
+  for (const backup of [...sameVersion, ...earlier.slice(keptBackups - 1)]) {
     const path = join(folder, backup.name);
     try {
       unlinkSync(path);
@@ -200,7 +204,12 @@ export type BackupResult = { kind: "written"; path: string } | { kind: "abandone
  */
 export async function writeBackup(options: BackupOptions): Promise<BackupResult> {
   const { db, dbPath, folder, version, stopRequested } = options;
-  const name = await freeName(folder, version);
+  let name: string;
+  try {
+    name = await freeName(folder, version);
+  } catch (error) {
+    throw unusable(`Cannot use the backups folder ${folder}`, error);
+  }
   const path = join(folder, name);
   const partial = `${path}.partial`;
   log(`Backing up the database to ${path}`);
