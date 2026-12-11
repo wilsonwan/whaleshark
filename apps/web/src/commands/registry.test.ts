@@ -18,6 +18,7 @@ const issueCommands: ReadonlyArray<readonly [title: string, shortcut: string | u
   ["Use dark mode", undefined],
   ["Use the system colour scheme", undefined],
   ["Stop the agent", undefined],
+  ["Open dictation settings", undefined],
 ];
 
 function key(init: Partial<KeyboardEvent> & { key: string; code: string }) {

@@ -6,10 +6,19 @@ import {
   type ToolCall,
   type ToolStatus,
 } from "../timeline/model";
-import { closeRecord, type Answer, type ClosedRecord, type Request } from "../requests/model";
+import { startingMode, type PermissionMode, type ProjectTrust } from "../permissions/modes";
+import {
+  closeRecord,
+  requestClosedText,
+  type Answer,
+  type ClosedRecord,
+  type Request,
+} from "../requests/model";
 import type {
   Agent,
   ConnectionStatus,
+  MachineSettings,
+  SettingsChange,
   SessionSource,
   SourceChange,
   SourceState,
@@ -80,6 +89,8 @@ export interface SampleSet {
   scripts?: readonly Script[];
   /** The folders the folder browser lists. An empty home folder when missing. */
   folders?: FolderTree;
+  /** The machine's settings: the sample settings when missing, none when null, as from an older server. */
+  settings?: MachineSettings | null;
 }
 
 export interface MockSource extends SessionSource {
@@ -106,14 +117,44 @@ export interface MockOptions {
   agents?: readonly Agent[];
 }
 
+export const sampleSettings: MachineSettings = {
+  defaultPermissionMode: "full-access",
+  defaultProjectTrust: "ask",
+};
+
 export const sampleAgents: readonly Agent[] = [
-  { id: "sample-ready", name: "Sample agent", state: "ready", version: "1.0.0", message: null },
+  {
+    id: "sample-ready",
+    name: "Sample agent",
+    state: "ready",
+    version: "1.0.0",
+    message: null,
+    modes: [
+      { mode: "ask", enforcedBy: "agent" },
+      { mode: "accept-edits", enforcedBy: "agent" },
+      { mode: "auto", enforcedBy: "agent" },
+      { mode: "full-access", enforcedBy: "agent" },
+    ],
+  },
+  {
+    id: "sample-careful",
+    name: "Sample agent, no auto mode",
+    state: "ready",
+    version: "1.0.0",
+    message: null,
+    modes: [
+      { mode: "ask", enforcedBy: "app" },
+      { mode: "accept-edits", enforcedBy: "agent" },
+      { mode: "full-access", enforcedBy: "app" },
+    ],
+  },
   {
     id: "sample-missing",
     name: "Sample agent, not installed",
     state: "missing",
     version: null,
     message: "The sample agent is not installed. Install it, then try again.",
+    modes: null,
   },
   {
     id: "sample-outdated",
@@ -121,6 +162,7 @@ export const sampleAgents: readonly Agent[] = [
     state: "outdated",
     version: "0.1.0",
     message: "The sample agent is too old. Update it, then try again.",
+    modes: null,
   },
   {
     id: "sample-signed-out",
@@ -128,6 +170,7 @@ export const sampleAgents: readonly Agent[] = [
     state: "signed-out",
     version: "1.0.0",
     message: "No one is signed in to the sample agent. Sign in, then try again.",
+    modes: null,
   },
   {
     id: "sample-unknown",
@@ -135,6 +178,7 @@ export const sampleAgents: readonly Agent[] = [
     state: "unknown",
     version: null,
     message: "The sample agent's state could not be checked. Try again in a moment.",
+    modes: null,
   },
 ];
 
@@ -193,7 +237,11 @@ interface Player {
 export function createMockSource(sample: SampleSet, options: MockOptions = {}): MockSource {
   const agent = options.agent ?? mockAgent;
   const agents = options.agents ?? sampleAgents;
-  let state: SourceState = { projects: [...sample.projects], sessions: [...sample.sessions] };
+  let state: SourceState = {
+    projects: [...sample.projects],
+    sessions: [...sample.sessions],
+    settings: sample.settings === undefined ? sampleSettings : sample.settings,
+  };
   const listeners = new Set<(change: SourceChange) => void>();
   const timelines = new Map<string, StoredTimeline>();
   /** The script each session plays. */
@@ -214,6 +262,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       sessions: change.sessions ?? [],
       removedProjects: change.removedProjects ?? [],
       removedSessions: change.removedSessions ?? [],
+      ...(change.settings !== undefined && { settings: change.settings }),
     };
     const replace = <T extends { id: string }>(
       list: readonly T[],
@@ -230,6 +279,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     state = {
       projects: replace(state.projects, full.projects, full.removedProjects),
       sessions: replace(state.sessions, full.sessions, full.removedSessions),
+      settings: full.settings === undefined ? state.settings : full.settings,
     };
     for (const listener of listeners) listener(full);
   }
@@ -288,7 +338,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   function ask(session: string, request: Request) {
     const { id, ...details } = request;
     const at = Date.now();
-    write(session, {
+    const { seq } = write(session, {
       id,
       kind: "request",
       request: id,
@@ -299,7 +349,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     void update(session, (entry) => ({
       ...entry,
       state: "needs-you",
-      request: { ...request, at },
+      request: { id, kind: request.kind, at, seq },
     }));
   }
 
@@ -410,7 +460,12 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return done;
   }
 
-  function startSession({ project, agent: agentId, text }: StartRequest): Promise<StartOutcome> {
+  function startSession({
+    project,
+    agent: agentId,
+    text,
+    mode: wanted,
+  }: StartRequest): Promise<StartOutcome> {
     const notStarted = (message: string, code: string): Promise<StartOutcome> =>
       Promise.resolve({ outcome: "not-started", failure: { message, code } });
     if (!state.projects.some((candidate) => candidate.id === project)) {
@@ -423,6 +478,14 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         errorCode.agentUnavailable,
       );
     }
+    const offered = chosen.modes?.map((entry) => entry.mode) ?? [];
+    if (wanted !== null && !offered.includes(wanted)) {
+      return notStarted(
+        `${chosen.name} does not offer the mode ${wanted}`,
+        errorCode.modeUnavailable,
+      );
+    }
+    const mode = wanted ?? startingMode(offered, state.settings?.defaultPermissionMode ?? null);
     let id: string;
     do id = `started-${++started}`;
     while (find(id));
@@ -431,6 +494,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         {
           id,
           project,
+          agent: agentId,
+          mode,
           title: "",
           state: "idle",
           unread: false,
@@ -470,20 +535,88 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return done;
   }
 
-  function answer(session: string, request: string, given: Answer): Promise<void> {
-    const entry = find(session);
-    if (entry?.state !== "needs-you" || entry.request.id !== request) return Promise.resolve();
-    const { id: _id, at: _at, ...details } = entry.request;
-    // The record never holds a secret's value, and nothing here keeps the answer.
-    const record = closeRecord(details, given);
-    if (!record) return Promise.resolve();
+  function openRequest(session: string, request: string) {
     const item = latest(session, request);
-    if (item?.kind === "request") write(session, { ...item, ...record } as ItemDraft);
+    return item?.kind === "request" && item.outcome === "open" ? item : undefined;
+  }
+
+  function requestDetails(session: string, request: string): Promise<Outcome<Request>> {
+    const item = latest(session, request);
+    if (item?.kind !== "request") {
+      return Promise.resolve(
+        failed(
+          `The session has no request with the id ${JSON.stringify(request)}`,
+          errorCode.notFound,
+        ),
+      );
+    }
+    if (item.outcome !== "open") {
+      return Promise.resolve(failed(requestClosedText, errorCode.requestClosed));
+    }
+    return Promise.resolve(ok({ ...item.details, id: item.request } as Request));
+  }
+
+  function answer(session: string, request: string, given: Answer): Promise<Outcome<void>> {
+    const entry = find(session);
+    const item = openRequest(session, request);
+    if (entry?.state !== "needs-you" || entry.request.id !== request || !item) {
+      return Promise.resolve(failed(requestClosedText, errorCode.requestClosed));
+    }
+    // The record never holds a secret's value, and nothing here keeps the answer.
+    const record = closeRecord(item.details, given);
+    if (!record) {
+      return Promise.resolve(
+        failed("The answer does not fit the request", errorCode.invalidParams),
+      );
+    }
+    write(session, { ...item, ...record } as ItemDraft);
+    if (record.details.kind === "trust") {
+      void setProjectTrust(
+        entry.project,
+        given.kind === "trust" && given.trusted ? "trusted" : "untrusted",
+      );
+    }
     setState(session, "working");
     if (!players.get(session)?.resume(request, record)) {
       play({ session, steps: agent.followUp(record, replyContext(session)) });
     }
-    return Promise.resolve();
+    return done;
+  }
+
+  function setMode(session: string, mode: PermissionMode): Promise<Outcome<void>> {
+    const entry = find(session);
+    if (!entry) {
+      return Promise.resolve(
+        failed(`No session has the id ${JSON.stringify(session)}`, errorCode.notFound),
+      );
+    }
+    const offered = agents.find((candidate) => candidate.id === entry.agent)?.modes;
+    if (!offered?.some((candidate) => candidate.mode === mode)) {
+      return Promise.resolve(
+        failed(`The agent does not offer the mode ${mode}`, errorCode.modeUnavailable),
+      );
+    }
+    publish({ sessions: [{ ...entry, mode }] });
+    return done;
+  }
+
+  function setProjectTrust(id: string, trust: ProjectTrust): Promise<Outcome<void>> {
+    const project = state.projects.find((candidate) => candidate.id === id);
+    if (!project) {
+      return Promise.resolve(
+        failed(`No project has the id ${JSON.stringify(id)}`, errorCode.notFound),
+      );
+    }
+    publish({ projects: [{ ...project, trust }] });
+    return done;
+  }
+
+  function updateSettings(change: SettingsChange): Promise<Outcome<void>> {
+    if (!state.settings) {
+      return Promise.resolve(failed("The server does not keep settings, so they cannot change"));
+    }
+    publish({ settings: { ...state.settings, ...change } });
+    return done;
   }
 
   function page(session: string, before: number | undefined): TimelinePage {
@@ -535,6 +668,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     send,
     stop,
     answer,
+    requestDetails,
+    setMode,
     fetchTimeline(session, before) {
       const result = page(session, before);
       if (before === undefined) return Promise.resolve(result);
@@ -570,7 +705,12 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       let id: string;
       do id = `added-${++added}`;
       while (state.projects.some((project) => project.id === id));
-      const project = { id, name: projectNameFor(real), path: real };
+      const project: Project = {
+        id,
+        name: projectNameFor(real),
+        path: real,
+        trust: state.settings?.defaultProjectTrust ?? "ask",
+      };
       publish({ projects: [project] });
       return Promise.resolve(ok(project));
     },
@@ -587,6 +727,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         publish({ projects: [{ ...project, name: checked.name }] });
       return Promise.resolve(ok(undefined));
     },
+    setProjectTrust,
+    updateSettings,
     listAgents: () => Promise.resolve(ok(agents)),
     startSession,
     put: ({ projects = [], sessions = [] }) => publish({ projects, sessions }),

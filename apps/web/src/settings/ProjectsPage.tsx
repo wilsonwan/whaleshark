@@ -1,9 +1,12 @@
 import { FolderPlus } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { projectTrusts, trustNames, type ProjectTrust } from "../permissions/modes";
 import { useSource, useSourceState } from "../sessions/data";
 import type { Project } from "../sessions/model";
 import { openAddProject, revealed, useOverlays } from "../shell/overlays";
 import { Button } from "../ui/Button";
+import { Select } from "../ui/Select";
+import { useSelectAction } from "../ui/useSelectAction";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
 
 function sessionCount(count: number) {
@@ -77,13 +80,20 @@ export function ProjectsPage() {
           ))}
         </SettingsGroup>
       </div>
+      <p className="text-small text-muted">
+        A trusted project's own agent settings, hooks and MCP servers run when an agent starts
+        there.
+      </p>
     </SettingsPageBody>
   );
 }
 
 /** One project: its name, which the Rename button turns into a field, its folder and sessions. */
+const trustItems = projectTrusts.map((trust) => ({ value: trust, label: trustNames[trust] }));
+
 function ProjectRow({ project, sessions }: { project: Project; sessions: number }) {
   const [renaming, setRenaming] = useState(false);
+  const [trustFailure, setTrustFailure] = useState<string | null>(null);
   const nameId = useId();
   const rename = useRef<HTMLButtonElement>(null);
   /** Whether the Rename button takes focus back once the field is gone. */
@@ -94,36 +104,84 @@ function ProjectRow({ project, sessions }: { project: Project; sessions: number 
     rename.current?.focus();
   }, [renaming]);
   return (
-    <div data-project-id={project.id} className="flex items-center gap-4 px-3.5 py-2.5">
-      <div className="flex min-w-0 flex-1 flex-col">
-        {renaming ? (
-          <NameField
-            project={project}
-            onDone={(focusBack) => {
-              refocus.current = focusBack;
-              setRenaming(false);
-            }}
-          />
-        ) : (
-          <span id={nameId} className="min-w-0 truncate text-ui font-medium" title={project.name}>
-            {project.name}
+    <div data-project-id={project.id} className="flex flex-col">
+      <div className="flex items-center gap-4 px-3.5 py-2.5">
+        <div className="flex min-w-0 flex-1 flex-col">
+          {renaming ? (
+            <NameField
+              project={project}
+              onDone={(focusBack) => {
+                refocus.current = focusBack;
+                setRenaming(false);
+              }}
+            />
+          ) : (
+            <span id={nameId} className="min-w-0 truncate text-ui font-medium" title={project.name}>
+              {project.name}
+            </span>
+          )}
+          <span className="min-w-0 truncate text-small text-muted">
+            <span className="font-code text-code">{project.path}</span>
           </span>
+        </div>
+        <span className="shrink-0 text-small text-muted">{sessionCount(sessions)}</span>
+        {project.trust === null ? null : (
+          <TrustSelect
+            project={project.id}
+            trust={project.trust}
+            nameId={renaming ? undefined : nameId}
+            onFailure={setTrustFailure}
+          />
         )}
-        <span className="min-w-0 truncate text-small text-muted">
-          <span className="font-code text-code">{project.path}</span>
-        </span>
+        {renaming ? null : (
+          <Button
+            ref={rename}
+            aria-describedby={nameId}
+            onClick={() => setRenaming(true)}
+            className="shrink-0"
+          >
+            Rename
+          </Button>
+        )}
       </div>
-      <span className="shrink-0 text-small text-muted">{sessionCount(sessions)}</span>
-      {renaming ? null : (
-        <Button
-          ref={rename}
-          aria-describedby={nameId}
-          onClick={() => setRenaming(true)}
-          className="shrink-0"
-        >
-          Rename
-        </Button>
-      )}
+      {trustFailure ? (
+        <p role="alert" className="px-3.5 pb-2.5 text-small text-error wrap-anywhere">
+          {trustFailure}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function TrustSelect({
+  project,
+  trust,
+  nameId,
+  onFailure,
+}: {
+  project: string;
+  trust: ProjectTrust;
+  nameId: string | undefined;
+  onFailure: (message: string | null) => void;
+}) {
+  const source = useSource();
+  const { busy, wrapper, run } = useSelectAction();
+  return (
+    <div ref={wrapper} className="@container w-32 shrink-0">
+      <Select
+        aria-label="Trust"
+        aria-describedby={nameId}
+        aria-busy={busy || undefined}
+        items={trustItems}
+        value={trust}
+        disabled={busy}
+        onValueChange={(next) => {
+          onFailure(null);
+          void run(() => source.setProjectTrust(project, next)).then((outcome) => {
+            if (!outcome.ok) onFailure(outcome.failure.message);
+          });
+        }}
+      />
     </div>
   );
 }

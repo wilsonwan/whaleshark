@@ -9,13 +9,17 @@ import type {
 
 export const socket = "~/.whaleshark/server.sock";
 
-export function connectedState(connection: number, version = "0.0.0"): ServerState {
+export function connectedState(
+  connection: number,
+  version = "0.0.0",
+  features: string[] = [],
+): ServerState {
   return {
     state: "connected",
     connection,
     server: { name: "whaleshark-server", version },
     protocol: 1,
-    features: [],
+    features,
     socket,
   };
 }

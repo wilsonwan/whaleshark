@@ -8,9 +8,15 @@ import {
 } from "./version.ts";
 
 describe("compatibility", () => {
-  test("the protocol major version is 1, and this version announces no feature flags", () => {
+  test("the protocol major version is 1, and a client announces dictation", () => {
     expect(protocolMajor).toBe(1);
-    expect(supportedFeatures).toEqual([]);
+    expect(supportedFeatures).toEqual(["dictation"]);
+  });
+
+  test("dictation is in use between a client and a server of this version", () => {
+    expect(
+      featuresInUse({ features: [...supportedFeatures] }, { features: [...serverFeatures] }),
+    ).toEqual(["dictation"]);
   });
 
   test("a server announces dictation", () => {

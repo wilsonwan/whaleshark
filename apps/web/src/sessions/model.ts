@@ -1,4 +1,5 @@
-import type { OpenRequest } from "../requests/model";
+import type { ProjectTrust } from "../permissions/modes";
+import type { RequestSummary } from "../requests/model";
 
 /*
   Projects and sessions as the UI sees them, and the pure rules for where a session is shown
@@ -10,9 +11,11 @@ export interface Project {
   name: string;
   /** The project's folder. */
   path: string;
+  /** Null when the source does not say, as from an older server. */
+  trust: ProjectTrust | null;
 }
 
-export { requestKinds, type OpenRequest, type RequestKind } from "../requests/model";
+export { requestKinds, type RequestKind, type RequestSummary } from "../requests/model";
 
 export const sessionStates = ["needs-you", "error", "working", "done", "stopped", "idle"] as const;
 export type SessionState = (typeof sessionStates)[number];
@@ -21,6 +24,10 @@ interface SessionFields {
   id: string;
   /** The id of its project. */
   project: string;
+  /** The id of its agent. */
+  agent: string;
+  /** Its permission mode: an open string. Null when the source does not say. */
+  mode: string | null;
   /** Empty while the session has no title yet. */
   title: string;
   /** Whether there is something the user has not seen. */
@@ -32,10 +39,9 @@ interface SessionFields {
   lastActivity: number;
 }
 
-/** A session that needs the user always has its open request. No other session has one. */
 export type Session = SessionFields &
   (
-    | { state: "needs-you"; request: OpenRequest }
+    | { state: "needs-you"; request: RequestSummary }
     | { state: Exclude<SessionState, "needs-you">; request?: never }
   );
 
