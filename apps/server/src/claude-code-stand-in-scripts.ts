@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { maxItemBytes } from "@whaleshark/protocol";
 
 export interface StandInStart {
@@ -7,6 +8,15 @@ export interface StandInStart {
   permissionPromptTool: string | undefined;
   permissionPrompts: string | undefined;
   askWhenAutoModeCannotCheck: boolean;
+  /** What its `init` advertises. */
+  capabilities: readonly string[];
+}
+
+/** A user message the host wrote. */
+export interface StandInMessage {
+  text: string;
+  content: unknown;
+  uuid: string | undefined;
 }
 
 export interface StandInPrompt {
@@ -54,6 +64,18 @@ export interface StandInPlayer {
   ask(prompt: StandInPrompt): Promise<StandInAsked>;
   cancel(id: string): Promise<void>;
   prompts(): readonly { tool: string; state: string }[];
+  /** The UUIDs of the user messages the turn has taken so far, its own first. */
+  consumed(): readonly string[];
+  /** Takes the steered messages that arrived, which the next message echoes. */
+  takeSteers(): readonly StandInMessage[];
+  /** Waits until a steered message arrived. It throws as `sleep` does. */
+  waitForSteer(): Promise<void>;
+  readonly content: unknown;
+  model(): string;
+  /** The effort level, or undefined for the model's default. */
+  effort(): string | undefined;
+  contextTokens(): number;
+  compacted(tokens: number): void;
 }
 
 export type StandInScript = (player: StandInPlayer) => Promise<void>;
@@ -81,6 +103,7 @@ export const closingText = "All done: every kind of tool is in the timeline.";
 export const failedText = "I started on it, but something went wrong.";
 export const failureError = "The stand-in failed on purpose";
 export const loginText = "Not logged in · Please run /login";
+export const unstartedError = "The turn ended before it started";
 export const startupError =
   "--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons";
 export const crashText = "Starting the build";
@@ -186,6 +209,67 @@ export const editPatchLines = [
 ];
 export const mcpText = "Found one note about the stand-in.";
 export const todoText = "Todos have been modified successfully.";
+
+/** In the home folder: the folder each start of the stand-in ran in, a line each. */
+export const startsFile = ".claude-stand-in-starts";
+
+export const cancelQueuedCapabilities = ["interrupt_receipt_v1", "interrupt_cancel_queued_v1"];
+export const plainCapabilities = ["interrupt_receipt_v1"];
+
+export const standInModels = [
+  {
+    value: "default",
+    displayName: "Default (recommended)",
+    description: "The stand-in's own choice",
+    supportsEffort: true,
+    supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
+  },
+  {
+    value: "stand-in-small",
+    displayName: "Stand-in small",
+    description: "",
+    supportsEffort: false,
+  },
+  {
+    value: "stand-in-refused",
+    displayName: "Stand-in refused",
+    description: "A model the stand-in will not switch to",
+    supportsEffort: true,
+    supportedEffortLevels: ["low", "medium", "high"],
+  },
+];
+export const refusedModel = "stand-in-refused";
+export const refusedModelText = "The model stand-in-refused is not available to this account.";
+
+export const standInCommands = [
+  {
+    name: "compact",
+    description: "Clear the conversation but keep a summary in context",
+    argumentHint: "<optional instructions>",
+  },
+  { name: "review", description: "Review a pull request", argumentHint: "" },
+  { name: "statusline", description: "Set up the status line", argumentHint: "" },
+];
+export const terminalCommandNames = ["statusline"];
+export const changedCommands = [
+  ...standInCommands,
+  { name: "deploy", description: "", argumentHint: "<target>" },
+];
+export const localOutputText = "Deployed to the stand-in's own target.";
+
+/** The context the stand-in reports: tokens in use until a compaction, and its window. */
+export const contextBefore = 50_000;
+export const contextAfter = 8_000;
+export const contextWindow = 200_000;
+export const compactErrorText = "The stand-in could not summarise the conversation.";
+export const compactedText = "Compacted.";
+export const autoCompactText = ["Reading a long file.", "The file is read."];
+
+export const steerStepCommand = (step: number) => `sleep 1 # step ${step}`;
+export const steerSteps = 4;
+export const steerReply = (text: string) => `Taking in: ${text}`;
+export const steerClosingText = "The four commands are done.";
+export const steerLateText = "Done before the message came.";
 
 interface ToolCall {
   name: string;
@@ -313,6 +397,13 @@ function envelope(player: StandInPlayer) {
   return { uuid: player.uuid(), session_id: player.conversation };
 }
 
+/** On a main-thread message, the user messages the turn has taken so far. */
+function echo(player: StandInPlayer, parent: string | null = null) {
+  const consumed = player.consumed();
+  if (parent !== null || consumed.length === 0) return {};
+  return { user_message_uuid: consumed.at(-1), user_message_uuids: [...consumed] };
+}
+
 function subagentEnvelope(player: StandInPlayer, parent: string | null) {
   return { parent_tool_use_id: parent, ...envelope(player) };
 }
@@ -333,7 +424,9 @@ export function init(player: StandInPlayer, script = "default") {
     mcp_servers: [],
     model: standInModel,
     permissionMode: modeRefusingScripts.has(script) ? "default" : player.mode(),
-    slash_commands: [],
+    slash_commands: standInCommands.map((command) => command.name),
+    terminal_slash_commands: terminalCommandNames,
+    capabilities: player.started.capabilities,
     output_style: "default",
     skills: [],
     plugins: [],
@@ -367,19 +460,22 @@ class Assistant {
     if (!this.#options.partial) return;
     if (!this.#started) {
       this.#started = true;
-      await this.#event({
-        type: "message_start",
-        message: {
-          id: this.id,
-          type: "message",
-          role: "assistant",
-          model: this.#model(),
-          content: [],
-          stop_reason: null,
-          stop_sequence: null,
-          usage,
+      await this.#event(
+        {
+          type: "message_start",
+          message: {
+            id: this.id,
+            type: "message",
+            role: "assistant",
+            model: this.#model(),
+            content: [],
+            stop_reason: null,
+            stop_sequence: null,
+            usage,
+          },
         },
-      });
+        echo(this.#player, this.#options.parent ?? null),
+      );
     }
     await this.#event(event);
   }
@@ -388,11 +484,12 @@ class Assistant {
     return this.#options.model ?? standInModel;
   }
 
-  #event(event: Record<string, unknown>): Promise<void> {
+  #event(event: Record<string, unknown>, echoed = {}): Promise<void> {
     return this.#player.write({
       type: "stream_event",
       event,
       ...subagentEnvelope(this.#player, this.#options.parent ?? null),
+      ...echoed,
     });
   }
 
@@ -411,6 +508,7 @@ class Assistant {
       },
       ...(this.#options.error === undefined ? {} : { error: this.#options.error }),
       ...subagentEnvelope(this.#player, this.#options.parent ?? null),
+      ...echo(this.#player, this.#options.parent ?? null),
     });
   }
 
@@ -559,6 +657,7 @@ async function success(player: StandInPlayer, text: string, isError = false): Pr
     modelUsage: {},
     permission_denials: [],
     ...envelope(player),
+    ...echo(player),
   });
 }
 
@@ -582,6 +681,7 @@ async function failure(
     permission_denials: [],
     ...(startupFailureReason === undefined ? {} : { startup_failure_reason: startupFailureReason }),
     ...envelope(player),
+    ...echo(player),
   });
 }
 
@@ -816,6 +916,10 @@ export const standInScripts: Record<string, StandInScript> = {
     });
     await message.complete(loginText);
     await success(player, loginText, true);
+  },
+
+  async unstarted(player) {
+    await failure(player, [unstartedError]);
   },
 
   async startup(player) {
@@ -1093,14 +1197,152 @@ export const standInScripts: Record<string, StandInScript> = {
     await message.end();
     await success(player, text);
   },
+
+  async steer(player) {
+    for (let step = 1; step <= steerSteps; step++) {
+      const message = new Assistant(player, { partial: true });
+      for (const steered of player.takeSteers()) await message.text([steerReply(steered.text)]);
+      const command = steerStepCommand(step);
+      const call: ToolCall = {
+        name: "Bash",
+        input: { command },
+        text: "",
+        structured: { stdout: "", stderr: "", interrupted: false },
+      };
+      const id = await message.tool(call.name, call.input);
+      await message.end();
+      await settleCall(player, id, call, bypass);
+      await player.sleep(1000);
+    }
+    const replies = player.takeSteers().map((steered) => steerReply(steered.text));
+    await closeWith(player, [...replies, steerClosingText].join("\n"));
+  },
+
+  async "steer-late"(player) {
+    const first = new Assistant(player, { partial: true });
+    await first.text([steerLateText]);
+    await first.end();
+    await player.waitForSteer();
+    await success(player, steerLateText);
+    await player.write(init(player, "steer-late"));
+    const replies = player.takeSteers().map((steered) => steerReply(steered.text));
+    await closeWith(player, replies.join("\n"));
+  },
+
+  async models(player) {
+    await closeWith(player, `model: ${player.model()}\neffort: ${player.effort() ?? "default"}`);
+  },
+
+  async compact(player) {
+    await compaction(player, "manual");
+    await player.write({
+      type: "system",
+      subtype: "status",
+      status: null,
+      compact_result: "success",
+      ...envelope(player),
+    });
+    await success(player, compactedText);
+  },
+
+  async "compact-auto"(player) {
+    const first = new Assistant(player, { partial: true });
+    await first.text([autoCompactText[0]!]);
+    await first.end();
+    await compaction(player, "auto");
+    await closeWith(player, autoCompactText[1]!);
+  },
+
+  async "compact-fail"(player) {
+    await player.write({
+      type: "system",
+      subtype: "status",
+      status: "compacting",
+      ...envelope(player),
+    });
+    await player.write({
+      type: "system",
+      subtype: "status",
+      status: null,
+      compact_result: "failed",
+      compact_error: compactErrorText,
+      ...envelope(player),
+    });
+    await success(player, compactErrorText);
+  },
+
+  async commands(player) {
+    await player.write({
+      type: "system",
+      subtype: "commands_changed",
+      commands: changedCommands,
+      ...envelope(player),
+    });
+    await player.write({
+      type: "system",
+      subtype: "local_command_output",
+      content: localOutputText,
+      ...envelope(player),
+    });
+    await success(player, localOutputText);
+  },
+
+  async look(player) {
+    await closeWith(player, looked(player.content).join("\n") || "Nothing attached.");
+  },
 };
+
+/** A compaction as Claude Code streams it: its status, then its boundary. */
+async function compaction(player: StandInPlayer, trigger: "manual" | "auto"): Promise<void> {
+  await player.write({
+    type: "system",
+    subtype: "status",
+    status: "compacting",
+    ...envelope(player),
+  });
+  const before = player.contextTokens();
+  player.compacted(contextAfter);
+  await player.write({
+    type: "system",
+    subtype: "compact_boundary",
+    compact_metadata: { trigger, pre_tokens: before, post_tokens: contextAfter },
+    ...envelope(player),
+  });
+}
+
+/** For each image block its media type, size and SHA-256, and each line that names a file. */
+export function looked(content: unknown): string[] {
+  if (typeof content === "string") return fileLines(content);
+  if (!Array.isArray(content)) return [];
+  return content.flatMap(
+    (block: {
+      type?: unknown;
+      text?: unknown;
+      source?: { media_type?: unknown; data?: unknown };
+    }) => {
+      if (block.type === "text" && typeof block.text === "string") return fileLines(block.text);
+      if (block.type !== "image" || typeof block.source?.data !== "string") return [];
+      const bytes = Buffer.from(block.source.data, "base64");
+      const sha256 = createHash("sha256").update(bytes).digest("hex");
+      return [`${String(block.source.media_type)} ${bytes.length} bytes sha256 ${sha256}`];
+    },
+  );
+}
+
+function fileLines(text: string): string[] {
+  return text.split("\n").filter((line) => line.startsWith("Attached file: "));
+}
+
+/** They write no `init`. */
+export const unstartedScripts: ReadonlySet<string> = new Set(["startup", "unstarted"]);
 
 export const deafScripts: ReadonlySet<string> = new Set(["deaf"]);
 
 export const lingerScripts: ReadonlySet<string> = new Set(["linger"]);
 
-/** The name of the script a message plays: its first word, or `default`. */
+/** The name of the script a message plays: its first word, with `/compact` for `compact`, or `default`. */
 export function standInScriptName(text: string): string {
-  const [first = ""] = text.trim().split(/\s+/u);
+  const [word = ""] = text.trim().split(/\s+/u);
+  const first = word === "/compact" ? "compact" : word;
   return Object.hasOwn(standInScripts, first) ? first : "default";
 }

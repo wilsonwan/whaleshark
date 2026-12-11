@@ -1,12 +1,20 @@
 import { once } from "node:events";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
+  cancelQueuedCapabilities,
+  contextBefore,
+  contextWindow,
   deafScripts,
   init,
+  plainCapabilities,
+  refusedModel,
+  refusedModelText,
+  standInCommands,
+  standInModels,
   interruptedResult,
   lingerScripts,
   modeErrorText,
@@ -14,7 +22,10 @@ import {
   modeRefusingScripts,
   standInScriptName,
   standInScripts,
+  startsFile,
+  unstartedScripts,
   type StandInAsked,
+  type StandInMessage,
   type StandInPlayer,
   type StandInPrompt,
   type StandInResponse,
@@ -22,12 +33,20 @@ import {
 } from "./claude-code-stand-in-scripts.ts";
 
 const authStatuses = ["signed-in", "signed-out", "unreadable", "hang"];
+/** `no-cancel`: its `init` does not advertise the interrupt that cancels queued messages.
+ * `no-context`: it answers the context usage request with an error. `mute`: it never answers the
+ * SDK's first request. */
+const behaviours = ["no-cancel", "no-context", "mute"];
 const [version = "0.0.0", ...afterVersion] = process.argv.slice(2);
-const authStatus =
-  afterVersion[0] !== undefined && authStatuses.includes(afterVersion[0])
-    ? afterVersion[0]
-    : "signed-in";
-const sdkArguments = authStatus === afterVersion[0] ? afterVersion.slice(1) : afterVersion;
+const flags: string[] = [];
+while (
+  afterVersion[0] !== undefined &&
+  [...authStatuses, ...behaviours].includes(afterVersion[0])
+) {
+  flags.push(afterVersion.shift() as string);
+}
+const authStatus = flags.find((flag) => authStatuses.includes(flag)) ?? "signed-in";
+const sdkArguments = afterVersion;
 
 if (sdkArguments.includes("--version")) {
   process.stdout.write(`${version} (Claude Code)\n`);
@@ -73,6 +92,7 @@ function sourcesOf(value: string | undefined): string[] {
 }
 
 const started: Omit<StandInStart, "askWhenAutoModeCannotCheck"> = {
+  capabilities: flags.includes("no-cancel") ? plainCapabilities : cancelQueuedCapabilities,
   mode: argumentValue("--permission-mode") ?? "default",
   settingSources: sourcesOf(argumentValue("--setting-sources")),
   allowDangerouslySkipPermissions: sdkArguments.includes("--allow-dangerously-skip-permissions"),
@@ -83,6 +103,11 @@ let currentMode = started.mode;
 let refusingModes = false;
 let erroringModes = false;
 let askWhenAutoModeCannotCheck = false;
+let currentModel = argumentValue("--model") ?? "default";
+let currentEffort = argumentValue("--effort");
+let contextTokens = contextBefore;
+
+appendFileSync(join(process.env.HOME ?? homedir(), startsFile), `${process.cwd()}\n`);
 
 const resumed = argumentValue("--resume");
 const conversation = resumed ?? argumentValue("--session-id") ?? "stand-in-session";
@@ -110,8 +135,14 @@ interface OpenPrompt {
 
 const prompts = new Map<string, OpenPrompt>();
 
-let running: { controller: AbortController; deaf: boolean } | undefined;
-const waiting: string[] = [];
+interface Incoming extends StandInMessage {
+  priority: unknown;
+}
+
+let running:
+  | { controller: AbortController; deaf: boolean; consumed: string[]; steered: Incoming[] }
+  | undefined;
+const waiting: Incoming[] = [];
 
 async function writeLine(line: string): Promise<void> {
   if (process.stdout.destroyed) return;
@@ -203,8 +234,8 @@ function applyModeUpdates(response: StandInResponse): void {
   }
 }
 
-async function play(text: string): Promise<void> {
-  const name = standInScriptName(text);
+async function play(message: Incoming): Promise<void> {
+  const name = standInScriptName(message.text);
   const controller = new AbortController();
   const deaf = deafScripts.has(name);
   if (modeRefusingScripts.has(name)) {
@@ -213,16 +244,23 @@ async function play(text: string): Promise<void> {
   }
   if (modeErroringScripts.has(name)) erroringModes = true;
   lingering = lingerScripts.has(name);
-  if (name !== "startup") {
+  if (!unstartedScripts.has(name)) {
     mkdirSync(recordFolder, { recursive: true });
     writeFileSync(recordPath, "");
   }
-  running = { controller, deaf };
+  const turn = {
+    controller,
+    deaf,
+    consumed: message.uuid === undefined ? [] : [message.uuid],
+    steered: [] as Incoming[],
+  };
+  running = turn;
   const signal = deaf ? undefined : controller.signal;
+  const pause = (ms: number) => sleep(ms, undefined, signal ? { signal } : {});
   const player: StandInPlayer = {
     write,
     writeLine,
-    sleep: (ms) => sleep(ms, undefined, signal ? { signal } : {}),
+    sleep: pause,
     exit: (code) => {
       // Pipes are written synchronously on Linux, so every message is out before the exit.
       process.exit(code);
@@ -239,9 +277,25 @@ async function play(text: string): Promise<void> {
     ask: (prompt) => ask(prompt, signal),
     cancel,
     prompts: () => [...prompts.values()].map(({ tool, state }) => ({ tool, state })),
+    consumed: () => turn.consumed,
+    takeSteers: () => {
+      const taken = turn.steered.splice(0);
+      for (const steered of taken) if (steered.uuid !== undefined) turn.consumed.push(steered.uuid);
+      return taken;
+    },
+    waitForSteer: async () => {
+      while (turn.steered.length === 0) await pause(20);
+    },
+    content: message.content,
+    model: () => currentModel,
+    effort: () => currentEffort,
+    contextTokens: () => contextTokens,
+    compacted: (tokens) => {
+      contextTokens = tokens;
+    },
   };
   try {
-    if (name !== "startup") await write(init(player, name));
+    if (!unstartedScripts.has(name)) await write(init(player, name));
     await standInScripts[name]?.(player);
   } catch (error) {
     if (!controller.signal.aborted) throw error;
@@ -249,13 +303,14 @@ async function play(text: string): Promise<void> {
   } finally {
     running = undefined;
     lingering = false;
+    waiting.unshift(...turn.steered);
     if (inputClosed) process.exit(0);
   }
 }
 
 async function playWaiting(): Promise<void> {
   if (running !== undefined) return;
-  for (let text = waiting.shift(); text !== undefined; text = waiting.shift()) await play(text);
+  for (let next = waiting.shift(); next !== undefined; next = waiting.shift()) await play(next);
 }
 
 function answer(requestId: unknown, response: Record<string, unknown>): void {
@@ -274,23 +329,71 @@ function userText(message: unknown): string {
     .join("");
 }
 
+const knownEfforts = ["low", "medium", "high", "xhigh", "max"];
+
 const switchableModes = ["default", "acceptEdits", "auto", "bypassPermissions"];
 
-function control(requestId: unknown, request: { subtype?: unknown; mode?: unknown }): void {
+/** Ends the running turn. With `cancel_queued`, every message waiting with a UUID is dropped. */
+function interrupt(requestId: unknown, cancelQueued: boolean): void {
+  const queued = [...(running?.steered ?? []), ...waiting].flatMap((message) =>
+    message.uuid === undefined ? [] : [message.uuid],
+  );
+  if (cancelQueued && !flags.includes("no-cancel")) {
+    if (running !== undefined)
+      running.steered = running.steered.filter((m) => m.uuid === undefined);
+    const kept = waiting.filter((message) => message.uuid === undefined);
+    waiting.splice(0, waiting.length, ...kept);
+    answer(requestId, { still_queued: [], cancelled: queued });
+  } else {
+    answer(requestId, { still_queued: queued });
+  }
+  if (running !== undefined && !running.deaf) running.controller.abort();
+}
+
+function control(requestId: unknown, request: Record<string, unknown>): void {
   if (request.subtype === "initialize") {
-    askWhenAutoModeCannotCheck =
-      (request as { askWhenAutoModeCannotCheck?: unknown }).askWhenAutoModeCannotCheck === true;
+    if (flags.includes("mute")) return;
+    askWhenAutoModeCannotCheck = request.askWhenAutoModeCannotCheck === true;
     answer(requestId, {
-      commands: [],
+      commands: standInCommands,
       agents: [],
       output_style: "default",
       available_output_styles: [],
-      models: [],
+      models: standInModels,
       account: {},
     });
   } else if (request.subtype === "interrupt") {
-    answer(requestId, { still_queued: [] });
-    if (running !== undefined && !running.deaf) running.controller.abort();
+    interrupt(requestId, request.cancel_queued === true);
+  } else if (request.subtype === "set_model") {
+    const model = typeof request.model === "string" ? request.model : "default";
+    if (model === refusedModel) return fail(requestId, refusedModelText);
+    currentModel = model;
+    answer(requestId, {});
+  } else if (request.subtype === "apply_flag_settings") {
+    const settings = (request.settings ?? {}) as { effortLevel?: unknown };
+    const level = settings.effortLevel;
+    if (typeof level === "string" && !knownEfforts.includes(level)) {
+      return fail(requestId, `The stand-in does not know the effort level ${level}`);
+    }
+    if ("effortLevel" in settings) {
+      currentEffort = typeof settings.effortLevel === "string" ? settings.effortLevel : undefined;
+    }
+    answer(requestId, {});
+  } else if (request.subtype === "get_context_usage") {
+    if (flags.includes("no-context")) {
+      return fail(requestId, "The stand-in does not report its context usage");
+    }
+    answer(requestId, {
+      categories: [],
+      totalTokens: contextTokens,
+      maxTokens: contextWindow - 20_000,
+      rawMaxTokens: contextWindow,
+      percentage: Math.round((contextTokens / contextWindow) * 100),
+      gridRows: [],
+      model: currentModel,
+      memoryFiles: [],
+      mcpTools: [],
+    });
   } else if (request.subtype === "set_permission_mode") {
     const mode = request.mode;
     if (erroringModes) fail(requestId, modeErrorText);
@@ -325,6 +428,8 @@ input.on("line", (line) => {
     request_id?: unknown;
     request?: unknown;
     message?: unknown;
+    uuid?: unknown;
+    priority?: unknown;
     response?: { request_id?: unknown; subtype?: unknown; response?: unknown; error?: unknown };
   };
   try {
@@ -333,11 +438,18 @@ input.on("line", (line) => {
     return;
   }
   if (message.type === "control_request") {
-    control(message.request_id, (message.request ?? {}) as { subtype?: unknown; mode?: unknown });
+    control(message.request_id, (message.request ?? {}) as Record<string, unknown>);
   } else if (message.type === "control_response") {
     promptAnswered(message.response?.request_id, message.response ?? {});
   } else if (message.type === "user") {
-    waiting.push(userText(message.message));
+    const incoming: Incoming = {
+      text: userText(message.message),
+      content: (message.message as { content?: unknown } | undefined)?.content,
+      uuid: typeof message.uuid === "string" ? message.uuid : undefined,
+      priority: message.priority,
+    };
+    if (running !== undefined && incoming.priority === "next") running.steered.push(incoming);
+    else waiting.push(incoming);
     void playWaiting();
   }
 });

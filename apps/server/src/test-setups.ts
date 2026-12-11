@@ -60,13 +60,16 @@ export const standInVersion = "2.1.345";
 /** A version older than the minimum, which the `claude-code-old` setup's stand-in reports. */
 export const oldStandInVersion = "2.1.300";
 
-export type StandInAuthStatus = "signed-out" | "unreadable" | "hang";
+export type StandInFlag =
+  | "signed-out"
+  | "unreadable"
+  | "hang"
+  | "no-cancel"
+  | "no-context"
+  | "mute";
 
-export function standIn(version: string, authStatus?: StandInAuthStatus): ClaudeCodeProgram {
-  return {
-    command: process.execPath,
-    args: ["--disable-sigusr1", standInPath, version, ...(authStatus ? [authStatus] : [])],
-  };
+export function standIn(version: string, ...flags: StandInFlag[]): ClaudeCodeProgram {
+  return { command: process.execPath, args: ["--disable-sigusr1", standInPath, version, ...flags] };
 }
 
 /** The agents the session setups offer. */
@@ -611,6 +614,7 @@ export const testSetups: Record<string, ServerSetup> = {
     () => () => standIn(standInVersion, "unreadable"),
   ),
   "claude-code-hanging-status": onlyClaudeCode(() => () => standIn(standInVersion, "hang")),
+  "claude-code-no-cancel": onlyClaudeCode(() => () => standIn(standInVersion, "no-cancel")),
   "claude-code-missing-later": onlyClaudeCodeChanging(() => undefined),
   "claude-code-missing-later-short-cache": onlyClaudeCodeChanging(
     () => undefined,

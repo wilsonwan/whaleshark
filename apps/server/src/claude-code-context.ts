@@ -1,0 +1,78 @@
+import { quote } from "./log.ts";
+import type { SessionClock } from "./timeline.ts";
+
+export const contextCallMs = 5000;
+
+export interface ContextUsage {
+  totalTokens: unknown;
+  rawMaxTokens: unknown;
+}
+
+export interface ContextReaderOptions {
+  /** Asks Claude Code. Called only while `alive` holds. */
+  read: () => Promise<ContextUsage>;
+  alive: () => boolean;
+  report: (used: number, limit: number) => void;
+  log: (line: string) => void;
+  clock: SessionClock;
+}
+
+/**
+ * Reads how full the context is, one call at a time: a read asked for during a call runs once
+ * after it.
+ */
+export class ContextReader {
+  #options: ContextReaderOptions;
+  #running = false;
+  #again = false;
+
+  constructor(options: ContextReaderOptions) {
+    this.#options = options;
+  }
+
+  ask(): void {
+    if (this.#running) {
+      this.#again = true;
+      return;
+    }
+    if (!this.#options.alive()) return;
+    this.#running = true;
+    void this.#read().finally(() => {
+      this.#running = false;
+      if (!this.#again) return;
+      this.#again = false;
+      this.ask();
+    });
+  }
+
+  async #read(): Promise<void> {
+    const { clock, log } = this.#options;
+    let timer: unknown;
+    const timedOut = new Promise<"timed-out">((resolve) => {
+      timer = clock.setTimeout(() => resolve("timed-out"), contextCallMs);
+    });
+    try {
+      const usage = await Promise.race([this.#options.read(), timedOut]);
+      if (usage === "timed-out") {
+        log(`Claude Code did not report its context usage within ${contextCallMs / 1000} seconds`);
+        return;
+      }
+      const { totalTokens: used, rawMaxTokens: limit } = usage;
+      if (!isCount(used) || !isCount(limit)) {
+        log("Claude Code reported a context usage that cannot be read");
+        return;
+      }
+      this.#options.report(used, limit);
+    } catch (error) {
+      if (!this.#options.alive()) return;
+      const reason = error instanceof Error ? error.message : String(error);
+      log(`Claude Code could not report its context usage: ${quote(reason, 200)}`);
+    } finally {
+      clock.clearTimeout(timer);
+    }
+  }
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}

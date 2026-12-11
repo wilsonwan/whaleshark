@@ -1,0 +1,199 @@
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
+import {
+  agentModelSchema,
+  maxModelDescriptionLength,
+  maxModelNameLength,
+  maxModels,
+  maxThinkingLevels,
+} from "@whaleshark/protocol";
+import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
+import { claudeCodeModel, claudeCodeModels, listClaudeCodeModels } from "./claude-code-models.ts";
+import { maxLine } from "./claude-code-process.ts";
+import { standInModels } from "./claude-code-stand-in-scripts.ts";
+import { cutString } from "./item-size.ts";
+import { isRunning } from "./test-session-server.ts";
+import { standIn, standInVersion, type StandInFlag } from "./test-setups.ts";
+
+const row = (fields: Partial<ModelInfo>): ModelInfo => ({
+  value: "claude-x",
+  displayName: "Claude X",
+  description: "A model",
+  ...fields,
+});
+
+describe("claudeCodeModel", () => {
+  test("its value, display name and description, with every effort level named, in Claude Code's order", () => {
+    const model = claudeCodeModel(
+      row({
+        supportsEffort: true,
+        supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
+      }),
+    );
+    expect(model).toEqual({
+      id: "claude-x",
+      name: "Claude X",
+      description: "A model",
+      default: false,
+      thinkingLevels: [
+        { id: "low", name: "Low" },
+        { id: "medium", name: "Medium" },
+        { id: "high", name: "High" },
+        { id: "xhigh", name: "Extra high" },
+        { id: "max", name: "Max" },
+      ],
+      defaultThinkingLevel: null,
+    });
+    expect(agentModelSchema.safeParse(model).success).toBe(true);
+  });
+
+  test("the row whose value is default is the default, an empty description is null, and a model with no levels has none", () => {
+    expect(
+      claudeCodeModel(
+        row({ value: "default", displayName: "Default (recommended)", description: "" }),
+      ),
+    ).toEqual({
+      id: "default",
+      name: "Default (recommended)",
+      description: null,
+      default: true,
+      thinkingLevels: [],
+      defaultThinkingLevel: null,
+    });
+  });
+
+  test("a level Claude Code adds later keeps its id as its name, and levels that repeat or break the id rule are dropped", () => {
+    const levels = [
+      "high",
+      "ultra",
+      "high",
+      "with space",
+      "",
+      "low",
+    ] as ModelInfo["supportedEffortLevels"];
+    expect(claudeCodeModel(row({ supportedEffortLevels: levels })).thinkingLevels).toEqual([
+      { id: "high", name: "High" },
+      { id: "ultra", name: "ultra" },
+      { id: "low", name: "Low" },
+    ]);
+  });
+
+  test(`at most ${maxThinkingLevels} levels are kept`, () => {
+    const levels = Array.from({ length: maxThinkingLevels + 3 }, (_, index) => `l${index}`);
+    const model = claudeCodeModel(
+      row({ supportedEffortLevels: levels as ModelInfo["supportedEffortLevels"] }),
+    );
+    expect(model.thinkingLevels).toHaveLength(maxThinkingLevels);
+    expect(agentModelSchema.safeParse(model).success).toBe(true);
+  });
+
+  test("a long name and description are cut to the protocol's lengths", () => {
+    const name = "n".repeat(maxModelNameLength + 10);
+    const description = "d".repeat(maxModelDescriptionLength + 10);
+    const model = claudeCodeModel(row({ displayName: name, description }));
+    expect(model).toMatchObject({
+      name: cutString(name, maxModelNameLength),
+      description: cutString(description, maxModelDescriptionLength),
+    });
+    expect(agentModelSchema.safeParse(model).success).toBe(true);
+  });
+
+  test("a value that breaks the id rule is passed on as it is, for the server to drop", () => {
+    const model = claudeCodeModel(row({ value: "has space" }));
+    expect(model.id).toBe("has space");
+    expect(agentModelSchema.safeParse(model).success).toBe(false);
+  });
+
+  test(`at most ${maxModels} rows are read`, () => {
+    const list = Array.from({ length: maxModels + 5 }, (_, index) => row({ value: `m${index}` }));
+    const models = claudeCodeModels(list);
+    expect(models).toHaveLength(maxModels);
+    expect(models.at(-1)?.id).toBe(`m${maxModels - 1}`);
+  });
+});
+
+describe("listClaudeCodeModels", () => {
+  let root: string;
+  let home: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "ws-models-"));
+    home = join(root, "home");
+    mkdirSync(home);
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  function list(signal: AbortSignal, ...flags: StandInFlag[]) {
+    const pids: number[] = [];
+    const listing = listClaudeCodeModels({
+      program: standIn(standInVersion, ...flags),
+      env: { PATH: process.env.PATH ?? "", HOME: home },
+      signal,
+      processes: { add: (pid) => pids.push(pid), remove: () => {} },
+      parent: root,
+    });
+    return { listing, pids };
+  }
+
+  test("reads the stand-in's three models, then its process is gone, its folder removed, and no conversation recorded", async () => {
+    const { listing, pids } = list(new AbortController().signal);
+    expect(await listing).toEqual(standInModels.map((info) => claudeCodeModel(info as ModelInfo)));
+    expect(pids).toHaveLength(1);
+    expect(isRunning(pids[0] as number)).toBe(false);
+    expect(readdirSync(root)).toEqual(["home"]);
+    expect(existsSync(join(home, ".claude-stand-in"))).toBe(false);
+  });
+
+  test("a listing that does not answer rejects when aborted, and its process is gone and its folder removed", async () => {
+    const controller = new AbortController();
+    const { listing, pids } = list(controller.signal, "mute");
+    const settled = listing.then(
+      () => "listed",
+      () => "rejected",
+    );
+    await expect.poll(() => pids.length, { timeout: 20_000 }).toBe(1);
+    controller.abort();
+    expect(await settled).toBe("rejected");
+    expect(isRunning(pids[0] as number)).toBe(false);
+    expect(readdirSync(root)).toEqual(["home"]);
+  });
+
+  test("an answer on a line over 8 MiB is left out, and the next one is read", async () => {
+    const script = join(root, "long.mjs");
+    writeFileSync(
+      script,
+      `process.stdin.once("data", (data) => {
+        const { request_id } = JSON.parse(String(data).split("\\n")[0]);
+        const answer = (value, displayName) =>
+          process.stdout.write(JSON.stringify({ type: "control_response", response: {
+            subtype: "success", request_id,
+            response: { commands: [], agents: [], models: [{ value, displayName, description: "" }] },
+          } }) + "\\n");
+        answer("long", "x".repeat(${maxLine}));
+        answer("short", "Short");
+      });`,
+    );
+    const models = await listClaudeCodeModels({
+      program: { command: process.execPath, args: [script] },
+      env: { PATH: process.env.PATH ?? "", HOME: home },
+      signal: new AbortController().signal,
+      processes: { add: () => {}, remove: () => {} },
+      parent: root,
+    });
+    expect(models.map((model) => model.id)).toEqual(["short"]);
+  });
+
+  test("an aborted signal starts nothing", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const { listing, pids } = list(controller.signal);
+    await expect(listing).rejects.toThrow();
+    expect(pids).toEqual([]);
+    expect(readdirSync(root)).toEqual(["home"]);
+  });
+});

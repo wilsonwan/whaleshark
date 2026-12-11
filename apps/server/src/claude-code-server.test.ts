@@ -27,6 +27,8 @@ import {
   askTwiceText,
   bashStderr,
   bashStdout,
+  cancelQueuedCapabilities,
+  contextBefore,
   closingText,
   crashText,
   defaultText,
@@ -119,7 +121,11 @@ function withoutRunFields(items: TimelineItem[]): unknown[] {
   );
 }
 
-async function recorded(name: string, conversation: string): Promise<unknown[]> {
+async function recorded(
+  name: string,
+  conversation: string,
+  consumed: readonly string[],
+): Promise<unknown[]> {
   const written: unknown[] = [];
   let counter = 0;
   const player: StandInPlayer = {
@@ -143,11 +149,20 @@ async function recorded(name: string, conversation: string): Promise<unknown[]> 
       permissionPromptTool: "stdio",
       permissionPrompts: "host",
       askWhenAutoModeCannotCheck: true,
+      capabilities: cancelQueuedCapabilities,
     },
     mode: () => "bypassPermissions",
     ask: () => Promise.reject(new Error("The script asked")),
     cancel: async () => {},
     prompts: () => [],
+    consumed: () => consumed,
+    takeSteers: () => [],
+    waitForSteer: async () => {},
+    content: name,
+    model: () => "default",
+    effort: () => undefined,
+    contextTokens: () => contextBefore,
+    compacted: () => {},
   };
   await player.write(init(player, name));
   await standInScripts[name]?.(player);
@@ -330,7 +345,11 @@ describe("a turn", () => {
     const conversation = (
       messages.find((message) => stream(message) === "system") as { session_id: string }
     ).session_id;
-    const written = await recorded("default", conversation);
+    const echoed = messages.find(
+      (message) => (message as { user_message_uuids?: unknown }).user_message_uuids,
+    ) as { user_message_uuids: string[] };
+    expect(echoed.user_message_uuids).toHaveLength(1);
+    const written = await recorded("default", conversation, echoed.user_message_uuids);
     expect(messages.filter((message) => !stream(message).startsWith("control_"))).toEqual(written);
     const batched = entries.filter((text) => text.startsWith("[")).length;
     const partial = written.filter((message) => stream(message) === "stream_event").length;

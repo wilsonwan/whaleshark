@@ -502,24 +502,6 @@ describe("sending with attachments", () => {
     expect(new Set(Object.values(stateById()))).toEqual(new Set(["pending"]));
   });
 
-  test("Claude Code declares neither images nor files, and a send with an attachment to it is unsupported", async () => {
-    await start();
-    const client = await connect();
-    const { agents } = await client.client.call("agents.list", {});
-    expect(agents.find((agent) => agent.id === "claudecode")?.capabilities).toMatchObject({
-      images: false,
-      files: false,
-    });
-    const session = await startSession(client, "claudecode");
-    const file = await upload(client, "notes.txt", text(10));
-    expect(await refusal(send(client, session, "read this", [file.id]))).toEqual({
-      code: "unsupported",
-      message: 'The agent "claudecode" does not take files',
-    });
-    expect(await items(client, session)).toEqual([]);
-    expect(stateById()).toEqual({ [file.id]: "pending" });
-  });
-
   test("an image to an agent that takes only files is unsupported and changes nothing", async () => {
     await start("files-only");
     const client = await connect();
