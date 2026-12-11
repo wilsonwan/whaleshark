@@ -22,6 +22,12 @@ import {
 } from "./directory.ts";
 import { foldersListParamsSchema, foldersListResultSchema } from "./folders.ts";
 import {
+  gitDiffParamsSchema,
+  gitDiffResultSchema,
+  gitStatusParamsSchema,
+  gitStatusResultSchema,
+} from "./git.ts";
+import {
   projectsAddParamsSchema,
   projectsAddResultSchema,
   projectsRenameParamsSchema,
@@ -114,6 +120,10 @@ export const methods = {
     params: timelineUnsubscribeParamsSchema,
     result: timelineUnsubscribeResultSchema,
   },
+  /** Reads where a project's or a session's working folder stands in Git. */
+  "git.status": { params: gitStatusParamsSchema, result: gitStatusResultSchema },
+  /** Reads the staged or unstaged diff of one file of a working folder. */
+  "git.diff": { params: gitDiffParamsSchema, result: gitDiffResultSchema },
   /** Gives the dictation state, and starts sending each later one as a `dictation.changed` event. */
   "dictation.subscribe": {
     params: dictationSubscribeParamsSchema,

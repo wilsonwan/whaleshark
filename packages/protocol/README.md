@@ -565,6 +565,129 @@ A session's state lives in the directory, and its items in its timeline: they ar
 - A reading connection can still be cut by the total limit when more than 256 MiB of different events wait at once. The client reconnects and catches up with its cursor.
 - Small messages written to one connection in the same turn of the server's event loop are joined into one write, so the memory held for a stalled connection stays within twice its unsent bytes.
 
+## Git
+
+`git.status` and `git.diff` read where a working folder stands in Git. Neither changes anything in the folder or in the repository.
+
+### The target
+
+Every Git method takes `target`, the working folder it acts on:
+
+| `target`              | The working folder                                                          |
+| --------------------- | --------------------------------------------------------------------------- |
+| `{ "project": <id> }` | The project's folder, its real path as stored.                              |
+| `{ "session": <id> }` | The session's working folder. In this version that is its project's folder. |
+
+- Exactly one of `project` and `session` is given, each an entity id. Anything else fails with `invalid_params`.
+- A project or session that does not exist fails with `not_found`. So does a folder that no longer exists. A folder the server cannot enter fails with `permission_denied`. Neither message names the path or anything the client sent.
+- The status and the diffs cover the whole repository the folder is in, even when the folder is a subfolder of it. Every path in these methods is relative to the repository's top-level folder, with `/` between parts, as Git prints it.
+- A folder that is not inside a Git working tree, such as a bare repository or a folder inside a `.git` folder, is not an error for `git.status`: its `repository` is `null`. `git.diff` on it fails with `not_a_repository`.
+
+### Paths
+
+A `path` or `oldPath` a client sends, and every path in a status or a diff, is:
+
+- 1 to 4,096 characters, counted as code points, with no NUL character;
+- relative: it does not start with `/`;
+- made of parts joined by single `/`, with no empty part, no part `.` or `..`, and no part named `.git` in any case;
+- with no `/` at the end.
+
+Anything else fails with `invalid_params`, with a message that does not hold the path. `gitPathSchema` in `src/git.ts` checks these rules. A path may hold any other character, such as a space, a newline or a leading `-`. Git refuses a path that leads through a symbolic link. For an untracked file the server also checks that Git lists exactly that path, and fails with `not_found` otherwise, so no file outside the repository is ever read.
+
+### `git.status`
+
+It takes `target`. Its result has `folder`, the working folder's real path, and `repository`, the status below, or `null` when the folder is not in a repository.
+
+| Field       | Meaning                                                                                                                                                                                                                                          |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `root`      | The repository's top-level folder, as a real path. It differs from `folder` when the folder is a subfolder of the repository.                                                                                                                    |
+| `branch`    | The current branch's short name, or `null` when the HEAD is detached.                                                                                                                                                                            |
+| `head`      | The HEAD commit's id, 40 or 64 lowercase hex characters, or `null` on a branch with no commit yet.                                                                                                                                               |
+| `upstream`  | `null` when the branch has no upstream. Else `name`, such as `origin/main`; `gone`, `true` when the upstream branch no longer exists on the remote; and `ahead` and `behind`, the commit counts, which are `null` exactly when `gone` is `true`. |
+| `operation` | `null`, or the operation in progress: `merge`, `rebase`, `cherry-pick`, `revert` or `bisect`.                                                                                                                                                    |
+| `entries`   | The files, below, at most 1,000.                                                                                                                                                                                                                 |
+| `counts`    | `conflicted`, `staged`, `unstaged` and `untracked`: how many files of each the whole status holds, listed or not. A file staged and changed again counts in both `staged` and `unstaged`.                                                        |
+| `complete`  | `false` when Git's output passed 32 MiB. `counts` are then those read before the limit, and are at least the real numbers.                                                                                                                       |
+| `truncated` | `true` when some files are not in `entries`.                                                                                                                                                                                                     |
+| `unlisted`  | How many files have a name that is not valid UTF-8. They are counted in `counts` and never listed, and no method can name them.                                                                                                                  |
+
+An entry:
+
+| Field       | Meaning                                                                                                                                                         |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `path`      | The file's path from the top-level folder.                                                                                                                      |
+| `kind`      | `changed`, `untracked` or `conflicted`.                                                                                                                         |
+| `staged`    | For `changed` only: what the index holds against the HEAD: `added`, `modified`, `deleted`, `renamed`, `copied` or `type-changed`, or `null` for nothing staged. |
+| `unstaged`  | For `changed` only: what the working folder holds against the index: `modified`, `deleted` or `type-changed`, or `null`.                                        |
+| `oldPath`   | For `changed` only, present exactly when `staged` is `renamed` or `copied`: the path it came from.                                                              |
+| `conflict`  | For `conflicted` only: `both-modified`, `both-added`, `both-deleted`, `added-by-us`, `added-by-them`, `deleted-by-us` or `deleted-by-them`.                     |
+| `submodule` | `true` when the entry is a submodule.                                                                                                                           |
+
+- **Order.** Conflicted entries come first, then changed entries with something staged, then the other changed entries, then untracked ones. Each group is sorted by the bytes of its paths. So when the list is cut, what matters most is kept.
+- **Limits.** The list stops at 1,000 entries, or earlier when one more entry would bring the encoded `entries` past 8 MiB. `truncated` is then `true`, and `counts` still count every file Git reported. The largest result is under 9 MiB, and fits one frame.
+- Ignored files are never listed.
+- **No event.** The server sends no status event, runs no file watcher and polls nothing. A client asks again when it needs the status: when its view opens, after a write, when a session's turn ends, and when the user asks to refresh.
+
+### `git.diff`
+
+| Param     | Meaning                                                                                                                            |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `target`  | The working folder, as above.                                                                                                      |
+| `path`    | The file's path, by the rules in [Paths](#paths).                                                                                  |
+| `oldPath` | For a staged rename or copy only: the path it came from, by the same rules. On the `unstaged` side it fails with `invalid_params`. |
+| `side`    | `staged` or `unstaged`.                                                                                                            |
+
+| `side`                            | Compares                                                                   |
+| --------------------------------- | -------------------------------------------------------------------------- |
+| `staged`                          | The index against the HEAD, or against nothing on a branch with no commit. |
+| `unstaged`                        | The working folder against the index.                                      |
+| `unstaged`, for an untracked file | The file against nothing.                                                  |
+
+The result has:
+
+- `diff`: a file change, as an `edit` tool's `changes` hold it, see [Timeline items](#timeline-items). A copy is `added`, and a type change is `modified`. `linesOmitted` is always 0.
+- `shown`: `true`, or why the lines are not shown, below.
+- `added` and `removed`: the line counts, or `null` when they are not known.
+
+| `shown`     | When                                                                                                                                                                                           | `added` and `removed`                                                           |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `true`      | The lines are in `hunks`. A path with no change on that side has no hunks, and counts of 0.                                                                                                    | The counts.                                                                     |
+| `binary`    | Git calls the file binary.                                                                                                                                                                     | `null`.                                                                         |
+| `too-large` | Git's output for the file passes 1 MiB, holds more than 20,000 lines, or holds a line longer than 10,000 characters. Or the file is untracked and over 50 MiB, and is not given to Git at all. | The counts from Git's `--numstat`, or `null` for an untracked file over 50 MiB. |
+| `not-utf8`  | A line of the diff is not valid UTF-8. The server never sends replacement characters as if they were the file's text.                                                                          | The counts.                                                                     |
+
+- When `shown` is not `true`, the change's `binary` is `true` and it has no hunks, so a reader that does not know `shown` shows it as a binary change.
+- The schema rejects a diff whose hunks hold more than 20,000 lines in all, or a line longer than 10,000 characters, counted as code points. The largest result is under 8 MiB encoded, and fits one frame.
+- A submodule gives Git's one-line summary of its commit change, as text. A conflicted file has no staged hunks; its unstaged diff is Git's combined diff, where a line added or removed against either side counts as added or removed.
+
+### Errors
+
+| `code`             | When                                                                                                                                                                              |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `git_unavailable`  | Git cannot be started, is older than 2.34.0, or its version cannot be read. The message says which, and names the version found.                                                  |
+| `not_a_repository` | A method other than `git.status` was called on a folder that is not in a Git working tree.                                                                                        |
+| `git_busy`         | The server already holds 64 Git commands waiting to run. The client tries again in a moment.                                                                                      |
+| `git_failed`       | Git ran and failed for a reason with no code of its own, such as a repository owned by another user. The message is Git's reason, with any credential in a URL replaced by `***`. |
+
+The existing codes apply to these methods too:
+
+| `code`              | When                                                                                                                                             |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `invalid_params`    | The params do not match the schema: a target with both or neither of its ids, a path that breaks the rules, or `oldPath` on the `unstaged` side. |
+| `not_found`         | The project, the session or the folder does not exist, or an untracked file is not one Git lists.                                                |
+| `permission_denied` | The server cannot enter the folder.                                                                                                              |
+| `timed_out`         | Git did not answer within 30 seconds of the request's arrival.                                                                                   |
+| `too_large`         | The reply would not fit in one frame.                                                                                                            |
+| `internal`          | The method failed in the server.                                                                                                                 |
+
+No message holds a path or anything else the client sent.
+
+### Newer values
+
+`gitStatusResultSchema` rejects an entry `kind`, a `staged` or `unstaged` value, a `conflict` or an `operation` it does not know, and `gitDiffResultSchema` rejects a `shown` value it does not know. So a server adds such a value only together with a feature flag the client announced, and sends it only on a connection where the flag is in use. Until then, a client that meets one treats the reply as failed. A new field is added by growth, and an older reader drops it.
+
+A client that calls a Git method on a server that does not have it gets `unknown_method`.
+
 ## Dictation
 
 A server that announces the `dictation` feature transcribes speech on its machine, with models it downloads on a person's request. This version has the methods that read and change the dictation state; dictating comes in a later version.

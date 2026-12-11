@@ -1,0 +1,226 @@
+import { z } from "zod";
+import { entityIdSchema } from "./directory.ts";
+import { boundedText, safeCount } from "./messages.ts";
+import { maxPathLength, realPathSchema } from "./paths.ts";
+import { fileChangeSchema } from "./timeline.ts";
+
+export const maxGitStatusEntries = 1000;
+/** Measured on the entries encoded as JSON. */
+export const maxGitStatusEntriesBytes = 8 * 1024 * 1024;
+/** Counted across all hunks of a diff. */
+export const maxGitDiffLines = 20_000;
+/** In characters. */
+export const maxGitDiffLineLength = 10_000;
+
+export const gitTargetSchema = z.union([
+  z.object({ project: entityIdSchema, session: z.never().optional() }),
+  z.object({ session: entityIdSchema, project: z.never().optional() }),
+]);
+
+export type GitTarget = z.output<typeof gitTargetSchema>;
+
+function longerThan(text: string, max: number): boolean {
+  let count = 0;
+  for (const _ of text) {
+    if (++count > max) return true;
+  }
+  return false;
+}
+
+/** Whether a path follows the rules of `gitPathSchema`, apart from its length. */
+export function isGitPath(path: string): boolean {
+  if (path.includes("\u0000")) return false;
+  return path
+    .split("/")
+    .every((part) => part !== "" && part !== "." && part !== ".." && part.toLowerCase() !== ".git");
+}
+
+/**
+ * A file's path from the repository's top-level folder: 1 to 4,096 characters with no NUL, made of
+ * parts joined by single `/`, with no empty part, no part `.` or `..`, and no part `.git` in any
+ * case.
+ */
+export const gitPathSchema = boundedText(maxPathLength).refine(
+  isGitPath,
+  "expected a relative path inside the repository",
+);
+
+export const gitOperations = ["merge", "rebase", "cherry-pick", "revert", "bisect"] as const;
+export const gitStagedChanges = [
+  "added",
+  "modified",
+  "deleted",
+  "renamed",
+  "copied",
+  "type-changed",
+] as const;
+export const gitUnstagedChanges = ["modified", "deleted", "type-changed"] as const;
+export const gitConflicts = [
+  "both-modified",
+  "both-added",
+  "both-deleted",
+  "added-by-us",
+  "added-by-them",
+  "deleted-by-us",
+  "deleted-by-them",
+] as const;
+
+export const gitStatusEntrySchema = z.discriminatedUnion("kind", [
+  z
+    .object({
+      kind: z.literal("changed"),
+      path: gitPathSchema,
+      staged: z.enum(gitStagedChanges).nullable(),
+      unstaged: z.enum(gitUnstagedChanges).nullable(),
+      /** Present only when `staged` is `renamed` or `copied`. */
+      oldPath: gitPathSchema.optional(),
+      submodule: z.boolean(),
+    })
+    .refine(
+      (entry) =>
+        (entry.staged === "renamed" || entry.staged === "copied") === (entry.oldPath !== undefined),
+      { path: ["oldPath"], message: "expected oldPath on a staged rename or copy, and only there" },
+    ),
+  z.object({ kind: z.literal("untracked"), path: gitPathSchema, submodule: z.boolean() }),
+  z.object({
+    kind: z.literal("conflicted"),
+    path: gitPathSchema,
+    conflict: z.enum(gitConflicts),
+    submodule: z.boolean(),
+  }),
+]);
+
+export type GitStatusEntry = z.output<typeof gitStatusEntrySchema>;
+
+export const gitUpstreamSchema = z
+  .object({
+    name: boundedText(maxPathLength),
+    gone: z.boolean(),
+    /** Null when `gone` is true. */
+    ahead: safeCount().nullable(),
+    behind: safeCount().nullable(),
+  })
+  .refine((upstream) => upstream.gone === (upstream.ahead === null), {
+    path: ["ahead"],
+    message: "expected ahead and behind to be null when gone, and only then",
+  })
+  .refine((upstream) => upstream.gone === (upstream.behind === null), {
+    path: ["behind"],
+    message: "expected ahead and behind to be null when gone, and only then",
+  });
+
+export const gitRepositorySchema = z.object({
+  root: realPathSchema,
+  /** Null when the HEAD is detached. */
+  branch: boundedText(maxPathLength).nullable(),
+  /** Null on a branch with no commit yet. */
+  head: z
+    .string()
+    .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "expected a commit id")
+    .nullable(),
+  upstream: gitUpstreamSchema.nullable(),
+  operation: z.enum(gitOperations).nullable(),
+  /** Conflicted first, then changed with something staged, then other changed, then untracked. */
+  entries: z.array(gitStatusEntrySchema).max(maxGitStatusEntries),
+  /** How many files of each kind the whole status holds, listed or not. */
+  counts: z.object({
+    conflicted: safeCount(),
+    staged: safeCount(),
+    unstaged: safeCount(),
+    untracked: safeCount(),
+  }),
+  /** False when Git's output passed its limit, so that `counts` are lower bounds. */
+  complete: z.boolean(),
+  truncated: z.boolean(),
+  /** Files counted in `counts` and never listed, because their names are not valid UTF-8. */
+  unlisted: safeCount(),
+});
+
+export type GitRepository = z.output<typeof gitRepositorySchema>;
+
+export const gitStatusParamsSchema = z.object({ target: gitTargetSchema });
+
+export const gitStatusResultSchema = z.object({
+  folder: realPathSchema,
+  /** Null when the folder is not inside a Git working tree. */
+  repository: gitRepositorySchema.nullable(),
+});
+
+export const gitDiffSides = ["staged", "unstaged"] as const;
+
+export const gitDiffParamsSchema = z
+  .object({
+    target: gitTargetSchema,
+    path: gitPathSchema,
+    /** For a staged rename or copy only: the path it came from. */
+    oldPath: gitPathSchema.optional(),
+    side: z.enum(gitDiffSides),
+  })
+  .refine((params) => params.oldPath === undefined || params.side === "staged", {
+    path: ["oldPath"],
+    message: "expected oldPath only on the staged side",
+  });
+
+export const gitDiffHiddenReasons = ["binary", "too-large", "not-utf8"] as const;
+
+export const gitDiffResultSchema = z
+  .object({
+    diff: fileChangeSchema,
+    shown: z.union([z.literal(true), z.enum(gitDiffHiddenReasons)]),
+    /** Null for a binary file, and for an untracked file too large to give to Git. */
+    added: safeCount().nullable(),
+    removed: safeCount().nullable(),
+  })
+  .superRefine((result, context) => {
+    const { diff } = result;
+    if (diff.binary !== (result.shown !== true)) {
+      context.addIssue({
+        code: "custom",
+        path: ["diff", "binary"],
+        message: "expected binary exactly when the lines are not shown",
+      });
+    }
+    if (result.shown === true && (result.added === null || result.removed === null)) {
+      context.addIssue({
+        code: "custom",
+        path: ["added"],
+        message: "expected line counts when the lines are shown",
+      });
+    }
+    if (result.shown === "binary" && (result.added !== null || result.removed !== null)) {
+      context.addIssue({
+        code: "custom",
+        path: ["added"],
+        message: "expected no line counts for a binary file",
+      });
+    }
+    const paths = diff.oldPath === undefined ? [diff.path] : [diff.path, diff.oldPath];
+    if (!paths.every((path) => gitPathSchema.safeParse(path).success)) {
+      context.addIssue({
+        code: "custom",
+        path: ["diff", "path"],
+        message: "expected relative paths inside the repository",
+      });
+    }
+    let lines = 0;
+    for (const hunk of diff.hunks ?? []) {
+      lines += hunk.lines.length;
+      if (hunk.lines.some((line) => longerThan(line.text, maxGitDiffLineLength))) {
+        context.addIssue({
+          code: "custom",
+          path: ["diff", "hunks"],
+          message: `expected lines of at most ${maxGitDiffLineLength} characters`,
+        });
+        return;
+      }
+    }
+    if (lines > maxGitDiffLines) {
+      context.addIssue({
+        code: "custom",
+        path: ["diff", "hunks"],
+        message: `expected at most ${maxGitDiffLines} lines`,
+      });
+    }
+  });
+
+export type GitDiffResult = z.output<typeof gitDiffResultSchema>;
