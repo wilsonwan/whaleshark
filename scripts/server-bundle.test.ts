@@ -40,7 +40,7 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 function put(base: string, files: Record<string, string | Buffer>): void {
   for (const [path, content] of Object.entries(files)) {
     mkdirSync(dirname(join(base, path)), { recursive: true });
-    writeFileSync(join(base, path), content);
+    writeFileSync(join(base, path), content, { mode: path === "node" ? 0o755 : 0o644 });
   }
 }
 
