@@ -1,0 +1,176 @@
+package io.github.wilsonwan.whaleshark.protocol
+
+private val preambleBytes = "WHALESHARK\n".encodeToByteArray()
+
+/** The 11 bytes each side sends first: `WHALESHARK` and a line feed. A new array on every read. */
+val PREAMBLE: ByteArray
+    get() = preambleBytes.copyOf()
+
+/** The frame kind of a message: one JSON object as UTF-8 text. */
+const val MESSAGE_KIND = 0x01
+
+private const val HEADER_LENGTH = 4
+
+internal const val BODY_BLOCK_LENGTH = 64 * 1024
+
+/** Why a stream cannot be read any further. */
+sealed interface StreamError {
+    data object NoPreamble : StreamError
+
+    /** [length] is the frame length a header declared, below 1 or above [limit]. */
+    data class FrameLength(val length: Long, val limit: Int) : StreamError
+}
+
+sealed interface DecodeResult {
+    /** A frame of [MESSAGE_KIND]: its body, without the kind byte. */
+    class Message(val body: ByteArray) : DecodeResult
+
+    data class Failure(val error: StreamError) : DecodeResult
+}
+
+/**
+ * Decodes one side of a stream: the preamble, then frames. Frames of a kind other than
+ * [MESSAGE_KIND] are skipped as their bytes arrive, without being held. Call [next] until it
+ * returns null after every [push], so that at most one incomplete frame is held.
+ *
+ * A frame length below 1 or above [limit] fails as soon as its 4 bytes are read. After a failure,
+ * [next] returns it again and nothing more is read.
+ */
+class FrameDecoder(limit: Int = ProtocolLimits.MAX_FRAME_LENGTH_BEFORE_HELLO) {
+    /** The longest frame accepted, in bytes, checked as each length is read. */
+    var limit: Int = limit
+
+    private val pieces = ArrayDeque<ByteArray>()
+    private var pieceOffset = 0
+    private var preambleRead = 0
+    private val header = ByteArray(HEADER_LENGTH)
+    private var headerRead = 0
+    private var frameLength = 0L
+    private var kind = -1
+    private var bodyRead = 0L
+    private val blocks = ArrayList<ByteArray>()
+    private var block: ByteArray? = null
+    private var blockFilled = 0
+    private var failure: DecodeResult.Failure? = null
+
+    /** The bytes allocated for the body of the frame being read. */
+    val allocatedBytes: Long
+        get() = blocks.sumOf { it.size.toLong() } + (block?.size ?: 0)
+
+    /** Takes the next piece of the stream. The array is read in place until [next] has read it. */
+    fun push(bytes: ByteArray) {
+        if (failure == null && bytes.isNotEmpty()) pieces.addLast(bytes)
+    }
+
+    /** The next message frame, a failure, or null until more bytes arrive. */
+    fun next(): DecodeResult? {
+        failure?.let {
+            return it
+        }
+        while (pieces.isNotEmpty()) {
+            val piece = pieces.first()
+            if (pieceOffset == piece.size) {
+                pieces.removeFirst()
+                pieceOffset = 0
+                continue
+            }
+            if (preambleRead < preambleBytes.size) {
+                if (piece[pieceOffset] != preambleBytes[preambleRead]) {
+                    return fail(StreamError.NoPreamble)
+                }
+                pieceOffset++
+                preambleRead++
+                continue
+            }
+            if (headerRead < HEADER_LENGTH) {
+                val take = minOf(piece.size - pieceOffset, HEADER_LENGTH - headerRead)
+                piece.copyInto(header, headerRead, pieceOffset, pieceOffset + take)
+                pieceOffset += take
+                headerRead += take
+                if (headerRead < HEADER_LENGTH) continue
+                frameLength =
+                    header.fold(0L) { length, byte -> (length shl 8) or (byte.toLong() and 0xff) }
+                if (frameLength < 1 || frameLength > limit) {
+                    return fail(StreamError.FrameLength(frameLength, limit))
+                }
+                continue
+            }
+            if (kind < 0) {
+                kind = piece[pieceOffset++].toInt() and 0xff
+            } else if (kind == MESSAGE_KIND) {
+                collectBody(piece)
+            } else {
+                val take = minOf((piece.size - pieceOffset).toLong(), frameLength - 1 - bodyRead)
+                pieceOffset += take.toInt()
+                bodyRead += take
+            }
+            if (bodyRead == frameLength - 1) {
+                val body = joinBody()
+                val isMessage = kind == MESSAGE_KIND
+                headerRead = 0
+                kind = -1
+                bodyRead = 0
+                if (isMessage) return DecodeResult.Message(body)
+            }
+        }
+        return null
+    }
+
+    private fun collectBody(piece: ByteArray) {
+        val current =
+            block
+                ?: ByteArray(minOf(BODY_BLOCK_LENGTH.toLong(), frameLength - 1 - bodyRead).toInt())
+                    .also {
+                        block = it
+                        blockFilled = 0
+                    }
+        val take = minOf(piece.size - pieceOffset, current.size - blockFilled)
+        piece.copyInto(current, blockFilled, pieceOffset, pieceOffset + take)
+        pieceOffset += take
+        blockFilled += take
+        bodyRead += take
+        if (blockFilled == current.size) {
+            blocks.add(current)
+            block = null
+        }
+    }
+
+    private fun joinBody(): ByteArray {
+        val body =
+            if (blocks.size == 1) blocks[0]
+            else {
+                val joined = ByteArray(bodyRead.toInt())
+                var offset = 0
+                for (part in blocks) {
+                    part.copyInto(joined, offset)
+                    offset += part.size
+                }
+                joined
+            }
+        blocks.clear()
+        return body
+    }
+
+    private fun fail(error: StreamError): DecodeResult.Failure {
+        pieces.clear()
+        blocks.clear()
+        block = null
+        return DecodeResult.Failure(error).also { failure = it }
+    }
+}
+
+/** Encodes one frame: its length, its kind and its body. */
+fun encodeFrame(kind: Int, body: ByteArray): ByteArray {
+    require(kind in 0..0xff) { "A frame kind is one byte, not $kind" }
+    val length = 1L + body.size
+    require(length <= ProtocolLimits.MAX_FRAME_LENGTH) {
+        "A frame of $length bytes is over the limit of ${ProtocolLimits.MAX_FRAME_LENGTH} bytes"
+    }
+    val frame = ByteArray(HEADER_LENGTH + length.toInt())
+    for (i in 0 until HEADER_LENGTH) {
+        frame[i] = (length shr (8 * (HEADER_LENGTH - 1 - i))).toByte()
+    }
+    frame[HEADER_LENGTH] = kind.toByte()
+    body.copyInto(frame, HEADER_LENGTH + 1)
+    return frame
+}
