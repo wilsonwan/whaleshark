@@ -40,6 +40,7 @@ import {
   type SecretDetails,
   type TrustDetails,
 } from "./model";
+import { count } from "../ui/count";
 
 /*
   The approvals panel: what the open session's agent asks, and the buttons that answer it. It
@@ -55,8 +56,6 @@ interface Answering {
   /** The key of the button whose answer is on its way. */
   sending: string | null;
 }
-
-const count = (value: number) => value.toLocaleString("en-GB");
 
 /** A button of the panel. While an answer is on its way, it stays in the tab order, busy. */
 function PanelButton({

@@ -1,5 +1,6 @@
 import type { ChangeKind, FileChange } from "../diff/model";
 import type { Tool, ToolCall, ToolStatus } from "./model";
+import { count } from "../ui/count";
 
 /*
   What a tool call says on its line, worked out from its tool kind and fields. Nothing here
@@ -79,8 +80,6 @@ export function toolSubject(tool: Exclude<Tool, { kind: "edit" }>): SubjectPart[
 export function changeSubject(change: FileChange): string {
   return change.change === "renamed" ? `${change.oldPath} → ${change.path}` : change.path;
 }
-
-const count = (value: number) => value.toLocaleString("en-GB");
 
 /** "12 results", "1 result" or "No results". */
 export function resultCount(results: number): string {
