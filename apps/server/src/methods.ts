@@ -13,6 +13,7 @@ import { AgentChecks } from "./agent-checks.ts";
 import { AgentEnvironments, type EnvironmentReader } from "./agent-environment.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Clock } from "./connection.ts";
+import { createDictationHandlers, type DictationHandlerOptions } from "./dictation/handlers.ts";
 import type { Directory } from "./directory.ts";
 import { Folders, type FolderReader } from "./folders.ts";
 import { MethodError } from "./method-error.ts";
@@ -84,6 +85,7 @@ export interface HandlerOptions {
   idleCloseMs: number;
   checkCacheMs: number;
   environment: EnvironmentReader;
+  dictation: DictationHandlerOptions;
 }
 
 /** The handlers of the project methods, with the projects they serve. */
@@ -165,9 +167,11 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     await sessions.close();
     rawLog.close();
   });
+  const dictation = createDictationHandlers(parts, options.dictation);
   return {
     ...directoryHandlers(parts.directory),
     ...handlers,
+    ...dictation.handlers,
     "agents.list": async () => ({ agents: await checks.list() }),
     "sessions.start": async (params) => {
       const adapter = sessions.checkStart(params);

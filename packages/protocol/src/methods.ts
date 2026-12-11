@@ -1,6 +1,21 @@
 import { z } from "zod";
 import { agentsListParamsSchema, agentsListResultSchema } from "./agents.ts";
 import {
+  dictationCancelDownloadParamsSchema,
+  dictationCancelDownloadResultSchema,
+  dictationChangedSchema,
+  dictationConfigureParamsSchema,
+  dictationConfigureResultSchema,
+  dictationDeleteModelParamsSchema,
+  dictationDeleteModelResultSchema,
+  dictationDownloadParamsSchema,
+  dictationDownloadResultSchema,
+  dictationResetGpuParamsSchema,
+  dictationResetGpuResultSchema,
+  dictationSubscribeParamsSchema,
+  dictationSubscribeResultSchema,
+} from "./dictation.ts";
+import {
   directoryChangedSchema,
   directorySubscribeParamsSchema,
   directorySubscribeResultSchema,
@@ -85,6 +100,36 @@ export const methods = {
     params: timelineUnsubscribeParamsSchema,
     result: timelineUnsubscribeResultSchema,
   },
+  /** Gives the dictation state, and starts sending each later one as a `dictation.changed` event. */
+  "dictation.subscribe": {
+    params: dictationSubscribeParamsSchema,
+    result: dictationSubscribeResultSchema,
+  },
+  /** Chooses the dictation model, the device, or both. */
+  "dictation.configure": {
+    params: dictationConfigureParamsSchema,
+    result: dictationConfigureResultSchema,
+  },
+  /** Starts downloading a model, and the voice detection file with the first one. */
+  "dictation.download": {
+    params: dictationDownloadParamsSchema,
+    result: dictationDownloadResultSchema,
+  },
+  /** Stops a model's download and deletes what it received. */
+  "dictation.canceldownload": {
+    params: dictationCancelDownloadParamsSchema,
+    result: dictationCancelDownloadResultSchema,
+  },
+  /** Deletes a downloaded model's file. */
+  "dictation.deletemodel": {
+    params: dictationDeleteModelParamsSchema,
+    result: dictationDeleteModelResultSchema,
+  },
+  /** Forgets a remembered GPU failure, so that the next load tries the GPU again. */
+  "dictation.resetgpu": {
+    params: dictationResetGpuParamsSchema,
+    result: dictationResetGpuResultSchema,
+  },
 } as const satisfies Record<string, MethodSpec>;
 
 export type MethodName = keyof typeof methods;
@@ -117,6 +162,8 @@ export const events = {
   "directory.changed": { data: directoryChangedSchema },
   /** New versions of a session's items, sent to a connection that subscribed to its timeline. */
   "timeline.changed": { data: timelineChangedSchema },
+  /** The whole dictation state, sent to a connection that subscribed to it after each change. */
+  "dictation.changed": { data: dictationChangedSchema },
 } as const satisfies Record<string, EventSpec>;
 
 export type EventName = keyof typeof events;

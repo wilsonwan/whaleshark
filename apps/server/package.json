@@ -5,6 +5,7 @@
   "type": "module",
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.339",
-    "@whaleshark/protocol": "workspace:*"
+    "@whaleshark/protocol": "workspace:*",
+    "transcribe-cpp": "0.6.0"
   }
 }

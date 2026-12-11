@@ -911,6 +911,133 @@ const sessionRefusals = [
   ),
 ];
 
+const dictationModel = (
+  id: string,
+  name: string,
+  bytes: number,
+  licence: string,
+  languages: string,
+  wordList: boolean,
+  liveText: boolean,
+  download: unknown,
+) => ({ id, name, bytes, licence, languages, wordList, liveText, download });
+const dictationModels = (
+  nanoDownload: unknown,
+  parakeetDownload: unknown = { state: "absent" },
+) => [
+  dictationModel(
+    "cohere-2-nano",
+    "Cohere Transcribe 2 Nano",
+    527797280,
+    "Apache-2.0",
+    "Multilingual",
+    false,
+    false,
+    nanoDownload,
+  ),
+  dictationModel(
+    "parakeet-unified-en",
+    "Parakeet Unified English",
+    731357568,
+    "NVIDIA Open Model Licence",
+    "English",
+    true,
+    true,
+    parakeetDownload,
+  ),
+];
+
+const dictationStates = [
+  {
+    models: dictationModels({ state: "absent" }),
+    model: "cohere-2-nano",
+    device: "auto",
+    engine: { state: "stopped" },
+    using: null,
+    gpu: { state: "available" },
+  },
+  {
+    models: dictationModels({ state: "downloading", received: 104857600, total: 529038336 }),
+    model: "cohere-2-nano",
+    device: "auto",
+    engine: { state: "stopped" },
+    using: null,
+    gpu: { state: "available" },
+  },
+  {
+    models: dictationModels(
+      { state: "ready" },
+      {
+        state: "failed",
+        code: "checksum_mismatch",
+        message: "The download of parakeet-unified-en-0.6b-Q8_0.gguf does not have its SHA-256",
+      },
+    ),
+    model: "cohere-2-nano",
+    device: "gpu",
+    engine: { state: "ready" },
+    using: "cpu",
+    gpu: { state: "failed", message: "Loading on the GPU failed: out of device memory" },
+  },
+  {
+    models: dictationModels({ state: "ready" }),
+    model: "cohere-2-nano",
+    device: "cpu",
+    engine: { state: "failed", message: "The speech engine ended with exit code 9" },
+    using: null,
+    gpu: { state: "none" },
+  },
+  {
+    models: dictationModels({ state: "ready" }, { state: "ready" }),
+    model: "parakeet-unified-en",
+    device: "auto",
+    engine: { state: "loading" },
+    using: null,
+    gpu: { state: "available" },
+  },
+  {
+    models: dictationModels({ state: "ready" }),
+    model: "cohere-2-nano",
+    device: "auto",
+    engine: { state: "starting" },
+    using: null,
+    gpu: { state: "available" },
+  },
+];
+
+const dictationSubscribe = { params: [{}], result: dictationStates };
+const dictationConfigure = {
+  params: [
+    { model: "parakeet-unified-en" },
+    { device: "cpu" },
+    { model: "cohere-2", device: "gpu" },
+  ],
+  result: [{}],
+};
+const dictationDownload = { params: [{ model: "cohere-2-nano" }], result: [{}] };
+const dictationCancelDownload = { params: [{ model: "cohere-2-nano" }], result: [{}] };
+const dictationDeleteModel = { params: [{ model: "qwen3-asr-1.7b" }], result: [{}] };
+const dictationResetGpu = { params: [{}], result: [{}] };
+
+const dictationRefusals = [
+  refusal(600, "invalid_params", "This server has no dictation model with the id whisper-large"),
+  refusal(601, "download_busy", "Another model is downloading, so this one cannot start"),
+  refusal(
+    602,
+    "no_space",
+    "The download needs 1602221056 bytes free on the data folder's file system, and 524288000 are free",
+  ),
+  refusal(603, "dictation_busy", "The model is in use by a running dictation"),
+  refusal(604, "engine_failed", "The speech engine ended with signal SIGSEGV"),
+  refusal(605, "engine_timeout", "The speech engine took more than 30 seconds to transcribe"),
+  refusal(
+    606,
+    "checksum_mismatch",
+    "The file cohere-transcribe-2.0-nano-Q8_0.gguf is larger than its pinned 527797280 bytes",
+  ),
+  refusal(607, "download_failed", "The model folder cannot be made: permission denied"),
+];
+
 function requests(method: MethodName, firstId: number, params: readonly unknown[]) {
   return params.map((value, index) => ({
     type: "request",
@@ -964,6 +1091,12 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("timeline.fetch", 290, timelineFetch.params),
     ...requests("timeline.subscribe", 500, timelineSubscribe.params),
     ...requests("timeline.unsubscribe", 520, timelineUnsubscribe.params),
+    ...requests("dictation.subscribe", 610, dictationSubscribe.params),
+    ...requests("dictation.configure", 620, dictationConfigure.params),
+    ...requests("dictation.download", 630, dictationDownload.params),
+    ...requests("dictation.canceldownload", 640, dictationCancelDownload.params),
+    ...requests("dictation.deletemodel", 650, dictationDeleteModel.params),
+    ...requests("dictation.resetgpu", 660, dictationResetGpu.params),
   ],
   reply: [
     { type: "reply", id: 0, result: {} },
@@ -983,6 +1116,13 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(290, timelineFetch.result),
     ...replies(500, timelineSubscribe.result),
     ...replies(520, timelineUnsubscribe.result),
+    ...replies(610, dictationSubscribe.result),
+    ...replies(620, dictationConfigure.result),
+    ...replies(630, dictationDownload.result),
+    ...replies(640, dictationCancelDownload.result),
+    ...replies(650, dictationDeleteModel.result),
+    ...replies(660, dictationResetGpu.result),
+    ...dictationRefusals,
     ...projectRefusals,
     ...sessionRefusals,
     {
@@ -1015,6 +1155,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
   event: [
     ...directoryChanged.map((data) => ({ type: "event", name: "directory.changed", data })),
     ...timelineChanged.map((data) => ({ type: "event", name: "timeline.changed", data })),
+    ...dictationStates.map((data) => ({ type: "event", name: "dictation.changed", data })),
   ],
   bye: [
     {
@@ -1051,10 +1192,17 @@ export const methodExamples: Record<
   "timeline.fetch": timelineFetch,
   "timeline.subscribe": timelineSubscribe,
   "timeline.unsubscribe": timelineUnsubscribe,
+  "dictation.subscribe": dictationSubscribe,
+  "dictation.configure": dictationConfigure,
+  "dictation.download": dictationDownload,
+  "dictation.canceldownload": dictationCancelDownload,
+  "dictation.deletemodel": dictationDeleteModel,
+  "dictation.resetgpu": dictationResetGpu,
 };
 
 /** Example data of each event in the event table. */
 export const eventExamples: Record<EventName, readonly unknown[]> = {
   "directory.changed": directoryChanged,
   "timeline.changed": timelineChanged,
+  "dictation.changed": dictationStates,
 };

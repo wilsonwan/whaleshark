@@ -7,6 +7,8 @@ import type { AgentAdapter } from "./adapter.ts";
 import { checkCacheMs } from "./agent-checks.ts";
 import { serverEnvironmentReader } from "./agent-environment.ts";
 import { claudeCodeAdapter, type ClaudeCodeProgram } from "./claude-code.ts";
+import { createDictationHandlers } from "./dictation/handlers.ts";
+import { fakeDictation } from "./dictation/test-dictation.ts";
 import { fakeAdapter } from "./fake-agent.ts";
 import {
   createHandlers,
@@ -45,6 +47,7 @@ const realHandlers = (parts: ServerParts): Handlers =>
     checkCacheMs,
     adapters: [],
     environment: serverEnvironmentReader,
+    dictation: fakeDictation,
   });
 
 export const standInPath = fileURLToPath(new URL("./claude-code-stand-in.ts", import.meta.url));
@@ -107,6 +110,7 @@ const noProjects = () => {
  */
 const storageOnlyHandlers = (parts: ServerParts): Handlers => ({
   ...directoryHandlers(parts.directory),
+  ...createDictationHandlers(parts, fakeDictation).handlers,
   "folders.list": noProjects,
   "projects.add": noProjects,
   "projects.rename": noProjects,
@@ -130,6 +134,7 @@ const projectOnlyHandlers = (parts: ServerParts): Handlers => {
   return {
     ...directoryHandlers(parts.directory),
     ...handlers,
+    ...createDictationHandlers(parts, fakeDictation).handlers,
     "agents.list": noAgents,
     "sessions.start": noSessions,
     "sessions.send": noSessions,
@@ -262,6 +267,7 @@ function onlyClaudeCode(
         checkCacheMs: cacheMs,
         adapters: [claudeCodeAdapter({ locate: locateIn(parts.dataDir) })],
         environment: serverEnvironmentReader,
+        dictation: fakeDictation,
       }),
     hostName: systemHostName,
   };
@@ -328,6 +334,7 @@ export const testSetups: Record<string, ServerSetup> = {
         checkCacheMs,
         adapters: [],
         environment: serverEnvironmentReader,
+        dictation: fakeDictation,
       }),
     hostName: systemHostName,
   },
@@ -348,6 +355,7 @@ export const testSetups: Record<string, ServerSetup> = {
         checkCacheMs,
         adapters: testAgents,
         environment: serverEnvironmentReader,
+        dictation: fakeDictation,
       }),
     hostName: systemHostName,
   },
@@ -361,6 +369,7 @@ export const testSetups: Record<string, ServerSetup> = {
         checkCacheMs,
         adapters: testAgents,
         environment: serverEnvironmentReader,
+        dictation: fakeDictation,
       }),
     hostName: systemHostName,
   },
@@ -375,6 +384,7 @@ export const testSetups: Record<string, ServerSetup> = {
         checkCacheMs,
         adapters: testAgents,
         environment: serverEnvironmentReader,
+        dictation: fakeDictation,
       });
     },
     hostName: systemHostName,
@@ -395,6 +405,7 @@ export const testSetups: Record<string, ServerSetup> = {
         checkCacheMs,
         adapters: testAgents,
         environment: serverEnvironmentReader,
+        dictation: fakeDictation,
       });
       const { page_count: pages } = parts.db.prepare("PRAGMA page_count").get() as {
         page_count: number;
@@ -415,6 +426,7 @@ export const testSetups: Record<string, ServerSetup> = {
         checkCacheMs,
         adapters: testAgents,
         environment: serverEnvironmentReader,
+        dictation: fakeDictation,
       }),
     hostName: systemHostName,
   },

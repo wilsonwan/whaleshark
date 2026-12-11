@@ -1,0 +1,508 @@
+import {
+  errorCode,
+  maxDownloadMessageLength,
+  maxEngineMessageLength,
+  type DictationDevice,
+  type DictationState,
+  type EngineState,
+  type GpuState,
+  type ModelDownload,
+} from "@whaleshark/protocol";
+import { join } from "node:path";
+import { MethodError } from "../method-error.ts";
+import { systemSessionClock, type SessionClock } from "../timeline.ts";
+import { ChildEngine, type EngineProgram } from "./child-engine.ts";
+import { httpsSource, type DownloadSource } from "./download-source.ts";
+import { DownloadCancelled, DownloadError, Downloader } from "./downloads.ts";
+import { messageText } from "./message-text.ts";
+import { ModelFiles } from "./model-files.ts";
+import type { ModelEntry, ModelList } from "./models.ts";
+import {
+  forgetGpuFailure,
+  readGpuFailure,
+  readSettings,
+  writeGpuFailure,
+  writeSettings,
+  type DictationSettings,
+  type GpuFailure,
+} from "./settings.ts";
+import {
+  EngineError,
+  type EngineDevice,
+  type EngineSystem,
+  type PreviewText,
+  type TranscribeOptions,
+} from "./speech-engine.ts";
+
+/** How long the engine's process lives after its last call while no dictation holds it. */
+export const idleCloseMs = 10 * 60_000;
+
+export interface DictationOptions {
+  dataDir: string;
+  list: ModelList;
+  program: () => EngineProgram;
+  source?: DownloadSource;
+  freeSpace?: (path: string) => Promise<number | undefined>;
+  clock?: SessionClock;
+  log: (line: string) => void;
+}
+
+export interface ModelOffer {
+  id: string;
+  liveText: boolean;
+  wordList: boolean;
+}
+
+/**
+ * The engine, held by one dictation: it is not closed for idleness, and a change of model or
+ * device waits until every hold is released.
+ */
+export interface DictationHold {
+  readonly model: ModelOffer;
+  detectVoice(pcm: Int16Array): Promise<Float32Array>;
+  resetVoice(): Promise<void>;
+  /** On a GPU that fails, it is tried once more on the CPU. */
+  transcribe(pcm: Int16Array, options: TranscribeOptions): Promise<string>;
+  startPreview(): Promise<void>;
+  feedPreview(pcm: Int16Array): Promise<PreviewText>;
+  endPreview(): Promise<void>;
+  /** Idempotent. */
+  release(): void;
+}
+
+interface Loaded extends ModelOffer {
+  device: EngineDevice;
+}
+
+export class Dictation {
+  #options: DictationOptions;
+  #clock: SessionClock;
+  #log: (line: string) => void;
+  #settingsPath: string;
+  #gpuPath: string;
+  #settings: DictationSettings;
+  #gpuFailure: GpuFailure | undefined;
+  #files: ModelFiles;
+  #downloader: Downloader;
+  #downloads = new Map<string, ModelDownload>();
+  #offers = new Map<string, Omit<ModelOffer, "id">>();
+  #download: { id: string; controller: AbortController } | undefined;
+  #engine: ChildEngine;
+  #engineState: EngineState = { state: "stopped" };
+  #system: EngineSystem | undefined;
+  #loaded: Loaded | undefined;
+  #loading: { id: string; promise: Promise<Loaded> } | undefined;
+  #holds = 0;
+  #calls = 0;
+  #closeOnRelease = false;
+  #idleTimer: unknown;
+  #listeners = new Set<(state: DictationState) => void>();
+
+  constructor(options: DictationOptions) {
+    this.#options = options;
+    this.#clock = options.clock ?? systemSessionClock;
+    this.#log = options.log;
+    const folder = join(options.dataDir, "dictation");
+    this.#settingsPath = join(folder, "settings.json");
+    this.#gpuPath = join(folder, "gpu.json");
+    this.#settings = readSettings(this.#settingsPath, options.list, options.log);
+    this.#gpuFailure = readGpuFailure(this.#gpuPath, options.log);
+    this.#files = new ModelFiles({
+      dataDir: options.dataDir,
+      files: [...options.list.models, options.list.voiceDetection],
+      log: options.log,
+    });
+    this.#downloader = new Downloader({
+      folder: this.#files,
+      source: options.source ?? httpsSource,
+      clock: this.#clock,
+      log: options.log,
+      ...(options.freeSpace ? { freeSpace: options.freeSpace } : {}),
+    });
+    for (const entry of options.list.models) {
+      this.#downloads.set(entry.id, this.#presence(entry));
+    }
+    this.#engine = new ChildEngine({
+      program: options.program,
+      clock: this.#clock,
+      log: options.log,
+      onExit: (message) => this.#engineEnded(message),
+    });
+  }
+
+  state(): DictationState {
+    return {
+      models: this.#options.list.models.map((entry) => ({
+        id: entry.id,
+        name: entry.name,
+        bytes: entry.bytes,
+        licence: entry.licence,
+        languages: entry.languages,
+        wordList: this.#offers.get(entry.id)?.wordList ?? entry.wordList,
+        liveText: this.#offers.get(entry.id)?.liveText ?? entry.liveText,
+        download: this.#downloads.get(entry.id) ?? { state: "absent" },
+      })),
+      model: this.#settings.model,
+      device: this.#settings.device,
+      engine: this.#engineState,
+      using: this.#loaded?.device ?? null,
+      gpu: this.#gpuState(),
+    };
+  }
+
+  subscribe(listener: (state: DictationState) => void): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  configure(change: { model?: string | undefined; device?: DictationDevice | undefined }): void {
+    const model = change.model === undefined ? undefined : this.#entry(change.model).id;
+    const next = {
+      model: model ?? this.#settings.model,
+      device: change.device ?? this.#settings.device,
+    };
+    const changed = next.model !== this.#settings.model || next.device !== this.#settings.device;
+    writeSettings(this.#settingsPath, next);
+    this.#settings = next;
+    if (changed && this.#loaded !== undefined) {
+      if (this.#holds > 0) this.#closeOnRelease = true;
+      else void this.#close("the dictation settings changed");
+    }
+    this.#emit();
+  }
+
+  /** Starts downloading a model, and the voice detection file when it is not there yet. */
+  async download(id: string): Promise<void> {
+    const entry = this.#entry(id);
+    const files = [this.#options.list.voiceDetection, entry].filter(
+      (file) => !this.#files.isPresent(file),
+    );
+    if (files.length === 0) {
+      this.#setDownload(entry.id, { state: "ready" });
+      return;
+    }
+    if (this.#download !== undefined) {
+      throw new MethodError(
+        errorCode.downloadBusy,
+        "Another model is downloading, so this one cannot start",
+      );
+    }
+    const controller = new AbortController();
+    this.#download = { id: entry.id, controller };
+    try {
+      await this.#downloader.checkSpace(files);
+    } catch (error) {
+      this.#download = undefined;
+      if (error instanceof DownloadError) throw new MethodError(error.code, error.message);
+      throw error;
+    }
+    const total = files.reduce((sum, file) => sum + file.bytes, 0);
+    this.#setDownload(entry.id, { state: "downloading", received: 0, total });
+    void this.#downloader
+      .download(files, {
+        signal: controller.signal,
+        onProgress: (received, all) =>
+          this.#setDownload(entry.id, { state: "downloading", received, total: all }),
+      })
+      .then(
+        () => this.#setDownload(entry.id, this.#presence(entry)),
+        (error: unknown) => {
+          if (error instanceof DownloadCancelled) {
+            this.#setDownload(entry.id, this.#presence(entry));
+          } else if (error instanceof DownloadError) {
+            this.#setDownload(entry.id, {
+              state: "failed",
+              code: error.code,
+              message: messageText(error.message, maxDownloadMessageLength),
+            });
+          } else if (!controller.signal.aborted) {
+            this.#log(`The download of ${entry.file} failed: ${String(error)}`);
+            this.#setDownload(entry.id, {
+              state: "failed",
+              code: errorCode.downloadFailed,
+              message: "The download failed in the server",
+            });
+          }
+        },
+      )
+      .finally(() => {
+        if (this.#download?.controller === controller) this.#download = undefined;
+      });
+  }
+
+  cancelDownload(id: string): void {
+    const entry = this.#entry(id);
+    if (this.#download?.id === entry.id) this.#download.controller.abort(new DownloadCancelled());
+  }
+
+  async deleteModel(id: string): Promise<void> {
+    const entry = this.#entry(id);
+    if (this.#loaded?.id === entry.id || this.#loading?.id === entry.id) {
+      if (this.#holds > 0) {
+        throw new MethodError(
+          errorCode.dictationBusy,
+          "The model is in use by a running dictation",
+        );
+      }
+      await this.#close(`its model ${entry.file} is deleted`);
+    }
+    this.cancelDownload(entry.id);
+    this.#files.remove(entry);
+    this.#setDownload(entry.id, { state: "absent" });
+  }
+
+  resetGpu(): void {
+    if (this.#gpuFailure === undefined) return;
+    forgetGpuFailure(this.#gpuPath);
+    this.#gpuFailure = undefined;
+    this.#log("The remembered GPU failure is forgotten, so the next load tries the GPU");
+    this.#emit();
+  }
+
+  /**
+   * Loads the chosen model when no model is loaded, and holds the engine until the hold is
+   * released. It rejects with a `MethodError` `not_found` when the model or the voice detection
+   * file is not downloaded, and with an `EngineError` when no device can load it.
+   */
+  async open(): Promise<DictationHold> {
+    this.#holds++;
+    this.#stopIdleTimer();
+    let loaded: Loaded;
+    try {
+      loaded = this.#loaded ?? (await this.#startLoading());
+    } catch (error) {
+      this.#release();
+      throw error;
+    }
+    let released = false;
+    const offer: ModelOffer = {
+      id: loaded.id,
+      liveText: loaded.liveText,
+      wordList: loaded.wordList,
+    };
+    return {
+      model: offer,
+      detectVoice: (pcm) => this.#call(() => this.#engine.detectVoice(pcm)),
+      resetVoice: () => this.#call(() => this.#engine.resetVoice()),
+      transcribe: (pcm, options) =>
+        this.#call(() => this.#engine.transcribe(pcm, options), { retryOnCpu: true }),
+      startPreview: () => this.#call(() => this.#engine.startPreview()),
+      feedPreview: (pcm) => this.#call(() => this.#engine.feedPreview(pcm)),
+      endPreview: () => this.#call(() => this.#engine.endPreview()),
+      release: () => {
+        if (released) return;
+        released = true;
+        this.#release();
+      },
+    };
+  }
+
+  /** Ends a download, keeping what it received, and the engine. */
+  async close(): Promise<void> {
+    this.#stopIdleTimer();
+    this.#download?.controller.abort(new Error("The server is stopping"));
+    await this.#engine.close();
+  }
+
+  #startLoading(): Promise<Loaded> {
+    if (this.#loading !== undefined) return this.#loading.promise;
+    const id = this.#settings.model;
+    const promise = this.#load(id).finally(() => {
+      this.#loading = undefined;
+    });
+    this.#loading = { id, promise };
+    return promise;
+  }
+
+  async #load(id: string): Promise<Loaded> {
+    const entry = this.#entry(id);
+    const voiceDetection = this.#options.list.voiceDetection;
+    const usable = (await this.#files.verify(entry)) && (await this.#files.verify(voiceDetection));
+    if (!usable) {
+      this.#setDownload(entry.id, this.#presence(entry));
+      throw new MethodError(errorCode.notFound, `The model ${entry.name} is not downloaded`);
+    }
+    return this.#loadOn(entry, await this.#chooseDevice());
+  }
+
+  async #chooseDevice(): Promise<EngineDevice> {
+    if (this.#settings.device === "cpu") return "cpu";
+    this.#setEngine({ state: "starting" });
+    try {
+      this.#system = await this.#engine.describe();
+    } catch (error) {
+      this.#setEngine({ state: "failed", message: engineMessage(error) });
+      throw error;
+    }
+    const gpu = this.#system.gpu;
+    if (gpu === null) return "cpu";
+    const failure = this.#gpuFailure;
+    const failed =
+      failure !== undefined &&
+      failure.device === gpu.id &&
+      failure.library === this.#system.library;
+    return failed ? "cpu" : "gpu";
+  }
+
+  async #loadOn(entry: ModelEntry, device: EngineDevice): Promise<Loaded> {
+    const paths = {
+      model: this.#files.path(entry),
+      voiceDetection: this.#files.path(this.#options.list.voiceDetection),
+    };
+    this.#loaded = undefined;
+    this.#setEngine({ state: "loading" });
+    let model;
+    try {
+      model = await this.#engine.load(paths, device);
+    } catch (error) {
+      if (device !== "gpu" || !(error instanceof EngineError)) {
+        this.#setEngine({ state: "failed", message: engineMessage(error) });
+        throw error;
+      }
+      this.#gpuFailed(error);
+      return this.#loadOn(entry, "cpu");
+    }
+    if (model.liveText !== entry.liveText || model.wordList !== entry.wordList) {
+      this.#log(
+        `The library reports that ${entry.file} has live text ${yesNo(model.liveText)} and a word list ${yesNo(model.wordList)}, where the model list says ${yesNo(entry.liveText)} and ${yesNo(entry.wordList)}`,
+      );
+    }
+    const offer = { liveText: model.liveText, wordList: model.wordList };
+    this.#offers.set(entry.id, offer);
+    const loaded = { id: entry.id, device: model.device, ...offer };
+    this.#loaded = loaded;
+    this.#setEngine({ state: "ready" });
+    return loaded;
+  }
+
+  async #call<T>(run: () => Promise<T>, options: { retryOnCpu?: boolean } = {}): Promise<T> {
+    this.#calls++;
+    try {
+      const loaded = this.#loaded;
+      try {
+        return await run();
+      } catch (error) {
+        if (loaded?.device !== "gpu" || !(error instanceof EngineError)) throw error;
+        this.#gpuFailed(error);
+        await this.#loadOn(this.#entry(loaded.id), "cpu");
+        if (!options.retryOnCpu) throw error;
+        return await run();
+      }
+    } finally {
+      this.#calls--;
+      this.#startIdleTimer();
+    }
+  }
+
+  #gpuFailed(error: EngineError): void {
+    const gpu = this.#system?.gpu;
+    if (gpu === undefined || gpu === null || this.#system === undefined) return;
+    const message = messageText(`The GPU failed: ${error.message}`, maxEngineMessageLength);
+    this.#gpuFailure = {
+      device: gpu.id,
+      library: this.#system.library,
+      at: new Date(this.#clock.now()).toISOString(),
+      message,
+    };
+    this.#log(`${message}. The CPU is used instead`);
+    try {
+      writeGpuFailure(this.#gpuPath, this.#gpuFailure);
+    } catch (writeError) {
+      this.#log(`Cannot remember the GPU failure in ${this.#gpuPath}: ${String(writeError)}`);
+    }
+    this.#emit();
+  }
+
+  #gpuState(): GpuState {
+    const failure = this.#gpuFailure;
+    const system = this.#system;
+    const applies =
+      failure !== undefined &&
+      (system === undefined ||
+        (system.gpu?.id === failure.device && system.library === failure.library));
+    if (failure !== undefined && applies) return { state: "failed", message: failure.message };
+    return system?.gpu === null ? { state: "none" } : { state: "available" };
+  }
+
+  #engineEnded(message: string): void {
+    this.#loaded = undefined;
+    this.#setEngine({ state: "failed", message: messageText(message, maxEngineMessageLength) });
+  }
+
+  #release(): void {
+    this.#holds--;
+    if (this.#holds === 0 && this.#closeOnRelease) {
+      this.#closeOnRelease = false;
+      void this.#close("the dictation settings changed");
+      return;
+    }
+    this.#startIdleTimer();
+  }
+
+  #startIdleTimer(): void {
+    this.#stopIdleTimer();
+    if (this.#holds > 0 || this.#calls > 0 || this.#engineState.state === "stopped") return;
+    this.#idleTimer = this.#clock.setTimeout(() => {
+      this.#idleTimer = undefined;
+      void this.#close("it was idle for 10 minutes");
+    }, idleCloseMs);
+  }
+
+  #stopIdleTimer(): void {
+    if (this.#idleTimer === undefined) return;
+    this.#clock.clearTimeout(this.#idleTimer);
+    this.#idleTimer = undefined;
+  }
+
+  async #close(reason: string): Promise<void> {
+    this.#stopIdleTimer();
+    this.#loaded = undefined;
+    this.#log(`Closing the speech engine: ${reason}`);
+    await this.#engine.close();
+    this.#setEngine({ state: "stopped" });
+  }
+
+  #entry(id: string): ModelEntry {
+    const entry = this.#options.list.models.find((model) => model.id === id);
+    if (entry === undefined) {
+      throw new MethodError(
+        errorCode.invalidParams,
+        `This server has no dictation model with the id ${id}`,
+      );
+    }
+    return entry;
+  }
+
+  #presence(entry: ModelEntry): ModelDownload {
+    const ready =
+      this.#files.isPresent(entry) && this.#files.isPresent(this.#options.list.voiceDetection);
+    return { state: ready ? "ready" : "absent" };
+  }
+
+  #setDownload(id: string, download: ModelDownload): void {
+    this.#downloads.set(id, download);
+    this.#emit();
+  }
+
+  #setEngine(state: EngineState): void {
+    this.#engineState = state;
+    this.#emit();
+  }
+
+  #emit(): void {
+    if (this.#listeners.size === 0) return;
+    const state = this.state();
+    for (const listener of this.#listeners) listener(state);
+  }
+}
+
+function engineMessage(error: unknown): string {
+  return messageText(
+    error instanceof Error ? error.message : String(error),
+    maxEngineMessageLength,
+  );
+}
+
+function yesNo(value: boolean): string {
+  return value ? "yes" : "no";
+}

@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   maxItemBytes,
@@ -744,8 +744,8 @@ describe("the production entry", () => {
       if (seen.has(file)) return;
       seen.add(file);
       const source = readFileSync(join(import.meta.dirname, file), "utf8");
-      for (const match of source.matchAll(/^import [^;]*? from "\.\/([^"]+)";$/gms))
-        visit(match[1] as string);
+      for (const match of source.matchAll(/^import [^;]*? from "(\.\.?\/[^"]+)";$/gms))
+        visit(join(dirname(file), match[1] as string));
     };
     visit("main.ts");
     expect(seen.has("cli.ts")).toBe(true);

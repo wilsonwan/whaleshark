@@ -3,6 +3,7 @@ import { encodeMessage, MessageReader, preamble, type Message } from "@whaleshar
 import { ServerConnection, type Clock } from "./connection.ts";
 import { Directory } from "./directory.ts";
 import type { FolderReader } from "./folders.ts";
+import { fakeDictation } from "./dictation/test-dictation.ts";
 import { createHandlers, type Handlers } from "./methods.ts";
 import { migrations } from "./migrations.ts";
 import type { AgentAdapter } from "./adapter.ts";
@@ -59,6 +60,7 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
       checkCacheMs,
       adapters: options.adapters ?? [],
       environment: serverEnvironmentReader,
+      dictation: fakeDictation,
       ...(options.reader ? { reader: options.reader } : {}),
       ...(options.clock ? { clock: options.clock } : {}),
     },
