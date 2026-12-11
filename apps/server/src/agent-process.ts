@@ -4,6 +4,7 @@ import { basename } from "node:path";
 import type { Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { AgentEnvironment } from "./agent-environment.ts";
+import type { AgentProcessRecorder } from "./agent-records.ts";
 import { isSystemError, osReason } from "./exit.ts";
 
 /** How long a closed agent has after `SIGTERM` before its process group gets `SIGKILL`. */
@@ -43,6 +44,8 @@ export interface AgentProcessOptions {
   sessionId: string;
   log: (line: string) => void;
   rawLog: (text: string) => void;
+  processes: AgentProcessRecorder;
+  onStderr?: (line: string) => void;
   /** Each piece of text the process writes to stdout, in order, decoded as UTF-8. */
   onOutput: (text: string) => void;
   /** Called once, when the process has ended and its output has been read. */
@@ -105,6 +108,17 @@ export class AgentProcess {
     let spawned = false;
     this.started = new Promise<void>((resolve, reject) => {
       child.once("spawn", () => {
+        try {
+          options.processes.add(this.pid as number);
+        } catch (error) {
+          killProcessGroup(this.pid as number);
+          reject(
+            new Error(
+              `Cannot start the agent ${basename(options.command)}: its process cannot be recorded: ${osReason(error)}`,
+            ),
+          );
+          return;
+        }
         spawned = true;
         log(`Started the agent process ${this.pid} for session ${sessionId}`);
         resolve();
@@ -125,7 +139,10 @@ export class AgentProcess {
     child.stdout?.setEncoding("utf8").on("data", (text: string) => options.onOutput(text));
     const stderr = new LineSplitter(
       maxStderrLine,
-      (line) => options.rawLog(`stderr: ${line}`),
+      (line) => {
+        options.rawLog(`stderr: ${line}`);
+        options.onStderr?.(line);
+      },
       () => options.rawLog("stderr: (a line over 64 KiB was left out)"),
     );
     child.stderr?.setEncoding("utf8").on("data", (text: string) => stderr.push(text));
@@ -144,6 +161,7 @@ export class AgentProcess {
         stderr.end();
         this.#hasEnded = true;
         if (spawned) {
+          options.processes.remove(this.pid as number);
           const exit = { code, signal };
           log(
             `The agent process ${this.pid} of session ${sessionId} ended with ${describeExit(exit)}`,

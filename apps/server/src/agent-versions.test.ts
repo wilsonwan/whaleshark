@@ -8,6 +8,7 @@ import {
   minimumVersions,
   parseVersion,
   readProgramVersion,
+  runProgram,
 } from "./agent-versions.ts";
 import { TestClock } from "./test-sessions.ts";
 
@@ -136,5 +137,65 @@ describe("compareVersions and formatVersion", () => {
 
   test("formats with dots", () => {
     expect(formatVersion(minimumVersions.claudecode)).toBe("2.1.341");
+  });
+});
+
+describe("runProgram", () => {
+  const env = { PATH: process.env.PATH ?? "/usr/bin:/bin" };
+
+  test("gives the exit code and stdout of a program that exits with an error", async () => {
+    const output = await runProgram({
+      command: script('echo "{}"; exit 3'),
+      args: [],
+      env,
+      cwd: folder,
+      clock: new TestClock(),
+    });
+    expect(output).toEqual({ code: 3, stdout: "{}\n" });
+  });
+
+  test("keeps at most 64 KiB of stdout", async () => {
+    const output = await runProgram({
+      command: script("head -c 200000 /dev/zero | tr '\\0' x"),
+      args: [],
+      env,
+      cwd: folder,
+      clock: new TestClock(),
+    });
+    expect(output?.stdout).toHaveLength(64 * 1024);
+  });
+
+  test("an aborted signal ends the program's group and gives undefined", async () => {
+    const pidFile = join(folder, "pid");
+    const controller = new AbortController();
+    const result = runProgram({
+      command: script(`echo $$ > ${pidFile}; exec sleep 30`),
+      args: [],
+      env,
+      cwd: folder,
+      clock: new TestClock(),
+      signal: controller.signal,
+    });
+    while (!existsSync(pidFile) || readFileSync(pidFile, "utf8") === "") {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    controller.abort();
+    expect(await result).toBeUndefined();
+    while (alive(pid)) await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+
+  test("a signal already aborted starts nothing", async () => {
+    const marker = join(folder, "ran");
+    const result = await runProgram({
+      command: script(`touch ${marker}`),
+      args: [],
+      env,
+      cwd: folder,
+      clock: new TestClock(),
+      signal: AbortSignal.abort(),
+    });
+    expect(result).toBeUndefined();
+    expect(existsSync(marker)).toBe(false);
   });
 });

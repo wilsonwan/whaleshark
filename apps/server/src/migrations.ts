@@ -86,6 +86,13 @@ export const migrations: readonly Migration[] = [
       db.exec("CREATE INDEX timeline_items_rev ON timeline_items (session_id, rev)");
     },
   },
+  {
+    number: 5,
+    name: "add the agent's reference to sessions",
+    run(db) {
+      db.exec("ALTER TABLE sessions ADD COLUMN agent_reference TEXT");
+    },
+  },
 ];
 
 /**

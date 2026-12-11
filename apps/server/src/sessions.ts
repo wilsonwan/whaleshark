@@ -12,6 +12,7 @@ import {
 import type { AdapterEvent, AdapterSession, AgentAdapter } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { describeExit } from "./agent-process.ts";
+import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Directory } from "./directory.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
@@ -63,6 +64,13 @@ function settlement(outcome: TurnOutcome): { turnEnd?: ItemContent; state: Sessi
   }
 }
 
+export const idleCloseMs = 15 * 60_000;
+
+const maxReferenceLength = 1024;
+
+export const conversationGoneText =
+  "The agent's earlier conversation could not be found. The next message starts a new conversation, without the earlier context.";
+
 /** How many dropped events of a session are logged one by one, in a turn or between two turns. */
 export const loggedDrops = 10;
 
@@ -92,6 +100,8 @@ export interface SessionsOptions {
    * written. The server's escalation logs it and exits with the code it calls for.
    */
   fail: (error: unknown) => void;
+  processes: AgentProcessRecorder;
+  idleCloseMs: number;
   clock?: SessionClock;
 }
 
@@ -117,6 +127,8 @@ interface Live {
   turn?: Turn;
   /** The events dropped in the running turn, or since the last turn ended. */
   drops: number;
+  referenceReported: boolean;
+  idleTimer?: unknown;
 }
 
 /**
@@ -184,15 +196,14 @@ export class Sessions {
     }
   }
 
-  /** Starts a session in a project with an agent. It starts no process. */
-  start(params: ParsedParams<"sessions.start">): Result<"sessions.start"> {
+  checkStart(params: ParsedParams<"sessions.start">): AgentAdapter {
     if (this.#options.projectFolder(params.project) === undefined) {
       throw new MethodError(
         errorCode.notFound,
         `No project has the id ${quote(params.project, 200)}`,
       );
     }
-    this.#adapter(params.agent);
+    const adapter = this.#adapter(params.agent);
     const { limit } = this.#options;
     if (this.#sessions.size >= limit) {
       throw new MethodError(
@@ -200,6 +211,12 @@ export class Sessions {
         `The server already holds ${limit} sessions, its most, so no session can be started`,
       );
     }
+    return adapter;
+  }
+
+  /** Starts a session in a project with an agent. It starts no process. */
+  start(params: ParsedParams<"sessions.start">): Result<"sessions.start"> {
+    this.checkStart(params);
     const now = this.#clock.now();
     const record: SessionRecord = {
       id: randomUUID(),
@@ -210,6 +227,7 @@ export class Sessions {
       created: now,
       lastActivity: now,
       seq: 0,
+      reference: undefined,
     };
     inTransaction(this.#options.db, () => this.#store.insertSession(record));
     const live = this.#live(record);
@@ -238,6 +256,7 @@ export class Sessions {
     }
     const now = this.#clock.now();
     const next: SessionRecord = { ...live.record, state: "working", lastActivity: now };
+    this.#cancelIdle(live);
     live.timeline.commit(() => {
       live.timeline.addUser(params.text, now);
       next.seq = live.timeline.seq;
@@ -321,6 +340,7 @@ export class Sessions {
       if (live.turn?.stop) this.#clock.clearTimeout(live.turn.stop.timer);
       this.#guard(() => live.timeline.flushAll());
       live.timeline.dispose();
+      this.#cancelIdle(live);
       this.#endDrops(live);
       live.generation++;
       if (live.adapter) closing.push(live.adapter.close());
@@ -345,7 +365,7 @@ export class Sessions {
       fail: this.#escalate,
       publish: (batch) => feed.publish(batch),
     });
-    return { record, timeline, feed, generation: 0, drops: 0 };
+    return { record, timeline, feed, generation: 0, drops: 0, referenceReported: false };
   }
 
   #get(id: string): Live {
@@ -375,6 +395,7 @@ export class Sessions {
       let opened = live.adapter;
       if (opened === undefined) {
         const generation = ++live.generation;
+        live.referenceReported = false;
         const folder = this.#options.projectFolder(live.record.project);
         if (folder === undefined) throw new Error("The session's project no longer exists");
         const { id } = live.record;
@@ -383,6 +404,7 @@ export class Sessions {
         const opening = adapter.open({
           sessionId: id,
           folder,
+          reference: live.record.reference,
           report: (event) => this.#report(live, generation, event),
           drop: (reason) => {
             if (!this.#closed && generation === live.generation) this.#drop(live, reason);
@@ -390,6 +412,7 @@ export class Sessions {
           rawLog: (line) => this.#options.rawLog.write(id, line),
           log: this.#options.log,
           env,
+          processes: this.#options.processes,
         });
         live.opening = opening.then(
           (value) => value,
@@ -433,6 +456,7 @@ export class Sessions {
     const turn = live.turn;
     switch (event.type) {
       case "exited": {
+        this.#cancelIdle(live);
         live.adapter = undefined;
         live.generation++;
         if (turn) {
@@ -455,6 +479,26 @@ export class Sessions {
           kind: event.outcome === "interrupted" ? "interrupted" : "done",
         });
       }
+      case "reference":
+        return this.#storeReference(live, event.reference);
+      case "conversation-gone": {
+        const { adapter } = live;
+        this.#cancelIdle(live);
+        live.adapter = undefined;
+        live.generation++;
+        try {
+          if (live.record.reference !== undefined) this.#changeReference(live, undefined);
+          if (turn) {
+            this.#settle(
+              live,
+              turn.stop ? { kind: "stopped" } : { kind: "failed", error: conversationGoneText },
+            );
+          }
+        } finally {
+          void adapter?.close();
+        }
+        return;
+      }
       case "item-added":
       case "item-changed":
       case "text-appended": {
@@ -472,6 +516,33 @@ export class Sessions {
       }
       default:
         return this.#drop(live, "an event of an unknown type");
+    }
+  }
+
+  #storeReference(live: Live, reference: unknown): void {
+    if (live.referenceReported)
+      return this.#drop(live, "a second reference from one agent session");
+    if (
+      typeof reference !== "string" ||
+      reference.length === 0 ||
+      reference.length > 2 * maxReferenceLength ||
+      (reference.match(/./gsu)?.length ?? 0) > maxReferenceLength
+    ) {
+      return this.#drop(live, "a reference that is not 1 to 1,024 characters of text");
+    }
+    live.referenceReported = true;
+    if (reference === live.record.reference) return;
+    this.#changeReference(live, reference);
+    this.#options.log(`Stored the agent's reference for session ${live.record.id}`);
+  }
+
+  #changeReference(live: Live, reference: string | undefined): void {
+    inTransaction(this.#options.db, () => this.#store.setReference(live.record.id, reference));
+    live.record = { ...live.record, reference };
+    if (reference === undefined) {
+      this.#options.log(
+        `Cleared the agent's reference for session ${live.record.id}: the agent could not find its conversation`,
+      );
     }
   }
 
@@ -518,6 +589,32 @@ export class Sessions {
     this.#options.fail(error);
   };
 
+  #startIdle(live: Live): void {
+    this.#cancelIdle(live);
+    live.idleTimer = this.#clock.setTimeout(
+      () => this.#guard(() => this.#closeIdle(live)),
+      this.#options.idleCloseMs,
+    );
+  }
+
+  #cancelIdle(live: Live): void {
+    if (live.idleTimer === undefined) return;
+    this.#clock.clearTimeout(live.idleTimer);
+    live.idleTimer = undefined;
+  }
+
+  #closeIdle(live: Live): void {
+    live.idleTimer = undefined;
+    const adapter = live.adapter;
+    if (this.#closed || adapter === undefined) return;
+    this.#options.log(
+      `Closed the agent of session ${live.record.id}: it was idle after its turn ended`,
+    );
+    live.adapter = undefined;
+    live.generation++;
+    void adapter.close();
+  }
+
   #stopTimedOut(live: Live, turn: Turn): void {
     this.#guard(() => this.#closeLate(live, turn));
   }
@@ -556,6 +653,7 @@ export class Sessions {
     live.record = next;
     this.#endDrops(live);
     this.#put(live);
+    if (live.adapter !== undefined && !this.#closed) this.#startIdle(live);
     turn.stop?.resolve();
   }
 

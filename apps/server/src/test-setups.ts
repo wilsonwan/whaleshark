@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { systemHostName, type HostNameSetup } from "./machine.ts";
 import type { AgentAdapter } from "./adapter.ts";
+import { checkCacheMs } from "./agent-checks.ts";
 import { serverEnvironmentReader } from "./agent-environment.ts";
 import { claudeCodeAdapter, type ClaudeCodeProgram } from "./claude-code.ts";
 import { fakeAdapter } from "./fake-agent.ts";
@@ -17,7 +18,7 @@ import {
 import { migrations, type Migration } from "./migrations.ts";
 import { maxProjects } from "./projects.ts";
 import type { ServerSetup } from "./server.ts";
-import { maxSessions } from "./sessions.ts";
+import { idleCloseMs, maxSessions } from "./sessions.ts";
 import {
   editorAdapter,
   loudAdapter,
@@ -39,6 +40,8 @@ const realHandlers = (parts: ServerParts): Handlers =>
   createHandlers(parts, {
     maxProjects,
     maxSessions,
+    idleCloseMs,
+    checkCacheMs,
     adapters: [],
     environment: serverEnvironmentReader,
   });
@@ -51,9 +54,13 @@ export const standInVersion = "2.1.345";
 /** A version older than the minimum, which the `claude-code-old` setup's stand-in reports. */
 export const oldStandInVersion = "2.1.300";
 
-/** The stand-in, as a program for the Claude Code adapter, reporting the given version. */
-export function standIn(version: string): ClaudeCodeProgram {
-  return { command: process.execPath, args: ["--disable-sigusr1", standInPath, version] };
+export type StandInAuthStatus = "signed-out" | "unreadable" | "hang";
+
+export function standIn(version: string, authStatus?: StandInAuthStatus): ClaudeCodeProgram {
+  return {
+    command: process.execPath,
+    args: ["--disable-sigusr1", standInPath, version, ...(authStatus ? [authStatus] : [])],
+  };
 }
 
 /** The agents the session setups offer. */
@@ -67,11 +74,19 @@ export const testAgents: readonly AgentAdapter[] = [
   strayAdapter,
 ];
 
+export const shortIdleMs = 300;
+
+export const shortCheckCacheMs = 300;
+
 /** How many pages the database of the `full-disk` setup can grow by. */
 export const fullDiskPages = 64;
 
 /** The smaller limit on sessions of the `few-sessions` setup. */
 export const fewSessions = 3;
+
+const noAgents = () => {
+  throw new Error("This test setup offers no agents");
+};
 
 const noSessions = () => {
   throw new Error("This test setup has no sessions table");
@@ -93,6 +108,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => ({
   "folders.list": noProjects,
   "projects.add": noProjects,
   "projects.rename": noProjects,
+  "agents.list": noAgents,
   "sessions.start": noSessions,
   "sessions.send": noSessions,
   "sessions.stop": noSessions,
@@ -111,6 +127,7 @@ const projectOnlyHandlers = (parts: ServerParts): Handlers => {
   return {
     ...directoryHandlers(parts.directory),
     ...handlers,
+    "agents.list": noAgents,
     "sessions.start": noSessions,
     "sessions.send": noSessions,
     "sessions.stop": noSessions,
@@ -223,18 +240,38 @@ function rapidHostName(): HostNameSetup {
   };
 }
 
-function onlyClaudeCode(locate: () => ClaudeCodeProgram | undefined): ServerSetup {
+export function programChangedFile(dataDir: string): string {
+  return join(dirname(dataDir), "program-changed");
+}
+
+function onlyClaudeCode(
+  locateIn: (dataDir: string) => () => ClaudeCodeProgram | undefined,
+  cacheMs = checkCacheMs,
+): ServerSetup {
   return {
     migrations,
     handlers: (parts) =>
       createHandlers(parts, {
         maxProjects,
         maxSessions,
-        adapters: [claudeCodeAdapter({ locate })],
+        idleCloseMs,
+        checkCacheMs: cacheMs,
+        adapters: [claudeCodeAdapter({ locate: locateIn(parts.dataDir) })],
         environment: serverEnvironmentReader,
       }),
     hostName: systemHostName,
   };
+}
+
+function onlyClaudeCodeChanging(
+  changed: () => ClaudeCodeProgram | undefined,
+  cacheMs?: number,
+): ServerSetup {
+  return onlyClaudeCode(
+    (dataDir) => () =>
+      existsSync(programChangedFile(dataDir)) ? changed() : standIn(standInVersion),
+    cacheMs,
+  );
 }
 
 export const testSetups: Record<string, ServerSetup> = {
@@ -283,6 +320,8 @@ export const testSetups: Record<string, ServerSetup> = {
       createHandlers(parts, {
         maxProjects: fewProjects,
         maxSessions,
+        idleCloseMs,
+        checkCacheMs,
         adapters: [],
         environment: serverEnvironmentReader,
       }),
@@ -301,9 +340,44 @@ export const testSetups: Record<string, ServerSetup> = {
       createHandlers(parts, {
         maxProjects,
         maxSessions,
+        idleCloseMs,
+        checkCacheMs,
         adapters: testAgents,
         environment: serverEnvironmentReader,
       }),
+    hostName: systemHostName,
+  },
+  idle: {
+    migrations,
+    handlers: (parts) =>
+      createHandlers(parts, {
+        maxProjects,
+        maxSessions,
+        idleCloseMs: shortIdleMs,
+        checkCacheMs,
+        adapters: testAgents,
+        environment: serverEnvironmentReader,
+      }),
+    hostName: systemHostName,
+  },
+  "gone-references": {
+    migrations,
+    handlers: (parts) => {
+      parts.db.exec("UPDATE sessions SET agent_reference = 'gone-' || id");
+      return createHandlers(parts, {
+        maxProjects,
+        maxSessions,
+        idleCloseMs,
+        checkCacheMs,
+        adapters: testAgents,
+        environment: serverEnvironmentReader,
+      });
+    },
+    hostName: systemHostName,
+  },
+  "real-four": {
+    migrations: migrations.slice(0, 4),
+    handlers: projectOnlyHandlers,
     hostName: systemHostName,
   },
   // The same, on a database that can grow by only 64 pages: a disk that fills while a turn runs.
@@ -313,6 +387,8 @@ export const testSetups: Record<string, ServerSetup> = {
       const handlers = createHandlers(parts, {
         maxProjects,
         maxSessions,
+        idleCloseMs,
+        checkCacheMs,
         adapters: testAgents,
         environment: serverEnvironmentReader,
       });
@@ -331,12 +407,26 @@ export const testSetups: Record<string, ServerSetup> = {
       createHandlers(parts, {
         maxProjects,
         maxSessions: fewSessions,
+        idleCloseMs,
+        checkCacheMs,
         adapters: testAgents,
         environment: serverEnvironmentReader,
       }),
     hostName: systemHostName,
   },
-  "claude-code-missing": onlyClaudeCode(() => undefined),
-  "claude-code-old": onlyClaudeCode(() => standIn(oldStandInVersion)),
-  "claude-code-unreadable": onlyClaudeCode(() => standIn("unreadable")),
+  "claude-code-missing": onlyClaudeCode(() => () => undefined),
+  "claude-code-old": onlyClaudeCode(() => () => standIn(oldStandInVersion)),
+  "claude-code-unreadable": onlyClaudeCode(() => () => standIn("unreadable")),
+  "claude-code-signed-out": onlyClaudeCode(() => () => standIn(standInVersion, "signed-out")),
+  "claude-code-unreadable-status": onlyClaudeCode(
+    () => () => standIn(standInVersion, "unreadable"),
+  ),
+  "claude-code-hanging-status": onlyClaudeCode(() => () => standIn(standInVersion, "hang")),
+  "claude-code-missing-later": onlyClaudeCodeChanging(() => undefined),
+  "claude-code-missing-later-short-cache": onlyClaudeCodeChanging(
+    () => undefined,
+    shortCheckCacheMs,
+  ),
+  "claude-code-old-later": onlyClaudeCodeChanging(() => standIn(oldStandInVersion)),
+  "claude-code-unreadable-later": onlyClaudeCodeChanging(() => standIn("unreadable")),
 };

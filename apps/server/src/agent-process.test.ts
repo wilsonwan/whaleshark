@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import {
   checkFolder,
   AgentProcess,
@@ -13,6 +13,8 @@ import {
   type AgentProcessOptions,
   type ProcessExit,
 } from "./agent-process.ts";
+import type { AgentProcessRecorder } from "./agent-records.ts";
+import { MemoryProcesses } from "./test-sessions.ts";
 
 let folder: string;
 
@@ -36,6 +38,7 @@ test("the process starts with the environment it is given, and nothing of the se
     sessionId: "s",
     log: () => {},
     rawLog: () => {},
+    processes: new MemoryProcesses(),
     onOutput: (text) => (output += text),
     onExit: () => ended(),
   });
@@ -43,7 +46,7 @@ test("the process starts with the environment it is given, and nothing of the se
   expect(JSON.parse(output)).toEqual({ ONLY_THIS: "yes" });
 });
 
-function recording(args: string[]) {
+function recording(args: string[], processes: AgentProcessRecorder = new MemoryProcesses()) {
   const record = { output: "", exits: [] as ProcessExit[], raw: [] as string[] };
   let ended = () => {};
   const done = new Promise<void>((resolve) => (ended = resolve));
@@ -55,6 +58,7 @@ function recording(args: string[]) {
     sessionId: "s",
     log: () => {},
     rawLog: (text) => record.raw.push(text),
+    processes,
     onOutput: (text) => (record.output += text),
     onExit: (exit) => {
       record.exits.push(exit);
@@ -85,6 +89,53 @@ test("a process that cannot be started rejects `started`, reports no exit, and c
   await expect(agent.started).rejects.toThrow(/^Cannot start the agent does-not-exist: /);
   expect(agent.pid).toBeUndefined();
   await agent.close();
+  expect(record.exits).toEqual([]);
+});
+
+test("a started process has a record while it runs, and none once its exit is reported", async () => {
+  const processes = new MemoryProcesses();
+  const seen: boolean[] = [];
+  const { options, done } = recording(
+    ["-e", "process.stdin.on('end', () => {}); process.stdin.resume()"],
+    processes,
+  );
+  const agent = spawnAgentProcess({
+    ...options,
+    onExit: (exit) => {
+      seen.push(processes.pids.has(agent.pid as number));
+      options.onExit(exit);
+    },
+  });
+  await agent.started;
+  expect(processes.pids).toEqual(new Set([agent.pid]));
+  agent.stdin.end();
+  await done;
+  expect(seen).toEqual([false]);
+  expect(processes.pids.size).toBe(0);
+});
+
+test("a recorder that throws makes `started` reject, ends the process and reports no exit", async () => {
+  const added: number[] = [];
+  const processes: AgentProcessRecorder = {
+    add: (pid) => {
+      added.push(pid);
+      throw new Error("no space left");
+    },
+    remove: () => {
+      throw new Error("must not be called");
+    },
+  };
+  const { options, record } = recording(["-e", "setTimeout(() => {}, 60000)"], processes);
+  const agent = spawnAgentProcess(options);
+  await expect(agent.started).rejects.toThrow(
+    /^Cannot start the agent node: its process cannot be recorded: no space left$/,
+  );
+  try {
+    await vi.waitFor(() => expect(() => process.kill(agent.pid as number, 0)).toThrow(/ESRCH/));
+  } finally {
+    await agent.close();
+  }
+  expect(added).toEqual([agent.pid]);
   expect(record.exits).toEqual([]);
 });
 

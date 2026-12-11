@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -6,6 +7,7 @@ import {
   query,
   type Options,
   type Query,
+  type SDKMessage,
   type SDKUserMessage,
   type SpawnedProcess,
   type SpawnOptions,
@@ -26,6 +28,7 @@ import {
   formatVersion,
   minimumVersions,
   readProgramVersion,
+  runProgram,
 } from "./agent-versions.ts";
 import { ClaudeCodeMapping } from "./claude-code-mapping.ts";
 import { cutString } from "./item-size.ts";
@@ -53,12 +56,31 @@ export const notInstalledText =
 export const unreadableVersionText =
   "Whaleshark could not read the version of Claude Code, so it did not start it. Check that Claude Code runs, then send the message again.";
 
+export const missingMessage =
+  "Claude Code is not installed on this machine. Install it, then check again.";
+export const unreadableVersionMessage =
+  "Whaleshark could not read the version of Claude Code. Check that Claude Code runs, then check again.";
+export const signedOutMessage =
+  "You are not signed in to Claude Code. Sign in to Claude Code in a terminal, then check again.";
+export const unreadableStatusMessage =
+  "Whaleshark could not tell whether you are signed in to Claude Code. Check that `claude auth status` runs, then check again.";
+
+export function outdatedMessage(found: string, minimum: string): string {
+  return `Claude Code ${found} is older than ${minimum}, the oldest version Whaleshark supports. Update Claude Code, then check again.`;
+}
+
 export function tooOldText(found: string, minimum: string): string {
   return `Claude Code ${found} is older than ${minimum}, the oldest version Whaleshark supports. Update Claude Code, then send the message again.`;
 }
 
 /** Claude Code reads this variable: when set, it turns off background commands and subagents. */
 const backgroundTasksVariable = "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS";
+
+/**
+ * Claude Code 2.1.345 writes this to stderr, followed by the id, and exits 1 when `--resume` names a
+ * conversation it cannot find.
+ */
+const conversationGoneLine = "No conversation found with session ID:";
 
 const maxLine = 8 * 1024 * 1024;
 
@@ -105,7 +127,47 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
       );
       return new ClaudeCodeSession(open, program, clock);
     },
+    async check({ env, signal }) {
+      const program = options.locate(env);
+      if (program === undefined)
+        return { state: "missing", version: null, message: missingMessage };
+      const cwd = env.HOME !== undefined && isAbsolute(env.HOME) ? env.HOME : homedir();
+      const run = { command: program.command, env, cwd, clock, signal };
+      const version = await readProgramVersion({ ...run, args: program.args });
+      if (version === undefined) {
+        return { state: "unknown", version: null, message: unreadableVersionMessage };
+      }
+      const found = formatVersion(version);
+      const minimum = formatVersion(minimumVersions.claudecode);
+      if (compareVersions(version, minimumVersions.claudecode) < 0) {
+        return { state: "outdated", version: found, message: outdatedMessage(found, minimum) };
+      }
+      const output = await runProgram({
+        ...run,
+        args: [...program.args, "auth", "status", "--json"],
+      });
+      const signedIn = output === undefined ? undefined : readSignedIn(output.stdout);
+      if (signedIn === undefined) {
+        return { state: "unknown", version: found, message: unreadableStatusMessage };
+      }
+      return signedIn
+        ? { state: "ready", version: found }
+        : { state: "signed-out", version: found, message: signedOutMessage };
+    },
   };
+}
+
+/** The `loggedIn` field of `claude auth status --json`, the only part of its output that is read. */
+export function readSignedIn(stdout: string): boolean | undefined {
+  let status: unknown;
+  try {
+    status = JSON.parse(stdout);
+  } catch {
+    return undefined;
+  }
+  if (typeof status !== "object" || status === null) return undefined;
+  const { loggedIn } = status as { loggedIn?: unknown };
+  return typeof loggedIn === "boolean" ? loggedIn : undefined;
 }
 
 class UserMessages implements AsyncIterable<SDKUserMessage> {
@@ -258,6 +320,9 @@ class ClaudeCodeSession implements AdapterSession {
   #closing: Promise<void> | undefined;
   #loopEnded = false;
   #abandoned = false;
+  #conversation: string;
+  #referenceReported = false;
+  #gone = false;
   #exitReported = false;
   #draining = false;
   #finished: Promise<void>;
@@ -280,7 +345,10 @@ class ClaudeCodeSession implements AdapterSession {
       init: (version) =>
         open.log(`Claude Code in session ${open.sessionId} reports version ${quote(version, 40)}`),
     });
-    const environment = { ...open.env, [backgroundTasksVariable]: "1" };
+    // Claude Code reads CLAUDE_CODE_RESUME_INTERRUPTED_TURN to re-run an interrupted turn by itself.
+    const { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: _rerun, ...inherited } = open.env;
+    const environment = { ...inherited, [backgroundTasksVariable]: "1" };
+    this.#conversation = open.reference ?? randomUUID();
     const options: Options = {
       cwd: open.folder,
       pathToClaudeCodeExecutable: program.command,
@@ -293,6 +361,9 @@ class ClaudeCodeSession implements AdapterSession {
       extraArgs: { "thinking-display": "summarized" },
       systemPrompt: { type: "preset", preset: "claude_code" },
       settingSources: ["user", "project", "local"],
+      ...(open.reference === undefined
+        ? { sessionId: this.#conversation }
+        : { resume: this.#conversation }),
       spawnClaudeCodeProcess: (spawn) => this.#spawn(program, environment, spawn),
     };
     this.#query = query({ prompt: this.#input, options });
@@ -343,6 +414,8 @@ class ClaudeCodeSession implements AdapterSession {
       sessionId: open.sessionId,
       log: open.log,
       rawLog: (text) => this.#writeRaw(text),
+      processes: open.processes,
+      onStderr: (line) => this.#stderrLine(line),
       onOutput: (text) => this.#lines.push(text),
       onExit: (exit) => this.#processEnded(exit),
     });
@@ -351,6 +424,12 @@ class ClaudeCodeSession implements AdapterSession {
     this.#process = sdkProcess;
     agent.started.catch((error: unknown) => sdkProcess.failToStart(toError(error)));
     return sdkProcess;
+  }
+
+  #stderrLine(line: string): void {
+    if (this.#gone || !line.startsWith(conversationGoneLine)) return;
+    this.#report({ type: "conversation-gone" });
+    this.#gone = true;
   }
 
   #processEnded(exit: ProcessExit): void {
@@ -371,6 +450,7 @@ class ClaudeCodeSession implements AdapterSession {
     try {
       for await (const message of this.#query) {
         if (this.#abandoned) break;
+        this.#reportReference(message);
         this.#mapping.message(message);
       }
     } catch (error) {
@@ -379,6 +459,15 @@ class ClaudeCodeSession implements AdapterSession {
     this.#loopEnded = true;
     await this.#agent?.close();
     this.#reportExited();
+  }
+
+  /** By its first main-thread stream event or reply, Claude Code has written the user's message to its transcript. */
+  #reportReference(message: SDKMessage): void {
+    if (this.#referenceReported) return;
+    if (message.type !== "stream_event" && message.type !== "assistant") return;
+    if (message.parent_tool_use_id != null || message.session_id !== this.#conversation) return;
+    this.#referenceReported = true;
+    this.#report({ type: "reference", reference: this.#conversation });
   }
 
   #queryFailed(error: unknown): void {
@@ -398,7 +487,7 @@ class ClaudeCodeSession implements AdapterSession {
   }
 
   #report(event: AdapterEvent): void {
-    if (this.#closed || this.#abandoned) return;
+    if (this.#closed || this.#abandoned || this.#gone) return;
     if (event.type === "turn-ended") this.#turnRunning = false;
     this.#open.report(event);
   }

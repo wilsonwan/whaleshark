@@ -22,6 +22,7 @@ export interface Player {
   exit(code: number): Promise<never>;
   /** A key no other item of the session has. */
   key(): string;
+  reference: string | undefined;
 }
 
 export type Script = (player: Player) => Promise<void>;
@@ -394,6 +395,11 @@ export const scripts: Record<string, Script> = {
     await command.append("Compiling...\n");
     await player.sleep(50);
     await player.exit(1);
+  },
+
+  async recall(player) {
+    await Item.add(player, agent(`Opened with the reference ${player.reference ?? "none"}`, false));
+    await player.emit(done);
   },
 
   async exit(player) {

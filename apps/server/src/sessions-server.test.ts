@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -7,7 +8,7 @@ import {
   type SessionState,
   type TimelineItem,
 } from "@whaleshark/protocol";
-import { describe, expect, test, vi } from "vite-plus/test";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import {
   closingMessage,
   defaultChanges,
@@ -16,6 +17,7 @@ import {
   largeMessageText,
   largeOutputText,
 } from "./fake-scripts.ts";
+import { parseProcessStat } from "./agent-records.ts";
 import { claudeCodeId } from "./claude-code.ts";
 import { latestVersion, migrations } from "./migrations.ts";
 import { maxRawLogBytes } from "./raw-log.ts";
@@ -715,10 +717,10 @@ describe("the production entry", () => {
     client.close();
     await stop(test);
 
-    const production = await start("production");
+    const production = await start("production", { PATH: "/usr/bin:/bin" });
     client = await connect();
-    const claude = await client.client.call("sessions.start", { project, agent: claudeCodeId });
-    expect(claude.session.data).toMatchObject({ agent: claudeCodeId, state: "idle" });
+    const { agents } = await client.client.call("agents.list", {});
+    expect(agents.map((agent) => agent.id)).toEqual([claudeCodeId]);
     expect(await refusal(client.client.call("sessions.start", { project, agent: "fake" }))).toEqual(
       {
         code: "unknown_agent",
@@ -782,7 +784,7 @@ describe("migrations 3 and 4", () => {
 
     const server = await start();
     expect(version(dbPath)).toBe(latestVersion(migrations));
-    expect(latestVersion(migrations)).toBe(4);
+    expect(latestVersion(migrations)).toBe(5);
     const backups = readdirSync(join(dataDir, "backups"));
     expect(backups).toEqual([expect.stringMatching(/^server-v2-\d{8}T\d{6}Z\.db$/)]);
     expect(version(join(dataDir, "backups", backups[0] ?? ""))).toBe(2);
@@ -805,5 +807,65 @@ describe("migrations 3 and 4", () => {
     const session = await startSession(client, "fake", project);
     expect(await turn(client, session, "silent")).toBe("done");
     expect(existsSync(join(folder, ".whaleshark"))).toBe(false);
+  });
+});
+
+describe("agent processes left by a killed server", () => {
+  const leftovers: ChildProcess[] = [];
+
+  afterEach(() => {
+    for (const child of leftovers.splice(0)) {
+      if (child.pid !== undefined) {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {}
+      }
+    }
+  });
+
+  function leftBehind(): {
+    child: ChildProcess;
+    pid: number;
+    start: string;
+    exited: Promise<void>;
+  } {
+    const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], {
+      detached: true,
+      stdio: "ignore",
+    });
+    leftovers.push(child);
+    const pid = child.pid as number;
+    const start = (parseProcessStat(readFileSync(`/proc/${pid}/stat`, "utf8")) as { start: string })
+      .start;
+    const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+    return { child, pid, start, exited };
+  }
+
+  function writeRecord(pid: number, start: string): string {
+    const records = join(dataDir, "agents");
+    mkdirSync(records, { recursive: true, mode: 0o700 });
+    const file = join(records, String(pid));
+    writeFileSync(file, JSON.stringify({ pid, group: pid, start }), { mode: 0o600 });
+    return file;
+  }
+
+  test("a process with the recorded start time is ended at start, and its record removed", async () => {
+    const left = leftBehind();
+    const file = writeRecord(left.pid, left.start);
+    const server = await start();
+    await withTimeout(left.exited, 10_000, "the left process to end");
+    expect(server.stderr()).toContain(
+      `Ended the agent process group ${left.pid} that an earlier server left running`,
+    );
+    expect(existsSync(file)).toBe(false);
+  });
+
+  test("a process with another start time is left alone, and its record removed", async () => {
+    const left = leftBehind();
+    const file = writeRecord(left.pid, `${left.start}0`);
+    const server = await start();
+    expect(server.stderr()).not.toContain("left running");
+    expect(existsSync(file)).toBe(false);
+    expect(() => process.kill(left.pid, 0)).not.toThrow();
   });
 });

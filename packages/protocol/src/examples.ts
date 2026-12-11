@@ -177,6 +177,47 @@ const projectsRename = {
   result: [{ project: { id: apiId, name: "API server", path: "/home/ada/code/api" } }],
 };
 
+const agentsList = {
+  params: [{}],
+  result: [
+    {
+      agents: [
+        { id: "claudecode", name: "Claude Code", state: "ready", version: "2.1.4", message: null },
+        {
+          id: "codex",
+          name: "Codex",
+          state: "missing",
+          version: null,
+          message: "Codex is not installed on this machine. Install it, then try again.",
+        },
+        {
+          id: "gemini",
+          name: "Gemini",
+          state: "outdated",
+          version: "0.3.0",
+          message:
+            "Gemini 0.3.0 is older than the oldest version this server supports, 0.4.0. Update it, then try again.",
+        },
+        {
+          id: "opencode",
+          name: "OpenCode",
+          state: "signed-out",
+          version: "1.2.0",
+          message: "No one is signed in to OpenCode. Sign in to OpenCode, then try again.",
+        },
+        {
+          id: "fake",
+          name: "Fake agent",
+          state: "unknown",
+          version: null,
+          message:
+            "The check of the Fake agent did not finish in 10 seconds. Try again in a moment.",
+        },
+      ],
+    },
+  ],
+};
+
 /** Example params and results of `sessions.start`. */
 const sessionsStart = {
   params: [{ project: apiId, agent: "fake" }],
@@ -616,6 +657,11 @@ const sessionRefusals = [
     "invalid_params",
     "Invalid params for timeline.subscribe at params.cursor.epoch: expected 1 to 100 characters",
   ),
+  refusal(
+    408,
+    "agent_unavailable",
+    "Codex is not installed on this machine. Install it, then try again.",
+  ),
 ];
 
 function requests(method: MethodName, firstId: number, params: readonly unknown[]) {
@@ -663,6 +709,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("folders.list", 200, foldersList.params),
     ...requests("projects.add", 220, projectsAdd.params),
     ...requests("projects.rename", 240, projectsRename.params),
+    ...requests("agents.list", 250, agentsList.params),
     ...requests("sessions.start", 260, sessionsStart.params),
     ...requests("sessions.send", 270, sessionsSend.params),
     ...requests("sessions.stop", 280, sessionsStop.params),
@@ -680,6 +727,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(200, foldersList.result),
     ...replies(220, projectsAdd.result),
     ...replies(240, projectsRename.result),
+    ...replies(250, agentsList.result),
     ...replies(260, sessionsStart.result),
     ...replies(270, sessionsSend.result),
     ...replies(280, sessionsStop.result),
@@ -746,6 +794,7 @@ export const methodExamples: Record<
   "folders.list": foldersList,
   "projects.add": projectsAdd,
   "projects.rename": projectsRename,
+  "agents.list": agentsList,
   "sessions.start": sessionsStart,
   "sessions.send": sessionsSend,
   "sessions.stop": sessionsStop,

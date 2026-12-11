@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { agentsListParamsSchema, agentsListResultSchema } from "./agents.ts";
 import {
   directoryChangedSchema,
   directorySubscribeParamsSchema,
@@ -43,6 +44,8 @@ export interface MethodSpec {
 export const methods = {
   /** Checks that the connection is alive and that the server answers. */
   ping: { params: z.object({}), result: z.object({}) },
+  /** Lists the agents the server offers, and whether each can start a session now. */
+  "agents.list": { params: agentsListParamsSchema, result: agentsListResultSchema },
   /**
    * Gives a snapshot of the directory, or what changed since the client's cursor, and starts
    * sending every later change as a `directory.changed` event.

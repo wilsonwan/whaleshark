@@ -12,6 +12,7 @@ import {
   ServerLog,
   checkEdit,
   checkReply,
+  checkResume,
   checkStop,
   checkTools,
   claudeCodeVersionFromLog,
@@ -20,6 +21,7 @@ import {
   prompts,
   readRawLog,
   runChecks,
+  runResumeCheck,
   sdkVersionFrom,
   summariseOrder,
   tallyDropped,
@@ -319,6 +321,23 @@ describe("the checks of each turn", () => {
     expect(checkReply([agent("ok")], "working").passed).toBe(false);
   });
 
+  test("a resume passes when an agent item holds the word ok, in any case and with punctuation", () => {
+    expect(checkResume([agent("ok")], "done").passed).toBe(true);
+    expect(checkResume([agent("OK.")], "done").passed).toBe(true);
+  });
+
+  test("a resume fails with no agent item, or with okay, which is not the word ok", () => {
+    expect(checkResume([], "done").reason).toContain("no agent item holding the word ok");
+    expect(checkResume([agent("okay")], "done").passed).toBe(false);
+    expect(checkResume([readTool(), agent("Hello")], "done").passed).toBe(false);
+  });
+
+  test("a resume fails when the state is not done, naming the failed turn's error", () => {
+    expect(checkResume([agent("ok")], "working").passed).toBe(false);
+    const result = checkResume([turnEnd("failed")], "error");
+    expect(result.reason).toContain("the turn failed: Not logged in");
+  });
+
   test("tools pass with a done read and a done command", () => {
     expect(checkTools([readTool(), commandTool(), agent("ok")], "done").passed).toBe(true);
   });
@@ -411,7 +430,12 @@ type Turn = (turn: {
   setState: (state: SessionState) => void;
 }) => void;
 
-function fakeServer(turns: readonly Turn[]): Fake {
+interface Earlier {
+  state: SessionState;
+  items: TimelineItem[];
+}
+
+function fakeServer(turns: readonly Turn[], earlier?: Earlier): Fake {
   const view = new CheckView();
   const sent: string[] = [];
   const stops: { atText: string }[] = [];
@@ -421,14 +445,19 @@ function fakeServer(turns: readonly Turn[]): Fake {
   const call = async (method: string, params: Record<string, unknown>) => {
     switch (method) {
       case "directory.subscribe":
-        return { epoch: "e", seq: 0, reset: true, entities: [] };
+        return {
+          epoch: "e",
+          seq: 0,
+          reset: true,
+          entities: earlier ? [session(1, earlier.state)] : [],
+        };
       case "projects.add":
         return { project: { id: "p1", name: "project", path: String(params.path) } };
       case "sessions.start":
         view.applyEntities([session(1, "idle")]);
         return { session: { id: "s1", data: session(1, "idle").data } };
       case "timeline.subscribe":
-        return { epoch: "e", seq: 0, reset: true, items: [], older: false };
+        return { epoch: "e", seq: 0, reset: true, items: earlier?.items ?? [], older: false };
       case "sessions.send": {
         sent.push(String(params.text));
         setState("working");
@@ -473,7 +502,8 @@ const turnsThatPass: Turn[] = [
 describe("runChecks", () => {
   test("sends the four prompts, stops the third turn once its text streams, and passes", async () => {
     const fake = fakeServer(turnsThatPass);
-    const results = await runChecks(fake.client, fake.view, "/p", { timing: fast });
+    const { results, session } = await runChecks(fake.client, fake.view, "/p", { timing: fast });
+    expect(session).toBe("s1");
     expect(fake.sent).toEqual([prompts.reply, prompts.tools, prompts.list, prompts.edit]);
     expect(results.map((result) => [result.name, result.passed])).toEqual([
       ["turn 1: a reply", true],
@@ -492,7 +522,7 @@ describe("runChecks", () => {
     };
     const fake = fakeServer(turns);
     const names: string[] = [];
-    const results = await runChecks(fake.client, fake.view, "/p", {
+    const { results } = await runChecks(fake.client, fake.view, "/p", {
       timing: fast,
       announce: (name) => names.push(name),
     });
@@ -505,7 +535,7 @@ describe("runChecks", () => {
     const turns = [...turnsThatPass];
     turns[0] = () => {};
     const fake = fakeServer(turns);
-    const results = await runChecks(fake.client, fake.view, "/p", { timing: fast });
+    const { results } = await runChecks(fake.client, fake.view, "/p", { timing: fast });
     expect(results[0]).toMatchObject({ passed: false });
     expect(results[0]?.reason).toContain("timed out after 0.05 seconds");
     expect(fake.sent).toHaveLength(4);
@@ -519,7 +549,7 @@ describe("runChecks", () => {
       setState("error");
     };
     const fake = fakeServer(turns);
-    const results = await runChecks(fake.client, fake.view, "/p", { timing: fast });
+    const { results } = await runChecks(fake.client, fake.view, "/p", { timing: fast });
     expect(results[2]?.passed).toBe(false);
     expect(results[2]?.reason).toContain("no text streamed");
     expect(fake.stops).toEqual([]);
@@ -535,7 +565,7 @@ describe("runChecks", () => {
       call: (method: string, params: Record<string, unknown>) =>
         method === "sessions.stop" ? Promise.resolve({}) : call(method, params),
     } as unknown as Pick<ClientConnection, "call">;
-    const results = await runChecks(stopless, fake.view, "/p", { timing: fast });
+    const { results } = await runChecks(stopless, fake.view, "/p", { timing: fast });
     expect(results[2]?.passed).toBe(false);
     expect(results[2]?.reason).toContain(
       "timed out after 0.05 seconds waiting for the turn to stop",
@@ -553,6 +583,47 @@ describe("runChecks", () => {
     fake.view.abort("received SIGTERM");
     await expect(running).rejects.toThrow("stopped");
     expect(fake.sent.length).toBeLessThanOrEqual(1);
+  });
+});
+
+describe("runResumeCheck", () => {
+  const earlier: Earlier = { state: "done", items: [agent("ok")] };
+  const answer =
+    (...items: TimelineItem[]): Turn =>
+    ({ add, setState }) => {
+      add(...items);
+      setState("done");
+    };
+
+  test("asks the earlier session what it replied with first, and passes on ok", async () => {
+    const fake = fakeServer([answer(agent("OK."))], earlier);
+    const result = await runResumeCheck(fake.client, fake.view, "s1", { timing: fast });
+    expect(fake.sent).toEqual([prompts.resume]);
+    expect(result).toMatchObject({ name: "turn 5: resume after a restart", passed: true });
+  });
+
+  test("judges only the new turn's items, not those from before the restart", async () => {
+    const fake = fakeServer([answer(agent("I do not remember."))], earlier);
+    const result = await runResumeCheck(fake.client, fake.view, "s1", { timing: fast });
+    expect(result.passed).toBe(false);
+    expect(result.reason).toContain("no agent item holding the word ok");
+  });
+
+  test("fails a turn that never settles, and asks the agent to stop", async () => {
+    const fake = fakeServer([() => {}], earlier);
+    const result = await runResumeCheck(fake.client, fake.view, "s1", { timing: fast });
+    expect(result.passed).toBe(false);
+    expect(result.reason).toContain("timed out after 0.05 seconds");
+    expect(fake.stops).toHaveLength(1);
+  });
+
+  test("rejects when the view is aborted", async () => {
+    const fake = fakeServer([() => {}], earlier);
+    const running = runResumeCheck(fake.client, fake.view, "s1", {
+      timing: { turnMs: 5000, stopMs: 50 },
+    });
+    fake.view.abort("received SIGTERM");
+    await expect(running).rejects.toThrow("stopped");
   });
 });
 

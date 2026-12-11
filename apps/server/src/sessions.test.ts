@@ -15,11 +15,18 @@ import { Directory } from "./directory.ts";
 import { MethodError } from "./method-error.ts";
 import { maxProjects } from "./projects.ts";
 import { isStorageError } from "./database.ts";
-import { maxSessions, noErrorGiven, Sessions, stopTimeoutMs } from "./sessions.ts";
+import {
+  conversationGoneText,
+  idleCloseMs,
+  maxSessions,
+  noErrorGiven,
+  Sessions,
+  stopTimeoutMs,
+} from "./sessions.ts";
 import { manyChanges } from "./test-adapters.ts";
 import { memoryDatabase } from "./test-connection.ts";
 import { batchMs, largeItemIntervalMs } from "./timeline.ts";
-import { TestClock, testAdapter } from "./test-sessions.ts";
+import { MemoryProcesses, TestClock, testAdapter } from "./test-sessions.ts";
 
 const projectId = "3b9e1f4a-62c8-4d0e-a7b5-8c1d2e3f4a5b";
 
@@ -54,6 +61,8 @@ function setup(options: { db?: DatabaseSync; clock?: TestClock; limit?: number }
     rawLog: { write: (_, text) => raw.push(text) },
     environment: () => Promise.resolve(agentEnvironment),
     fail: (error) => failed.push(error),
+    processes: new MemoryProcesses(),
+    idleCloseMs,
     clock,
   });
   sessions.recover();
@@ -220,6 +229,8 @@ describe("starting and sending", () => {
       fail: (error) => {
         throw error;
       },
+      processes: new MemoryProcesses(),
+      idleCloseMs,
       clock: first.clock,
     });
     other.recover();
@@ -1047,5 +1058,238 @@ describe("database errors", () => {
     readOnly(db);
     await sessions.close();
     expect(failed).toHaveLength(1);
+  });
+});
+
+describe("the agent's reference", () => {
+  const stored = (db: DatabaseSync, id: string) =>
+    (
+      db.prepare("SELECT agent_reference AS reference FROM sessions WHERE id = ?").get(id) as {
+        reference: string | null;
+      }
+    ).reference;
+
+  async function withReference(reference = "ref-one") {
+    const test = setup();
+    const id = await test.running();
+    test.report({ type: "reference", reference });
+    test.report({ type: "turn-ended", outcome: "done" });
+    return { ...test, id };
+  }
+
+  test("a reference is stored once, in the database, and logged without its value", async () => {
+    const { id, db, logs, report } = await withReference("secret-value");
+    expect(stored(db, id)).toBe("secret-value");
+    expect(logs).toContain(`Stored the agent's reference for session ${id}`);
+    expect(logs.some((line) => line.includes("secret-value"))).toBe(false);
+    report({ type: "reference", reference: "another" });
+    expect(stored(db, id)).toBe("secret-value");
+    expect(logs.filter((line) => line.startsWith("Dropped an event of session"))).toHaveLength(1);
+  });
+
+  test("the same reference reported by a later adapter session is ignored without a log line", async () => {
+    const { id, sessions, report, logs, failed, db } = await withReference();
+    report({ type: "exited", code: 0, signal: null });
+    sessions.send({ session: id, text: "again" });
+    await tick();
+    report({ type: "reference", reference: "ref-one" });
+    expect(logs.filter((line) => line.startsWith("Stored the agent's reference"))).toHaveLength(1);
+    expect(logs.filter((line) => line.startsWith("Dropped an event"))).toHaveLength(0);
+    expect(failed).toEqual([]);
+    expect(stored(db, id)).toBe("ref-one");
+  });
+
+  test("a new reference from a later adapter session replaces the stored one", async () => {
+    const { id, sessions, report, db } = await withReference();
+    report({ type: "exited", code: 0, signal: null });
+    sessions.send({ session: id, text: "again" });
+    await tick();
+    report({ type: "reference", reference: "ref-two" });
+    expect(stored(db, id)).toBe("ref-two");
+  });
+
+  test.each([
+    ["over 1,024 characters", "r".repeat(1025)],
+    ["over 1,024 code points", "🐋".repeat(1025)],
+    ["empty", ""],
+    ["not a string", 42],
+  ])(
+    "a reference that is %s is dropped and logged, and a valid one is still taken",
+    async (_, bad) => {
+      const { running, report, db, dropped, logs } = setup();
+      const id = await running();
+      report({ type: "reference", reference: bad as string });
+      expect(stored(db, id)).toBeNull();
+      expect(dropped(id)).toHaveLength(1);
+      report({ type: "reference", reference: "🐋".repeat(1024) });
+      expect(stored(db, id)).toBe("🐋".repeat(1024));
+      expect(logs).toContain(`Stored the agent's reference for session ${id}`);
+    },
+  );
+
+  test("open gets no reference at first, and none when the agent reported none", async () => {
+    const { last, running } = setup();
+    await running();
+    expect(last().options.reference).toBeUndefined();
+  });
+
+  test("open gets the stored reference after the process exited between turns", async () => {
+    const { id, sessions, report, last, state } = await withReference();
+    report({ type: "exited", code: 0, signal: null });
+    expect(state(id)).toBe("done");
+    sessions.send({ session: id, text: "again" });
+    await tick();
+    expect(last().options.reference).toBe("ref-one");
+  });
+
+  test("open gets the stored reference after a stop past 5 seconds", async () => {
+    const { running, report, sessions, clock, last, state } = setup();
+    const id = await running();
+    report({ type: "reference", reference: "ref-one" });
+    const stopping = sessions.stop({ session: id });
+    clock.advance(stopTimeoutMs);
+    await stopping;
+    expect(state(id)).toBe("stopped");
+    sessions.send({ session: id, text: "again" });
+    await tick();
+    expect(last().options.reference).toBe("ref-one");
+  });
+
+  test("open gets the stored reference after the process crashed during a turn", async () => {
+    const { running, report, sessions, last, state } = setup();
+    const id = await running();
+    report({ type: "reference", reference: "ref-one" });
+    report({ type: "exited", code: 1, signal: null });
+    expect(state(id)).toBe("error");
+    sessions.send({ session: id, text: "again" });
+    await tick();
+    expect(last().options.reference).toBe("ref-one");
+  });
+
+  test("open gets the stored reference after the server stopped and a new one started on the database", async () => {
+    const first = await withReference();
+    await first.sessions.close();
+    const second = setup({ db: first.db, clock: first.clock });
+    second.sessions.send({ session: first.id, text: "again" });
+    await tick();
+    expect(second.last().options.reference).toBe("ref-one");
+  });
+
+  test("a conversation that is gone clears the reference, fails the turn, and closes the agent", async () => {
+    const { running, report, sessions, db, logs, items, state, last, opened } = setup();
+    const id = await running();
+    report({ type: "reference", reference: "ref-one" });
+    const [adapter] = opened;
+    report({ type: "conversation-gone" });
+    expect(stored(db, id)).toBeNull();
+    expect(logs).toContain(
+      `Cleared the agent's reference for session ${id}: the agent could not find its conversation`,
+    );
+    expect(state(id)).toBe("error");
+    expect(items(id).at(-1)).toMatchObject({
+      kind: "turn-end",
+      outcome: "failed",
+      error: conversationGoneText,
+    });
+    expect(adapter?.closes).toBe(1);
+    adapter?.options.report({ type: "exited", code: 0, signal: null });
+    adapter?.options.report({ type: "turn-ended", outcome: "done" });
+    expect(opened).toHaveLength(1);
+    sessions.send({ session: id, text: "again" });
+    await tick();
+    expect(opened).toHaveLength(2);
+    expect(last().options.reference).toBeUndefined();
+  });
+
+  test("a conversation that is gone while a stop is asked for ends the turn as stopped", async () => {
+    const { running, report, sessions, state, items } = setup();
+    const id = await running();
+    report({ type: "reference", reference: "ref-one" });
+    const stopping = sessions.stop({ session: id });
+    report({ type: "conversation-gone" });
+    await stopping;
+    expect(state(id)).toBe("stopped");
+    expect(items(id).at(-1)).toMatchObject({ kind: "turn-end", outcome: "stopped" });
+  });
+
+  test("a database error while storing a reference is escalated", async () => {
+    const { running, report, failed, db } = setup();
+    await running();
+    db.exec(
+      "CREATE TEMP TRIGGER refuse BEFORE UPDATE OF agent_reference ON sessions BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    );
+    report({ type: "reference", reference: "ref-one" });
+    expect(failed).toHaveLength(1);
+  });
+
+  test("a database error while clearing a reference is escalated", async () => {
+    const { running, report, failed, db } = setup();
+    await running();
+    report({ type: "reference", reference: "ref-one" });
+    db.exec(
+      "CREATE TEMP TRIGGER refuse BEFORE UPDATE OF agent_reference ON sessions BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    );
+    report({ type: "conversation-gone" });
+    expect(failed).toHaveLength(1);
+  });
+});
+
+describe("closing an idle agent", () => {
+  const idleLines = (logs: string[]) => logs.filter((line) => line.startsWith("Closed the agent"));
+
+  async function afterTurn() {
+    const test = setup();
+    const id = await test.running();
+    test.report({ type: "reference", reference: "ref-one" });
+    test.report({ type: "turn-ended", outcome: "done" });
+    return { ...test, id };
+  }
+
+  test("the agent is closed once the time has passed after a turn, with no change to the session", async () => {
+    const { id, clock, opened, logs, items, state, sessions, last } = await afterTurn();
+    const before = items(id);
+    clock.advance(idleCloseMs - 1);
+    expect(opened[0]?.closes).toBe(0);
+    clock.advance(1);
+    expect(opened[0]?.closes).toBe(1);
+    expect(idleLines(logs)).toEqual([
+      `Closed the agent of session ${id}: it was idle after its turn ended`,
+    ]);
+    expect(items(id)).toEqual(before);
+    expect(state(id)).toBe("done");
+    sessions.send({ session: id, text: "again" });
+    await tick();
+    expect(opened).toHaveLength(2);
+    expect(last().options.reference).toBe("ref-one");
+  });
+
+  test("a new turn cancels the timer, and the turn's end starts it again", async () => {
+    const { id, clock, opened, sessions, report, logs } = await afterTurn();
+    clock.advance(idleCloseMs - 1);
+    sessions.send({ session: id, text: "again" });
+    await tick();
+    clock.advance(idleCloseMs * 2);
+    expect(opened[0]?.closes).toBe(0);
+    report({ type: "turn-ended", outcome: "done" });
+    clock.advance(idleCloseMs - 1);
+    expect(opened[0]?.closes).toBe(0);
+    clock.advance(1);
+    expect(opened[0]?.closes).toBe(1);
+    expect(idleLines(logs)).toHaveLength(1);
+  });
+
+  test("nothing from the closed agent counts, and a process that exited earlier is not closed again", async () => {
+    const { clock, opened, report, logs } = await afterTurn();
+    report({ type: "exited", code: 0, signal: null });
+    clock.advance(idleCloseMs);
+    expect(idleLines(logs)).toEqual([]);
+    expect(opened[0]?.closes).toBe(0);
+  });
+
+  test("a stopped server leaves no timer to close the agent again", async () => {
+    const { sessions, clock, opened } = await afterTurn();
+    await sessions.close();
+    clock.advance(idleCloseMs);
+    expect(opened[0]?.closes).toBe(1);
   });
 });

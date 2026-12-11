@@ -9,7 +9,9 @@ import {
 } from "@whaleshark/protocol";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAdapter } from "./adapter.ts";
+import { AgentChecks } from "./agent-checks.ts";
 import { AgentEnvironments, type EnvironmentReader } from "./agent-environment.ts";
+import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Clock } from "./connection.ts";
 import type { Directory } from "./directory.ts";
 import { Folders, type FolderReader } from "./folders.ts";
@@ -62,6 +64,7 @@ export interface ServerParts {
    * turn runs: the server logs it and exits with the code it calls for.
    */
   fail: (error: unknown) => void;
+  processes: AgentProcessRecorder;
 }
 
 /** What the handlers are built with, apart from the running server's parts. */
@@ -78,6 +81,8 @@ export interface HandlerOptions {
   maxSessions: number;
   /** The clock of the sessions. The system's unless a test gives a fake. */
   sessionClock?: SessionClock;
+  idleCloseMs: number;
+  checkCacheMs: number;
   environment: EnvironmentReader;
 }
 
@@ -142,7 +147,16 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     rawLog,
     environment: () => environments.get(),
     fail: parts.fail,
+    processes: parts.processes,
+    idleCloseMs: options.idleCloseMs,
     clock: sessionClock,
+  });
+  const checks = new AgentChecks({
+    adapters: options.adapters,
+    environment: () => environments.get(),
+    cacheMs: options.checkCacheMs,
+    clock: sessionClock,
+    log: parts.log,
   });
   sessions.recover();
   projects.load();
@@ -154,7 +168,13 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
   return {
     ...directoryHandlers(parts.directory),
     ...handlers,
-    "sessions.start": (params) => sessions.start(params),
+    "agents.list": async () => ({ agents: await checks.list() }),
+    "sessions.start": async (params) => {
+      const adapter = sessions.checkStart(params);
+      const check = await checks.get(adapter);
+      if (check.state !== "ready") throw new MethodError(errorCode.agentUnavailable, check.message);
+      return sessions.start(params);
+    },
     "sessions.send": (params) => sessions.send(params),
     "sessions.stop": (params) => sessions.stop(params),
     "timeline.fetch": (params) => sessions.fetch(params),

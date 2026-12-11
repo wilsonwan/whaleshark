@@ -8,7 +8,9 @@ import { migrations } from "./migrations.ts";
 import type { AgentAdapter } from "./adapter.ts";
 import { serverEnvironmentReader } from "./agent-environment.ts";
 import { maxProjects } from "./projects.ts";
-import { maxSessions } from "./sessions.ts";
+import { checkCacheMs } from "./agent-checks.ts";
+import { idleCloseMs, maxSessions } from "./sessions.ts";
+import { MemoryProcesses } from "./test-sessions.ts";
 import { clientHello } from "./test-support.ts";
 
 /** A database in memory, brought to the real migrations' version. */
@@ -44,6 +46,7 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
       uid: process.getuid?.() ?? 0,
       log: options.log ?? (() => {}),
       onStop: () => {},
+      processes: new MemoryProcesses(),
       // A test that meets an error the server would exit for fails with it.
       fail: (error) => {
         throw error;
@@ -52,6 +55,8 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
     {
       maxProjects: options.maxProjects ?? maxProjects,
       maxSessions,
+      idleCloseMs,
+      checkCacheMs,
       adapters: options.adapters ?? [],
       environment: serverEnvironmentReader,
       ...(options.reader ? { reader: options.reader } : {}),

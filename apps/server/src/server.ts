@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { serverApp } from "./app.ts";
 import { ConnectionPool } from "./connections.ts";
+import { AgentRecords, endLeftoverAgents, prepareRecordsFolder } from "./agent-records.ts";
 import { prepareDataDir } from "./data-dir.ts";
 import { ExitError, exitCode, exitWith } from "./exit.ts";
 import { acquireLock } from "./lock.ts";
@@ -124,6 +125,9 @@ async function start(
     log("Stopped");
     process.exit(exitCode.stopped);
   }
+  const recordsFolder = prepareRecordsFolder(realDataDir);
+  await endLeftoverAgents({ folder: recordsFolder, log });
+  const processes = new AgentRecords({ folder: recordsFolder, log });
   await clearStaleSocket(socketPath, realDataDir);
   // The directory lives in memory and is built from what the server has, with a fresh epoch.
   const directory = new Directory();
@@ -150,6 +154,7 @@ async function start(
       log,
       onStop: (close) => stopWork.push(close),
       fail,
+      processes,
     }),
     // A damaged database ends the server with code 7, and one that cannot be written with code
     // 4, even when a method found it.

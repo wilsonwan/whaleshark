@@ -28,6 +28,7 @@ export const prompts = {
   tools: `Use your Read tool once on ${notesFileName}, then your Bash tool once to run \`echo ok\`, then reply with one word.`,
   list: "Write the numbers from 1 to 300, one per line, and nothing else.",
   edit: `Use your Edit tool once to change the word two to 2 in ${notesFileName}, then reply with one word.`,
+  resume: "What single word did you reply with first?",
 } as const;
 
 export interface Timing {
@@ -385,6 +386,23 @@ export function checkEdit(
   );
 }
 
+/** Passes when an agent item holds the word ok, in any case, and the state is done. */
+export function checkResume(
+  items: readonly TimelineItem[],
+  state: SessionState | undefined,
+): CheckResult {
+  const problems: string[] = [];
+  if (!items.some((item) => item.kind === "agent" && /\bok\b/i.test(item.text))) {
+    problems.push("no agent item holding the word ok");
+  }
+  if (state !== "done") problems.push(describeFailure(items, state));
+  return result(
+    "turn 5: resume after a restart",
+    problems,
+    "an agent item holding the word ok, and the state done",
+  );
+}
+
 /** What the client knows of the directory and of one session's timeline, from replies and events. */
 export class CheckView {
   readonly items = new Map<string, TimelineItem>();
@@ -483,48 +501,27 @@ export interface RunOptions {
 
 const settledStates: readonly SessionState[] = ["done", "stopped", "error"];
 
-/**
- * Runs the four turns through the client and returns each check's result. A turn that fails or
- * times out fails its check, and the next turn still runs. An error before the first turn, or
- * an abort of the view, rejects.
- */
-export async function runChecks(
+function turnTools(
   client: Pick<ClientConnection, "call">,
   view: CheckView,
-  projectPath: string,
-  options: RunOptions = {},
-): Promise<CheckResult[]> {
-  const timing = options.timing ?? defaultTiming;
-  const directory = await client.call("directory.subscribe", {});
-  view.applyEntities(directory.entities);
-  const { project } = await client.call("projects.add", { path: projectPath });
-  const { session } = await client.call("sessions.start", {
-    project: project.id,
-    agent: claudeCodeAgent,
-  });
-  view.watch(session.id);
-  const timeline = await client.call("timeline.subscribe", { session: session.id });
-  view.applyItems(timeline.items);
-  await view.waitFor(
-    "the new session in the directory",
-    timing.stopMs,
-    () => view.session !== undefined,
-  );
-
+  sessionId: string,
+  timing: Timing,
+  announce: ((name: string) => void) | undefined,
+) {
   const settledAfter = (seq: number) => () => {
     const held = view.session;
     return held !== undefined && held.seq > seq && settledStates.includes(held.data.state);
   };
   const begin = async (name: string, prompt: string) => {
     if (view.aborted) throw new Error("stopped");
-    options.announce?.(name);
+    announce?.(name);
     const since = view.highestSeq;
     const seq = view.session?.seq ?? 0;
-    await client.call("sessions.send", { session: session.id, text: prompt });
+    await client.call("sessions.send", { session: sessionId, text: prompt });
     return { since, seq };
   };
   const recover = async (seq: number) => {
-    await client.call("sessions.stop", { session: session.id }).catch(() => {});
+    await client.call("sessions.stop", { session: sessionId }).catch(() => {});
     await view.waitFor("the turn to settle", timing.stopMs, settledAfter(seq)).catch(() => {});
   };
   const failed = (name: string, error: unknown): CheckResult => ({
@@ -547,13 +544,56 @@ export async function runChecks(
     }
     return evaluate(view.itemsAfter(since), view.state);
   };
+  return { settledAfter, begin, recover, failed, plain };
+}
+
+export interface ChecksRun {
+  results: CheckResult[];
+  session: string;
+}
+
+/**
+ * Runs the four turns through the client and returns each check's result and the session's id. A
+ * turn that fails or times out fails its check, and the next turn still runs. An error before
+ * the first turn, or an abort of the view, rejects.
+ */
+export async function runChecks(
+  client: Pick<ClientConnection, "call">,
+  view: CheckView,
+  projectPath: string,
+  options: RunOptions = {},
+): Promise<ChecksRun> {
+  const timing = options.timing ?? defaultTiming;
+  const directory = await client.call("directory.subscribe", {});
+  view.applyEntities(directory.entities);
+  const { project } = await client.call("projects.add", { path: projectPath });
+  const { session } = await client.call("sessions.start", {
+    project: project.id,
+    agent: claudeCodeAgent,
+  });
+  view.watch(session.id);
+  const timeline = await client.call("timeline.subscribe", { session: session.id });
+  view.applyItems(timeline.items);
+  await view.waitFor(
+    "the new session in the directory",
+    timing.stopMs,
+    () => view.session !== undefined,
+  );
+
+  const { settledAfter, begin, recover, failed, plain } = turnTools(
+    client,
+    view,
+    session.id,
+    timing,
+    options.announce,
+  );
 
   const results: CheckResult[] = [];
   results.push(await plain("turn 1: a reply", prompts.reply, checkReply));
   results.push(await plain("turn 2: read and command", prompts.tools, checkTools));
   results.push(await stopTurn());
   results.push(await plain("turn 4: an edit", prompts.edit, checkEdit));
-  return results;
+  return { results, session: session.id };
 
   async function stopTurn(): Promise<CheckResult> {
     const name = "turn 3: stop";
@@ -586,6 +626,31 @@ export async function runChecks(
     }
     return checkStop(view.itemsAfter(since), view.state, streamed, elapsedMs);
   }
+}
+
+/**
+ * Asks a session that an earlier server run held, through a new connection, what it replied with
+ * first. Rejects on an error before the turn or on an abort of the view.
+ */
+export async function runResumeCheck(
+  client: Pick<ClientConnection, "call">,
+  view: CheckView,
+  sessionId: string,
+  options: RunOptions = {},
+): Promise<CheckResult> {
+  const timing = options.timing ?? defaultTiming;
+  const directory = await client.call("directory.subscribe", {});
+  view.applyEntities(directory.entities);
+  view.watch(sessionId);
+  const timeline = await client.call("timeline.subscribe", { session: sessionId });
+  view.applyItems(timeline.items);
+  await view.waitFor(
+    "the session in the directory",
+    timing.stopMs,
+    () => view.session !== undefined,
+  );
+  const { plain } = turnTools(client, view, sessionId, timing, options.announce);
+  return plain("turn 5: resume after a restart", prompts.resume, checkResume);
 }
 
 export interface Report {
@@ -657,6 +722,83 @@ export interface CheckOptions {
 
 const stopSignals = ["SIGINT", "SIGTERM"] as const;
 
+interface ServerExit {
+  code: number | null;
+  signal: NodeJS.Signals | null;
+}
+
+interface RunningServer {
+  child: ChildProcess;
+  exited: Promise<ServerExit>;
+  readonly running: boolean;
+}
+
+function startServer(dataDir: string, env: NodeJS.ProcessEnv, log: ServerLog): RunningServer {
+  const child = spawn(process.execPath, serverArgs(["run", "--data-dir", dataDir]), {
+    env,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let running = true;
+  for (const stream of [child.stdout, child.stderr]) {
+    stream.setEncoding("utf8").on("data", (chunk: string) => log.push(chunk));
+  }
+  const exited = new Promise<ServerExit>((resolve) => {
+    child.once("exit", (code, signal) => resolve({ code, signal }));
+    child.once("error", (error) => {
+      log.push(`${String(error)}\n`);
+      resolve({ code: null, signal: null });
+    });
+  });
+  void exited.then(() => {
+    running = false;
+    log.notify();
+  });
+  return {
+    child,
+    exited,
+    get running() {
+      return running;
+    },
+  };
+}
+
+function waitUntilListening(
+  server: RunningServer,
+  log: ServerLog,
+  interrupted: () => boolean,
+): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => finish(false), listenTimeoutMs);
+    const finish = (value: boolean) => {
+      clearTimeout(timer);
+      stop();
+      resolve(value);
+    };
+    const look = () => {
+      if (log.listening || !server.running || interrupted()) {
+        finish(log.listening && server.running);
+      }
+    };
+    const stop = log.onChange(look);
+    look();
+  });
+}
+
+async function stopServer(server: RunningServer, name: string): Promise<CheckResult> {
+  server.child.kill("SIGTERM");
+  const timer = setTimeout(() => server.child.kill("SIGKILL"), serverStopMs);
+  const { code, signal } = await server.exited;
+  clearTimeout(timer);
+  return {
+    name,
+    passed: code === 0,
+    reason:
+      code === 0
+        ? "it exited with code 0"
+        : `it exited with ${code === null ? `signal ${signal}` : `code ${code}`}`,
+  };
+}
+
 /**
  * Runs the real check and resolves with the exit code: 0 when every check passed, 1 when one
  * failed or the check could not run, 128 plus the signal's number when interrupted. Its temporary
@@ -665,21 +807,32 @@ const stopSignals = ["SIGINT", "SIGTERM"] as const;
 export async function runClaudeCodeCheck(options: CheckOptions = {}): Promise<number> {
   const out = options.out ?? ((line) => console.log(line));
   const signals = options.signals ?? process;
-  const view = new CheckView();
-  const log = new ServerLog();
+  const env = options.env ?? process.env;
+  let view = new CheckView();
+  let log = new ServerLog();
+  let claudeCodeVersion: string | undefined;
   let interrupted: NodeJS.Signals | undefined;
-  let server: ChildProcess | undefined;
-  let running = false;
-  let exited: Promise<{ code: number | null; signal: NodeJS.Signals | null }> | undefined;
+  const current: { server?: RunningServer } = {};
   let tempRoot: string | undefined;
   const onSignal = (signal: NodeJS.Signals) => {
     interrupted ??= signal;
     view.abort(`received ${signal}`);
-    if (running) server?.kill("SIGTERM");
+    if (current.server?.running) current.server.child.kill("SIGTERM");
   };
   for (const signal of stopSignals) signals.on(signal, onSignal);
   const interruptedCode = () => 128 + (interrupted ? constants.signals[interrupted] : 0);
   let connection: { client: ClientConnection; close: () => void } | undefined;
+  const startListening = async (dataDir: string): Promise<RunningServer | undefined> => {
+    const started = startServer(dataDir, env, log);
+    current.server = started;
+    const listening = await waitUntilListening(started, log, () => interrupted !== undefined);
+    if (listening) return started;
+    if (!interrupted) {
+      out("The server did not start listening. The end of its log:");
+      for (const line of log.tail()) out(`  ${line}`);
+    }
+    return undefined;
+  };
   try {
     tempRoot = await mkdtemp(join(options.root ?? tmpdir(), "ws-cc-"));
     const dataDir = join(tempRoot, "data");
@@ -688,55 +841,46 @@ export async function runClaudeCodeCheck(options: CheckOptions = {}): Promise<nu
     await mkdir(project);
     await writeFile(join(project, notesFileName), notesText);
 
-    const child = spawn(process.execPath, serverArgs(["run", "--data-dir", dataDir]), {
-      env: options.env ?? process.env,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    server = child;
-    running = true;
-    for (const stream of [child.stdout, child.stderr]) {
-      stream.setEncoding("utf8").on("data", (chunk: string) => log.push(chunk));
-    }
-    exited = new Promise((resolve) => {
-      child.once("exit", (code, signal) => resolve({ code, signal }));
-      child.once("error", (error) => {
-        log.push(`${String(error)}\n`);
-        resolve({ code: null, signal: null });
-      });
-    });
-    void exited.then(() => {
-      running = false;
-      log.notify();
-    });
-
-    const listening = await new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => finish(false), listenTimeoutMs);
-      const finish = (value: boolean) => {
-        clearTimeout(timer);
-        stop();
-        resolve(value);
-      };
-      const look = () => {
-        if (log.listening || !running || interrupted) finish(log.listening && running);
-      };
-      const stop = log.onChange(look);
-      look();
-    });
+    const first = await startListening(dataDir);
     if (interrupted) return interruptedCode();
-    if (!listening) {
-      out("The server did not start listening. The end of its log:");
-      for (const line of log.tail()) out(`  ${line}`);
-      return 1;
-    }
+    if (!first) return 1;
 
     connection = await connectToServer(socketPathFor(dataDir), view);
     const results: CheckResult[] = [];
+    let session: string;
+    try {
+      const run = await runChecks(connection.client, view, project, {
+        timing: options.timing,
+        announce: (name) => out(`Running ${name}`),
+      });
+      results.push(...run.results);
+      session = run.session;
+    } catch (error) {
+      if (interrupted) return interruptedCode();
+      out(
+        `The check could not run: ${error instanceof Error ? oneLine(error.message) : "unknown"}`,
+      );
+      return 1;
+    }
+    connection.close();
+    connection = undefined;
+
+    results.push(await stopServer(first, "the server stops on SIGTERM"));
+    if (interrupted) return interruptedCode();
+    claudeCodeVersion = log.claudeCodeVersion;
+
+    view = new CheckView();
+    log = new ServerLog();
+    const second = await startListening(dataDir);
+    if (interrupted) return interruptedCode();
+    if (!second) return 1;
+    connection = await connectToServer(socketPathFor(dataDir), view);
     try {
       results.push(
-        ...(await runChecks(connection.client, view, project, {
+        await runResumeCheck(connection.client, view, session, {
           timing: options.timing,
           announce: (name) => out(`Running ${name}`),
-        })),
+        }),
       );
     } catch (error) {
       if (interrupted) return interruptedCode();
@@ -748,19 +892,9 @@ export async function runClaudeCodeCheck(options: CheckOptions = {}): Promise<nu
     connection.close();
     connection = undefined;
 
-    child.kill("SIGTERM");
-    const timer = setTimeout(() => child.kill("SIGKILL"), serverStopMs);
-    const { code, signal } = await exited;
-    clearTimeout(timer);
+    results.push(await stopServer(second, "the server stops on SIGTERM after the restart"));
     if (interrupted) return interruptedCode();
-    results.push({
-      name: "the server stops on SIGTERM",
-      passed: code === 0,
-      reason:
-        code === 0
-          ? "it exited with code 0"
-          : `it exited with ${code === null ? `signal ${signal}` : `code ${code}`}`,
-    });
+    claudeCodeVersion ??= log.claudeCodeVersion;
 
     const files = [rotatedRawLogFileName, rawLogFileName].map((name) =>
       readOptional(join(dataDir, logsFolderName, name)),
@@ -768,7 +902,7 @@ export async function runClaudeCodeCheck(options: CheckOptions = {}): Promise<nu
     const reading = readRawLog((await Promise.all(files)).filter((text) => text !== undefined));
     const sdkVersion = sdkVersionFrom((await readOptional(sdkPackagePath)) ?? "");
     for (const line of formatReport({
-      claudeCodeVersion: log.claudeCodeVersion,
+      claudeCodeVersion,
       sdkVersion,
       results,
       order: summariseOrder(reading.messages),
@@ -780,9 +914,9 @@ export async function runClaudeCodeCheck(options: CheckOptions = {}): Promise<nu
     return results.every((check) => check.passed) ? 0 : 1;
   } finally {
     connection?.close();
-    if (running) {
-      server?.kill("SIGKILL");
-      await exited;
+    if (current.server?.running) {
+      current.server.child.kill("SIGKILL");
+      await current.server.exited;
     }
     if (tempRoot !== undefined) await rm(tempRoot, { recursive: true, force: true });
     for (const signal of stopSignals) signals.off(signal, onSignal);

@@ -1,11 +1,10 @@
 /**
  * The one interface every agent is driven through. An adapter is code in the server; its agent
  * runs as a child process. The server's side, which every adapter shares, is in `sessions.ts`.
- *
- * The interface grows later without changing what is here: resume and history, answering and
- * reporting requests, steering, the model and the thinking level, and capabilities.
  */
+import type { AgentState } from "@whaleshark/protocol";
 import type { AgentEnvironment } from "./agent-environment.ts";
+import type { AgentProcessRecorder } from "./agent-records.ts";
 
 /** An agent the server offers, described by its adapter. */
 export interface AgentAdapter {
@@ -18,13 +17,34 @@ export interface AgentAdapter {
    * an error whose message is for people when the agent cannot be started.
    */
   open(options: AdapterOpenOptions): Promise<AdapterSession>;
+  /**
+   * Reports whether the agent can start a session now. It starts no session, no sign-in flow and
+   * no MCP server, and spends no model usage. It ends its work when the signal is aborted, which
+   * the server does after 10 seconds. It rejects only for a failure it did not foresee, which the
+   * server reads as `unknown`.
+   */
+  check(options: CheckOptions): Promise<AgentCheck>;
 }
+
+export interface CheckOptions {
+  env: AgentEnvironment;
+  signal: AbortSignal;
+}
+
+export type AgentCheck =
+  | { state: "ready"; version: string | null }
+  | { state: Exclude<AgentState, "ready">; version: string | null; message: string };
 
 export interface AdapterOpenOptions {
   /** The session's id. */
   sessionId: string;
   /** The folder the session runs in: its project's folder. */
   folder: string;
+  /**
+   * The reference the adapter reported earlier, or undefined when there is none. With one, the
+   * adapter resumes that conversation; without, it starts a new one.
+   */
+  reference: string | undefined;
   /** Reports an event. The server applies one session's events strictly in this order. */
   report: (event: AdapterEvent) => void;
   /**
@@ -37,6 +57,8 @@ export interface AdapterOpenOptions {
   /** Writes a line to the server's log. */
   log: (line: string) => void;
   env: AgentEnvironment;
+  /** Given to every agent process the adapter starts, so that a killed server's are found. */
+  processes: AgentProcessRecorder;
 }
 
 /** A session as an adapter holds it. */
@@ -76,5 +98,16 @@ export type AdapterEvent =
   /** Text added to the end of an item's growing text: a message's, thinking's or a tool's output. */
   | { type: "text-appended"; key: string; text: string }
   | ({ type: "turn-ended" } & ReportedTurnEnd)
+  /**
+   * The reference by which the agent can find its conversation again: an opaque string of 1 to
+   * 1,024 characters, reported at most once per adapter session, and only once the agent has
+   * recorded the conversation. The server stores it and never sends it to a client.
+   */
+  | { type: "reference"; reference: string }
+  /**
+   * The agent could not find the conversation the reference names. The server clears the
+   * reference, fails the running turn and closes the adapter session.
+   */
+  | { type: "conversation-gone" }
   /** The agent's process ended. The adapter session can do nothing more. */
   | { type: "exited"; code: number | null; signal: string | null };

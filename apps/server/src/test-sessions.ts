@@ -1,5 +1,18 @@
 import type { AdapterEvent, AdapterOpenOptions, AgentAdapter } from "./adapter.ts";
+import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { SessionClock } from "./timeline.ts";
+
+export class MemoryProcesses implements AgentProcessRecorder {
+  readonly pids = new Set<number>();
+
+  add(pid: number): void {
+    this.pids.add(pid);
+  }
+
+  remove(pid: number): void {
+    this.pids.delete(pid);
+  }
+}
 
 /** A clock whose time moves only when a test moves it, and that runs timers in time order. */
 export class TestClock implements SessionClock {
@@ -53,6 +66,7 @@ export function testAdapter(id = "test") {
   const adapter: AgentAdapter = {
     id,
     name: "Test agent",
+    check: async () => ({ state: "ready", version: null }),
     async open(options) {
       if (failures.hold) await failures.hold;
       if (failures.open) throw failures.open;

@@ -9,7 +9,14 @@ export const fakeProgramPath = fileURLToPath(new URL("./fake-agent-program.ts", 
 /** The longest line the adapter reads from the program. A longer one is left out. */
 const maxLine = 8 * 1024 * 1024;
 
-const eventTypes = new Set(["item-added", "item-changed", "text-appended", "turn-ended"]);
+const eventTypes = new Set([
+  "item-added",
+  "item-changed",
+  "text-appended",
+  "turn-ended",
+  "reference",
+  "conversation-gone",
+]);
 
 /**
  * The adapter of the scripted fake agent: deterministic, spending no model usage, run as a child
@@ -19,7 +26,8 @@ const eventTypes = new Set(["item-added", "item-changed", "text-appended", "turn
 export const fakeAdapter: AgentAdapter = {
   id: "fake",
   name: fakeAuthor,
-  async open({ sessionId, folder, report, drop, rawLog, log, env }) {
+  check: async () => ({ state: "ready", version: null }),
+  async open({ sessionId, folder, reference, report, drop, rawLog, log, env, processes }) {
     const lines = new LineSplitter(
       maxLine,
       (line) => {
@@ -36,12 +44,18 @@ export const fakeAdapter: AgentAdapter = {
     );
     const agent = await startAgentProcess({
       command: process.execPath,
-      args: ["--disable-sigusr1", fakeProgramPath],
+      args: [
+        "--disable-sigusr1",
+        fakeProgramPath,
+        sessionId,
+        ...(reference === undefined ? [] : [reference]),
+      ],
       env,
       folder,
       sessionId,
       log,
       rawLog,
+      processes,
       onOutput: (text) => lines.push(text),
       onExit: (exit) => {
         lines.end();
