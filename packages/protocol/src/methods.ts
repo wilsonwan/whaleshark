@@ -1,8 +1,14 @@
 import { z } from "zod";
 import { agentsListParamsSchema, agentsListResultSchema } from "./agents.ts";
 import {
+  dictationAudioParamsSchema,
+  dictationAudioResultSchema,
+  dictationBeginParamsSchema,
+  dictationBeginResultSchema,
   dictationCancelDownloadParamsSchema,
   dictationCancelDownloadResultSchema,
+  dictationCancelParamsSchema,
+  dictationCancelResultSchema,
   dictationChangedSchema,
   dictationConfigureParamsSchema,
   dictationConfigureResultSchema,
@@ -10,10 +16,15 @@ import {
   dictationDeleteModelResultSchema,
   dictationDownloadParamsSchema,
   dictationDownloadResultSchema,
+  dictationEndedSchema,
+  dictationFinishParamsSchema,
+  dictationFinishResultSchema,
+  dictationPreviewSchema,
   dictationResetGpuParamsSchema,
   dictationResetGpuResultSchema,
   dictationSubscribeParamsSchema,
   dictationSubscribeResultSchema,
+  dictationTextSchema,
 } from "./dictation.ts";
 import {
   directoryChangedSchema,
@@ -144,6 +155,29 @@ export const methods = {
     params: dictationResetGpuParamsSchema,
     result: dictationResetGpuResultSchema,
   },
+  /**
+   * Begins a dictation, at most one on the machine, and gives its id at once, before the model
+   * is loaded. Its events go to this connection only.
+   */
+  "dictation.begin": {
+    params: dictationBeginParamsSchema,
+    result: dictationBeginResultSchema,
+  },
+  /** Gives the next chunk of audio, once the server holds it. */
+  "dictation.audio": {
+    params: dictationAudioParamsSchema,
+    result: dictationAudioResultSchema,
+  },
+  /** Takes no more audio. The last text and `dictation.ended` follow as events. */
+  "dictation.finish": {
+    params: dictationFinishParamsSchema,
+    result: dictationFinishResultSchema,
+  },
+  /** Stops the dictation and drops its audio. `dictation.ended` follows as an event. */
+  "dictation.cancel": {
+    params: dictationCancelParamsSchema,
+    result: dictationCancelResultSchema,
+  },
 } as const satisfies Record<string, MethodSpec>;
 
 export type MethodName = keyof typeof methods;
@@ -178,6 +212,12 @@ export const events = {
   "timeline.changed": { data: timelineChangedSchema },
   /** The whole dictation state, sent to a connection that subscribed to it after each change. */
   "dictation.changed": { data: dictationChangedSchema },
+  /** The text of one piece of a dictation, sent to the connection that began it, in piece order. */
+  "dictation.text": { data: dictationTextSchema },
+  /** Live text of the piece being recorded. It is never inserted, and the piece's text replaces it. */
+  "dictation.preview": { data: dictationPreviewSchema },
+  /** The last event of a dictation. */
+  "dictation.ended": { data: dictationEndedSchema },
 } as const satisfies Record<string, EventSpec>;
 
 export type EventName = keyof typeof events;

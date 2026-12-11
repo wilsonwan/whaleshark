@@ -694,6 +694,7 @@ describe("the state", () => {
       engine: { state: "failed", message: longest(maxEngineMessageLength) },
       using: null,
       gpu: { state: "failed", message: longest(maxEngineMessageLength) },
+      dictating: true,
     };
     expect(dictationStateSchema.parse(state)).toEqual(state);
     expect(Buffer.byteLength(JSON.stringify(state))).toBeLessThan(8 * 1024);

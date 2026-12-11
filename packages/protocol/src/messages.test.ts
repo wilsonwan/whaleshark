@@ -100,6 +100,8 @@ describe("examples", () => {
       "dictation_busy",
       "engine_failed",
       "engine_timeout",
+      "model_missing",
+      "audio_out_of_order",
     ]);
     expect(Object.values(byeReason)).toEqual([
       "incompatible",

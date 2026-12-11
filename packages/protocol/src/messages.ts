@@ -159,12 +159,16 @@ export const errorCode = {
   checksumMismatch: "checksum_mismatch",
   /** A download failed: the network, the reply or the file. */
   downloadFailed: "download_failed",
-  /** The model is loaded in a running dictation. */
+  /** A dictation runs on the machine, or the model is in use by one. */
   dictationBusy: "dictation_busy",
   /** The speech engine failed, or its process ended. */
   engineFailed: "engine_failed",
   /** The speech engine did not answer within its time limit, and was ended. */
   engineTimeout: "engine_timeout",
+  /** The chosen dictation model, or the voice detection file, is not downloaded. */
+  modelMissing: "model_missing",
+  /** A `dictation.audio` chunk's `seq` is not the one after the last: the dictation is cancelled. */
+  audioOutOfOrder: "audio_out_of_order",
 } as const;
 
 /** The `bye` reasons of this version. The set is open: a reader treats any other as a closing. */

@@ -61,7 +61,9 @@ Every message is a JSON object with a string `type`. Unknown fields are ignored 
 | `no_space`               | A `dictation.download` when the data folder's file system has less free space than the bytes to download and 1 GiB.                                                                                                                                                                                                  |
 | `checksum_mismatch`      | A download whose file has more bytes than pinned, or another SHA-256. It is the `code` of a failed download in the dictation state.                                                                                                                                                                                  |
 | `download_failed`        | A download that failed on the network, its reply or its file. It is the `code` of a failed download in the dictation state.                                                                                                                                                                                          |
-| `dictation_busy`         | A `dictation.deleteModel` of the model a running dictation holds.                                                                                                                                                                                                                                                    |
+| `dictation_busy`         | A `dictation.deleteModel` of the model a running dictation holds, and a `dictation.begin` while a dictation runs on the machine.                                                                                                                                                                                     |
+| `model_missing`          | A `dictation.begin` when the chosen model, or the voice detection file, is not downloaded.                                                                                                                                                                                                                           |
+| `audio_out_of_order`     | A `dictation.audio` whose `seq` is not the one after the last chunk's. It cancels the dictation.                                                                                                                                                                                                                     |
 | `engine_failed`          | The speech engine failed, or its process ended.                                                                                                                                                                                                                                                                      |
 | `engine_timeout`         | The speech engine passed its time limit for a call, and was ended.                                                                                                                                                                                                                                                   |
 
@@ -567,16 +569,20 @@ A session's state lives in the directory, and its items in its timeline: they ar
 
 ## Dictation
 
-A server that announces the `dictation` feature transcribes speech on its machine, with models it downloads on a person's request. This version has the methods that read and change the dictation state; dictating comes in a later version.
+A server that announces the `dictation` feature transcribes speech on its machine, with models it downloads on a person's request. The methods below read and change the dictation state, and run a dictation.
 
-| Method                     | Params                                                                      | Result                                                                                |
-| -------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `dictation.subscribe`      | None.                                                                       | The dictation state. Each later state comes as a `dictation.changed` event.           |
-| `dictation.configure`      | One or both of `model`, a model's id, and `device`: `auto`, `gpu` or `cpu`. | An empty object.                                                                      |
-| `dictation.download`       | `model`: a model's id.                                                      | An empty object, once the download has started, or at once when the model is `ready`. |
-| `dictation.cancelDownload` | `model`: a model's id.                                                      | An empty object, also when no download of it runs.                                    |
-| `dictation.deleteModel`    | `model`: a model's id.                                                      | An empty object.                                                                      |
-| `dictation.resetGpu`       | None.                                                                       | An empty object.                                                                      |
+| Method                     | Params                                                                                          | Result                                                                                                                            |
+| -------------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `dictation.subscribe`      | None.                                                                                           | The dictation state. Each later state comes as a `dictation.changed` event.                                                       |
+| `dictation.configure`      | One or both of `model`, a model's id, and `device`: `auto`, `gpu` or `cpu`.                     | An empty object.                                                                                                                  |
+| `dictation.download`       | `model`: a model's id.                                                                          | An empty object, once the download has started, or at once when the model is `ready`.                                             |
+| `dictation.cancelDownload` | `model`: a model's id.                                                                          | An empty object, also when no download of it runs.                                                                                |
+| `dictation.deleteModel`    | `model`: a model's id.                                                                          | An empty object.                                                                                                                  |
+| `dictation.resetGpu`       | None.                                                                                           | An empty object.                                                                                                                  |
+| `dictation.begin`          | None.                                                                                           | `dictation`: the new dictation's id. `model`: the id of the model used. `liveText`: whether `dictation.preview` events will come. |
+| `dictation.audio`          | `dictation`. `seq`: the chunk's number, from 0, one more each time. `pcm`: the samples, base64. | An empty object, once the server holds the chunk.                                                                                 |
+| `dictation.finish`         | `dictation`.                                                                                    | An empty object, at once. The end comes as `dictation.ended`.                                                                     |
+| `dictation.cancel`         | `dictation`.                                                                                    | An empty object, at once. The end comes as `dictation.ended`.                                                                     |
 
 | Event               | Data                                                                   |
 | ------------------- | ---------------------------------------------------------------------- |
@@ -589,6 +595,23 @@ The dictation state has these fields:
 - `engine`: its `state` is `stopped`, `starting`, `loading`, `ready`, or `failed` with a `message` of at most 500 characters.
 - `using`: `gpu` or `cpu`, the device the loaded model runs on, or `null`.
 - `gpu`: its `state` is `available`; `none` when the library reports no GPU; or `failed` with the remembered `message`, when a GPU failure is remembered and the CPU is used instead.
+- `dictating`: true while a dictation runs on the machine, whichever connection began it. It is sent to every subscriber.
+
+### Dictating
+
+A dictation is one recording that belongs to the connection that began it. The machine runs at most one: a `dictation.begin` while another runs, from any connection, is `dictation_busy`. The dictation's events go to that connection only, and a call that names a dictation that does not exist, has ended or belongs to another connection is `not_found`. When the connection ends, the dictation is cancelled, and there is no resume.
+
+- `dictation.begin` replies at once, before the model is loaded, and the client may send audio at once: the server holds it until the engine is ready. A model that cannot be loaded ends the dictation as `failed`.
+- `pcm` is signed 16-bit little-endian samples at 16 kHz, mono, in padded base64. A chunk holds 1 to 16,000 samples, and a client normally sends 3,200 (200 ms). A chunk outside that, or with an odd byte count, is `invalid_params`.
+- `seq` starts at 0 and goes up by one. Any other `seq` is `audio_out_of_order`, and cancels the dictation.
+- The reply to a chunk comes once the server holds it. A client keeps at most 10 chunks without a reply.
+- A dictation takes 10 minutes of audio (9,600,000 samples). The chunk that reaches it is held, and the dictation then finishes and ends with `limit`. Audio after that is `not_found`.
+- The server holds at most 2 minutes of audio that is not yet transcribed. When the engine falls that far behind, the dictation ends with `too_slow`.
+- The server cuts the audio at pauses and sends a `dictation.text` for each piece, numbered from 0, in order. Text already sent stays with the client when the dictation ends in any way.
+- When `liveText` is true, a `dictation.preview` follows each chunk of the piece being recorded. A preview is never inserted: the piece's `dictation.text` replaces it. A preview with empty `committed` and `tentative` clears the piece's preview when it gets no text.
+- `dictation.finish` takes no more audio, transcribes the rest, and ends with `finished`. A finish that is not done 60 seconds after it was asked ends with `failed`.
+- `dictation.cancel` and a dropped connection stop at once. Pieces not yet transcribed are dropped. A connection that is still open gets `dictation.ended` with `cancelled`.
+- `dictation.ended` is the last event of a dictation. Audio is held in memory only, and is never written to disk.
 
 A model id that is not in the list is `invalid_params`. A model id is at most 64 lowercase letters, digits, dots and hyphens, starting with a letter.
 
