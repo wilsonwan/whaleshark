@@ -8,7 +8,6 @@ import kotlinx.serialization.json.put
 /** "I hold the directory as it was at this [seq] of this [epoch]." */
 data class Cursor(val epoch: String, val seq: Long)
 
-/** The pair that names an entity. */
 data class EntityKey(val kind: String, val id: String)
 
 /** [seq] is the `seq` of the entity's last change; [data] is its whole latest state. */

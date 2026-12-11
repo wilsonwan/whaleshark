@@ -153,7 +153,6 @@ class ClientConnection(private val write: (ByteArray) -> Unit, appVersion: Strin
             )
         }
 
-    /** Feeds bytes that arrived from the server. */
     fun receive(bytes: ByteArray) {
         synchronized(lock) { decoder.push(bytes) }
         while (true) {

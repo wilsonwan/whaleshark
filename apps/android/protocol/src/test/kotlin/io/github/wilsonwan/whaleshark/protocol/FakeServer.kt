@@ -7,7 +7,6 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 
-/** The server's side of a connection: it feeds the client bytes and reads what it wrote. */
 class FakeServer(appVersion: String = "1.2.3") {
     private val output = ByteArrayOutputStream()
     val connection = ClientConnection({ output.write(it) }, appVersion)

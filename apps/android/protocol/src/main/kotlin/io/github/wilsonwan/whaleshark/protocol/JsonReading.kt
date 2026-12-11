@@ -83,7 +83,6 @@ internal class Fields(val json: JsonObject, val path: String) {
     fun <T> optional(key: String, read: (JsonElement, String) -> T): T? =
         json[key]?.let { read(it, at(key)) }
 
-    /** A field that may be absent or `null`. */
     fun <T> nullable(key: String, read: (JsonElement, String) -> T): T? =
         json[key]?.takeIf { it !is JsonNull }?.let { read(it, at(key)) }
 

@@ -40,7 +40,6 @@ class DirectoryStoreTest {
     private fun TestScope.subscribing(store: DirectoryStore): Deferred<Result<Unit>> =
         async(start = CoroutineStart.UNDISPATCHED) { runCatching { store.subscribe() } }
 
-    /** The `directory.subscribe` requests the client sent: each id and the cursor it carried. */
     private fun subscribes(): List<Pair<Long, Cursor?>> =
         server.sent
             .filter { it["method"] == JsonPrimitive("directory.subscribe") }

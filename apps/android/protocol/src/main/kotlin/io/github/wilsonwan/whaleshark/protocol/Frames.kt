@@ -159,7 +159,7 @@ class FrameDecoder(limit: Int = ProtocolLimits.MAX_FRAME_LENGTH_BEFORE_HELLO) {
     }
 }
 
-/** Encodes one frame: its length, its kind and its body. */
+/** Encodes one frame. Throws [IllegalArgumentException] for a frame over 16 MiB. */
 fun encodeFrame(kind: Int, body: ByteArray): ByteArray {
     require(kind in 0..0xff) { "A frame kind is one byte, not $kind" }
     val length = 1L + body.size
