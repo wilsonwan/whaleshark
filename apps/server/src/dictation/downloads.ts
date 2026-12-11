@@ -1,5 +1,5 @@
-import { lstatSync, renameSync, rmSync } from "node:fs";
-import { open, statfs } from "node:fs/promises";
+import { constants, lstatSync, renameSync, rmSync } from "node:fs";
+import { open, statfs, type FileHandle } from "node:fs/promises";
 import { dirname } from "node:path";
 import { isSystemError, osReason } from "../exit.ts";
 import { systemSessionClock, type SessionClock } from "../timeline.ts";
@@ -40,18 +40,45 @@ export interface PartWriter {
   close(): Promise<void>;
 }
 
-/** Opens a `.part` with mode 0600, to append to it or, when `append` is false, to empty it. */
+/**
+ * Opens a `.part` with mode 0600, to append to it or, when `append` is false, to empty it. It
+ * never writes through a symbolic link: a `.part` that is not a regular file is replaced.
+ */
 export type OpenPart = (path: string, append: boolean) => Promise<PartWriter>;
 
 export async function openPartFile(path: string, append: boolean): Promise<PartWriter> {
-  const handle = await open(path, append ? "a" : "w", 0o600);
+  const flags =
+    constants.O_WRONLY |
+    constants.O_CREAT |
+    constants.O_NOFOLLOW |
+    constants.O_NONBLOCK |
+    (append ? constants.O_APPEND : constants.O_TRUNC);
+  let handle = await openRegular(path, flags);
+  if (handle === undefined) {
+    rmSync(path, { recursive: true, force: true });
+    handle = await openRegular(path, flags);
+  }
+  if (handle === undefined) throw new Error(`${path} cannot be opened as a regular file`);
+  const opened = handle;
   try {
-    await handle.chmod(0o600);
+    await opened.chmod(0o600);
   } catch (error) {
-    await handle.close();
+    await opened.close();
     throw error;
   }
-  return { write: (chunk) => handle.writeFile(chunk), close: () => handle.close() };
+  return { write: (chunk) => opened.writeFile(chunk), close: () => opened.close() };
+}
+
+/** `ELOOP`: a symbolic link. `EISDIR`: a folder. `ENXIO`: a socket, or a FIFO no one reads. */
+const notRegularCodes = new Set(["ELOOP", "EISDIR", "ENXIO"]);
+
+async function openRegular(path: string, flags: number): Promise<FileHandle | undefined> {
+  try {
+    return await open(path, flags, 0o600);
+  } catch (error) {
+    if (isSystemError(error) && notRegularCodes.has(error.code)) return undefined;
+    throw error;
+  }
 }
 
 /**

@@ -1,4 +1,16 @@
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { execFileSync } from "node:child_process";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
@@ -96,6 +108,14 @@ function run(
   });
 }
 
+async function writeThrough(part: string, append: boolean): Promise<void> {
+  const writer = await openPartFile(part, append);
+  await writer.write(Buffer.from("new"));
+  await writer.close();
+  expect(lstatSync(part).isFile()).toBe(true);
+  expect(readFileSync(part, "utf8")).toBe("new");
+}
+
 function sizeOf(path: string): number {
   return statSync(path).size;
 }
@@ -178,6 +198,63 @@ test("a download that the server cuts short keeps its part, and the next call as
   expect(models.isPresent(file)).toBe(true);
   expect(await models.verify(file)).toBe(true);
   expect(existsSync(part)).toBe(false);
+});
+
+test("a part kept with a wider mode is set to mode 0600", async () => {
+  const { models, downloader } = setup();
+  const part = `${models.path(file)}.part`;
+  models.prepare();
+  writeFileSync(part, content.subarray(0, 1000), { mode: 0o644 });
+  serve(file, content, { endAfter: 100 * 1024 });
+  expect(await failure(run(downloader, [file]))).toMatchObject({ code: "download_failed" });
+  expect(sizeOf(part)).toBeGreaterThan(1000);
+  expect(statSync(part).mode & 0o777).toBe(0o600);
+});
+
+test("a part that is a symbolic link is replaced, and the link's target is untouched", async () => {
+  const { models, downloader } = setup();
+  const part = `${models.path(file)}.part`;
+  const target = join(data, "elsewhere");
+  writeFileSync(target, "keep me", { mode: 0o644 });
+  models.prepare();
+  symlinkSync(target, part);
+  serve(file, content);
+  await run(downloader, [file]);
+  expect(await models.verify(file)).toBe(true);
+  expect(readFileSync(target, "utf8")).toBe("keep me");
+  expect(statSync(target).mode & 0o777).toBe(0o644);
+});
+
+test("a part opened to append through a symbolic link is replaced, and the link's target is untouched", async () => {
+  const part = join(data, "model.part");
+  const target = join(data, "elsewhere");
+  writeFileSync(target, "keep me");
+  symlinkSync(target, part);
+  await writeThrough(part, true);
+  expect(readFileSync(target, "utf8")).toBe("keep me");
+});
+
+test("a part that is a folder is replaced", async () => {
+  const part = join(data, "model.part");
+  mkdirSync(join(part, "inside"), { recursive: true });
+  await writeThrough(part, true);
+});
+
+test("a part that is a socket is replaced", async () => {
+  const part = join(data, "model.part");
+  const listener = createServer();
+  await new Promise<void>((resolve) => listener.listen(part, resolve));
+  try {
+    await writeThrough(part, false);
+  } finally {
+    await new Promise((resolve) => listener.close(resolve));
+  }
+});
+
+test("a part that is a FIFO no one reads is replaced, and the open does not wait for a reader", async () => {
+  const part = join(data, "model.part");
+  execFileSync("mkfifo", [part]);
+  await writeThrough(part, true);
 });
 
 test("a connection destroyed by the server fails the download as download_failed", async () => {
