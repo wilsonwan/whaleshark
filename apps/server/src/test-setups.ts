@@ -2,15 +2,38 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { systemHostName, type HostNameSetup } from "./machine.ts";
-import { createHandlers } from "./methods.ts";
+import { createHandlers, directoryHandlers, type Handlers, type ServerParts } from "./methods.ts";
 import { migrations, type Migration } from "./migrations.ts";
+import { maxProjects } from "./projects.ts";
 import type { ServerSetup } from "./server.ts";
 
 /**
  * What tests build a server from, by name. Each starts with the real migration 1. The test entry
  * passes one of them to the same start code that the production entry gives the real setup.
- * Only the setups named for the host name read it from anywhere but the operating system.
+ * Only the setups named for the host name read it from anywhere but the operating system, and
+ * only the `few-projects` setup holds fewer than the real number of projects.
  */
+
+/** The real handlers, with the real limit on projects. */
+const realHandlers = (parts: ServerParts): Handlers => createHandlers(parts, { maxProjects });
+
+/** The smaller limit on projects of the `few-projects` setup. */
+export const fewProjects = 3;
+
+const noProjects = () => {
+  throw new Error("This test setup has no projects table");
+};
+
+/**
+ * The handlers of a setup whose migrations are not the real ones after migration 1. Its database
+ * has no projects table, so it reads no projects and answers no project method.
+ */
+const storageOnlyHandlers = (parts: ServerParts): Handlers => ({
+  ...directoryHandlers(parts.directory),
+  "folders.list": noProjects,
+  "projects.add": noProjects,
+  "projects.rename": noProjects,
+});
 
 const [first] = migrations;
 if (first === undefined) throw new Error("The real list of migrations is empty");
@@ -86,7 +109,7 @@ function damageError(): unknown {
 }
 
 function withMigrations(list: readonly Migration[]): ServerSetup {
-  return { migrations: list, handlers: createHandlers, hostName: systemHostName };
+  return { migrations: list, handlers: storageOnlyHandlers, hostName: systemHostName };
 }
 
 /** The file the `host-name-file` setup reads the host name from, next to the data folder. */
@@ -116,6 +139,8 @@ function rapidHostName(): HostNameSetup {
 }
 
 export const testSetups: Record<string, ServerSetup> = {
+  // Only the real migration 1: a database as a server before projects left it.
+  one: withMigrations([first]),
   three: withMigrations([first, table(2, "two"), table(3, "three")]),
   four: withMigrations([first, table(2, "two"), table(3, "three"), table(4, "four")]),
   "four-failing": withMigrations([first, table(2, "two"), failing(3), table(4, "four")]),
@@ -141,7 +166,7 @@ export const testSetups: Record<string, ServerSetup> = {
   "damaged-ping": {
     migrations,
     handlers: (parts) => ({
-      ...createHandlers(parts),
+      ...realHandlers(parts),
       ping: () => {
         throw damageError();
       },
@@ -149,7 +174,13 @@ export const testSetups: Record<string, ServerSetup> = {
     hostName: systemHostName,
   },
   // The real migrations and handlers, with the host name read from a file the test writes.
-  "host-name-file": { migrations, handlers: createHandlers, hostName: hostNameFromFile },
+  "host-name-file": { migrations, handlers: realHandlers, hostName: hostNameFromFile },
   // The real migrations and handlers, with a host name that changes at every read.
-  "rapid-host-name": { migrations, handlers: createHandlers, hostName: rapidHostName() },
+  "rapid-host-name": { migrations, handlers: realHandlers, hostName: rapidHostName() },
+  // The real migrations and handlers, with a smaller limit on projects.
+  "few-projects": {
+    migrations,
+    handlers: (parts) => createHandlers(parts, { maxProjects: fewProjects }),
+    hostName: systemHostName,
+  },
 };

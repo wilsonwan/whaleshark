@@ -120,6 +120,20 @@ export const errorCode = {
   internal: "internal",
   /** The reply would not fit in one frame. */
   tooLarge: "too_large",
+  /** The path, or a folder on the way to it, does not exist. So does the thing an id names. */
+  notFound: "not_found",
+  /** The path is a file or anything else that is not a folder. */
+  notAFolder: "not_a_folder",
+  /** The user cannot list the folder, or cannot reach it. */
+  permissionDenied: "permission_denied",
+  /** The folder cannot be used for this: its real path is not UTF-8, or it is the data folder. */
+  notAllowed: "not_allowed",
+  /** A project already has this folder's real path. */
+  alreadyAdded: "already_added",
+  /** The server already holds its most projects. */
+  tooManyProjects: "too_many_projects",
+  /** The work passed its time limit. */
+  timedOut: "timed_out",
 } as const;
 
 /** The `bye` reasons of this version. The set is open: a reader treats any other as a closing. */

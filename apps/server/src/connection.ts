@@ -20,6 +20,7 @@ import {
   type Request,
 } from "@whaleshark/protocol";
 import { quote } from "./log.ts";
+import { MethodError } from "./method-error.ts";
 import type { Call, Handlers } from "./methods.ts";
 
 /** How long a client has, from the moment it connects, to send its preamble and a valid hello. */
@@ -258,6 +259,10 @@ export class ServerConnection {
     };
     const failed = (error?: unknown) => {
       abandon();
+      // A refusal is the method's answer, not a failure of the server.
+      if (error instanceof MethodError) {
+        return this.#replyError(id, { code: error.code, message: error.message });
+      }
       if (error !== undefined) this.#escalate(error);
       this.#log(`The method ${method} failed`);
       this.#replyError(id, {

@@ -4,6 +4,13 @@ import {
   directorySubscribeParamsSchema,
   directorySubscribeResultSchema,
 } from "./directory.ts";
+import { foldersListParamsSchema, foldersListResultSchema } from "./folders.ts";
+import {
+  projectsAddParamsSchema,
+  projectsAddResultSchema,
+  projectsRenameParamsSchema,
+  projectsRenameResultSchema,
+} from "./projects.ts";
 
 /** One entry of the method table: the schema of the method's params and of its result. */
 export interface MethodSpec {
@@ -27,6 +34,12 @@ export const methods = {
     params: directorySubscribeParamsSchema,
     result: directorySubscribeResultSchema,
   },
+  /** Lists the folders inside one folder of the server's machine, for the folder browser. */
+  "folders.list": { params: foldersListParamsSchema, result: foldersListResultSchema },
+  /** Adds a folder as a project. */
+  "projects.add": { params: projectsAddParamsSchema, result: projectsAddResultSchema },
+  /** Changes a project's name. */
+  "projects.rename": { params: projectsRenameParamsSchema, result: projectsRenameResultSchema },
 } as const satisfies Record<string, MethodSpec>;
 
 export type MethodName = keyof typeof methods;
