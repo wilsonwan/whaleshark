@@ -126,13 +126,16 @@ export const errorCode = {
   notAFolder: "not_a_folder",
   /** The user cannot list the folder, or cannot reach it. */
   permissionDenied: "permission_denied",
-  /** The folder cannot be used for this: its real path is not UTF-8, or it is the data folder. */
+  /**
+   * The folder cannot be used for this: its real path is not UTF-8, or, for a project, holds a
+   * control character or is the data folder or inside it.
+   */
   notAllowed: "not_allowed",
   /** A project already has this folder's real path. */
   alreadyAdded: "already_added",
   /** The server already holds its most projects. */
   tooManyProjects: "too_many_projects",
-  /** The work passed its time limit. */
+  /** A listing, or the checks of an add, passed its time limit. */
   timedOut: "timed_out",
 } as const;
 

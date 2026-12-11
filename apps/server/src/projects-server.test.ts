@@ -21,11 +21,14 @@ import {
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { latestVersion, migrations } from "./migrations.ts";
 import { fewProjects } from "./test-setups.ts";
+import { maxRunningListings } from "./folders.ts";
 import {
+  concatBytes,
   connectProtocolClient,
   killStartedServers,
   RawClient,
   removeIsolatedEnvironment,
+  residentBytes,
   startServer,
   startTestServer,
   temporaryFolder,
@@ -40,6 +43,13 @@ vi.setConfig({ testTimeout: 30_000 });
 afterAll(removeIsolatedEnvironment);
 
 const isRoot = process.getuid?.() === 0;
+
+/**
+ * The most the server's resident memory may grow while 500 listings of a folder of 20,000 folders
+ * are sent at once. With 8 at a time it grew by 171 to 180 MiB; with no limit it grew by 1,935 MiB,
+ * and no listing finished within its 10 seconds.
+ */
+const manyListingsMemoryBound = 512 * 1024 * 1024;
 
 let root: string;
 let removeRoot: () => Promise<void>;
@@ -566,4 +576,87 @@ describe("migration 2", () => {
     expect(existsSync(join(work, "api", ".whaleshark"))).toBe(false);
     expect(readdirSync(join(work, "api"))).toEqual([]);
   });
+});
+
+describe("control characters", () => {
+  test("a folder whose name holds a tab or a line feed, or one inside it, cannot be added, and is still listed and opened", async () => {
+    mkdirSync(join(work, "tab\there", "inner"), { recursive: true });
+    mkdirSync(join(work, "line\nfeed"));
+    await start();
+    const client = await connect();
+    for (const path of [
+      join(work, "tab\there"),
+      join(work, "tab\there", "inner"),
+      join(work, "line\nfeed"),
+    ]) {
+      expect(await refusal(add(client, path)), JSON.stringify(path)).toEqual({
+        code: "not_allowed",
+        message: `The real path of ${path} holds a control character, so it cannot be a project`,
+      });
+    }
+    expect(names(await list(client, { path: work }))).toEqual(["line\nfeed", "tab\there"]);
+    expect(await list(client, { path: join(work, "tab\there") })).toMatchObject({
+      path: join(work, "tab\there"),
+      entries: [{ name: "inner" }],
+    });
+  });
+});
+
+describe("many listings", () => {
+  test("500 listings sent at once of a folder of 20,000 folders run 8 at a time, in bounded memory, while another connection is served", async () => {
+    const big = join(work, "big");
+    mkdirSync(big);
+    for (let index = 0; index < 20_000; index++) {
+      mkdirSync(join(big, String(index).padStart(5, "0")));
+    }
+    const server = await start();
+    const pid = server.child.pid;
+    if (pid === undefined) throw new Error("The server has no pid");
+    const other = await connect();
+    expect(await other.client.call("ping")).toEqual({});
+    const before = residentBytes(pid);
+
+    const client = await RawClient.connect(socketPath);
+    client.hello();
+    const count = 500;
+    client.write(
+      concatBytes(
+        ...Array.from({ length: count }, (_, index) =>
+          encodeMessage({
+            type: "request",
+            id: index,
+            method: "folders.list",
+            params: { path: big },
+          }),
+        ),
+      ),
+    );
+    const replies = () => client.messages.filter((message) => message.type === "reply");
+    let peak = before;
+    let slowestPing = 0;
+    const startedAt = Date.now();
+    while (replies().length < count) {
+      expect(Date.now() - startedAt).toBeLessThan(120_000);
+      const sentAt = Date.now();
+      expect(await withTimeout(other.client.call("ping"), 2000, "a ping")).toEqual({});
+      slowestPing = Math.max(slowestPing, Date.now() - sentAt);
+      peak = Math.max(peak, residentBytes(pid));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    const outcomes = replies().map((reply) => {
+      if (reply.type !== "reply") throw new Error("Not a reply");
+      if (reply.error) return reply.error.code;
+      const listing = reply.result as FoldersListResult;
+      expect(listing.entries).toHaveLength(2000);
+      expect(listing.truncated).toBe(true);
+      return "listed";
+    });
+    // Each request got its listing or timed_out, and listings did finish.
+    for (const outcome of outcomes) expect(["listed", "timed_out"]).toContain(outcome);
+    expect(outcomes).toContain("listed");
+    expect(maxRunningListings).toBe(8);
+    expect(slowestPing).toBeLessThan(2000);
+    expect(peak - before).toBeLessThan(manyListingsMemoryBound);
+    client.destroy();
+  }, 180_000);
 });

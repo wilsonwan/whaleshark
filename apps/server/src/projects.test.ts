@@ -1,4 +1,9 @@
-import type { DirectoryChanged } from "@whaleshark/protocol";
+import {
+  encodeMessage,
+  maxFrameLength,
+  type DirectoryChanged,
+  type Entity,
+} from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
 import { Directory } from "./directory.ts";
 import { MethodError } from "./method-error.ts";
@@ -179,5 +184,66 @@ describe("the handlers", () => {
       error: { code: "not_found", message: 'No project has the id "nobody"' },
     });
     expect(client.logs).toEqual([]);
+  });
+});
+
+describe("the largest directory the rules allow", () => {
+  /**
+   * A real path of 4,095 bytes, the most Linux allows, made of one character between slashes,
+   * each part at most 255 bytes.
+   */
+  function longestPath(character: string): string {
+    let path = "";
+    while (Buffer.byteLength(path) < 4095) {
+      const room = Math.min(4095 - Buffer.byteLength(path) - 1, 255);
+      const part = character.repeat(Math.floor(room / Buffer.byteLength(character)));
+      if (part === "") break;
+      path += `/${part}`;
+    }
+    return path;
+  }
+
+  /** The reply to `directory.subscribe` with the machine and 1,000 projects on these paths. */
+  function snapshot(character: string): Uint8Array {
+    const path = longestPath(character);
+    const entities: Entity[] = [
+      {
+        kind: "machine",
+        id: "5f0c2a8e-7d41-4b6a-9e3c-1a2b3c4d5e6f",
+        seq: Number.MAX_SAFE_INTEGER,
+        data: { name: "🐋".repeat(255) },
+      },
+    ];
+    for (let index = 0; index < maxProjects; index++) {
+      entities.push({
+        kind: "project",
+        id: `3b9e1f4a-62c8-4d0e-a7b5-${String(index).padStart(12, "0")}`,
+        seq: Number.MAX_SAFE_INTEGER,
+        // A name of 100 characters of four bytes each, the widest a name can be in JSON.
+        data: { name: "🐋".repeat(100), path },
+      });
+    }
+    return encodeMessage({
+      type: "reply",
+      id: Number.MAX_SAFE_INTEGER,
+      result: {
+        epoch: "e".repeat(100),
+        seq: Number.MAX_SAFE_INTEGER,
+        reset: true,
+        entities,
+      },
+    });
+  }
+
+  test("1,000 projects on the longest paths of the characters that take most room in JSON fit in one frame", () => {
+    // Without control characters, `"` and a backslash take most room in JSON: two bytes for one.
+    for (const character of ["\\", '"', "🐋"]) {
+      expect(Buffer.byteLength(longestPath(character))).toBeGreaterThan(4000);
+      expect(snapshot(character).length, character).toBeLessThan(maxFrameLength);
+    }
+  });
+
+  test("paths made of control characters, which the rules refuse, would not fit", () => {
+    expect(() => snapshot("\u0001")).toThrow(RangeError);
   });
 });

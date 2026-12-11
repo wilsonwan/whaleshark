@@ -14,8 +14,13 @@ import { MethodError } from "./method-error.ts";
 export const maxEntriesRead = 20_000;
 /** The most folders one listing returns. */
 export const maxFoldersListed = 2000;
-/** How long a listing may take, from the moment its request arrives. */
+/** How long a listing or the checks of an add may take, from the moment the request arrives. */
 export const listTimeoutMs = 10_000;
+/**
+ * The most listings, and checks of an add, that run at a time over all connections. It bounds
+ * the memory and the open folders they use, however many requests arrive.
+ */
+export const maxRunningListings = 8;
 /** How many entries a listing examines at once. */
 const examineBatch = 64;
 
@@ -28,20 +33,26 @@ export interface RawEntry {
   type: EntryType;
 }
 
+/** A path as the file system takes it: text, or the bytes of a real path that may not be UTF-8. */
+export type FsPath = string | Buffer;
+
 /**
  * The file system calls a listing makes, so that tests can give a fake one. Each fails as Node's
  * own calls do, with an error that has a `code` such as `ENOENT`.
  */
 export interface FolderReader {
   /** The real path of a path, as bytes, following every link. */
-  realPath(path: string): Promise<Uint8Array>;
+  realPath(path: FsPath): Promise<Buffer>;
   /** What is at a path. A link is followed when `follow` is true, and is then never "link". */
-  type(path: string, follow: boolean): Promise<Exclude<EntryType, "unknown">>;
+  type(path: FsPath, follow: boolean): Promise<Exclude<EntryType, "unknown">>;
   /** Whether the user can list and enter a folder. It fails when the path cannot be reached. */
-  canList(path: string): Promise<boolean>;
+  canList(path: FsPath): Promise<boolean>;
   /** Whether anything is at a path, without following a link there. */
-  exists(path: string): Promise<boolean>;
-  /** The entries of a folder, as the folder gives them. Opening it fails on the first read. */
+  exists(path: FsPath): Promise<boolean>;
+  /**
+   * The entries of a folder, as the folder gives them. Opening it fails on the first read, and
+   * leaving the iteration early closes it.
+   */
   entries(path: string): AsyncIterable<RawEntry>;
 }
 
@@ -78,7 +89,7 @@ export const systemFolderReader: FolderReader = {
   async *entries(path) {
     // Names come as bytes, so that a name that is not UTF-8 can be told apart and left out.
     const dir = await opendir(path, { encoding: "buffer" as BufferEncoding, bufferSize: 256 });
-    // Leaving the loop early closes the folder.
+    // Leaving the loop early, as a caller that stops iterating does, closes the folder.
     for await (const entry of dir) {
       const name = entry.name as unknown as Uint8Array;
       let type: EntryType;
@@ -114,34 +125,43 @@ function decode(bytes: Uint8Array): string | undefined {
   }
 }
 
-const encoder = new TextEncoder();
+/**
+ * Whether a path holds a control character that a project's path may not hold: U+0000 to U+001F,
+ * or U+007F. Each takes six bytes in JSON, so paths made of them could push the directory's
+ * snapshot past the frame limit.
+ */
+export function holdsControlCharacter(path: string): boolean {
+  for (let index = 0; index < path.length; index++) {
+    const unit = path.charCodeAt(index);
+    if (unit <= 0x1f || unit === 0x7f) return true;
+  }
+  return false;
+}
 
-/** Byte order of two names, which is the order of their code points. */
-function compareBytes(a: Uint8Array, b: Uint8Array): number {
+/**
+ * A UTF-16 code unit moved so that comparing units gives the order of code points: a surrogate,
+ * which stands for a code point above U+FFFF, goes above every other unit.
+ */
+function orderedUnit(unit: number): number {
+  if (unit >= 0xe000) return unit - 0x800;
+  if (unit >= 0xd800) return unit + 0x2000;
+  return unit;
+}
+
+/** The order of two strings' code points, which is the byte order of their UTF-8. */
+function compareCodePoints(a: string, b: string): number {
   const length = Math.min(a.length, b.length);
   for (let index = 0; index < length; index++) {
-    const difference = (a[index] as number) - (b[index] as number);
-    if (difference !== 0) return difference;
+    const x = a.charCodeAt(index);
+    const y = b.charCodeAt(index);
+    if (x !== y) return orderedUnit(x) - orderedUnit(y);
   }
   return a.length - b.length;
 }
 
-interface SortKey {
-  folded: Uint8Array;
-  bytes: Uint8Array;
-}
-
-function sortKey(name: string): SortKey {
-  return { folded: encoder.encode(name.toLowerCase()), bytes: encoder.encode(name) };
-}
-
 /** Names sort ignoring case, with ties in byte order. */
 export function compareNames(a: string, b: string): number {
-  return compareKeys(sortKey(a), sortKey(b));
-}
-
-function compareKeys(a: SortKey, b: SortKey): number {
-  return compareBytes(a.folded, b.folded) || compareBytes(a.bytes, b.bytes);
+  return compareCodePoints(a.toLowerCase(), b.toLowerCase()) || compareCodePoints(a, b);
 }
 
 /** Whether `path` is `folder` or inside it. Both are real paths. */
@@ -176,15 +196,37 @@ interface Listing {
   truncated: boolean;
 }
 
-/** Tells a listing that its result is no longer wanted, so that it starts no more work. */
-interface Abandon {
+/**
+ * Tells work that its request got `timed_out`. The work then starts no further file system call,
+ * and closes the folder it had open.
+ */
+export interface Abandon {
   abandoned: boolean;
+}
+
+/** Thrown inside work that was abandoned, in place of the call it would have made. */
+class Abandoned extends Error {}
+
+/** Makes a file system call, unless the work was abandoned. */
+function call<T>(abandon: Abandon, run: () => Promise<T>): Promise<T> {
+  if (abandon.abandoned) return Promise.reject(new Abandoned("The request timed out"));
+  return run();
+}
+
+/** A request waiting for its turn to run. */
+interface Waiting {
+  start: () => void;
 }
 
 /**
  * The folders of the server's machine, as the folder browser sees them, and the checks a folder
  * passes before it becomes a project. Every path a client sends is resolved to its real path
  * before anything else is done with it.
+ *
+ * At most 8 listings and checks run at a time, over all connections, and the rest wait in the
+ * order they arrived. Each request gets `timed_out` 10 seconds after it arrived, whether it waited
+ * or ran. One that times out while waiting never starts; one that times out while running starts
+ * no further file system call, and keeps its place until the call it was waiting on returns.
  */
 export class Folders {
   #reader: FolderReader;
@@ -192,6 +234,9 @@ export class Folders {
   #dataDir: string;
   #projectAt: (realPath: string) => string | undefined;
   #clock: Clock;
+  #running = 0;
+  /** The requests waiting for their turn, in the order they arrived. */
+  #waiting = new Set<Waiting>();
 
   constructor(options: FoldersOptions) {
     this.#reader = options.reader ?? systemFolderReader;
@@ -201,64 +246,124 @@ export class Folders {
     this.#clock = options.clock ?? systemClock;
   }
 
-  /**
-   * Lists the folders inside a folder, or inside the home folder when no path is given. A listing
-   * not finished 10 seconds after this call gets `timed_out`, and whatever it was still waiting
-   * on is discarded when it finishes.
-   */
+  /** The listings and checks running now. */
+  get running(): number {
+    return this.#running;
+  }
+
+  /** The listings and checks waiting for their turn. */
+  get waiting(): number {
+    return this.#waiting.size;
+  }
+
+  /** Lists the folders inside a folder, or inside the home folder when no path is given. */
   list(params: {
     path?: string | undefined;
     hidden?: boolean | undefined;
   }): Promise<FoldersListResult> {
-    const abandon: Abandon = { abandoned: false };
-    const shown = params.path ?? "~";
-    const work = this.#list(params.path ?? "~", params.hidden ?? false, abandon);
-    return new Promise((resolve, reject) => {
-      const timer = this.#clock.setTimeout(() => {
-        abandon.abandoned = true;
-        reject(
-          new MethodError(
-            errorCode.timedOut,
-            `Listing ${expandHome(shown, this.#home)} took more than ${listTimeoutMs / 1000} seconds`,
-          ),
-        );
-      }, listTimeoutMs);
-      work.then(
-        (result) => {
-          this.#clock.clearTimeout(timer);
-          resolve(result);
-        },
-        (error: unknown) => {
-          this.#clock.clearTimeout(timer);
-          reject(error);
-        },
-      );
-    });
+    const path = params.path ?? "~";
+    return this.#limited(`Listing ${expandHome(path, this.#home)}`, (abandon) =>
+      this.#list(path, params.hidden ?? false, abandon),
+    );
   }
 
   /**
-   * Checks a folder a client wants to add as a project, in the order the protocol gives, and
-   * returns its real path: it exists, is a folder, can be listed and entered, has a real path
-   * that is UTF-8, and is not the server's data folder or inside it.
+   * Checks a folder a client wants to add as a project, in the order the protocol gives, each on
+   * its real path, and returns that real path: it exists, is a folder, can be listed and entered,
+   * has a real path that is UTF-8 with no control character, and is not the server's data folder
+   * or inside it.
    */
-  async checkProjectFolder(path: string): Promise<string> {
+  checkProjectFolder(path: string): Promise<string> {
+    return this.#limited(`Checking ${expandHome(path, this.#home)}`, (abandon) =>
+      this.#checkProjectFolder(path, abandon),
+    );
+  }
+
+  /**
+   * Runs work in its turn, with the time limit counted from now, which is when the request
+   * arrived. Its place is given up when its work settles, whether or not it was abandoned.
+   */
+  #limited<T>(what: string, work: (abandon: Abandon) => Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const abandon: Abandon = { abandoned: false };
+      let started = false;
+      const waiting: Waiting = {
+        start: () => {
+          started = true;
+          this.#running++;
+          let promise: Promise<T>;
+          try {
+            promise = work(abandon);
+          } catch (error) {
+            promise = Promise.reject(error);
+          }
+          promise
+            .then(
+              (value) => {
+                this.#clock.clearTimeout(timer);
+                resolve(value);
+              },
+              (error: unknown) => {
+                this.#clock.clearTimeout(timer);
+                reject(error);
+              },
+            )
+            .finally(() => {
+              this.#running--;
+              this.#startNext();
+            });
+        },
+      };
+      const timer = this.#clock.setTimeout(() => {
+        abandon.abandoned = true;
+        if (!started) this.#waiting.delete(waiting);
+        reject(
+          new MethodError(
+            errorCode.timedOut,
+            `${what} took more than ${listTimeoutMs / 1000} seconds`,
+          ),
+        );
+      }, listTimeoutMs);
+      if (this.#running < maxRunningListings) waiting.start();
+      else this.#waiting.add(waiting);
+    });
+  }
+
+  #startNext(): void {
+    for (const next of this.#waiting) {
+      if (this.#running >= maxRunningListings) return;
+      this.#waiting.delete(next);
+      next.start();
+    }
+  }
+
+  async #checkProjectFolder(path: string, abandon: Abandon): Promise<string> {
     const expanded = expandHome(path, this.#home);
-    const bytes = await this.#realPath(expanded);
+    // Every check is made on the real path, which is also the path stored, so that a link that
+    // changes meanwhile cannot make the server check one folder and store another.
+    const bytes = await this.#realPath(expanded, abandon);
+    const shown = decode(bytes) ?? expanded;
     let type: Exclude<EntryType, "unknown">;
     try {
-      type = await this.#reader.type(expanded, true);
+      type = await call(abandon, () => this.#reader.type(bytes, true));
     } catch (error) {
-      throw refusal(error, expanded);
+      throw refusal(error, shown);
     }
-    if (type !== "folder") throw notAFolder(expanded);
+    if (type !== "folder") throw notAFolder(shown);
     let listable: boolean;
     try {
-      listable = await this.#reader.canList(expanded);
+      listable = await call(abandon, () => this.#reader.canList(bytes));
     } catch (error) {
-      throw refusal(error, expanded);
+      throw refusal(error, shown);
     }
-    if (!listable) throw permissionDenied(expanded);
+    if (!listable) throw permissionDenied(shown);
     const real = this.#decodeRealPath(bytes, expanded);
+    if (holdsControlCharacter(real)) {
+      throw new MethodError(
+        errorCode.notAllowed,
+        `The real path of ${expanded} holds a control character, so it cannot be a project`,
+      );
+    }
     if (isInside(real, this.#dataDir)) {
       throw new MethodError(
         errorCode.notAllowed,
@@ -270,8 +375,8 @@ export class Folders {
 
   async #list(path: string, hidden: boolean, abandon: Abandon): Promise<FoldersListResult> {
     const expanded = expandHome(path, this.#home);
-    const real = this.#decodeRealPath(await this.#realPath(expanded), expanded);
-    const home = await this.#realHome();
+    const real = this.#decodeRealPath(await this.#realPath(expanded, abandon), expanded);
+    const home = await this.#realHome(abandon);
     const listing = await listFolder({
       reader: this.#reader,
       path: real,
@@ -290,9 +395,9 @@ export class Folders {
     };
   }
 
-  async #realPath(path: string): Promise<Uint8Array> {
+  async #realPath(path: string, abandon: Abandon): Promise<Buffer> {
     try {
-      return await this.#reader.realPath(path);
+      return await call(abandon, () => this.#reader.realPath(path));
     } catch (error) {
       throw refusal(error, path);
     }
@@ -307,12 +412,15 @@ export class Folders {
   }
 
   /** The home folder's real path, or the home folder as given when it cannot be resolved. */
-  async #realHome(): Promise<string> {
+  async #realHome(abandon: Abandon): Promise<string> {
+    let bytes: Buffer;
     try {
-      return decode(await this.#reader.realPath(this.#home)) ?? this.#home;
-    } catch {
+      bytes = await call(abandon, () => this.#reader.realPath(this.#home));
+    } catch (error) {
+      if (error instanceof Abandoned) throw error;
       return this.#home;
     }
+    return decode(bytes) ?? this.#home;
   }
 }
 
@@ -342,8 +450,13 @@ function permissionDenied(path: string): MethodError {
 
 interface Candidate {
   name: string;
-  key: SortKey;
+  /** The name in lower case, for sorting. */
+  folded: string;
   type: EntryType;
+}
+
+function compareCandidates(a: Candidate, b: Candidate): number {
+  return compareCodePoints(a.folded, b.folded) || compareCodePoints(a.name, b.name);
 }
 
 export interface ListFolderOptions {
@@ -366,14 +479,16 @@ export async function listFolder(options: ListFolderOptions): Promise<Listing> {
   const candidates: Candidate[] = [];
   let read = 0;
   let truncated = false;
+  if (abandon.abandoned) throw new Abandoned("The request timed out");
   try {
+    // Leaving this loop early closes the folder.
     for await (const raw of reader.entries(path)) {
-      if (abandon.abandoned) return { entries: [], truncated: false };
+      if (abandon.abandoned) throw new Abandoned("The request timed out");
       read++;
       if (raw.type !== "other") {
         const name = decode(raw.name);
         if (name !== undefined && name !== "" && (hidden || !name.startsWith("."))) {
-          candidates.push({ name, key: sortKey(name), type: raw.type });
+          candidates.push({ name, folded: name.toLowerCase(), type: raw.type });
         }
       }
       if (read === maxEntriesRead) {
@@ -382,17 +497,18 @@ export async function listFolder(options: ListFolderOptions): Promise<Listing> {
       }
     }
   } catch (error) {
+    if (error instanceof Abandoned) throw error;
     if (errorCodeOf(error) === "ENOTDIR") throw notAFolder(path);
     throw refusal(error, path);
   }
-  candidates.sort((a, b) => compareKeys(a.key, b.key));
+  candidates.sort(compareCandidates);
 
   const entries: FolderEntry[] = [];
   for (let start = 0; start < candidates.length; start += examineBatch) {
-    if (abandon.abandoned) return { entries: [], truncated: false };
+    if (abandon.abandoned) throw new Abandoned("The request timed out");
     const batch = candidates.slice(start, start + examineBatch);
     const examined = await Promise.all(
-      batch.map((candidate) => examine(reader, path, candidate, projectAt)),
+      batch.map((candidate) => examine(reader, path, candidate, projectAt, abandon)),
     );
     for (const entry of examined) {
       if (entry === undefined) continue;
@@ -409,26 +525,27 @@ async function examine(
   folder: string,
   candidate: Candidate,
   projectAt: (realPath: string) => string | undefined,
+  abandon: Abandon,
 ): Promise<FolderEntry | undefined> {
   const path = entryPath(folder, candidate.name);
   try {
     let type = candidate.type;
-    if (type === "unknown") type = await reader.type(path, false);
+    if (type === "unknown") type = await call(abandon, () => reader.type(path, false));
     let real: string | undefined;
     let link = false;
     if (type === "link") {
-      if ((await reader.type(path, true)) !== "folder") return undefined;
+      if ((await call(abandon, () => reader.type(path, true))) !== "folder") return undefined;
       link = true;
       // A target whose real path is not UTF-8 is listed, and is no project.
-      real = decode(await reader.realPath(path));
+      real = decode(await call(abandon, () => reader.realPath(path)));
     } else if (type === "folder") {
       // The folder listed is a real path, and this entry is no link, so this is its real path.
       real = path;
     } else {
       return undefined;
     }
-    const readable = await reader.canList(path);
-    const git = readable && (await reader.exists(entryPath(path, ".git")));
+    const readable = await call(abandon, () => reader.canList(path));
+    const git = readable && (await call(abandon, () => reader.exists(entryPath(path, ".git"))));
     const project = real === undefined ? undefined : projectAt(real);
     return {
       name: candidate.name,

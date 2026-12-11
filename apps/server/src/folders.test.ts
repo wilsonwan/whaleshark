@@ -9,14 +9,17 @@ import {
   listTimeoutMs,
   maxEntriesRead,
   maxFoldersListed,
+  maxRunningListings,
   type EntryType,
   type FolderReader,
+  type FsPath,
   type RawEntry,
 } from "./folders.ts";
 import { MethodError } from "./method-error.ts";
 import { FakeClock, setupConnection, setupHandlers } from "./test-connection.ts";
 
-const bytes = (name: string) => new TextEncoder().encode(name);
+const bytes = (name: string) => Buffer.from(name);
+const text = (path: FsPath) => (typeof path === "string" ? path : path.toString());
 
 /** A node of a fake file system: a folder with children, a file, or a link to a path. */
 type FakeNode =
@@ -83,28 +86,33 @@ class FakeReader implements FolderReader {
     return { real: `/${real.join("/")}`, node };
   }
 
-  realPath(path: string): Promise<Uint8Array> {
-    return Promise.resolve().then(() => bytes(this.resolve(path).real));
+  /** Every path given to `type` and `canList`, as text. */
+  checked: string[] = [];
+
+  realPath(path: FsPath): Promise<Buffer> {
+    return Promise.resolve().then(() => bytes(this.resolve(text(path)).real));
   }
 
-  type(path: string, follow: boolean): Promise<Exclude<EntryType, "unknown">> {
+  type(path: FsPath, follow: boolean): Promise<Exclude<EntryType, "unknown">> {
     return Promise.resolve().then(() => {
-      const { node } = this.resolve(path, follow);
+      this.checked.push(text(path));
+      const { node } = this.resolve(text(path), follow);
       return node.kind === "folder" ? "folder" : node.kind === "link" ? "link" : "other";
     });
   }
 
-  canList(path: string): Promise<boolean> {
+  canList(path: FsPath): Promise<boolean> {
     return Promise.resolve().then(() => {
-      const { node } = this.resolve(path);
+      this.checked.push(text(path));
+      const { node } = this.resolve(text(path));
       return node.kind === "folder" && node.listable !== false;
     });
   }
 
-  exists(path: string): Promise<boolean> {
+  exists(path: FsPath): Promise<boolean> {
     return Promise.resolve().then(() => {
       try {
-        this.resolve(path, false);
+        this.resolve(text(path), false);
         return true;
       } catch {
         return false;
@@ -310,7 +318,7 @@ describe("what a listing shows", () => {
     const reader = tree();
     const original = reader.canList.bind(reader);
     reader.canList = (path) =>
-      path === "/top/a" ? Promise.reject(failure("ENOENT")) : original(path);
+      text(path) === "/top/a" ? Promise.reject(failure("ENOENT")) : original(path);
     const listing = await listFolder({
       reader,
       path: "/top",
@@ -453,7 +461,7 @@ describe("folders", () => {
 
   test("a real path that is not UTF-8 cannot be listed or added", async () => {
     const reader = tree();
-    reader.realPath = () => Promise.resolve(new Uint8Array([0x2f, 0xff]));
+    reader.realPath = () => Promise.resolve(Buffer.from([0x2f, 0xff]));
     const { folders } = setup(reader);
     expect(await refusal(folders.list({ path: "/odd" }))).toEqual({
       code: errorCode.notAllowed,
@@ -466,9 +474,11 @@ describe("folders", () => {
     });
   });
 
-  test("a project folder is checked in order", async () => {
-    const { folders } = setup(tree());
+  test("a project folder is checked in order, each check on its real path", async () => {
+    const reader = tree();
+    const { folders } = setup(reader);
     expect(await folders.checkProjectFolder("~/to-code")).toBe("/home/ada/code");
+    expect(reader.checked).toEqual(["/home/ada/code", "/home/ada/code"]);
     expect(await folders.checkProjectFolder("~")).toBe("/home/ada");
     expect((await refusal(folders.checkProjectFolder("~/gone"))).code).toBe(errorCode.notFound);
     expect((await refusal(folders.checkProjectFolder("~/notes"))).code).toBe(errorCode.notAFolder);
@@ -486,6 +496,39 @@ describe("folders", () => {
       });
     }
   });
+
+  test("a real path that holds a control character cannot be added, and is still listed and opened", async () => {
+    const reader = new FakeReader(
+      folder({
+        home: folder({
+          ada: folder({
+            "tab\there": folder({ inner: folder() }),
+            "line\nfeed": folder(),
+            "del\u007f": folder(),
+            "c1\u0085": folder(),
+          }),
+        }),
+      }),
+    );
+    const { folders } = setup(reader);
+    for (const path of ["~/tab\there", "~/tab\there/inner", "~/line\nfeed", "~/del\u007f"]) {
+      expect(await refusal(folders.checkProjectFolder(path)), JSON.stringify(path)).toEqual({
+        code: errorCode.notAllowed,
+        message: `The real path of ${expandHome(path, home)} holds a control character, so it cannot be a project`,
+      });
+    }
+    // U+0085 is a control character, but not one the rule names.
+    expect(await folders.checkProjectFolder("~/c1\u0085")).toBe("/home/ada/c1\u0085");
+    expect((await folders.list({})).entries.map((entry) => entry.name)).toEqual([
+      "c1\u0085",
+      "del\u007f",
+      "line\nfeed",
+      "tab\there",
+    ]);
+    expect((await folders.list({ path: "~/tab\there" })).entries).toMatchObject([
+      { name: "inner" },
+    ]);
+  });
 });
 
 describe("the time limit", () => {
@@ -496,7 +539,7 @@ describe("the time limit", () => {
       calls: 0,
       realPath: () => {
         reader.calls++;
-        return never<Uint8Array>();
+        return never<Buffer>();
       },
       type: () => never<Exclude<EntryType, "unknown">>(),
       canList: () => never<boolean>(),
@@ -575,5 +618,144 @@ describe("paths", () => {
     expect(isInside("/home/ada/.whaleshark2", "/home/ada/.whaleshark")).toBe(false);
     expect(isInside("/home/ada", "/home/ada/.whaleshark")).toBe(false);
     expect(isInside("/anything", "/")).toBe(true);
+  });
+});
+
+/** A call a held reader made: what it was, and how to let it finish. */
+interface HeldCall {
+  name: string;
+  path: string;
+  resolve: (value: unknown) => void;
+  reject: (error: unknown) => void;
+}
+
+/** A reader that holds every call open until the test lets it finish. */
+function heldReader() {
+  const calls: HeldCall[] = [];
+  let closes = 0;
+  const hold = <T>(name: string, path: FsPath) =>
+    new Promise<T>((resolve, reject) => {
+      calls.push({ name, path: text(path), resolve: resolve as (value: unknown) => void, reject });
+    });
+  const reader: FolderReader = {
+    realPath: (path) => hold<Buffer>("realPath", path),
+    type: (path) => hold<Exclude<EntryType, "unknown">>("type", path),
+    canList: (path) => hold<boolean>("canList", path),
+    exists: (path) => hold<boolean>("exists", path),
+    entries: (path) => ({
+      [Symbol.asyncIterator]: () => ({
+        next: () => hold<IteratorResult<RawEntry>>("next", path),
+        return: () => {
+          closes++;
+          return Promise.resolve({ done: true as const, value: undefined });
+        },
+      }),
+    }),
+  };
+  return { reader, calls, closes: () => closes };
+}
+
+/** Lets pending promise callbacks run. */
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+describe("listings at a time", () => {
+  function setup() {
+    const clock = new FakeClock();
+    const held = heldReader();
+    const folders = new Folders({
+      reader: held.reader,
+      home: "/home/ada",
+      dataDir: "/home/ada/.whaleshark",
+      projectAt: () => undefined,
+      clock,
+    });
+    return { clock, folders, ...held };
+  }
+
+  test("20 listings start 8 readers, and the rest start as those finish, in order", async () => {
+    const { folders, calls, clock } = setup();
+    expect(maxRunningListings).toBe(8);
+    const outcomes: unknown[] = [];
+    for (let index = 0; index < 20; index++) {
+      folders.list({ path: `/q/${index}` }).then(
+        (result) => outcomes.push(result.path),
+        (error: unknown) => outcomes.push((error as MethodError).code),
+      );
+    }
+    await settle();
+    expect(calls.map((call) => call.path)).toEqual(
+      Array.from({ length: 8 }, (_, index) => `/q/${index}`),
+    );
+    expect(folders.running).toBe(8);
+    expect(folders.waiting).toBe(12);
+
+    // Two listings end: the next two waiting ones start, in the order they arrived.
+    calls[3]?.reject(failure("ENOENT"));
+    calls[0]?.reject(failure("ENOENT"));
+    await settle();
+    expect(calls.slice(8).map((call) => call.path)).toEqual(["/q/8", "/q/9"]);
+    expect(outcomes).toEqual(["not_found", "not_found"]);
+
+    // A waiting listing that passes 10 seconds gets timed_out and never calls the reader.
+    clock.advance(listTimeoutMs);
+    await settle();
+    expect(outcomes.slice(2)).toEqual(Array.from({ length: 18 }, () => "timed_out"));
+    expect(folders.waiting).toBe(0);
+    // The running ones keep their places until the calls they wait on return.
+    expect(folders.running).toBe(8);
+    for (const call of calls) call.reject(failure("ENOENT"));
+    await settle();
+    expect(calls).toHaveLength(10);
+    expect(folders.running).toBe(0);
+  });
+
+  test("the checks of an add count towards the 8, and have the same time limit", async () => {
+    const { folders, calls, clock } = setup();
+    const outcomes: unknown[] = [];
+    for (let index = 0; index < 8; index++)
+      void folders.list({ path: `/q/${index}` }).catch(() => {});
+    folders.checkProjectFolder("/srv/api").then(
+      () => outcomes.push("added"),
+      (error: unknown) => outcomes.push((error as MethodError).message),
+    );
+    await settle();
+    expect(calls).toHaveLength(8);
+    expect(folders.waiting).toBe(1);
+    clock.advance(listTimeoutMs);
+    await settle();
+    expect(outcomes).toEqual(["Checking /srv/api took more than 10 seconds"]);
+    expect(calls).toHaveLength(8);
+  });
+
+  test("after timed_out a listing makes no further call, and closes the folder it had open", async () => {
+    const { folders, calls, clock, closes } = setup();
+    const listing = folders.list({ path: "/srv/big" }).catch((error: unknown) => error);
+    await settle();
+    calls[0]?.resolve(Buffer.from("/srv/big"));
+    await settle();
+    calls[1]?.resolve(Buffer.from("/home/ada"));
+    await settle();
+    expect(calls.map((call) => call.name)).toEqual(["realPath", "realPath", "next"]);
+    clock.advance(listTimeoutMs);
+    expect(((await listing) as MethodError).code).toBe("timed_out");
+    // The entry that was being read arrives after the time limit.
+    calls[2]?.resolve({ done: false, value: { name: bytes("a"), type: "folder" } });
+    await settle();
+    expect(calls).toHaveLength(3);
+    expect(closes()).toBe(1);
+    expect(folders.running).toBe(0);
+  });
+
+  test("after timed_out a listing that waited on its first call starts no other", async () => {
+    const { folders, calls, clock, closes } = setup();
+    const listing = folders.list({ path: "/srv/slow" }).catch((error: unknown) => error);
+    await settle();
+    clock.advance(listTimeoutMs);
+    expect(((await listing) as MethodError).code).toBe("timed_out");
+    calls[0]?.resolve(Buffer.from("/srv/slow"));
+    await settle();
+    expect(calls.map((call) => call.name)).toEqual(["realPath"]);
+    expect(closes()).toBe(0);
+    expect(folders.running).toBe(0);
   });
 });

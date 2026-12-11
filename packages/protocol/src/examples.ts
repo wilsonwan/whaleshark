@@ -158,6 +158,12 @@ const projectRefusals = [
   refusal(303, "permission_denied", "You cannot list the folder /home/ada/code/locked"),
   refusal(304, "not_allowed", "The real path of /home/ada/code/odd is not valid UTF-8"),
   refusal(
+    311,
+    "not_allowed",
+    "The real path of /home/ada/code/tab\there holds a control character, so it cannot be a project",
+  ),
+  refusal(312, "timed_out", "Checking /mnt/remote/api took more than 10 seconds"),
+  refusal(
     305,
     "not_allowed",
     "/home/ada/.whaleshark is the server's data folder, or inside it, so it cannot be a project",
