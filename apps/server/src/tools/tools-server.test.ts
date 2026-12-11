@@ -757,7 +757,7 @@ describe("the largest messages", () => {
     expect(mcp.getServerVersion()).toMatchObject({ name: serverName, version: serverApp.version });
     const found = await mcp.callTool({
       name: "find_tools",
-      arguments: { query: "only tests serve it" },
+      arguments: { query: "tests" },
     });
     const foundText = (found.content as { text: string }[])[0]?.text ?? "";
     for (const name of testOnlyNames) expect(foundText).toContain(`${name}: `);
