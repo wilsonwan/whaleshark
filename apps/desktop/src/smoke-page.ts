@@ -4,10 +4,17 @@
   render with its window controls, a bundled font does not load, the canvas does not follow the
   system colour scheme, or the Connections button does not reach "Connected to" a machine name.
   Then it starts the smoke run's `smoke-session` project's first session through the New session
-  view and follows it, and it opens the Add project dialog from the sidebar, types the path of the smoke run's
-  `smoke-project` folder, adds it, and rejects unless the Projects page then shows a row named
-  `smoke-project`. Last, it opens the Dictation page of the settings window and rejects unless it
-  lists the server's models. The preload fails the run on any content security policy violation.
+  view with the model "Fake large" at the thinking level "High", and rejects unless the reply
+  names both. It sends `steps`, steers it with "left" and rejects unless a "Steering:" row shows,
+  the message and its "Steered: left" reply follow, and the row goes. It follows the session
+  through the default turn, an approval and the mode switch. It sends `slow`, queues `default`
+  with Alt+Enter, stops the reply, and rejects unless the "Follow-up:" row and the waiting line
+  show and Send now runs `default`. It opens the context meter, presses Compact and rejects
+  unless a "Compacted the conversation" line shows. It opens the Add project dialog from the
+  sidebar, types the path of the smoke run's `smoke-project` folder, adds it, and rejects unless
+  the Projects page then shows a row named `smoke-project`. Last, it opens the Dictation page of
+  the settings window and rejects unless it lists the server's models. The preload fails the run
+  on any content security policy violation, which is the check that none of this caused one.
 */
 
 export interface SmokeChannel {
@@ -98,14 +105,31 @@ export function pickerText(root: ParentNode, label: "Project" | "Agent"): string
   return picker ? (picker.textContent ?? "") : null;
 }
 
-export function modePicker(root: ParentNode, view: "new-session" | "session"): HTMLElement | null {
+export type View = "new-session" | "session";
+
+/** A picker of the agent line, or of the New session view's row, by its label. */
+export function viewPicker(root: ParentNode, view: View, label: string): HTMLElement | null {
   return root.querySelector<HTMLElement>(
-    `main[aria-label="Main"] [data-view="${view}"] [role="combobox"][aria-label="Permission mode"]`,
+    `main[aria-label="Main"] [data-view="${view}"] [role="combobox"][aria-label="${label}"]`,
   );
 }
 
+/** What a picker shows, or null while it is missing, busy or disabled. */
+export function viewPickerText(root: ParentNode, view: View, label: string): string | null {
+  const picker = viewPicker(root, view, label);
+  const ready =
+    picker !== null &&
+    picker.getAttribute("aria-busy") !== "true" &&
+    !picker.hasAttribute("data-disabled");
+  return ready ? (picker.textContent ?? "") : null;
+}
+
+export function modePicker(root: ParentNode, view: View): HTMLElement | null {
+  return viewPicker(root, view, "Permission mode");
+}
+
 /** What the picker shows, or null while it is missing or busy switching. */
-export function modePickerText(root: ParentNode, view: "new-session" | "session"): string | null {
+export function modePickerText(root: ParentNode, view: View): string | null {
   const picker = modePicker(root, view);
   return picker && picker.getAttribute("aria-busy") !== "true" ? (picker.textContent ?? "") : null;
 }
@@ -227,6 +251,82 @@ export function stopButton(root: ParentNode): HTMLButtonElement | null {
   return root.querySelector<HTMLButtonElement>('button[aria-label="Stop"]');
 }
 
+const sessionViewSelector = 'main[aria-label="Main"] [data-view="session"]';
+
+/** What the fake agent's `model` script says when the session runs "Fake large" at "High". */
+export const modelReply = "Running the model fake-large at the thinking level high.";
+
+/** The first row of the queue list above the composer whose text starts with the label. */
+export function queueRow(root: ParentNode, label: "Steering:" | "Follow-up:"): HTMLElement | null {
+  const rows = root.querySelectorAll<HTMLElement>(
+    `${sessionViewSelector} ul[aria-label="Queued messages"] li`,
+  );
+  return [...rows].find((row) => row.textContent?.startsWith(label)) ?? null;
+}
+
+export function queueRowCount(root: ParentNode): number {
+  return root.querySelectorAll(`${sessionViewSelector} ul[aria-label="Queued messages"] li`).length;
+}
+
+/** The line above the queue that says queued messages wait for a reply to finish. */
+export function waitingLineShown(root: ParentNode): boolean {
+  const lines = root.querySelectorAll<HTMLElement>(`${sessionViewSelector} p`);
+  return [...lines].some((line) => line.textContent?.startsWith("Queued messages wait."));
+}
+
+/** The button of a queue row with this name, if the row has it. */
+export function rowButton(row: ParentNode, name: string): HTMLButtonElement | null {
+  return row.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`);
+}
+
+/** How many of the user's messages in the conversation are exactly this text. */
+export function userMessageCount(root: ParentNode, text: string): number {
+  return conversationParts(root, 'article[aria-label="You"]').filter(
+    (message) => message.textContent === text,
+  ).length;
+}
+
+export function agentReplyShown(root: ParentNode, text: string): boolean {
+  return conversationParts(root, 'article[aria-label="Fake agent"]').some((message) =>
+    message.textContent?.includes(text),
+  );
+}
+
+/** The context meter, once the session's agent offers it. */
+export function contextMeter(root: ParentNode): HTMLButtonElement | null {
+  return root.querySelector<HTMLButtonElement>(
+    `${sessionViewSelector} button[aria-label^="Context: "]`,
+  );
+}
+
+/** The meter's whole percentage, such as "42%", or null while it says the figure is not known. */
+export function contextPercentShown(root: ParentNode): string | null {
+  const name = contextMeter(root)?.getAttribute("aria-label");
+  return name ? (/^Context: (\d+%) used$/.exec(name)?.[1] ?? null) : null;
+}
+
+/** The meter's open popover. */
+export function contextPopover(root: ParentNode): HTMLElement | null {
+  return root.querySelector<HTMLElement>('[role="dialog"][aria-label="Context"]');
+}
+
+export function popoverButton(popover: ParentNode, name: string): HTMLButtonElement | null {
+  const buttons = popover.querySelectorAll<HTMLButtonElement>("button");
+  return [...buttons].find((button) => button.textContent === name) ?? null;
+}
+
+/** Whether the popover says how much of the context is used, as a percentage. */
+export function popoverPercentShown(popover: ParentNode): boolean {
+  return [...popover.querySelectorAll("p")].some((line) =>
+    /^\d+% of the context used$/.test(line.textContent ?? ""),
+  );
+}
+
+/** Whether the conversation holds a compaction line with exactly these words. */
+export function compactionShown(root: ParentNode, words: string): boolean {
+  return conversationParts(root, "[data-words]").some((line) => line.textContent === words);
+}
+
 /** The open dialog whose title is the given text, if any. */
 export function dialogTitled(root: ParentNode, title: string): HTMLElement | null {
   for (const dialog of root.querySelectorAll<HTMLElement>('[role="dialog"]')) {
@@ -304,6 +404,14 @@ function typeInto(field: HTMLInputElement | HTMLTextAreaElement, text: string) {
   field.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+/** Presses Enter in a field, with Alt held when `alt` is true. */
+function pressEnter(field: HTMLTextAreaElement, alt: boolean) {
+  field.focus();
+  field.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Enter", altKey: alt, bubbles: true, cancelable: true }),
+  );
+}
+
 /** Adds the smoke run's folder as a project through the Add project dialog. */
 export async function checkAddProject(channel: SmokeChannel) {
   const folder = await channel.projectFolder();
@@ -358,7 +466,7 @@ export async function choose(picker: HTMLElement, label: string) {
   );
 }
 
-async function chooseMode(view: "new-session" | "session", label: string) {
+async function chooseMode(view: View, label: string) {
   await until(
     () => modePickerText(document, view) !== null,
     `the ${view} view's Permission mode picker`,
@@ -367,6 +475,19 @@ async function chooseMode(view: "new-session" | "session", label: string) {
   await until(
     () => modePickerText(document, view)?.includes(label) === true,
     () => `the Permission mode picker to show ${label}, not "${modePickerText(document, view)}"`,
+  );
+}
+
+/** Chooses an option of a picker of a view once the picker has listed its options. */
+async function choosePicker(view: View, picker: string, label: string) {
+  await until(
+    () => viewPickerText(document, view, picker) !== null,
+    `the ${view} view's ${picker} picker to be ready`,
+  );
+  await choose(viewPicker(document, view, picker)!, label);
+  await until(
+    () => viewPickerText(document, view, picker)?.includes(label) === true,
+    () => `the ${picker} picker to show ${label}, not "${viewPickerText(document, view, picker)}"`,
   );
 }
 
@@ -390,6 +511,101 @@ async function sendFromComposer(text: string) {
   sendButton(document)!.click();
 }
 
+/** Waits for the smoke session to be done, after a reply that leaves it so. */
+async function untilDone(what: string) {
+  await until(() => smokeSessionState(document) === "Done", what, turnTimeoutMs);
+}
+
+/** Starts the session with the model "Fake large" at the level "High", and checks the reply. */
+async function checkModelStart() {
+  await choosePicker("new-session", "Model", "Fake large");
+  await choosePicker("new-session", "Thinking", "High");
+  await sendFromComposer("model");
+  await answerInPanel("Trust this folder?", "Trust");
+  await until(() => onlySmokeSessionShown(document), "the sidebar to show only the smoke session");
+  await untilDone("the model reply to end");
+  await until(
+    () => agentReplyShown(document, modelReply),
+    `the reply to name the model and the level: ${modelReply}`,
+    turnTimeoutMs,
+  );
+}
+
+/** Steers `steps` with "left", and checks the row, the message, the reply and the row going. */
+async function checkSteering() {
+  await sendFromComposer("steps");
+  // The fake takes steered messages after each step, so the row is shown for about a second
+  // when the message comes just after one.
+  await until(
+    () => ranCount(document, "pnpm run step-1") === 1,
+    "the first step to run",
+    turnTimeoutMs,
+  );
+  typeInto(messageField(document)!, "left");
+  pressEnter(messageField(document)!, false);
+  await until(() => queueRow(document, "Steering:") !== null, 'a "Steering:" row', turnTimeoutMs);
+  await until(
+    () =>
+      userMessageCount(document, "left") === 1 &&
+      agentReplyShown(document, "Steered: left") &&
+      queueRowCount(document) === 0,
+    'the message "left", the reply "Steered: left" and the row going',
+    turnTimeoutMs,
+  );
+  await untilDone("the steps to end");
+}
+
+/** Queues `default` behind `slow`, stops, and sends the queued message now. */
+async function checkQueue() {
+  const defaults = userMessageCount(document, "default");
+  await sendFromComposer("slow");
+  await until(() => replyStreaming(document), "the slow reply to start streaming", turnTimeoutMs);
+  typeInto(messageField(document)!, "default");
+  pressEnter(messageField(document)!, true);
+  await until(() => queueRow(document, "Follow-up:") !== null, 'a "Follow-up:" row', turnTimeoutMs);
+  await until(() => stopButton(document) !== null, "the Stop button");
+  stopButton(document)!.click();
+  await until(() => stoppedShown(document), 'the conversation to show "Stopped"');
+  await until(() => smokeSessionState(document) === "Stopped", "the smoke session to be stopped");
+  await until(() => waitingLineShown(document), "the line that says queued messages wait");
+  await until(() => {
+    const row = queueRow(document, "Follow-up:");
+    return row !== null && rowButton(row, "Send now") !== null;
+  }, 'the "Send now" button of the follow-up row');
+  rowButton(queueRow(document, "Follow-up:")!, "Send now")!.click();
+  await until(
+    () => userMessageCount(document, "default") === defaults + 1 && queueRowCount(document) === 0,
+    "the queued `default` to run",
+    turnTimeoutMs,
+  );
+  await untilDone("the queued `default` turn to end");
+}
+
+/** Opens the context meter, checks its percentage, and compacts. */
+async function checkCompaction() {
+  await until(
+    () => contextPercentShown(document) !== null,
+    () => `the context meter to show a percentage, not "${contextMeter(document)?.ariaLabel}"`,
+    turnTimeoutMs,
+  );
+  contextMeter(document)!.click();
+  await until(() => {
+    const popover = contextPopover(document);
+    return popover !== null && popoverPercentShown(popover);
+  }, "the meter's popover to show a percentage");
+  await until(() => {
+    const compact = popoverButton(contextPopover(document)!, "Compact");
+    return compact !== null && !compact.disabled;
+  }, "the Compact button to be enabled");
+  popoverButton(contextPopover(document)!, "Compact")!.click();
+  await until(
+    () => compactionShown(document, "Compacted the conversation"),
+    'the conversation to show "Compacted the conversation"',
+    turnTimeoutMs,
+  );
+  await untilDone("the compaction to end");
+}
+
 export async function checkSession() {
   await until(() => newSessionButton(document) !== null, "the sidebar's New session button");
   newSessionButton(document)!.click();
@@ -403,17 +619,12 @@ export async function checkSession() {
     () => `the agent picker to show Fake agent, not "${pickerText(document, "Agent")}"`,
   );
   await chooseMode("new-session", "Ask for everything");
+  await checkModelStart();
+  await checkSteering();
   await sendFromComposer("default");
-  await answerInPanel("Trust this folder?", "Trust");
-  await until(() => onlySmokeSessionShown(document), "the sidebar to show only the smoke session");
   await until(
-    () => smokeSessionState(document) === "Done",
-    "the smoke session to be done",
-    turnTimeoutMs,
-  );
-  await until(
-    () => defaultTurnMissing(document) === null,
-    () => `the conversation to show ${defaultTurnMissing(document)}`,
+    () => defaultTurnMissing(document) === null && smokeSessionState(document) === "Done",
+    () => `the conversation to show ${defaultTurnMissing(document) ?? "the session done"}`,
     turnTimeoutMs,
   );
   await sendFromComposer("approval");
@@ -435,12 +646,8 @@ export async function checkSession() {
     "the command to run without a request and the smoke session to be done",
     turnTimeoutMs,
   );
-  await sendFromComposer("slow");
-  await until(() => replyStreaming(document), "the slow reply to start streaming", turnTimeoutMs);
-  await until(() => stopButton(document) !== null, "the Stop button");
-  stopButton(document)!.click();
-  await until(() => stoppedShown(document), 'the conversation to show "Stopped"');
-  await until(() => smokeSessionState(document) === "Stopped", "the smoke session to be stopped");
+  await checkQueue();
+  await checkCompaction();
 }
 
 export async function checkShell(channel: SmokeChannel) {
