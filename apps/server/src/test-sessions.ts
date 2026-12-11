@@ -79,6 +79,7 @@ export interface Opened {
 export interface PendingSwitch {
   mode: PermissionMode;
   settle: (result: ModeSwitch) => void;
+  reject: (error: Error) => void;
 }
 
 export function testAdapter(id = "test", offered: readonly OfferedMode[] = everyMode) {
@@ -118,7 +119,7 @@ export function testAdapter(id = "test", offered: readonly OfferedMode[] = every
           record.switches.push(mode);
           if (failures.switch) return Promise.reject(failures.switch);
           if (!manual.switches) return Promise.resolve({ outcome: "switched" });
-          return new Promise((settle) => pending.push({ mode, settle }));
+          return new Promise((settle, reject) => pending.push({ mode, settle, reject }));
         },
         async close() {
           record.closes++;

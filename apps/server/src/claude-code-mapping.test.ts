@@ -11,6 +11,8 @@ interface Run {
   events: AdapterEvent[];
   drops: string[];
   versions: string[];
+  modes: unknown[];
+  startups: [string, string][];
   violations: string[];
   feed(...messages: unknown[]): void;
 }
@@ -22,10 +24,12 @@ afterEach(() => {
   for (const run of finishedRuns) expect(run.violations).toEqual([]);
 });
 
-function start(): Run {
+function start(failInit?: string): Run {
   const events: AdapterEvent[] = [];
   const drops: string[] = [];
   const versions: string[] = [];
+  const modes: unknown[] = [];
+  const startups: [string, string][] = [];
   const violations: string[] = [];
   const added = new Set<string>();
   const finished = new Set<string>();
@@ -59,13 +63,20 @@ function start(): Run {
       }
     },
     drop: (reason) => drops.push(reason),
-    init: (version) => versions.push(version),
+    init: (version, mode) => {
+      versions.push(version);
+      modes.push(mode);
+      return failInit;
+    },
+    startupFailed: (reason, text) => startups.push([reason, text]),
   });
   const run: Run = {
     mapping,
     events,
     drops,
     versions,
+    modes,
+    startups,
     violations,
     feed: (...messages) => {
       for (const message of messages) mapping.message(message);
@@ -809,7 +820,7 @@ describe("denied tools", () => {
     message,
   });
 
-  test("a denied tool fails with the message as its output, and its later result changes nothing", () => {
+  test("a tool refused by a rule or by auto mode is declined with the message as its output, and its later result changes nothing", () => {
     const run = start();
     run.feed(
       assistant("m1", [
@@ -825,12 +836,15 @@ describe("denied tools", () => {
       user([toolResult("a", "denied", true)]),
     );
     expect(run.events.slice(4)).toEqual([
-      changed("tool/a", toolItem(commandTool("sudo x", "No one can approve this"), "failed")),
+      changed("tool/a", toolItem(commandTool("sudo x", "No one can approve this"), "declined")),
       changed(
         "tool/b",
-        toolItem({ kind: "fetch", url: "u", output: "no fetch", outputTruncated: false }, "failed"),
+        toolItem(
+          { kind: "fetch", url: "u", output: "no fetch", outputTruncated: false },
+          "declined",
+        ),
       ),
-      changed("tool/c", toolItem(searchTool("p", null, null, "no grep"), "failed")),
+      changed("tool/c", toolItem(searchTool("p", null, null, "no grep"), "declined")),
       changed(
         "tool/d",
         toolItem(
@@ -842,14 +856,14 @@ describe("denied tools", () => {
             output: "no skill",
             outputTruncated: false,
           },
-          "failed",
+          "declined",
         ),
       ),
     ]);
     expect(run.drops).toEqual([]);
   });
 
-  test("a denied tool of a kind without output just becomes failed", () => {
+  test("a refused tool of a kind without output just becomes declined", () => {
     const run = start();
     run.feed(
       assistant("m1", [
@@ -860,8 +874,8 @@ describe("denied tools", () => {
       denied("b"),
     );
     expect(run.events.slice(2)).toEqual([
-      changed("tool/a", toolItem(editTool("/f", "modified", []), "failed")),
-      changed("tool/b", toolItem({ kind: "read", path: "/g", lines: null }, "failed")),
+      changed("tool/a", toolItem(editTool("/f", "modified", []), "declined")),
+      changed("tool/b", toolItem({ kind: "read", path: "/g", lines: null }, "declined")),
     ]);
   });
 
@@ -888,6 +902,81 @@ describe("denied tools", () => {
     );
     expect(run.events).toEqual([]);
     expect(run.drops).toHaveLength(2);
+  });
+
+  const person = (id: string) => ({
+    ...assistant("m1", [toolUse(id, "Bash", { command: "ls" })]),
+  });
+
+  test("a call a person refused is declined with Claude Code's text when its result is an error", () => {
+    const run = start();
+    run.feed(person("a"));
+    run.mapping.refusedByPerson("a");
+    run.feed(user([toolResult("a", "The user denied this action.", true)]));
+    expect(run.events.slice(1)).toEqual([
+      changed("tool/a", toolItem(commandTool("ls", "The user denied this action."), "declined")),
+    ]);
+    expect(run.drops).toEqual([]);
+  });
+
+  test("a refusal that is told before the tool call is seen still declines it", () => {
+    const run = start();
+    run.mapping.refusedByPerson("a");
+    run.feed(person("a"), user([toolResult("a", "refused", true)]));
+    expect(run.events[1]).toEqual(
+      changed("tool/a", toolItem(commandTool("ls", "refused"), "declined")),
+    );
+  });
+
+  test("a tool that ran and failed stays failed, and so does one a person allowed", () => {
+    const run = start();
+    run.feed(
+      assistant("m1", [
+        toolUse("a", "Bash", { command: "make" }),
+        toolUse("b", "Bash", { command: "ls" }),
+      ]),
+      user([toolResult("a", "Exit code 2", true)]),
+      user([toolResult("b", "out")]),
+    );
+    expect(
+      run.events.slice(2).map((event) => event.type === "item-changed" && event.content),
+    ).toEqual([
+      toolItem(commandTool("make", "Exit code 2"), "failed"),
+      toolItem(commandTool("ls", "out"), "done"),
+    ]);
+  });
+
+  test("a refusal does not outlive its turn, and a successful result of a refused id is done", () => {
+    const run = start();
+    run.mapping.refusedByPerson("a");
+    run.feed(
+      success,
+      assistant("m1", [toolUse("a", "Bash", { command: "ls" })]),
+      user([toolResult("a", "x", true)]),
+    );
+    expect(run.events.at(-1)).toEqual(
+      changed("tool/a", toolItem(commandTool("ls", "x"), "failed")),
+    );
+  });
+
+  test("the refusals it remembers are bounded, oldest first, and an id too long is not kept", () => {
+    const run = start();
+    for (let id = 0; id < 1100; id++) run.mapping.refusedByPerson(`t${id}`);
+    run.mapping.refusedByPerson("x".repeat(300));
+    run.feed(
+      assistant("m1", [
+        toolUse("t0", "Bash", { command: "a" }),
+        toolUse("t1099", "Bash", { command: "b" }),
+      ]),
+      user([toolResult("t0", "o", true)]),
+      user([toolResult("t1099", "o", true)]),
+    );
+    expect(
+      run.events.slice(2).map((event) => event.type === "item-changed" && event.content),
+    ).toEqual([
+      toolItem(commandTool("a", "o"), "failed"),
+      toolItem(commandTool("b", "o"), "declined"),
+    ]);
   });
 });
 
@@ -937,6 +1026,112 @@ describe("subagents", () => {
       ),
     ]);
     expect(run.drops).toEqual([]);
+  });
+});
+
+describe("the mode Claude Code reports", () => {
+  const init = (mode: unknown = "default") => ({
+    type: "system",
+    subtype: "init",
+    claude_code_version: "2.1.345",
+    permissionMode: mode,
+  });
+  const text = "Claude Code would not run in the mode auto";
+
+  test("init gives the sink its mode, and a sink that finds nothing wrong sees no event", () => {
+    const run = start();
+    run.feed(init("acceptEdits"), { ...init(), permissionMode: undefined });
+    expect(run.modes).toEqual(["acceptEdits", undefined]);
+    expect(run.events).toEqual([]);
+  });
+
+  test("a mode the sink refuses fails the turn at once with its text, and the rest of the turn is discarded up to its result", () => {
+    const run = start(text);
+    run.feed(
+      init(),
+      messageStart("m1"),
+      blockStart(0, { type: "text", text: "" }),
+      textDelta(0, "never shown"),
+      assistant("m1", [textBlock("never shown"), toolUse("a", "Bash", { command: "ls" })]),
+      user([toolResult("a", "out")]),
+      { type: "system", subtype: "permission_denied", tool_use_id: "a", message: "m" },
+      { type: "not-a-message" },
+    );
+    expect(run.events).toEqual([{ type: "turn-ended", outcome: "failed", error: text }]);
+    expect(run.drops).toEqual([]);
+    run.feed({ type: "result", subtype: "error_during_execution", is_error: true, errors: ["x"] });
+    expect(run.events).toHaveLength(1);
+  });
+
+  test("after the discarded result the next turn maps as any other", () => {
+    const run = start(text);
+    run.feed(init(), success);
+    run.feed(assistant("m2", [textBlock("Hello")]), success);
+    expect(run.events.map((event) => event.type)).toEqual([
+      "turn-ended",
+      "item-added",
+      "turn-ended",
+    ]);
+    expect(run.events[2]).toEqual({ type: "turn-ended", outcome: "done" });
+  });
+
+  test("the turn is discarded even if its result is interrupted, and state from before is let go", () => {
+    const run = start(text);
+    run.feed(assistant("m0", [toolUse("a", "Bash", { command: "ls" })]));
+    run.mapping.interruptRequested();
+    run.feed(init(), success);
+    run.feed(user([toolResult("a", "late")]));
+    expect(run.events.map((event) => event.type)).toEqual(["item-added", "turn-ended"]);
+    expect(run.events[1]).toEqual({ type: "turn-ended", outcome: "failed", error: text });
+    expect(run.drops).toEqual(["a tool result for a tool call never seen"]);
+  });
+
+  test("an init that cannot be read is dropped and asks the sink nothing", () => {
+    const run = start(text);
+    run.feed({ type: "system", subtype: "init", permissionMode: "default" });
+    expect(run.modes).toEqual([]);
+    expect(run.events).toEqual([]);
+  });
+
+  test("a failed result with a startup reason tells the sink before the turn end, and a result that did not fail does not", () => {
+    const order: string[] = [];
+    const run = start();
+    const mapping = new ClaudeCodeMapping({
+      report: (event) => order.push(event.type),
+      drop: () => {},
+      init: () => undefined,
+      startupFailed: (reason, message) => order.push(`startup:${reason}:${message}`),
+    });
+    mapping.message({
+      type: "result",
+      subtype: "error_during_execution",
+      is_error: true,
+      errors: ["No root"],
+      startup_failure_reason: "bypass_root",
+    });
+    mapping.message({ ...success, startup_failure_reason: "bypass_root" });
+    expect(order).toEqual(["startup:bypass_root:No root", "turn-ended", "turn-ended"]);
+    run.feed({
+      type: "result",
+      subtype: "error_during_execution",
+      is_error: true,
+      errors: ["Plain failure"],
+    });
+    expect(run.startups).toEqual([]);
+  });
+
+  test("an interrupted result does not report a startup failure", () => {
+    const run = start();
+    run.mapping.interruptRequested();
+    run.feed({
+      type: "result",
+      subtype: "error_during_execution",
+      is_error: true,
+      errors: ["x"],
+      startup_failure_reason: "bypass_root",
+    });
+    expect(run.startups).toEqual([]);
+    expect(run.events).toEqual([{ type: "turn-ended", outcome: "interrupted" }]);
   });
 });
 
@@ -1170,7 +1365,8 @@ describe("what the mapping remembers", () => {
         if (event.type === "turn-ended") ended.push(event);
       },
       drop: () => {},
-      init: () => {},
+      init: () => undefined,
+      startupFailed: () => {},
     });
     const before = heapUsed();
     for (let call = 0; call < 100; call++) {
@@ -1192,7 +1388,8 @@ describe("what the mapping remembers", () => {
         if (event.type === "turn-ended") ended.push(event);
       },
       drop: () => {},
-      init: () => {},
+      init: () => undefined,
+      startupFailed: () => {},
     };
     const warm = new ClaudeCodeMapping(sink);
     for (let start = 0; start < 50_000; start++) warm.message(messageStart(`warm_${start}`));

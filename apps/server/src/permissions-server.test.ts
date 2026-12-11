@@ -184,6 +184,27 @@ describe("modes", () => {
     );
   });
 
+  test("a fake that exits during a switch fails it with agent_unavailable, stores nothing and narrows nothing", async () => {
+    const server = await start();
+    const client = await connect();
+    const session = await startSession(client);
+    const from = client.events.length;
+    await client.client.call("sessions.send", { session, text: "switch-exit" });
+    await waitForState(client, session, "working", from);
+    expect(
+      await refusal(client.client.call("sessions.setMode", { session, mode: "ask" })),
+    ).toMatchObject({ code: errorCode.agentUnavailable });
+    expect((await entityData(client, "session", session)).mode).toBe("full-access");
+    expect(server.stderr()).toContain(`Could not switch session ${session} to the mode ask`);
+    expect(server.stderr()).not.toContain("Stopped offering");
+    const { agents } = await client.client.call("agents.list", {});
+    expect(
+      (agents.find((agent) => agent.id === "fake")?.permissionModes ?? []).map(
+        (offer) => offer.mode,
+      ),
+    ).toContain("ask");
+  });
+
   test("agents.list shows the fake's three modes, in the ladder's order", async () => {
     await start();
     const client = await connect();

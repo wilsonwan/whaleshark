@@ -20,6 +20,7 @@ import {
   turn,
   useSessionServers,
   waitForAgentItem,
+  waitForOpenRequests,
   waitUntilGone,
 } from "./test-session-server.ts";
 import { shortIdleMs } from "./test-setups.ts";
@@ -133,6 +134,31 @@ describe("the next send resumes Claude Code's conversation", () => {
     ).toMatchObject({ state: "stopped" });
     const items = known(await timeline(again, session));
     expect(kinds(items)).toEqual(["user", "agent", "turn-end"]);
+    expect(items.at(-1)).toMatchObject({ outcome: "interrupted" });
+    expect(next.stderr()).not.toContain("Started the agent process");
+
+    expect(await recalled(again, session)).toBe(resumes(reference));
+    expect(agentPids(next, session)).toHaveLength(1);
+  });
+
+  test("after SIGTERM during ask with the request open: the request is cancelled, the turn interrupted, and the next send resumes", async () => {
+    const server = await start();
+    const client = await connect();
+    const session = await startSession(client, claudeCodeId, undefined, "ask");
+    await client.client.call("sessions.send", { session, text: "ask" });
+    await waitForOpenRequests(client, session);
+    const [pid] = agentPids(server, session);
+    server.child.kill("SIGTERM");
+    await withTimeout(server.exited, 10_000, "the server to exit");
+    await waitUntilGone(pid as number);
+    const reference = storedReference(session);
+    expect(reference).not.toBeNull();
+
+    const next = await start();
+    const again = await connect();
+    const items = known(await timeline(again, session));
+    expect(kinds(items)).toEqual(["user", "tool:command", "request", "turn-end"]);
+    expect(items[2]).toMatchObject({ kind: "request", outcome: "cancelled" });
     expect(items.at(-1)).toMatchObject({ outcome: "interrupted" });
     expect(next.stderr()).not.toContain("Started the agent process");
 
