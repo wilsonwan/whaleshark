@@ -1,0 +1,30 @@
+import { currentView, getHistory } from "../history/history";
+import type { SessionSource } from "./data";
+import type { Session } from "./model";
+
+/*
+  The source the app reads, for commands, which run outside React. The open session is read
+  from the source each time, so a command never acts on a stale copy.
+*/
+
+let source: SessionSource | null = null;
+
+/** Called by the app as it starts and stops. */
+export function setCommandSource(next: SessionSource | null) {
+  source = next;
+}
+
+/** The session the centre area shows, as the source has it now, with the source. */
+export function openedSession(): { source: SessionSource; session: Session } | null {
+  const view = currentView(getHistory());
+  if (!source || view.kind !== "session") return null;
+  const session = source.getState()?.sessions.find((candidate) => candidate.id === view.id);
+  return session ? { source, session } : null;
+}
+
+/** Whether the agent of a session is running a reply: working, or waiting on the user. */
+export const agentRunning = (session: Session) =>
+  session.state === "working" || session.state === "needs-you";
+
+/** Sending is possible when the session is done, idle, stopped or in error. */
+export const canSend = (session: Session) => !agentRunning(session);

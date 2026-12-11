@@ -1,6 +1,6 @@
 import type { SampleSet } from "./mock";
-import type { OpenRequest, Project, Session, SessionState } from "./model";
-import { sampleScripts, sampleTimelines } from "./sample-timelines";
+import type { Project, Session, SessionState } from "./model";
+import { sampleRequests, sampleScripts, sampleTimelines } from "./sample-timelines";
 
 /*
   The mock source's sample set. Times are relative to the moment the app starts, so relative
@@ -22,8 +22,6 @@ interface Draft {
   project: string;
   title: string;
   state: SessionState;
-  /** Ago, for a session that needs the user. */
-  request?: [kind: OpenRequest["kind"], ago: number];
   /** Ago. */
   activity: number;
   unread?: boolean;
@@ -41,7 +39,6 @@ const drafts: readonly Draft[] = [
     project: "whaleshark",
     title: "Implement SSH tunnel reconnect",
     state: "needs-you",
-    request: ["approval", 2 * minute],
     activity: 11 * minute,
     unread: true,
   },
@@ -50,7 +47,6 @@ const drafts: readonly Draft[] = [
     project: "api-gateway",
     title: "Fix rate-limit retry headers",
     state: "needs-you",
-    request: ["question", 6 * minute],
     activity: 20 * minute,
   },
   {
@@ -58,7 +54,6 @@ const drafts: readonly Draft[] = [
     project: "whaleshark",
     title: "Sign release builds",
     state: "needs-you",
-    request: ["secret", 25 * minute],
     activity: 40 * minute,
     unread: true,
   },
@@ -67,7 +62,6 @@ const drafts: readonly Draft[] = [
     project: "api-gateway",
     title: "Run the vendored migration scripts",
     state: "needs-you",
-    request: ["trust", 50 * minute],
     activity: 55 * minute,
     pinned: 3 * day,
   },
@@ -250,8 +244,8 @@ function build(draft: Draft, start: number): Session {
     lastActivity: start - draft.activity,
   };
   if (draft.state === "needs-you") {
-    const [kind, ago] = draft.request!;
-    return { ...fields, state: "needs-you", request: { kind, at: start - ago } };
+    const [request, ago] = sampleRequests[draft.id]!;
+    return { ...fields, state: "needs-you", request: { ...request, at: start - ago } };
   }
   return { ...fields, state: draft.state };
 }

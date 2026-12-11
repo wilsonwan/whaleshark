@@ -2,15 +2,9 @@ import { Check, CircleAlert, LoaderCircle, Pin, Square } from "lucide-react";
 import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { Badge } from "../ui/Badge";
 import { cx } from "../ui/classes";
-import type { RequestKind, Section, Session } from "./model";
+import { requestLabels } from "../requests/model";
+import type { Section, Session } from "./model";
 import { sinceText, untilText } from "./time";
-
-export const requestLabels: Record<RequestKind, string> = {
-  approval: "Approval",
-  question: "Question",
-  secret: "Secret",
-  trust: "Trust",
-};
 
 const stateLabels = {
   working: "Working",

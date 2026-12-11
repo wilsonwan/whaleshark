@@ -1,3 +1,4 @@
+import { approvalChoices, type Request } from "../requests/model";
 import type { ItemDraft, Script, ScriptStep } from "./mock";
 import {
   addedFile,
@@ -34,6 +35,81 @@ export const toolSession = "s01";
 export const scriptedSessions = ["s07", "s08"] as const;
 
 const fence = "```";
+
+/**
+  The open request of each sample session that needs the user, with how long ago it was made.
+  Each is also the last item of its session's timeline.
+*/
+export const sampleRequests: Readonly<Record<string, readonly [request: Request, ago: number]>> = {
+  s01: [
+    {
+      id: "req1",
+      kind: "approval",
+      title: "Run a command",
+      subject: { kind: "command", command: "systemctl --user restart whaleshark-tunnel.service" },
+      choices: approvalChoices([
+        { id: "once", label: "Approve once", allows: true },
+        { id: "session", label: "Approve for session", allows: true },
+        { id: "deny", label: "Deny", allows: false },
+      ]),
+    },
+    2 * minute,
+  ],
+  s02: [
+    {
+      id: "req1",
+      kind: "question",
+      questions: [
+        {
+          header: "Retry-After",
+          text: "Which form of the Retry-After header should the gateway send?",
+          multiple: false,
+          written: true,
+          options: [
+            { label: "Seconds", description: "A delay in seconds, such as 120." },
+            { label: "HTTP date", description: "The time to retry, as an HTTP date." },
+            {
+              label: "Both",
+              description: "Seconds to clients that ask for them, a date to others.",
+            },
+          ],
+        },
+      ],
+    },
+    6 * minute,
+  ],
+  s03: [
+    {
+      id: "req1",
+      kind: "secret",
+      what: "Passphrase for the release signing key",
+      why: "To sign the Linux and Android builds.",
+    },
+    25 * minute,
+  ],
+  s04: [
+    {
+      id: "req1",
+      kind: "trust",
+      folder: "/home/dev/code/api-gateway",
+      why: "The vendored migration scripts run only in a folder you trust.",
+    },
+    50 * minute,
+  ],
+};
+
+/** The open request item at the end of a sample session's timeline. */
+function openRequestItem(session: string, start: number): ItemDraft {
+  const [{ id, ...details }, ago] = sampleRequests[session]!;
+  return {
+    id,
+    kind: "request",
+    request: id,
+    details,
+    outcome: "open",
+    time: start - ago,
+  } as ItemDraft;
+}
 
 const markdownShowcase = `# Reconnect audit
 
@@ -296,10 +372,20 @@ export function sampleTimelines(start: number): Record<string, ItemDraft[]> {
         streaming: false,
         time: ago(11 * minute),
       },
+      openRequestItem("s01", start),
     ],
-    s02: exchange("Fix the rate-limit retry headers", ago(21 * minute), codex),
-    s03: exchange("Sign the release builds", ago(41 * minute), claude),
-    s04: exchange("Run the vendored migration scripts", ago(56 * minute), codex),
+    s02: [
+      ...exchange("Fix the rate-limit retry headers", ago(21 * minute), codex),
+      openRequestItem("s02", start),
+    ],
+    s03: [
+      ...exchange("Sign the release builds", ago(41 * minute), claude),
+      openRequestItem("s03", start),
+    ],
+    s04: [
+      ...exchange("Run the vendored migration scripts", ago(56 * minute), codex),
+      openRequestItem("s04", start),
+    ],
     s05: [
       { id: "u1", kind: "user", text: edgeCases.user, time: ago(70 * minute) },
       {

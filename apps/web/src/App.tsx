@@ -1,23 +1,30 @@
 import { CSPProvider } from "@base-ui/react/csp-provider";
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
 import { useGlobalShortcuts } from "./commands/keyboard";
+import { dropMissingDrafts } from "./composer/drafts";
 import { startupDesktop, type Desktop } from "./desktop/desktop";
 import { dropMissingViews } from "./history/history";
 import { useMouseHistoryButtons } from "./history/mouse";
 import { CommandPalette } from "./palette/CommandPalette";
+import { setCommandSource } from "./sessions/current";
 import { SourceProvider, type SessionSource } from "./sessions/data";
 import { SettingsWindow } from "./settings/SettingsWindow";
 import { Shell } from "./shell/Shell";
 import { TooltipProvider } from "./ui/Tooltip";
 
-/** Drops from the history the views of sessions the source no longer has. */
-function useDropMissingViews(source: SessionSource) {
+/**
+  Drops from the history the views of sessions the source no longer has, and the drafts of
+  their composers.
+*/
+function useDropMissing(source: SessionSource) {
   useEffect(() => {
     const drop = () => {
       const state = source.getState();
       if (!state) return;
       const ids = new Set(state.sessions.map((session) => session.id));
-      dropMissingViews((id) => ids.has(id));
+      const exists = (id: string) => ids.has(id);
+      dropMissingViews(exists);
+      dropMissingDrafts(exists);
     };
     drop();
     return source.subscribe(drop);
@@ -33,7 +40,11 @@ export function App({
 }) {
   useGlobalShortcuts();
   useMouseHistoryButtons();
-  useDropMissingViews(source);
+  useDropMissing(source);
+  useLayoutEffect(() => {
+    setCommandSource(source);
+    return () => setCommandSource(null);
+  }, [source]);
   return (
     // The content security policy allows no inline style elements. style.css holds their rules.
     <CSPProvider disableStyleElements>

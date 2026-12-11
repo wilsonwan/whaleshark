@@ -1,4 +1,5 @@
 import type { FileChange } from "../diff/model";
+import type { RequestRecord } from "../requests/model";
 
 /*
   A session's timeline as the UI sees it. Every change to a timeline is a row, appended with
@@ -102,7 +103,17 @@ export interface ToolCall extends ItemFields {
   duration: number | null;
 }
 
-export type TimelineItem = UserMessage | AgentMessage | TurnEnd | ToolCall;
+/**
+  A request the agent made of a person, and how it stands. It is added open, and gets one new
+  version when it closes.
+*/
+export type RequestItem = ItemFields & {
+  kind: "request";
+  /** The request's id. */
+  request: string;
+} & RequestRecord;
+
+export type TimelineItem = UserMessage | AgentMessage | TurnEnd | ToolCall | RequestItem;
 
 /** A page of a timeline: at most `pageSize` items, oldest first, each in its latest version. */
 export interface TimelinePage {

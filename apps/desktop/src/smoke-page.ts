@@ -4,8 +4,9 @@
   font does not load, the canvas does not follow the system colour scheme, the Markdown
   sample session does not draw its highlighted code, the tool call sample session does not draw
   its tool lines and highlighted edit diffs or open a tool line's details, or the long sample
-  session does not page in older items without moving what is on screen. The preload fails the
-  run on any content security policy violation.
+  session does not page in older items without moving what is on screen, or a message sent to
+  the mock agent does not get a finished reply. The preload fails the run on any content
+  security policy violation.
 */
 
 export interface SmokeChannel {
@@ -35,6 +36,9 @@ export const toolRowTitle = "Implement SSH tunnel reconnect";
 
 /** The sample session with 2,000 items. */
 export const longRowTitle = "Review container memory limits";
+
+/** The message the smoke check sends. It names no script, so the default reply plays. */
+export const smokeMessage = "Summarise where the release checklist stands.";
 
 function until(condition: () => boolean, what: string, timeoutMs = 10_000) {
   return new Promise<void>((resolve, reject) => {
@@ -99,6 +103,31 @@ export function toolCallsRendered(root: ParentNode) {
       ? region.querySelectorAll("[data-highlighted]").length
       : 0,
   };
+}
+
+/** The composer's text field. */
+export function messageField(root: ParentNode): HTMLTextAreaElement | null {
+  return root.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]');
+}
+
+/** The composer's Send button, while it shows. */
+export function sendButton(root: ParentNode): HTMLElement | null {
+  return root.querySelector<HTMLElement>('[aria-label="Send"]');
+}
+
+/** Whether a session shows a sent message and is done with its reply. */
+export function replyFinished(root: ParentNode, title: string, message: string) {
+  const sent = timelineItems(root).some(
+    (item) => item.getAttribute("aria-label") === "You" && item.textContent?.includes(message),
+  );
+  return sent && (sessionRow(root, title)?.getAttribute("aria-label")?.includes(", Done") ?? false);
+}
+
+/** Types text into a field as a person would, so the page's own handlers see the change. */
+function typeInto(field: HTMLTextAreaElement, text: string) {
+  // The prototype's setter, so the value is set as typing sets it, not through any wrapper.
+  Reflect.set(HTMLTextAreaElement.prototype, "value", text, field);
+  field.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
 /** The first item whose bottom is below the top of the view. */
@@ -169,6 +198,22 @@ async function checkPaging() {
   }
 }
 
+/** Opens an idle sample session, sends a message, and waits for the mock agent's reply to finish. */
+async function checkConversation() {
+  await open(sampleRowTitle);
+  const field = messageField(document);
+  if (!field) throw new Error("No composer in the session view");
+  field.focus();
+  typeInto(field, smokeMessage);
+  await until(() => sendButton(document) !== null, "the Send button to show");
+  sendButton(document)!.click();
+  await until(
+    () => replyFinished(document, sampleRowTitle, smokeMessage),
+    "the mock agent's reply to finish",
+    15_000,
+  );
+}
+
 export async function checkShell(channel: SmokeChannel) {
   // The window controls show only when the web app accepts the preload's desktop interface.
   await until(() => shellRendered(document), "the shell and its window controls to render");
@@ -193,4 +238,5 @@ export async function checkShell(channel: SmokeChannel) {
   await checkMarkdown();
   await checkTools();
   await checkPaging();
+  await checkConversation();
 }
