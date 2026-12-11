@@ -126,6 +126,11 @@ export type ToolStatus = (typeof toolStatuses)[number];
 export const turnOutcomes = ["stopped", "interrupted", "failed"] as const;
 export type TurnOutcome = (typeof turnOutcomes)[number];
 
+/** `manual`: the user asked for it. `auto`: the agent did it on its own. */
+export const compactionTriggers = ["manual", "auto"] as const;
+export const compactionStatuses = ["running", "done", "failed", "cancelled"] as const;
+export const maxCompactionErrorLength = 4000;
+
 export const maxRequestIdLength = 64;
 export const maxRequestTitleLength = 200;
 export const maxRequestReasonLength = 4000;
@@ -355,6 +360,21 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
       message: "expected an error on a failed turn end, and only on one",
     }),
   requestItemSchema,
+  z
+    .object({
+      kind: z.literal("compaction"),
+      trigger: z.enum(compactionTriggers),
+      status: z.enum(compactionStatuses),
+      /** How many tokens the conversation held before, or null. */
+      tokensBefore: safeCount().nullable(),
+      tokensAfter: safeCount().nullable(),
+      /** Present only when the status is `failed`. */
+      error: boundedText(maxCompactionErrorLength).optional(),
+    })
+    .refine((item) => (item.status === "failed") === (item.error !== undefined), {
+      path: ["error"],
+      message: "expected an error on a failed compaction, and only on one",
+    }),
 ]);
 
 export type ItemContent = z.output<typeof itemContentSchema>;

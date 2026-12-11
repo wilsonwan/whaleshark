@@ -35,6 +35,23 @@ export const agentIdSchema = z
   .regex(/^[a-z][a-z0-9]*$/, "expected a lowercase ASCII word")
   .max(maxAgentIdLength);
 
+export const maxModelIdLength = 100;
+export const maxThinkingLevelIdLength = 32;
+
+/** 1 to `max` characters from U+0021 to U+007E, other than `"` and `\`. */
+function printableId(max: number) {
+  return z
+    .string()
+    .regex(
+      new RegExp(`^[!#-\\[\\]-~]{1,${max}}$`),
+      `expected 1 to ${max} printable ASCII characters other than a space, " and \\`,
+    );
+}
+
+/** What an agent is told to run. */
+export const modelIdSchema = printableId(maxModelIdLength);
+export const thinkingLevelIdSchema = printableId(maxThinkingLevelIdLength);
+
 /**
  * The states of a session this version knows. A later version adds a state by growth. `needs-you`:
  * a turn runs and waits on at least one open request.
@@ -78,6 +95,14 @@ export const sessionQueueSchema = z.object({
 
 export type SessionQueue = z.output<typeof sessionQueueSchema>;
 
+/** How full the agent's context window is, in tokens. `used` may pass `limit`. */
+export const sessionContextSchema = z.object({
+  used: safeCount(),
+  limit: z.int().min(1).max(Number.MAX_SAFE_INTEGER),
+});
+
+export type SessionContext = z.output<typeof sessionContextSchema>;
+
 /**
  * The entity kinds: the schema of each kind's `data`. A later version adds a kind by adding an
  * entry, and a field to a kind's `data` by growth. Kinds are lowercase ASCII words.
@@ -115,6 +140,12 @@ export const entityKinds = {
       request: sessionRequestSchema.nullable().optional(),
       /** Its permission mode: an open string. Absent from older servers. */
       mode: boundedText(maxModeIdLength).optional(),
+      /** The chosen model, or null for the agent's default. Absent from older servers. */
+      model: modelIdSchema.nullable().optional(),
+      /** The chosen level, or null for the model's default. Absent from older servers. */
+      thinkingLevel: thinkingLevelIdSchema.nullable().optional(),
+      /** As the agent last reported it, or null before its first report. Absent from older servers. */
+      context: sessionContextSchema.nullable().optional(),
       /** Absent from older servers. */
       queue: sessionQueueSchema.optional(),
     }),

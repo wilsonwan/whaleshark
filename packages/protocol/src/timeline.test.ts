@@ -759,3 +759,66 @@ describe("sessions.answer", () => {
     expect(params(undefined)).toBe(false);
   });
 });
+
+describe("compaction items", () => {
+  const compaction = (fields: Record<string, unknown> = {}) => ({
+    ...envelope,
+    kind: "compaction",
+    trigger: "manual",
+    status: "running",
+    tokensBefore: null,
+    tokensAfter: null,
+    ...fields,
+  });
+
+  test("the examples hold each trigger and each status", () => {
+    const items = (itemExamples as KnownItem[]).flatMap((item) =>
+      item.kind === "compaction" ? [item] : [],
+    );
+    expect(new Set(items.map((item) => item.trigger))).toEqual(new Set(["manual", "auto"]));
+    expect(new Set(items.map((item) => item.status))).toEqual(
+      new Set(["running", "done", "failed", "cancelled"]),
+    );
+  });
+
+  test("an item of every status parses to itself", () => {
+    for (const status of ["running", "done", "cancelled"]) {
+      const item = compaction({ status });
+      expect(read(item)).toEqual(item);
+    }
+    const failed = compaction({ status: "failed", error: "It did not fit" });
+    expect(read(failed)).toEqual(failed);
+  });
+
+  test("an error on a status other than failed is an unknown item", () => {
+    for (const status of ["running", "done", "cancelled"]) {
+      expect(read(compaction({ status, error: "No" }))).toEqual({ ...envelope, kind: "unknown" });
+    }
+  });
+
+  test("a failed compaction without an error is an unknown item", () => {
+    expect(read(compaction({ status: "failed" }))).toEqual({ ...envelope, kind: "unknown" });
+  });
+
+  test("an error is 1 to 4,000 characters", () => {
+    const failed = (error: string) =>
+      itemContentSchema.safeParse(compaction({ status: "failed", error })).success;
+    expect(failed("e".repeat(4000))).toBe(true);
+    expect(failed("")).toBe(false);
+    expect(failed("e".repeat(4001))).toBe(false);
+  });
+
+  test("the token counts are integers or null", () => {
+    const counts = (fields: Record<string, unknown>) =>
+      itemContentSchema.safeParse(compaction(fields)).success;
+    expect(counts({ tokensBefore: 0, tokensAfter: 10 })).toBe(true);
+    expect(counts({ tokensBefore: -1 })).toBe(false);
+    expect(counts({ tokensAfter: 1.5 })).toBe(false);
+    expect(counts({ tokensBefore: undefined })).toBe(false);
+  });
+
+  test("an unknown trigger or status is an unknown item", () => {
+    expect(read(compaction({ trigger: "scheduled" }))).toEqual({ ...envelope, kind: "unknown" });
+    expect(read(compaction({ status: "paused" }))).toEqual({ ...envelope, kind: "unknown" });
+  });
+});

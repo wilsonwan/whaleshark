@@ -34,6 +34,7 @@ const sessionData = (
   lastActivity = 1765450800000,
   request: unknown = null,
   mode?: string,
+  choice: Record<string, unknown> = {},
 ) => ({
   project: apiId,
   agent: "fake",
@@ -43,6 +44,7 @@ const sessionData = (
   lastActivity,
   request,
   ...(mode === undefined ? {} : { mode }),
+  ...choice,
 });
 const session = (
   seq: number,
@@ -51,12 +53,19 @@ const session = (
   lastActivity?: number,
   request?: unknown,
   mode?: string,
+  choice: Record<string, unknown> = {},
 ) => ({
   kind: "session",
   id,
   seq,
-  data: sessionData(state, lastActivity, request, mode),
+  data: sessionData(state, lastActivity, request, mode, choice),
 });
+
+const modelChoice = {
+  model: "fake-large",
+  thinkingLevel: "high",
+  context: { used: 48_200, limit: 200_000 },
+};
 
 const queuedSession = (seq: number, id: string, state: string, count: number, version: number) => ({
   ...session(seq, id, state, 1765451100000),
@@ -197,6 +206,26 @@ const directoryChanged = [
   { epoch, previous: 15, seq: 16, entities: [queuedSession(16, sessionId, "working", 1, 1)] },
   // The turn ended normally and the queue drained into the next turn.
   { epoch, previous: 16, seq: 17, entities: [queuedSession(17, sessionId, "working", 0, 2)] },
+  // The user chose a model and a thinking level, and the agent reported how full its context is.
+  {
+    epoch,
+    previous: 17,
+    seq: 18,
+    entities: [session(18, sessionId, "done", 1765451100000, null, "ask", modelChoice)],
+  },
+  // A session on the agent's defaults, before the agent reported anything.
+  {
+    epoch,
+    previous: 18,
+    seq: 19,
+    entities: [
+      session(19, otherSessionId, "idle", undefined, null, undefined, {
+        model: null,
+        thinkingLevel: null,
+        context: null,
+      }),
+    ],
+  },
 ];
 
 /** Example params and results of `folders.list`. */
@@ -360,7 +389,7 @@ const agentsList = {
           state: "ready",
           version: "2.1.4",
           message: null,
-          capabilities: { steer: false },
+          capabilities: { models: false, compact: false, contextUsage: false, steer: false },
         },
         {
           id: "fake",
@@ -368,11 +397,59 @@ const agentsList = {
           state: "ready",
           version: null,
           message: null,
-          capabilities: { steer: true },
+          capabilities: { models: false, compact: false, contextUsage: false, steer: true },
+        },
+      ],
+    },
+    // Agents with and without models, compaction and the context figure.
+    {
+      agents: [
+        {
+          id: "claudecode",
+          name: "Claude Code",
+          state: "ready",
+          version: "2.1.4",
+          message: null,
+          capabilities: { models: false, compact: false, contextUsage: false, steer: false },
+        },
+        {
+          id: "fake",
+          name: "Fake agent",
+          state: "ready",
+          version: null,
+          message: null,
+          capabilities: { models: true, compact: true, contextUsage: true, steer: true },
         },
       ],
     },
   ],
+};
+
+const fakeSmall = {
+  id: "fake-small",
+  name: "Fake small",
+  description: null,
+  default: false,
+  thinkingLevels: [],
+  defaultThinkingLevel: null,
+};
+const fakeLarge = {
+  id: "fake-large",
+  name: "Fake large",
+  description: "The larger fake model, which thinks in three levels",
+  default: true,
+  thinkingLevels: [
+    { id: "low", name: "Low" },
+    { id: "medium", name: "Medium" },
+    { id: "high", name: "High" },
+  ],
+  defaultThinkingLevel: "medium",
+};
+
+/** Example params and results of `agents.models`. */
+const agentsModels = {
+  params: [{ agent: "fake" }, { agent: "claudecode" }],
+  result: [{ models: [fakeSmall, fakeLarge] }, { models: [] }],
 };
 
 /** Example params and results of `sessions.start`. */
@@ -380,10 +457,32 @@ const sessionsStart = {
   params: [
     { project: apiId, agent: "fake" },
     { project: apiId, agent: "fake", mode: "accept-edits" },
+    { project: apiId, agent: "fake", model: "fake-large", thinkingLevel: "high" },
+    { project: apiId, agent: "fake", model: "fake-small" },
   ],
   result: [
     { session: { id: sessionId, data: sessionData("idle") } },
     { session: { id: sessionId, data: sessionData("idle", undefined, null, "accept-edits") } },
+    {
+      session: {
+        id: sessionId,
+        data: sessionData("idle", undefined, null, undefined, {
+          model: "fake-large",
+          thinkingLevel: "high",
+          context: null,
+        }),
+      },
+    },
+    {
+      session: {
+        id: sessionId,
+        data: sessionData("idle", undefined, null, undefined, {
+          model: "fake-small",
+          thinkingLevel: null,
+          context: null,
+        }),
+      },
+    },
   ],
 };
 
@@ -395,6 +494,19 @@ const sessionsSetMode = {
   ],
   result: [{}],
 };
+
+/** Example params and results of `sessions.setModel`. */
+const sessionsSetModel = {
+  params: [
+    { session: sessionId, model: "fake-large", thinkingLevel: "low" },
+    { session: sessionId, model: "fake-small", thinkingLevel: null },
+    { session: sessionId, model: null, thinkingLevel: null },
+  ],
+  result: [{}],
+};
+
+/** Example params and results of `sessions.compact`. */
+const sessionsCompact = { params: [{ session: sessionId }], result: [{}] };
 
 /** Example params and results of `projects.setTrust`. */
 const projectsSetTrust = {
@@ -904,6 +1016,47 @@ export const itemExamples: readonly unknown[] = [
     outcome: "failed",
     error: "The agent stopped unexpectedly with exit code 1",
   },
+  {
+    ...envelope(61, 62),
+    kind: "compaction",
+    trigger: "manual",
+    status: "running",
+    tokensBefore: null,
+    tokensAfter: null,
+  },
+  {
+    ...envelope(63, 64),
+    kind: "compaction",
+    trigger: "manual",
+    status: "done",
+    tokensBefore: 152_300,
+    tokensAfter: 18_400,
+  },
+  {
+    ...envelope(65, 66),
+    kind: "compaction",
+    trigger: "auto",
+    status: "done",
+    tokensBefore: 198_700,
+    tokensAfter: null,
+  },
+  {
+    ...envelope(67, 68),
+    kind: "compaction",
+    trigger: "auto",
+    status: "failed",
+    tokensBefore: 199_100,
+    tokensAfter: null,
+    error: "The agent could not summarise the conversation",
+  },
+  {
+    ...envelope(69, 70),
+    kind: "compaction",
+    trigger: "manual",
+    status: "cancelled",
+    tokensBefore: null,
+    tokensAfter: null,
+  },
 ];
 
 /**
@@ -930,6 +1083,28 @@ export const unknownItemExamples: readonly { item: unknown; read: unknown }[] = 
       duration: null,
     },
     read: { ...envelope(41, 42), kind: "unknown" },
+  },
+  {
+    item: {
+      ...envelope(71),
+      kind: "compaction",
+      trigger: "scheduled",
+      status: "done",
+      tokensBefore: null,
+      tokensAfter: null,
+    },
+    read: { ...envelope(71), kind: "unknown" },
+  },
+  {
+    item: {
+      ...envelope(72),
+      kind: "compaction",
+      trigger: "manual",
+      status: "paused",
+      tokensBefore: null,
+      tokensAfter: null,
+    },
+    read: { ...envelope(72), kind: "unknown" },
   },
 ];
 
@@ -1167,6 +1342,30 @@ const sessionRefusals = [
     "invalid_params",
     "Invalid params for sessions.send at params.delivery: expected one of start, steer, queue",
   ),
+  refusal(830, "model_unavailable", 'The agent Fake agent does not offer the model "fake-huge"'),
+  refusal(
+    831,
+    "model_unavailable",
+    'The agent Fake agent does not offer the thinking level "high" for the model "fake-small"',
+  ),
+  refusal(832, "model_unavailable", "The agent refused the model refuse-this: it is not allowed"),
+  refusal(833, "agent_unavailable", "The agent Fake agent ended before it took the model"),
+  refusal(834, "session_busy", "The session is already switching its model"),
+  refusal(
+    835,
+    "invalid_params",
+    "Invalid params for sessions.setModel at params.thinkingLevel: expected a model with a thinking level",
+  ),
+  refusal(836, "unsupported", 'The agent "claudecode" does not offer a choice of model'),
+  refusal(837, "unsupported", 'The agent "claudecode" cannot compact a conversation'),
+  refusal(838, "session_busy", "The session is working on a turn, so it cannot compact"),
+  refusal(
+    839,
+    "invalid_params",
+    "The session has no conversation yet, so there is nothing to compact",
+  ),
+  refusal(840, "timed_out", "The agent Fake agent took more than 30 seconds to list its models"),
+  refusal(841, "agent_unavailable", "The agent Fake agent is not ready: it is not installed"),
 ];
 
 const gitRefusals = [
@@ -2122,10 +2321,13 @@ export const methodExamples: Record<
   "projects.add": projectsAdd,
   "projects.rename": projectsRename,
   "agents.list": agentsList,
+  "agents.models": agentsModels,
   "sessions.start": sessionsStart,
   "sessions.send": sessionsSend,
   "sessions.stop": sessionsStop,
   "sessions.setMode": sessionsSetMode,
+  "sessions.setModel": sessionsSetModel,
+  "sessions.compact": sessionsCompact,
   "projects.setTrust": projectsSetTrust,
   "settings.update": settingsUpdate,
   "sessions.answer": sessionsAnswer,

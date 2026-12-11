@@ -10,13 +10,16 @@ import {
 import { timelineItem } from "./server-items";
 
 const read = (raw: unknown): ServerItem => timelineItemSchema.parse(raw);
-const examples = itemExamples.map(read);
+const examples = itemExamples.map(read).filter((item) => item.kind !== "compaction");
 
 describe("the UI's items for the server's", () => {
   test("the examples hold every item kind and every tool kind", () => {
     const kinds = new Set(examples.map((item) => item.kind));
     expect([...kinds].sort()).toEqual(
-      itemContentSchema.options.map((o) => o.shape.kind.value).sort(),
+      itemContentSchema.options
+        .map((o) => o.shape.kind.value)
+        .filter((kind) => kind !== "compaction")
+        .sort(),
     );
     const toolKinds = new Set(
       examples.flatMap((item) => (item.kind === "tool" ? [item.tool.kind] : [])),
@@ -78,6 +81,20 @@ describe("the UI's items for the server's", () => {
   test("thinking keeps its text and whether it streams", () => {
     const thinking = examples.find((item) => item.kind === "thinking");
     expect(timelineItem(thinking!)).toMatchObject({ kind: "thinking", streaming: false });
+  });
+
+  test("a compaction item holds only its place until the app draws it", () => {
+    const compactions = itemExamples.map(read).filter((item) => item.kind === "compaction");
+    expect(compactions.length).toBeGreaterThan(0);
+    for (const server of compactions) {
+      expect(timelineItem(server)).toStrictEqual({
+        id: server.id,
+        seq: server.seq,
+        rev: server.rev,
+        time: server.time,
+        kind: "unknown",
+      });
+    }
   });
 
   test("an item the package reads as unknown holds only its place", () => {

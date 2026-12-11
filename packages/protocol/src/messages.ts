@@ -147,6 +147,8 @@ export const errorCode = {
   /** The request was answered, dismissed or cancelled already. */
   requestClosed: "request_closed",
   modeUnavailable: "mode_unavailable",
+  /** The model or level is not in the agent's list, or the agent refused the switch. */
+  modelUnavailable: "model_unavailable",
   /** The server already holds its most sessions. */
   tooManySessions: "too_many_sessions",
   /** The connection already holds its most timeline subscriptions. */

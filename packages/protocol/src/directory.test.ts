@@ -1,6 +1,11 @@
 import { describe, expect, test } from "vite-plus/test";
 import {
   cursorSchema,
+  maxModelIdLength,
+  maxThinkingLevelIdLength,
+  modelIdSchema,
+  sessionContextSchema,
+  thinkingLevelIdSchema,
   directoryChangedSchema,
   directorySubscribeParamsSchema,
   directorySubscribeResultSchema,
@@ -210,4 +215,95 @@ describe("directory.subscribe result and directory.changed", () => {
       expect(directorySubscribeResultSchema.safeParse(result).success, field).toBe(false);
     }
   });
+});
+
+describe("a session's model, thinking level and context", () => {
+  const data = {
+    project: "p",
+    agent: "fake",
+    title: "",
+    state: "idle",
+    created: 1,
+    lastActivity: 1,
+    request: null,
+  };
+  const parse = (fields: Record<string, unknown>) =>
+    entityKinds.session.data.safeParse({ ...data, ...fields });
+
+  test("a session without them still parses", () => {
+    expect(entityKinds.session.data.parse(data)).toEqual(data);
+  });
+
+  test("a session keeps them, each an id or a figure, or null", () => {
+    const chosen = {
+      model: "fake-large",
+      thinkingLevel: "high",
+      context: { used: 250_000, limit: 200_000 },
+    };
+    expect(entityKinds.session.data.parse({ ...data, ...chosen })).toEqual({ ...data, ...chosen });
+    const defaults = { model: null, thinkingLevel: null, context: null };
+    expect(entityKinds.session.data.parse({ ...data, ...defaults })).toEqual({
+      ...data,
+      ...defaults,
+    });
+  });
+
+  test("an id that breaks the rules fails", () => {
+    expect(parse({ model: "a b" }).success).toBe(false);
+    expect(parse({ thinkingLevel: "" }).success).toBe(false);
+    expect(parse({ context: { used: -1, limit: 1 } }).success).toBe(false);
+  });
+
+  test("a limit is at least 1, and used may pass it", () => {
+    expect(sessionContextSchema.safeParse({ used: 0, limit: 1 }).success).toBe(true);
+    expect(sessionContextSchema.safeParse({ used: 5, limit: 1 }).success).toBe(true);
+    expect(sessionContextSchema.safeParse({ used: 0, limit: 0 }).success).toBe(false);
+    expect(sessionContextSchema.safeParse({ used: 1.5, limit: 1 }).success).toBe(false);
+    expect(sessionContextSchema.safeParse({ used: 1 }).success).toBe(false);
+  });
+
+  test("the examples hold a session with all three, and one with them null", () => {
+    const sessions = eventExamples["directory.changed"].flatMap((event) =>
+      directoryChangedSchema
+        .parse(event)
+        .entities.flatMap((entity) => (entity.kind === "session" ? [entity.data] : [])),
+    );
+    expect(sessions).toContainEqual(
+      expect.objectContaining({
+        model: "fake-large",
+        thinkingLevel: "high",
+        context: { used: 48_200, limit: 200_000 },
+      }),
+    );
+    expect(sessions).toContainEqual(
+      expect.objectContaining({ model: null, thinkingLevel: null, context: null }),
+    );
+  });
+});
+
+describe("model and thinking level ids", () => {
+  test.each([
+    ["a model", modelIdSchema, maxModelIdLength],
+    ["a level", thinkingLevelIdSchema, maxThinkingLevelIdLength],
+  ])("%s id is 1 to its longest length", (_, schema, max) => {
+    expect(schema.safeParse("a").success).toBe(true);
+    expect(schema.safeParse("a".repeat(max)).success).toBe(true);
+    expect(schema.safeParse("").success).toBe(false);
+    expect(schema.safeParse("a".repeat(max + 1)).success).toBe(false);
+  });
+
+  test.each([modelIdSchema, thinkingLevelIdSchema])(
+    "holds U+0021 to U+007E other than a quote and a backslash",
+    (schema) => {
+      const allowed = Array.from({ length: 0x7e - 0x21 + 1 }, (_, index) =>
+        String.fromCharCode(0x21 + index),
+      ).filter((character) => character !== '"' && character !== "\\");
+      for (const character of allowed) {
+        expect(schema.safeParse(character).success, character).toBe(true);
+      }
+      for (const character of ['"', "\\", " ", "\u0020", "\u007f", "\u0000", "\u00e9", "\n"]) {
+        expect(schema.safeParse(`a${character}b`).success, JSON.stringify(character)).toBe(false);
+      }
+    },
+  );
 });

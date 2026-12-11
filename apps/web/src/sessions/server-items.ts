@@ -51,6 +51,7 @@ export function timelineItem(item: ServerItem): TimelineItem {
         ...(trusted !== undefined && { trusted }),
       } as RequestItem;
     }
+    case "compaction":
     case "unknown":
       return { ...fields, kind: "unknown" };
   }
