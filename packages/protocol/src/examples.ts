@@ -1089,6 +1089,18 @@ const gitRefusals = [
   refusal(505, "timed_out", "Git did not answer within 30 seconds."),
 ];
 
+const filesRefusals = [
+  refusal(701, "not_a_file", "This is a folder, not a file."),
+  refusal(702, "not_a_file", "This is not a regular file, so it cannot be shown."),
+  refusal(703, "outside_folder", "This path leads outside the working folder."),
+  refusal(
+    704,
+    "files_busy",
+    "The server is reading too many files at once. Try again in a moment.",
+  ),
+  refusal(705, "timed_out", "The folder took longer than 10 seconds to list."),
+];
+
 const dictationModel = (
   id: string,
   name: string,
@@ -1379,6 +1391,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...projectRefusals,
     ...sessionRefusals,
     ...gitRefusals,
+    ...filesRefusals,
     {
       type: "reply",
       id: 42,
@@ -1730,6 +1743,144 @@ const gitDiff = {
   ],
 };
 
+const fileVersion = "2049-1835521-4182-1765451100123456789";
+const runLine = '{"run": 1, "status": "passed"}\n';
+const runPage = runLine.repeat(Math.floor((1024 * 1024) / runLine.length));
+const runFileSize = runPage.length + runLine.length;
+const runVersion = `2049-1835600-${runFileSize}-1765451100987654321`;
+const cutListingEntries = [
+  { name: "fixtures", kind: "folder" },
+  ...Array.from({ length: 4999 }, (_, index) => ({
+    name: `run-${String(index).padStart(5, "0")}.json`,
+    kind: "file",
+    size: 2048 + index,
+  })),
+];
+
+const filesList = {
+  params: [
+    { target: { project: apiId } },
+    { target: { project: apiId }, path: "src" },
+    { target: { session: sessionId }, path: "fixtures/recordings" },
+  ],
+  result: [
+    {
+      path: "",
+      entries: [
+        { name: "build", kind: "folder", ignored: true },
+        { name: "src", kind: "folder" },
+        { name: ".env", kind: "file", size: 120, ignored: true },
+        { name: "app.log", kind: "file", size: 52_340, ignored: true },
+        { name: "docs", kind: "link", link: { to: "folder", target: "packages/docs" } },
+        { name: "events.sock", kind: "other", ignored: true },
+        { name: "hosts", kind: "link", link: { to: "outside", target: null } },
+        { name: "latest", kind: "link", link: { to: "broken", target: null } },
+        { name: "logs.fifo", kind: "other" },
+        { name: "main.ts", kind: "link", link: { to: "file", target: "src/main.ts" } },
+        { name: "package.json", kind: "file", size: 1204 },
+        { name: "printer", kind: "link", link: { to: "other", target: "printer.fifo" } },
+        { name: "README.md", kind: "file", size: 4182 },
+      ],
+      truncated: false,
+      total: 15,
+      complete: true,
+      unlisted: 1,
+      ignored: "marked",
+    },
+    {
+      path: "src",
+      entries: [
+        { name: "server", kind: "folder" },
+        { name: "app.ts", kind: "file", size: 3310 },
+        { name: "main.ts", kind: "file", size: 0 },
+      ],
+      truncated: false,
+      total: 3,
+      complete: true,
+      unlisted: 0,
+      ignored: "none",
+    },
+    {
+      path: "src",
+      entries: [
+        { name: "server", kind: "folder" },
+        { name: "app.ts", kind: "file", size: 3310 },
+      ],
+      truncated: false,
+      total: 2,
+      complete: true,
+      unlisted: 0,
+      ignored: "unknown",
+    },
+    {
+      path: "fixtures/recordings",
+      entries: cutListingEntries,
+      truncated: true,
+      total: 20_000,
+      complete: false,
+      unlisted: 0,
+      ignored: "marked",
+    },
+  ],
+};
+
+const filesRead = {
+  params: [
+    { target: { project: apiId }, path: "README.md" },
+    {
+      target: { session: sessionId },
+      path: "fixtures/recordings/run-00001.json",
+      offset: runPage.length,
+    },
+    { target: { project: apiId }, path: "README.md", known: fileVersion },
+  ],
+  result: [
+    {
+      version: fileVersion,
+      size: 4182,
+      start: 0,
+      next: null,
+      content: { kind: "text", text: "\ufeff# API\r\n\r\nThe server of the shop.\r\n" },
+    },
+    {
+      version: runVersion,
+      size: runFileSize,
+      start: 0,
+      next: runPage.length,
+      content: { kind: "text", text: runPage },
+    },
+    {
+      version: runVersion,
+      size: runFileSize,
+      start: runPage.length,
+      next: null,
+      content: { kind: "text", text: runLine },
+    },
+    { version: fileVersion, size: 4182, start: 0, next: null, content: { kind: "unchanged" } },
+    {
+      version: "2049-1835700-20480-1765451100000000000",
+      size: 20_480,
+      start: 0,
+      next: null,
+      content: { kind: "binary" },
+    },
+    {
+      version: "2049-1835701-2400000-1765451100000000000",
+      size: 2_400_000,
+      start: 0,
+      next: 1_048_576,
+      content: { kind: "not-utf8" },
+    },
+    {
+      version: "2049-1835702-0-1765451100000000000",
+      size: 0,
+      start: 0,
+      next: null,
+      content: { kind: "text", text: "" },
+    },
+  ],
+};
+
 /** Example params and results of each method in the method table. */
 export const methodExamples: Record<
   MethodName,
@@ -1753,6 +1904,8 @@ export const methodExamples: Record<
   "timeline.unsubscribe": timelineUnsubscribe,
   "git.status": gitStatus,
   "git.diff": gitDiff,
+  "files.list": filesList,
+  "files.read": filesRead,
   "dictation.subscribe": dictationSubscribe,
   "dictation.configure": dictationConfigure,
   "dictation.download": dictationDownload,

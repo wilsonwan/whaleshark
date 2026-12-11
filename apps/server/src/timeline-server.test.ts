@@ -309,7 +309,7 @@ describe("before the state", () => {
     for (const script of Object.keys(scripts)) {
       const from = client.events.length;
       await client.client.call("sessions.send", { session, text: script });
-      if (script === "slow" || script === "deaf") {
+      if (script === "slow" || script === "deaf" || script === "switch-exit") {
         await client.waitForEvent(
           (event) =>
             event.name === "timeline.changed" &&

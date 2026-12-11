@@ -31,6 +31,12 @@ import {
   directorySubscribeParamsSchema,
   directorySubscribeResultSchema,
 } from "./directory.ts";
+import {
+  filesListParamsSchema,
+  filesListResultSchema,
+  filesReadParamsSchema,
+  filesReadResultSchema,
+} from "./files.ts";
 import { foldersListParamsSchema, foldersListResultSchema } from "./folders.ts";
 import {
   gitDiffParamsSchema,
@@ -135,6 +141,10 @@ export const methods = {
   "git.status": { params: gitStatusParamsSchema, result: gitStatusResultSchema },
   /** Reads the staged or unstaged diff of one file of a working folder. */
   "git.diff": { params: gitDiffParamsSchema, result: gitDiffResultSchema },
+  /** Lists one folder of a project's or a session's working folder. */
+  "files.list": { params: filesListParamsSchema, result: filesListResultSchema },
+  /** Reads a page of one file of a project's or a session's working folder. */
+  "files.read": { params: filesReadParamsSchema, result: filesReadResultSchema },
   /** Gives the dictation state, and starts sending each later one as a `dictation.changed` event. */
   "dictation.subscribe": {
     params: dictationSubscribeParamsSchema,
