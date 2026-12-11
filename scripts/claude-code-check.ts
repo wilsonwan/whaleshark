@@ -770,7 +770,9 @@ export class CheckView {
 
   handle(event: KnownEvent): void {
     if (event.name === "directory.changed") this.applyEntities(event.data.entities);
-    else if (event.data.session === this.#watched) this.applyItems(event.data.items);
+    else if (event.name === "timeline.changed" && event.data.session === this.#watched) {
+      this.applyItems(event.data.items);
+    }
   }
 
   /** Makes every wait, now and later, reject with this reason. */

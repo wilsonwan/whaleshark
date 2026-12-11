@@ -12,6 +12,12 @@ export const protocolMajor = 1;
  */
 export const supportedFeatures: readonly string[] = [];
 
+/**
+ * The feature flags a server announces. `dictation`: it transcribes speech, with the
+ * `dictation.*` methods.
+ */
+export const serverFeatures: readonly string[] = ["dictation"];
+
 /** Whether two peers can talk: only their major versions are compared. */
 export function compatible(
   ours: Pick<Hello, "protocol">,

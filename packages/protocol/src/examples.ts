@@ -1073,6 +1073,149 @@ const sessionRefusals = [
   refusal(418, "not_found", "No project has the id 3b9e1f4a-0000-4000-8000-000000000000"),
 ];
 
+const gitRefusals = [
+  refusal(
+    501,
+    "git_unavailable",
+    "Git 2.30.2 is older than 2.34.0, the oldest Whaleshark works with. Update Git on this machine.",
+  ),
+  refusal(502, "not_a_repository", "The working folder is not in a Git repository."),
+  refusal(503, "git_busy", "The server is running too many Git commands. Try again in a moment."),
+  refusal(
+    504,
+    "git_failed",
+    "fatal: detected dubious ownership in repository at '/home/ada/code/whaleshark'",
+  ),
+  refusal(505, "timed_out", "Git did not answer within 30 seconds."),
+];
+
+const dictationModel = (
+  id: string,
+  name: string,
+  bytes: number,
+  licence: string,
+  languages: string,
+  wordList: boolean,
+  liveText: boolean,
+  download: unknown,
+) => ({ id, name, bytes, licence, languages, wordList, liveText, download });
+const dictationModels = (
+  nanoDownload: unknown,
+  parakeetDownload: unknown = { state: "absent" },
+) => [
+  dictationModel(
+    "cohere-2-nano",
+    "Cohere Transcribe 2 Nano",
+    527797280,
+    "Apache-2.0",
+    "Multilingual",
+    false,
+    false,
+    nanoDownload,
+  ),
+  dictationModel(
+    "parakeet-unified-en",
+    "Parakeet Unified English",
+    731357568,
+    "NVIDIA Open Model Licence",
+    "English",
+    true,
+    true,
+    parakeetDownload,
+  ),
+];
+
+const dictationStates = [
+  {
+    models: dictationModels({ state: "absent" }),
+    model: "cohere-2-nano",
+    device: "auto",
+    engine: { state: "stopped" },
+    using: null,
+    gpu: { state: "available" },
+  },
+  {
+    models: dictationModels({ state: "downloading", received: 104857600, total: 529038336 }),
+    model: "cohere-2-nano",
+    device: "auto",
+    engine: { state: "stopped" },
+    using: null,
+    gpu: { state: "available" },
+  },
+  {
+    models: dictationModels(
+      { state: "ready" },
+      {
+        state: "failed",
+        code: "checksum_mismatch",
+        message: "The download of parakeet-unified-en-0.6b-Q8_0.gguf does not have its SHA-256",
+      },
+    ),
+    model: "cohere-2-nano",
+    device: "gpu",
+    engine: { state: "ready" },
+    using: "cpu",
+    gpu: { state: "failed", message: "Loading on the GPU failed: out of device memory" },
+  },
+  {
+    models: dictationModels({ state: "ready" }),
+    model: "cohere-2-nano",
+    device: "cpu",
+    engine: { state: "failed", message: "The speech engine ended with exit code 9" },
+    using: null,
+    gpu: { state: "none" },
+  },
+  {
+    models: dictationModels({ state: "ready" }, { state: "ready" }),
+    model: "parakeet-unified-en",
+    device: "auto",
+    engine: { state: "loading" },
+    using: null,
+    gpu: { state: "available" },
+  },
+  {
+    models: dictationModels({ state: "ready" }),
+    model: "cohere-2-nano",
+    device: "auto",
+    engine: { state: "starting" },
+    using: null,
+    gpu: { state: "available" },
+  },
+];
+
+const dictationSubscribe = { params: [{}], result: dictationStates };
+const dictationConfigure = {
+  params: [
+    { model: "parakeet-unified-en" },
+    { device: "cpu" },
+    { model: "cohere-2", device: "gpu" },
+  ],
+  result: [{}],
+};
+const dictationDownload = { params: [{ model: "cohere-2-nano" }], result: [{}] };
+const dictationCancelDownload = { params: [{ model: "cohere-2-nano" }], result: [{}] };
+const dictationDeleteModel = { params: [{ model: "qwen3-asr-1.7b" }], result: [{}] };
+const dictationResetGpu = { params: [{}], result: [{}] };
+
+const dictationRefusals = [
+  refusal(600, "invalid_params", "This server has no dictation model with the id whisper-large"),
+  refusal(601, "download_busy", "Another model is downloading, so this one cannot start"),
+  refusal(
+    602,
+    "no_space",
+    "The download needs 1602221056 bytes free on the data folder's file system, and 524288000 are free",
+  ),
+  refusal(603, "dictation_busy", "The model is in use by a running dictation"),
+  refusal(604, "engine_failed", "The speech engine ended with signal SIGSEGV"),
+  refusal(605, "engine_timeout", "The speech engine took more than 30 seconds to transcribe"),
+  refusal(
+    606,
+    "checksum_mismatch",
+    "The file cohere-transcribe-2.0-nano-Q8_0.gguf is larger than its pinned 527797280 bytes",
+  ),
+  refusal(607, "download_failed", "The model folder cannot be made: permission denied"),
+];
+
 function requests(method: MethodName, firstId: number, params: readonly unknown[]) {
   return params.map((value, index) => ({
     type: "request",
@@ -1129,6 +1272,12 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("timeline.fetch", 295, timelineFetch.params),
     ...requests("timeline.subscribe", 500, timelineSubscribe.params),
     ...requests("timeline.unsubscribe", 520, timelineUnsubscribe.params),
+    ...requests("dictation.subscribe", 610, dictationSubscribe.params),
+    ...requests("dictation.configure", 620, dictationConfigure.params),
+    ...requests("dictation.download", 630, dictationDownload.params),
+    ...requests("dictation.cancelDownload", 640, dictationCancelDownload.params),
+    ...requests("dictation.deleteModel", 650, dictationDeleteModel.params),
+    ...requests("dictation.resetGpu", 660, dictationResetGpu.params),
   ],
   reply: [
     { type: "reply", id: 0, result: {} },
@@ -1151,8 +1300,16 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(295, timelineFetch.result),
     ...replies(500, timelineSubscribe.result),
     ...replies(520, timelineUnsubscribe.result),
+    ...replies(610, dictationSubscribe.result),
+    ...replies(620, dictationConfigure.result),
+    ...replies(630, dictationDownload.result),
+    ...replies(640, dictationCancelDownload.result),
+    ...replies(650, dictationDeleteModel.result),
+    ...replies(660, dictationResetGpu.result),
+    ...dictationRefusals,
     ...projectRefusals,
     ...sessionRefusals,
+    ...gitRefusals,
     {
       type: "reply",
       id: 42,
@@ -1183,6 +1340,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
   event: [
     ...directoryChanged.map((data) => ({ type: "event", name: "directory.changed", data })),
     ...timelineChanged.map((data) => ({ type: "event", name: "timeline.changed", data })),
+    ...dictationStates.map((data) => ({ type: "event", name: "dictation.changed", data })),
   ],
   bye: [
     {
@@ -1198,6 +1356,305 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     { type: "bye", reason: "hello_timeout", message: "No hello arrived within 30 seconds" },
     { type: "bye", reason: "busy", message: "The server already has 256 connections" },
     { type: "bye", reason: "stopping", message: "The server is stopping" },
+  ],
+};
+
+const headCommit = "7154d8d982607159990765d4ccdda1f12ee8eaa7";
+const rebaseCommit = "3745b8db7592874dd0ce34d4c45e396030cd03f7";
+const gitStatusRepository = (fields: Record<string, unknown>) => ({
+  root: "/home/ada/code/api",
+  branch: "main",
+  head: headCommit,
+  upstream: { name: "origin/main", gone: false, ahead: 0, behind: 0 },
+  operation: null,
+  entries: [],
+  counts: { conflicted: 0, staged: 0, unstaged: 0, untracked: 0 },
+  complete: true,
+  truncated: false,
+  unlisted: 0,
+  ...fields,
+});
+const cutStatusEntries = [
+  { kind: "changed", path: "package.json", staged: "modified", unstaged: null, submodule: false },
+  { kind: "changed", path: "src/app.ts", staged: null, unstaged: "modified", submodule: false },
+  ...Array.from({ length: 998 }, (_, index) => ({
+    kind: "untracked",
+    path: `fixtures/recordings/run-${String(index).padStart(4, "0")}.json`,
+    submodule: false,
+  })),
+];
+
+const gitStatus = {
+  params: [{ target: { project: apiId } }, { target: { session: sessionId } }],
+  result: [
+    {
+      folder: "/home/ada/code/api",
+      repository: gitStatusRepository({
+        upstream: { name: "origin/main", gone: false, ahead: 2, behind: 1 },
+        entries: [
+          {
+            kind: "changed",
+            path: "README.md",
+            staged: "modified",
+            unstaged: null,
+            submodule: false,
+          },
+          {
+            kind: "changed",
+            path: "src/server/routes.ts",
+            staged: "renamed",
+            unstaged: "modified",
+            oldPath: "src/routes.ts",
+            submodule: false,
+          },
+          {
+            kind: "changed",
+            path: "src/app.ts",
+            staged: null,
+            unstaged: "modified",
+            submodule: false,
+          },
+          {
+            kind: "changed",
+            path: "vendor/ui",
+            staged: null,
+            unstaged: "modified",
+            submodule: true,
+          },
+          { kind: "untracked", path: "docs/setup.md", submodule: false },
+        ],
+        counts: { conflicted: 0, staged: 2, unstaged: 3, untracked: 1 },
+      }),
+    },
+    {
+      folder: "/home/ada/code/monorepo/services/api",
+      repository: gitStatusRepository({
+        root: "/home/ada/code/monorepo",
+        entries: [
+          {
+            kind: "changed",
+            path: "services/api/src/app.ts",
+            staged: null,
+            unstaged: "modified",
+            submodule: false,
+          },
+        ],
+        counts: { conflicted: 0, staged: 0, unstaged: 1, untracked: 0 },
+      }),
+    },
+    {
+      folder: "/home/ada/code/api",
+      repository: gitStatusRepository({
+        entries: cutStatusEntries,
+        counts: { conflicted: 0, staged: 1, unstaged: 1, untracked: 5000 },
+        truncated: true,
+      }),
+    },
+    {
+      folder: "/home/ada/code/api",
+      repository: gitStatusRepository({
+        entries: cutStatusEntries,
+        counts: { conflicted: 0, staged: 1, unstaged: 1, untracked: 412337 },
+        complete: false,
+        truncated: true,
+        unlisted: 2,
+      }),
+    },
+    {
+      folder: "/home/ada/code/api",
+      repository: gitStatusRepository({
+        upstream: { name: "origin/main", gone: false, ahead: 3, behind: 0 },
+        operation: "merge",
+        entries: [
+          { kind: "conflicted", path: "src/app.ts", conflict: "both-modified", submodule: false },
+          {
+            kind: "conflicted",
+            path: "src/config.ts",
+            conflict: "deleted-by-them",
+            submodule: false,
+          },
+          {
+            kind: "changed",
+            path: "src/auth.ts",
+            staged: "modified",
+            unstaged: null,
+            submodule: false,
+          },
+          {
+            kind: "changed",
+            path: "src/legacy.ts",
+            staged: "deleted",
+            unstaged: null,
+            submodule: false,
+          },
+        ],
+        counts: { conflicted: 2, staged: 2, unstaged: 0, untracked: 0 },
+      }),
+    },
+    {
+      folder: "/home/ada/code/api",
+      repository: gitStatusRepository({
+        branch: "feature/login",
+        upstream: { name: "origin/feature/login", gone: true, ahead: null, behind: null },
+      }),
+    },
+    {
+      folder: "/home/ada/code/api",
+      repository: gitStatusRepository({
+        branch: null,
+        head: rebaseCommit,
+        upstream: null,
+        operation: "rebase",
+        entries: [
+          { kind: "conflicted", path: "src/app.ts", conflict: "both-modified", submodule: false },
+        ],
+        counts: { conflicted: 1, staged: 0, unstaged: 0, untracked: 0 },
+      }),
+    },
+    {
+      folder: "/home/ada/code/api",
+      repository: gitStatusRepository({
+        head: null,
+        upstream: null,
+        entries: [
+          {
+            kind: "changed",
+            path: "package.json",
+            staged: "added",
+            unstaged: null,
+            submodule: false,
+          },
+          {
+            kind: "changed",
+            path: "src/app.ts",
+            staged: "added",
+            unstaged: "modified",
+            submodule: false,
+          },
+        ],
+        counts: { conflicted: 0, staged: 2, unstaged: 1, untracked: 0 },
+      }),
+    },
+    { folder: "/home/ada/notes", repository: null },
+  ],
+};
+
+const gitDiff = {
+  params: [
+    { target: { project: apiId }, path: "src/app.ts", side: "unstaged" },
+    { target: { session: sessionId }, path: "src/app.ts", side: "staged" },
+    {
+      target: { session: sessionId },
+      path: "src/server/routes.ts",
+      oldPath: "src/routes.ts",
+      side: "staged",
+    },
+  ],
+  result: [
+    {
+      diff: {
+        change: "modified",
+        path: "src/app.ts",
+        binary: false,
+        hunks: [
+          {
+            oldStart: 12,
+            newStart: 12,
+            lines: [
+              { kind: "context", text: "export function start(port: number) {" },
+              { kind: "removed", text: "  const server = createServer();" },
+              { kind: "added", text: "  const server = createServer({ logger });" },
+              { kind: "added", text: '  server.on("error", report);' },
+              { kind: "context", text: "  return server.listen(port);" },
+            ],
+          },
+        ],
+        linesOmitted: 0,
+      },
+      shown: true,
+      added: 2,
+      removed: 1,
+    },
+    {
+      diff: {
+        change: "renamed",
+        path: "src/server/routes.ts",
+        oldPath: "src/routes.ts",
+        binary: false,
+        hunks: [
+          {
+            oldStart: 1,
+            newStart: 1,
+            lines: [
+              { kind: "removed", text: 'import { app } from "./app.ts";' },
+              { kind: "added", text: 'import { app } from "../app.ts";' },
+              { kind: "context", text: "" },
+            ],
+          },
+        ],
+        linesOmitted: 0,
+      },
+      shown: true,
+      added: 1,
+      removed: 1,
+    },
+    {
+      diff: {
+        change: "added",
+        path: "docs/setup.md",
+        binary: false,
+        hunks: [
+          {
+            oldStart: 0,
+            newStart: 1,
+            lines: [
+              { kind: "added", text: "# Setup" },
+              { kind: "added", text: "" },
+              { kind: "added", text: "Run `pnpm install`, then `pnpm dev`." },
+            ],
+          },
+        ],
+        linesOmitted: 0,
+      },
+      shown: true,
+      added: 3,
+      removed: 0,
+    },
+    {
+      diff: { change: "modified", path: "src/app.ts", binary: false, hunks: [], linesOmitted: 0 },
+      shown: true,
+      added: 0,
+      removed: 0,
+    },
+    {
+      diff: { change: "modified", path: "assets/logo.png", binary: true, linesOmitted: 0 },
+      shown: "binary",
+      added: null,
+      removed: null,
+    },
+    {
+      diff: { change: "modified", path: "data/cities.csv", binary: true, linesOmitted: 0 },
+      shown: "too-large",
+      added: 30000,
+      removed: 12,
+    },
+    {
+      diff: { change: "added", path: "recordings/demo.log", binary: true, linesOmitted: 0 },
+      shown: "too-large",
+      added: null,
+      removed: null,
+    },
+    {
+      diff: {
+        change: "modified",
+        path: "legacy/strings-latin1.txt",
+        binary: true,
+        linesOmitted: 0,
+      },
+      shown: "not-utf8",
+      added: 3,
+      removed: 1,
+    },
   ],
 };
 
@@ -1222,10 +1679,19 @@ export const methodExamples: Record<
   "timeline.fetch": timelineFetch,
   "timeline.subscribe": timelineSubscribe,
   "timeline.unsubscribe": timelineUnsubscribe,
+  "git.status": gitStatus,
+  "git.diff": gitDiff,
+  "dictation.subscribe": dictationSubscribe,
+  "dictation.configure": dictationConfigure,
+  "dictation.download": dictationDownload,
+  "dictation.cancelDownload": dictationCancelDownload,
+  "dictation.deleteModel": dictationDeleteModel,
+  "dictation.resetGpu": dictationResetGpu,
 };
 
 /** Example data of each event in the event table. */
 export const eventExamples: Record<EventName, readonly unknown[]> = {
   "directory.changed": directoryChanged,
   "timeline.changed": timelineChanged,
+  "dictation.changed": dictationStates,
 };

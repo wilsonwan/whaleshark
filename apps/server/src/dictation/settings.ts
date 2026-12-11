@@ -1,0 +1,108 @@
+import {
+  dictationDevices,
+  maxEngineMessageLength,
+  type DictationDevice,
+} from "@whaleshark/protocol";
+import { rmSync } from "node:fs";
+import { osReason } from "../exit.ts";
+import { readJsonFile, writeJsonFile } from "./json-file.ts";
+import { messageText } from "./message-text.ts";
+import type { ModelList } from "./models.ts";
+
+export interface DictationSettings {
+  model: string;
+  device: DictationDevice;
+}
+
+export interface GpuFailure {
+  device: string;
+  library: string;
+  /** ISO 8601. */
+  at: string;
+  message: string;
+}
+
+const maxRecordTextLength = 200;
+
+export function defaultSettings(list: ModelList): DictationSettings {
+  return { model: list.models[0]?.id ?? "", device: "auto" };
+}
+
+/**
+ * The settings in the file, or the default of any value that is missing or unknown. A file that
+ * cannot be read gives the defaults. Either logs one line.
+ */
+export function readSettings(
+  path: string,
+  list: ModelList,
+  log: (line: string) => void,
+): DictationSettings {
+  const defaults = defaultSettings(list);
+  const value = readRecord(path, "the dictation settings", log);
+  if (value === undefined) return defaults;
+  const model = list.models.some((entry) => entry.id === value.model)
+    ? (value.model as string)
+    : undefined;
+  const device = (dictationDevices as readonly unknown[]).includes(value.device)
+    ? (value.device as DictationDevice)
+    : undefined;
+  if (model === undefined || device === undefined) {
+    log(
+      `The dictation settings in ${path} hold a value this server does not know, so its default is used`,
+    );
+  }
+  return { model: model ?? defaults.model, device: device ?? defaults.device };
+}
+
+export function writeSettings(path: string, settings: DictationSettings): void {
+  writeJsonFile(path, settings);
+}
+
+/** The remembered GPU failure, or undefined when there is none or the file cannot be read. */
+export function readGpuFailure(path: string, log: (line: string) => void): GpuFailure | undefined {
+  const value = readRecord(path, "the remembered GPU failure", log);
+  if (value === undefined) return undefined;
+  const { device, library, at, message } = value;
+  if (
+    !isRecordText(device) ||
+    !isRecordText(library) ||
+    !isRecordText(at) ||
+    typeof message !== "string"
+  ) {
+    log(`The remembered GPU failure in ${path} is not one this server can read, so it is ignored`);
+    return undefined;
+  }
+  return { device, library, at, message: messageText(message, maxEngineMessageLength) };
+}
+
+export function writeGpuFailure(path: string, failure: GpuFailure): void {
+  writeJsonFile(path, failure);
+}
+
+export function forgetGpuFailure(path: string): void {
+  rmSync(path, { force: true });
+}
+
+function readRecord(
+  path: string,
+  what: string,
+  log: (line: string) => void,
+): Record<string, unknown> | undefined {
+  let value: unknown;
+  try {
+    value = readJsonFile(path);
+  } catch (error) {
+    log(`Cannot read ${what} in ${path}, so the defaults are used: ${osReason(error)}`);
+    return undefined;
+  }
+  if (value === undefined) return undefined;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    log(`The file ${path}, ${what}, is not a JSON object, so the defaults are used`);
+    return undefined;
+  }
+  return value as Record<string, unknown>;
+}
+
+function isRecordText(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= maxRecordTextLength;
+}

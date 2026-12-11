@@ -151,6 +151,28 @@ export const errorCode = {
   tooManySessions: "too_many_sessions",
   /** The connection already holds its most timeline subscriptions. */
   tooManySubscriptions: "too_many_subscriptions",
+  /** Git is missing, older than the oldest version the server works with, or unreadable. */
+  gitUnavailable: "git_unavailable",
+  /** The folder is not inside a Git working tree. */
+  notARepository: "not_a_repository",
+  /** The server already holds its most waiting Git commands. */
+  gitBusy: "git_busy",
+  /** Git ran and failed for a reason with no code of its own. */
+  gitFailed: "git_failed",
+  /** A download is already running on the machine. */
+  downloadBusy: "download_busy",
+  /** The data folder's file system has too little free space for a download. */
+  noSpace: "no_space",
+  /** A downloaded file does not have the size or the SHA-256 it is pinned to. */
+  checksumMismatch: "checksum_mismatch",
+  /** A download failed: the network, the reply or the file. */
+  downloadFailed: "download_failed",
+  /** The model is loaded in a running dictation. */
+  dictationBusy: "dictation_busy",
+  /** The speech engine failed, or its process ended. */
+  engineFailed: "engine_failed",
+  /** The speech engine did not answer within its time limit, and was ended. */
+  engineTimeout: "engine_timeout",
 } as const;
 
 /** The `bye` reasons of this version. The set is open: a reader treats any other as a closing. */
