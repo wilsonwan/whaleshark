@@ -2,6 +2,7 @@ import {
   errorCode,
   type FilesListResult,
   type FilesReadResult,
+  type FilesSearchResult,
   type GitTarget,
   type ParsedParams,
 } from "@whaleshark/protocol";
@@ -9,6 +10,7 @@ import { isSystemError } from "./exit.ts";
 import { Abandoned, FileCall, filesTimeLimitMs } from "./files-call.ts";
 import { listFolder } from "./files-list.ts";
 import { readFile } from "./files-read.ts";
+import { searchFolder, searchTimedOutMessage, searchTimeLimitMs } from "./files-search.ts";
 import { systemFiles, type FilesSystem } from "./files-system.ts";
 import type { RunGit } from "./git-run.ts";
 import { quote } from "./log.ts";
@@ -26,14 +28,25 @@ export interface FilesOptions {
   system?: FilesSystem;
 }
 
-type FilesMethod = "files.list" | "files.read";
+type FilesMethod = "files.list" | "files.read" | "files.search";
+
+interface CallSettings {
+  timeLimitMs: number;
+  timedOutMessage: string;
+  /** The code of a failure that is the call's ordinary answer, so that it is not logged. */
+  quietCode: string;
+  /** Ends the call early: it leaves the queue, and fails with the signal's reason. */
+  signal?: AbortSignal;
+}
 
 /**
  * The files methods. At most 8 calls run at a time over all connections, and 64 wait in the
  * order they arrived; one more fails at once with `files_busy`. Each call gets `timed_out` 10
- * seconds after it arrived, whether it waited or ran. One that times out while waiting never
- * starts; one that times out while running starts no further file system call or Git command, and
- * keeps its place until the call it was waiting on returns.
+ * seconds after it arrived, 15 for a search, whether it waited or ran. One that times out while
+ * waiting never starts; one that times out while running starts no further file system call or
+ * Git command, and keeps its place until the call it was waiting on returns. A search keeps its
+ * place only until it has opened its folder, and Git runs it after that. A search that its signal
+ * ends fails with the signal's reason, in the same way.
  */
 export class Files {
   #options: FilesOptions;
@@ -58,7 +71,11 @@ export class Files {
     return this.#call(
       "files.list",
       params.target,
-      "The folder took longer than 10 seconds to list.",
+      {
+        timeLimitMs: filesTimeLimitMs,
+        timedOutMessage: "The folder took longer than 10 seconds to list.",
+        quietCode: errorCode.notFound,
+      },
       async (call, subject) => {
         const listing = await listFolder(call, params.path);
         if (listing.unknownMarks !== undefined) {
@@ -73,18 +90,37 @@ export class Files {
     return this.#call(
       "files.read",
       params.target,
-      "The file took longer than 10 seconds to read.",
+      {
+        timeLimitMs: filesTimeLimitMs,
+        timedOutMessage: "The file took longer than 10 seconds to read.",
+        quietCode: errorCode.notFound,
+      },
       (call) => readFile(call, params),
+    );
+  }
+
+  search(params: ParsedParams<"files.search">, signal: AbortSignal): Promise<FilesSearchResult> {
+    return this.#call(
+      "files.search",
+      params.target,
+      {
+        timeLimitMs: searchTimeLimitMs,
+        timedOutMessage: searchTimedOutMessage,
+        quietCode: errorCode.superseded,
+        signal,
+      },
+      (call, _subject, release) => searchFolder(call, params, signal, release),
     );
   }
 
   #call<T>(
     method: FilesMethod,
     target: GitTarget,
-    timedOutMessage: string,
-    work: (call: FileCall, subject: string) => Promise<T>,
+    settings: CallSettings,
+    work: (call: FileCall, subject: string, release: () => void) => Promise<T>,
   ): Promise<T> {
     const { clock, log } = this.#options;
+    const { signal } = settings;
     const startedAt = clock.now();
     const kind = target.project === undefined ? "session" : "project";
     const subject = `${method} on ${kind} ${quote(target.project ?? target.session ?? "", 200)}`;
@@ -94,11 +130,15 @@ export class Files {
         if (settled) return;
         settled = true;
         const code = error instanceof MethodError ? error.code : errorCode.internal;
-        if (code !== errorCode.notFound) {
+        if (code !== settings.quietCode) {
           log(`${subject} failed with ${code} after ${clock.now() - startedAt} ms`);
         }
         reject(error);
       };
+      if (signal?.aborted) {
+        fail(signal.reason);
+        return;
+      }
       if (this.#running >= maxRunningFileCalls && this.#waiting.size >= maxWaitingFileCalls) {
         fail(
           new MethodError(
@@ -109,32 +149,47 @@ export class Files {
         return;
       }
       const abandon = { abandoned: false };
+      const finish = () => {
+        clock.clearTimeout(timer);
+        signal?.removeEventListener("abort", end);
+      };
       const start = () => {
         this.#waiting.delete(start);
         this.#running++;
+        let held = true;
+        const release = () => {
+          if (!held) return;
+          held = false;
+          this.#running--;
+          this.#startNext();
+        };
         this.#run(target, startedAt, abandon)
-          .then((call) => work(call, subject))
+          .then((call) => work(call, subject, release))
           .then(
             (value) => {
               settled = true;
-              clock.clearTimeout(timer);
+              finish();
               resolve(value);
             },
             (error: unknown) => {
-              clock.clearTimeout(timer);
+              finish();
               fail(error);
             },
           )
-          .finally(() => {
-            this.#running--;
-            this.#startNext();
-          });
+          .finally(release);
       };
-      const timer = clock.setTimeout(() => {
+      const abandonWith = (error: unknown) => {
         abandon.abandoned = true;
         this.#waiting.delete(start);
-        fail(new MethodError(errorCode.timedOut, timedOutMessage));
-      }, filesTimeLimitMs);
+        finish();
+        fail(error);
+      };
+      const end = () => abandonWith(signal?.reason);
+      const timer = clock.setTimeout(
+        () => abandonWith(new MethodError(errorCode.timedOut, settings.timedOutMessage)),
+        settings.timeLimitMs,
+      );
+      signal?.addEventListener("abort", end, { once: true });
       if (this.#running < maxRunningFileCalls) start();
       else this.#waiting.add(start);
     });

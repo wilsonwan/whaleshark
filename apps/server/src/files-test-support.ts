@@ -31,6 +31,13 @@ export interface HarnessOptions {
   folderGate?: Promise<void>;
 }
 
+export interface SearchOptions {
+  regex?: boolean;
+  caseSensitive?: boolean;
+  path?: string;
+  id?: string;
+}
+
 export interface Harness {
   root: string;
   project: string;
@@ -50,6 +57,16 @@ export interface Harness {
   ): ReturnType<typeof readResult>;
   rawList(path?: string, id?: string): ReturnType<Files["list"]>;
   rawRead(path: string, extra?: { offset?: number; known?: string }): ReturnType<Files["read"]>;
+  search(
+    query: string,
+    extra?: SearchOptions,
+    signal?: AbortSignal,
+  ): ReturnType<typeof searchResult>;
+  rawSearch(
+    query: string,
+    extra?: SearchOptions,
+    signal?: AbortSignal,
+  ): ReturnType<Files["search"]>;
   deny(path: string): void;
   write(path: string, content?: string | Uint8Array): void;
   mkdir(path: string): string;
@@ -62,6 +79,10 @@ async function listResult(promise: ReturnType<Files["list"]>) {
 
 async function readResult(promise: ReturnType<Files["read"]>) {
   return methods["files.read"].result.parse(await promise);
+}
+
+async function searchResult(promise: ReturnType<Files["search"]>) {
+  return methods["files.search"].result.parse(await promise);
 }
 
 export function createHarness(options: HarnessOptions = {}): Harness {
@@ -104,6 +125,15 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     );
   const rawRead = (path: string, extra: { offset?: number; known?: string } = {}, id = "p") =>
     files.read(methods["files.read"].params.parse({ target: { project: id }, path, ...extra }));
+  const rawSearch = (
+    query: string,
+    { id = "p", ...extra }: SearchOptions = {},
+    signal?: AbortSignal,
+  ) =>
+    files.search(
+      methods["files.search"].params.parse({ target: { project: id }, query, ...extra }),
+      signal ?? new AbortController().signal,
+    );
   return {
     root,
     project,
@@ -119,6 +149,8 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     read: (path, extra, id) => readResult(rawRead(path, extra, id)),
     rawList,
     rawRead,
+    search: (query, extra, signal) => searchResult(rawSearch(query, extra, signal)),
+    rawSearch,
     deny(path) {
       denied.push(path);
       chmodSync(path, 0);

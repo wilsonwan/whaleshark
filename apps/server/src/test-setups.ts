@@ -129,6 +129,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => ({
   "git.diff": noProjects,
   "files.list": noProjects,
   "files.read": noProjects,
+  "files.search": noProjects,
 });
 
 const [first] = migrations;
