@@ -6,22 +6,40 @@ import type {
   MethodName,
   Params,
   Result,
+  SessionEntity,
+  TimelineChanged,
 } from "@whaleshark/protocol";
-import type { DesktopServer, ServerEventMessage, ServerState } from "../desktop/server";
-import type { ConnectionStatus, SessionSource, SourceChange, SourceState } from "./data";
-import type { Project } from "./model";
+import type {
+  DesktopServer,
+  RequestOutcome,
+  ServerEventMessage,
+  ServerState,
+} from "../desktop/server";
+import type { TimelineItem } from "../timeline/model";
+import type {
+  ConnectionStatus,
+  SessionSource,
+  SourceChange,
+  SourceState,
+  TimelineListener,
+} from "./data";
+import type { Project, Session, SessionState } from "./model";
 import { appFailures, checkName, checkPath, failed, ok, type Outcome } from "./project-actions";
+import { timelineItem } from "./server-items";
 
 /*
   The source the desktop app uses: the server on this computer, reached through the desktop
   interface's `server` part. It subscribes to the directory on each connection, keeps it with a
   cursor across reconnects, and keeps what it holds while the connection is down. It keeps the
-  machine and the projects, and reports each project's change as the whole project. The server
-  has no sessions yet, so it reports none. The project actions call the server's methods.
+  machine, the projects and the sessions, and reports each change as whole entities. Each
+  session timeline that has a listener has its own subscription and cursor, kept the same way.
 */
 
-/** Why every session action fails: no session exists to act on. */
+/** Why the session row actions fail: the server cannot do them yet. */
 export const noSessionsYet = "The server has no sessions yet";
+
+/** Why answering fails: the server asks no requests yet. */
+export const noRequestsYet = "The server asks no requests yet, so there is none to answer";
 
 /** The wait before subscribing again after a subscription that failed on a live connection. */
 export const subscribeRetryMs = 5000;
@@ -35,6 +53,41 @@ export interface ServerSource extends SessionSource {
 
 type DirectoryEvent = Extract<ServerEventMessage, { kind: "event" }>;
 
+const connectionGone = (outcome: RequestOutcome) =>
+  outcome.outcome === "failure" &&
+  (outcome.reason === "connection_lost" || outcome.reason === "not_connected");
+
+const sessionStates: Readonly<Record<string, Exclude<SessionState, "needs-you">>> = {
+  idle: "idle",
+  working: "working",
+  done: "done",
+  stopped: "stopped",
+  error: "error",
+};
+
+function sessionOf({ id, data }: SessionEntity): Session {
+  return {
+    id,
+    project: data.project,
+    title: "",
+    state: Object.hasOwn(sessionStates, data.state) ? sessionStates[data.state]! : "idle",
+    unread: false,
+    pinnedAt: null,
+    snoozedUntil: null,
+    archivedAt: null,
+    lastActivity: data.lastActivity,
+  };
+}
+
+interface Follow {
+  listeners: Set<TimelineListener>;
+  cursor: Cursor | undefined;
+  generation: number;
+  subscribing: boolean;
+  held: TimelineChanged[];
+  retryTimer: ReturnType<typeof setTimeout> | undefined;
+}
+
 export function createServerSource(server: DesktopServer): ServerSource {
   let state: ServerState = { state: "connecting", socket: "" };
   /** The connection the source subscribed on, while the state is connected. */
@@ -42,6 +95,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
   let cursor: Cursor | undefined;
   let machines = new Map<string, MachineEntity>();
   let projects = new Map<string, Project>();
+  let sessions = new Map<string, Session>();
   let data: SourceState | undefined;
   let live = false;
   let tooOld = false;
@@ -68,9 +122,11 @@ export function createServerSource(server: DesktopServer): ServerSource {
     for (const listener of connectionListeners) listener();
   }
 
-  /** Keeps the machine and the projects. The package leaves out unknown kinds. */
-  function apply(entities: readonly Entity[]): Project[] {
-    const changed: Project[] = [];
+  const follows = new Map<string, Follow>();
+
+  function apply(entities: readonly Entity[]): Pick<SourceChange, "projects" | "sessions"> {
+    const changedProjects: Project[] = [];
+    const changedSessions: Session[] = [];
     for (const entity of entities) {
       if (entity.kind === "machine") machines.set(entity.id, entity);
       else if (entity.kind === "project") {
@@ -80,23 +136,91 @@ export function createServerSource(server: DesktopServer): ServerSource {
         const project = { id: entity.id, name, path };
         const before = projects.get(project.id);
         projects.set(project.id, project);
-        if (before?.name !== name || before.path !== path) changed.push(project);
+        if (before?.name !== name || before.path !== path) changedProjects.push(project);
+      } else if (entity.kind === "session") {
+        const session = sessionOf(entity);
+        const before = sessions.get(session.id);
+        sessions.set(session.id, session);
+        if (JSON.stringify(before) !== JSON.stringify(session)) changedSessions.push(session);
       }
     }
-    return changed;
+    return { projects: changedProjects, sessions: changedSessions };
   }
 
-  /** Takes the new projects into the state, and tells the listeners what changed. */
-  function report(changed: readonly Project[], removed: readonly string[], first: boolean) {
-    if (!first && changed.length === 0 && removed.length === 0) return;
-    data = { projects: [...projects.values()], sessions: [] };
-    const change = {
-      projects: changed,
-      sessions: [],
-      removedProjects: removed,
-      removedSessions: [],
-    };
+  function report(change: SourceChange, first: boolean) {
+    const empty =
+      change.projects.length === 0 &&
+      change.sessions.length === 0 &&
+      change.removedProjects.length === 0 &&
+      change.removedSessions.length === 0;
+    if (!first && empty) return;
+    data = { projects: [...projects.values()], sessions: [...sessions.values()] };
     for (const listener of dataListeners) listener(change);
+  }
+
+  function deliver(follow: Follow, send: (listener: TimelineListener) => void) {
+    for (const listener of follow.listeners) send(listener);
+  }
+
+  function followTimeline(session: string, follow: Follow) {
+    clearTimeout(follow.retryTimer);
+    if (connection === undefined) return;
+    const generation = ++follow.generation;
+    const on = connection;
+    follow.subscribing = true;
+    follow.held = [];
+    const { cursor } = follow;
+    void server
+      .request("timeline.subscribe", cursor ? { session, cursor } : { session })
+      .then((outcome) => {
+        if (follows.get(session) !== follow || generation !== follow.generation) return;
+        follow.subscribing = false;
+        const pending = follow.held;
+        follow.held = [];
+        if (outcome.outcome === "result" && outcome.connection === on) {
+          const { result } = outcome;
+          follow.cursor = { epoch: result.epoch, seq: result.seq };
+          const items = result.items.map(timelineItem);
+          if (result.reset) {
+            const page = { items, hasOlder: result.older };
+            deliver(follow, (listener) => listener.reload(page));
+          } else {
+            for (const item of items) deliver(follow, (listener) => listener.item(item));
+          }
+          for (const change of pending) {
+            judgeTimeline(session, follow, change);
+            if (follow.subscribing) break;
+          }
+        } else if (outcome.outcome !== "error" && !connectionGone(outcome)) {
+          follow.retryTimer = setTimeout(() => followTimeline(session, follow), subscribeRetryMs);
+        }
+      });
+  }
+
+  function judgeTimeline(session: string, follow: Follow, change: TimelineChanged) {
+    if (follow.subscribing) {
+      follow.held.push(change);
+      return;
+    }
+    const { cursor } = follow;
+    if (!cursor) return;
+    if (change.epoch !== cursor.epoch) return followTimeline(session, follow);
+    if (change.seq <= cursor.seq) return;
+    if (change.previous !== cursor.seq) return followTimeline(session, follow);
+    follow.cursor = { epoch: change.epoch, seq: change.seq };
+    const items: TimelineItem[] = change.items.map(timelineItem);
+    for (const item of items) deliver(follow, (listener) => listener.item(item));
+  }
+
+  function followAll() {
+    for (const [session, follow] of follows) followTimeline(session, follow);
+  }
+
+  function stopFollowing(follow: Follow) {
+    follow.generation++;
+    follow.subscribing = false;
+    follow.held = [];
+    clearTimeout(follow.retryTimer);
   }
 
   function applyState(next: ServerState) {
@@ -107,15 +231,16 @@ export function createServerSource(server: DesktopServer): ServerSource {
         live = false;
         tooOld = false;
         subscribe();
+        followAll();
       }
     } else {
-      // The connection is gone. What the source holds, and its cursor, stay.
       connection = undefined;
       live = false;
       subscription++;
       subscribing = false;
       held = [];
       clearTimeout(retryTimer);
+      for (const follow of follows.values()) stopFollowing(follow);
     }
     notifyConnection();
   }
@@ -134,17 +259,23 @@ export function createServerSource(server: DesktopServer): ServerSource {
       held = [];
       if (outcome.outcome === "result" && outcome.connection === on) {
         const { result } = outcome;
-        const before = projects;
+        const before = { projects, sessions };
         if (result.reset) {
           machines = new Map();
           projects = new Map();
+          sessions = new Map();
         }
-        // After a reset every project it holds is reported, and those it left out are removed.
         const changed = apply(result.entities);
-        const removed = [...before.keys()].filter((id) => !projects.has(id));
         cursor = { epoch: result.epoch, seq: result.seq };
         live = true;
-        report(changed, removed, data === undefined);
+        report(
+          {
+            ...changed,
+            removedProjects: [...before.projects.keys()].filter((id) => !projects.has(id)),
+            removedSessions: [...before.sessions.keys()].filter((id) => !sessions.has(id)),
+          },
+          data === undefined,
+        );
         notifyConnection();
         for (const event of pending) {
           judge(event);
@@ -155,12 +286,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
         // A server too old for the directory: not asked again on this connection.
         tooOld = true;
         notifyConnection();
-      } else if (
-        outcome.outcome === "failure" &&
-        (outcome.reason === "connection_lost" || outcome.reason === "not_connected")
-      ) {
-        // The next connection subscribes again.
-      } else {
+      } else if (!connectionGone(outcome)) {
         retryTimer = setTimeout(subscribe, subscribeRetryMs);
       }
     });
@@ -168,8 +294,15 @@ export function createServerSource(server: DesktopServer): ServerSource {
 
   /** Applies an event that follows on, ignores an old one, and subscribes again on a gap. */
   function judge(event: ServerEventMessage) {
-    if (connection === undefined || tooOld) return;
+    if (connection === undefined) return;
     if (event.kind === "event" && event.connection !== connection) return;
+    if (event.kind === "event" && event.name === "timeline.changed") {
+      const follow = follows.get(event.data.session);
+      if (follow) judgeTimeline(event.data.session, follow, event.data);
+      return;
+    }
+    if (event.kind === "invalid") followAll();
+    if (tooOld) return;
     if (subscribing) {
       held.push(event);
       return;
@@ -182,7 +315,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
     if (change.previous !== cursor.seq) return subscribe();
     const changed = apply(change.entities);
     cursor = { epoch: change.epoch, seq: change.seq };
-    report(changed, [], false);
+    report({ ...changed, removedProjects: [], removedSessions: [] }, false);
     notifyConnection();
   }
 
@@ -219,6 +352,8 @@ export function createServerSource(server: DesktopServer): ServerSource {
       stopEvents();
       clearTimeout(retryTimer);
       subscription++;
+      for (const follow of follows.values()) stopFollowing(follow);
+      follows.clear();
     },
     getState: () => data,
     subscribe: (listener) => {
@@ -244,11 +379,42 @@ export function createServerSource(server: DesktopServer): ServerSource {
     unarchive: noSessions,
     markRead: noSessions,
     markUnread: noSessions,
-    send: noSessions,
-    stop: noSessions,
-    answer: noSessions,
-    fetchTimeline: noSessions,
-    subscribeTimeline: () => () => {},
+    send: (session, text) => call("sessions.send", { session, text }, () => undefined),
+    stop: (session) => call("sessions.stop", { session }, () => undefined),
+    answer: () => Promise.reject(new Error(noRequestsYet)),
+    fetchTimeline: async (session, before) => {
+      const outcome = await server.request(
+        "timeline.fetch",
+        before === undefined ? { session } : { session, before },
+      );
+      if (outcome.outcome === "error") throw new Error(outcome.message);
+      if (outcome.outcome === "failure") throw new Error(appFailures[outcome.reason]);
+      return { items: outcome.result.items.map(timelineItem), hasOlder: outcome.result.older };
+    },
+    subscribeTimeline: (session, listener) => {
+      let follow = follows.get(session);
+      const entry = { ...listener };
+      if (follow) follow.listeners.add(entry);
+      else {
+        follow = {
+          listeners: new Set([entry]),
+          cursor: undefined,
+          generation: 0,
+          subscribing: false,
+          held: [],
+          retryTimer: undefined,
+        };
+        follows.set(session, follow);
+        followTimeline(session, follow);
+      }
+      const followed = follow;
+      return () => {
+        if (!followed.listeners.delete(entry) || followed.listeners.size > 0) return;
+        follows.delete(session);
+        stopFollowing(followed);
+        if (connection !== undefined) void server.request("timeline.unsubscribe", { session });
+      };
+    },
     listFolder: ({ path, hidden }) => {
       const invalid = path === undefined ? undefined : checkPath(path);
       if (invalid) return Promise.resolve({ ok: false, failure: invalid });

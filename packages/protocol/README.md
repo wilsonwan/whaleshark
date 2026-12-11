@@ -299,6 +299,7 @@ A file change has `change`: `added`, `modified`, `deleted` or `renamed`; `path`;
 - Every field listed is present, with `null` where the table allows it, except `error` and `oldPath`, which are present only where the tables say.
 - The schemas reject `error` on an outcome other than `failed` and its absence on `failed`, `oldPath` on a change that is not a rename and its absence on one, and `hunks` on a binary change or their absence on a change that is not binary.
 - `src/examples.ts` has an example of every kind and tool kind, in `itemExamples`.
+- The server keeps text as the agent reported it, and every client, not the server, shows each bidirectional control and zero-width character (U+061C, U+200B to U+200F, U+202A to U+202E, U+2060 to U+2064, U+2066 to U+2069 and U+FEFF) as a visible mark holding its code point in command lines, paths, search queries, addresses, tool names, tool input and output, and diff lines.
 
 ### Unknown items
 

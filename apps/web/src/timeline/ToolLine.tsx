@@ -2,6 +2,7 @@ import { Check, CircleMinus, LoaderCircle, X } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cx } from "../ui/classes";
 import { useKeepInPlace } from "../ui/keep-in-place";
+import { Revealed } from "../ui/Revealed";
 import { distanceFromEnd, nextFollowing } from "./follow";
 import type { Tool, ToolCall, ToolStatus } from "./model";
 import {
@@ -130,16 +131,16 @@ function DetailsBox({ details, follow }: { details: ToolDetails; follow: boolean
               output !== null && "border-b border-line",
             )}
           >
-            {details.input}
+            <Revealed text={details.input} />
           </pre>
         ) : null}
         {output !== null ? (
           <div className="px-3 py-2">
-            {output.hidden > 0 ? (
+            {output.hidden > 0 || details.outputCut ? (
               <p className="font-ui text-small text-muted">Earlier output not shown</p>
             ) : null}
             <pre data-output className="whitespace-pre text-primary">
-              {output.text}
+              <Revealed text={output.text} />
             </pre>
           </div>
         ) : null}
@@ -185,12 +186,14 @@ export function ToolLine({ call }: { call: LineCall }) {
   const row = (
     <>
       <StatusIcon status={status} />
-      <span className="shrink-0 text-muted">{toolVerb(tool, status)}</span>
+      <span className="shrink-0 text-muted">
+        <Revealed text={toolVerb(tool, status)} />
+      </span>
       <span data-subject className="min-w-0 flex-1 truncate">
         {subject.map((part, index) =>
           part.code ? (
             <span key={index} className="font-code text-code text-primary">
-              {part.text}
+              <Revealed text={part.text} />
             </span>
           ) : (
             <span key={index} className="text-muted">

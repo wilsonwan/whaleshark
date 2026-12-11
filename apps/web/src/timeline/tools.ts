@@ -101,6 +101,8 @@ export function formatDuration(ms: number): string {
 export interface ToolDetails {
   input: string | null;
   output: string | null;
+  /** Whether the server dropped the start of the output. */
+  outputCut: boolean;
 }
 
 const present = (text: string | null) => (text && text.length > 0 ? text : null);
@@ -110,29 +112,24 @@ const cleaned = (output: string | null) => present(output === null ? null : clea
 
 /** The details of a tool line, or null when it has nothing to show and is not a button. */
 export function toolDetails(tool: Exclude<Tool, { kind: "edit" }>): ToolDetails | null {
+  if (tool.kind === "read") return null;
+  const output = cleaned(tool.output);
+  const outputCut = output !== null && tool.outputTruncated === true;
   switch (tool.kind) {
-    case "command": {
-      const output = cleaned(tool.output);
+    case "command":
       // A one-line command with no output would only repeat the line.
       if (!output && !/\r?\n/.test(tool.command.trim())) return null;
-      return { input: tool.command, output };
-    }
-    case "read":
-      return null;
+      return { input: tool.command, output, outputCut };
     case "search": {
       // The search and its place are shown in full above the output, since the line cuts them.
-      const output = cleaned(tool.output);
       const input = tool.path ? `${tool.query}\nin ${tool.path}` : tool.query;
-      return output ? { input, output } : null;
+      return output ? { input, output, outputCut } : null;
     }
-    case "fetch": {
-      const output = cleaned(tool.output);
-      return output ? { input: tool.url, output } : null;
-    }
+    case "fetch":
+      return output ? { input: tool.url, output, outputCut } : null;
     case "other": {
       const input = present(tool.input);
-      const output = cleaned(tool.output);
-      return input || output ? { input, output } : null;
+      return input || output ? { input, output, outputCut } : null;
     }
   }
 }

@@ -3,6 +3,7 @@ import { DiffView } from "../diff/DiffView";
 import { lineCounts, type FileChange } from "../diff/model";
 import { cx } from "../ui/classes";
 import { useKeepInPlace } from "../ui/keep-in-place";
+import { Revealed } from "../ui/Revealed";
 import type { EditTool, ToolCall, ToolStatus } from "./model";
 import { EndedWord, StatusIcon } from "./ToolLine";
 import { changeSubject, changeVerb, statusWords, toolVerb } from "./tools";
@@ -42,7 +43,9 @@ function EditCard({ change, status }: { change: FileChange; status: ToolStatus }
       <span className="shrink-0">{changeVerb(change.change, status)}</span>
       {/* Cut from the start, so the file name stays. */}
       <span data-path dir="rtl" className="min-w-0 flex-1 truncate text-left font-code text-code">
-        <bdi dir="ltr">{changeSubject(change)}</bdi>
+        <bdi dir="ltr">
+          <Revealed text={changeSubject(change)} />
+        </bdi>
       </span>
       {counts ? (
         <span className="flex shrink-0 gap-1.5 font-code text-code">
@@ -84,7 +87,7 @@ function EditCard({ change, status }: { change: FileChange; status: ToolStatus }
           {!open ? null : change.binary ? (
             <p className="px-3 py-2 text-small text-muted">Binary file</p>
           ) : (
-            <DiffView path={change.path} hunks={change.hunks} />
+            <DiffView path={change.path} hunks={change.hunks} linesOmitted={change.linesOmitted} />
           )}
         </div>
       ) : null}
@@ -95,6 +98,7 @@ function EditCard({ change, status }: { change: FileChange; status: ToolStatus }
 /** An edit: one card per file change, in the order given. */
 export function EditCards({ call }: { call: EditCall }) {
   const files = call.tool.changes.length;
+  const dropped = call.tool.changesOmitted ?? 0;
   return (
     <article
       aria-label={`${toolVerb(call.tool, call.status)} ${files} ${files === 1 ? "file" : "files"}`}
@@ -103,6 +107,11 @@ export function EditCards({ call }: { call: EditCall }) {
       {call.tool.changes.map((change, index) => (
         <EditCard key={`${index}:${change.path}`} change={change} status={call.status} />
       ))}
+      {dropped > 0 ? (
+        <p className="text-small text-muted">
+          {count(dropped)} more {dropped === 1 ? "file" : "files"} not shown
+        </p>
+      ) : null}
     </article>
   );
 }

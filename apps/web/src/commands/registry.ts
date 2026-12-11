@@ -1,3 +1,4 @@
+import { showFailure } from "../composer/failures";
 import { canGoBack, canGoForward, goBack, goForward } from "../history/history";
 import { getAppearance, setAppearance } from "../theme/appearance";
 import { toggleBottom, toggleSidebar, toggleTools } from "../layout/layout";
@@ -134,7 +135,11 @@ export const commands: readonly Command[] = [
     },
     run: () => {
       const opened = openedSession();
-      if (opened) void opened.source.stop(opened.session.id);
+      if (!opened) return;
+      const { id } = opened.session;
+      void opened.source.stop(id).then((outcome) => {
+        if (!outcome.ok) showFailure(id, outcome.failure.message);
+      });
     },
   },
 ];

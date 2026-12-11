@@ -1,4 +1,4 @@
-import { CircleAlert, CirclePause, CircleStop, LoaderCircle } from "lucide-react";
+import { CircleAlert, CirclePause, CircleStop, Info, LoaderCircle } from "lucide-react";
 import { memo, type ReactNode } from "react";
 import { Markdown } from "../markdown/Markdown";
 import { cx } from "../ui/classes";
@@ -13,6 +13,7 @@ import {
 import { EditCards, type EditCall } from "./EditCards";
 import { fullTime, messageTime } from "./time";
 import { RequestLine } from "./RequestLine";
+import { ThinkingLine } from "./ThinkingLine";
 import { ToolLine, type LineCall } from "./ToolLine";
 
 /**
@@ -28,9 +29,8 @@ export function showsHeader(previous: TimelineItem | undefined, item: AgentMessa
 export const isToolLine = (item: TimelineItem | undefined): item is LineCall =>
   item?.kind === "tool" && item.tool.kind !== "edit";
 
-/** An item drawn as one line: a tool line or a request. */
 export const isLine = (item: TimelineItem | undefined) =>
-  isToolLine(item) || item?.kind === "request";
+  isToolLine(item) || item?.kind === "request" || item?.kind === "thinking";
 
 /** An item the agent's turn holds between its messages: a tool call or a request. */
 export const isTurnPart = (item: TimelineItem) => item.kind === "tool" || item.kind === "request";
@@ -104,6 +104,15 @@ function TurnEndView({ item }: { item: TurnEnd }) {
   );
 }
 
+function UnknownLine() {
+  return (
+    <p className="flex items-center gap-1.5 text-meta text-muted [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]">
+      <Info aria-hidden />
+      This item needs a newer version of the app.
+    </p>
+  );
+}
+
 /** One item of the timeline. It is drawn again only when its version or its header changes. */
 export const TimelineEntry = memo(function TimelineEntry({
   item,
@@ -140,6 +149,12 @@ export const TimelineEntry = memo(function TimelineEntry({
       break;
     case "request":
       content = <RequestLine item={item} />;
+      break;
+    case "thinking":
+      content = <ThinkingLine item={item} />;
+      break;
+    case "unknown":
+      content = <UnknownLine />;
       break;
   }
   return (

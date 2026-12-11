@@ -7,6 +7,7 @@ import {
 } from "../markdown/highlight";
 import { cx } from "../ui/classes";
 import { useKeepInPlace, useScrollRoot } from "../ui/keep-in-place";
+import { Revealed } from "../ui/Revealed";
 import { languageForPath } from "./language";
 import { diffLength, hunkHeader, type DiffLineKind, type Hunk } from "./model";
 
@@ -185,10 +186,10 @@ function Tokens({ tokens }: { tokens: CodeToken[] }) {
   return tokens.map((token, index) =>
     token.className ? (
       <span key={index} className={token.className}>
-        {token.content}
+        <Revealed text={token.content} />
       </span>
     ) : (
-      token.content
+      <Revealed key={index} text={token.content} />
     ),
   );
 }
@@ -231,7 +232,7 @@ const DiffBlock = memo(function DiffBlock({
               <span className="sr-only select-none">{row.kind} </span>
             )}
             <span className="pr-3 whitespace-pre">
-              {line ? <Tokens tokens={line} /> : row.text}
+              {line ? <Tokens tokens={line} /> : <Revealed text={row.text} />}
             </span>
           </div>
         );
@@ -247,11 +248,13 @@ const lines = (value: number) => (value === 1 ? "line" : "lines");
 export const DiffView = memo(function DiffView({
   path,
   hunks,
+  linesOmitted = 0,
   full = false,
 }: {
   /** The file's path, which gives its language. */
   path: string;
   hunks: readonly Hunk[];
+  linesOmitted?: number;
   /** Shows every line up to the limit from the start, with no "Show more". */
   full?: boolean;
 }) {
@@ -269,7 +272,7 @@ export const DiffView = memo(function DiffView({
   const lang = useMemo(() => languageForPath(path), [path]);
   const gutter = gutterWidth(widest);
   const more = Math.min(total, diffLineLimit) - initialLines;
-  const hidden = total - diffLineLimit;
+  const hidden = Math.max(0, total - diffLineLimit) + linesOmitted;
 
   return (
     <div className="min-w-0">
@@ -295,7 +298,7 @@ export const DiffView = memo(function DiffView({
           Show {count(more)} more {lines(more)}
         </button>
       ) : null}
-      {expanded && hidden > 0 ? (
+      {(expanded || more <= 0) && hidden > 0 ? (
         <p className="border-t border-line px-3 py-1 text-small text-muted">
           {count(hidden)} {lines(hidden)} not shown
         </p>

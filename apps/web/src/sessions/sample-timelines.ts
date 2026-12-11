@@ -3,6 +3,8 @@ import type { ItemDraft, Script, ScriptStep } from "./mock";
 import {
   addedFile,
   colouredTestOutput,
+  cutEdit,
+  hiddenCharacterTools,
   hunk,
   lockfileLines,
   longBuildOutput,
@@ -444,6 +446,13 @@ export function sampleTimelines(start: number): Record<string, ItemDraft[]> {
         text: "Index the repository's search tokens\nand tell me how long it takes.",
         time: ago(1 * minute),
       },
+      {
+        id: "th1",
+        kind: "thinking",
+        text: "The tokenizer is the slow part, so I will start there",
+        streaming: true,
+        time: ago(45_000),
+      },
       toolCall(
         "r1",
         ago(30_000),
@@ -697,6 +706,34 @@ export function sampleTimelines(start: number): Record<string, ItemDraft[]> {
         streaming: false,
         time: ago(9 * day),
       },
+      {
+        id: "u2",
+        kind: "user",
+        text: "Check the fixtures for hidden characters, on the newest server.",
+        time: ago(9 * day - minute),
+      },
+      {
+        id: "th1",
+        kind: "thinking",
+        text: "The fixtures may hold **bidirectional controls** and zero-width characters. I will look for them in the paths, the commands and the output, and then in the diff.",
+        streaming: false,
+        time: ago(9 * day - minute - 5_000),
+      },
+      toolCall("c2", ago(9 * day - minute - 10_000), hiddenCharacterTools.command, "done", 300),
+      toolCall("r2", ago(9 * day - minute - 15_000), hiddenCharacterTools.read, "done", 20),
+      toolCall("q3", ago(9 * day - minute - 20_000), hiddenCharacterTools.search, "done", 90),
+      toolCall("f2", ago(9 * day - minute - 25_000), hiddenCharacterTools.fetch, "done", 40),
+      toolCall("o3", ago(9 * day - minute - 30_000), hiddenCharacterTools.other, "done", 10),
+      toolCall("e2", ago(9 * day - minute - 35_000), cutEdit, "done", 600),
+      { id: "x1", kind: "unknown", time: ago(9 * day - minute - 40_000) },
+      {
+        id: "a2",
+        kind: "agent",
+        ...codex,
+        text: "Each hidden character shows as a mark with its code point. The server cut the command's output, the diff and the edit to fit, and the line above this one is an item only a newer app can show.",
+        streaming: false,
+        time: ago(9 * day - 2 * minute),
+      },
     ],
     s17: [
       ...exchange("Profile the sidebar render", ago(2 * day + 4 * minute), claude),
@@ -847,7 +884,10 @@ export function sampleScripts(): Script[] {
     steps: [
       // The read the session started with finishes.
       ...(session === "s08"
-        ? [{ delay: 200, tool: { id: "r1", status: "done", duration: 1800 } } as const]
+        ? ([
+            { delay: 200, finish: "th1" },
+            { delay: 0, tool: { id: "r1", status: "done", duration: 1800 } },
+          ] as const)
         : []),
       ...commandSteps("c1"),
       { delay: 300, add: runningTool("e1", scriptedEdit) },

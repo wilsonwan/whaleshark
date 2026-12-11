@@ -32,6 +32,17 @@ export interface AgentMessage extends ItemFields {
   streaming: boolean;
 }
 
+export interface Thinking extends ItemFields {
+  kind: "thinking";
+  text: string;
+  streaming: boolean;
+}
+
+/** An item of a kind this app cannot show. It only holds its place. */
+export interface UnknownItem extends ItemFields {
+  kind: "unknown";
+}
+
 export const turnOutcomes = ["stopped", "interrupted", "failed"] as const;
 export type TurnOutcome = (typeof turnOutcomes)[number];
 
@@ -45,10 +56,15 @@ export const toolStatuses = ["running", "done", "failed", "declined", "cancelled
 /** Declined means a person refused the call. Cancelled means the turn ended before it finished. */
 export type ToolStatus = (typeof toolStatuses)[number];
 
-export interface CommandTool {
+/** Output whose start the server may have dropped to keep the item within its size limit. */
+interface Output {
+  output: string | null;
+  outputTruncated?: boolean;
+}
+
+export interface CommandTool extends Output {
   kind: "command";
   command: string;
-  output: string | null;
   exitCode: number | null;
 }
 
@@ -56,6 +72,8 @@ export interface EditTool {
   kind: "edit";
   /** One or more file changes, in order. */
   changes: readonly FileChange[];
+  /** How many changes after these the server dropped to keep the item within its size limit. */
+  changesOmitted?: number;
 }
 
 export interface ReadTool {
@@ -65,30 +83,27 @@ export interface ReadTool {
   lines: { first: number; last: number } | null;
 }
 
-export interface SearchTool {
+export interface SearchTool extends Output {
   kind: "search";
   query: string;
   /** Where it searched, or null. */
   path: string | null;
   results: number | null;
-  output: string | null;
 }
 
-export interface FetchTool {
+export interface FetchTool extends Output {
   kind: "fetch";
   url: string;
-  output: string | null;
 }
 
 /** A tool with no kind of its own. The UI shows its name and never branches on it. */
-export interface OtherTool {
+export interface OtherTool extends Output {
   kind: "other";
   /** The tool's name as the agent gave it. */
   name: string;
   /** A one-line summary. */
   summary: string | null;
   input: string | null;
-  output: string | null;
 }
 
 export type Tool = CommandTool | EditTool | ReadTool | SearchTool | FetchTool | OtherTool;
@@ -113,7 +128,14 @@ export type RequestItem = ItemFields & {
   request: string;
 } & RequestRecord;
 
-export type TimelineItem = UserMessage | AgentMessage | TurnEnd | ToolCall | RequestItem;
+export type TimelineItem =
+  | UserMessage
+  | AgentMessage
+  | Thinking
+  | TurnEnd
+  | ToolCall
+  | RequestItem
+  | UnknownItem;
 
 /** A page of a timeline: at most `pageSize` items, oldest first, each in its latest version. */
 export interface TimelinePage {

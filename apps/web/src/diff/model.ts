@@ -26,7 +26,11 @@ type ChangePath =
 /** What changed in it: a binary file has no hunks. */
 type ChangeContent = { binary: false; hunks: readonly Hunk[] } | { binary: true; hunks?: never };
 
-export type FileChange = ChangePath & ChangeContent;
+export type FileChange = ChangePath &
+  ChangeContent & {
+    /** How many of its lines the server dropped to keep the item within its size limit. */
+    linesOmitted?: number;
+  };
 
 export type ChangeKind = FileChange["change"];
 

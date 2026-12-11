@@ -7,11 +7,17 @@ import {
   type ToolStatus,
 } from "../timeline/model";
 import { closeRecord, type Answer, type ClosedRecord, type Request } from "../requests/model";
-import type { ConnectionStatus, SessionSource, SourceChange, SourceState } from "./data";
+import type {
+  ConnectionStatus,
+  SessionSource,
+  SourceChange,
+  SourceState,
+  TimelineListener,
+} from "./data";
 import { mockAgent, type MockAgent, type ReplyContext } from "./mock-agent";
 import { folder, maxProjects, mockFolders, projectNameFor, type FolderTree } from "./mock-folders";
 import type { Project, Session, SessionState } from "./model";
-import { checkName, failed, ok } from "./project-actions";
+import { checkName, failed, ok, type Outcome } from "./project-actions";
 
 /*
   A source held in memory. It starts from a sample set and keeps its changes until the page
@@ -42,8 +48,8 @@ export interface ToolUpdate {
 
 /**
   One timed step of a script. `delay` is the time after the step before it, in milliseconds.
-  `append` adds text to an agent message, or output to a tool call. `finish` ends an agent
-  message's streaming, and `tool` changes a tool call. `ask` asks a person a request: the
+  `append` adds text to an agent message or thinking, or output to a tool call. `finish` ends an
+  agent message's or thinking's streaming, and `tool` changes a tool call. `ask` asks a person a request: the
   session needs the user, the request is added to the timeline, and the script waits for the
   answer. It goes on with the steps `after` gives for the answer, or with the agent's follow-up when it has none.
 */
@@ -116,7 +122,7 @@ interface StoredTimeline {
   items: TimelineItem[];
   /** Each item's index in `items`. */
   index: Map<string, number>;
-  listeners: Set<(item: TimelineItem) => void>;
+  listeners: Set<TimelineListener>;
 }
 
 /** A tool call with text added to its output. A tool with no output field is left as it is. */
@@ -229,7 +235,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     } else {
       stored.items[position] = item;
     }
-    for (const listener of stored.listeners) listener(item);
+    for (const listener of stored.listeners) listener.item(item);
     return item;
   }
 
@@ -265,14 +271,18 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       write(session, { ...step.add, time: Date.now() } as ItemDraft);
     } else if ("append" in step) {
       const item = latest(session, step.append.id);
-      if (item?.kind === "agent") write(session, { ...item, text: item.text + step.append.text });
+      if (item?.kind === "agent" || item?.kind === "thinking") {
+        write(session, { ...item, text: item.text + step.append.text });
+      }
       if (item?.kind === "tool") write(session, withOutput(item, step.append.text));
     } else if ("tool" in step) {
       const item = latest(session, step.tool.id);
       if (item?.kind === "tool") write(session, updateTool(item, step.tool));
     } else if ("finish" in step) {
       const item = latest(session, step.finish);
-      if (item?.kind === "agent") write(session, { ...item, streaming: false });
+      if (item?.kind === "agent" || item?.kind === "thinking") {
+        write(session, { ...item, streaming: false });
+      }
     } else {
       setState(session, step.state);
     }
@@ -338,10 +348,11 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return prefix;
   }
 
-  function send(session: string, text: string): Promise<void> {
+  const done = Promise.resolve(ok(undefined));
+
+  function send(session: string, text: string): Promise<Outcome<void>> {
     const entry = find(session);
-    if (!entry || entry.state === "working" || entry.state === "needs-you")
-      return Promise.resolve();
+    if (!entry || entry.state === "working" || entry.state === "needs-you") return done;
     const context = replyContext(session);
     const now = Date.now();
     write(session, { id: `${context.prefix}message`, kind: "user", text, time: now });
@@ -357,17 +368,17 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       ],
     });
     play({ session, steps: agent.reply(text, context) });
-    return Promise.resolve();
+    return done;
   }
 
-  function stop(session: string): Promise<void> {
+  function stop(session: string): Promise<Outcome<void>> {
     const entry = find(session);
-    if (!entry || (entry.state !== "working" && entry.state !== "needs-you")) {
-      return Promise.resolve();
-    }
+    if (!entry || (entry.state !== "working" && entry.state !== "needs-you")) return done;
     players.get(session)?.stop();
     for (const item of timelines.get(session)?.items ?? []) {
-      if (item.kind === "agent" && item.streaming) write(session, { ...item, streaming: false });
+      if ((item.kind === "agent" || item.kind === "thinking") && item.streaming) {
+        write(session, { ...item, streaming: false });
+      }
       if (item.kind === "tool" && item.status === "running") {
         write(session, updateTool(item, { id: item.id, status: "cancelled" }));
       }
@@ -382,7 +393,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       time: Date.now(),
     });
     setState(session, "stopped");
-    return Promise.resolve();
+    return done;
   }
 
   function answer(session: string, request: string, given: Answer): Promise<void> {
@@ -457,11 +468,10 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     },
     subscribeTimeline(session, listener) {
       const stored = timeline(session);
-      // Each subscription is its own entry, so the same function can subscribe twice.
-      const entry = (item: TimelineItem) => listener(item);
-      stored.listeners.add(entry);
+      const subscription = { ...listener };
+      stored.listeners.add(subscription);
       return () => {
-        stored.listeners.delete(entry);
+        stored.listeners.delete(subscription);
       };
     },
     listFolder: (params) => Promise.resolve(folders.list(params)),

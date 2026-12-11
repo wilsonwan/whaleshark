@@ -61,6 +61,15 @@ function streamMessage(
   ];
 }
 
+function think(id: string, text: string, delay: number): ScriptStep[] {
+  const [first = "", ...rest] = text.match(/\S+\s*/g) ?? [];
+  return [
+    { delay, add: { id, kind: "thinking", text: first, streaming: true } },
+    ...rest.map((part) => ({ delay: 40, append: { id, text: part } })),
+    { delay: 40, finish: id },
+  ];
+}
+
 /** An agent message that streams in and finishes. */
 function say(id: string, text: string, context: ReplyContext, delay = 0, steps?: number) {
   return [
@@ -258,13 +267,17 @@ ${fence}
 
 With this, the delay doubles on each attempt up to 30 seconds, and the jitter spreads clients out.`;
 
+const defaultThinking =
+  "The user wants the reconnect loop to back off. **First** I will read how the delay is worked out, then run the tests.";
+
 const closing =
   "The tests pass with the new delay. I left the maximum as a constant for now, since nothing else needs to change it.";
 
 function defaultScript(context: ReplyContext): ScriptStep[] {
   const id = (name: string) => `${context.prefix}${name}`;
   return [
-    ...say(id("a1"), defaultReply, context, replyDelay),
+    ...think(id("t1"), defaultThinking, replyDelay),
+    ...say(id("a1"), defaultReply, context, 200),
     ...runTool(id("r1"), {
       kind: "read",
       path: "apps/web/src/sessions/retry.ts",
