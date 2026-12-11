@@ -209,10 +209,7 @@ export const minSecretLength = 4;
 /** The most bytes, in UTF-8, of a secret. */
 export const maxSecretBytes = 8192;
 
-/**
- * A secret a person gives: at least 4 characters, at most 8,192 bytes in UTF-8, and no NUL. A
- * message never quotes the value.
- */
+/** A secret a person gives, with no NUL. No issue message quotes the value. */
 export const secretValueSchema = z
   .string()
   .max(maxSecretBytes, `expected at most ${maxSecretBytes} bytes in UTF-8`)
@@ -237,7 +234,10 @@ export const secretValueSchema = z
     }
   });
 
-/** A person's answer to a request. `answers` is null to dismiss the questions, and a secret's `value` null to refuse it. */
+/**
+ * A person's answer to a request. `answers` is null to dismiss the questions, and a secret's
+ * `value` null to refuse it.
+ */
 export const answerSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("approval"),

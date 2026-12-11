@@ -68,7 +68,6 @@ type CallOutcome =
   | { kind: "result"; text: string; isError: boolean }
   | { kind: "failed"; text: string };
 
-/** With `redacted`, a result is described by its size, never by its text. */
 function describeOutcome(outcome: CallOutcome, redacted = false): string {
   if (outcome.kind === "failed") return `failed: ${outcome.text}`;
   if (outcome.isError) return `tool error: ${outcome.text}`;
@@ -76,7 +75,6 @@ function describeOutcome(outcome: CallOutcome, redacted = false): string {
 }
 
 export interface CallOptions {
-  /** Cancels the call when it fires. */
   signal?: AbortSignal;
   /** Tells the sink only the size of a result. */
   redacted?: boolean;
@@ -188,7 +186,6 @@ async function findSecretTool(tools: FakeTools): Promise<void> {
 
 const askArguments = { label: secretLabel, reason: secretReason };
 
-/** Writes the value into a message, a tool's output and a line that is no event. */
 async function echoSecret(player: Player, value: string): Promise<void> {
   await say(player, `${secretEchoPrefix}${value}`);
   const key = player.key();
@@ -219,7 +216,6 @@ async function echoSecret(player: Player, value: string): Promise<void> {
   process.stdout.write(`${secretRawPrefix}${value}\n`);
 }
 
-/** Asks for the secret and ends the turn; `interrupted` is absent for a script deaf to a stop. */
 async function askAndEnd(
   player: Player,
   tools: FakeTools,

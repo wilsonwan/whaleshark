@@ -167,11 +167,6 @@ export function fitContent(content: ItemContent, budget = maxContentBytes): Fitt
 
 type ToolContent = Extract<ItemContent, { kind: "tool" }>;
 
-/**
- * Cuts every string of the content that is not a message's text or a tool's output. A string that
- * the protocol bounds, apart from the ids and labels that answers name, is cut to its bound, which
- * only text that was changed after it was checked, such as by scrubbing, can pass.
- */
 function cutStrings(content: ItemContent): ItemContent {
   switch (content.kind) {
     case "user":

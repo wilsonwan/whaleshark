@@ -244,7 +244,7 @@ export const trustRequestSchema = z.object({
 export const maxSecretLabelLength = 100;
 export const maxSecretReasonLength = 1000;
 
-/** An agent asks for a secret: what it is, and why. A person answers; the value is never stored. */
+/** A person answers with a secret, which is never stored. */
 export const secretRequestSchema = z.object({
   kind: z.literal("secret"),
   label: boundedText(maxSecretLabelLength),
@@ -272,8 +272,8 @@ export const questionAnswerSchema = z.object({
 export type QuestionAnswer = z.output<typeof questionAnswerSchema>;
 
 /**
- * `dismissed` is only for a question or a secret request. `cancelled`: its turn ended before it was answered, or the
- * agent withdrew it.
+ * `dismissed` is only for a question or a secret request. `cancelled`: its turn ended before it
+ * was answered, or the agent withdrew it.
  */
 export const requestOutcomes = ["open", "answered", "dismissed", "cancelled"] as const;
 export type RequestOutcome = (typeof requestOutcomes)[number];

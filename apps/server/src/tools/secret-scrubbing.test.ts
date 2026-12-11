@@ -37,7 +37,6 @@ async function giving(context: Context, id: string, value: string) {
   await asking.result;
 }
 
-/** Everything the server stored, published, logged or wrote to its raw log. */
 function held(context: Context, id: string): string {
   return [
     JSON.stringify(context.items(id)),

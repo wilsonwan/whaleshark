@@ -282,7 +282,6 @@ interface Live {
   queue: QueuedEntry[];
   unwrittenContext?: { figure: SessionContext; timer: unknown };
   hold?: SessionHold & { timer: unknown; adapterGeneration: number };
-  /** The secrets given in this session's adapter sessions. */
   secrets: GivenSecrets;
 }
 
@@ -2043,10 +2042,8 @@ export class Sessions implements ToolSessions {
   }
 
   /**
-   * Raises a secret request on the running turn, the way the trust request is raised: it has no
-   * adapter key, and only a person's answer settles it, with the value for the waiting call or
-   * with null for a refusal. When the call's signal fires, the request is withdrawn, unless the
-   * server stops, which leaves it open for the next start to cancel.
+   * As `ToolSessions.askForSecret`, except that a signal fired because the server is stopping
+   * leaves the request open for the next start to cancel.
    */
   askForSecret(
     sessionId: string,

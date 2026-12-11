@@ -106,9 +106,9 @@ export interface TimelineOptions {
    */
   publish?: (batch: CommittedBatch) => void;
   /**
-   * Replaces what no stored or published version may hold. Runs on the whole content of an item
-   * before it is fitted, so that a size limit never cuts what it replaces, and again on every
-   * version, so it must give the same content for content it has already changed.
+   * Replaces what no stored or published version may hold. It runs on an item's whole content
+   * before fitting and again on every version, so it must leave content it has already scrubbed
+   * unchanged.
    */
   scrub?: (content: ItemContent) => ItemContent;
 }

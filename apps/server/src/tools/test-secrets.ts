@@ -31,10 +31,6 @@ export const given = 'tok"en\\ wörd-7 🐋';
 
 export type RequestItem = Extract<KnownItem, { kind: "request" }>;
 
-/**
- * Real sessions with a real token store and tool calls, and a test adapter that takes tools. The
- * tools are served as the endpoint serves them, without its socket.
- */
 export function setup(options: { db?: DatabaseSync; clock?: TestClock } = {}) {
   const db = options.db ?? memoryDatabase();
   if (!options.db) {
@@ -152,7 +148,6 @@ export function setup(options: { db?: DatabaseSync; clock?: TestClock } = {}) {
     });
     return { result, cancel: () => controller.abort() };
   };
-  /** Calls `ask_for_secret`, and waits until the call is running. */
   const ask = async (
     id: string,
     args: unknown = { label, reason },

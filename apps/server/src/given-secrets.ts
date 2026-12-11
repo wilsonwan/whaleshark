@@ -5,10 +5,6 @@ export const maxGivenSecrets = 8;
 
 export const secretMark = "[secret]";
 
-/**
- * Fields whose strings name a kind, a state or an id, never text a person or an agent wrote: a
- * value that matches one of them must not turn it into something else.
- */
 const structural: ReadonlySet<string> = new Set([
   "kind",
   "status",
@@ -20,16 +16,13 @@ const structural: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The secrets given in each adapter session of one session, in memory only. It keeps them in
- * private fields, so that neither `JSON.stringify` nor a debugger line of a larger object prints
- * one. `scrub` replaces every form of every value it holds, whichever adapter session was given it.
+ * The secrets given in each adapter session of one session. `scrub` covers the values of every
+ * adapter session.
  */
 export class GivenSecrets {
   #values = new Map<number, string[]>();
-  /** Every form of every value, with no duplicate. */
   #forms: string[] = [];
 
-  /** The values given in that adapter session. */
   count(adapter: number): number {
     return this.#values.get(adapter)?.length ?? 0;
   }
@@ -39,18 +32,16 @@ export class GivenSecrets {
     this.#forms = formsOf([...this.#values.values()].flat());
   }
 
-  /** Drops the values given in that adapter session. */
   forget(adapter: number): void {
     if (!this.#values.delete(adapter)) return;
     this.#forms = formsOf([...this.#values.values()].flat());
   }
 
   /**
-   * The text with every form of every held value replaced by `[secret]`, in one pass from the
-   * left. Matches that overlap or run into each other count as one, so no end of a value is left
-   * behind. Text that is already `[secret]` is kept as it is, and is never matched into, so
-   * scrubbing it again changes nothing. Takes time in step with the text times the number of
-   * forms, which is at most 3 for each of at most 8 values in each adapter session.
+   * The text with each held value, as written raw, inside a JSON string or by `quote` in `log.ts`,
+   * replaced by `[secret]`. Overlapping or adjacent matches become one `[secret]`, and scrubbing
+   * text a second time changes nothing. Takes time in step with the text times the number of forms:
+   * at most 3 for each of at most 8 values in each adapter session.
    */
   scrub(text: string): string {
     if (this.#forms.length === 0) return text;
@@ -96,7 +87,10 @@ export class GivenSecrets {
     return copied === 0 ? text : replaced + text.slice(copied);
   }
 
-  /** The content with every string in it scrubbed, deep, but no key and no structural field. */
+  /**
+   * The content with every string in it scrubbed, except keys and fields that name a kind, a state
+   * or an id.
+   */
   scrubContent(content: ItemContent): ItemContent {
     if (this.#forms.length === 0) return content;
     return this.#scrubValue(content) as ItemContent;
@@ -115,10 +109,6 @@ export class GivenSecrets {
   }
 }
 
-/**
- * Each value, unless it is empty, as it is, as it is written inside a JSON string and as `quote` in `log.ts` writes
- * it into a log line.
- */
 function formsOf(values: readonly string[]): string[] {
   const forms = new Set<string>();
   for (const value of values) {

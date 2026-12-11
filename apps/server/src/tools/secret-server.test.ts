@@ -60,13 +60,11 @@ afterEach(async () => {
   await sink.close();
 });
 
-/** A value made for one test, holding a quote, a backslash and a non-ASCII letter. */
 function madeValue(): { value: string; random: string } {
   const random = randomBytes(12).toString("hex");
   return { value: `${random}"\\é${random.slice(0, 5)}`, random };
 }
 
-/** The forms a value takes in a file: its UTF-8 bytes, as inside a JSON string, and its random part. */
 function needlesOf({ value, random }: { value: string; random: string }): Buffer[] {
   return [Buffer.from(value), Buffer.from(JSON.stringify(value).slice(1, -1)), Buffer.from(random)];
 }
@@ -101,7 +99,6 @@ interface Asked {
   url: string;
 }
 
-/** Plays a script in a new session and waits until its request is open. */
 async function ask(script: string): Promise<Asked> {
   const { server, url } = await startServer();
   const client = await connect();
@@ -153,7 +150,6 @@ function filesUnder(folder: string): string[] {
     .filter((path) => statSync(path, { throwIfNoEntry: false })?.isFile() === true);
 }
 
-/** The paths under the data and home folders that hold any needle, and a count of files read. */
 function holding(needles: readonly Buffer[]): { found: string[]; read: number } {
   const paths = [...filesUnder(dataDir), ...filesUnder(home)];
   const found = paths.filter((path) => {
