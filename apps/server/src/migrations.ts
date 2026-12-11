@@ -136,6 +136,17 @@ export const migrations: readonly Migration[] = [
   },
   {
     number: 9,
+    name: "add the worktree settings of projects",
+    run(db) {
+      db.exec(`
+        ALTER TABLE projects ADD COLUMN copy_ignored TEXT NOT NULL DEFAULT '[".env",".env.*"]';
+        ALTER TABLE projects ADD COLUMN worktree_by_default INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE projects ADD COLUMN default_base TEXT;
+      `);
+    },
+  },
+  {
+    number: 10,
     name: "add the attachments table",
     run(db) {
       // `file` is the name of the attachment's file in its own folder, which is named by its id.

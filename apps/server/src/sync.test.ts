@@ -101,7 +101,12 @@ describe("on the real server", () => {
         kind: "settings",
         id: "machine",
         seq: expect.any(Number) as number,
-        data: { defaultPermissionMode: "full-access", defaultProjectTrust: "ask" },
+        data: {
+          defaultPermissionMode: "full-access",
+          defaultProjectTrust: "ask",
+          worktreeFolder: null,
+          branchPrefix: "ws/",
+        },
       },
     ]);
     // The server logs its directory once, and no subscription.

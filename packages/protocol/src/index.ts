@@ -20,3 +20,4 @@ export * from "./terminals.ts";
 export * from "./timeline.ts";
 export * from "./timeline-sync.ts";
 export * from "./version.ts";
+export * from "./worktrees.ts";
