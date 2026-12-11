@@ -183,6 +183,24 @@ describe("focus when a session opens", () => {
     await waitFor(() => expect(document.activeElement).toBe(field()));
   });
 
+  test("the palette's hand-over holds for that close only; settings later returns to the row", async () => {
+    const { user } = start([session("a", { title: "Alpha" })]);
+    await user.keyboard("{Control>}k{/Control}");
+    const palette = await screen.findByRole("dialog", { name: "Command palette" });
+    await user.keyboard("Alpha");
+    await user.click(await within(palette).findByRole("option", { name: /Alpha/ }));
+    await waitFor(() => expect(document.activeElement).toBe(field()));
+
+    const row = screen.getByRole("button", { name: /^Alpha,/ });
+    await user.click(row);
+    expect(document.activeElement).toBe(row);
+    await user.keyboard("{Control>},{/Control}");
+    await screen.findByRole("dialog");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(row));
+  });
+
   test("from the sidebar, focus stays on the row", async () => {
     const { user } = start([session("a", { title: "Alpha" })]);
     const row = screen.getByRole("button", { name: /^Alpha,/ });
