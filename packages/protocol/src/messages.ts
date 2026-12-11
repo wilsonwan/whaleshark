@@ -6,7 +6,7 @@ import { encodeFrame, frameKind, maxFrameLength } from "./frame.ts";
  * always objects, so that fields can be added to them later. Its fields are not read here: the
  * schema of the method or event they belong to reads them.
  */
-const jsonObject = z.custom<Record<string, unknown>>(
+export const jsonObject = z.custom<Record<string, unknown>>(
   (value) => typeof value === "object" && value !== null && !Array.isArray(value),
   { message: "expected an object" },
 );
@@ -19,15 +19,20 @@ function characters(text: string): number {
 }
 
 /** A string of 1 to `max` characters, counted as Unicode code points. */
-function text(max: number) {
+export function boundedText(max: number) {
   return z.string().refine((value) => {
     const count = characters(value);
     return count >= 1 && count <= max;
   }, `expected 1 to ${max} characters`);
 }
 
+/** An integer from 0 to 2^53 - 1, the largest that JSON readers hold exactly. */
+export function safeCount() {
+  return z.int().min(0).max(Number.MAX_SAFE_INTEGER);
+}
+
 /** A request id: an integer from 0 to 2^53 - 1, chosen by the client. */
-const requestId = z.int().min(0).max(Number.MAX_SAFE_INTEGER);
+const requestId = safeCount();
 
 /** The most feature flags a hello may announce, and the longest name of one. */
 export const maxFeatures = 256;
@@ -46,8 +51,11 @@ export const helloSchema = z.object({
   type: z.literal("hello"),
   /** The protocol major version. */
   protocol: z.int(),
-  features: z.array(text(maxFeatureNameLength)).max(maxFeatures),
-  app: z.object({ name: text(maxAppTextLength), version: text(maxAppTextLength) }),
+  features: z.array(boundedText(maxFeatureNameLength)).max(maxFeatures),
+  app: z.object({
+    name: boundedText(maxAppTextLength),
+    version: boundedText(maxAppTextLength),
+  }),
 });
 
 export const requestSchema = z.object({
@@ -110,6 +118,8 @@ export const errorCode = {
   invalidParams: "invalid_params",
   /** The method failed in the server. */
   internal: "internal",
+  /** The reply would not fit in one frame. */
+  tooLarge: "too_large",
 } as const;
 
 /** The `bye` reasons of this version. The set is open: a reader treats any other as a closing. */

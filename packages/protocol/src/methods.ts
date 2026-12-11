@@ -1,4 +1,9 @@
 import { z } from "zod";
+import {
+  directoryChangedSchema,
+  directorySubscribeParamsSchema,
+  directorySubscribeResultSchema,
+} from "./directory.ts";
 
 /** One entry of the method table: the schema of the method's params and of its result. */
 export interface MethodSpec {
@@ -14,6 +19,14 @@ export interface MethodSpec {
 export const methods = {
   /** Checks that the connection is alive and that the server answers. */
   ping: { params: z.object({}), result: z.object({}) },
+  /**
+   * Gives a snapshot of the directory, or what changed since the client's cursor, and starts
+   * sending every later change as a `directory.changed` event.
+   */
+  "directory.subscribe": {
+    params: directorySubscribeParamsSchema,
+    result: directorySubscribeResultSchema,
+  },
 } as const satisfies Record<string, MethodSpec>;
 
 export type MethodName = keyof typeof methods;
@@ -31,16 +44,28 @@ export function isMethodName(name: string): name is MethodName {
   return Object.hasOwn(methods, name);
 }
 
+/** One entry of the event table: the schema of the event's data. */
+export interface EventSpec {
+  data: z.ZodType<Record<string, unknown>>;
+}
+
 /**
- * The event table, filled the same way. It is empty in this version: a reader ignores every event,
- * and a later version adds the first ones here.
+ * The event table: the only place an event is declared. A client checks each event's data against
+ * its entry, and ignores an event that is not here. A later version adds an event by adding an
+ * entry.
  */
-export const events = {} as const satisfies Record<string, z.ZodType<Record<string, unknown>>>;
+export const events = {
+  /** One or more changes to the directory, sent to a connection that subscribed to it. */
+  "directory.changed": { data: directoryChangedSchema },
+} as const satisfies Record<string, EventSpec>;
 
 export type EventName = keyof typeof events;
 
+/** An event's data, as parsed by its schema. */
+export type EventData<N extends EventName> = z.output<(typeof events)[N]["data"]>;
+
 /** The schema of an event's data, or undefined for an event this version does not know. */
 export function eventDataSchema(name: string): z.ZodType<Record<string, unknown>> | undefined {
-  const table: Readonly<Record<string, z.ZodType<Record<string, unknown>>>> = events;
-  return Object.hasOwn(table, name) ? table[name] : undefined;
+  const table: Readonly<Record<string, EventSpec>> = events;
+  return Object.hasOwn(table, name) ? table[name]?.data : undefined;
 }

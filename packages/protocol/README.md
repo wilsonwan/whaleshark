@@ -42,6 +42,7 @@ Every message is a JSON object with a string `type`. Unknown fields are ignored 
 | `unknown_method` | The method is not in the server's method table.                                |
 | `invalid_params` | The params do not match the method's schema. The message names the first path. |
 | `internal`       | The method failed in the server.                                               |
+| `too_large`      | The reply would not fit in one frame.                                          |
 
 ### `bye` reasons
 
@@ -82,6 +83,68 @@ The server also treats any message of a known type other than `hello` before the
 - Two peers can talk when their major versions are equal. Nothing else is compared. When they differ, the side that sees it sends `bye` with `incompatible` and closes. The peer has still received this side's hello, so it knows the other version and can offer an update.
 - Each side announces the feature flags it supports. A feature is used on a connection only when both sides announced it: `featuresInUse` computes them from the two hellos. No flag is defined yet.
 
+## Methods and events
+
+| Method                | Params                                 | Result                                                                                       |
+| --------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `ping`                | None.                                  | An empty object. It checks that the connection is alive and that the server answers.         |
+| `directory.subscribe` | `cursor`, optional: `epoch` and `seq`. | `epoch` and `seq`: the directory's current cursor. `reset`: a boolean. `entities`: an array. |
+
+| Event               | Data                                                                                                                        |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `directory.changed` | `epoch`: the directory's epoch. `previous`: the `seq` the receiver must hold. `seq`: the `seq` after. `entities`: an array. |
+
+The client connection checks each event's `data` against the event table in `src/methods.ts`. A known event whose `data` fails its schema is a broken server: the client sends `bye` with `protocol_error` and closes. An event of a name it does not know is ignored.
+
+## The directory
+
+The directory is the latest state of each entity the server owns. A client subscribes to it and holds a copy, which it keeps up to date from the changes the server sends.
+
+### Entities
+
+- An entity has a `kind`, an `id`, the `seq` of its last change, and `data`, an object.
+- `kind` is a lowercase ASCII word, such as `machine`. `id` is a string of 1 to 200 characters, opaque to clients. The pair of `kind` and `id` names an entity.
+- `data` is the entity's whole latest state. A change always carries the whole entity, never a part of it.
+- A reader validates `kind`, `id`, `seq` and `data` on every entity, whatever its kind, and validates `data` against the schema of its kind.
+
+| `kind`    | `data`                                                            | Notes                                                                                                        |
+| --------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `machine` | `name`: the machine's host name, a string of 1 to 255 characters. | Exactly one, the machine the server runs on. Its `id` is random and made at each start. It is never removed. |
+
+### Epoch, sequence numbers and cursors
+
+- The directory has an **epoch**: a random string of 1 to 100 characters, with at least 128 bits of randomness, made fresh each time the server starts. A client compares epochs only for equality.
+- The directory has a **sequence number**, `seq`, an integer from 0 to 2^53 - 1. It starts at 0 with each epoch. Every change to an entity adds 1 and stamps the entity with the new value.
+- A **cursor** is a pair of an epoch and a `seq`. It says "I hold the directory as it was at this `seq` of this epoch". A cursor travels in `params`, results and `data`, never in the envelope.
+- The server keeps the directory in memory. After a restart it has a new epoch, so every client that subscribes again gets a reset.
+
+### Subscribing
+
+`directory.subscribe` takes an optional `cursor` and replies with the directory's current `epoch` and `seq`, `reset`, and `entities`:
+
+- **Reset.** With no cursor, with a cursor from another epoch, or with a cursor whose `seq` is above the current `seq`, `reset` is `true` and `entities` holds every entity. The client replaces everything it holds for the directory with it. A cursor ahead of the server can only come from another epoch or a client fault, so it is never trusted.
+- **Catch-up.** Otherwise `reset` is `false`, and `entities` holds every entity whose `seq` is above the cursor's, in its latest state. Applying them brings the client to the result's `seq`. A cursor equal to the current `seq` gets an empty array.
+- After the reply, the connection receives every later change as a `directory.changed` event, in `seq` order, with none missing and none repeated. The reply comes before any event for a change after its `seq`.
+- A second `directory.subscribe` on the same connection replaces the first, with the same rules. A subscription ends when its connection ends. A `directory.subscribe` whose params are invalid gets `invalid_params` and changes nothing: an earlier subscription on the connection stays. One whose params were accepted and that then fails, with `too_large` or `internal`, leaves the connection with no subscription to the directory.
+- **Size.** When the reply would not fit in one frame, the server replies with the error `too_large`.
+
+### Changes
+
+- `directory.changed` carries `epoch`, `previous`, `seq` and `entities`: the entities that changed, in their latest state.
+- `seq` is above `previous`. Today every event carries one change, so `seq` is `previous` + 1, but a later server may put several changes in one event. A receiver relies only on `previous` and `seq`.
+- A client that holds the event's epoch and `previous` applies the entities and then holds `seq`. A client that holds any other `seq`, or another epoch, has missed something: it subscribes again with its cursor.
+
+### A client that does not read
+
+The server sends events whether or not a client reads them. When a connection's unsent output passes 32 MiB, the server closes it at once, without a `bye`. The client reconnects with its cursor and catches up.
+
+### Growth of the directory
+
+- A client ignores an entity of a kind it does not know: it keeps it out of what it holds and does not fail. This is how an older client meets a newer server's kinds. The package's schemas leave such entities out of every list they parse.
+- A client ignores fields of `data` it does not know, as for every message.
+- A later version adds a kind by adding an entry to `entityKinds` in `src/directory.ts`, and a field to a kind's `data` by growth.
+- Removing an entity is not in the format yet. The first version that can remove an entity adds removal by growth.
+
 ## Growth
 
 - A change an older peer can ignore safely is made by growth alone: a new optional field, a new message type, a new method, a new event or a new error code or `bye` reason.
@@ -95,8 +158,18 @@ The server also treats any message of a known type other than `hello` before the
 2. Add example params and results to `methodExamples` in `src/examples.ts`.
 3. Add its handler to the server's handler table. The type of that table requires one handler per method.
 
-An event is added the same way, to `events` in `src/methods.ts`, with examples. A reader that does not know it ignores it.
+An event is added the same way: an entry in `events` in `src/methods.ts` with the schema of its `data`, and examples in `eventExamples` in `src/examples.ts`. A reader that does not know it ignores it.
 
 ## The client side
 
 `ClientConnection` in `src/client.ts` is the client side of a connection on any carrier. It is given a function that writes bytes and is fed the bytes that arrive. It sends its preamble and hello, checks the server's hello, sends requests with fresh ids, matches replies to them, checks each result against the method's schema, and reports events and how the connection ended. It holds no timers: a caller that wants a time limit sets one.
+
+### The order a caller sees
+
+On the wire, a reply comes before every event that follows it. A caller of `ClientConnection` does not see quite that order. A reply settles the promise that `call` returned, and the code after `await call(...)` runs later, in a microtask. `onEvent` is called at once, for each event, as its frame is read. So when a reply and later events arrive in the same chunk of bytes, `onEvent` sees those events before the code after `await` runs. Events of an earlier subscription can also arrive while a new `directory.subscribe` is in flight.
+
+A client therefore holds the `directory.changed` events that arrive while a `directory.subscribe` is in flight. Once the reply has been applied, it judges each held event, then each later one, against the `seq` it holds, by `previous` and `seq`:
+
+- An event whose `seq` is not above the held `seq` is already in what the client holds. It is dropped.
+- An event whose `previous` is the held `seq` follows on. It is applied, and the client then holds its `seq`.
+- Any other event, or an event of another epoch, means something was missed. The client subscribes again with its cursor.

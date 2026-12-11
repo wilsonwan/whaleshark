@@ -8,9 +8,10 @@ import {
   type Message,
 } from "./messages.ts";
 import {
-  events,
   eventDataSchema,
   methods,
+  type EventData,
+  type EventName,
   type MethodName,
   type Params,
   type Result,
@@ -74,10 +75,10 @@ export function describeEnd(end: ConnectionEnd): string {
   }
 }
 
-/** An event of a name this side knows, with its data parsed. This version knows none. */
+/** An event of a name this side knows, with its data parsed by the event table. */
 export type KnownEvent = {
-  [N in keyof typeof events]: { name: N; data: unknown };
-}[keyof typeof events];
+  [N in EventName]: { name: N; data: EventData<N> };
+}[EventName];
 
 export interface ClientOptions {
   /** Writes bytes to the carrier, in order. */
@@ -86,7 +87,11 @@ export interface ClientOptions {
   close(): void;
   /** The program and its version, for the hello. */
   app: { name: string; version: string };
-  /** Reports an event this side knows. Events of other names are ignored. */
+  /**
+   * Reports an event this side knows, with its data checked against the event table. Events of
+   * other names are ignored. A known event whose data fails its schema ends the connection with a
+   * protocol error.
+   */
   onEvent?(event: KnownEvent): void;
   /** Reports how the connection ended. Called once. */
   onEnd?(end: ConnectionEnd): void;

@@ -6,27 +6,41 @@ import {
   errorCode,
   featuresInUse,
   isMethodName,
+  maxFrameLength,
   MessageReader,
   methods,
   preamble,
   protocolMajor,
   supportedFeatures,
+  type EventData,
+  type EventName,
   type Hello,
   type Message,
   type ReplyError,
   type Request,
 } from "@whaleshark/protocol";
 import { quote } from "./log.ts";
-import { handlers as productionHandlers, type Handlers } from "./methods.ts";
+import type { Call, Handlers } from "./methods.ts";
 
 /** How long a client has, from the moment it connects, to send its preamble and a valid hello. */
 export const helloTimeoutMs = 30_000;
 
+/**
+ * The most unsent output the server holds for one connection. Events are sent whether or not the
+ * client reads, so a connection whose unsent output passes this is closed at once. It is above
+ * the largest frame, so that a single reply of the largest size never trips it.
+ */
+export const maxHeldOutputBytes = 32 * 1024 * 1024;
+
 /** Where a connection writes, and how it closes, so that its logic runs without a socket. */
 export interface ConnectionIo {
   write(bytes: Uint8Array): void;
+  /** The bytes written and not yet sent. */
+  unsentBytes(): number;
   /** Ends the connection after what was written so far. Called once. */
   close(): void;
+  /** Ends the connection at once, dropping what was not sent. */
+  destroy(): void;
 }
 
 /** The timers a connection uses, so that tests can give a fake clock. */
@@ -46,8 +60,8 @@ export interface ConnectionOptions {
   app: { name: string; version: string };
   log: (line: string) => void;
   clock?: Clock;
-  /** The method handlers. The production table unless a test gives its own. */
-  handlers?: Handlers;
+  /** The method handlers, built on the running server's parts. */
+  handlers: Handlers;
   /**
    * Called with every error that a method or the handling of a message throws, before the
    * connection deals with it. The server ends the process here for an error that only it can
@@ -73,12 +87,14 @@ export class ServerConnection {
   #failed = false;
   #handlers: Handlers;
   #escalate: (error: unknown) => void;
+  /** The connection's subscription to each stream. */
+  #subscriptions = new Map<string, { unsubscribe: () => void }>();
 
   constructor(options: ConnectionOptions) {
     this.#io = options.io;
     this.#log = options.log;
     this.#clock = options.clock ?? systemClock;
-    this.#handlers = options.handlers ?? productionHandlers;
+    this.#handlers = options.handlers;
     this.#escalate = options.escalate ?? (() => {});
     this.#hello = {
       type: "hello",
@@ -96,6 +112,11 @@ export class ServerConnection {
   /** The feature flags in use, once the client's hello is accepted. */
   get features(): readonly string[] {
     return this.#features;
+  }
+
+  /** The streams this connection is subscribed to. */
+  get subscriptions(): readonly string[] {
+    return [...this.#subscriptions.keys()];
   }
 
   /** Bytes received and not yet read: at most one incomplete frame between reads. */
@@ -222,7 +243,21 @@ export class ServerConnection {
         message: `Invalid params for ${method} at ${describeIssue(params.error, "params")}`,
       });
     }
+    // The subscriptions this call starts. They are ended if its reply cannot be sent.
+    const started: { stream: string; entry: { unsubscribe: () => void } }[] = [];
+    const abandon = () => {
+      for (const { stream, entry } of started) this.#unsubscribe(stream, entry);
+    };
+    const call: Call = {
+      sendEvent: (name, data) => this.#sendEvent(name, data),
+      subscribe: (stream, unsubscribe) => {
+        const entry = { unsubscribe };
+        started.push({ stream, entry });
+        this.#subscribe(stream, entry);
+      },
+    };
     const failed = (error?: unknown) => {
+      abandon();
       if (error !== undefined) this.#escalate(error);
       this.#log(`The method ${method} failed`);
       this.#replyError(id, {
@@ -230,30 +265,63 @@ export class ServerConnection {
         message: `The method ${method} failed in the server`,
       });
     };
-    const handler = this.#handlers[method] as (params: unknown) => unknown;
+    const tooLarge = () => {
+      abandon();
+      this.#log(
+        `The reply to ${method} does not fit in one frame of ${maxFrameLength} bytes, so the server sent ${errorCode.tooLarge}`,
+      );
+      this.#replyError(id, {
+        code: errorCode.tooLarge,
+        message: `The reply to ${method} does not fit in one frame`,
+      });
+    };
+    const handler = this.#handlers[method] as (params: unknown, call: Call) => unknown;
     let result: unknown;
     try {
-      result = handler(params.data);
+      result = handler(params.data, call);
     } catch (error) {
       return failed(error);
     }
     if (result instanceof Promise) {
-      result.then((value: unknown) => this.#replyResult(id, value, failed), failed);
+      result.then((value: unknown) => this.#replyResult(id, value, failed, tooLarge), failed);
     } else {
-      this.#replyResult(id, result, failed);
+      this.#replyResult(id, result, failed, tooLarge);
     }
   }
 
-  #replyResult(id: number, result: unknown, failed: () => void): void {
+  #replyResult(id: number, result: unknown, failed: () => void, tooLarge: () => void): void {
     if (this.#state !== "open") return;
     let bytes: Uint8Array;
     try {
       bytes = encodeMessage({ type: "reply", id, result: result as Record<string, unknown> });
-    } catch {
-      // A result that cannot be encoded, such as one over the frame limit, is a failed method.
-      return failed();
+    } catch (error) {
+      // A result over the frame limit gets too_large. Any other that cannot be encoded is a
+      // failed method.
+      return error instanceof RangeError ? tooLarge() : failed();
     }
     this.#write(bytes);
+  }
+
+  #subscribe(stream: string, entry: { unsubscribe: () => void }): void {
+    if (this.#state === "closed") {
+      entry.unsubscribe();
+      return;
+    }
+    const earlier = this.#subscriptions.get(stream);
+    this.#subscriptions.set(stream, entry);
+    earlier?.unsubscribe();
+  }
+
+  /** Ends a subscription, if it is still the connection's subscription to its stream. */
+  #unsubscribe(stream: string, entry: { unsubscribe: () => void }): void {
+    if (this.#subscriptions.get(stream) !== entry) return;
+    this.#subscriptions.delete(stream);
+    entry.unsubscribe();
+  }
+
+  #sendEvent<N extends EventName>(name: N, data: EventData<N>): void {
+    if (this.#state !== "open") return;
+    this.#send({ type: "event", name, data });
   }
 
   #replyError(id: number, error: ReplyError): void {
@@ -289,21 +357,31 @@ export class ServerConnection {
     if (this.#failed) return false;
     try {
       this.#io.write(bytes);
-      return true;
     } catch {
       this.#fail("writing to the client failed");
       return false;
     }
+    const unsent = this.#io.unsentBytes();
+    if (unsent > maxHeldOutputBytes) {
+      this.#fail(
+        `its unsent output of ${unsent} bytes passed ${maxHeldOutputBytes / (1024 * 1024)} MiB`,
+        // Cut at once, without a bye: the client does not read what it is sent.
+        true,
+      );
+      return false;
+    }
+    return true;
   }
 
   /** Ends the connection after a failure of its own, and logs one line. */
-  #fail(problem: string): void {
+  #fail(problem: string, cut = false): void {
     if (this.#failed) return;
     this.#failed = true;
     this.#log(`Closed a connection: ${problem}${this.#peerText()}`);
     this.#closed();
     try {
-      this.#io.close();
+      if (cut) this.#io.destroy();
+      else this.#io.close();
     } catch {
       // The connection is gone either way.
     }
@@ -327,5 +405,8 @@ export class ServerConnection {
   #closed(): void {
     this.#state = "closed";
     this.#clock.clearTimeout(this.#helloTimer);
+    const subscriptions = [...this.#subscriptions.values()];
+    this.#subscriptions.clear();
+    for (const subscription of subscriptions) subscription.unsubscribe();
   }
 }

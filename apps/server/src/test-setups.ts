@@ -1,13 +1,15 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { handlers } from "./methods.ts";
+import { systemHostName, type HostNameSetup } from "./machine.ts";
+import { createHandlers } from "./methods.ts";
 import { migrations, type Migration } from "./migrations.ts";
 import type { ServerSetup } from "./server.ts";
 
 /**
  * What tests build a server from, by name. Each starts with the real migration 1. The test entry
  * passes one of them to the same start code that the production entry gives the real setup.
+ * Only the setups named for the host name read it from anywhere but the operating system.
  */
 
 const [first] = migrations;
@@ -84,7 +86,33 @@ function damageError(): unknown {
 }
 
 function withMigrations(list: readonly Migration[]): ServerSetup {
-  return { migrations: list, handlers };
+  return { migrations: list, handlers: createHandlers, hostName: systemHostName };
+}
+
+/** The file the `host-name-file` setup reads the host name from, next to the data folder. */
+export function hostNameFile(dataDir: string): string {
+  return join(dirname(dataDir), "host-name");
+}
+
+/** A host name read from the test's file, every 100 milliseconds. */
+const hostNameFromFile: HostNameSetup = {
+  read: (dataDir) => readFileSync(hostNameFile(dataDir), "utf8"),
+  checkIntervalMs: 100,
+};
+
+/** The interval of the `rapid-host-name` setup: as short as a timer allows. */
+export const rapidCheckMs = 1;
+
+/**
+ * A host name that changes at every read, as often as a timer allows. Each name has 255
+ * characters of four bytes each, so that every change makes an event of about 1 KiB.
+ */
+function rapidHostName(): HostNameSetup {
+  let reads = 0;
+  return {
+    read: () => `${"🐋".repeat(245)}${String(reads++).padStart(10, "0")}`,
+    checkIntervalMs: rapidCheckMs,
+  };
 }
 
 export const testSetups: Record<string, ServerSetup> = {
@@ -112,11 +140,16 @@ export const testSetups: Record<string, ServerSetup> = {
   // The real migrations, with a `ping` that fails as a method that read a damaged database would.
   "damaged-ping": {
     migrations,
-    handlers: {
-      ...handlers,
+    handlers: (parts) => ({
+      ...createHandlers(parts),
       ping: () => {
         throw damageError();
       },
-    },
+    }),
+    hostName: systemHostName,
   },
+  // The real migrations and handlers, with the host name read from a file the test writes.
+  "host-name-file": { migrations, handlers: createHandlers, hostName: hostNameFromFile },
+  // The real migrations and handlers, with a host name that changes at every read.
+  "rapid-host-name": { migrations, handlers: createHandlers, hostName: rapidHostName() },
 };

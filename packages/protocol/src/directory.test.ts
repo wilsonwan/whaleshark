@@ -1,0 +1,161 @@
+import { describe, expect, test } from "vite-plus/test";
+import {
+  cursorSchema,
+  directoryChangedSchema,
+  directorySubscribeParamsSchema,
+  directorySubscribeResultSchema,
+  entityKinds,
+  entityListSchema,
+} from "./directory.ts";
+import { methodExamples } from "./examples.ts";
+import { methods } from "./methods.ts";
+
+const epoch = "q8Jm3vX2bN5tR7wY9zA1cQ";
+const params = (cursor: unknown) => directorySubscribeParamsSchema.safeParse({ cursor });
+
+describe("directory.subscribe params", () => {
+  test("the cursor is optional", () => {
+    expect(params(undefined)).toEqual({ success: true, data: {} });
+    expect(directorySubscribeParamsSchema.safeParse({}).success).toBe(true);
+  });
+
+  test("a seq from 0 to 2^53 - 1 is valid", () => {
+    for (const seq of [0, 1, Number.MAX_SAFE_INTEGER]) {
+      expect(params({ epoch, seq }).success, String(seq)).toBe(true);
+    }
+  });
+
+  test.each([-1, 1.5, "3", 2 ** 53, null, Number.NaN])("a seq of %s is invalid", (seq) => {
+    expect(params({ epoch, seq }).success).toBe(false);
+  });
+
+  test("an epoch of 1 to 100 characters is valid, and nothing else", () => {
+    expect(params({ epoch: "e", seq: 0 }).success).toBe(true);
+    expect(params({ epoch: "e".repeat(100), seq: 0 }).success).toBe(true);
+    expect(params({ epoch: "🐋".repeat(100), seq: 0 }).success).toBe(true);
+    expect(params({ epoch: "e".repeat(101), seq: 0 }).success).toBe(false);
+    expect(params({ epoch: "e".repeat(500), seq: 0 }).success).toBe(false);
+    expect(params({ epoch: "", seq: 0 }).success).toBe(false);
+    expect(params({ epoch: 7, seq: 0 }).success).toBe(false);
+    expect(params({ seq: 0 }).success).toBe(false);
+  });
+
+  test("a cursor that is not an object is invalid", () => {
+    expect(params("q8Jm3vX2bN5tR7wY9zA1cQ:3").success).toBe(false);
+    expect(params([epoch, 3]).success).toBe(false);
+    expect(params(null).success).toBe(false);
+  });
+
+  test("unknown fields in the params and the cursor are dropped", () => {
+    expect(
+      directorySubscribeParamsSchema.parse({ cursor: { epoch, seq: 2, page: 1 }, limit: 5 }),
+    ).toEqual({ cursor: { epoch, seq: 2 } });
+    expect(cursorSchema.parse({ epoch, seq: 2, extra: true })).toEqual({ epoch, seq: 2 });
+  });
+
+  test("the method table holds these schemas", () => {
+    expect(methods["directory.subscribe"].params).toBe(directorySubscribeParamsSchema);
+    expect(methods["directory.subscribe"].result).toBe(directorySubscribeResultSchema);
+    expect(methodExamples["directory.subscribe"].result).toContainEqual(
+      expect.objectContaining({ reset: true }),
+    );
+    expect(methodExamples["directory.subscribe"].result).toContainEqual(
+      expect.objectContaining({ reset: false }),
+    );
+  });
+});
+
+describe("entities", () => {
+  const machine = (fields: Record<string, unknown> = {}) => ({
+    kind: "machine",
+    id: "m1",
+    seq: 1,
+    data: { name: "workstation" },
+    ...fields,
+  });
+
+  test("the only kind is machine, and kinds are lowercase ASCII words", () => {
+    expect(Object.keys(entityKinds)).toEqual(["machine"]);
+    for (const kind of Object.keys(entityKinds)) expect(kind).toMatch(/^[a-z][a-z0-9]*$/);
+  });
+
+  test("unknown fields of an entity and of its data are dropped", () => {
+    expect(
+      entityListSchema.parse([machine({ data: { name: "w", os: "linux" }, removed: false })]),
+    ).toEqual([{ kind: "machine", id: "m1", seq: 1, data: { name: "w" } }]);
+  });
+
+  test("an entity of a kind this version does not know is left out, without failing", () => {
+    expect(
+      entityListSchema.parse([
+        { kind: "project", id: "p1", seq: 2, data: { path: "/src" } },
+        machine(),
+        { kind: "Session", id: "s1", seq: 3, data: {} },
+      ]),
+    ).toEqual([machine()]);
+  });
+
+  test("an id of 1 to 200 characters is valid, and nothing else", () => {
+    expect(entityListSchema.safeParse([machine({ id: "i".repeat(200) })]).success).toBe(true);
+    expect(entityListSchema.safeParse([machine({ id: "🐋".repeat(200) })]).success).toBe(true);
+    expect(entityListSchema.safeParse([machine({ id: "i".repeat(201) })]).success).toBe(false);
+    expect(entityListSchema.safeParse([machine({ id: "" })]).success).toBe(false);
+  });
+
+  test("a machine's name has 1 to 255 characters", () => {
+    const named = (name: unknown) => entityListSchema.safeParse([machine({ data: { name } })]);
+    expect(named("n".repeat(255)).success).toBe(true);
+    expect(named("🐋".repeat(255)).success).toBe(true);
+    expect(named("n".repeat(256)).success).toBe(false);
+    expect(named("").success).toBe(false);
+    expect(named(42).success).toBe(false);
+  });
+
+  test("a broken entity of an unknown kind still fails: every entity has kind, id, seq and data", () => {
+    for (const entity of [
+      { id: "p1", seq: 1, data: {} },
+      { kind: "project", seq: 1, data: {} },
+      { kind: "project", id: "p1", seq: -1, data: {} },
+      { kind: "project", id: "p1", seq: 1, data: [] },
+    ]) {
+      expect(entityListSchema.safeParse([entity]).success, JSON.stringify(entity)).toBe(false);
+    }
+  });
+});
+
+describe("directory.subscribe result and directory.changed", () => {
+  test("unknown fields in a result and an event are dropped", () => {
+    expect(
+      directorySubscribeResultSchema.parse({
+        epoch,
+        seq: 1,
+        reset: true,
+        entities: [],
+        next: "page2",
+      }),
+    ).toEqual({ epoch, seq: 1, reset: true, entities: [] });
+    expect(
+      directoryChangedSchema.parse({ epoch, previous: 1, seq: 2, entities: [], removed: [] }),
+    ).toEqual({ epoch, previous: 1, seq: 2, entities: [] });
+  });
+
+  test("an event may carry several changes: seq is above previous", () => {
+    expect(
+      directoryChangedSchema.safeParse({ epoch, previous: 1, seq: 5, entities: [] }).success,
+    ).toBe(true);
+    expect(
+      directoryChangedSchema.safeParse({ epoch, previous: 5, seq: 5, entities: [] }).success,
+    ).toBe(false);
+    expect(
+      directoryChangedSchema.safeParse({ epoch, previous: 6, seq: 5, entities: [] }).success,
+    ).toBe(false);
+  });
+
+  test("a result needs every field", () => {
+    for (const field of ["epoch", "seq", "reset", "entities"]) {
+      const result: Record<string, unknown> = { epoch, seq: 1, reset: false, entities: [] };
+      delete result[field];
+      expect(directorySubscribeResultSchema.safeParse(result).success, field).toBe(false);
+    }
+  });
+});
