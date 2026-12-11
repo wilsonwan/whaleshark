@@ -6,7 +6,14 @@ import { project, session } from "../test/sessions";
 import { getMemory, resetNewSession } from "./memory";
 import { abandonStart, startNewSession } from "./start";
 
-const request = { project: "p1", agent: "a", text: "Hello", mode: null };
+const request = {
+  project: "p1",
+  agent: "a",
+  text: "Hello",
+  mode: null,
+  model: null,
+  thinkingLevel: null,
+};
 
 afterEach(() => {
   abandonStart();

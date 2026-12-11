@@ -1,5 +1,6 @@
 import type {
   AgentMessage,
+  Compaction,
   TimelineItem,
   Tool,
   ToolCall,
@@ -81,4 +82,21 @@ export function itemListener(item: (item: TimelineItem) => void): TimelineListen
       throw new Error("Unexpected reload");
     },
   };
+}
+
+type CompactionFields = Partial<Omit<Compaction, "status" | "error">> &
+  ({ status: "failed"; error: string } | { status: Exclude<Compaction["status"], "failed"> });
+
+export function compactionItem(seq: number, fields: CompactionFields): Compaction {
+  return {
+    id: `i${seq}`,
+    kind: "compaction",
+    seq,
+    rev: seq,
+    time: T0,
+    automatic: false,
+    tokensBefore: 84_000,
+    tokensAfter: 12_000,
+    ...fields,
+  } as Compaction;
 }

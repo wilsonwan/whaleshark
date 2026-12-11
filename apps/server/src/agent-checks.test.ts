@@ -24,6 +24,7 @@ const noCapabilities = {
   steer: false,
   images: false,
   files: false,
+  commands: false,
 };
 
 function adapterWith(

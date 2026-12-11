@@ -9,11 +9,13 @@ import {
   contextUsed,
   deafScripts,
   exitOnSwitchScript,
+  fakeCommands,
   fakeModes,
   noTakeScript,
   refusedModelPrefix,
   scriptName,
   scripts,
+  slashScript,
   takeSteered,
   type FakeAttachment,
   type Player,
@@ -34,6 +36,7 @@ import { FakeTools, toolScripts, type ToolScript } from "./fake-tool-scripts.ts"
   and its token, before any turn. It ends when its input closes, so it never outlives the server.
   Given tools, it ends on SIGTERM too, and either way only once its tool calls still running were
   answered, or after `settleToolsMs`.
+  It reports its commands when it starts, and `/echo`, `/review` and `/summary` reply.
   Its arguments are the session's id, the mode it opens in, `trusted` or `untrusted`, the model and
   the thinking level it opens with, each empty for the default, and, when it was opened with one,
   the reference.
@@ -192,8 +195,9 @@ input.on("line", (line) => {
     const [first = ""] = command.text.trim().split(/\s+/u);
     if (Object.hasOwn(toolScripts, first)) void play(first, undefined, toolScripts[first]);
     else {
-      const name = scriptName(command.text);
-      void play(name, scripts[name], undefined, attachmentsOf(command.attachments));
+      const slash = slashScript(command.text);
+      const name = slash ? "slash" : scriptName(command.text);
+      void play(name, slash ?? scripts[name], undefined, attachmentsOf(command.attachments));
     }
   } else if (command.type === "compact" && running === undefined) {
     void play("compact", compactScript);
@@ -245,3 +249,5 @@ function exitAfterToolCalls(): void {
 }
 
 input.on("close", exitAfterToolCalls);
+
+void write({ type: "commands", commands: fakeCommands });

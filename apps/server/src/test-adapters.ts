@@ -16,6 +16,7 @@ const noCapabilities = {
   steer: false,
   images: false,
   files: false,
+  commands: false,
 };
 
 const noModels = async () => [];
@@ -81,6 +82,17 @@ export const pagerAdapter = inProcess("pager", ({ report }) => {
   }
   report({ type: "turn-ended", outcome: "done" });
 });
+
+export const commanderAdapter: AgentAdapter = {
+  ...inProcess("commander", ({ sessionId, report }) => {
+    report({
+      type: "commands",
+      commands: [{ name: `for-${sessionId}`, description: null, hint: null }],
+    });
+    report({ type: "turn-ended", outcome: "done" });
+  }),
+  capabilities: { ...noCapabilities, commands: true },
+};
 
 /** How many raw log lines the `loud` adapter writes in a turn, each of 64 KiB. */
 export const loudLines = 300;

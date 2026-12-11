@@ -28,6 +28,7 @@ const eventTypes = new Set([
   "request-withdrawn",
   "message-taken",
   "context",
+  "commands",
 ]);
 
 export interface FakeOptions {
@@ -54,6 +55,7 @@ export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
       steer: true,
       images: true,
       files: true,
+      commands: true,
     },
     tools: "http",
     check: async () => ({ state: "ready", version: null }),

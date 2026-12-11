@@ -457,6 +457,7 @@ const agentsList = {
             steer: false,
             images: false,
             files: false,
+            commands: false,
           },
         },
         {
@@ -472,6 +473,7 @@ const agentsList = {
             steer: true,
             images: false,
             files: false,
+            commands: false,
           },
         },
       ],
@@ -492,6 +494,7 @@ const agentsList = {
             steer: false,
             images: false,
             files: false,
+            commands: false,
           },
         },
         {
@@ -507,6 +510,7 @@ const agentsList = {
             steer: true,
             images: false,
             files: false,
+            commands: false,
           },
         },
       ],
@@ -526,6 +530,7 @@ const agentsList = {
             steer: false,
             images: false,
             files: false,
+            commands: false,
           },
         },
         {
@@ -541,6 +546,7 @@ const agentsList = {
             steer: true,
             images: true,
             files: true,
+            commands: true,
           },
         },
         {
@@ -556,6 +562,7 @@ const agentsList = {
             steer: false,
             images: false,
             files: true,
+            commands: false,
           },
         },
       ],
@@ -645,6 +652,21 @@ const sessionsSetModel = {
 
 /** Example params and results of `sessions.compact`. */
 const sessionsCompact = { params: [{ session: sessionId }], result: [{}] };
+
+const sessionsCommands = {
+  params: [{ session: sessionId }],
+  result: [
+    {
+      commands: [
+        { name: "review", description: "Review the last change", hint: "<path>" },
+        { name: "summary", description: "Summarise the conversation", hint: null },
+        { name: "release-notes", description: null, hint: null },
+      ],
+      known: true,
+    },
+    { commands: [], known: false },
+  ],
+};
 
 /** Example params and results of `projects.setTrust`. */
 const projectsSetTrust = {
@@ -2843,6 +2865,20 @@ const filesSearch = {
   ],
 };
 
+const filesFind = {
+  params: [
+    { target: { project: apiId }, query: "rdme" },
+    { target: { session: sessionId }, query: "src/cli" },
+    { target: { project: apiId }, query: "" },
+  ],
+  result: [
+    { paths: ["README.md", "docs/readme-old/notes.txt"], complete: true },
+    { paths: ["src/client.ts", "src/server/cli.ts", "src/server/client test.ts"], complete: true },
+    { paths: [], complete: true },
+    { paths: ["Makefile", "README.md", "src/index.ts"], complete: false },
+  ],
+};
+
 /** Example params and results of each method in the method table. */
 export const methodExamples: Record<
   MethodName,
@@ -2861,6 +2897,7 @@ export const methodExamples: Record<
   "sessions.setMode": sessionsSetMode,
   "sessions.setModel": sessionsSetModel,
   "sessions.compact": sessionsCompact,
+  "sessions.commands": sessionsCommands,
   "projects.setTrust": projectsSetTrust,
   "settings.update": settingsUpdate,
   "sessions.answer": sessionsAnswer,
@@ -2880,6 +2917,7 @@ export const methodExamples: Record<
   "files.list": filesList,
   "files.read": filesRead,
   "files.search": filesSearch,
+  "files.find": filesFind,
   "dictation.subscribe": dictationSubscribe,
   "dictation.configure": dictationConfigure,
   "dictation.download": dictationDownload,

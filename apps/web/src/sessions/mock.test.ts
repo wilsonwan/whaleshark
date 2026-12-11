@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { noCapabilities } from "./data";
 import { requestClosedText, type RequestKind } from "../requests/model";
 import { requestOf } from "../test/requests";
 import {
@@ -131,6 +132,7 @@ describe("agents and starting a session", () => {
         version: null,
         message: null,
         modes: null,
+        capabilities: noCapabilities,
       },
     ];
     expect(await createMockSource(sample, { agents: own }).listAgents()).toEqual({
@@ -149,6 +151,8 @@ describe("agents and starting a session", () => {
       agent: ready.id,
       text: "hello",
       mode: null,
+      model: null,
+      thinkingLevel: null,
     });
     if (outcome.outcome !== "started") throw new Error("Not started");
     expect(outcome.session).not.toBe("a");
@@ -175,12 +179,16 @@ describe("agents and starting a session", () => {
       agent: ready.id,
       text: "a",
       mode: null,
+      model: null,
+      thinkingLevel: null,
     });
     const second = await source.startSession({
       project: "p1",
       agent: ready.id,
       text: "b",
       mode: null,
+      model: null,
+      thinkingLevel: null,
     });
     expect(first).toMatchObject({ outcome: "started" });
     expect(second).toMatchObject({ outcome: "started" });
@@ -192,7 +200,14 @@ describe("agents and starting a session", () => {
     async (agent) => {
       const source = createMockSource(sample);
       expect(
-        await source.startSession({ project: "p1", agent: agent.id, text: "hi", mode: null }),
+        await source.startSession({
+          project: "p1",
+          agent: agent.id,
+          text: "hi",
+          mode: null,
+          model: null,
+          thinkingLevel: null,
+        }),
       ).toEqual({
         outcome: "not-started",
         failure: { message: agent.message, code: "agent_unavailable" },
@@ -204,13 +219,27 @@ describe("agents and starting a session", () => {
   test("an agent or a project the source does not have fails with no session", async () => {
     const source = createMockSource(sample);
     expect(
-      await source.startSession({ project: "p1", agent: "nope", text: "hi", mode: null }),
+      await source.startSession({
+        project: "p1",
+        agent: "nope",
+        text: "hi",
+        mode: null,
+        model: null,
+        thinkingLevel: null,
+      }),
     ).toMatchObject({
       outcome: "not-started",
       failure: { code: "agent_unavailable" },
     });
     expect(
-      await source.startSession({ project: "nope", agent: ready.id, text: "hi", mode: null }),
+      await source.startSession({
+        project: "nope",
+        agent: ready.id,
+        text: "hi",
+        mode: null,
+        model: null,
+        thinkingLevel: null,
+      }),
     ).toMatchObject({
       outcome: "not-started",
       failure: { code: "not_found" },
@@ -344,7 +373,7 @@ describe("requests, modes, trust and settings", () => {
   test("a request asked by a script has a summary whose seq is its item's", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: T0 });
     const source = createMockSource({ projects: [project("p1")], sessions: [session("a")] });
-    await source.send("a", "approval");
+    await source.send("a", "approval", "start");
     await vi.advanceTimersByTimeAsync(60_000);
     const entry = source.getState()!.sessions[0]!;
     if (entry.state !== "needs-you") throw new Error("The session does not need the user");
@@ -492,7 +521,15 @@ describe("requests, modes, trust and settings", () => {
       source: ReturnType<typeof createMockSource>,
       agent: string,
       mode: null | "auto",
-    ) => source.startSession({ project: "p1", agent, text: "hi", mode });
+    ) =>
+      source.startSession({
+        project: "p1",
+        agent,
+        text: "hi",
+        mode,
+        model: null,
+        thinkingLevel: null,
+      });
     const modeOf = (source: ReturnType<typeof createMockSource>, outcome: { session?: string }) =>
       source.getState()!.sessions.find((entry) => entry.id === outcome.session)!;
 

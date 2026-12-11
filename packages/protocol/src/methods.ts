@@ -6,6 +6,7 @@ import {
   agentsModelsResultSchema,
 } from "./agents.ts";
 import { attachmentsUploadParamsSchema, attachmentsUploadResultSchema } from "./attachments.ts";
+import { sessionsCommandsParamsSchema, sessionsCommandsResultSchema } from "./commands.ts";
 import {
   dictationAudioParamsSchema,
   dictationAudioResultSchema,
@@ -42,6 +43,8 @@ import {
   filesListResultSchema,
   filesReadParamsSchema,
   filesReadResultSchema,
+  filesFindParamsSchema,
+  filesFindResultSchema,
   filesSearchParamsSchema,
   filesSearchResultSchema,
 } from "./files.ts";
@@ -175,6 +178,11 @@ export const methods = {
   },
   /** Starts a turn in which the agent compacts the session's conversation. */
   "sessions.compact": { params: sessionsCompactParamsSchema, result: sessionsCompactResultSchema },
+  /** Gives the slash commands a session's agent reported last. */
+  "sessions.commands": {
+    params: sessionsCommandsParamsSchema,
+    result: sessionsCommandsResultSchema,
+  },
   /** Answers a session's open request, or dismisses its questions. */
   "sessions.answer": { params: sessionsAnswerParamsSchema, result: sessionsAnswerResultSchema },
   /** Stops a session's running turn. */
@@ -223,6 +231,8 @@ export const methods = {
    * A newer search on the same connection ends this one with `superseded`.
    */
   "files.search": { params: filesSearchParamsSchema, result: filesSearchResultSchema },
+  /** Finds the files of a working folder whose paths match what the user typed. */
+  "files.find": { params: filesFindParamsSchema, result: filesFindResultSchema },
   /** Gives the dictation state, and starts sending each later one as a `dictation.changed` event. */
   "dictation.subscribe": {
     params: dictationSubscribeParamsSchema,

@@ -127,6 +127,20 @@ export type RequestItem = ItemFields & {
   request: string;
 } & RequestRecord;
 
+export const compactionStatuses = ["running", "done", "failed", "cancelled"] as const;
+export type CompactionStatus = (typeof compactionStatuses)[number];
+
+export type Compaction = ItemFields & {
+  kind: "compaction";
+  automatic: boolean;
+  /** Each null when the agent did not report it. */
+  tokensBefore: number | null;
+  tokensAfter: number | null;
+} & (
+    | { status: "failed"; error: string }
+    | { status: Exclude<CompactionStatus, "failed">; error?: never }
+  );
+
 export type TimelineItem =
   | UserMessage
   | AgentMessage
@@ -134,6 +148,7 @@ export type TimelineItem =
   | TurnEnd
   | ToolCall
   | RequestItem
+  | Compaction
   | UnknownItem;
 
 /** A page of a timeline: at most `pageSize` items, oldest first, each in its latest version. */

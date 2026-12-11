@@ -38,6 +38,7 @@ export const agentCapabilitiesSchema = z.object({
   models: z.boolean().default(false),
   compact: z.boolean().default(false),
   contextUsage: z.boolean().default(false),
+  commands: z.boolean().default(false),
   steer: z.boolean(),
   images: z.boolean().default(false),
   files: z.boolean().default(false),

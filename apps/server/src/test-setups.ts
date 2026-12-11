@@ -22,6 +22,7 @@ import { idleCloseMs, maxSessions } from "./sessions.ts";
 import {
   editorAdapter,
   approverAdapter,
+  commanderAdapter,
   loudAdapter,
   missingAdapter,
   modesAdapter,
@@ -78,6 +79,7 @@ export const testAgents: readonly AgentAdapter[] = [
   editorAdapter,
   approverAdapter,
   strayAdapter,
+  commanderAdapter,
 ];
 
 export const shortIdleMs = 300;
@@ -133,6 +135,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => ({
   "sessions.setMode": noSessions,
   "sessions.setModel": noSessions,
   "sessions.compact": noSessions,
+  "sessions.commands": noSessions,
   "sessions.send": noSessions,
   "sessions.stop": noSessions,
   "sessions.answer": noSessions,
@@ -162,6 +165,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => ({
   "terminals.close": noProjects,
   "files.search": noProjects,
   "attachments.upload": noAttachments,
+  "files.find": noProjects,
 });
 
 const [first] = migrations;

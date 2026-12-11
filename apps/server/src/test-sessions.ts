@@ -177,6 +177,7 @@ export function testAdapter(
       contextUsage: true,
       images: true,
       files: true,
+      commands: false,
       ...capabilities,
     },
     check: async () => ({ state: "ready", version: null }),

@@ -48,7 +48,7 @@ describe("the composer", () => {
     await user.keyboard("  Hello{Shift>}{Enter}{/Shift}there {Shift>}{Enter}{/Shift}");
     expect(field().value).toBe("  Hello\nthere \n");
     await user.keyboard("{Enter}");
-    expect(send).toHaveBeenCalledWith("a", "Hello\nthere");
+    expect(send).toHaveBeenCalledWith("a", "Hello\nthere", "start");
     expect(field().value).toBe("");
     expect(document.activeElement).toBe(field());
     // The message appears when the source reports it, with its line break drawn as one.
@@ -91,7 +91,7 @@ describe("the composer", () => {
     expect(field().value).toBe("  \n ");
   });
 
-  test("Send shows only with text, and only while sending is possible", async () => {
+  test("Send shows only with text", async () => {
     const { user, source } = start([session("a", { state: "done" })]);
     await open();
     expect(sendButton()).toBeNull();
@@ -104,8 +104,6 @@ describe("the composer", () => {
       act(() => source.put({ sessions: [session("a", { state })] }));
       expect(sendButton()).not.toBeNull();
     }
-    act(() => source.put({ sessions: [session("a", { state: "working" })] }));
-    expect(sendButton()).toBeNull();
   });
 
   test("the Send button sends, and focus stays in the field", async () => {
@@ -114,7 +112,7 @@ describe("the composer", () => {
     await open();
     await user.type(field(), "By click");
     await user.click(sendButton()!);
-    expect(send).toHaveBeenCalledWith("a", "By click");
+    expect(send).toHaveBeenCalledWith("a", "By click", "start");
     expect(document.activeElement).toBe(field());
   });
 
@@ -129,15 +127,6 @@ describe("the composer", () => {
     expect(stop).toHaveBeenCalledWith("a");
     expect(stopButton()).toBeNull();
     expect(document.activeElement).toBe(field());
-  });
-
-  test("while sending is not possible, the field takes text and Enter does nothing", async () => {
-    const { user, source } = start([session("a", { state: "working" })]);
-    const send = vi.spyOn(source, "send");
-    await open();
-    await user.type(field(), "Later{Enter}");
-    expect(send).not.toHaveBeenCalled();
-    expect(field().value).toBe("Later");
   });
 
   test("what was typed and not sent comes back per session", async () => {

@@ -64,6 +64,7 @@ describe("agents.list", () => {
       models: false,
       compact: false,
       contextUsage: false,
+      commands: false,
       steer: true,
       images: false,
       files: false,
@@ -108,6 +109,7 @@ describe("capabilities", () => {
       models: false,
       compact: false,
       contextUsage: false,
+      commands: false,
       steer: true,
       images: false,
       files: false,
@@ -119,12 +121,31 @@ describe("capabilities", () => {
       models: true,
       compact: true,
       contextUsage: true,
+      commands: true,
       steer: false,
       images: true,
       files: true,
     };
     expect(agentCapabilitiesSchema.parse(capabilities)).toEqual(capabilities);
     expect(agentCapabilitiesSchema.safeParse({ steer: true, models: "yes" }).success).toBe(false);
+  });
+
+  test("commands is a boolean, kept when sent", () => {
+    expect(agentCapabilitiesSchema.parse({ steer: false, commands: true }).commands).toBe(true);
+    expect(agentCapabilitiesSchema.safeParse({ steer: false, commands: "yes" }).success).toBe(
+      false,
+    );
+  });
+
+  test("the examples hold an agent with commands and one without", () => {
+    const commands = methodExamples["agents.list"].result.flatMap((result) =>
+      agentsListResultSchema
+        .parse(result)
+        .agents.flatMap((agent) =>
+          agent.capabilities === undefined ? [] : [agent.capabilities.commands],
+        ),
+    );
+    expect(commands).toEqual(expect.arrayContaining([true, false]));
   });
 
   test("the examples hold an agent with all three and one with none", () => {

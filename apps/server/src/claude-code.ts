@@ -138,6 +138,7 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
       steer: false,
       images: false,
       files: false,
+      commands: false,
     },
     listModels: async () => [],
     permissionModes: [
