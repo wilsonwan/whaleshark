@@ -11,12 +11,14 @@ import {
   scripts,
   type Player,
 } from "./fake-scripts.ts";
+import { FakeTools, toolScripts } from "./fake-tool-scripts.ts";
 
 /*
   The scripted fake agent: a program its adapter starts as a child process, as a real agent's
   adapter starts its agent. It reads one command per line on stdin, as JSON: `turn`, with the
   user's text; `interrupt`; `answer`, with a request's key and a person's answer; and `mode`, with
-  the mode to switch to. It writes one event per line on stdout, as JSON, in the shape of the
+  the mode to switch to. An agent given Whaleshark's tools first gets `tools`, with the endpoint's
+  address and its token, before any turn. It writes one event per line on stdout, as JSON, in the shape of the
   adapter interface's events, and one `mode-reply` line for each `mode` command. It ends when its
   input closes, so it never outlives the server.
   Its arguments are the session's id, the mode it opens in, `trusted` or `untrusted`, and, when it
@@ -33,6 +35,8 @@ let started = false;
 let running: { controller: AbortController; deaf: boolean; name: string } | undefined;
 const waiting = new Map<string, (answer: Answer) => void>();
 const answered = new Map<string, Answer>();
+let tools: Promise<FakeTools> | undefined;
+const settleToolsMs = 3000;
 
 process.stdout.on("error", () => process.exit(0));
 
@@ -41,7 +45,9 @@ async function emit(event: Record<string, unknown>): Promise<void> {
 }
 
 async function play(text: string): Promise<void> {
-  const name = scriptName(text);
+  const [first = ""] = text.trim().split(/\s+/u);
+  const toolScript = Object.hasOwn(toolScripts, first) ? toolScripts[first] : undefined;
+  const name = toolScript ? first : scriptName(text);
   const controller = new AbortController();
   const deaf = deafScripts.has(name);
   running = { controller, deaf, name };
@@ -78,7 +84,14 @@ async function play(text: string): Promise<void> {
       const digest = createHash("sha256").update(sessionId).digest("hex");
       await emit({ type: "reference", reference: `fake-${digest}` });
     }
-    await scripts[name]?.(player);
+    if (toolScript === undefined) await scripts[name]?.(player);
+    else if (tools === undefined) throw new Error("it was given no tools");
+    else {
+      const interrupted = new Promise<void>((resolve) =>
+        controller.signal.addEventListener("abort", () => resolve(), { once: true }),
+      );
+      await toolScript(player, await tools, interrupted);
+    }
   } catch (error) {
     if (controller.signal.aborted) {
       await emit({ type: "turn-ended", outcome: "interrupted" });
@@ -105,13 +118,22 @@ input.on("line", (line) => {
     key?: unknown;
     answer?: unknown;
     mode?: unknown;
+    url?: unknown;
+    token?: unknown;
   };
   try {
     command = JSON.parse(line) as typeof command;
   } catch {
     return;
   }
-  if (command.type === "turn" && typeof command.text === "string" && running === undefined) {
+  if (
+    command.type === "tools" &&
+    typeof command.url === "string" &&
+    typeof command.token === "string" &&
+    tools === undefined
+  ) {
+    tools = FakeTools.received({ url: command.url, token: command.token });
+  } else if (command.type === "turn" && typeof command.text === "string" && running === undefined) {
     void play(command.text);
   } else if (command.type === "interrupt" && running !== undefined && !running.deaf) {
     running.controller.abort();
@@ -127,4 +149,9 @@ input.on("line", (line) => {
     else if (running !== undefined) answered.set(command.key, command.answer as Answer);
   }
 });
-input.on("close", () => process.exit(0));
+input.on("close", () => {
+  void (async () => {
+    await (await tools)?.settle(settleToolsMs);
+    process.exit(0);
+  })();
+});

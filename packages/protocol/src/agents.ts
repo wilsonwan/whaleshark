@@ -37,6 +37,8 @@ export const agentSchema = z.object({
   message: agentText.nullable(),
   /** The modes it offers now, in ladder order. Absent from older servers. */
   permissionModes: offeredModesSchema.optional(),
+  /** Whether the agent is given Whaleshark's tools. Absent from older servers. */
+  tools: z.boolean().optional(),
 });
 
 export type Agent = z.output<typeof agentSchema>;

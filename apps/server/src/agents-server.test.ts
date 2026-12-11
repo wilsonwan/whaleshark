@@ -47,6 +47,7 @@ describe("agents.list", () => {
       {
         id: "fake",
         name: expect.any(String),
+        tools: true,
         permissionModes: [
           { mode: "ask", enforcedBy: "agent" },
           { mode: "accept-edits", enforcedBy: "agent" },
@@ -59,6 +60,7 @@ describe("agents.list", () => {
       {
         id: "claudecode",
         name: "Claude Code",
+        tools: false,
         permissionModes: claudeCodeModes,
         state: "ready",
         version: standInVersion,
@@ -74,6 +76,7 @@ describe("agents.list", () => {
       {
         id: "claudecode",
         name: "Claude Code",
+        tools: false,
         permissionModes: claudeCodeModes,
         state: "outdated",
         version: oldStandInVersion,
@@ -88,6 +91,7 @@ describe("agents.list", () => {
       {
         id: "claudecode",
         name: "Claude Code",
+        tools: false,
         permissionModes: claudeCodeModes,
         state: "missing",
         version: null,
@@ -111,6 +115,7 @@ describe("agents.list", () => {
       {
         id: "claudecode",
         name: "Claude Code",
+        tools: false,
         permissionModes: claudeCodeModes,
         state: "signed-out",
         version: standInVersion,
@@ -126,6 +131,7 @@ describe("agents.list", () => {
       {
         id: "claudecode",
         name: "Claude Code",
+        tools: false,
         permissionModes: claudeCodeModes,
         state: "unknown",
         version: standInVersion,
@@ -236,6 +242,7 @@ describe("the production server on a machine without Claude Code", () => {
       {
         id: "claudecode",
         name: "Claude Code",
+        tools: false,
         permissionModes: claudeCodeModes,
         state: "missing",
         version: null,

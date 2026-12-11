@@ -8,6 +8,7 @@ import { createHandlers } from "./methods.ts";
 import { migrations } from "./migrations.ts";
 import { maxProjects } from "./projects.ts";
 import { idleCloseMs, maxSessions } from "./sessions.ts";
+import { firstTools } from "./tools/first-tools.ts";
 
 await runCli(process.argv.slice(2), {
   migrations,
@@ -20,6 +21,7 @@ await runCli(process.argv.slice(2), {
       adapters: agents,
       environment: loginShellReader,
       dictation: { list: modelList, program: () => ({ backend: "real" }) },
+      tools: firstTools(),
     }),
   hostName: systemHostName,
 });

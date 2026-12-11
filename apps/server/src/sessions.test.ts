@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   encodeMessage,
   maxFrameLength,
+  maxHoldReasonLength,
   maxItemBytes,
   maxModeIdLength,
   maxPageBytes,
@@ -196,6 +197,7 @@ describe("starting and sending", () => {
       lastActivity: clock.time,
       mode: "full-access",
       request: null,
+      hold: null,
     });
     expect(directory.get("session", session.id)?.data).toEqual(session.data);
     // No process starts with the session.
@@ -848,6 +850,7 @@ describe("the directory's snapshot", () => {
             lastActivity: max,
             request: { id: "r".repeat(64), kind: "question", at: max, seq: max },
             mode: "m".repeat(maxModeIdLength),
+            hold: { reason: character.repeat(maxHoldReasonLength), until: max },
           },
         });
       }

@@ -216,12 +216,18 @@ importers:
       '@anthropic-ai/claude-agent-sdk':
         specifier: 0.3.339
         version: 0.3.339(@anthropic-ai/sdk@1.18.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(zod@4.6.7)
+      '@modelcontextprotocol/sdk':
+        specifier: 1.32.2
+        version: 1.32.2(zod@4.6.7)
       '@whaleshark/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
       transcribe-cpp:
         specifier: 0.6.0
         version: 0.6.0
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
 
   apps/web:
     dependencies:

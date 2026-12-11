@@ -27,6 +27,18 @@ describe("agents.list", () => {
     }
   });
 
+  test("tools is a boolean, and the examples give it true and false", () => {
+    expect(agentSchema.parse({ ...entry, tools: true }).tools).toBe(true);
+    expect(agentSchema.parse({ ...entry, tools: false }).tools).toBe(false);
+    expect(agentSchema.parse(entry).tools).toBeUndefined();
+    expect(agentSchema.safeParse({ ...entry, tools: "yes" }).success).toBe(false);
+    const tools = methodExamples["agents.list"].result.flatMap((result) =>
+      agentsListResultSchema.parse(result).agents.map((agent) => agent.tools),
+    );
+    expect(tools).toContain(true);
+    expect(tools).toContain(false);
+  });
+
   test("a state this version does not know is read as unknown", () => {
     expect(agentSchema.parse({ ...entry, state: "rate-limited" }).state).toBe("unknown");
   });

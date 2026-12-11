@@ -65,6 +65,7 @@ export class AgentChecks {
           state: check.state,
           version: check.version,
           message: "message" in check ? check.message : null,
+          tools: adapter.tools !== undefined,
           permissionModes: this.#options.modes.offered(adapter.id),
         };
       }),

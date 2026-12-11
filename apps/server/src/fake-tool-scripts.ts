@@ -1,0 +1,282 @@
+/**
+ * The fake agent's scripts that call Whaleshark's tools, as an agent would, through the MCP
+ * library's client. A test that starts the server with `WHALESHARK_FAKE_SINK` set to the path of a
+ * Unix socket it listens on gets, on that socket, the address, token and pid the fake received,
+ * and how each tool call ended. Only the fake agent's program uses this module.
+ */
+import { createConnection } from "node:net";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import {
+  StreamableHTTPClientTransport,
+  StreamableHTTPError,
+} from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
+import { fakeAuthor, fakeModel, type Player } from "./fake-scripts.ts";
+
+export const sinkVariable = "WHALESHARK_FAKE_SINK";
+
+export const toolsMessageText = "The **build** passed.";
+export const holdReason = "pnpm build in the background";
+export const findQuery = "look up a record";
+export const unmatchedQuery = "zebra quantum harmonica";
+export const floodCalls = 61;
+const floodInFlight = 4;
+
+/** What the fake tells the sink, one JSON object per line, each answered by one line. */
+export type SinkMessage =
+  | { type: "tools"; pid: number; url: string; token: string }
+  | { type: "call-ended"; name: string; outcome: string }
+  | { type: "keep"; token: string };
+
+export interface ToolsAccess {
+  url: string;
+  token: string;
+}
+
+async function tell(message: SinkMessage): Promise<Record<string, unknown>> {
+  const path = process.env[sinkVariable];
+  if (path === undefined) return {};
+  return new Promise((resolve, reject) => {
+    const socket = createConnection(path);
+    let reply = "";
+    socket.setEncoding("utf8");
+    socket.on("data", (chunk) => {
+      reply += chunk;
+      if (reply.includes("\n")) {
+        socket.end();
+        resolve(JSON.parse(reply) as Record<string, unknown>);
+      }
+    });
+    socket.on("error", reject);
+    socket.write(`${JSON.stringify(message)}\n`);
+  });
+}
+
+type CallOutcome =
+  | { kind: "result"; text: string; isError: boolean }
+  | { kind: "failed"; text: string };
+
+function describeOutcome(outcome: CallOutcome): string {
+  if (outcome.kind === "failed") return `failed: ${outcome.text}`;
+  return outcome.isError ? `tool error: ${outcome.text}` : `result: ${outcome.text}`;
+}
+
+/** The fake's side of Whaleshark's tools: one MCP client on its own token, made at first use. */
+export class FakeTools {
+  #access: ToolsAccess;
+  #client: Promise<Client> | undefined;
+  #pending = new Set<Promise<unknown>>();
+  #changed: (() => void)[] = [];
+
+  constructor(access: ToolsAccess) {
+    this.#access = access;
+  }
+
+  static async received(access: ToolsAccess): Promise<FakeTools> {
+    await tell({ type: "tools", pid: process.pid, url: access.url, token: access.token });
+    return new FakeTools(access);
+  }
+
+  get token(): string {
+    return this.#access.token;
+  }
+
+  client(): Promise<Client> {
+    this.#client ??= this.connect(this.#access.token).then((client) => {
+      client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
+        for (const resolve of this.#changed.splice(0)) resolve();
+      });
+      return client;
+    });
+    return this.#client;
+  }
+
+  async connect(token: string): Promise<Client> {
+    const client = new Client({ name: "whaleshark-fake-agent", version: "1.0.0" });
+    const transport = new StreamableHTTPClientTransport(new URL(this.#access.url), {
+      requestInit: { headers: { Authorization: `Bearer ${token}` } },
+    });
+    await client.connect(transport);
+    return client;
+  }
+
+  listChanged(): Promise<void> {
+    return new Promise((resolve) => this.#changed.push(resolve));
+  }
+
+  async names(): Promise<string[]> {
+    const { tools } = await (await this.client()).listTools();
+    return tools.map((tool) => tool.name);
+  }
+
+  /** Calls a tool, and tells the sink how the call ended. */
+  call(name: string, args: Record<string, unknown> = {}): Promise<CallOutcome> {
+    const outcome = (async (): Promise<CallOutcome> => {
+      try {
+        const result = await (await this.client()).callTool({ name, arguments: args });
+        const content = result.content as { type: string; text?: string }[];
+        return { kind: "result", text: content[0]?.text ?? "", isError: result.isError === true };
+      } catch (error) {
+        return { kind: "failed", text: error instanceof Error ? error.message : String(error) };
+      }
+    })().then(async (ended) => {
+      await tell({ type: "call-ended", name, outcome: describeOutcome(ended) });
+      return ended;
+    });
+    this.#pending.add(outcome);
+    void outcome.finally(() => this.#pending.delete(outcome));
+    return outcome;
+  }
+
+  /** Waits for the calls still running to end, for at most `ms`. */
+  async settle(ms: number): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      Promise.allSettled(this.#pending),
+      new Promise((resolve) => (timer = setTimeout(resolve, ms))),
+    ]);
+    clearTimeout(timer);
+  }
+}
+
+async function say(player: Player, text: string): Promise<void> {
+  await player.emit({
+    type: "item-added",
+    key: player.key(),
+    content: { kind: "agent", author: fakeAuthor, model: fakeModel, text, streaming: false },
+  });
+}
+
+const done = { type: "turn-ended", outcome: "done" };
+
+export type ToolScript = (
+  player: Player,
+  tools: FakeTools,
+  interrupted: Promise<void>,
+) => Promise<void>;
+
+export const toolScripts: Record<string, ToolScript> = {
+  async "tools-message"(player, tools) {
+    const names = await tools.names();
+    const shown = await tools.call("show_message", { text: toolsMessageText });
+    await say(player, `Listed ${names.join(", ")}. show_message gave ${describeOutcome(shown)}`);
+    await player.emit(done);
+  },
+
+  async "tools-find"(player, tools) {
+    await tools.client();
+    const changed = tools.listChanged();
+    const found = await tools.call("find_tools", { query: findQuery });
+    await changed;
+    const names = await tools.names();
+    const loaded = await tools.call("test_lookup");
+    await say(
+      player,
+      `find_tools gave ${describeOutcome(found)}\nListed ${names.join(", ")}.\ntest_lookup gave ${describeOutcome(loaded)}`,
+    );
+    await player.emit(done);
+  },
+
+  async "tools-find-none"(player, tools) {
+    const found = await tools.call("find_tools", { query: unmatchedQuery });
+    const names = await tools.names();
+    await say(player, `find_tools gave ${describeOutcome(found)}\nListed ${names.join(", ")}.`);
+    await player.emit(done);
+  },
+
+  async "tools-hold"(player, tools) {
+    const held = await tools.call("keep_working", { reason: holdReason, minutes: 1 });
+    await say(player, `keep_working gave ${describeOutcome(held)}`);
+    await player.emit(done);
+  },
+
+  async "tools-release"(player, tools) {
+    const released = await tools.call("keep_working", { reason: holdReason, minutes: 0 });
+    await say(player, `keep_working gave ${describeOutcome(released)}`);
+    await player.emit(done);
+  },
+
+  async "tools-flood"(player, tools) {
+    await tools.client();
+    const outcomes: CallOutcome[] = [];
+    let next = 0;
+    const worker = async () => {
+      while (next < floodCalls) {
+        const index = next++;
+        outcomes[index] = await tools.call("show_message", { text: `Message ${index + 1}` });
+      }
+    };
+    await Promise.all(Array.from({ length: floodInFlight }, worker));
+    const lines = outcomes.map((outcome, index) => `${index + 1}: ${describeOutcome(outcome)}`);
+    const waited = outcomes
+      .map((outcome) => /Wait (\d+) second/u.exec(outcome.text)?.[1])
+      .find((seconds) => seconds !== undefined);
+    if (waited !== undefined) {
+      await player.sleep(Number(waited) * 1000);
+      const again = await tools.call("find_tools", { query: findQuery });
+      lines.push(`after the wait: ${describeOutcome(again)}`);
+    }
+    await say(player, lines.join("\n"));
+    await player.emit(done);
+  },
+
+  async "tools-bad-input"(player, tools) {
+    const empty = await tools.call("show_message", {});
+    const long = await tools.call("show_message", { text: "y".repeat(4001) });
+    const unknown = await tools.call("no_such_tool", { text: "z" });
+    await say(player, [empty, long, unknown].map((outcome) => describeOutcome(outcome)).join("\n"));
+    await player.emit(done);
+  },
+
+  async "tools-stale"(player, tools) {
+    const reply = await tell({ type: "keep", token: tools.token });
+    const kept = typeof reply.token === "string" ? reply.token : tools.token;
+    if (kept === tools.token) {
+      await say(player, "Kept the token.");
+      await player.emit(done);
+      return;
+    }
+    try {
+      await tools.connect(kept);
+      await say(player, "The kept token was taken.");
+    } catch (error) {
+      const status = error instanceof StreamableHTTPError ? String(error.code) : "no status";
+      await say(player, `The kept token was refused with ${status}.`);
+    }
+    await player.emit(done);
+  },
+
+  async "tools-wait"(player, tools) {
+    await tools.client();
+    void tools.call("test_wait");
+    await say(player, "Waiting in the background.");
+    await player.emit(done);
+  },
+
+  async "tools-wait-five"(player, tools) {
+    await tools.client();
+    const calls = Array.from({ length: 5 }, () => tools.call("test_wait"));
+    const first = await Promise.race(calls);
+    await say(player, `The first to end gave ${describeOutcome(first)}`);
+    await player.emit(done);
+  },
+
+  async "tools-turn-wait"(player, tools, interrupted) {
+    await tools.client();
+    void tools.call("test_wait");
+    const during = tools.call("test_turn_wait");
+    const ended = await Promise.race([during, interrupted.then(() => undefined)]);
+    if (ended === undefined) {
+      await player.emit({ type: "turn-ended", outcome: "interrupted" });
+      return;
+    }
+    await say(player, `test_turn_wait gave ${describeOutcome(ended)}`);
+    await player.emit(done);
+  },
+
+  async "tools-large"(player, tools) {
+    const large = await tools.call("test_large");
+    await say(player, `test_large gave ${describeOutcome(large)}`);
+    await player.emit(done);
+  },
+};

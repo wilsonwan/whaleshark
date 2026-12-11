@@ -29,6 +29,9 @@ import { RawLog } from "./raw-log.ts";
 import { Sessions } from "./sessions.ts";
 import { Settings } from "./settings.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
+import type { ToolEntry } from "./tools/catalogue.ts";
+import type { ToolsEndpoint } from "./tools/endpoint.ts";
+import { catalogueOf } from "./tools/find-tools.ts";
 
 /** What a handler can do on the connection its request came from. */
 export interface Call {
@@ -74,6 +77,8 @@ export interface ServerParts {
    */
   fail: (error: unknown) => void;
   processes: AgentProcessRecorder;
+  /** The tools endpoint, listening, for the handlers to serve the catalogue on. */
+  tools: Pick<ToolsEndpoint, "serve">;
 }
 
 /** What the handlers are built with, apart from the running server's parts. */
@@ -94,6 +99,8 @@ export interface HandlerOptions {
   checkCacheMs: number;
   environment: EnvironmentReader;
   dictation: DictationHandlerOptions;
+  /** The catalogue's entries, apart from `find_tools`. Checked here: an entry that breaks a rule stops the start. */
+  tools: readonly ToolEntry[];
 }
 
 /** The handlers of the project methods, with the projects they serve. */
@@ -151,7 +158,13 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     clock: sessionClock,
     log: parts.log,
   });
+  const sessionTools = parts.tools.serve({
+    catalogue: catalogueOf(options.tools),
+    sessions: () => sessions,
+    clock: sessionClock,
+  });
   const sessions = new Sessions({
+    tools: sessionTools,
     db: parts.db,
     directory: parts.directory,
     adapters: options.adapters,

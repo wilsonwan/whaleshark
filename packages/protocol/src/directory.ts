@@ -67,6 +67,20 @@ export const sessionRequestSchema = z.object({
 
 export type SessionRequest = z.output<typeof sessionRequestSchema>;
 
+/** The longest `reason` of a session's `hold`, in characters. */
+export const maxHoldReasonLength = 80;
+
+/**
+ * A session held working by a tool: what runs, and when the hold ends in milliseconds since the
+ * epoch.
+ */
+export const sessionHoldSchema = z.object({
+  reason: boundedText(maxHoldReasonLength),
+  until: safeCount(),
+});
+
+export type SessionHold = z.output<typeof sessionHoldSchema>;
+
 /**
  * The entity kinds: the schema of each kind's `data`. A later version adds a kind by adding an
  * entry, and a field to a kind's `data` by growth. Kinds are lowercase ASCII words.
@@ -104,6 +118,11 @@ export const entityKinds = {
       request: sessionRequestSchema.nullable().optional(),
       /** Its permission mode: an open string. Absent from older servers. */
       mode: boundedText(maxModeIdLength).optional(),
+      /**
+       * While a tool holds the session working: what runs and when the hold ends, in milliseconds
+       * since the epoch. Otherwise null. Absent from older servers.
+       */
+      hold: sessionHoldSchema.nullable().optional(),
     }),
   },
   /** The machine's default settings. There is exactly one, with the id `machine`. */

@@ -100,6 +100,7 @@ test("ten concurrent lists run one check per agent", async () => {
         state: "ready",
         version: "1.2.3",
         message: null,
+        tools: false,
         permissionModes: fullAccessOnly,
       },
       {
@@ -108,6 +109,7 @@ test("ten concurrent lists run one check per agent", async () => {
         state: "missing",
         version: null,
         message: "Install it.",
+        tools: false,
         permissionModes: fullAccessOnly,
       },
     ]);
@@ -188,6 +190,7 @@ test.each(agentStates.filter((state) => state !== "ready"))(
         state,
         version: "9.9.9",
         message: `Message for ${state}`,
+        tools: false,
         permissionModes: fullAccessOnly,
       },
     ]);
@@ -207,6 +210,7 @@ test("a ready agent has no message", async () => {
       state: "ready",
       version: null,
       message: null,
+      tools: false,
       permissionModes: fullAccessOnly,
     },
   ]);
