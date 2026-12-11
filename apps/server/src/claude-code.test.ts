@@ -292,6 +292,13 @@ describe("prompts", () => {
     expect(texts(run.events).at(-1)).toBe("Second prompt: refused\nStates: allow, error");
   });
 
+  test("a prompt still open when the turn ends is answered to Claude Code with an error, so nothing is left waiting", async () => {
+    const run = await openSession("ask");
+    expect(await turn(run, "ask-abandoned")).toEqual({ type: "turn-ended", outcome: "done" });
+    expect(await turn(run, "history")).toEqual({ type: "turn-ended", outcome: "done" });
+    expect(texts(run.events).at(-1)).toBe("Bash: error");
+  });
+
   test("a stop with a prompt open ends the turn as interrupted, withdraws nothing, and Claude Code gets no answer", async () => {
     const run = await openSession("ask");
     await run.session.startTurn("ask");

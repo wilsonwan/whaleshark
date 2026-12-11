@@ -96,6 +96,7 @@ export const askEditText = "The edits are done.";
 export const askMcpText = "The note lookup is done.";
 export const askTwiceText = "Both commands are done.";
 export const askSessionText = "The session command is done.";
+export const askAbandonedText = "The turn ended with a prompt still open.";
 export const withdrawText = "The question went away.";
 export const subagentAskText = "The subagent asked and finished.";
 export const ruleDeniedText = "Permission to use Bash has been denied by a rule: Bash(rm:*).";
@@ -935,6 +936,14 @@ export const standInScripts: Record<string, StandInScript> = {
     await message.end();
     await Promise.all(calls.map((call, index) => settleCall(player, ids[index]!, call, bypass)));
     await closeWith(player, askTwiceText);
+  },
+
+  async "ask-abandoned"(player) {
+    const message = new Assistant(player, { partial: true });
+    const id = await message.tool(askCall.name, askCall.input);
+    await message.end();
+    await asked(player, id, askCall, false, {});
+    await closeWith(player, askAbandonedText);
   },
 
   async "ask-session"(player) {

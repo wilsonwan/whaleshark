@@ -1315,6 +1315,20 @@ describe("modes", () => {
     expect(lastAgentText(known(await timeline(client, session)))).toContain("now: acceptEdits");
   });
 
+  test("a switch from full access back to ask makes Claude Code ask again", async () => {
+    await start();
+    const client = await connect();
+    const session = await claude(client, undefined, "full-access");
+    expect(await turn(client, session, "ask")).toBe("done");
+    expect(kinds(known(await timeline(client, session)))).not.toContain("request");
+    expect(await client.client.call("sessions.setMode", { session, mode: "ask" })).toEqual({});
+    await client.client.call("sessions.send", { session, text: "ask" });
+    const [open] = await waitForOpenRequests(client, session);
+    expect(commandOfApproval(open)).toBe("echo ok");
+    await answerRequest(client, session, open as RequestItem, allowOnce);
+    await waitForState(client, session, "done");
+  });
+
   test("a switch while no process runs is stored, and the next open starts in it", async () => {
     const server = await start();
     const client = await connect();
