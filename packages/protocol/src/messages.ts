@@ -151,6 +151,8 @@ export const errorCode = {
   modelUnavailable: "model_unavailable",
   /** The server already holds its most sessions. */
   tooManySessions: "too_many_sessions",
+  /** Pinning or snoozing an archived session. */
+  sessionArchived: "session_archived",
   /** The connection already holds its most timeline subscriptions. */
   tooManySubscriptions: "too_many_subscriptions",
   /** Git is missing, older than the oldest version the server works with, or unreadable. */
@@ -229,6 +231,13 @@ export const errorCode = {
   terminalExited: "terminal_exited",
   /** A newer `files.search` on the same connection replaced this one. */
   superseded: "superseded",
+  /** The connection or the server already holds its most open uploads. */
+  tooManyUploads: "too_many_uploads",
+  /**
+   * The attachments would pass their store's limit with nothing left that may be removed, or the
+   * disk is full.
+   */
+  storageFull: "storage_full",
 } as const;
 
 /** The `bye` reasons of this version. The set is open: a reader treats any other as a closing. */

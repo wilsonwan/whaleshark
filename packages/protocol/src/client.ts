@@ -1,4 +1,4 @@
-import { preamble } from "./frame.ts";
+import { encodeDataFrame, maxDataBytes, preamble } from "./frame.ts";
 import {
   byeReason,
   describeIssue,
@@ -100,6 +100,22 @@ export interface ClientOptions {
   onData?(transfer: number, data: Uint8Array): void;
   /** Reports how the connection ended. Called once. */
   onEnd?(end: ConnectionEnd): void;
+  /**
+   * The bytes written to the carrier and not yet sent. Without it, `upload` fails at once. The
+   * carrier's owner calls `drained` when it has sent what it held.
+   */
+  unsentBytes?(): number;
+}
+
+/** The most unsent bytes at which an upload still writes its next frame. */
+export const maxUploadUnsentBytes = 4 * 1024 * 1024;
+
+/** The largest transfer number an upload takes. The numbers above it are left to the caller. */
+export const maxUploadTransfer = 2_147_483_647;
+
+export interface CallOptions {
+  /** Aborting it drops the call: it rejects at once with the signal's reason, and its reply is ignored. */
+  signal?: AbortSignal;
 }
 
 interface PendingCall {
@@ -129,6 +145,8 @@ export class ClientConnection {
   #reader: MessageReader;
   #pending = new Map<number, PendingCall>();
   #nextId = 1;
+  #uploads = new Set<number>();
+  #drainWaiters = new Set<() => void>();
   #opened = false;
   #serverHello: Hello | undefined;
   #features: string[] = [];
@@ -181,23 +199,110 @@ export class ClientConnection {
   }
 
   /** Calls a method and resolves with its result, or rejects with a CallError. */
-  call<M extends MethodName>(method: M, params: Params<M> = {} as Params<M>): Promise<Result<M>> {
+  call<M extends MethodName>(
+    method: M,
+    params: Params<M> = {} as Params<M>,
+    options: CallOptions = {},
+  ): Promise<Result<M>> {
     if (!this.#opened) return Promise.reject(new Error("Open the connection before calling"));
     if (this.#end) return Promise.reject(new CallError({ kind: "ended", end: this.#end }));
+    const { signal } = options;
+    if (signal?.aborted) return Promise.reject(signal.reason);
     const id = this.#nextId++;
     return new Promise<Result<M>>((resolve, reject) => {
+      let release = () => {};
       this.#pending.set(id, {
         method,
-        resolve: resolve as (result: Record<string, unknown>) => void,
-        reject,
+        resolve: (result) => {
+          release();
+          resolve(result as Result<M>);
+        },
+        reject: (error) => {
+          release();
+          reject(error);
+        },
       });
+      if (signal) {
+        const onAbort = () => {
+          this.#pending.delete(id);
+          reject(signal.reason);
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+        release = () => signal.removeEventListener("abort", onAbort);
+      }
       try {
         this.#send({ type: "request", id, method, params });
       } catch (error) {
         this.#pending.delete(id);
+        release();
         reject(error);
       }
     });
+  }
+
+  /**
+   * Uploads a file: sends `attachments.upload` on a free transfer number from 1 to
+   * `maxUploadTransfer`, then the bytes in data frames of at most 1 MiB, and resolves with the
+   * reply. It writes a frame only while `unsentBytes()` is under `maxUploadUnsentBytes`, and
+   * otherwise waits for `drained`. It stops writing once the call settled, was dropped by its
+   * signal, or the connection ended. It rejects at once, sending nothing, without the
+   * `unsentBytes` option.
+   */
+  upload(
+    file: { name: string; bytes: Uint8Array },
+    options: CallOptions = {},
+  ): Promise<Result<"attachments.upload">> {
+    const unsentBytes = this.#options.unsentBytes?.bind(this.#options);
+    if (!unsentBytes) {
+      return Promise.reject(
+        new Error("This connection cannot upload: it does not report unsent bytes"),
+      );
+    }
+    let transfer = 0;
+    do transfer = 1 + Math.floor(Math.random() * maxUploadTransfer);
+    while (this.#uploads.has(transfer));
+    const params = { name: file.name, size: file.bytes.length, transfer };
+    if (!this.#opened || this.#end || options.signal?.aborted) {
+      return this.call("attachments.upload", params, options);
+    }
+    this.#uploads.add(transfer);
+    let settled = false;
+    let wake: (() => void) | undefined;
+    const reply = this.call("attachments.upload", params, options);
+    const settle = () => {
+      settled = true;
+      this.#uploads.delete(transfer);
+      wake?.();
+    };
+    reply.then(settle, settle);
+    const write = async () => {
+      const { bytes } = file;
+      for (let offset = 0; offset < bytes.length;) {
+        if (settled) return;
+        if (unsentBytes() >= maxUploadUnsentBytes) {
+          await new Promise<void>((resolve) => {
+            const release = () => {
+              this.#drainWaiters.delete(release);
+              wake = undefined;
+              resolve();
+            };
+            wake = release;
+            this.#drainWaiters.add(release);
+          });
+          continue;
+        }
+        const end = Math.min(offset + maxDataBytes, bytes.length);
+        this.#options.write(encodeDataFrame(transfer, bytes.subarray(offset, end)));
+        offset = end;
+      }
+    };
+    write().catch(() => {});
+    return reply;
+  }
+
+  /** The carrier's owner calls it when the carrier sent what it held, so waiting uploads write on. */
+  drained(): void {
+    for (const wake of this.#drainWaiters) wake();
   }
 
   /** Feeds bytes that arrived from the server. */

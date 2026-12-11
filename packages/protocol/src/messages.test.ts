@@ -93,6 +93,7 @@ describe("examples", () => {
       "mode_unavailable",
       "model_unavailable",
       "too_many_sessions",
+      "session_archived",
       "too_many_subscriptions",
       "git_unavailable",
       "not_a_repository",
@@ -132,6 +133,8 @@ describe("examples", () => {
       "terminal_busy",
       "terminal_exited",
       "superseded",
+      "too_many_uploads",
+      "storage_full",
     ]);
     expect(Object.values(byeReason)).toEqual([
       "incompatible",

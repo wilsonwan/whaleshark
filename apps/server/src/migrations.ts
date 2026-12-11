@@ -145,6 +145,47 @@ export const migrations: readonly Migration[] = [
       `);
     },
   },
+  {
+    number: 10,
+    name: "add read marks, pins, snoozes, archiving and the user's titles to sessions",
+    run(db) {
+      // `unread_by` is null for a read session, `activity` with the `seq` of the change that made
+      // it unread in `unread_seq`, or `user` for the user's own mark.
+      db.exec(`
+        ALTER TABLE sessions ADD COLUMN title_by_user INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE sessions ADD COLUMN unread_by TEXT;
+        ALTER TABLE sessions ADD COLUMN unread_seq INTEGER;
+        ALTER TABLE sessions ADD COLUMN pinned_at INTEGER;
+        ALTER TABLE sessions ADD COLUMN snoozed_until INTEGER;
+        ALTER TABLE sessions ADD COLUMN archived_at INTEGER;
+        CREATE INDEX sessions_archived ON sessions (archived_at, id) WHERE archived_at IS NOT NULL;
+        CREATE INDEX sessions_snoozed ON sessions (snoozed_until) WHERE snoozed_until IS NOT NULL;
+      `);
+    },
+  },
+  {
+    number: 11,
+    name: "add the attachments table",
+    run(db) {
+      db.exec(`
+        CREATE TABLE attachments (
+          id TEXT NOT NULL PRIMARY KEY,
+          kind TEXT NOT NULL,
+          name TEXT NOT NULL,
+          size INTEGER NOT NULL,
+          media_type TEXT,
+          file TEXT NOT NULL,
+          state TEXT NOT NULL,
+          since INTEGER NOT NULL,
+          session_id TEXT,
+          entry_id TEXT,
+          position INTEGER
+        ) STRICT;
+        CREATE INDEX attachments_entry ON attachments (session_id, entry_id) WHERE entry_id IS NOT NULL;
+        CREATE INDEX attachments_since ON attachments (state, since);
+      `);
+    },
+  },
 ];
 
 /**

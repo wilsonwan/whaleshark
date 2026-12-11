@@ -40,6 +40,8 @@ export const agentCapabilitiesSchema = z.object({
   contextUsage: z.boolean().default(false),
   commands: z.boolean().default(false),
   steer: z.boolean(),
+  images: z.boolean().default(false),
+  files: z.boolean().default(false),
 });
 
 export type AgentCapabilities = z.output<typeof agentCapabilitiesSchema>;

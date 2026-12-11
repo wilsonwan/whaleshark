@@ -3,6 +3,7 @@ import {
   agentIdSchema,
   entityIdSchema,
   entityKinds,
+  epochSchema,
   maxSessionQueue,
   modelIdSchema,
   thinkingLevelIdSchema,
@@ -14,6 +15,11 @@ import {
   timelineItemSchema,
   maxChoiceIdLength,
 } from "./timeline.ts";
+import {
+  attachmentIdSchema,
+  maxMessageAttachments,
+  messageAttachmentsSchema,
+} from "./attachments.ts";
 import { boundedText, safeCount } from "./messages.ts";
 import { permissionModeSchema } from "./permissions.ts";
 
@@ -32,6 +38,24 @@ export const messageTextSchema = z.string().refine((text) => {
   }
   return /\S/u.test(text);
 }, `expected 1 to ${maxMessageLength} characters, not only white space`);
+
+/** The text of a message with attachments: up to `maxMessageLength` characters, which may be white space or none. */
+export const attachedMessageTextSchema = z.string().refine((text) => {
+  let count = 0;
+  for (const _ of text) {
+    if (++count > maxMessageLength) return false;
+  }
+  return true;
+}, `expected at most ${maxMessageLength} characters`);
+
+function textOrAttachments(message: { text: string; attachments?: readonly unknown[] }): boolean {
+  return (message.attachments?.length ?? 0) > 0 || /\S/u.test(message.text);
+}
+
+const noText = {
+  path: ["text"],
+  message: "expected text that is not only white space, or an attachment",
+};
 
 /** A session as a method returns it: its id, and its data as in the directory. */
 export const sessionSchema = z.object({
@@ -94,14 +118,18 @@ export const sessionsCompactResultSchema = z.object({});
 export const deliveries = ["start", "steer", "queue"] as const;
 export type Delivery = (typeof deliveries)[number];
 
-export const sessionsSendParamsSchema = z.object({
-  /** The session's id. */
-  session: entityIdSchema,
-  /** The user's message. */
-  text: messageTextSchema,
-  /** `start` when absent. */
-  delivery: z.enum(deliveries).optional(),
-});
+export const sessionsSendParamsSchema = z
+  .object({
+    /** The session's id. */
+    session: entityIdSchema,
+    /** The user's message. Empty or only white space only when `attachments` holds an id. */
+    text: attachedMessageTextSchema,
+    /** `start` when absent. */
+    delivery: z.enum(deliveries).optional(),
+    /** Pending attachments, by their ids, in the order the message carries them. */
+    attachments: z.array(attachmentIdSchema).max(maxMessageAttachments).optional(),
+  })
+  .refine(textOrAttachments, noText);
 
 export const sessionsSendResultSchema = z.object({});
 
@@ -122,14 +150,18 @@ export const maxQueueEntryKindLength = 64;
  * An entry of a session's follow-up queue. `kind` is an open set: `follow-up` waits for the turn
  * to end, and `steer` was handed to the running turn and not yet taken by the agent.
  */
-export const queueEntrySchema = z.object({
-  /** Unique within the session. */
-  id: queueEntryIdSchema,
-  kind: boundedText(maxQueueEntryKindLength),
-  text: messageTextSchema,
-  /** When the user sent it, in milliseconds since the epoch. */
-  at: safeCount(),
-});
+export const queueEntrySchema = z
+  .object({
+    /** Unique within the session. */
+    id: queueEntryIdSchema,
+    kind: boundedText(maxQueueEntryKindLength),
+    text: attachedMessageTextSchema,
+    /** When the user sent it, in milliseconds since the epoch. */
+    at: safeCount(),
+    /** Present only when the message has at least one, in the order sent. */
+    attachments: messageAttachmentsSchema.optional(),
+  })
+  .refine(textOrAttachments, noText);
 
 export type QueueEntry = z.output<typeof queueEntrySchema>;
 
@@ -229,3 +261,156 @@ export const sessionsAnswerParamsSchema = z.object({
 });
 
 export const sessionsAnswerResultSchema = z.object({});
+
+/** The longest title a session has, in characters, counted as code points. */
+export const maxTitleLength = 100;
+/** The longest title a client sends before it is trimmed, in characters, counted as code points. */
+export const maxTitleInputLength = 1000;
+
+function countUpTo(text: string, max: number): number {
+  let count = 0;
+  for (const _ of text) {
+    if (++count > max) break;
+  }
+  return count;
+}
+
+/**
+ * Whether a trimmed text is a title: 1 to 100 code points, none of them a control character
+ * (U+0000 to U+001F, or U+007F) or an unpaired surrogate. Such a title encodes in JSON to at most
+ * 400 bytes.
+ */
+export function isTitle(text: string): boolean {
+  let count = 0;
+  for (const character of text) {
+    if (++count > maxTitleLength) return false;
+    const code = character.codePointAt(0) ?? 0;
+    if (code <= 0x1f || code === 0x7f || (code >= 0xd800 && code <= 0xdfff)) return false;
+  }
+  return count >= 1;
+}
+
+/** A title a client gives a session: at most `maxTitleInputLength` characters, and a title once trimmed. */
+export const sessionTitleSchema = z
+  .string()
+  .refine(
+    (text) => countUpTo(text, maxTitleInputLength) <= maxTitleInputLength,
+    `expected at most ${maxTitleInputLength} characters`,
+  )
+  .trim()
+  .refine(
+    isTitle,
+    `expected 1 to ${maxTitleLength} characters once trimmed, with no control character and no unpaired surrogate`,
+  );
+
+export const sessionsRenameParamsSchema = z.object({
+  session: entityIdSchema,
+  title: sessionTitleSchema,
+});
+
+export const sessionsRenameResultSchema = z.object({});
+
+export const sessionsPinParamsSchema = z.object({
+  session: entityIdSchema,
+  pinned: z.boolean(),
+});
+
+export const sessionsPinResultSchema = z.object({});
+
+/** The furthest a snooze reaches past now: 366 days, in milliseconds. */
+export const maxSnoozeMs = 366 * 24 * 60 * 60 * 1000;
+
+export const sessionsSnoozeParamsSchema = z.object({
+  session: entityIdSchema,
+  /**
+   * When the session wakes, in milliseconds since the epoch: after now and at most 366 days
+   * after now. `null` wakes it.
+   */
+  until: safeCount().nullable(),
+});
+
+export const sessionsSnoozeResultSchema = z.object({});
+
+export const sessionsArchiveParamsSchema = z.object({
+  session: entityIdSchema,
+  archived: z.boolean(),
+});
+
+export const sessionsArchiveResultSchema = z.object({});
+
+export const sessionsMarkReadParamsSchema = z.object({
+  session: entityIdSchema,
+  /** The timeline `seq` the client has shown. Without it, the session is read whatever made it unread. */
+  seq: safeCount().optional(),
+});
+
+export const sessionsMarkReadResultSchema = z.object({});
+
+export const sessionsMarkUnreadParamsSchema = z.object({
+  session: entityIdSchema,
+});
+
+export const sessionsMarkUnreadResultSchema = z.object({});
+
+/** A session entity, as `sessions.archived` and `sessions.get` give it. */
+export const sessionEntitySchema = z.object({
+  kind: z.literal("session"),
+  id: entityIdSchema,
+  /** The directory's `seq` when the reply was built. */
+  seq: safeCount(),
+  data: entityKinds.session.data,
+});
+
+/** The most sessions one page of `sessions.archived` holds. */
+export const maxArchivedPageSessions = 50;
+/** The longest query of `sessions.archived`, in characters, counted as code points. */
+export const maxArchivedQueryLength = 200;
+/** The most words of a query that are matched. */
+export const maxQueryWords = 10;
+/** The most stored archived sessions one call of `sessions.archived` reads. */
+export const maxArchivedReads = 20_000;
+
+/** A place in the order of archived sessions: newest `archivedAt` first, then by `id`, descending. */
+export const archivedPlaceSchema = z.object({
+  at: safeCount(),
+  id: entityIdSchema,
+});
+
+export type ArchivedPlace = z.output<typeof archivedPlaceSchema>;
+
+export const archivedQuerySchema = z.string().refine((text) => {
+  const count = countUpTo(text, maxArchivedQueryLength);
+  return count >= 1 && count <= maxArchivedQueryLength && /\S/u.test(text);
+}, `expected 1 to ${maxArchivedQueryLength} characters, not only white space`);
+
+export const sessionsArchivedParamsSchema = z.object({
+  /** Where the previous page ended. The newest archived session first when absent. */
+  before: archivedPlaceSchema.optional(),
+  /** Words that each appear in a session's title or its project's name, ignoring case. */
+  query: archivedQuerySchema.optional(),
+});
+
+export const sessionsArchivedResultSchema = z.object({
+  epoch: epochSchema,
+  sessions: z.array(sessionEntitySchema).max(maxArchivedPageSessions),
+  /** Where this page ended, when more archived sessions may follow; otherwise null. */
+  next: archivedPlaceSchema.nullable(),
+});
+
+/** The most ids one `sessions.get` reads. */
+export const maxGetSessions = 100;
+
+export const sessionsGetParamsSchema = z.object({
+  sessions: z
+    .array(entityIdSchema)
+    .min(1)
+    .max(maxGetSessions)
+    .refine((ids) => new Set(ids).size === ids.length, "expected each id at most once"),
+});
+
+export const sessionsGetResultSchema = z.object({
+  epoch: epochSchema,
+  sessions: z.array(sessionEntitySchema).max(maxGetSessions),
+  /** The ids that name no session. */
+  missing: z.array(entityIdSchema).max(maxGetSessions),
+});
