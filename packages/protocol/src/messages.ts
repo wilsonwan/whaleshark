@@ -179,6 +179,8 @@ export const errorCode = {
   outsideFolder: "outside_folder",
   /** The server already holds its most waiting file calls. */
   filesBusy: "files_busy",
+  /** A newer `files.search` on the same connection replaced this one. */
+  superseded: "superseded",
 } as const;
 
 /** The `bye` reasons of this version. The set is open: a reader treats any other as a closing. */

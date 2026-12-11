@@ -107,6 +107,7 @@ describe("examples", () => {
       "not_a_file",
       "outside_folder",
       "files_busy",
+      "superseded",
     ]);
     expect(Object.values(byeReason)).toEqual([
       "incompatible",

@@ -25,6 +25,8 @@ import {
   filesListResultSchema,
   filesReadParamsSchema,
   filesReadResultSchema,
+  filesSearchParamsSchema,
+  filesSearchResultSchema,
 } from "./files.ts";
 import { foldersListParamsSchema, foldersListResultSchema } from "./folders.ts";
 import {
@@ -134,6 +136,11 @@ export const methods = {
   "files.list": { params: filesListParamsSchema, result: filesListResultSchema },
   /** Reads a page of one file of a project's or a session's working folder. */
   "files.read": { params: filesReadParamsSchema, result: filesReadResultSchema },
+  /**
+   * Searches the text of the files below a folder of a project's or a session's working folder.
+   * A newer search on the same connection ends this one with `superseded`.
+   */
+  "files.search": { params: filesSearchParamsSchema, result: filesSearchResultSchema },
   /** Gives the dictation state, and starts sending each later one as a `dictation.changed` event. */
   "dictation.subscribe": {
     params: dictationSubscribeParamsSchema,
