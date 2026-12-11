@@ -2,12 +2,12 @@ import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite-plus";
-import { devDataDir } from "./dev-instance.ts";
+import { devDataDirOrExit } from "./dev-instance.ts";
 import { runElectron } from "./electron-process.ts";
 
 // The app connects to this checkout's development instance, which `pnpm dev:server` runs. It
 // does not start it.
-const dataDir = devDataDir(fileURLToPath(new URL("..", import.meta.url)), homedir());
+const dataDir = devDataDirOrExit(fileURLToPath(new URL("..", import.meta.url)), homedir());
 
 const build = spawnSync("pnpm", ["--filter", "@whaleshark/desktop", "build"], {
   stdio: "inherit",

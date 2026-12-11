@@ -1,11 +1,20 @@
 import { describe, expect, test } from "vite-plus/test";
-import { methodExamples } from "./examples.ts";
+import { messageExamples, methodExamples } from "./examples.ts";
+import { errorCode } from "./messages.ts";
+import { methods } from "./methods.ts";
 import {
+  gitCommitParamsSchema,
+  gitCommitResultSchema,
   gitDiffParamsSchema,
   gitDiffResultSchema,
   gitPathSchema,
+  gitPathsParamsSchema,
+  gitPullResultSchema,
+  gitPushResultSchema,
   gitStatusParamsSchema,
   gitStatusResultSchema,
+  gitTargetParamsSchema,
+  gitWriteResultSchema,
   maxGitDiffLineLength,
   maxGitDiffLines,
   maxGitStatusEntries,
@@ -291,5 +300,208 @@ describe("git.diff result", () => {
     expect(diff({}, textChange({ change: "renamed", path: "src/b.ts", oldPath: "../a.ts" }))).toBe(
       false,
     );
+  });
+});
+
+const writeMethods = [
+  "git.stage",
+  "git.unstage",
+  "git.commit",
+  "git.fetch",
+  "git.pull",
+  "git.push",
+] as const;
+const newCodes = [
+  errorCode.operationInProgress,
+  errorCode.noBranch,
+  errorCode.nothingToCommit,
+  errorCode.noUpstream,
+  errorCode.noRemote,
+  errorCode.hookFailed,
+  errorCode.signingFailed,
+  errorCode.diverged,
+  errorCode.rejected,
+  errorCode.authenticationFailed,
+];
+
+describe("git write examples", () => {
+  test.each(writeMethods)("every example of %s parses", (name) => {
+    for (const example of methodExamples[name].params) {
+      expect(methods[name].params.parse(example)).toEqual(example);
+    }
+    for (const example of methodExamples[name].result) {
+      expect(methods[name].result.parse(example)).toEqual(example);
+    }
+  });
+
+  test("the stage and unstage examples hold paths and all, with a space and a leading dash", () => {
+    for (const name of ["git.stage", "git.unstage"] as const) {
+      const params = methodExamples[name].params.map((example) =>
+        gitPathsParamsSchema.parse(example),
+      );
+      expect(params.some((found) => found.all === true)).toBe(true);
+      const paths = params.flatMap((found) => found.paths ?? []);
+      expect(paths.some((path) => path.includes(" "))).toBe(true);
+      expect(paths.some((path) => path.startsWith("-"))).toBe(true);
+    }
+  });
+
+  test("the write results hold a status and a null status", () => {
+    for (const name of writeMethods) {
+      const found = methodExamples[name].result.map(
+        (example) => (example as { status: unknown }).status,
+      );
+      expect(found.some((value) => value === null)).toBe(true);
+      expect(found.some((value) => value !== null)).toBe(true);
+    }
+  });
+
+  test("the pull examples hold updated true and false", () => {
+    const updated = methodExamples["git.pull"].result.map(
+      (example) => gitPullResultSchema.parse(example).updated,
+    );
+    expect(new Set(updated)).toEqual(new Set([true, false]));
+  });
+
+  test("the commit examples hold a message of several lines", () => {
+    const messages = methodExamples["git.commit"].params.map(
+      (example) => gitCommitParamsSchema.parse(example).message,
+    );
+    expect(messages.some((message) => message.includes("\n"))).toBe(true);
+  });
+
+  test("the refusal examples hold every new code", () => {
+    const codes = new Set(
+      messageExamples.reply.map((example) => (example as { error?: { code: string } }).error?.code),
+    );
+    for (const code of newCodes) {
+      expect(codes.has(code)).toBe(true);
+    }
+  });
+});
+
+describe("git.stage and git.unstage params", () => {
+  const parse = (fields: Record<string, unknown>) =>
+    gitPathsParamsSchema.safeParse({ target: { project }, ...fields }).success;
+  const paths = (count: number) => Array.from({ length: count }, (_, index) => `f${index}.txt`);
+
+  test("1 to 1,000 paths are valid", () => {
+    expect(parse({ paths: paths(1) })).toBe(true);
+    expect(parse({ paths: paths(1000) })).toBe(true);
+  });
+
+  test("0 paths and 1,001 paths are invalid", () => {
+    expect(parse({ paths: [] })).toBe(false);
+    expect(parse({ paths: paths(1001) })).toBe(false);
+  });
+
+  test("no path twice", () => {
+    expect(parse({ paths: ["a", "b", "a"] })).toBe(false);
+    expect(parse({ paths: ["a", "A"] })).toBe(true);
+  });
+
+  test("a path that breaks the path rules is invalid", () => {
+    expect(parse({ paths: ["src/app.ts", "../x"] })).toBe(false);
+    expect(parse({ paths: ["/etc/passwd"] })).toBe(false);
+    expect(parse({ paths: ["a/.git/b"] })).toBe(false);
+  });
+
+  test("paths and all are not both, and not neither", () => {
+    expect(parse({ paths: ["a"], all: true })).toBe(false);
+    expect(parse({})).toBe(false);
+    expect(parse({ all: true })).toBe(true);
+  });
+
+  test("all must be true", () => {
+    expect(parse({ all: false })).toBe(false);
+    expect(parse({ paths: ["a"], all: false })).toBe(false);
+    expect(parse({ all: "true" })).toBe(false);
+  });
+
+  test("the target is checked", () => {
+    expect(gitPathsParamsSchema.safeParse({ target: {}, all: true }).success).toBe(false);
+  });
+});
+
+describe("git.commit params", () => {
+  const parse = (message: string) =>
+    gitCommitParamsSchema.safeParse({ target: { session }, message });
+
+  test("the message is trimmed at both ends", () => {
+    const parsed = parse("  Add login\n\nBody\n \t");
+    expect(parsed.success && parsed.data.message).toBe("Add login\n\nBody");
+  });
+
+  test.each(["", "  ", " \n\t "])("%j fails with the message to write one", (message) => {
+    const parsed = parse(message);
+    expect(parsed.success).toBe(false);
+    expect(parsed.error?.issues.map((issue) => issue.message)).toEqual([
+      "Write a commit message first.",
+    ]);
+  });
+
+  test("20,000 characters after trimming are valid and 20,001 are not", () => {
+    expect(parse("a".repeat(20_000)).success).toBe(true);
+    expect(parse("a".repeat(20_001)).success).toBe(false);
+  });
+
+  test("the spaces around a message do not count towards the limit", () => {
+    expect(parse(` ${"a".repeat(20_000)} `).success).toBe(true);
+  });
+
+  test("characters are counted as code points", () => {
+    expect(parse("🐋".repeat(20_000)).success).toBe(true);
+    expect(parse("🐋".repeat(20_001)).success).toBe(false);
+  });
+
+  test("a message is required", () => {
+    expect(gitCommitParamsSchema.safeParse({ target: { session } }).success).toBe(false);
+  });
+});
+
+describe("git write results", () => {
+  const id40 = "a".repeat(40);
+  const id64 = "b".repeat(64);
+  const written = { folder: "/home/ada/code/api", repository: null };
+
+  test("status may be a status or null, and is required", () => {
+    expect(gitWriteResultSchema.safeParse({ status: written }).success).toBe(true);
+    expect(gitWriteResultSchema.safeParse({ status: null }).success).toBe(true);
+    expect(gitWriteResultSchema.safeParse({}).success).toBe(false);
+    expect(gitWriteResultSchema.safeParse({ status: { folder: "/x" } }).success).toBe(false);
+  });
+
+  test("a commit id is 40 or 64 lowercase hex characters", () => {
+    const parse = (commit: string) =>
+      gitCommitResultSchema.safeParse({ commit, status: null }).success;
+    expect(parse(id40)).toBe(true);
+    expect(parse(id64)).toBe(true);
+    expect(parse("a".repeat(39))).toBe(false);
+    expect(parse("a".repeat(41))).toBe(false);
+    expect(parse("a".repeat(63))).toBe(false);
+    expect(parse("A".repeat(40))).toBe(false);
+    expect(parse("g".repeat(40))).toBe(false);
+  });
+
+  test("a push names its remote and branch, each at most 200 characters", () => {
+    const parse = (remote: string, branch: string) =>
+      gitPushResultSchema.safeParse({ remote, branch, status: null }).success;
+    expect(parse("a".repeat(200), "main")).toBe(true);
+    expect(parse("origin", "b".repeat(200))).toBe(true);
+    expect(parse("a".repeat(201), "main")).toBe(false);
+    expect(parse("origin", "b".repeat(201))).toBe(false);
+    expect(parse("origin", "🐋".repeat(200))).toBe(true);
+    expect(parse("origin", "🐋".repeat(201))).toBe(false);
+  });
+
+  test("a pull says whether the branch moved", () => {
+    expect(gitPullResultSchema.safeParse({ updated: false, status: null }).success).toBe(true);
+    expect(gitPullResultSchema.safeParse({ status: null }).success).toBe(false);
+    expect(gitPullResultSchema.safeParse({ updated: "yes", status: null }).success).toBe(false);
+  });
+
+  test("fetch, pull and push take a target alone", () => {
+    expect(gitTargetParamsSchema.safeParse({ target: { project } }).success).toBe(true);
+    expect(gitTargetParamsSchema.safeParse({ target: {} }).success).toBe(false);
   });
 });

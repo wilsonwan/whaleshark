@@ -135,8 +135,11 @@ export interface GitCommand {
   timeLimitMs: number;
   /** The most bytes of standard output kept. */
   maxStdout: number;
-  /** What passing `maxStdout` does: end Git and return the output so far, or end Git and throw. */
-  overflow: "cut" | "fail";
+  /**
+   * What passing `maxStdout` does: end Git and return the output so far, end Git and throw, or let
+   * Git finish and keep only the first `maxStdout` bytes.
+   */
+  overflow: "cut" | "fail" | "drop";
   /** Standard input. Without it, standard input is empty and closed at once. */
   input?: Uint8Array;
   /**
@@ -413,6 +416,7 @@ function runGit(
         chunks.push(chunk.subarray(0, room));
         kept += room;
       }
+      if (command.overflow === "drop") return;
       end(command.overflow === "cut" ? "cut" : "overflow");
     });
     child.stderr?.on("data", (chunk: Buffer) => stderr.write(chunk));

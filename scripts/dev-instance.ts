@@ -3,21 +3,51 @@ import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { constants } from "node:os";
 import { basename, join } from "node:path";
-import { serverArgs } from "../apps/server/src/paths.ts";
+import { quote } from "../apps/server/src/log.ts";
+import { maxSocketPathBytes, serverArgs, socketFileName } from "../apps/server/src/paths.ts";
+
+const maxNameLength = 24;
+export const socketTooLongExitCode = 2;
+
+export class SocketPathTooLong extends Error {}
 
 /**
  * The data folder of a checkout's development instance: `~/.whaleshark-dev/<id>`. The id is the
  * checkout folder's name, for people to recognise, and a hash of its real path, so it stays the
- * same across runs and differs between checkouts.
+ * same across runs and differs between checkouts. The name is shortened, and dropped when it must
+ * be, until the folder's socket path is at most `maxSocketPathBytes`; the hash is never shortened.
+ * Throws `SocketPathTooLong` when even the hash alone is too long.
  */
 export function devDataDir(checkout: string, home: string): string {
   const real = realpathSync(checkout);
   const hash = createHash("sha256").update(real).digest("hex").slice(0, 12);
+  const root = join(home, ".whaleshark-dev");
+  const withName = Buffer.byteLength(join(root, `-${hash}`, socketFileName));
+  const room = maxSocketPathBytes - withName;
   const name = basename(real)
     .replace(/[^A-Za-z0-9._-]/g, "-")
-    .slice(0, 24)
+    .slice(0, Math.min(maxNameLength, Math.max(room, 0)))
     .replace(/-+$/, "");
-  return join(home, ".whaleshark-dev", name ? `${name}-${hash}` : hash);
+  const dir = join(root, name ? `${name}-${hash}` : hash);
+  const socket = join(dir, socketFileName);
+  const length = Buffer.byteLength(socket);
+  if (length > maxSocketPathBytes) {
+    throw new SocketPathTooLong(
+      `The development server's socket would be ${quote(socket, 300)}, which is ${length} bytes, and Linux allows ${maxSocketPathBytes}. Use a shorter home folder.`,
+    );
+  }
+  return dir;
+}
+
+/** Prints why and exits with `socketTooLongExitCode` when the socket path cannot fit. */
+export function devDataDirOrExit(checkout: string, home: string): string {
+  try {
+    return devDataDir(checkout, home);
+  } catch (error) {
+    if (!(error instanceof SocketPathTooLong)) throw error;
+    console.error(error.message);
+    process.exit(socketTooLongExitCode);
+  }
 }
 
 /**

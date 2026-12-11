@@ -8,7 +8,7 @@ import { checkCacheMs } from "./agent-checks.ts";
 import { serverEnvironmentReader } from "./agent-environment.ts";
 import { claudeCodeAdapter, type ClaudeCodeProgram } from "./claude-code.ts";
 import { createDictationHandlers } from "./dictation/handlers.ts";
-import { fakeDictation } from "./dictation/test-dictation.ts";
+import { fakeDictation, testDictation } from "./dictation/test-dictation.ts";
 import { fakeAdapter } from "./fake-agent.ts";
 import { createHandlers, directoryHandlers, type Handlers, type ServerParts } from "./methods.ts";
 import { migrations, type Migration } from "./migrations.ts";
@@ -127,6 +127,12 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => ({
   "timeline.unsubscribe": noSessions,
   "git.status": noProjects,
   "git.diff": noProjects,
+  "git.stage": noProjects,
+  "git.unstage": noProjects,
+  "git.commit": noProjects,
+  "git.fetch": noProjects,
+  "git.pull": noProjects,
+  "git.push": noProjects,
   "files.list": noProjects,
   "files.read": noProjects,
   "files.search": noProjects,
@@ -422,6 +428,20 @@ export const testSetups: Record<string, ServerSetup> = {
         adapters: testAgents,
         environment: serverEnvironmentReader,
         dictation: fakeDictation,
+      }),
+    hostName: systemHostName,
+  },
+  dictation: {
+    migrations,
+    handlers: (parts) =>
+      createHandlers(parts, {
+        maxProjects,
+        maxSessions,
+        idleCloseMs,
+        checkCacheMs,
+        adapters: [],
+        environment: serverEnvironmentReader,
+        dictation: testDictation({ name: "stream" }),
       }),
     hostName: systemHostName,
   },

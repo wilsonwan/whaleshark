@@ -1,0 +1,667 @@
+import { access, constants } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
+import {
+  errorCode,
+  maxGitNameLength,
+  type GitRepository,
+  type GitTarget,
+  type ParsedParams,
+  type Result,
+} from "@whaleshark/protocol";
+import { gitMessage, type GitOutput, type RunGit } from "./git-run.ts";
+import { readStatus } from "./git-status.ts";
+import {
+  hiddenFolders,
+  maxSmallOutputBytes,
+  outputLines,
+  type GitTargets,
+  type Repository,
+  type Run,
+} from "./git-target.ts";
+import { quote } from "./log.ts";
+import { MethodError } from "./method-error.ts";
+import type { SessionClock } from "./timeline.ts";
+
+const stageTimeLimitMs = 60_000;
+const commitTimeLimitMs = 300_000;
+const remoteTimeLimitMs = 120_000;
+
+export const writeBusyMessage =
+  "Another Git action is running in this folder. Try again when it ends.";
+
+const nothingStagedMessage = "Nothing is staged. Stage files first.";
+
+const maxWriteStdoutBytes = 64 * 1024;
+const maxRemoteLines = 10;
+const maxRemoteLinesLength = 2000;
+
+/**
+ * The phrases of Git's and ssh's English messages that tell a failed sign-in or an untrusted host
+ * key apart from other failures of a remote. The first phrase found decides.
+ */
+export const authenticationPhrases: readonly (readonly [string, "host-key" | "sign-in"])[] = [
+  ["Host key verification failed", "host-key"],
+  ["Authentication failed", "sign-in"],
+  ["could not read Username", "sign-in"],
+  ["could not read Password", "sign-in"],
+  ["terminal prompts disabled", "sign-in"],
+  ["Permission denied (publickey", "sign-in"],
+];
+
+type WriteMethod =
+  | "git.stage"
+  | "git.unstage"
+  | "git.commit"
+  | "git.fetch"
+  | "git.pull"
+  | "git.push";
+
+const limits: Readonly<Record<WriteMethod, { ms: number; timedOut?: string }>> = {
+  "git.stage": { ms: stageTimeLimitMs },
+  "git.unstage": { ms: stageTimeLimitMs },
+  "git.commit": {
+    ms: commitTimeLimitMs,
+    timedOut:
+      "The commit did not finish within 5 minutes and was stopped. It may or may not have been made: the status shows where the branch is.",
+  },
+  "git.fetch": {
+    ms: remoteTimeLimitMs,
+    timedOut: "The fetch did not finish within 2 minutes and was stopped.",
+  },
+  "git.pull": {
+    ms: remoteTimeLimitMs,
+    timedOut:
+      "The pull did not finish within 2 minutes and was stopped. Check the status before you try again.",
+  },
+  "git.push": {
+    ms: remoteTimeLimitMs,
+    timedOut:
+      "The push did not finish within 2 minutes and was stopped. It may have reached the remote: fetch to see where it stands.",
+  },
+};
+
+const operationNames: Readonly<Record<NonNullable<GitRepository["operation"]>, string>> = {
+  merge: "A merge",
+  rebase: "A rebase",
+  "cherry-pick": "A cherry-pick",
+  revert: "A revert",
+  bisect: "A bisect",
+};
+
+/**
+ * Holds the write slot of each repository's Git folder: one write at a time per Git folder, and a
+ * second is refused, not queued.
+ */
+export class GitWriteSlots {
+  #held = new Set<string>();
+
+  /** Runs `work` holding the slot of `gitDir`, or fails at once with `git_busy` when it is held. */
+  async hold<T>(gitDir: string, work: () => Promise<T>): Promise<T> {
+    if (this.#held.has(gitDir)) throw new MethodError(errorCode.gitBusy, writeBusyMessage);
+    this.#held.add(gitDir);
+    try {
+      return await work();
+    } finally {
+      this.#held.delete(gitDir);
+    }
+  }
+}
+
+export interface GitWriterOptions {
+  runGit: RunGit;
+  clock: SessionClock;
+  targets: GitTargets;
+  slots: GitWriteSlots;
+  log: (line: string) => void;
+}
+
+interface Scene {
+  run: Run;
+  folder: string;
+  repository: Repository;
+  folders: readonly string[];
+  remoteUrls: string[];
+}
+
+export class GitWriter {
+  #options: GitWriterOptions;
+
+  constructor(options: GitWriterOptions) {
+    this.#options = options;
+  }
+
+  stage(params: ParsedParams<"git.stage">): Promise<Result<"git.stage">> {
+    return this.#write("git.stage", params.target, async (scene) => {
+      if (params.paths === undefined) {
+        await git(scene, ["add", "--all"]);
+      } else {
+        await checkPaths(scene, params.paths);
+        await git(scene, ["add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul"], {
+          input: nulSeparated(params.paths),
+          files: params.paths,
+        });
+      }
+      return { status: await statusAfter(scene) };
+    });
+  }
+
+  unstage(params: ParsedParams<"git.unstage">): Promise<Result<"git.unstage">> {
+    return this.#write("git.unstage", params.target, async (scene) => {
+      if (params.paths === undefined) {
+        // A `git reset` without paths would also end a merge in progress.
+        await git(scene, ["reset", "-q", "--", "."]);
+      } else {
+        await checkPaths(scene, params.paths);
+        await git(scene, ["reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul"], {
+          input: nulSeparated(params.paths),
+          files: params.paths,
+        });
+      }
+      return { status: await statusAfter(scene) };
+    });
+  }
+
+  commit(params: ParsedParams<"git.commit">): Promise<Result<"git.commit">> {
+    return this.#write("git.commit", params.target, async (scene) => {
+      const before = await statusBefore(scene);
+      checkNoOperation(before);
+      if (before.counts.staged === 0) {
+        throw new MethodError(errorCode.nothingToCommit, nothingStagedMessage);
+      }
+      if (before.counts.conflicted > 0) {
+        throw new MethodError(
+          errorCode.operationInProgress,
+          "Some files are in conflict. Resolve and stage them first.",
+        );
+      }
+      const output = await scene.run({
+        cwd: scene.repository.root,
+        args: ["commit", "--cleanup=whitespace", "--file=-"],
+        input: Buffer.from(params.message),
+        maxStdout: maxWriteStdoutBytes,
+        overflow: "drop",
+      });
+      if (output.code !== 0) throw await commitFailure(scene, output);
+      const commit = await headCommit(scene);
+      if (commit === null) {
+        throw new MethodError(errorCode.gitFailed, "Git made no commit, and gave no reason.");
+      }
+      return { commit, status: await statusAfter(scene) };
+    });
+  }
+
+  fetch(params: ParsedParams<"git.fetch">): Promise<Result<"git.fetch">> {
+    return this.#write("git.fetch", params.target, async (scene) => {
+      const before = await statusBefore(scene);
+      const remote = await chooseRemote(scene, before.branch, "fetch");
+      const output = await scene.run({
+        cwd: scene.repository.root,
+        args: ["fetch", "--no-write-fetch-head", "--end-of-options", remote],
+        maxStdout: maxWriteStdoutBytes,
+        overflow: "drop",
+      });
+      if (output.code !== 0) {
+        throw authenticationFailure(output.stderr, remote) ?? failed(scene, output.stderr);
+      }
+      return { status: await statusAfter(scene) };
+    });
+  }
+
+  pull(params: ParsedParams<"git.pull">): Promise<Result<"git.pull">> {
+    return this.#write("git.pull", params.target, async (scene) => {
+      const before = await statusBefore(scene);
+      checkNoOperation(before);
+      const branch = checkBranch(before);
+      const { upstream } = before;
+      if (upstream === null) {
+        throw new MethodError(
+          errorCode.noUpstream,
+          "This branch has no upstream, so there is nothing to pull. Push it first.",
+        );
+      }
+      const remote = await upstreamRemote(scene, branch);
+      const output = await scene.run({
+        cwd: scene.repository.root,
+        args: ["pull", "--ff-only", "--no-rebase", "--no-autostash"],
+        maxStdout: maxWriteStdoutBytes,
+        overflow: "drop",
+      });
+      if (output.code !== 0) {
+        const signIn = authenticationFailure(output.stderr, remote);
+        if (signIn !== undefined) throw signIn;
+        const after = await statusAfter(scene);
+        const now = after?.repository?.upstream;
+        if (now?.ahead && now.behind) {
+          throw new MethodError(
+            errorCode.diverged,
+            `${name(branch)} and ${name(now.name)} have each gained commits, so the pull cannot fast-forward. Merge or rebase in a terminal, or ask the agent to.`,
+          );
+        }
+        throw failed(scene, output.stderr);
+      }
+      const head = await headCommit(scene);
+      return { updated: head !== before.head, status: await statusAfter(scene) };
+    });
+  }
+
+  push(params: ParsedParams<"git.push">): Promise<Result<"git.push">> {
+    return this.#write("git.push", params.target, async (scene) => {
+      const before = await statusBefore(scene);
+      checkNoOperation(before);
+      const branch = checkBranch(before);
+      const remote = await chooseRemote(scene, branch, "push");
+      const ref = `refs/heads/${branch}`;
+      const output = await scene.run({
+        cwd: scene.repository.root,
+        args: [
+          "-c",
+          `remote.${remote}.mirror=false`,
+          "push",
+          "--porcelain",
+          ...(before.upstream === null ? ["--set-upstream"] : []),
+          "--end-of-options",
+          remote,
+          `${ref}:${ref}`,
+        ],
+        maxStdout: maxWriteStdoutBytes,
+        overflow: "drop",
+      });
+      if (output.code !== 0) throw await pushFailure(scene, output, remote, ref);
+      return { remote: name(remote), branch: name(branch), status: await statusAfter(scene) };
+    });
+  }
+
+  async #write<T>(
+    method: WriteMethod,
+    target: GitTarget,
+    work: (scene: Scene) => Promise<T>,
+  ): Promise<T> {
+    const { clock, runGit, targets, slots, log } = this.#options;
+    const limit = limits[method];
+    const startedAt = clock.now();
+    const run: Run = (command) => runGit({ ...command, startedAt, timeLimitMs: limit.ms });
+    let outcome: string = "ok";
+    try {
+      const folder = await targets.folder(target);
+      const repository = await targets.repository(run, folder);
+      if (repository === null) {
+        throw new MethodError(errorCode.notARepository, "This folder is not in a Git repository.");
+      }
+      const scene: Scene = {
+        run,
+        folder,
+        repository,
+        folders: hiddenFolders(folder, repository.root),
+        remoteUrls: [],
+      };
+      return await slots.hold(repository.gitDir, () => work(scene));
+    } catch (error) {
+      const failure =
+        limit.timedOut !== undefined &&
+        error instanceof MethodError &&
+        error.code === errorCode.timedOut
+          ? new MethodError(errorCode.timedOut, limit.timedOut)
+          : error;
+      outcome = failure instanceof MethodError ? failure.code : errorCode.internal;
+      throw failure;
+    } finally {
+      const kind = target.project === undefined ? "session" : "project";
+      const id = target.project ?? target.session ?? "";
+      log(
+        `${method} on ${kind} ${quote(id, 200)} ended with ${outcome} after ${clock.now() - startedAt} ms`,
+      );
+    }
+  }
+}
+
+async function git(
+  scene: Scene,
+  args: readonly string[],
+  options: { input?: Uint8Array; files?: readonly string[] } = {},
+): Promise<GitOutput> {
+  const output = await scene.run({
+    cwd: scene.repository.root,
+    args,
+    maxStdout: maxSmallOutputBytes,
+    overflow: "fail",
+    ...(options.input === undefined ? {} : { input: options.input }),
+  });
+  if (output.code !== 0) throw failed(scene, output.stderr, options.files);
+  return output;
+}
+
+function message(scene: Scene, stderr: string, files: readonly string[] = []): string {
+  return gitMessage(withoutRemotes(stderr, scene.remoteUrls), files, scene.folders);
+}
+
+function failed(scene: Scene, stderr: string, files?: readonly string[]): MethodError {
+  return new MethodError(errorCode.gitFailed, message(scene, stderr, files));
+}
+
+const minRemotePathLength = 4;
+
+const urlPattern = /[a-z][a-z0-9+.-]*:\/\/[^\s'"]+/gi;
+
+function withoutRemotes(text: string, urls: readonly string[]): string {
+  let result = text;
+  const replaced = urls.filter((url) => url.length >= minRemotePathLength);
+  for (const url of replaced.sort((a, b) => b.length - a.length)) {
+    result = result.replaceAll(url, () => "the remote");
+  }
+  return result.replace(urlPattern, "the remote");
+}
+
+function nulSeparated(paths: readonly string[]): Buffer {
+  return Buffer.from(paths.map((path) => `${path}\0`).join(""));
+}
+
+async function statusBefore(
+  scene: Scene,
+  visitPath?: (path: Buffer) => void,
+): Promise<GitRepository> {
+  return (await readStatus(scene.run, scene.folder, scene.repository, visitPath)).repository;
+}
+
+async function statusAfter(scene: Scene): Promise<Result<"git.status"> | null> {
+  try {
+    return await readStatus(scene.run, scene.folder, scene.repository);
+  } catch (error) {
+    if (error instanceof MethodError) return null;
+    throw error;
+  }
+}
+
+function checkNoOperation(repository: GitRepository): void {
+  if (repository.operation === null) return;
+  throw new MethodError(
+    errorCode.operationInProgress,
+    `${operationNames[repository.operation]} is in progress, so this is not done here. Finish or abort it in a terminal, or ask the agent to.`,
+  );
+}
+
+function checkBranch(repository: GitRepository): string {
+  if (repository.branch !== null) return repository.branch;
+  throw new MethodError(
+    errorCode.noBranch,
+    "HEAD is not on a branch, so there is nothing to pull or push.",
+  );
+}
+
+async function checkPaths(scene: Scene, paths: readonly string[]): Promise<void> {
+  const folders = new FolderFinder(paths);
+  const repository = await statusBefore(scene, (path) => folders.visit(path));
+  if (!repository.complete) {
+    throw new MethodError(
+      errorCode.tooLarge,
+      "The repository has too many changes to check these paths. Stage or unstage them all at once, or use a terminal.",
+    );
+  }
+  if (folders.found) {
+    throw new MethodError(
+      errorCode.notFound,
+      "A path names a folder. Name each file in it instead.",
+    );
+  }
+}
+
+interface PathNode {
+  children: Map<string, PathNode>;
+  named: boolean;
+}
+
+class FolderFinder {
+  #root: PathNode = { children: new Map(), named: false };
+  found = false;
+
+  constructor(paths: readonly string[]) {
+    for (const path of paths) {
+      let node = this.#root;
+      for (const part of Buffer.from(path).toString("latin1").split("/")) {
+        let child = node.children.get(part);
+        if (child === undefined) {
+          child = { children: new Map(), named: false };
+          node.children.set(part, child);
+        }
+        node = child;
+      }
+      node.named = true;
+    }
+  }
+
+  visit(path: Buffer): void {
+    const text = path.toString("latin1");
+    let node = this.#root;
+    let start = 0;
+    for (let slash = text.indexOf("/"); slash !== -1; slash = text.indexOf("/", start)) {
+      const child = node.children.get(text.slice(start, slash));
+      if (child === undefined) return;
+      if (child.named) {
+        this.found = true;
+        return;
+      }
+      node = child;
+      start = slash + 1;
+    }
+  }
+}
+
+async function headCommit(scene: Scene): Promise<string | null> {
+  const output = await scene.run({
+    cwd: scene.repository.root,
+    args: ["rev-parse", "--verify", "-q", "HEAD"],
+    maxStdout: maxSmallOutputBytes,
+    overflow: "fail",
+  });
+  if (output.code !== 0) return null;
+  const [id] = outputLines(output.stdout, 1);
+  if (id === undefined || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id)) {
+    throw new MethodError(
+      errorCode.gitFailed,
+      "Git gave the commit's id in a form the server cannot read.",
+    );
+  }
+  return id;
+}
+
+const commitHooks = ["pre-commit", "prepare-commit-msg", "commit-msg"];
+
+async function commitFailure(scene: Scene, output: GitOutput): Promise<MethodError> {
+  // Git exits with 1 when a hook stopped the commit or when it found nothing to commit, and dies with 128 otherwise. It prints the nothing-to-commit line after the whole status, which can pass the output kept, so the status is read again instead.
+  if (output.code === 1) {
+    for (const hook of commitHooks) {
+      if (await hookRuns(scene, hook)) {
+        return new MethodError(
+          errorCode.hookFailed,
+          `A Git hook stopped the commit: ${message(scene, output.stderr)}`,
+        );
+      }
+    }
+    const after = await statusAfter(scene);
+    if (after?.repository?.counts.staged === 0) {
+      return new MethodError(errorCode.nothingToCommit, nothingStagedMessage);
+    }
+  }
+  if (output.stderr.includes("failed to write commit object") && (await signsCommits(scene))) {
+    return new MethodError(
+      errorCode.signingFailed,
+      "Git could not sign the commit. Unlock the signing key on this machine, or sign from a terminal, then try again.",
+    );
+  }
+  return failed(scene, output.stderr);
+}
+
+async function signsCommits(scene: Scene): Promise<boolean> {
+  const value = await configValue(scene, "commit.gpgSign", ["--type=bool"]);
+  return value === "true";
+}
+
+async function configValue(
+  scene: Scene,
+  key: string,
+  options: readonly string[] = [],
+): Promise<string | undefined> {
+  const output = await scene.run({
+    cwd: scene.repository.root,
+    args: ["config", ...options, "--get", key],
+    maxStdout: maxSmallOutputBytes,
+    overflow: "fail",
+  });
+  if (output.code !== 0) return undefined;
+  return outputLines(output.stdout, 1)[0];
+}
+
+async function remoteNames(scene: Scene): Promise<string[]> {
+  const output = await git(scene, ["remote"]);
+  return output.stdout
+    .toString("utf8")
+    .split("\n")
+    .filter((line) => line !== "");
+}
+
+async function chooseRemote(
+  scene: Scene,
+  branch: string | null,
+  purpose: "fetch" | "push",
+): Promise<string> {
+  const configured = await remoteNames(scene);
+  const names = configured.filter(usableRemote);
+  const keys = [
+    ...(purpose === "push"
+      ? [branch === null ? undefined : `branch.${branch}.pushRemote`, "remote.pushDefault"]
+      : []),
+    branch === null ? undefined : `branch.${branch}.remote`,
+  ];
+  for (const key of keys) {
+    if (key === undefined) continue;
+    const value = await configValue(scene, key);
+    if (value !== undefined && names.includes(value)) return useRemote(scene, value);
+  }
+  if (names.includes("origin")) return useRemote(scene, "origin");
+  const [only] = names;
+  if (only !== undefined && names.length === 1) return useRemote(scene, only);
+  throw new MethodError(
+    errorCode.noRemote,
+    names.length > 0
+      ? "This repository has several remotes and none is chosen for this branch. Set the branch's upstream in a terminal."
+      : configured.length > 0
+        ? "Every remote of this repository has a name that starts with a dash or holds an equals sign, which the app does not pass to Git. Rename the remote in a terminal."
+        : "This repository has no remote.",
+  );
+}
+
+function usableRemote(remote: string): boolean {
+  return !remote.startsWith("-") && !remote.includes("=");
+}
+
+async function upstreamRemote(scene: Scene, branch: string): Promise<string> {
+  const value = await configValue(scene, `branch.${branch}.remote`);
+  if (value === undefined) return "the remote";
+  if ((await remoteNames(scene)).includes(value)) return useRemote(scene, value);
+  scene.remoteUrls.push(value);
+  return "the remote";
+}
+
+async function useRemote(scene: Scene, remote: string): Promise<string> {
+  for (const push of [false, true]) {
+    const output = await scene.run({
+      cwd: scene.repository.root,
+      args: ["remote", "get-url", ...(push ? ["--push"] : []), "--all", "--end-of-options", remote],
+      maxStdout: maxSmallOutputBytes,
+      overflow: "fail",
+    });
+    if (output.code !== 0) continue;
+    scene.remoteUrls.push(...output.stdout.toString("utf8").split("\n"));
+  }
+  return remote;
+}
+
+function authenticationFailure(stderr: string, remote: string): MethodError | undefined {
+  const kind = authenticationPhrases.find(([phrase]) => stderr.includes(phrase))?.[1];
+  if (kind === undefined) return undefined;
+  return new MethodError(
+    errorCode.authenticationFailed,
+    kind === "host-key"
+      ? `The SSH host key of ${name(remote)} is not trusted on this machine. Connect once with ssh in a terminal to check it.`
+      : `Git could not sign in to ${name(remote)}. Set up a credential helper or an SSH key that works without a prompt on this machine, then try again.`,
+  );
+}
+
+async function pushFailure(
+  scene: Scene,
+  output: GitOutput,
+  remote: string,
+  ref: string,
+): Promise<MethodError> {
+  const signIn = authenticationFailure(output.stderr, remote);
+  if (signIn !== undefined) return signIn;
+  const summary = pushedRefSummary(output.stdout, ref);
+  if (summary?.startsWith("[remote rejected]")) {
+    const lines = remoteLines(scene, output.stderr);
+    return new MethodError(
+      errorCode.rejected,
+      lines === "" ? "The remote refused the push." : `The remote refused the push:\n${lines}`,
+    );
+  }
+  if (summary?.startsWith("[rejected]")) {
+    return new MethodError(
+      errorCode.rejected,
+      "The remote has commits this branch does not, so it refused the push. Pull first, then push again.",
+    );
+  }
+  // Git runs `pre-push` after it matched the refs and before it sends them, so a failing hook leaves no line for the ref and an exit code of 1; a push that fails before the hook dies with 128. The hook's standard output is Git's.
+  if (output.code === 1 && summary === undefined && (await hookRuns(scene, "pre-push"))) {
+    const hookOutput = [
+      output.stdout.toString("utf8"),
+      ...output.stderr
+        .split("\n")
+        .filter((line) => !line.startsWith("error: failed to push some refs")),
+    ].join("\n");
+    return new MethodError(
+      errorCode.hookFailed,
+      `A Git hook stopped the push: ${message(scene, hookOutput)}`,
+    );
+  }
+  return failed(scene, output.stderr);
+}
+
+function pushedRefSummary(stdout: Buffer, ref: string): string | undefined {
+  for (const line of stdout.toString("utf8").split("\n")) {
+    const [, refs, summary] = line.split("\t");
+    if (refs?.endsWith(`:${ref}`) && summary !== undefined) return summary;
+  }
+  return undefined;
+}
+
+async function hookRuns(scene: Scene, hook: string): Promise<boolean> {
+  const output = await scene.run({
+    cwd: scene.repository.root,
+    args: ["rev-parse", "--git-path", `hooks/${hook}`],
+    maxStdout: maxSmallOutputBytes,
+    overflow: "fail",
+  });
+  const [path] = output.code === 0 ? outputLines(output.stdout, 1) : [];
+  if (path === undefined) return false;
+  try {
+    await access(isAbsolute(path) ? path : join(scene.repository.root, path), constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function remoteLines(scene: Scene, stderr: string): string {
+  const lines: string[] = [];
+  for (const line of stderr.split("\n")) {
+    if (lines.length === maxRemoteLines) break;
+    if (!line.startsWith("remote:")) continue;
+    const text = line.slice("remote:".length).replace(controlCharacters, "").trim();
+    if (text !== "") lines.push(name(message(scene, text)));
+  }
+  return Array.from(lines.join("\n")).slice(0, maxRemoteLinesLength).join("");
+}
+
+const controlCharacters = /\p{Cc}/gu;
+
+function name(text: string): string {
+  return Array.from(text.replace(controlCharacters, "")).slice(0, maxGitNameLength).join("");
+}

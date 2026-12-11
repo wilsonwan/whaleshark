@@ -1,9 +1,13 @@
-import type { Handlers, ServerParts } from "../methods.ts";
-import type { SessionClock } from "../timeline.ts";
+import { errorCode } from "@whaleshark/protocol";
+import { randomUUID } from "node:crypto";
+import { MethodError } from "../method-error.ts";
+import type { Call, Handlers, ServerParts } from "../methods.ts";
+import { systemSessionClock, type SessionClock } from "../timeline.ts";
 import type { EngineProgram } from "./child-engine.ts";
 import { Dictation } from "./dictation.ts";
 import type { DownloadSource } from "./download-source.ts";
 import type { ModelList } from "./models.ts";
+import { Recording } from "./recording.ts";
 
 export interface DictationHandlerOptions {
   list: ModelList;
@@ -21,16 +25,42 @@ export type DictationHandlers = Pick<
   | "dictation.cancelDownload"
   | "dictation.deleteModel"
   | "dictation.resetGpu"
+  | "dictation.begin"
+  | "dictation.audio"
+  | "dictation.finish"
+  | "dictation.cancel"
 >;
+
+function decodePcm(pcm: string): Int16Array {
+  const bytes = Buffer.from(pcm, "base64");
+  const samples = new Int16Array(bytes.length / 2);
+  for (let index = 0; index < samples.length; index++)
+    samples[index] = bytes.readInt16LE(index * 2);
+  return samples;
+}
+
+const streamOf = (id: string) => `dictation:${id}`;
 
 export function createDictationHandlers(
   parts: Pick<ServerParts, "dataDir" | "log" | "onStop">,
   options: DictationHandlerOptions,
-): { dictation: Dictation; handlers: DictationHandlers } {
+): { dictation: Dictation; handlers: DictationHandlers; recording: () => Recording | undefined } {
   const dictation = new Dictation({ ...options, dataDir: parts.dataDir, log: parts.log });
-  parts.onStop(() => dictation.close());
+  const clock = options.clock ?? systemSessionClock;
+  let current: Recording | undefined;
+  parts.onStop(async () => {
+    current?.cancel();
+    await dictation.close();
+  });
+  const owned = (id: string, call: Call): Recording => {
+    if (current?.id !== id || !call.subscriptions().includes(streamOf(id))) {
+      throw new MethodError(errorCode.notFound, `No dictation of this connection has the id ${id}`);
+    }
+    return current;
+  };
   return {
     dictation,
+    recording: () => current,
     handlers: {
       "dictation.subscribe": (_params, call) => {
         call.subscribe(
@@ -57,6 +87,57 @@ export function createDictationHandlers(
       },
       "dictation.resetGpu": () => {
         dictation.resetGpu();
+        return {};
+      },
+      "dictation.begin": (_params, call) => {
+        if (current !== undefined) {
+          throw new MethodError(
+            errorCode.dictationBusy,
+            "A dictation is already running on this machine",
+          );
+        }
+        const next = dictation.nextModel();
+        if (!next.present) {
+          throw new MethodError(errorCode.modelMissing, `The model ${next.name} is not downloaded`);
+        }
+        const id = randomUUID();
+        const stream = streamOf(id);
+        dictation.setDictating(true);
+        const recording = new Recording({
+          id,
+          model: next.offer.id,
+          hold: dictation.open(),
+          clock,
+          models: options.list.models,
+          send: (name, data) => call.sendEvent(name, data),
+          onEnd: () => {
+            current = undefined;
+            dictation.setDictating(false);
+            call.unsubscribe(stream);
+          },
+          log: parts.log,
+        });
+        current = recording;
+        call.subscribe(stream, () => recording.cancel());
+        return { dictation: id, model: next.offer.id, liveText: next.offer.liveText };
+      },
+      "dictation.audio": (params, call) => {
+        const recording = owned(params.dictation, call);
+        if (!recording.accepting) {
+          throw new MethodError(
+            errorCode.notFound,
+            `The dictation ${params.dictation} takes no more audio`,
+          );
+        }
+        recording.audio(params.seq, decodePcm(params.pcm));
+        return {};
+      },
+      "dictation.finish": (params, call) => {
+        owned(params.dictation, call).finish();
+        return {};
+      },
+      "dictation.cancel": (params, call) => {
+        owned(params.dictation, call).cancel();
         return {};
       },
     },
