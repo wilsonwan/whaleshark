@@ -1262,6 +1262,14 @@ const filesRefusals = [
     "The server is reading too many files at once. Try again in a moment.",
   ),
   refusal(705, "timed_out", "The folder took longer than 10 seconds to list."),
+  refusal(706, "superseded", "A newer search replaced this one."),
+  refusal(707, "invalid_params", "The regular expression is not valid."),
+  refusal(
+    708,
+    "timed_out",
+    "The search took longer than 15 seconds. Search in a folder, or make the query longer.",
+  ),
+  refusal(709, "git_failed", "Git could not search this folder."),
 ];
 
 const dictationModel = (
@@ -2258,6 +2266,128 @@ const filesRead = {
   ],
 };
 
+const searchFill = (seed: string, size: number) =>
+  seed.repeat(Math.ceil(size / seed.length)).slice(0, size);
+
+const searchCutEnd = `const items = [${searchFill('"item",', 400)}`.slice(0, 400);
+const searchCutStart = `${searchFill('{"id":1},', 100)}ERR_TIMEOUT${searchFill('{"id":2},', 20)}`;
+const searchCutBoth = `${searchFill('{"id":1},', 100)}ERR_TIMEOUT${searchFill('{"id":2},', 289)}`;
+
+const searchMoreLines = Array.from({ length: 100 }, (_, index) => ({
+  line: index + 1,
+  text: `  log("retry", ${index});`,
+  cut: "none",
+  column: 2,
+  length: 3,
+}));
+
+const searchFullFiles = Array.from({ length: 20 }, (_, file) => ({
+  path: `fixtures/generated/part-${String(file).padStart(2, "0")}.ts`,
+  lines: Array.from({ length: 100 }, (_, index) => ({
+    line: index + 1,
+    text: `export const value${index} = ${file};`,
+    cut: "none",
+    column: 7,
+    length: 5,
+  })),
+  more: 0,
+}));
+
+const filesSearch = {
+  params: [
+    { target: { project: apiId }, query: "todo" },
+    {
+      target: { session: sessionId },
+      query: "todo\\(\\w+\\)",
+      regex: true,
+      caseSensitive: true,
+      path: "src",
+    },
+    { target: { project: apiId }, query: "a(b", path: "docs/notes" },
+  ],
+  result: [
+    {
+      files: [
+        {
+          path: "src/api/client.ts",
+          lines: [
+            {
+              line: 41,
+              text: "    // TODO: retry when the server is busy",
+              cut: "none",
+              column: 7,
+              length: 4,
+            },
+            { line: 88, text: "  const todo = await load();", cut: "none", column: 8, length: 4 },
+          ],
+          more: 0,
+        },
+        {
+          path: "src/server/app.ts",
+          lines: [
+            {
+              line: 7,
+              text: "// todo: read the port from the settings",
+              cut: "none",
+              column: 3,
+              length: 4,
+            },
+          ],
+          more: 0,
+        },
+      ],
+      complete: true,
+      skipped: 0,
+    },
+    {
+      files: [
+        {
+          path: "src/api/client.ts",
+          lines: [
+            {
+              line: 41,
+              text: "    // todo(ada): retry when the server is busy",
+              cut: "none",
+              column: 7,
+              length: null,
+            },
+          ],
+          more: 0,
+        },
+        {
+          path: "src/server/app.ts",
+          lines: [{ line: 12, text: "", cut: "none", column: 0, length: null }],
+          more: 0,
+        },
+      ],
+      complete: true,
+      skipped: 1,
+    },
+    { files: [], complete: true, skipped: 0 },
+    {
+      files: [
+        {
+          path: "dist/bundle.min.js",
+          lines: [
+            { line: 1, text: searchCutEnd, cut: "end", column: 6, length: 5 },
+            { line: 2, text: searchCutStart, cut: "start", column: 100, length: 11 },
+            { line: 3, text: searchCutBoth, cut: "both", column: 100, length: 11 },
+          ],
+          more: 0,
+        },
+      ],
+      complete: true,
+      skipped: 0,
+    },
+    {
+      files: [{ path: "src/api/retry.ts", lines: searchMoreLines, more: 4900 }],
+      complete: true,
+      skipped: 0,
+    },
+    { files: searchFullFiles, complete: false, skipped: 0 },
+  ],
+};
+
 /** Example params and results of each method in the method table. */
 export const methodExamples: Record<
   MethodName,
@@ -2291,6 +2421,7 @@ export const methodExamples: Record<
   "git.push": gitPush,
   "files.list": filesList,
   "files.read": filesRead,
+  "files.search": filesSearch,
   "dictation.subscribe": dictationSubscribe,
   "dictation.configure": dictationConfigure,
   "dictation.download": dictationDownload,

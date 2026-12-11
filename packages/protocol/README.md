@@ -74,6 +74,7 @@ Every message is a JSON object with a string `type`. Unknown fields are ignored 
 | `too_many_attachments`   | A `terminals.attach` when the connection holds 16 transfers or the server holds 256.                                                                                                                                                                                                                                                                                                     |
 | `terminal_busy`          | A `terminals.input` when the terminal already holds 1 MiB of input it has not taken, or a wait on a terminal when the server holds 16.                                                                                                                                                                                                                                                   |
 | `terminal_exited`        | A `terminals.input` or `terminals.resize` for a terminal that is not running, or a `terminals.attach` for a lost one.                                                                                                                                                                                                                                                                    |
+| `superseded`             | A newer `files.search` on the same connection replaced this one.                                                                                                                                                                                                                                                                                                                         |
 
 Every `message` is written for people, and names the folder where there is one.
 
@@ -808,14 +809,14 @@ A client that calls a Git method on a server that does not have it gets `unknown
 
 ## Files
 
-`files.list` and `files.read` browse a working folder and read its files. Neither writes, creates, renames, deletes or locks anything.
+`files.list` and `files.read` browse a working folder and read its files, and `files.search` searches their text. None writes, creates, renames, deletes or locks anything.
 
 ### The root and the paths
 
-Both methods take `target`, as the [Git methods](#the-target) do, with the same refusals: `invalid_params`, `not_found` and `permission_denied`.
+Each method takes `target`, as the [Git methods](#the-target) do, with the same refusals: `invalid_params`, `not_found` and `permission_denied`.
 
 - **The root** is the working folder's real path. Every path in these methods' params and results is relative to the root, with `/` between parts. This differs from the Git methods, whose paths are relative to the repository's top-level folder; the two differ when a project's folder is a subfolder of a repository.
-- A `path` a client sends follows the rules in [Paths](#paths): 1 to 4,096 characters, no NUL, relative, no empty part, no part `.` or `..`, no part named `.git` in any case, no `/` at the end. `files.list` also takes no `path`, for the root. Anything else fails with `invalid_params`, with a message that does not hold the path.
+- A `path` a client sends follows the rules in [Paths](#paths): 1 to 4,096 characters, no NUL, relative, no empty part, no part `.` or `..`, no part named `.git` in any case, no `/` at the end. `files.list` and `files.search` also take no `path`, for the root. Anything else fails with `invalid_params`, with a message that does not hold the path.
 - **Staying inside.** Before anything is read, the server takes the real path of the asked path, following every link, and checks that it is the root or inside it. A real path outside the root, or with a part named `.git` in any case below the root, fails with `outside_folder`. It then opens that real path, without following a link as its last part, and checks the open handle's own real path the same way, so that a folder on the way that became a link after the first check is refused too. A listing reads its entries, their sizes and their links through that handle, not through the path again. This is checked on every call; nothing is remembered between calls.
 
 ### `files.list`
@@ -873,30 +874,79 @@ An entry:
 - **Changes.** The `version`, `size` and every byte of a page come from one open handle. A file replaced between two pages gives the second page another `version`. A file cut below `offset` gives an empty text page with `next` `null`. A read that comes short of `size` ends the page where the bytes ended.
 - **Time.** A read has 10 seconds from its request's arrival, or it fails with `timed_out`. The largest page, 1 MiB of control characters, is about 6 MiB of JSON and fits one frame.
 
+### `files.search`
+
+It searches the text of the files below a folder with Git's own grep, and gives the matching lines grouped by file.
+
+| Param           | Meaning                                                                                 |
+| --------------- | --------------------------------------------------------------------------------------- |
+| `target`        | The working folder.                                                                     |
+| `query`         | The text to find: 1 to 1,000 characters, with no NUL and no line end (`\n` or `\r`).    |
+| `regex`         | `true` for a regular expression in Git's extended syntax. A literal search when absent. |
+| `caseSensitive` | `true` to match case. Case is ignored when absent.                                      |
+| `path`          | The folder to search in, by the rules above. The root when absent.                      |
+
+| Field      | Meaning                                                                                                |
+| ---------- | ------------------------------------------------------------------------------------------------------ |
+| `files`    | The files with matching lines, below, at most 500, in byte order of their paths, as Git gives them.    |
+| `complete` | `false` when the search stopped at a limit below, so that more matches may exist.                      |
+| `skipped`  | How many matching lines were left out because their file's name or the line itself is not valid UTF-8. |
+
+A file:
+
+| Field   | Meaning                                                                                                 |
+| ------- | ------------------------------------------------------------------------------------------------------- |
+| `path`  | The file's path from the root, with `/` between parts.                                                  |
+| `lines` | Its matching lines, in line order, 1 to 100.                                                            |
+| `more`  | How many more matching lines Git reported in this file beyond `lines`, among the lines the server read. |
+
+A line:
+
+| Field    | Meaning                                                                                                                                                  |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `line`   | Its number in the file, from 1.                                                                                                                          |
+| `text`   | The line, or the part of it that holds the first match: 0 to 400 characters. An empty line can match a regular expression.                               |
+| `cut`    | Which ends of the line `text` leaves out: `none`, `start`, `end` or `both`.                                                                              |
+| `column` | Where the first match starts in `text`, in UTF-16 code units from 0, which is how the app's strings count.                                               |
+| `length` | The first match's length in the same units for a search that is not a regular expression, clipped at the end of `text`. `null` for a regular expression. |
+
+- **The text around a match.** A line of at most 400 characters, counted as code points, is sent whole, with `cut` `none`. A longer one is cut to at most 400 characters that start 100 characters before the first match, or at the line's start when the match is nearer than that. `cut` says which ends were cut, and `column` counts from the start of `text`. So a result stays bounded whatever the files hold, such as minified code on one line.
+- **Literal and regular expression.** A literal search finds the query as text, so `a(b` is found as written; with `regex` it fails with `invalid_params`, "The regular expression is not valid.", which holds nothing of the query. The regular expression is Git's extended syntax (`-E`), as the machine's Git has it. When case is ignored, `text.slice(column, column + length)` is the text that matched, which can differ from the query in length for a few characters whose case mapping changes it.
+- **How Git runs it.** The server runs `git rev-parse --is-inside-work-tree --show-prefix` in the folder searched, to learn whether it is in a Git working tree and where in it. Then it runs `git grep` in that folder, with `--untracked` in a working tree, which searches tracked files and untracked files that are not ignored, or with `--no-index --exclude-standard` in any other folder, a bare repository included, which searches every file below it and honours the `.gitignore` files in it. Both go on with `-z -n --column --full-name -I --no-color --threads=4 --no-recurse-submodules`, then `-F` for a literal search or `-E` for a regular expression, `-i` unless `caseSensitive`, and `-e` before the query, so a query is never read as an option. The server takes the part above the root off each path, and puts the searched folder's own path before each path in a plain folder, so that `path` is from the root. The options are set explicitly, so Git's settings of `grep.lineNumber`, `grep.column`, `grep.fullName`, `grep.patternType`, `grep.extendedRegexp`, `color.grep` and `submodule.recurse` change nothing.
+- **What is read.** Git reads only regular files. It skips a link, a named pipe, a socket and a device without opening it, so a search never follows a link out of the root and never waits on a special file. It never reads a `.git` folder. `-I` skips a file Git finds binary, by the NUL test the file read uses. A file whose path holds a part named `.git` in any case, which Git can search in a folder named `.GIT` but the protocol does not allow, is left out and not counted.
+- **Limits.** At most 2,000 lines in all, at most 100 per file and at most 500 files. When one more line, or one more file, would pass one of these, the server stops reading Git's output and `complete` is `false`. Lines past 100 in a file are counted in `more` while the output is still read. The result also stops, with `complete` `false`, when one more line would bring the encoded `files` past 8 MiB, so the largest result is under 9 MiB and fits one frame. Git's standard output is read to 16 MiB; past that Git is ended, the whole records read are used and `complete` is `false`. A line of any length is read only within that limit.
+- **One search per connection.** A connection runs at most one search at a time. A new `files.search` on a connection whose earlier search is still waiting or running ends the earlier one: its Git process group gets `SIGKILL` at once, or its waiting call is dropped, and it fails with `superseded`, "A newer search replaced this one.". Then the new one runs. When the connection closes, its search is ended. A client that searches as the user types needs no cancel method, and no Git process is left.
+- **Time.** A search has 15 seconds from its request's arrival, or it fails with `timed_out`, "The search took longer than 15 seconds. Search in a folder, or make the query longer.", and Git's process group is ended.
+- **Git.** A search is one `git rev-parse` and one `git grep`, within the bounds of 8 Git processes running and 64 waiting over all connections; one more waiting fails with `git_busy`. Without Git, or with a Git older than 2.34.0, it fails with `git_unavailable`, while listing and reading still work. When Git fails, the search fails with `git_failed`, "Git could not search this folder.", which never holds Git's own message.
+
 ### How many run at once
 
-At most 8 `files.list` and `files.read` calls run at once over all connections, and at most 64 wait, within their own time limits. One more fails at once with `files_busy`. The server sends no file event and runs no watcher; a client asks again when it needs to, and `known` makes that cheap for an open file.
+At most 8 `files.list`, `files.read` and `files.search` calls run at once over all connections, and at most 64 wait, within their own time limits. One more fails at once with `files_busy`. A search holds its place only while it opens the folder; Git then runs it within Git's own bounds. The server sends no file event and runs no watcher; a client asks again when it needs to, and `known` makes that cheap for an open file.
 
 ### Errors
 
-| `code`              | When                                                                          |
-| ------------------- | ----------------------------------------------------------------------------- |
-| `not_a_file`        | `files.read` of a folder, a named pipe, a socket or a device.                 |
-| `outside_folder`    | The path's real path leads outside the root, or into a `.git` folder.         |
-| `files_busy`        | 64 files calls are already waiting. The client tries again in a moment.       |
-| `invalid_params`    | The params do not match the schema.                                           |
-| `not_found`         | The project, the session, the working folder or the path does not exist.      |
-| `not_a_folder`      | `files.list` of anything that is not a folder.                                |
-| `permission_denied` | The server cannot enter the working folder, list the folder or read the file. |
-| `timed_out`         | The call was not finished 10 seconds after its request arrived.               |
-| `too_large`         | The reply would not fit in one frame.                                         |
-| `internal`          | The method failed in the server.                                              |
+| `code`              | When                                                                                       |
+| ------------------- | ------------------------------------------------------------------------------------------ |
+| `not_a_file`        | `files.read` of a folder, a named pipe, a socket or a device.                              |
+| `outside_folder`    | The path's real path leads outside the root, or into a `.git` folder.                      |
+| `files_busy`        | 64 files calls are already waiting. The client tries again in a moment.                    |
+| `invalid_params`    | The params do not match the schema, or the regular expression of a search is not valid.    |
+| `not_found`         | The project, the session, the working folder or the path does not exist.                   |
+| `not_a_folder`      | `files.list` or `files.search` of anything that is not a folder.                           |
+| `permission_denied` | The server cannot enter the working folder, list the folder or read the file.              |
+| `timed_out`         | The call was not finished 10 seconds, or for `files.search` 15, after its request arrived. |
+| `superseded`        | A newer `files.search` on the same connection replaced this one.                           |
+| `git_unavailable`   | `files.search` when Git is missing, or older than 2.34.0.                                  |
+| `git_busy`          | `files.search` when 64 Git commands already wait.                                          |
+| `git_failed`        | `files.search` when Git failed for a reason with no code of its own.                       |
+| `too_large`         | The reply would not fit in one frame.                                                      |
+| `internal`          | The method failed in the server.                                                           |
 
 No message holds a path or anything else the client sent.
 
 ### Newer values
 
-`filesListResultSchema` rejects an entry `kind`, a `link.to` or an `ignored` value it does not know, and `filesReadResultSchema` rejects a `content.kind` it does not know. So a server adds such a value only together with a feature flag the client announced, and sends it only on a connection where the flag is in use. Until then, a client that meets one treats the reply as failed. A client that calls a files method on a server that does not have it gets `unknown_method`.
+`filesListResultSchema` rejects an entry `kind`, a `link.to` or an `ignored` value it does not know, `filesReadResultSchema` rejects a `content.kind` it does not know, and `filesSearchResultSchema` rejects a `cut` it does not know. So a server adds such a value only together with a feature flag the client announced, and sends it only on a connection where the flag is in use. Until then, a client that meets one treats the reply as failed. A client that calls a files method on a server that does not have it gets `unknown_method`.
 
 ## Dictation
 
