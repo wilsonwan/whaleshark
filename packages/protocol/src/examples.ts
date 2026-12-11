@@ -1486,6 +1486,135 @@ const dictationRefusals = [
   ),
 ];
 
+const terminal = (fields: Record<string, unknown> = {}) => ({
+  id: "t-4f2a9c1e",
+  target: { session: sessionId },
+  name: "Terminal 1",
+  title: null,
+  folder: "/home/ada/code/api",
+  startedBy: "user",
+  cols: 120,
+  rows: 32,
+  state: "running",
+  offset: 18432,
+  agentInputAt: null,
+  createdAt: 1765451100000,
+  ...fields,
+});
+const runningTerminal = terminal();
+const titledTerminal = terminal({
+  id: "t-8b7d3e50",
+  name: "Terminal 2",
+  title: "vim notes.md",
+  offset: 904,
+});
+const agentTerminal = terminal({
+  id: "t-1c6e0d22",
+  target: { project: apiId },
+  name: "Terminal 1",
+  startedBy: "agent",
+  agentInputAt: 1765451160000,
+  offset: 52,
+});
+const exitedTerminal = terminal({
+  id: "t-9a0b4f63",
+  name: "Terminal 3",
+  state: "exited",
+  exit: { code: 0, signal: null },
+});
+const killedTerminal = terminal({
+  id: "t-2d5c7a18",
+  name: "Terminal 4",
+  state: "exited",
+  exit: { code: null, signal: "SIGKILL" },
+});
+const lostTerminal = terminal({ id: "t-6e3f1b94", name: "Terminal 5", state: "lost", offset: 0 });
+const allTerminals = [
+  runningTerminal,
+  titledTerminal,
+  agentTerminal,
+  exitedTerminal,
+  killedTerminal,
+  lostTerminal,
+];
+
+const terminalsList = {
+  params: [{}, { target: { session: sessionId } }, { target: { project: apiId }, watch: true }],
+  result: [{ terminals: [] }, { terminals: allTerminals }, { terminals: [agentTerminal] }],
+};
+const terminalsCreate = {
+  params: [
+    { target: { session: sessionId }, cols: 120, rows: 32 },
+    { target: { project: apiId }, cols: 20, rows: 5 },
+    { target: { project: apiId }, cols: 400, rows: 200 },
+  ],
+  result: [
+    { terminal: runningTerminal },
+    { terminal: agentTerminal },
+    { terminal: titledTerminal },
+  ],
+};
+const terminalsAttach = {
+  params: [
+    { terminal: "t-4f2a9c1e", transfer: 1 },
+    { terminal: "t-9a0b4f63", transfer: 4294967295 },
+  ],
+  result: [
+    { terminal: runningTerminal, offset: 18432, snapshotBytes: 2310 },
+    { terminal: exitedTerminal, offset: 18432, snapshotBytes: 0 },
+  ],
+};
+const terminalsDetach = { params: [{ transfer: 1 }, { transfer: 4294967295 }], result: [{}] };
+const terminalsInput = {
+  params: [
+    { terminal: "t-4f2a9c1e", data: "ls -la\r" },
+    { terminal: "t-4f2a9c1e", data: "\u0003" },
+    { terminal: "t-4f2a9c1e", data: "echo \u00e9\u4e2d\ud83d\udc0b\r" },
+  ],
+  result: [{}],
+};
+const terminalsResize = {
+  params: [{ terminal: "t-4f2a9c1e", cols: 100, rows: 40 }],
+  result: [{ terminal: terminal({ cols: 100, rows: 40 }) }],
+};
+const terminalsClose = { params: [{ terminal: "t-4f2a9c1e" }], result: [{}] };
+
+const terminalsChanged = [
+  { terminal: runningTerminal },
+  { terminal: titledTerminal },
+  { terminal: agentTerminal },
+  { terminal: exitedTerminal },
+  { terminal: killedTerminal },
+  { terminal: lostTerminal },
+];
+const terminalsRemoved = [{ terminal: "t-4f2a9c1e" }];
+const terminalsResync = [
+  { transfer: 1, offset: 4194304, snapshotBytes: 3072 },
+  { transfer: 4294967295, offset: 9007199254740991, snapshotBytes: 4194304 },
+];
+
+const terminalRefusals = [
+  refusal(
+    700,
+    "terminals_unavailable",
+    "The terminal host did not answer within 10 seconds, so terminals are unavailable",
+  ),
+  refusal(701, "too_many_terminals", "A target holds at most 8 terminals"),
+  refusal(702, "too_many_terminals", "The machine holds at most 32 terminals"),
+  refusal(703, "too_many_attachments", "A connection holds at most 16 open terminal transfers"),
+  refusal(704, "too_many_attachments", "The server holds at most 256 open terminal transfers"),
+  refusal(705, "terminal_busy", "The terminal already holds 1 MiB of input it has not taken"),
+  refusal(706, "terminal_busy", "The server already has 16 waits on terminals"),
+  refusal(707, "terminal_exited", "The terminal has ended, so it takes no input"),
+  refusal(708, "not_found", "The server has no terminal with the id t-0000"),
+  refusal(
+    709,
+    "invalid_params",
+    "Invalid params for terminals.resize at params.cols: Too big: expected number to be <=400",
+  ),
+  refusal(710, "invalid_params", "The transfer 1 is already open on this connection"),
+];
+
 function requests(method: MethodName, firstId: number, params: readonly unknown[]) {
   return params.map((value, index) => ({
     type: "request",
@@ -1554,6 +1683,13 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("dictation.audio", 690, dictationAudio.params),
     ...requests("dictation.finish", 700, dictationFinish.params),
     ...requests("dictation.cancel", 710, dictationCancel.params),
+    ...requests("terminals.list", 720, terminalsList.params),
+    ...requests("terminals.create", 730, terminalsCreate.params),
+    ...requests("terminals.attach", 740, terminalsAttach.params),
+    ...requests("terminals.detach", 750, terminalsDetach.params),
+    ...requests("terminals.input", 760, terminalsInput.params),
+    ...requests("terminals.resize", 770, terminalsResize.params),
+    ...requests("terminals.close", 780, terminalsClose.params),
   ],
   reply: [
     { type: "reply", id: 0, result: {} },
@@ -1588,6 +1724,14 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(690, dictationAudio.result),
     ...replies(700, dictationFinish.result),
     ...replies(710, dictationCancel.result),
+    ...replies(720, terminalsList.result),
+    ...replies(730, terminalsCreate.result),
+    ...replies(740, terminalsAttach.result),
+    ...replies(750, terminalsDetach.result),
+    ...replies(760, terminalsInput.result),
+    ...replies(770, terminalsResize.result),
+    ...replies(780, terminalsClose.result),
+    ...terminalRefusals,
     ...dictationRefusals,
     ...projectRefusals,
     ...sessionRefusals,
@@ -1627,6 +1771,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...dictationText.map((data) => ({ type: "event", name: "dictation.text", data })),
     ...dictationPreview.map((data) => ({ type: "event", name: "dictation.preview", data })),
     ...dictationEnded.map((data) => ({ type: "event", name: "dictation.ended", data })),
+    ...terminalsChanged.map((data) => ({ type: "event", name: "terminals.changed", data })),
+    ...terminalsRemoved.map((data) => ({ type: "event", name: "terminals.removed", data })),
+    ...terminalsResync.map((data) => ({ type: "event", name: "terminals.resync", data })),
   ],
   bye: [
     {
@@ -2188,6 +2335,13 @@ export const methodExamples: Record<
   "dictation.audio": dictationAudio,
   "dictation.finish": dictationFinish,
   "dictation.cancel": dictationCancel,
+  "terminals.list": terminalsList,
+  "terminals.create": terminalsCreate,
+  "terminals.attach": terminalsAttach,
+  "terminals.detach": terminalsDetach,
+  "terminals.input": terminalsInput,
+  "terminals.resize": terminalsResize,
+  "terminals.close": terminalsClose,
 };
 
 /** Example data of each event in the event table. */
@@ -2198,4 +2352,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "dictation.text": dictationText,
   "dictation.preview": dictationPreview,
   "dictation.ended": dictationEnded,
+  "terminals.changed": terminalsChanged,
+  "terminals.removed": terminalsRemoved,
+  "terminals.resync": terminalsResync,
 };

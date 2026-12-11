@@ -149,7 +149,7 @@ describe("rejections", () => {
     ["a zero-length frame", () => concatBytes(afterHello(), header(0))],
     [
       "a 70 KiB frame before the hello",
-      () => concatBytes(preamble, encodeFrame(0x02, new Uint8Array(70 * 1024))),
+      () => concatBytes(preamble, encodeFrame(0x7f, new Uint8Array(70 * 1024))),
     ],
     ["invalid UTF-8", () => concatBytes(afterHello(), encodeFrame(1, Uint8Array.of(0x7b, 0xff)))],
     ["a body that is not an object", () => concatBytes(afterHello(), messageFrame("[]"))],
@@ -215,7 +215,7 @@ describe("rejections", () => {
   test("a 70 KiB frame after the hello is read", async () => {
     const client = await connect();
     client.hello();
-    client.write(encodeFrame(0x02, new Uint8Array(70 * 1024)), ping(2));
+    client.write(encodeFrame(0x7f, new Uint8Array(70 * 1024)), ping(2));
     expect(await client.reply(2)).toEqual({ type: "reply", id: 2, result: {} });
   });
 
@@ -261,7 +261,7 @@ describe("kept open", () => {
 
   test("an unknown frame kind is skipped", async () => {
     const client = await openClient();
-    client.write(encodeFrame(0x02, text.encode("binary")), ping(2));
+    client.write(encodeFrame(0x7f, text.encode("binary")), ping(2));
     expect(await client.reply(2)).toEqual({ type: "reply", id: 2, result: {} });
   });
 
