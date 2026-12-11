@@ -721,13 +721,11 @@ interface Call {
 interface Scenario {
   models?: AgentModel[];
   modelsFail?: boolean;
-  /** Adds the items of a turn that the fake would not otherwise add. */
   afterStop?: (add: (...items: TimelineItem[]) => void) => void;
-  /** A turn that never settles: the text it starts with. */
-  hangOn?: string;
+  hangOnText?: string;
   compactedContext?: number;
-  /** The figure after a compaction reaches the directory after the turn settles. */
-  lateContext?: boolean;
+  contextAfterSettle?: boolean;
+  figureWhileCompacting?: number;
   steerStaysQueued?: boolean;
   uploadFails?: (name: string) => boolean;
 }
@@ -834,7 +832,7 @@ function conversationServer(scenario: Scenario = {}) {
         held.state = "working";
         add(user(text));
         publish(id);
-        if (scenario.hangOn !== undefined && text.startsWith(scenario.hangOn)) return {};
+        if (scenario.hangOnText !== undefined && text.startsWith(scenario.hangOnText)) return {};
         if (text === sleepPrompt) {
           if (++sleepTurns === 1) held.tools = 1;
           add(command());
@@ -861,8 +859,20 @@ function conversationServer(scenario: Scenario = {}) {
       case "sessions.compact":
         if (held) held.state = "working";
         publish(id);
+        if (scenario.figureWhileCompacting !== undefined) {
+          const used = scenario.figureWhileCompacting;
+          setTimeout(() => {
+            if (held) held.context = { used, limit: 200_000 };
+            publish(id);
+          }, 5);
+          setTimeout(() => {
+            add(compaction());
+            finish(id, "done", scenario.compactedContext ?? 4_000);
+          }, 10);
+          return {};
+        }
         add(compaction());
-        if (scenario.lateContext) {
+        if (scenario.contextAfterSettle) {
           finish(id, "done");
           setTimeout(() => {
             if (held) held.context = { used: 4_000, limit: 200_000 };
@@ -1040,7 +1050,7 @@ describe("runConversationChecks", () => {
   });
 
   test("a turn that never settles fails its step, asks the agent to stop, and the next step runs", async () => {
-    const fake = conversationServer({ hangOn: prompts.reply });
+    const fake = conversationServer({ hangOnText: prompts.reply });
     const run = await runConversationChecks(fake.client, fake.view, fixture, probes(), {
       timing: fast,
     });
@@ -1074,13 +1084,23 @@ describe("runConversationChecks", () => {
   });
 
   test("waits for the figure that follows the compaction rather than reading the old one", async () => {
-    const fake = conversationServer({ lateContext: true });
+    const fake = conversationServer({ contextAfterSettle: true });
     const run = await runConversationChecks(fake.client, fake.view, fixture, probes(), {
       timing: fast,
     });
     expect(run.results.find((check) => check.name.startsWith("compaction"))).toMatchObject({
       passed: true,
     });
+  });
+
+  test("compares with the last figure before the compaction ended, not the one at the step's start", async () => {
+    const fake = conversationServer({ figureWhileCompacting: 30_000, compactedContext: 25_000 });
+    const run = await runConversationChecks(fake.client, fake.view, fixture, probes(), {
+      timing: fast,
+    });
+    const compacted = run.results.find((check) => check.name.startsWith("compaction"));
+    expect(compacted?.passed).toBe(true);
+    expect(compacted?.reason).toContain("from 30000 to 25000");
   });
 
   test("a context figure that does not shrink fails the compaction check", async () => {
@@ -1118,7 +1138,7 @@ describe("runConversationChecks", () => {
   });
 
   test("rejects when the view is aborted during a step", async () => {
-    const fake = conversationServer({ hangOn: prompts.reply });
+    const fake = conversationServer({ hangOnText: prompts.reply });
     const running = runConversationChecks(fake.client, fake.view, fixture, probes(), {
       timing: { ...fast, turnMs: 5000 },
     });

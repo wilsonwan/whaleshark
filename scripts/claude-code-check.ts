@@ -1183,7 +1183,6 @@ export interface Report {
   settingSources: ReadonlyMap<string, number>;
   controlRequests: ReadonlyMap<string, number>;
   notes: readonly string[];
-  /** What the conversation steps showed. */
   conversation?: readonly string[];
 }
 
@@ -1274,7 +1273,6 @@ export interface CheckOptions {
   /** The folder the temporary root is made in. The system's when missing. */
   root?: string;
   timing?: Timing;
-  /** What the adapter hands Claude Code, which the report prints. */
   adapter?: { steerPriority: string; interruptOptions: unknown };
 }
 

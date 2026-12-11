@@ -30,7 +30,7 @@ import {
 
 export const sleepPrompt = "Run `sleep 3` three times, one after another, then reply done.";
 export const steerText = "Also reply with the word blue.";
-export const countPrompt = "Write the numbers from 1 to 60, one per line, and nothing else.";
+export const countPrompt = "Write the numbers from 1 to 400, one per line, and nothing else.";
 /** Claude Code runs it itself, with no request to a model. */
 export const localCommand = "/context";
 export const attachmentsPrompt =
@@ -53,9 +53,7 @@ const maxLineLength = 200;
 const activeStates: readonly SessionState[] = ["working", "needs-you"];
 
 export interface ConversationTiming extends Timing {
-  /** How long a stopped session must stay quiet. */
   quietMs: number;
-  /** How long a context figure may take to reach the directory. */
   contextMs: number;
 }
 
@@ -63,17 +61,16 @@ export function conversationTiming(timing: Partial<ConversationTiming> = {}): Co
   return { ...defaultTiming, quietMs: 20_000, contextMs: 30_000, ...timing };
 }
 
-/** The PNG of a `width` by `height` image, from its pixels as RGB bytes. */
 export function encodePng(
   width: number,
   height: number,
-  pixels: Uint8Array,
+  rgbPixels: Uint8Array,
   level?: number,
 ): Buffer {
   const rowBytes = width * 3;
   const raw = Buffer.alloc(height * (rowBytes + 1));
   for (let y = 0; y < height; y++) {
-    raw.set(pixels.subarray(y * rowBytes, (y + 1) * rowBytes), y * (rowBytes + 1) + 1);
+    raw.set(rgbPixels.subarray(y * rowBytes, (y + 1) * rowBytes), y * (rowBytes + 1) + 1);
   }
   const header = Buffer.alloc(13);
   header.writeUInt32BE(width, 0);
@@ -100,7 +97,6 @@ export function redPng(): Buffer {
   return encodePng(2, 2, Buffer.from([255, 0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0]));
 }
 
-/** An image of random pixels, which do not compress, a little under 4.9 MiB, below the server's 5 MiB. */
 export function noisePng(): Buffer {
   const height = Math.floor((imageTargetBytes - 1000) / (imageWidth * 3 + 1));
   return encodePng(imageWidth, height, randomBytes(imageWidth * height * 3), 0);
@@ -125,7 +121,7 @@ export function claudeProjectsFolder(env: NodeJS.ProcessEnv): string {
   return join(env.CLAUDE_CONFIG_DIR ?? join(env.HOME ?? homedir(), ".claude"), "projects");
 }
 
-/** Counts the `.jsonl` files under a folder, reading only, within bounds. A missing folder holds none. */
+/** A missing folder holds none. */
 export async function countSessionFiles(
   root: string,
   bounds: { entries?: number; depth?: number } = {},
@@ -196,11 +192,8 @@ function nameMatches(model: AgentModel, pattern: RegExp): boolean {
 }
 
 export interface PickedModels {
-  /** The listed model that matches haiku. Missing: the session starts on Claude Code's default. */
   cheap: AgentModel | undefined;
-  /** `low` when the cheap model offers it. */
   level: string | undefined;
-  /** The model to switch to: one matching sonnet, else another listed one. */
   other: AgentModel | undefined;
 }
 
@@ -227,7 +220,6 @@ export interface TurnObservation {
   state: SessionState | undefined;
 }
 
-/** The models the `agent` items name, each once, in order. */
 export function namedModels(items: readonly TimelineItem[]): string[] {
   const named = items.flatMap((item) =>
     item.kind === "agent" && item.model !== null ? [item.model] : [],
@@ -469,10 +461,6 @@ export function checkImageSize(
   );
 }
 
-/**
- * Watches the view for the time given and reports what it saw: the items added after `baseline`,
- * and whether the session was working or needing the user at any change.
- */
 export async function observeQuiet(
   view: CheckView,
   ms: number,
@@ -491,7 +479,6 @@ export async function observeQuiet(
 }
 
 export interface ConversationFixture {
-  /** A folder the check made, holding `conversationProjectFiles()`. */
   project: string;
 }
 
@@ -539,16 +526,7 @@ function storedChoice(view: CheckView): StoredChoice | undefined {
     : { model: data.model ?? null, thinkingLevel: data.thinkingLevel ?? null };
 }
 
-function sameContext(a: SessionContext | null | undefined, b: SessionContext | null | undefined) {
-  return a?.used === b?.used && a?.limit === b?.limit;
-}
-
-/**
- * Runs the steps of the issue on the real Claude Code, through the client: the model list, a
- * model switch, a steer, a stop with a steer, the command list and a compaction, attachments with
- * a mention, and the largest image. A step that fails or times out fails its check, and the next
- * step still runs. An abort of the view rejects.
- */
+/** A step that fails or times out fails its check, and the next step still runs. An abort of the view rejects. */
 export async function runConversationChecks(
   client: Client,
   view: CheckView,
@@ -713,19 +691,25 @@ export async function runConversationChecks(
       timing.contextMs,
       () => view.session?.data.context != null,
     );
-    const contextBefore = view.session?.data.context;
+    let contextBefore = view.session?.data.context;
     const { since, seq } = await tools.begun(names.compaction, () =>
       client.call("sessions.compact", { session: sessionId }),
     );
     try {
-      await view.waitFor("the compaction to end", timing.turnMs, tools.settledAfter(seq));
-      await view.waitFor(
-        "a new context figure",
-        timing.contextMs,
-        () =>
-          view.session?.data.context != null &&
-          !sameContext(view.session.data.context, contextBefore),
-      );
+      const settled = tools.settledAfter(seq);
+      await view.waitFor("the compaction to end", timing.turnMs, () => {
+        const ended = view
+          .itemsAfter(since)
+          .some((item) => item.kind === "compaction" && item.status !== "running");
+        if (!ended) contextBefore = view.session?.data.context;
+        return settled();
+      });
+      await view
+        .waitFor("a smaller context figure", timing.contextMs, () => {
+          const context = view.session?.data.context;
+          return context != null && contextBefore != null && context.used < contextBefore.used;
+        })
+        .catch(rethrowAbort);
     } catch (error) {
       if (view.aborted) throw error;
       await tools.recover(seq);
