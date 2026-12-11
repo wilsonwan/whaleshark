@@ -1,14 +1,19 @@
+import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { parseArgs } from "node:util";
 import { Dictation } from "../apps/server/src/dictation/dictation.ts";
 import { modelList } from "../apps/server/src/dictation/models.ts";
+import { serverArgs } from "../apps/server/src/paths.ts";
 import {
+  ClientConnection,
   dictationDevices,
   type DictationDevice,
   type DictationState,
+  type KnownEvent,
 } from "../packages/protocol/src/index.ts";
 
 /** `samples/jfk.wav` of `ggml-org/whisper.cpp`, pinned to a commit of 2026-12-11. */
@@ -24,10 +29,21 @@ const sampleRate = 16000;
 const previewStepSamples = (sampleRate * 200) / 1000;
 const liveTextModel = "parakeet-unified-en";
 
+export const dictateRequiredWords = 30;
+const dictateChunkSamples = (sampleRate * 200) / 1000;
+const dictateSilenceSamples = 2 * sampleRate;
+/** The most chunks a client keeps without a reply. */
+export const maxChunksWithoutReply = 10;
+const serverStopMs = 15_000;
+const downloadWaitMs = 60 * 60_000;
+const endWaitMs = 5 * 60_000;
+
 export interface CheckArgs {
   data: string | undefined;
   device: DictationDevice;
   model: string;
+  /** Dictate to a real server on `data`, over the connection, instead of calling the engine. */
+  dictate: boolean;
 }
 
 /** Reads the command line, or returns a message for people when it is wrong. */
@@ -40,6 +56,7 @@ export function parseCheckArgs(args: readonly string[]): CheckArgs | string {
         data: { type: "string" },
         device: { type: "string", default: "auto" },
         model: { type: "string", default: modelList.models[0]?.id ?? "" },
+        dictate: { type: "boolean", default: false },
       },
       strict: true,
     }));
@@ -53,10 +70,14 @@ export function parseCheckArgs(args: readonly string[]): CheckArgs | string {
   if (!modelList.models.some((entry) => entry.id === values.model)) {
     return `--model is one of ${modelList.models.map((entry) => entry.id).join(", ")}`;
   }
+  if (values.dictate && values.data === undefined) {
+    return "--dictate needs --data, the data folder the server runs on";
+  }
   return {
     data: values.data === undefined ? undefined : resolve(values.data),
     device,
     model: values.model,
+    dictate: values.dictate,
   };
 }
 
@@ -159,6 +180,278 @@ function waitForDownload(dictation: Dictation, id: string, out: (line: string) =
   });
 }
 
+/** The clip, 2 seconds of silence and the clip again. */
+export function dictateAudio(clip: Int16Array): Int16Array {
+  const audio = new Int16Array(clip.length * 2 + dictateSilenceSamples);
+  audio.set(clip, 0);
+  audio.set(clip, clip.length + dictateSilenceSamples);
+  return audio;
+}
+
+/** Calls that keep at most `max` of them without a reply. */
+export class ReplyWindow {
+  #max: number;
+  #open = new Set<Promise<void>>();
+  #failure: { error: unknown } | undefined;
+
+  constructor(max: number) {
+    this.#max = max;
+  }
+
+  /**
+   * Starts `call` once fewer than `max` calls wait for a reply. It throws what the first call
+   * that failed threw.
+   */
+  async send(call: () => Promise<unknown>): Promise<void> {
+    while (this.#open.size >= this.#max) await Promise.race(this.#open);
+    this.#throwFailure();
+    const tracked = call().then(
+      () => {},
+      (error: unknown) => {
+        this.#failure ??= { error };
+      },
+    );
+    this.#open.add(tracked);
+    void tracked.then(() => this.#open.delete(tracked));
+  }
+
+  /** Resolves once every call has its reply, and throws what the first call that failed threw. */
+  async drain(): Promise<void> {
+    await Promise.all(this.#open);
+    this.#throwFailure();
+  }
+
+  get waiting(): number {
+    return this.#open.size;
+  }
+
+  #throwFailure(): void {
+    if (this.#failure) throw this.#failure.error;
+  }
+}
+
+export interface HeardText {
+  piece: number;
+  text: string;
+  /** Milliseconds from the first chunk to the event. */
+  atMs: number;
+}
+
+export interface DictateOutcome {
+  texts: readonly HeardText[];
+  /** Milliseconds from the first chunk to the moment the finish was sent. */
+  finishSentMs: number;
+  endedReason: string | undefined;
+}
+
+export interface DictateVerdict {
+  passed: boolean;
+  matched: number;
+  total: number;
+  /** The texts that arrived before the finish was sent. */
+  early: number;
+}
+
+/**
+ * The dictation passes when it ended as finished, the texts joined hold at least 30 of the 44
+ * words spoken, and at least one text arrived before the finish was sent.
+ */
+export function judgeDictation(outcome: DictateOutcome): DictateVerdict {
+  const spoken = `${sampleClip.text} ${sampleClip.text}`;
+  const matched = matchedWords(spoken, outcome.texts.map((heard) => heard.text).join(" "));
+  const early = outcome.texts.filter((heard) => heard.atMs < outcome.finishSentMs).length;
+  return {
+    passed: outcome.endedReason === "finished" && matched >= dictateRequiredWords && early >= 1,
+    matched,
+    total: words(spoken).length,
+    early,
+  };
+}
+
+function waitMs(ms: number): Promise<void> {
+  return ms > 0 ? new Promise((done) => setTimeout(done, ms)) : Promise.resolve();
+}
+
+/** What the dictation check runs on. The real server and the real sample clip unless a test says. */
+export interface DictateDeps {
+  /** The Node arguments that start the server on a data folder. */
+  serverArgs: (dataDir: string) => string[];
+  env?: NodeJS.ProcessEnv;
+  clip: () => Promise<Int16Array>;
+  /** The time between two chunks: 200 ms, the time the chunk takes to say. */
+  chunkMs: number;
+}
+
+const realDictateDeps: DictateDeps = {
+  serverArgs: (dataDir) => serverArgs(["run", "--data-dir", dataDir]),
+  clip: async () => readWav(await fetchClip()),
+  chunkMs: 200,
+};
+
+/** Starts the server on a data folder, and resolves with its socket path once it listens. */
+function startServer(
+  dataDir: string,
+  deps: DictateDeps,
+  out: (line: string) => void,
+): { child: ChildProcess; listening: Promise<string> } {
+  const child = spawn(process.execPath, deps.serverArgs(dataDir), {
+    stdio: ["ignore", "pipe", "pipe"],
+    ...(deps.env ? { env: deps.env } : {}),
+  });
+  const listening = new Promise<string>((resolveListening, reject) => {
+    let pending = "";
+    const onText = (text: string) => {
+      pending += text;
+      const lines = pending.split("\n");
+      pending = lines.pop() ?? "";
+      for (const line of lines) {
+        out(`server: ${line}`);
+        const match = /^Listening on (.+)$/.exec(line);
+        if (match?.[1]) resolveListening(match[1]);
+      }
+    };
+    for (const stream of [child.stdout, child.stderr])
+      stream.setEncoding("utf8").on("data", onText);
+    child.once("error", reject);
+    child.once("exit", (code, signal) =>
+      reject(new Error(`The server ended before it listened: ${signal ?? `exit code ${code}`}`)),
+    );
+  });
+  listening.catch(() => {});
+  return { child, listening };
+}
+
+async function stopServer(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise<void>((done) => child.once("exit", () => done()));
+  child.kill("SIGTERM");
+  const timer = setTimeout(() => child.kill("SIGKILL"), serverStopMs);
+  await exited;
+  clearTimeout(timer);
+}
+
+/**
+ * Dictates the clip, 2 seconds of silence and the clip again to a server on `data`, as a client
+ * over the connection, and returns the exit code.
+ */
+export async function runDictate(
+  parsed: CheckArgs & { data: string },
+  out: (line: string) => void,
+  deps: DictateDeps = realDictateDeps,
+): Promise<number> {
+  const server = startServer(parsed.data, deps, out);
+  try {
+    const socket = connect(await server.listening);
+    socket.on("error", () => {});
+    let state: DictationState | undefined;
+    const texts: HeardText[] = [];
+    let endedReason: string | undefined;
+    let startedAt = performance.now();
+    const listeners = new Set<() => void>();
+    const client = new ClientConnection({
+      app: { name: "whaleshark-dictation-check", version: "0.0.0" },
+      write: (bytes) => {
+        if (!socket.destroyed) socket.write(bytes);
+      },
+      close: () => socket.end(),
+      onEvent: (event: KnownEvent) => {
+        if (event.name === "dictation.changed") state = event.data;
+        if (event.name === "dictation.text") {
+          const atMs = Math.round(performance.now() - startedAt);
+          texts.push({ piece: event.data.piece, text: event.data.text, atMs });
+          out(`Text ${event.data.piece} at ${atMs} ms: ${event.data.text}`);
+        }
+        if (event.name === "dictation.preview") {
+          out(
+            `Preview of piece ${event.data.piece}: ${event.data.committed}|${event.data.tentative}`,
+          );
+        }
+        if (event.name === "dictation.ended") {
+          endedReason = event.data.reason;
+          out(
+            `Ended: ${event.data.reason}${event.data.message === null ? "" : `: ${event.data.message}`}`,
+          );
+        }
+        for (const listener of listeners) listener();
+      },
+      onEnd: () => {
+        for (const listener of listeners) listener();
+      },
+    });
+    socket.on("data", (chunk: Buffer) => client.receive(chunk));
+    socket.once("close", () => client.streamClosed());
+    client.open();
+    await client.ready;
+    const until = (check: () => boolean, ms: number, what: string) =>
+      new Promise<void>((done, reject) => {
+        const test = () => {
+          if (check()) finish();
+          else if (client.end) finish(new Error(`The connection ended before ${what}`));
+        };
+        const finish = (error?: Error) => {
+          clearTimeout(timer);
+          listeners.delete(test);
+          if (error) reject(error);
+          else done();
+        };
+        const timer = setTimeout(() => finish(new Error(`Timed out waiting for ${what}`)), ms);
+        listeners.add(test);
+        test();
+      });
+    state = await client.call("dictation.subscribe", {});
+    await client.call("dictation.configure", { model: parsed.model, device: parsed.device });
+    const ready = () =>
+      state?.models.find((model) => model.id === parsed.model)?.download.state === "ready";
+    if (!ready()) {
+      await client.call("dictation.download", { model: parsed.model });
+      let shown = -1;
+      await until(
+        () => {
+          const download = state?.models.find((model) => model.id === parsed.model)?.download;
+          if (download?.state === "failed") {
+            throw new Error(`The download failed: ${download.code}: ${download.message}`);
+          }
+          if (download?.state === "downloading" && download.total > 0) {
+            const tenth = Math.floor((download.received * 10) / download.total);
+            if (tenth > shown)
+              out(`Downloaded ${(shown = tenth) * 10}% of ${download.total} bytes`);
+          }
+          return ready();
+        },
+        downloadWaitMs,
+        "the download",
+      );
+    }
+    const audio = dictateAudio(await deps.clip());
+    out(`Dictating ${audio.length / sampleRate} seconds of audio in chunks of 200 ms`);
+    const begun = await client.call("dictation.begin", {});
+    out(
+      `Began dictation ${begun.dictation} with the model ${begun.model}; live text: ${begun.liveText}`,
+    );
+    startedAt = performance.now();
+    const window = new ReplyWindow(maxChunksWithoutReply);
+    for (let from = 0, seq = 0; from < audio.length; from += dictateChunkSamples, seq++) {
+      await waitMs(startedAt + seq * deps.chunkMs - performance.now());
+      const chunk = audio.subarray(from, from + dictateChunkSamples);
+      const pcm = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength).toString("base64");
+      await window.send(() =>
+        client.call("dictation.audio", { dictation: begun.dictation, seq, pcm }),
+      );
+    }
+    await window.drain();
+    const finishSentMs = Math.round(performance.now() - startedAt);
+    await client.call("dictation.finish", { dictation: begun.dictation });
+    await until(() => endedReason !== undefined, endWaitMs, "the dictation to end");
+    const verdict = judgeDictation({ texts, finishSentMs, endedReason });
+    out(`Finish sent at ${finishSentMs} ms; ${verdict.early} texts arrived before it`);
+    out(`Matched ${verdict.matched} of ${verdict.total} words; ${dictateRequiredWords} are needed`);
+    client.close();
+    return verdict.passed ? 0 : 1;
+  } finally {
+    await stopServer(server.child);
+  }
+}
+
 /**
  * Runs the check on the sample clip and returns the exit code.
  */
@@ -170,6 +463,15 @@ export async function runDictationCheck(
   if (typeof parsed === "string") {
     out(parsed);
     return 2;
+  }
+  if (parsed.dictate && parsed.data !== undefined) {
+    out(`Data folder: ${parsed.data}`);
+    try {
+      return await runDictate({ ...parsed, data: parsed.data }, out);
+    } catch (error) {
+      out(`The check failed: ${error instanceof Error ? error.message : String(error)}`);
+      return 1;
+    }
   }
   const dataDir = parsed.data ?? (await mkdtemp(join(tmpdir(), "whaleshark-dictation-")));
   out(`Data folder: ${dataDir}`);
