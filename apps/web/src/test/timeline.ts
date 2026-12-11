@@ -7,6 +7,7 @@ import type {
   TurnEnd,
   UserMessage,
 } from "../timeline/model";
+import type { TimelineListener } from "../sessions/data";
 import { T0 } from "./sessions";
 
 /*
@@ -69,5 +70,15 @@ export function toolItem(
     status,
     duration: status === "running" ? null : 400,
     ...fields,
+  };
+}
+
+/** A timeline listener that takes items and fails the test on a reload. */
+export function itemListener(item: (item: TimelineItem) => void): TimelineListener {
+  return {
+    item,
+    reload: () => {
+      throw new Error("Unexpected reload");
+    },
   };
 }

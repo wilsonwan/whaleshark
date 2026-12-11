@@ -72,7 +72,7 @@ describe("send", () => {
     await vi.advanceTimersByTimeAsync(replyDelay - 1);
     expect(kinds(await timeline())).toEqual(["user"]);
     await vi.advanceTimersByTimeAsync(1);
-    expect(kinds(await timeline())).toEqual(["user", "agent"]);
+    expect(kinds(await timeline())).toEqual(["user", "thinking"]);
   });
 
   test("is ignored while the session works or needs the user", async () => {
@@ -255,22 +255,49 @@ describe("the scripted agent", () => {
     expect(scriptWord("Hello")).toBeNull();
   });
 
-  test("other text gets the default script: paragraphs with code, a read and a command, then done", async () => {
+  test("other text gets the default script: thinking, paragraphs with code, a read and a command, then done", async () => {
     const { entry, timeline } = await reply("Hello");
     const items = await timeline();
-    expect(kinds(items)).toEqual(["user", "agent", "tool", "tool", "agent"]);
-    expect(items[1]).toMatchObject({ streaming: false, text: expect.stringContaining("```ts") });
+    expect(kinds(items)).toEqual(["user", "thinking", "agent", "tool", "tool", "agent"]);
+    expect(items[1]).toMatchObject({
+      streaming: false,
+      text: expect.stringContaining("**First**"),
+    });
+    expect(items[2]).toMatchObject({ streaming: false, text: expect.stringContaining("```ts") });
     expect(items.filter((item) => item.kind === "tool").map((item) => item.tool.kind)).toEqual([
       "read",
       "command",
     ]);
-    expect(items[3]).toMatchObject({ status: "done", tool: { exitCode: 0 } });
+    expect(items[4]).toMatchObject({ status: "done", tool: { exitCode: 0 } });
     expect(entry()?.state).toBe("done");
+  });
+
+  test("the default script's thinking streams, and finishes before the reply starts", async () => {
+    const { source, timeline } = setUp();
+    const thinking = async () => {
+      const item = (await timeline())[1];
+      if (item?.kind !== "thinking") throw new Error("No thinking");
+      return item;
+    };
+    await source.send("a", "Hello");
+    await vi.advanceTimersByTimeAsync(replyDelay);
+    const first = await thinking();
+    expect(first.streaming).toBe(true);
+    await vi.advanceTimersByTimeAsync(80);
+    expect((await thinking()).text.length).toBeGreaterThan(first.text.length);
+    let items = await timeline();
+    while (items.length < 3) {
+      await vi.advanceTimersByTimeAsync(40);
+      items = await timeline();
+    }
+    expect(kinds(items)).toEqual(["user", "thinking", "agent"]);
+    expect(items[1]).toMatchObject({ streaming: false });
+    expect(items[2]).toMatchObject({ streaming: true });
   });
 
   test("the reply's author is the last agent message's, or Mock agent", async () => {
     const fresh = await reply("Hello");
-    expect((await fresh.timeline())[1]).toMatchObject(defaultAuthor);
+    expect((await fresh.timeline())[2]).toMatchObject({ kind: "agent", ...defaultAuthor });
     const { source, timeline } = setUp(undefined, [
       {
         id: "x",

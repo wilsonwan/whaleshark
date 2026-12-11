@@ -23,6 +23,7 @@ import { cx, disabledLook } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
 import { RadioGroup } from "../ui/RadioGroup";
+import { Revealed } from "../ui/Revealed";
 import {
   requestLabels,
   requestTitle,
@@ -107,7 +108,9 @@ function FileDiff({ change }: { change: FileChange }) {
   return (
     <div className="min-w-0 overflow-hidden rounded-lg border border-line bg-elevated">
       <div className="flex min-h-8 min-w-0 items-center gap-2 border-b border-line bg-surface px-3 py-1">
-        <span className="min-w-0 flex-1 font-code text-code wrap-anywhere">{path}</span>
+        <span className="min-w-0 flex-1 font-code text-code wrap-anywhere">
+          <Revealed text={path} />
+        </span>
         {counts ? (
           <span className="flex shrink-0 gap-1.5 font-code text-code">
             <span className="text-diff-add-fg">+{count(counts.added)}</span>
@@ -130,7 +133,11 @@ function ApprovalBody({ details, answering }: { details: ApprovalDetails; answer
   let body: ReactNode;
   switch (subject.kind) {
     case "command":
-      body = <pre className={codeBox}>{subject.command}</pre>;
+      body = (
+        <pre className={codeBox}>
+          <Revealed text={subject.command} />
+        </pre>
+      );
       break;
     case "edit":
       body = (
@@ -144,8 +151,12 @@ function ApprovalBody({ details, answering }: { details: ApprovalDetails; answer
     case "tool":
       body = (
         <div className="flex flex-col gap-1.5">
-          <p className="text-ui font-semibold wrap-anywhere">{subject.name}</p>
-          <pre className={codeBox}>{subject.input}</pre>
+          <p className="text-ui font-semibold wrap-anywhere">
+            <Revealed text={subject.name} />
+          </p>
+          <pre className={codeBox}>
+            <Revealed text={subject.input} />
+          </pre>
         </div>
       );
       break;

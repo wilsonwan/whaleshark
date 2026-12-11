@@ -1,0 +1,129 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, test } from "vite-plus/test";
+import { lockfileLines, addedFile } from "../sessions/sample-tools";
+import { T0 } from "../test/sessions";
+import { toolItem } from "../test/timeline";
+import { TimelineEntry } from "./Items";
+import type { Thinking, TimelineItem } from "./model";
+
+function draw(item: TimelineItem) {
+  return render(<TimelineEntry item={item} header={false} now={T0} />);
+}
+
+function thinking(fields: Partial<Thinking> = {}): Thinking {
+  return {
+    id: "t1",
+    kind: "thinking",
+    seq: 1,
+    rev: 1,
+    time: T0,
+    text: "First I read **the loop**",
+    streaming: false,
+    ...fields,
+  };
+}
+
+describe("thinking", () => {
+  test('while it streams, the line says "Thinking" by a spinner; after, "Thought" by a lightbulb', () => {
+    const { rerender } = draw(thinking({ streaming: true }));
+    const button = screen.getByRole("button", { name: "Thinking" });
+    expect(button.textContent).toBe("Thinking");
+    expect(button.querySelector('[data-status="running"]')!.getAttribute("class")).toContain(
+      "animate-spin",
+    );
+    rerender(<TimelineEntry item={thinking({ rev: 2 })} header={false} now={T0} />);
+    const done = screen.getByRole("button", { name: "Thought" });
+    expect(done.textContent).toBe("Thought");
+    expect(done.querySelector('[data-status="running"]')).toBeNull();
+    expect(done.querySelector("svg.lucide-lightbulb")).not.toBeNull();
+  });
+
+  test("opens to show its text as Markdown, grows in place while open, and closes", async () => {
+    const user = userEvent.setup();
+    const { rerender } = draw(thinking({ streaming: true }));
+    const button = screen.getByRole("button", { name: "Thinking" });
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector("[data-thinking]")).toBeNull();
+    await user.click(button);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    const text = document.querySelector("[data-thinking]")!;
+    expect(text.querySelector("strong")?.textContent).toBe("the loop");
+    rerender(
+      <TimelineEntry
+        item={thinking({
+          rev: 2,
+          streaming: true,
+          text: "First I read **the loop**, then the tests",
+        })}
+        header={false}
+        now={T0}
+      />,
+    );
+    expect(document.querySelector("[data-thinking]")!.textContent).toContain("then the tests");
+    expect(screen.getByRole("button", { name: "Thinking" }).textContent).toBe("Thinking");
+    await user.click(screen.getByRole("button", { name: "Thinking" }));
+    expect(document.querySelector("[data-thinking]")).toBeNull();
+  });
+
+  test("thinking with no text is not a button, and keeps its name", () => {
+    draw(thinking({ text: "" }));
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.getByRole("article").textContent).toContain("Thought");
+  });
+});
+
+describe("an item this app cannot show", () => {
+  test("holds its place with one line that says it needs a newer app", () => {
+    draw({ id: "x1", kind: "unknown", seq: 4, rev: 4, time: T0 });
+    const entry = document.querySelector('[data-seq="4"]')!;
+    expect(entry.textContent).toBe("This item needs a newer version of the app.");
+    expect(entry.querySelector("svg.lucide-info")).not.toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+});
+
+describe("what the server cut to fit", () => {
+  test('output whose start was dropped begins with "Earlier output not shown", once', async () => {
+    const user = userEvent.setup();
+    const long = Array.from({ length: 2100 }, (_, index) => `line ${index}`).join("\n");
+    for (const output of ["the end", long]) {
+      const { unmount } = draw(
+        toolItem(1, {
+          kind: "command",
+          command: "make",
+          output,
+          outputTruncated: true,
+          exitCode: 0,
+        }),
+      );
+      await user.click(screen.getByRole("button"));
+      const details = screen.getByRole("region", { name: "Details" });
+      expect(within(details).getAllByText("Earlier output not shown")).toHaveLength(1);
+      unmount();
+    }
+    draw(toolItem(2, { kind: "command", command: "make", output: "the end", exitCode: 0 }));
+    await user.click(screen.getByRole("button"));
+    expect(screen.queryByText("Earlier output not shown")).toBeNull();
+  });
+
+  test("a diff's closing note counts the lines the server dropped with those it does not show", async () => {
+    const user = userEvent.setup();
+    const short = { ...addedFile("a.txt", ["one", "two"]), linesOmitted: 1240 };
+    const long = { ...addedFile("pnpm-lock.yaml", lockfileLines(2100)), linesOmitted: 1240 };
+    draw(toolItem(1, { kind: "edit", changes: [short, long] }));
+    expect(screen.getByText("1,240 lines not shown")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Show 1,980 more lines" }));
+    expect(screen.getByText("1,340 lines not shown")).toBeTruthy();
+  });
+
+  test('an edit whose changes were dropped ends with "N more files not shown"', () => {
+    const change = addedFile("a.txt", ["one"]);
+    const { unmount } = draw(toolItem(1, { kind: "edit", changes: [change], changesOmitted: 3 }));
+    const edit = screen.getByRole("article", { name: "Edited 1 file" });
+    expect(edit.lastElementChild!.textContent).toBe("3 more files not shown");
+    unmount();
+    draw(toolItem(1, { kind: "edit", changes: [change], changesOmitted: 1 }));
+    expect(screen.getByText("1 more file not shown")).toBeTruthy();
+  });
+});

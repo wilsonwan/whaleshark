@@ -9,7 +9,7 @@ import {
   removeIsolatedEnvironment,
   withTimeout,
 } from "../apps/server/src/test-support.ts";
-import { runSmoke, smokeProjectName, type SignalSource } from "./smoke-server.ts";
+import { runSmoke, smokeProjectName, smokeSessionName, type SignalSource } from "./smoke-server.ts";
 
 let root: string;
 let signals: EventEmitter & SignalSource;
@@ -30,13 +30,14 @@ const options = () => ({
 });
 
 test("runs the check against a listening server, stops it and removes the folders", async () => {
-  const code = await runSmoke(async ({ dataDir, userData, home, project }) => {
+  const code = await runSmoke(async ({ dataDir, userData, home, project, session }) => {
     expect(readdirSync(root).sort()).toEqual(
       [dataDir, userData, home].map((folder) => folder.slice(root.length + 1)).sort(),
     );
-    // The home folder holds only the empty smoke-project folder, outside the data folder.
     expect(project).toBe(join(home, smokeProjectName));
-    expect(readdirSync(home)).toEqual([smokeProjectName]);
+    expect(session).toBe(join(home, smokeSessionName));
+    expect(readdirSync(home).sort()).toEqual([smokeProjectName, smokeSessionName]);
+    expect(readdirSync(session)).toEqual([]);
     expect(statSync(project).isDirectory()).toBe(true);
     expect(readdirSync(project)).toEqual([]);
     expect(project.startsWith(`${dataDir}/`)).toBe(false);
@@ -46,7 +47,7 @@ test("runs the check against a listening server, stops it and removes the folder
     expect(listed).toMatchObject({
       path: realpathSync(home),
       home: realpathSync(home),
-      entries: [{ name: smokeProjectName }],
+      entries: [{ name: smokeProjectName }, { name: smokeSessionName }],
     });
     expect(isolatedEnvironment().HOME).not.toBe(home);
     client.close();
@@ -56,6 +57,24 @@ test("runs the check against a listening server, stops it and removes the folder
   expect(reports).toEqual([]);
   expect(readdirSync(root)).toEqual([]);
   expect(signals.listenerCount("SIGINT") + signals.listenerCount("SIGTERM")).toBe(0);
+}, 30_000);
+
+test("adds the smoke-session folder as a project and starts a fake session in it", async () => {
+  const code = await runSmoke(async ({ dataDir, session }) => {
+    const client = await connectProtocolClient(join(dataDir, "server.sock"));
+    const { entities } = await client.client.call("directory.subscribe", {});
+    const projects = entities.filter((entity) => entity.kind === "project");
+    expect(projects).toHaveLength(1);
+    expect(projects[0]).toMatchObject({ data: { name: smokeSessionName } });
+    const sessions = entities.filter((entity) => entity.kind === "session");
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]).toMatchObject({ data: { project: projects[0]!.id, agent: "fake" } });
+    expect(session.endsWith(`/${smokeSessionName}`)).toBe(true);
+    client.close();
+    return 0;
+  }, options());
+  expect(code).toBe(0);
+  expect(reports).toEqual([]);
 }, 30_000);
 
 test("passes on the check's failure, and still stops the server and removes the folders", async () => {

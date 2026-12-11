@@ -1,14 +1,21 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { connect } from "node:net";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
-import { serverArgs } from "../apps/server/src/paths.ts";
+import { fileURLToPath } from "node:url";
+import { ClientConnection } from "../packages/protocol/src/index.ts";
+
+const testEntryPath = fileURLToPath(new URL("../apps/server/src/test-entry.ts", import.meta.url));
 
 /** How long the server has to start listening. */
 export const listenTimeoutMs = 30_000;
 
 /** The name of the folder the smoke check adds as a project. */
 export const smokeProjectName = "smoke-project";
+
+/** The name of the folder the smoke run adds as a project and starts a session in. */
+export const smokeSessionName = "smoke-session";
 
 /** The temporary folders of one smoke run. */
 export interface SmokeFolders {
@@ -20,6 +27,8 @@ export interface SmokeFolders {
   home: string;
   /** A folder named `smoke-project` in the home folder, for the check to add as a project. */
   project: string;
+  /** A folder named `smoke-session` in the home folder: a project with one session. */
+  session: string;
 }
 
 /** Where the stop signals come from: the process, or a stand-in in tests. */
@@ -41,11 +50,47 @@ export interface SmokeOptions {
 const stopSignals = ["SIGINT", "SIGTERM"] as const;
 
 /**
+  Adds the folder as a project, starts a session of the agent `fake` in it, and resolves with
+  the session's id.
+*/
+export async function seedSession(dataDir: string, folder: string): Promise<string> {
+  const socket = connect(join(dataDir, "server.sock"));
+  const client = new ClientConnection({
+    app: { name: "smoke", version: "0.0.0" },
+    write: (bytes) => {
+      if (!socket.destroyed) socket.write(bytes);
+    },
+    close: () => socket.end(),
+  });
+  socket.on("data", (chunk: Buffer) => client.receive(chunk));
+  socket.once("close", () => client.streamClosed());
+  const failed = new Promise<never>((_resolve, reject) => socket.once("error", reject));
+  socket.once("connect", () => client.open());
+  try {
+    return await Promise.race([
+      (async () => {
+        await client.ready;
+        const { project } = await client.call("projects.add", { path: folder });
+        const { session } = await client.call("sessions.start", {
+          project: project.id,
+          agent: "fake",
+        });
+        return session.id;
+      })(),
+      failed,
+    ]);
+  } finally {
+    client.close();
+    socket.destroy();
+  }
+}
+
+/**
   Runs a check against a server from this checkout. It makes the temporary folders: the data
-  folder, the app's user data folder, and a home folder for the server that holds only a folder
-  named `smoke-project`, for the check to add as a project. It starts
-  `run --data-dir <folder>` on this Node, waits until the server logs that it listens, and runs
-  the check. Then it stops the server with SIGTERM and removes the folders, whether the check
+  folder, the app's user data folder, and a home folder for the server that holds only the folders
+  `smoke-project`, for the check to add as a project, and `smoke-session`, a project with a
+  session of the fake agent when the check runs. It starts `run --data-dir <folder>` on this
+  Node, waits until the server logs that it listens, and runs the check. Then it stops the server with SIGTERM and removes the folders, whether the check
   passed or failed. A SIGINT or SIGTERM at any point stops the server, lets the check end, and
   removes the folders too; the run then resolves with 128 plus the signal's number. Otherwise it
   resolves with the check's exit code, or 1 when the server did not start or exited with a code
@@ -89,13 +134,18 @@ export async function runSmoke(
     folders.push(home);
     const project = join(home, smokeProjectName);
     await mkdir(project);
+    const session = join(home, smokeSessionName);
+    await mkdir(session);
     if (interrupted) return interruptedCode();
 
-    const server = spawn(process.execPath, serverArgs(["run", "--data-dir", dataDir]), {
-      // The server's home is the temporary one, never the home of whoever runs the check.
-      env: { ...(options.env ?? process.env), HOME: home },
-      stdio: ["ignore", "ignore", "pipe"],
-    });
+    const server = spawn(
+      process.execPath,
+      ["--disable-sigusr1", testEntryPath, "sessions", "run", "--data-dir", dataDir],
+      {
+        env: { ...(options.env ?? process.env), HOME: home },
+        stdio: ["ignore", "ignore", "pipe"],
+      },
+    );
     child = server;
     running = true;
     server.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
@@ -128,7 +178,13 @@ export async function runSmoke(
     });
     if (interrupted) return interruptedCode();
     if (!listening) return fail("The server did not start listening");
-    const result = await check({ dataDir, userData, home, project });
+    try {
+      await seedSession(dataDir, session);
+    } catch (error) {
+      return fail(`Starting the smoke session failed: ${String(error)}`);
+    }
+    if (interrupted) return interruptedCode();
+    const result = await check({ dataDir, userData, home, project, session });
     if (running) server.kill("SIGTERM");
     const { code, signal } = await exited;
     if (interrupted) return interruptedCode();

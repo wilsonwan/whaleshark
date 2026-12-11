@@ -12,6 +12,7 @@ export interface FeedView {
   timeline: HeldTimeline;
   /** Whether a page of older items is being fetched. */
   loadingOlder: boolean;
+  reloads: number;
 }
 
 export interface Feed {
@@ -75,7 +76,7 @@ export function openFeed(
   session: string,
   { announce, frame = animationFrame }: FeedOptions = {},
 ): Feed {
-  let view: FeedView = { timeline: emptyTimeline, loadingOlder: false };
+  let view: FeedView = { timeline: emptyTimeline, loadingOlder: false, reloads: 0 };
   let closed = false;
   let queue: TimelineItem[] = [];
   let cancelFrame: (() => void) | null = null;
@@ -97,16 +98,32 @@ export function openFeed(
     if (announce) for (const text of announcements(before, received)) announce(text);
   }
 
-  const unsubscribe = source.subscribeTimeline(session, (item) => {
-    if (closed) return;
-    queue.push(item);
-    cancelFrame ??= frame(flush);
+  const unsubscribe = source.subscribeTimeline(session, {
+    item(item) {
+      if (closed) return;
+      queue.push(item);
+      cancelFrame ??= frame(flush);
+    },
+    reload(page) {
+      if (closed) return;
+      queue = [];
+      cancelFrame?.();
+      cancelFrame = null;
+      set({
+        timeline: mergeTimeline(emptyTimeline, page.items, page),
+        loadingOlder: false,
+        reloads: view.reloads + 1,
+      });
+    },
   });
 
-  void source.fetchTimeline(session).then((page) => {
-    if (closed) return;
-    set({ ...view, timeline: mergeTimeline(view.timeline, page.items, page) });
-  });
+  source.fetchTimeline(session).then(
+    (page) => {
+      if (closed || view.reloads > 0) return;
+      set({ ...view, timeline: mergeTimeline(view.timeline, page.items, page) });
+    },
+    () => {},
+  );
 
   return {
     getView: () => view,
@@ -120,11 +137,19 @@ export function openFeed(
       const { timeline, loadingOlder } = view;
       if (closed || loadingOlder || !timeline.loaded || !timeline.hasOlder) return;
       set({ ...view, loadingOlder: true });
+      const { reloads } = view;
       source.fetchTimeline(session, timeline.from).then(
         (page) => {
-          set({ timeline: mergeTimeline(view.timeline, page.items, page), loadingOlder: false });
+          if (view.reloads !== reloads) return;
+          set({
+            ...view,
+            timeline: mergeTimeline(view.timeline, page.items, page),
+            loadingOlder: false,
+          });
         },
-        () => set({ ...view, loadingOlder: false }),
+        () => {
+          if (view.reloads === reloads) set({ ...view, loadingOlder: false });
+        },
       );
     },
     close() {

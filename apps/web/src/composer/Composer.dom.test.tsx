@@ -5,6 +5,7 @@ import { createMockSource, type MockOptions } from "../sessions/mock";
 import type { Session } from "../sessions/model";
 import { renderApp } from "../test/app";
 import { needing, project, session } from "../test/sessions";
+import { appFailures, failed, ok } from "../sessions/project-actions";
 import { getDraft } from "./drafts";
 
 /** An agent that answers nothing, so a session stays working until a test changes it. */
@@ -278,5 +279,73 @@ describe("Stop the agent", () => {
     await waitFor(() =>
       expect(source.getState()!.sessions.find((entry) => entry.id === "a")?.state).toBe("stopped"),
     );
+  });
+});
+
+describe("a failed send or stop", () => {
+  const busy = "The session is busy with another turn";
+  const failureLine = () => screen.queryByText(busy);
+
+  function failingSend(source: ReturnType<typeof start>["source"]) {
+    let fail = () => {};
+    vi.spyOn(source, "send").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          fail = () => resolve(failed(busy, "busy"));
+        }),
+    );
+    return () => act(async () => fail());
+  }
+
+  test("shows the message below the field, politely announced, and puts the text back", async () => {
+    const { user, source } = start();
+    const fail = failingSend(source);
+    await open();
+    await user.click(field());
+    await user.keyboard("Hello{Enter}");
+    expect(field().value).toBe("");
+    await fail();
+    const line = failureLine()!;
+    expect(line.className).toContain("text-error");
+    expect(line.className).toContain("text-small");
+    expect(line.closest('[aria-live="polite"]')).not.toBeNull();
+    expect(field().value).toBe("Hello");
+    expect(getDraft("a")).toBe("Hello");
+  });
+
+  test("leaves the text the user typed since, and goes when the user types", async () => {
+    const { user, source } = start();
+    const fail = failingSend(source);
+    await open();
+    await user.click(field());
+    await user.keyboard("Hello{Enter}");
+    await user.keyboard("Other");
+    await fail();
+    expect(failureLine()).not.toBeNull();
+    expect(field().value).toBe("Other");
+    await user.keyboard("!");
+    expect(failureLine()).toBeNull();
+  });
+
+  test("goes when the user sends again", async () => {
+    const { user, source } = start();
+    const fail = failingSend(source);
+    await open();
+    await user.click(field());
+    await user.keyboard("Hello{Enter}");
+    await fail();
+    expect(failureLine()).not.toBeNull();
+    vi.spyOn(source, "send").mockResolvedValue(ok(undefined));
+    await user.keyboard("{Enter}");
+    expect(failureLine()).toBeNull();
+  });
+
+  test("a failed stop shows its message on the same line", async () => {
+    const { user, source } = start([session("a", { state: "working" })]);
+    vi.spyOn(source, "stop").mockResolvedValue(failed(appFailures.not_connected));
+    await open();
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    const line = await screen.findByText(appFailures.not_connected);
+    expect(line.closest('[aria-live="polite"]')).not.toBeNull();
   });
 });

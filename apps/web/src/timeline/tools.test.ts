@@ -144,6 +144,7 @@ describe("details", () => {
     ).toEqual({
       input: "a \\\n b",
       output: null,
+      outputCut: false,
     });
     expect(toolDetails({ kind: "read", path: "a.ts", lines: null })).toBeNull();
     expect(
@@ -154,19 +155,37 @@ describe("details", () => {
     ).toEqual({
       input: "x\nin src",
       output: "src/a.ts:1",
+      outputCut: false,
     });
     expect(toolDetails({ kind: "fetch", url: "https://x", output: "ok" })).toEqual({
       input: "https://x",
       output: "ok",
+      outputCut: false,
     });
     expect(
       toolDetails({ kind: "other", name: "t", summary: null, input: "{}", output: null }),
     ).toEqual({
       input: "{}",
       output: null,
+      outputCut: false,
     });
     expect(
       toolDetails({ kind: "other", name: "t", summary: null, input: "", output: "" }),
     ).toBeNull();
+  });
+
+  test("output whose start the server dropped says so, and only when output shows", () => {
+    const cut = { outputTruncated: true, exitCode: 0 } as const;
+    expect(toolDetails({ kind: "command", command: "make", output: "done", ...cut })).toEqual({
+      input: "make",
+      output: "done",
+      outputCut: true,
+    });
+    expect(
+      toolDetails({ kind: "fetch", url: "https://x", output: "ok", outputTruncated: true }),
+    ).toMatchObject({ outputCut: true });
+    expect(
+      toolDetails({ kind: "command", command: "a \\\n b", output: null, ...cut }),
+    ).toMatchObject({ outputCut: false });
   });
 });
