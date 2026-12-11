@@ -107,8 +107,20 @@ async function recorded(name: string, conversation: string): Promise<unknown[]> 
     conversation,
     resumed: undefined,
     environmentNames: [],
+    started: {
+      mode: "bypassPermissions",
+      settingSources: ["user", "project", "local"],
+      allowDangerouslySkipPermissions: true,
+      permissionPromptTool: "stdio",
+      permissionPrompts: "host",
+      askWhenAutoModeCannotCheck: true,
+    },
+    mode: () => "bypassPermissions",
+    ask: () => Promise.reject(new Error("The script asked")),
+    cancel: async () => {},
+    prompts: () => [],
   };
-  await player.write(init(player));
+  await player.write(init(player, name));
   await standInScripts[name]?.(player);
   return written;
 }
@@ -475,7 +487,8 @@ describe("a turn", () => {
     expect(await turn(client, session, "env")).toBe("done");
     const [, message] = known(await timeline(client, session));
     if (message?.kind !== "agent") throw new Error("expected a message");
-    const [names = "", working = ""] = message.text.split("\ncwd: ");
+    const [names = "", rest = ""] = message.text.split("\ncwd: ");
+    const [working = "", sources = ""] = rest.split("\nsources: ");
     const list = names.split("\n");
     expect(list).toContain("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS");
     expect(list).toContain("WHALESHARK_CANARY");
@@ -484,6 +497,7 @@ describe("a turn", () => {
       expect(list).not.toContain(removed);
     }
     expect(working).toBe(folder);
+    expect(sources).toBe("user, project, local");
     expect(message.text).not.toContain("canary-value-4711");
     expect(server.stderr()).not.toContain("canary-value-4711");
   });
