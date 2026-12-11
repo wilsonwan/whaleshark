@@ -1,0 +1,1049 @@
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import type {
+  ClientConnection,
+  ItemContent,
+  SessionState,
+  TimelineItem,
+} from "../packages/protocol/src/index.ts";
+import type { SignalSource } from "./smoke-server.ts";
+import {
+  checkAgentsList,
+  checkCommand,
+  checkConfigUnchanged,
+  checkResumeAfterRestart,
+  codexConfigPath,
+  contentKey,
+  fetchTimeline,
+  formatCodexReport,
+  hashConfig,
+  judgeProbe,
+  newWord,
+  readCodexRawLog,
+  runCodexCheck,
+  runProbe,
+  tallyCodexDropped,
+  type CodexLogEntry,
+  type CodexTally,
+} from "./codex-check.ts";
+
+let root: string;
+
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "ws-cxt-")));
+});
+
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+let counter = 0;
+const item = (content: ItemContent, id = `i${++counter}`): TimelineItem => ({
+  id,
+  seq: ++counter,
+  rev: ++counter,
+  time: 0,
+  ...content,
+});
+const agent = (text: string, id?: string) =>
+  item({ kind: "agent", author: "Codex", model: null, text, streaming: false }, id);
+const user = (text: string) => item({ kind: "user", text, attachments: [] });
+const command = (exitCode: number | null, status: "done" | "running" | "failed" = "done") =>
+  item({
+    kind: "tool",
+    tool: {
+      kind: "command",
+      command: "cat notes.txt",
+      output: "one",
+      outputTruncated: false,
+      exitCode,
+    },
+    status,
+    duration: null,
+  });
+const failedTurn = () =>
+  item({ kind: "turn-end", outcome: "failed", error: "Not signed in\nmore" });
+
+describe("the configuration file", () => {
+  test("is in CODEX_HOME when it is set, and otherwise in .codex of the home folder", () => {
+    expect(codexConfigPath({ CODEX_HOME: "/a/b", HOME: "/h" })).toBe("/a/b/config.toml");
+    expect(codexConfigPath({ CODEX_HOME: "", HOME: "/h" })).toBe("/h/.codex/config.toml");
+    expect(codexConfigPath({ HOME: "/h" })).toBe("/h/.codex/config.toml");
+  });
+
+  test("a file is hashed by its bytes, a missing one counts as a value, and a file that cannot be read has its own", async () => {
+    const file = join(root, "config.toml");
+    expect(await hashConfig(file)).toBe("absent");
+    writeFileSync(file, "model = 1\n");
+    const first = await hashConfig(file);
+    expect(first).toMatch(/^[0-9a-f]{64}$/);
+    expect(await hashConfig(file)).toBe(first);
+    writeFileSync(file, "model = 2\n");
+    expect(await hashConfig(file)).not.toBe(first);
+    mkdirSync(join(root, "dir"));
+    expect(await hashConfig(join(root, "dir"))).toBe("unreadable: EISDIR");
+  });
+
+  test("an unchanged file passes, and any difference fails and names both values", () => {
+    expect(checkConfigUnchanged("/c", "abc", "abc").passed).toBe(true);
+    expect(checkConfigUnchanged("/c", "absent", "absent").passed).toBe(true);
+    const changed = checkConfigUnchanged("/c", "absent", "abc");
+    expect(changed.passed).toBe(false);
+    expect(changed.reason).toContain("CHANGED");
+    expect(changed.reason).toContain("absent");
+    expect(changed.reason).toContain("abc");
+    expect(checkConfigUnchanged("/c", "abc", "def").passed).toBe(false);
+  });
+});
+
+describe("the judges", () => {
+  const modes = [{ mode: "full-access", enforcedBy: "agent" }];
+
+  test("agents.list passes for Codex ready, with a version and full access only", () => {
+    const result = checkAgentsList([
+      { id: "claudecode", state: "missing", version: null },
+      { id: "codex", state: "ready", version: "0.177.1", permissionModes: modes },
+    ]);
+    expect(result).toEqual({
+      name: "turn 1: agents.list shows Codex",
+      passed: true,
+      reason: "ready, version 0.177.1, full-access enforced by the agent",
+    });
+  });
+
+  test.each([
+    [
+      "no codex",
+      [{ id: "claudecode", state: "ready", version: "1.0.0", permissionModes: modes }],
+      "no codex",
+    ],
+    [
+      "a state that is not ready",
+      [{ id: "codex", state: "signed-out", version: "0.177.1", permissionModes: modes }],
+      "signed-out",
+    ],
+    [
+      "no version",
+      [{ id: "codex", state: "ready", version: null, permissionModes: modes }],
+      "no version",
+    ],
+    ["no modes", [{ id: "codex", state: "ready", version: "0.177.1" }], "full-access only"],
+    [
+      "another mode too",
+      [
+        {
+          id: "codex",
+          state: "ready",
+          version: "0.177.1",
+          permissionModes: [...modes, { mode: "ask", enforcedBy: "agent" }],
+        },
+      ],
+      "full-access only",
+    ],
+    [
+      "a mode enforced by the server",
+      [
+        {
+          id: "codex",
+          state: "ready",
+          version: "0.177.1",
+          permissionModes: [{ mode: "full-access", enforcedBy: "server" }],
+        },
+      ],
+      "full-access only",
+    ],
+  ])("agents.list fails for %s", (_name, agents, text) => {
+    const result = checkAgentsList(agents);
+    expect(result.passed).toBe(false);
+    expect(result.reason).toContain(text);
+  });
+
+  test("a command passes when it is done with exit code 0 and the state is done", () => {
+    expect(checkCommand([command(0), agent("ok")], "done")).toEqual({
+      name: "turn 2: a command",
+      passed: true,
+      reason: "a command item, done, with exit code 0",
+    });
+  });
+
+  test.each([
+    ["no command", [agent("ok")], "done", "no command item"],
+    ["a command that is still running", [command(null, "running")], "done", "running"],
+    ["a command with exit code 1", [command(1)], "done", "exit code 1"],
+    ["a command that failed", [command(0, "failed")], "done", "failed"],
+    ["a turn that did not end done", [command(0)], "error", "the state was error"],
+  ] as const)("a command fails for %s", (_name, items, state, text) => {
+    const result = checkCommand(items, state as SessionState);
+    expect(result.passed).toBe(false);
+    expect(result.reason).toContain(text);
+  });
+
+  test("a failed turn's error is part of the reason", () => {
+    expect(checkCommand([failedTurn()], "error").reason).toContain(
+      "the turn failed: Not signed in",
+    );
+  });
+});
+
+describe("the check after the restart", () => {
+  const earlier = [user("one"), agent("ok", "a1"), command(0), user("two")];
+
+  test("passes when a new agent item holds the new word and nothing is repeated", () => {
+    const after = [...earlier, user("what"), agent(`It was ${newWord}.`)];
+    expect(checkResumeAfterRestart(earlier, after, "done").passed).toBe(true);
+  });
+
+  test("the word counts in any case, but not inside another word", () => {
+    expect(
+      checkResumeAfterRestart(earlier, [...earlier, agent(newWord.toUpperCase())], "done").passed,
+    ).toBe(true);
+    expect(
+      checkResumeAfterRestart(earlier, [...earlier, agent(`${newWord}s`)], "done").passed,
+    ).toBe(false);
+    expect(
+      checkResumeAfterRestart(earlier, [...earlier, agent("another")], "done").reason,
+    ).toContain(`no new agent item holding the word ${newWord}`);
+  });
+
+  test("the word in an earlier item is not the reply", () => {
+    const before = [...earlier, agent(newWord)];
+    expect(checkResumeAfterRestart(before, before, "done").passed).toBe(false);
+  });
+
+  test("fails when an item id is in the timeline twice", () => {
+    const duplicate = earlier[1] as TimelineItem;
+    const result = checkResumeAfterRestart(
+      earlier,
+      [...earlier, duplicate, agent(newWord)],
+      "done",
+    );
+    expect(result.passed).toBe(false);
+    expect(result.reason).toContain("1 timeline item id(s) appear twice");
+  });
+
+  test("fails when the content of an earlier item comes again under a new id", () => {
+    const replayed = agent("ok");
+    const result = checkResumeAfterRestart(earlier, [...earlier, replayed, agent(newWord)], "done");
+    expect(result.passed).toBe(false);
+    expect(result.reason).toContain("1 earlier item content(s) appear again");
+  });
+
+  test("a replayed command or edit is found as well, and the user's own messages are not counted", () => {
+    const again = checkResumeAfterRestart(
+      earlier,
+      [...earlier, command(0), agent(newWord)],
+      "done",
+    );
+    expect(again.reason).toContain("1 earlier item content(s) appear again");
+    const asked = checkResumeAfterRestart(
+      earlier,
+      [...earlier, user("two"), agent(newWord)],
+      "done",
+    );
+    expect(asked.passed).toBe(true);
+  });
+
+  test("fails when the state is not done, naming the turn's error", () => {
+    const result = checkResumeAfterRestart(
+      earlier,
+      [...earlier, failedTurn(), agent(newWord)],
+      "error",
+    );
+    expect(result.passed).toBe(false);
+    expect(result.reason).toContain("the turn failed: Not signed in");
+  });
+
+  test("the content of an item leaves out its envelope", () => {
+    const first = agent("same");
+    const second = agent("same");
+    expect(first.id).not.toBe(second.id);
+    expect(contentKey(first)).toBe(contentKey(second));
+    expect(contentKey(agent("other"))).not.toBe(contentKey(first));
+    expect(contentKey(user("x"))).toBeUndefined();
+    expect(contentKey(failedTurn())).toBeUndefined();
+  });
+});
+
+describe("fetchTimeline", () => {
+  test("reads the pages from the newest back, and gives the items oldest first", async () => {
+    const all = Array.from({ length: 6 }, (_, index) => ({
+      ...agent(`m${index}`),
+      seq: index + 1,
+    }));
+    const asked: unknown[] = [];
+    const client = {
+      call: async (_method: string, params: { before?: number }) => {
+        asked.push(params.before);
+        const below = all.filter((one) => params.before === undefined || one.seq < params.before);
+        const page = below.slice(-2);
+        return { items: page, older: below.length > page.length };
+      },
+    } as unknown as Pick<ClientConnection, "call">;
+    const items = await fetchTimeline(client, "s1");
+    expect(items.map((one) => one.seq)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(asked).toEqual([undefined, 5, 3]);
+  });
+});
+
+describe("the judgement of the probe", () => {
+  test("passes for Codex's own error, and prints its code and message", () => {
+    const result = judgeProbe({
+      kind: "error",
+      code: -32600,
+      message: "no rollout found for thread id 1234",
+    });
+    expect(result.passed).toBe(true);
+    expect(result.reason).toContain("-32600");
+    expect(result.reason).toContain("no rollout found for thread id 1234");
+    expect(result.reason).toContain("begins with");
+    expect(result.reason).toContain(": yes");
+  });
+
+  test("fails for another message, and says it does not begin so", () => {
+    const result = judgeProbe({ kind: "error", code: -32603, message: "thread not found: 1" });
+    expect(result.passed).toBe(false);
+    expect(result.reason).toContain("-32603");
+    expect(result.reason).toContain(": no");
+  });
+
+  test("fails when Codex resumed the thread, or the probe could not ask", () => {
+    expect(judgeProbe({ kind: "resumed" }).passed).toBe(false);
+    expect(judgeProbe({ kind: "failed", reason: "no answer within 30 s" })).toMatchObject({
+      passed: false,
+      reason: "no answer within 30 s",
+    });
+  });
+});
+
+function program(name: string, body: string): string {
+  const path = join(root, name);
+  writeFileSync(path, `#!${process.execPath}\n${body}`);
+  chmodSync(path, 0o755);
+  return path;
+}
+
+describe("the probe", () => {
+  const answerer = (second: string) => `
+const fs = require("node:fs");
+fs.writeFileSync(process.env.PID_FILE, process.pid + "\\n");
+fs.writeFileSync(process.env.ARGS_FILE, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd() }));
+let buffer = "";
+process.stdin.setEncoding("utf8").on("data", (chunk) => {
+  buffer += chunk;
+  for (let end = buffer.indexOf("\\n"); end >= 0; end = buffer.indexOf("\\n")) {
+    const message = JSON.parse(buffer.slice(0, end));
+    buffer = buffer.slice(end + 1);
+    fs.appendFileSync(process.env.LOG_FILE, JSON.stringify(message) + "\\n");
+    if (message.id === 1) process.stdout.write(JSON.stringify({ id: 1, result: {} }) + "\\n");
+    if (message.id === 2) ${second}
+  }
+});
+`;
+  const files = () => ({
+    PID_FILE: join(root, "pid"),
+    ARGS_FILE: join(root, "args"),
+    LOG_FILE: join(root, "log"),
+  });
+  const options = (command: string, extra = {}) => ({
+    command,
+    folder: root,
+    env: { ...process.env, ...files() },
+    timeoutMs: 20_000,
+    ...extra,
+  });
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  test("sends initialize, then initialized, then thread/resume of a thread id that is a UUID, and gives Codex's error", async () => {
+    const command = program(
+      "answers",
+      answerer(
+        `process.stdout.write(JSON.stringify({ id: 2, error: { code: -32600, message: "no rollout found for thread id " + message.params.threadId } }) + "\\n");`,
+      ),
+    );
+    const outcome = await runProbe(options(command));
+    const log = readFileSync(files().LOG_FILE, "utf8")
+      .split("\n")
+      .filter((line) => line !== "")
+      .map(
+        (line) => JSON.parse(line) as Record<string, unknown> & { params?: { threadId?: string } },
+      );
+    expect(log.map((message) => message.method)).toEqual([
+      "initialize",
+      "initialized",
+      "thread/resume",
+    ]);
+    const threadId = log[2]?.params?.threadId ?? "";
+    expect(threadId).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+    expect(outcome).toEqual({
+      kind: "error",
+      code: -32600,
+      message: `no rollout found for thread id ${threadId}`,
+    });
+    expect(JSON.parse(readFileSync(files().ARGS_FILE, "utf8"))).toEqual({
+      args: ["app-server", "--listen", "stdio://"],
+      cwd: root,
+    });
+    expect(log.some((message) => message.method === "thread/start")).toBe(false);
+    const pid = Number(readFileSync(files().PID_FILE, "utf8"));
+    await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 20_000 });
+  });
+
+  test("a thread that is resumed is reported as such", async () => {
+    const command = program(
+      "resumes",
+      answerer(`process.stdout.write(JSON.stringify({ id: 2, result: { thread: {} } }) + "\\n");`),
+    );
+    expect(await runProbe(options(command))).toEqual({ kind: "resumed" });
+  });
+
+  test("a program that never answers fails at the limit, and its process is ended", async () => {
+    const command = program("silent", answerer("{}"));
+    const outcome = await runProbe(options(command, { timeoutMs: 600 }));
+    expect(outcome).toEqual({ kind: "failed", reason: "no answer within 0.6 s" });
+    const pid = Number(readFileSync(files().PID_FILE, "utf8"));
+    await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 20_000 });
+  });
+
+  test("an abort fails it at once, and ends the process", async () => {
+    const command = program("aborted", answerer("{}"));
+    const stop = new AbortController();
+    const pending = runProbe(options(command, { signal: stop.signal }));
+    await vi.waitFor(() => expect(existsSync(files().PID_FILE)).toBe(true), { timeout: 20_000 });
+    stop.abort();
+    expect(await pending).toEqual({ kind: "failed", reason: "the probe was stopped" });
+    const pid = Number(readFileSync(files().PID_FILE, "utf8"));
+    await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 20_000 });
+  });
+
+  test("a program that exits at once fails, and so does one that cannot be started", async () => {
+    const quits = program("quits", "process.exit(3);\n");
+    expect(await runProbe(options(quits))).toEqual({
+      kind: "failed",
+      reason: "the process ended before it answered",
+    });
+    const outcome = await runProbe(options(join(root, "nothing")));
+    expect(outcome.kind).toBe("failed");
+  });
+
+  test("an initialize that fails is reported", async () => {
+    const command = program(
+      "refuses",
+      `process.stdin.once("data", () => process.stdout.write(JSON.stringify({ id: 1, error: { message: "no" } }) + "\\n"));\nprocess.stdin.resume();\n`,
+    );
+    expect(await runProbe(options(command))).toEqual({
+      kind: "failed",
+      reason: "initialize failed",
+    });
+  });
+});
+
+const line = (session: string, text: string) => `2026-01-01T00:00:00.000Z ${session} ${text}`;
+const sentLine = (session: string, message: unknown) =>
+  line(session, `sent: ${JSON.stringify(message)}`);
+
+describe("readCodexRawLog", () => {
+  test("reads what Codex wrote, what the adapter sent, batches, and counts the rest", () => {
+    const file = [
+      sentLine("s1", { id: 1, method: "initialize", params: {} }),
+      line("s1", JSON.stringify({ id: 1, result: {} })),
+      line("s1", "stderr: warning text"),
+      line("s2", JSON.stringify([{ method: "a" }, { method: "b" }, 5])),
+      line(
+        "s1",
+        `${JSON.stringify({ method: "x", params: { pad: "p".repeat(100) } }).slice(0, 50)}…`,
+      ),
+      line("s1", "(a line over 16 MiB was left out)"),
+      line("s1", "junk that is not json"),
+      "garbage",
+      "",
+    ].join("\n");
+    const reading = readCodexRawLog([file]);
+    expect(
+      reading.entries.map(({ session, sent, message }) => [
+        session,
+        sent,
+        message.method ?? "response",
+      ]),
+    ).toEqual([
+      ["s1", true, "initialize"],
+      ["s1", false, "response"],
+      ["s2", false, "a"],
+      ["s2", false, "b"],
+    ]);
+    expect(reading).toMatchObject({ stderrLines: 1, cutEntries: 1, otherEntries: 4 });
+  });
+
+  test("reads the rotated file before the current one, in the order given", () => {
+    const reading = readCodexRawLog([
+      `${line("s1", '{"method":"old"}')}\n`,
+      `${line("s1", '{"method":"new"}')}\n`,
+    ]);
+    expect(reading.entries.map(({ message }) => message.method)).toEqual(["old", "new"]);
+  });
+
+  test("a line of the adapter's that is cut is counted as cut, not as a message", () => {
+    const reading = readCodexRawLog([line("s1", `sent: {"id":1,"method":"x","params":{"p":"ppp…`)]);
+    expect(reading).toMatchObject({ entries: [], cutEntries: 1 });
+  });
+});
+
+describe("tallyCodexDropped", () => {
+  const sent = (session: string, id: number, method: string): CodexLogEntry => ({
+    session,
+    sent: true,
+    message: { id, method, params: {} },
+  });
+  const answer = (session: string, id: number, result: unknown): CodexLogEntry => ({
+    session,
+    sent: false,
+    message: { id, result: result as never },
+  });
+  const note = (session: string, method: string, params: unknown): CodexLogEntry => ({
+    session,
+    sent: false,
+    message: { method, params: params as never },
+  });
+  const thread = "th-1";
+  const turn = "turn-1";
+  const opened = (session: string, id: number, method: string, policy = "never") => [
+    sent(session, id, method),
+    answer(session, id, {
+      thread: { id: thread },
+      model: "gpt",
+      approvalPolicy: policy,
+      sandbox: { type: "dangerFullAccess" },
+    }),
+  ];
+  const turnStarted = (session: string, id: number) => [
+    sent(session, id, "turn/start"),
+    answer(session, id, { turn: { id: turn, status: "inProgress", items: [], error: null } }),
+  ];
+  const itemNote = (method: string, item: unknown, id = thread) =>
+    note("s1", method, { threadId: id, turnId: turn, item });
+
+  const entries: CodexLogEntry[] = [
+    ...opened("s1", 2, "thread/start"),
+    ...turnStarted("s1", 3),
+    note("s1", "thread/tokenUsage/updated", { threadId: thread }),
+    note("s1", "thread/tokenUsage/updated", { threadId: thread }),
+    itemNote("item/started", { type: "userMessage", id: "u" }),
+    itemNote("item/completed", { type: "userMessage", id: "u" }),
+    itemNote("item/started", { type: "agentMessage", id: "m", text: "" }),
+    note("s1", "item/agentMessage/delta", {
+      threadId: thread,
+      turnId: turn,
+      itemId: "m",
+      delta: "x",
+    }),
+    itemNote("item/completed", { type: "agentMessage", id: "m", text: "x" }),
+    itemNote("item/started", { type: "hologram", id: "h" }),
+    itemNote("item/started", { type: "agentMessage", id: "other", text: "" }, "elsewhere"),
+    note("s1", "brand/new", {}),
+    { session: "s1", sent: false, message: { id: 9, method: "item/tool/call", params: {} } },
+    note("s1", "turn/completed", { threadId: thread, turn: { id: turn, status: "completed" } }),
+  ];
+
+  test("counts the notification methods and the item types that made the adapter report nothing", () => {
+    const tally = tallyCodexDropped(entries);
+    expect([...tally.methods]).toEqual([
+      ["thread/tokenUsage/updated", 2],
+      ["item/started", 3],
+      ["item/completed", 1],
+      ["brand/new", 1],
+    ]);
+    expect([...tally.itemTypes]).toEqual([
+      ["userMessage", 2],
+      ["hologram", 1],
+      ["agentMessage", 1],
+    ]);
+    expect([...tally.requests]).toEqual([["item/tool/call", 1]]);
+    expect([...tally.unreadable]).toEqual([
+      ["an item from Codex of an unknown type", 1],
+      ["a notification from Codex of an unknown type", 1],
+    ]);
+  });
+
+  test("reads the policy and sandbox of each answer to thread/start and thread/resume, and the threads once", () => {
+    const tally = tallyCodexDropped([
+      ...opened("s1", 2, "thread/start"),
+      ...opened("s1", 2, "thread/resume", "on-request"),
+    ]);
+    expect(tally.answers).toEqual([
+      {
+        session: "s1",
+        method: "thread/start",
+        thread,
+        approvalPolicy: "never",
+        sandbox: "dangerFullAccess",
+      },
+      {
+        session: "s1",
+        method: "thread/resume",
+        thread,
+        approvalPolicy: "on-request",
+        sandbox: "dangerFullAccess",
+      },
+    ]);
+    expect(tally.threads).toEqual([thread]);
+  });
+
+  test("answers are matched to the requests of their own session", () => {
+    const tally = tallyCodexDropped([
+      sent("s1", 2, "thread/start"),
+      sent("s2", 2, "turn/start"),
+      answer("s1", 2, { thread: { id: "a" }, approvalPolicy: "never", sandbox: { type: "x" } }),
+      answer("s2", 2, { thread: { id: "b" } }),
+    ]);
+    expect(tally.threads).toEqual(["a"]);
+  });
+
+  test("an item before the turn has an id is shown once the id is known, and is not counted", () => {
+    const tally = tallyCodexDropped([
+      ...opened("s1", 2, "thread/start"),
+      sent("s1", 3, "turn/start"),
+      itemNote("item/started", { type: "agentMessage", id: "m", text: "" }),
+      answer("s1", 3, { turn: { id: turn } }),
+      itemNote("item/completed", { type: "agentMessage", id: "m", text: "x" }),
+    ]);
+    expect(tally.methods.size).toBe(0);
+  });
+});
+
+describe("the report", () => {
+  const tally = (): CodexTally => ({
+    methods: new Map([["thread/tokenUsage/updated", 4]]),
+    itemTypes: new Map([["userMessage", 2]]),
+    requests: new Map(),
+    unreadable: new Map(),
+    answers: [
+      {
+        session: "s1",
+        method: "thread/start",
+        thread: "t-1",
+        approvalPolicy: "never",
+        sandbox: "dangerFullAccess",
+      },
+    ],
+    threads: ["t-1"],
+  });
+  const report = (after = "abc") => ({
+    version: "0.177.1",
+    results: [
+      { name: "turn 1: a reply", passed: true, reason: "fine" },
+      { name: "turn 2: a command", passed: false, reason: "no command item" },
+    ],
+    configPath: "/h/.codex/config.toml",
+    configBefore: "abc",
+    configAfter: after,
+    reading: { entries: [], stderrLines: 3, cutEntries: 1, otherEntries: 2 },
+    tally: tally(),
+  });
+
+  test("prints the version, each result, what Codex reported, what was dropped, the threads and the raw log", () => {
+    const lines = formatCodexReport(report());
+    expect(lines[0]).toBe("Codex version: 0.177.1");
+    expect(lines).toContain("  pass  turn 1: a reply: fine");
+    expect(lines).toContain("  FAIL  turn 2: a command: no command item");
+    expect(lines).toContain(
+      "  thread/start for thread t-1: approval policy never, sandbox dangerFullAccess",
+    );
+    expect(lines).toContain("  thread/tokenUsage/updated: 4");
+    expect(lines).toContain("  userMessage: 2");
+    expect(lines).toContain("Threads left in Codex's history:");
+    expect(lines).toContain("  t-1");
+    expect(lines.at(-1)).toContain('lines the adapter sent start with "sent: "');
+    expect(lines.at(-1)).toContain("1 entries cut at 64 KiB");
+  });
+
+  test("a changed configuration file is said at the top, before anything else", () => {
+    const lines = formatCodexReport(report("def"));
+    expect(lines[0]).toMatch(
+      /^FAIL: Codex's configuration file \/h\/\.codex\/config\.toml CHANGED/,
+    );
+    expect(lines[0]).toContain("abc");
+    expect(lines[0]).toContain("def");
+    expect(lines[1]).toBe("Codex version: 0.177.1");
+  });
+
+  test("with nothing to show says none", () => {
+    const lines = formatCodexReport({
+      ...report(),
+      tally: {
+        methods: new Map(),
+        itemTypes: new Map(),
+        requests: new Map(),
+        unreadable: new Map(),
+        answers: [],
+        threads: [],
+      },
+    });
+    expect(lines.filter((one) => one === "  none")).toHaveLength(6);
+  });
+});
+
+interface Setup {
+  home: string;
+  programs: string;
+  base: string;
+  env: NodeJS.ProcessEnv;
+  config: string;
+}
+
+/** The program the check finds as `codex`: a Node script that plays the parts of Codex it uses. */
+const scriptedCodex = `#!${process.execPath}
+const fs = require("node:fs");
+const path = require("node:path");
+const crypto = require("node:crypto");
+const args = process.argv.slice(2);
+const home = process.env.HOME;
+const statePath = path.join(home, "fake-state.json");
+const readState = () => {
+  try {
+    return JSON.parse(fs.readFileSync(statePath, "utf8"));
+  } catch {
+    return { threads: {}, turns: 0 };
+  }
+};
+const writeState = (state) => fs.writeFileSync(statePath, JSON.stringify(state));
+const flag = (name) => fs.existsSync(path.join(home, name));
+
+if (args[0] === "--version") {
+  console.log("codex-cli 0.177.1");
+} else if (args[0] === "login") {
+  console.log("Logged in as someone-private@example.com");
+} else if (args[0] === "app-server") {
+  fs.appendFileSync(path.join(home, "pids"), process.pid + "\\n");
+  const head = path.join(process.cwd(), ".git", "HEAD");
+  fs.appendFileSync(
+    path.join(home, "starts"),
+    JSON.stringify({ args, cwd: process.cwd(), head: fs.existsSync(head) ? fs.readFileSync(head, "utf8") : null }) + "\\n",
+  );
+  const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
+  let running;
+  const end = (thread, turn, status) =>
+    send({ method: "turn/completed", params: { threadId: thread, turn: { id: turn, status, items: [], error: null } } });
+  const message = (thread, turn, id, text, pieces) => {
+    const item = { type: "agentMessage", id, text: "", phase: null, memoryCitation: null };
+    send({ method: "item/started", params: { threadId: thread, turnId: turn, item } });
+    for (const piece of pieces ?? [text]) {
+      send({ method: "item/agentMessage/delta", params: { threadId: thread, turnId: turn, itemId: id, delta: piece } });
+    }
+    send({ method: "item/completed", params: { threadId: thread, turnId: turn, item: { ...item, text } } });
+  };
+  const opened = (id, thread) =>
+    send({
+      id,
+      result: { thread: { id: thread }, model: "gpt-fake", approvalPolicy: "never", sandbox: { type: "dangerFullAccess" } },
+    });
+  const play = (thread, turn, text) => {
+    if (flag("mutate-config")) {
+      fs.mkdirSync(path.join(home, ".codex"), { recursive: true });
+      fs.appendFileSync(path.join(home, ".codex", "config.toml"), "# touched\\n");
+    }
+    send({ method: "thread/tokenUsage/updated", params: { threadId: thread, turnId: turn, tokenUsage: {} } });
+    const user = { type: "userMessage", id: "u-" + turn, content: [] };
+    send({ method: "item/started", params: { threadId: thread, turnId: turn, item: user } });
+    send({ method: "item/completed", params: { threadId: thread, turnId: turn, item: user } });
+    if (text.startsWith("Reply with the single word ok")) {
+      if (flag("hang-reply")) {
+        running = { thread, turn };
+        return;
+      }
+      message(thread, turn, "m-" + turn, "ok");
+    } else if (text.includes("cat notes.txt")) {
+      const item = { type: "commandExecution", id: "c-" + turn, command: "cat notes.txt", cwd: process.cwd(), status: "inProgress", aggregatedOutput: null, exitCode: null };
+      send({ method: "item/started", params: { threadId: thread, turnId: turn, item } });
+      const output = fs.readFileSync(path.join(process.cwd(), "notes.txt"), "utf8");
+      send({ method: "item/commandExecution/outputDelta", params: { threadId: thread, turnId: turn, itemId: item.id, delta: output } });
+      send({ method: "item/completed", params: { threadId: thread, turnId: turn, item: { ...item, status: "completed", aggregatedOutput: output, exitCode: 0 } } });
+      message(thread, turn, "m-" + turn, "done");
+    } else if (text.includes("numbers from 1 to 300")) {
+      const item = { type: "agentMessage", id: "m-" + turn, text: "", phase: null, memoryCitation: null };
+      send({ method: "item/started", params: { threadId: thread, turnId: turn, item } });
+      let next = 1;
+      const timer = setInterval(() => {
+        send({ method: "item/agentMessage/delta", params: { threadId: thread, turnId: turn, itemId: item.id, delta: next++ + "\\n" } });
+      }, 20);
+      running = { thread, turn, timer };
+      return;
+    } else if (text.includes("Change the word two to")) {
+      const word = /to (\\S+) in/.exec(text)[1];
+      const file = path.join(process.cwd(), "notes.txt");
+      fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("two", word));
+      const state = readState();
+      state.threads[thread].word = word;
+      writeState(state);
+      const item = { type: "fileChange", id: "f-" + turn, status: "inProgress", changes: [{ path: file, kind: { type: "update", move_path: null }, diff: "@@ -1,3 +1,3 @@\\n one\\n-two\\n+" + word + "\\n three\\n" }] };
+      send({ method: "item/started", params: { threadId: thread, turnId: turn, item } });
+      send({ method: "item/completed", params: { threadId: thread, turnId: turn, item: { ...item, status: "completed" } } });
+      message(thread, turn, "m-" + turn, "done");
+    } else if (text.includes("word you changed")) {
+      message(thread, turn, "m-" + turn, readState().threads[thread].word ?? "none");
+    }
+    end(thread, turn, "completed");
+  };
+  const handle = (request) => {
+    const { id, method, params } = request;
+    if (method === "initialize") send({ id, result: { userAgent: "scripted" } });
+    else if (method === "thread/start") {
+      const state = readState();
+      const thread = crypto.randomUUID();
+      state.threads[thread] = {};
+      writeState(state);
+      opened(id, thread);
+    } else if (method === "thread/resume") {
+      if (readState().threads[params.threadId]) opened(id, params.threadId);
+      else send({ id, error: { code: -32600, message: "no rollout found for thread id " + params.threadId } });
+    } else if (method === "turn/start") {
+      const state = readState();
+      const turn = "turn-" + ++state.turns;
+      writeState(state);
+      send({ id, result: { turn: { id: turn, status: "inProgress", items: [], error: null } } });
+      play(params.threadId, turn, params.input[0].text);
+    } else if (method === "turn/interrupt") {
+      send({ id, result: {} });
+      if (running) {
+        clearInterval(running.timer);
+        end(running.thread, running.turn, "interrupted");
+        running = undefined;
+      }
+    }
+  };
+  let buffer = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    for (let at = buffer.indexOf("\\n"); at >= 0; at = buffer.indexOf("\\n")) {
+      handle(JSON.parse(buffer.slice(0, at)));
+      buffer = buffer.slice(at + 1);
+    }
+  });
+  process.stdin.on("end", () => process.exit(0));
+}
+`;
+
+function setup(): Setup {
+  const home = join(root, "home");
+  const programs = join(root, "programs");
+  const base = join(root, "run");
+  for (const folder of [home, programs, base, join(root, "tools"), join(root, "empty")]) {
+    mkdirSync(folder);
+  }
+  const codex = join(programs, "codex");
+  writeFileSync(codex, scriptedCodex);
+  chmodSync(codex, 0o755);
+  const shell = join(root, "login-shell");
+  const tools = join(root, "tools");
+  writeFileSync(
+    join(tools, "env"),
+    `#!/bin/sh\nexec /usr/bin/env -i HOME=${home} PATH=${programs} /usr/bin/env "$@"\n`,
+  );
+  chmodSync(join(tools, "env"), 0o755);
+  writeFileSync(shell, `#!/bin/sh\nPATH=${tools} exec /bin/sh -c "$3"\n`);
+  chmodSync(shell, 0o755);
+  return {
+    home,
+    programs,
+    base,
+    config: join(home, ".codex", "config.toml"),
+    env: { PATH: `${programs}:/usr/bin:/bin`, HOME: home, SHELL: shell },
+  };
+}
+
+function signalSource() {
+  const listeners = new Set<(signal: NodeJS.Signals) => void>();
+  const source: SignalSource = {
+    on: (_signal, listener) => listeners.add(listener),
+    off: (_signal, listener) => listeners.delete(listener),
+  };
+  return {
+    source,
+    emit: (signal: NodeJS.Signals) => [...listeners].forEach((one) => one(signal)),
+    listeners,
+  };
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function noProcessesLeft(home: string): Promise<void> {
+  const file = join(home, "pids");
+  if (!existsSync(file)) return;
+  const pids = readFileSync(file, "utf8").split("\n").filter(Boolean).map(Number);
+  await vi.waitFor(() => expect(pids.filter(alive)).toEqual([]), { timeout: 30_000 });
+}
+
+const timing = { turnMs: 120_000, stopMs: 20_000 };
+
+describe("a whole run against a scripted codex", () => {
+  test("passes all five turns, prints the report, leaves the configuration file alone and removes its folders", async () => {
+    const run = setup();
+    mkdirSync(join(run.home, ".codex"));
+    writeFileSync(run.config, "model = 'x'\n");
+    writeFileSync(join(run.home, ".gitconfig"), "[init]\n\tdefaultBranch = planted\n");
+    const lines: string[] = [];
+    const code = await runCodexCheck({
+      env: run.env,
+      root: run.base,
+      out: (text) => lines.push(text),
+      timing,
+      probeMs: 30_000,
+    });
+    const text = lines.join("\n");
+    expect(lines.filter((one) => one.startsWith("  FAIL"))).toEqual([]);
+    expect(code).toBe(0);
+    expect(lines.filter((one) => one.startsWith("  pass")).map((one) => one.split(":")[0])).toEqual(
+      [
+        "  pass  probe",
+        "  pass  turn 1",
+        "  pass  turn 1",
+        "  pass  turn 2",
+        "  pass  turn 3",
+        "  pass  turn 4",
+        "  pass  the server stops on SIGTERM",
+        "  pass  turn 5",
+        "  pass  the server stops on SIGTERM after the restart",
+        "  pass  Codex's configuration file is unchanged",
+      ],
+    );
+    expect(lines).toContain("Codex version: 0.177.1");
+    expect(text).toContain('begins with "no rollout found for thread id": yes');
+    expect(text).toContain("-32600");
+    expect(text).toContain("approval policy never, sandbox dangerFullAccess");
+    expect(text).toContain("thread/start for thread");
+    expect(text).toContain("thread/resume for thread");
+    expect(text).toContain("  thread/tokenUsage/updated:");
+    expect(text).toContain("  userMessage:");
+    const threads = Object.keys(
+      (JSON.parse(readFileSync(join(run.home, "fake-state.json"), "utf8")) as { threads: object })
+        .threads,
+    );
+    expect(threads).toHaveLength(1);
+    const listed = lines.slice(lines.indexOf("Threads left in Codex's history:") + 1, -1);
+    expect(listed).toEqual([`  ${threads[0]}`]);
+    expect(readFileSync(run.config, "utf8")).toBe("model = 'x'\n");
+    expect(readdirSync(run.base)).toEqual([]);
+    const starts = readFileSync(join(run.home, "starts"), "utf8").split("\n").filter(Boolean);
+    expect(starts.map((entry) => (JSON.parse(entry) as { args: string[] }).args)).toEqual(
+      Array(starts.length).fill(["app-server", "--listen", "stdio://"]),
+    );
+    expect(starts).toHaveLength(3);
+    const heads = starts.map((entry) => (JSON.parse(entry) as { head: string | null }).head);
+    expect(heads.every((head) => head !== null && !head.includes("planted"))).toBe(true);
+    await noProcessesLeft(run.home);
+  }, 300_000);
+
+  test("with no configuration file at all counts the absence as a value, and never creates one", async () => {
+    const run = setup();
+    const lines: string[] = [];
+    const code = await runCodexCheck({
+      env: run.env,
+      root: run.base,
+      out: (text) => lines.push(text),
+      timing,
+    });
+    expect(code).toBe(0);
+    expect(lines.join("\n")).toContain("held nothing before and after (absent)");
+    expect(existsSync(run.config)).toBe(false);
+    await noProcessesLeft(run.home);
+  }, 300_000);
+
+  test("fails and says so at the top when Codex changes the configuration file, and leaves the change as it is", async () => {
+    const run = setup();
+    writeFileSync(join(run.home, "mutate-config"), "");
+    const lines: string[] = [];
+    const code = await runCodexCheck({
+      env: run.env,
+      root: run.base,
+      out: (text) => lines.push(text),
+      timing,
+    });
+    expect(code).toBe(1);
+    const first = lines.find((one) => !one.startsWith("Running "));
+    expect(first).toMatch(/^FAIL: Codex's configuration file .*config\.toml CHANGED/);
+    expect(lines.filter((one) => one.startsWith("  FAIL")).map((one) => one.split(":")[0])).toEqual(
+      ["  FAIL  Codex's configuration file is unchanged"],
+    );
+    expect(readdirSync(run.base)).toEqual([]);
+    await noProcessesLeft(run.home);
+  }, 300_000);
+
+  test("stops a turn that hangs, fails its check, and goes on with the others", async () => {
+    const run = setup();
+    writeFileSync(join(run.home, "hang-reply"), "");
+    const lines: string[] = [];
+    const code = await runCodexCheck({
+      env: run.env,
+      root: run.base,
+      out: (text) => lines.push(text),
+      timing: { turnMs: 12_000, stopMs: 20_000 },
+    });
+    expect(code).toBe(1);
+    expect(lines.filter((one) => one.startsWith("  FAIL")).map((one) => one.split(":")[0])).toEqual(
+      ["  FAIL  turn 1"],
+    );
+    expect(lines.filter((one) => one.startsWith("  pass  turn"))).toHaveLength(5);
+    await noProcessesLeft(run.home);
+  }, 300_000);
+
+  test("on SIGTERM ends the server and removes its folders, and gives 143", async () => {
+    const run = setup();
+    const { source, emit, listeners } = signalSource();
+    const lines: string[] = [];
+    const code = await runCodexCheck({
+      env: run.env,
+      root: run.base,
+      signals: source,
+      timing,
+      out: (text) => {
+        lines.push(text);
+        if (text === "Running turn 3: stop") emit("SIGTERM");
+      },
+    });
+    expect(code).toBe(143);
+    expect(readdirSync(run.base)).toEqual([]);
+    expect(listeners.size).toBe(0);
+    await noProcessesLeft(run.home);
+  }, 300_000);
+
+  test("when the check cannot run says so, and removes its folders", async () => {
+    const run = setup();
+    const lines: string[] = [];
+    const code = await runCodexCheck({
+      env: { ...run.env, PATH: join(root, "empty") },
+      root: run.base,
+      out: (text) => lines.push(text),
+      timing,
+    });
+    expect(code).toBe(1);
+    expect(lines.some((one) => one.startsWith("The check could not run:"))).toBe(true);
+    expect(readdirSync(run.base)).toEqual([]);
+  }, 300_000);
+});
