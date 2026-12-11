@@ -277,13 +277,6 @@ export type QuestionAnswer = z.output<typeof questionAnswerSchema>;
 export const requestOutcomes = ["open", "answered", "dismissed", "cancelled"] as const;
 export type RequestOutcome = (typeof requestOutcomes)[number];
 
-/**
- * A request item: added `open`, and changed once, when it closes. An answered approval carries
- * `choice`, an answered question `answers`, one per question, and an answered trust request
- * `trusted`; no other item carries any of them. An approval or a trust request is never dismissed.
- * A secret request carries no field beyond `kind`, `request`, `details` and `outcome`, and an
- * envelope's: the value a person gave is not in it.
- */
 const requestItemFields = {
   kind: z.literal("request"),
   request: requestIdSchema,
@@ -296,6 +289,13 @@ const requestItemFields = {
 
 const secretItemKeys = new Set(["id", "seq", "rev", "time", ...Object.keys(requestItemFields)]);
 
+/**
+ * A request item: added `open`, and changed once, when it closes. An answered approval carries
+ * `choice`, an answered question `answers`, one per question, and an answered trust request
+ * `trusted`; no other item carries any of them. An approval or a trust request is never dismissed.
+ * A secret request carries no field beyond `kind`, `request`, `details` and `outcome`, and an
+ * envelope's: the value a person gave is not in it.
+ */
 export const requestItemSchema = z
   .looseObject(requestItemFields)
   .superRefine((item, context) => {
