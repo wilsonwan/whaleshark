@@ -24,6 +24,10 @@ export function permissionDenied(noun: Noun): MethodError {
   );
 }
 
+export function notAFolder(): MethodError {
+  return new MethodError(errorCode.notAFolder, "This is not a folder.");
+}
+
 export function outsideFolder(): MethodError {
   return new MethodError(errorCode.outsideFolder, "This path leads outside the working folder.");
 }
@@ -91,15 +95,25 @@ export class FileCall {
     return run(this.#system);
   }
 
-  git(cwd: string, args: readonly string[], maxStdout: number): Promise<GitOutput> {
+  /**
+   * Runs Git, which has `timeLimitMs` from the arrival of the request, 10 seconds when not given,
+   * and fails when it passes `maxStdout` unless `overflow` is `cut`.
+   */
+  git(
+    cwd: string,
+    args: readonly string[],
+    maxStdout: number,
+    options: { timeLimitMs?: number; overflow?: "cut" | "fail"; signal?: AbortSignal } = {},
+  ): Promise<GitOutput> {
     if (this.#abandon.abandoned) return Promise.reject(new Abandoned("The call timed out"));
     return this.#runGit({
       cwd,
       args,
       startedAt: this.#startedAt,
-      timeLimitMs: filesTimeLimitMs,
+      timeLimitMs: options.timeLimitMs ?? filesTimeLimitMs,
       maxStdout,
-      overflow: "fail",
+      overflow: options.overflow ?? "fail",
+      signal: options.signal,
     });
   }
 
@@ -133,10 +147,10 @@ export class FileCall {
 
   /**
    * Checks that what a handle holds is the root or inside it, with no part named `.git`, by the
-   * handle's own real path. It fails with a plain error, so that the call fails, when that path
-   * cannot be read.
+   * handle's own real path, and gives that path relative to the root. It fails with a plain error,
+   * so that the call fails, when that path cannot be read.
    */
-  async checkOpened(handle: { realPath(): Promise<Buffer> }): Promise<void> {
+  async checkOpened(handle: { realPath(): Promise<Buffer> }): Promise<Buffer> {
     let real: Buffer;
     try {
       real = await this.fs(() => handle.realPath());
@@ -144,7 +158,9 @@ export class FileCall {
       if (error instanceof Abandoned) throw error;
       throw new Error("The real path of an open handle cannot be read", { cause: error });
     }
-    if (this.relative(real) === undefined) throw outsideFolder();
+    const relative = this.relative(real);
+    if (relative === undefined) throw outsideFolder();
+    return relative;
   }
 
   /**

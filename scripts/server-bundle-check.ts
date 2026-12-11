@@ -17,6 +17,9 @@ import { parseArgs } from "node:util";
 import { checkServer } from "../apps/server/src/check.ts";
 import { readManifest, verifyBundle } from "../apps/server/src/bundle/manifest.ts";
 import { parseChildMessage } from "../apps/server/src/dictation/engine-messages.ts";
+import { HostConnection, type HostEvents } from "../apps/server/src/terminals/host-connection.ts";
+import { terminalsSocketName } from "../apps/server/src/terminals/host-protocol.ts";
+import { systemSessionClock } from "../apps/server/src/timeline.ts";
 import { quote } from "../apps/server/src/log.ts";
 import { programBeside, socketFileName } from "../apps/server/src/paths.ts";
 import { bundleProblem, maxBundleBytes } from "./bundle-problems.ts";
@@ -30,6 +33,7 @@ const startMs = 60_000;
 const stopMs = 15_000;
 const maxBuiltFileBytes = 16 * 1024 * 1024;
 const engineProgramName = "engine-program";
+const terminalHostProgramName = "host-main";
 const engineProgramCall = /\bprogramBeside(?:\$\d+)?\(import\.meta\.url, "engine-program"\)/g;
 
 /**
@@ -335,6 +339,42 @@ export async function checkServerBundle(options: {
       throw new Error(`The engine program ended with ${closed.code ?? closed.signal} after close`);
     }
     log("ok: the engine program ends when asked to close");
+
+    const host = launch(
+      node,
+      ["--disable-sigusr1", `lib/${terminalHostProgramName}.js`, "--data", dataDir],
+      spawnOptions,
+    );
+    const hostSocket = join(dataDir, terminalsSocketName);
+    const hostEvents: HostEvents = {
+      hello: () => {},
+      output: () => {},
+      changed: () => {},
+      closed: () => {},
+    };
+    const answered = async (): Promise<HostConnection> => {
+      for (;;) {
+        const probe = await HostConnection.probe(hostSocket, hostEvents, systemSessionClock, log);
+        if (probe.kind === "answered") return probe.connection;
+        if (probe.kind !== "absent" && probe.kind !== "refused") {
+          throw new Error(`The terminal host's socket was ${probe.kind}`);
+        }
+        if (host.child.exitCode !== null) {
+          throw new Error(`The terminal host ended as it started: ${shown(host.stderr.text)}`);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    };
+    const hostConnection = await within(answered(), startMs, "the terminal host's hello");
+    log(`ok: the terminal host, started from lib/${terminalHostProgramName}.js, answers a hello`);
+    hostConnection.stop();
+    const hostEnded = await finished(host, stopMs, "the terminal host to end");
+    if (hostEnded.code !== 0) {
+      throw new Error(`The terminal host ended with ${hostEnded.code ?? hostEnded.signal}`);
+    }
+    if (existsSync(hostSocket))
+      throw new Error(`The socket ${hostSocket} is left after the host ended`);
+    log("ok: the terminal host ends when told to stop, and removes its socket");
   } finally {
     for (const child of started) child.kill("SIGKILL");
     rmSync(root, { recursive: true, force: true });

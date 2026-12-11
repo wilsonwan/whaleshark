@@ -1461,6 +1461,14 @@ const filesRefusals = [
     "The server is reading too many files at once. Try again in a moment.",
   ),
   refusal(705, "timed_out", "The folder took longer than 10 seconds to list."),
+  refusal(706, "superseded", "A newer search replaced this one."),
+  refusal(707, "invalid_params", "The regular expression is not valid."),
+  refusal(
+    708,
+    "timed_out",
+    "The search took longer than 15 seconds. Search in a folder, or make the query longer.",
+  ),
+  refusal(709, "git_failed", "Git could not search this folder."),
 ];
 
 const dictationModel = (
@@ -1651,6 +1659,135 @@ const dictationRefusals = [
   ),
 ];
 
+const terminal = (fields: Record<string, unknown> = {}) => ({
+  id: "t-4f2a9c1e",
+  target: { session: sessionId },
+  name: "Terminal 1",
+  title: null,
+  folder: "/home/ada/code/api",
+  startedBy: "user",
+  cols: 120,
+  rows: 32,
+  state: "running",
+  offset: 18432,
+  agentInputAt: null,
+  createdAt: 1765451100000,
+  ...fields,
+});
+const runningTerminal = terminal();
+const titledTerminal = terminal({
+  id: "t-8b7d3e50",
+  name: "Terminal 2",
+  title: "vim notes.md",
+  offset: 904,
+});
+const agentTerminal = terminal({
+  id: "t-1c6e0d22",
+  target: { project: apiId },
+  name: "Terminal 1",
+  startedBy: "agent",
+  agentInputAt: 1765451160000,
+  offset: 52,
+});
+const exitedTerminal = terminal({
+  id: "t-9a0b4f63",
+  name: "Terminal 3",
+  state: "exited",
+  exit: { code: 0, signal: null },
+});
+const killedTerminal = terminal({
+  id: "t-2d5c7a18",
+  name: "Terminal 4",
+  state: "exited",
+  exit: { code: null, signal: "SIGKILL" },
+});
+const lostTerminal = terminal({ id: "t-6e3f1b94", name: "Terminal 5", state: "lost", offset: 0 });
+const allTerminals = [
+  runningTerminal,
+  titledTerminal,
+  agentTerminal,
+  exitedTerminal,
+  killedTerminal,
+  lostTerminal,
+];
+
+const terminalsList = {
+  params: [{}, { target: { session: sessionId } }, { target: { project: apiId }, watch: true }],
+  result: [{ terminals: [] }, { terminals: allTerminals }, { terminals: [agentTerminal] }],
+};
+const terminalsCreate = {
+  params: [
+    { target: { session: sessionId }, cols: 120, rows: 32 },
+    { target: { project: apiId }, cols: 20, rows: 5 },
+    { target: { project: apiId }, cols: 400, rows: 200 },
+  ],
+  result: [
+    { terminal: runningTerminal },
+    { terminal: agentTerminal },
+    { terminal: titledTerminal },
+  ],
+};
+const terminalsAttach = {
+  params: [
+    { terminal: "t-4f2a9c1e", transfer: 1 },
+    { terminal: "t-9a0b4f63", transfer: 4294967295 },
+  ],
+  result: [
+    { terminal: runningTerminal, offset: 18432, snapshotBytes: 2310 },
+    { terminal: exitedTerminal, offset: 18432, snapshotBytes: 0 },
+  ],
+};
+const terminalsDetach = { params: [{ transfer: 1 }, { transfer: 4294967295 }], result: [{}] };
+const terminalsInput = {
+  params: [
+    { terminal: "t-4f2a9c1e", data: "ls -la\r" },
+    { terminal: "t-4f2a9c1e", data: "\u0003" },
+    { terminal: "t-4f2a9c1e", data: "echo \u00e9\u4e2d\ud83d\udc0b\r" },
+  ],
+  result: [{}],
+};
+const terminalsResize = {
+  params: [{ terminal: "t-4f2a9c1e", cols: 100, rows: 40 }],
+  result: [{ terminal: terminal({ cols: 100, rows: 40 }) }],
+};
+const terminalsClose = { params: [{ terminal: "t-4f2a9c1e" }], result: [{}] };
+
+const terminalsChanged = [
+  { terminal: runningTerminal },
+  { terminal: titledTerminal },
+  { terminal: agentTerminal },
+  { terminal: exitedTerminal },
+  { terminal: killedTerminal },
+  { terminal: lostTerminal },
+];
+const terminalsRemoved = [{ terminal: "t-4f2a9c1e" }];
+const terminalsResync = [
+  { transfer: 1, offset: 4194304, snapshotBytes: 3072 },
+  { transfer: 4294967295, offset: 9007199254740991, snapshotBytes: 4194304 },
+];
+
+const terminalRefusals = [
+  refusal(
+    700,
+    "terminals_unavailable",
+    "The terminal host did not answer within 10 seconds, so terminals are unavailable",
+  ),
+  refusal(701, "too_many_terminals", "A target holds at most 8 terminals"),
+  refusal(702, "too_many_terminals", "The machine holds at most 32 terminals"),
+  refusal(703, "too_many_attachments", "A connection holds at most 16 open terminal transfers"),
+  refusal(704, "too_many_attachments", "The server holds at most 256 open terminal transfers"),
+  refusal(705, "terminal_busy", "The terminal already holds 1 MiB of input it has not taken"),
+  refusal(706, "terminal_busy", "The server already has 16 waits on terminals"),
+  refusal(707, "terminal_exited", "The terminal has ended, so it takes no input"),
+  refusal(708, "not_found", "The server has no terminal with the id t-0000"),
+  refusal(
+    709,
+    "invalid_params",
+    "Invalid params for terminals.resize at params.cols: Too big: expected number to be <=400",
+  ),
+  refusal(710, "invalid_params", "The transfer 1 is already open on this connection"),
+];
+
 function requests(method: MethodName, firstId: number, params: readonly unknown[]) {
   return params.map((value, index) => ({
     type: "request",
@@ -1719,6 +1856,13 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("dictation.audio", 690, dictationAudio.params),
     ...requests("dictation.finish", 700, dictationFinish.params),
     ...requests("dictation.cancel", 710, dictationCancel.params),
+    ...requests("terminals.list", 720, terminalsList.params),
+    ...requests("terminals.create", 730, terminalsCreate.params),
+    ...requests("terminals.attach", 740, terminalsAttach.params),
+    ...requests("terminals.detach", 750, terminalsDetach.params),
+    ...requests("terminals.input", 760, terminalsInput.params),
+    ...requests("terminals.resize", 770, terminalsResize.params),
+    ...requests("terminals.close", 780, terminalsClose.params),
   ],
   reply: [
     { type: "reply", id: 0, result: {} },
@@ -1753,6 +1897,14 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(690, dictationAudio.result),
     ...replies(700, dictationFinish.result),
     ...replies(710, dictationCancel.result),
+    ...replies(720, terminalsList.result),
+    ...replies(730, terminalsCreate.result),
+    ...replies(740, terminalsAttach.result),
+    ...replies(750, terminalsDetach.result),
+    ...replies(760, terminalsInput.result),
+    ...replies(770, terminalsResize.result),
+    ...replies(780, terminalsClose.result),
+    ...terminalRefusals,
     ...dictationRefusals,
     ...projectRefusals,
     ...sessionRefusals,
@@ -1792,6 +1944,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...dictationText.map((data) => ({ type: "event", name: "dictation.text", data })),
     ...dictationPreview.map((data) => ({ type: "event", name: "dictation.preview", data })),
     ...dictationEnded.map((data) => ({ type: "event", name: "dictation.ended", data })),
+    ...terminalsChanged.map((data) => ({ type: "event", name: "terminals.changed", data })),
+    ...terminalsRemoved.map((data) => ({ type: "event", name: "terminals.removed", data })),
+    ...terminalsResync.map((data) => ({ type: "event", name: "terminals.resync", data })),
   ],
   bye: [
     {
@@ -2310,6 +2465,128 @@ const filesRead = {
   ],
 };
 
+const searchFill = (seed: string, size: number) =>
+  seed.repeat(Math.ceil(size / seed.length)).slice(0, size);
+
+const searchCutEnd = `const items = [${searchFill('"item",', 400)}`.slice(0, 400);
+const searchCutStart = `${searchFill('{"id":1},', 100)}ERR_TIMEOUT${searchFill('{"id":2},', 20)}`;
+const searchCutBoth = `${searchFill('{"id":1},', 100)}ERR_TIMEOUT${searchFill('{"id":2},', 289)}`;
+
+const searchMoreLines = Array.from({ length: 100 }, (_, index) => ({
+  line: index + 1,
+  text: `  log("retry", ${index});`,
+  cut: "none",
+  column: 2,
+  length: 3,
+}));
+
+const searchFullFiles = Array.from({ length: 20 }, (_, file) => ({
+  path: `fixtures/generated/part-${String(file).padStart(2, "0")}.ts`,
+  lines: Array.from({ length: 100 }, (_, index) => ({
+    line: index + 1,
+    text: `export const value${index} = ${file};`,
+    cut: "none",
+    column: 7,
+    length: 5,
+  })),
+  more: 0,
+}));
+
+const filesSearch = {
+  params: [
+    { target: { project: apiId }, query: "todo" },
+    {
+      target: { session: sessionId },
+      query: "todo\\(\\w+\\)",
+      regex: true,
+      caseSensitive: true,
+      path: "src",
+    },
+    { target: { project: apiId }, query: "a(b", path: "docs/notes" },
+  ],
+  result: [
+    {
+      files: [
+        {
+          path: "src/api/client.ts",
+          lines: [
+            {
+              line: 41,
+              text: "    // TODO: retry when the server is busy",
+              cut: "none",
+              column: 7,
+              length: 4,
+            },
+            { line: 88, text: "  const todo = await load();", cut: "none", column: 8, length: 4 },
+          ],
+          more: 0,
+        },
+        {
+          path: "src/server/app.ts",
+          lines: [
+            {
+              line: 7,
+              text: "// todo: read the port from the settings",
+              cut: "none",
+              column: 3,
+              length: 4,
+            },
+          ],
+          more: 0,
+        },
+      ],
+      complete: true,
+      skipped: 0,
+    },
+    {
+      files: [
+        {
+          path: "src/api/client.ts",
+          lines: [
+            {
+              line: 41,
+              text: "    // todo(ada): retry when the server is busy",
+              cut: "none",
+              column: 7,
+              length: null,
+            },
+          ],
+          more: 0,
+        },
+        {
+          path: "src/server/app.ts",
+          lines: [{ line: 12, text: "", cut: "none", column: 0, length: null }],
+          more: 0,
+        },
+      ],
+      complete: true,
+      skipped: 1,
+    },
+    { files: [], complete: true, skipped: 0 },
+    {
+      files: [
+        {
+          path: "dist/bundle.min.js",
+          lines: [
+            { line: 1, text: searchCutEnd, cut: "end", column: 6, length: 5 },
+            { line: 2, text: searchCutStart, cut: "start", column: 100, length: 11 },
+            { line: 3, text: searchCutBoth, cut: "both", column: 100, length: 11 },
+          ],
+          more: 0,
+        },
+      ],
+      complete: true,
+      skipped: 0,
+    },
+    {
+      files: [{ path: "src/api/retry.ts", lines: searchMoreLines, more: 4900 }],
+      complete: true,
+      skipped: 0,
+    },
+    { files: searchFullFiles, complete: false, skipped: 0 },
+  ],
+};
+
 /** Example params and results of each method in the method table. */
 export const methodExamples: Record<
   MethodName,
@@ -2346,6 +2623,7 @@ export const methodExamples: Record<
   "git.push": gitPush,
   "files.list": filesList,
   "files.read": filesRead,
+  "files.search": filesSearch,
   "dictation.subscribe": dictationSubscribe,
   "dictation.configure": dictationConfigure,
   "dictation.download": dictationDownload,
@@ -2356,6 +2634,13 @@ export const methodExamples: Record<
   "dictation.audio": dictationAudio,
   "dictation.finish": dictationFinish,
   "dictation.cancel": dictationCancel,
+  "terminals.list": terminalsList,
+  "terminals.create": terminalsCreate,
+  "terminals.attach": terminalsAttach,
+  "terminals.detach": terminalsDetach,
+  "terminals.input": terminalsInput,
+  "terminals.resize": terminalsResize,
+  "terminals.close": terminalsClose,
 };
 
 /** Example data of each event in the event table. */
@@ -2366,4 +2651,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "dictation.text": dictationText,
   "dictation.preview": dictationPreview,
   "dictation.ended": dictationEnded,
+  "terminals.changed": terminalsChanged,
+  "terminals.removed": terminalsRemoved,
+  "terminals.resync": terminalsResync,
 };

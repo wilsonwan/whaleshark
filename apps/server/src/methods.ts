@@ -8,14 +8,15 @@ import {
   type ProjectTrust,
   type Result,
 } from "@whaleshark/protocol";
+import { userInfo } from "node:os";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAdapter } from "./adapter.ts";
 import { AgentChecks } from "./agent-checks.ts";
 import { AgentModels } from "./agent-models.ts";
 import { AgentModes, checkAdapterModes } from "./agent-modes.ts";
-import { AgentEnvironments, type EnvironmentReader } from "./agent-environment.ts";
+import { AgentEnvironments, userShell, type EnvironmentReader } from "./agent-environment.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
-import type { Clock } from "./connection.ts";
+import type { Clock, Transfers } from "./connection.ts";
 import { createDictationHandlers, type DictationHandlerOptions } from "./dictation/handlers.ts";
 import type { Directory } from "./directory.ts";
 import { Files } from "./files-methods.ts";
@@ -29,6 +30,9 @@ import { Projects } from "./projects.ts";
 import { RawLog } from "./raw-log.ts";
 import { maxQueued, Sessions } from "./sessions.ts";
 import { Settings } from "./settings.ts";
+import { createTerminalHandlers } from "./terminals/handlers.ts";
+import { hostLaunch } from "./terminals/launch.ts";
+import { Terminals } from "./terminals/terminals.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 
 /** What a handler can do on the connection its request came from. */
@@ -38,14 +42,18 @@ export interface Call {
   /**
    * Keeps a subscription to a stream for this connection. It ends the connection's earlier
    * subscription to the same stream, and is ended when the connection ends, or at once when this
-   * call's reply cannot be sent. A handler that subscribes is synchronous, so that its reply is
-   * written before any event the subscription sends.
+   * call's reply cannot be sent. A handler whose subscription sends events is synchronous, so that
+   * its reply is written before any event the subscription sends.
    */
   subscribe(stream: string, unsubscribe: () => void): void;
   /** Ends the connection's subscription to a stream, if it has one. */
   unsubscribe(stream: string): void;
   /** The streams this connection is subscribed to. */
   subscriptions(): readonly string[];
+  /** The connection's data transfers, the same object for every call on it. */
+  transfers: Transfers;
+  /** Runs `callback` right after this call's reply is written, and never if it is not. */
+  afterReply(callback: () => void): void;
 }
 
 /** A handler for each method in the protocol's method table, given its parsed params. */
@@ -97,6 +105,11 @@ export interface HandlerOptions {
   checkCacheMs: number;
   environment: EnvironmentReader;
   dictation: DictationHandlerOptions;
+  /**
+   * Whether the server may start its terminal host as a user unit when it runs under the service
+   * manager.
+   */
+  serviceManager?: boolean;
 }
 
 /** The handlers of the project methods, with the projects they serve. */
@@ -208,11 +221,27 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     clock: sessionClock,
     log: parts.log,
   });
+  const terminals = new Terminals({
+    dataDir: parts.dataDir,
+    log: parts.log,
+    clock: sessionClock,
+    folder: (target) => gitTargets.folder(target),
+    environment: () => environments.get(),
+    shell: () => userShell(process.env, () => userInfo().shell ?? undefined),
+    launch: () =>
+      hostLaunch({
+        serviceManager: options.serviceManager ?? false,
+        env: process.env,
+        dataDir: parts.dataDir,
+        nodePath: process.execPath,
+      }),
+  });
   settings.load();
   sessions.recover();
   projects.load();
   sessions.load();
   parts.onStop(async () => {
+    terminals.stop();
     await sessions.close();
     rawLog.close();
   });
@@ -221,6 +250,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     ...directoryHandlers(parts.directory),
     ...handlers,
     ...dictation.handlers,
+    ...createTerminalHandlers(terminals),
     "agents.list": async () => ({ agents: await checks.list() }),
     "agents.models": async (params) => ({
       models: await models.list(sessions.adapter(params.agent)),
@@ -287,8 +317,21 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     "git.push": (params) => gitWriter.push(params),
     "files.list": (params) => files.list(params),
     "files.read": (params) => files.read(params),
+    "files.search": async (params, call) => {
+      const search = new AbortController();
+      call.subscribe(searchStream, () =>
+        search.abort(new MethodError(errorCode.superseded, "A newer search replaced this one.")),
+      );
+      try {
+        return await files.search(params, search.signal);
+      } finally {
+        if (!search.signal.aborted) call.unsubscribe(searchStream);
+      }
+    },
   };
 }
+
+const searchStream = "files.search";
 
 const timelinePrefix = "timeline:";
 

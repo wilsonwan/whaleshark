@@ -17,6 +17,7 @@ jobs:
       test: ${{ steps.paths.outputs.test }}
       build: ${{ steps.paths.outputs.build }}
       bundle: ${{ steps.paths.outputs.bundle }}
+      android: ${{ steps.paths.outputs.android }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -96,8 +97,32 @@ jobs:
           BUILD_ID: ${{ github.sha }}
         run: pnpm bundle:server --build "${BUILD_ID:0:12}"
       - run: pnpm check:bundle
+  android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: node scripts/check-gradle-wrapper.ts
+      - run: node scripts/android-sdk.ts
+      - run: ./gradlew check assembleDebug assembleRelease --no-build-cache
+        working-directory: apps/android
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: whaleshark-android-debug
+          path: apps/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7
+          if-no-files-found: error
   gate:
-    needs: [changes, lint, test, build, bundle]
+    needs: [changes, lint, test, build, bundle, android]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2

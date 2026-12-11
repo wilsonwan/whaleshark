@@ -123,6 +123,12 @@ describe("examples", () => {
       "queue_full",
       "unsupported",
       "already_sent",
+      "terminals_unavailable",
+      "too_many_terminals",
+      "too_many_attachments",
+      "terminal_busy",
+      "terminal_exited",
+      "superseded",
     ]);
     expect(Object.values(byeReason)).toEqual([
       "incompatible",
@@ -255,8 +261,8 @@ describe("validation and unknown things", () => {
   test("a frame of a kind it does not know: skipped, and reading goes on", () => {
     expect(
       readAfterHello(
-        encodeFrame(0x02, new Uint8Array([1, 2, 3])),
-        encodeFrame(0x02, text.encode("not json")),
+        encodeFrame(0x7f, new Uint8Array([1, 2, 3])),
+        encodeFrame(0x7f, text.encode("not json")),
         frame('{"type":"request","id":3,"method":"ping"}'),
       ),
     ).toEqual([{ kind: "message", message: { type: "request", id: 3, method: "ping" } }]);
@@ -333,7 +339,7 @@ describe("validation and unknown things", () => {
 
   test("before the hello, a frame over 64 KiB: a protocol error", () => {
     const reader = new MessageReader();
-    reader.push(concat(preamble, encodeFrame(0x02, new Uint8Array(maxFrameLengthBeforeHello))));
+    reader.push(concat(preamble, encodeFrame(0x7f, new Uint8Array(maxFrameLengthBeforeHello))));
     expect(reader.next()).toEqual({
       kind: "protocol_error",
       problem: "a frame of 65537 bytes is over the limit of 65536 bytes",

@@ -4,8 +4,11 @@ import { defineConfig } from "vite-plus";
 const domTests = "apps/*/src/**/*.dom.test.{ts,tsx}";
 
 export default defineConfig({
-  fmt: {},
-  lint: { options: { typeAware: true, typeCheck: true } },
+  fmt: { ignorePatterns: ["apps/android/**"] },
+  lint: {
+    ignorePatterns: ["apps/android/**"],
+    options: { typeAware: true, typeCheck: true },
+  },
   test: {
     projects: [
       {

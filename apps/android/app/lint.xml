@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<lint>
+    <issue id="AndroidGradlePluginVersion" severity="ignore" /> <!-- Reports newer Gradle and AGP releases; versions move by hand under the 3-day age rule. -->
+    <issue id="GradleDependency" severity="ignore" /> <!-- Reports newer library releases; versions move by hand under the 3-day age rule. -->
+    <issue id="NewerVersionAvailable" severity="ignore" /> <!-- Reports newer releases from Maven; versions move by hand under the 3-day age rule. -->
+</lint>

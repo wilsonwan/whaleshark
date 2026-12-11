@@ -41,6 +41,8 @@ import {
   filesListResultSchema,
   filesReadParamsSchema,
   filesReadResultSchema,
+  filesSearchParamsSchema,
+  filesSearchResultSchema,
 } from "./files.ts";
 import { foldersListParamsSchema, foldersListResultSchema } from "./folders.ts";
 import {
@@ -87,6 +89,25 @@ import {
   timelineFetchResultSchema,
 } from "./sessions.ts";
 import { settingsUpdateParamsSchema, settingsUpdateResultSchema } from "./settings.ts";
+import {
+  terminalsAttachParamsSchema,
+  terminalsAttachResultSchema,
+  terminalsChangedSchema,
+  terminalsCloseParamsSchema,
+  terminalsCloseResultSchema,
+  terminalsCreateParamsSchema,
+  terminalsCreateResultSchema,
+  terminalsDetachParamsSchema,
+  terminalsDetachResultSchema,
+  terminalsInputParamsSchema,
+  terminalsInputResultSchema,
+  terminalsListParamsSchema,
+  terminalsListResultSchema,
+  terminalsRemovedSchema,
+  terminalsResizeParamsSchema,
+  terminalsResizeResultSchema,
+  terminalsResyncSchema,
+} from "./terminals.ts";
 import {
   timelineChangedSchema,
   timelineSubscribeParamsSchema,
@@ -190,6 +211,11 @@ export const methods = {
   "files.list": { params: filesListParamsSchema, result: filesListResultSchema },
   /** Reads a page of one file of a project's or a session's working folder. */
   "files.read": { params: filesReadParamsSchema, result: filesReadResultSchema },
+  /**
+   * Searches the text of the files below a folder of a project's or a session's working folder.
+   * A newer search on the same connection ends this one with `superseded`.
+   */
+  "files.search": { params: filesSearchParamsSchema, result: filesSearchResultSchema },
   /** Gives the dictation state, and starts sending each later one as a `dictation.changed` event. */
   "dictation.subscribe": {
     params: dictationSubscribeParamsSchema,
@@ -243,6 +269,20 @@ export const methods = {
     params: dictationCancelParamsSchema,
     result: dictationCancelResultSchema,
   },
+  /** Lists the terminals, and with `watch` starts sending each later change as an event. */
+  "terminals.list": { params: terminalsListParamsSchema, result: terminalsListResultSchema },
+  /** Starts a terminal for a project or a session. */
+  "terminals.create": { params: terminalsCreateParamsSchema, result: terminalsCreateResultSchema },
+  /** Registers a transfer for a terminal: its snapshot, then its output, come as data frames. */
+  "terminals.attach": { params: terminalsAttachParamsSchema, result: terminalsAttachResultSchema },
+  /** Ends a transfer. */
+  "terminals.detach": { params: terminalsDetachParamsSchema, result: terminalsDetachResultSchema },
+  /** Types text into a terminal. */
+  "terminals.input": { params: terminalsInputParamsSchema, result: terminalsInputResultSchema },
+  /** Changes a terminal's size. */
+  "terminals.resize": { params: terminalsResizeParamsSchema, result: terminalsResizeResultSchema },
+  /** Hangs up a terminal's shell and removes the terminal. */
+  "terminals.close": { params: terminalsCloseParamsSchema, result: terminalsCloseResultSchema },
 } as const satisfies Record<string, MethodSpec>;
 
 export type MethodName = keyof typeof methods;
@@ -283,6 +323,12 @@ export const events = {
   "dictation.preview": { data: dictationPreviewSchema },
   /** The last event of a dictation. */
   "dictation.ended": { data: dictationEndedSchema },
+  /** A terminal's new state, sent to a connection that listed terminals with `watch`. */
+  "terminals.changed": { data: terminalsChangedSchema },
+  /** A terminal's id after it was closed, sent to a connection that listed with `watch`. */
+  "terminals.removed": { data: terminalsRemovedSchema },
+  /** A transfer fell behind: a new snapshot and the output after it follow. */
+  "terminals.resync": { data: terminalsResyncSchema },
 } as const satisfies Record<string, EventSpec>;
 
 export type EventName = keyof typeof events;
