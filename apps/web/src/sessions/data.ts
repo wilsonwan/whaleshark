@@ -49,6 +49,12 @@ export type ConnectionStatus =
       tooOld: boolean;
     };
 
+export interface TimelineListener {
+  item: (item: TimelineItem) => void;
+  /** Everything held before is stale: start over from this page, the newest. */
+  reload: (page: TimelinePage) => void;
+}
+
 export interface SessionSource {
   /** The current projects and sessions, or undefined while the source has delivered nothing. */
   getState: () => SourceState | undefined;
@@ -74,11 +80,11 @@ export interface SessionSource {
 
   /**
     Sends the user's message to the session's agent. The source adds the message and starts a
-    reply. It ignores a send while the session is working or needs the user.
+    reply. The mock source ignores a send while the session is working or needs the user.
   */
-  send: (session: string, text: string) => Promise<void>;
-  /** Stops the reply that is running. Ignored unless the session is working or needs the user. */
-  stop: (session: string) => Promise<void>;
+  send: (session: string, text: string) => Promise<Outcome<void>>;
+  /** Stops the reply that is running. The mock source ignores it unless one is running. */
+  stop: (session: string) => Promise<Outcome<void>>;
   /**
     Answers the session's open request. Ignored for any other request. Only a person answers a
     request, so only the UI calls this, on the user's action.
@@ -92,10 +98,11 @@ export interface SessionSource {
   fetchTimeline: (session: string, before?: number) => Promise<TimelinePage>;
   /**
     Calls the listener with every version of an item written to the session's timeline after
-    the subscription began, as whole items, in `rev` order. Returns an unsubscribe. A source
-    that talks to a server fills any gap itself, and delivers only items through this.
+    the subscription began, as whole items, in `rev` order, or with a reload when what came
+    before can no longer be continued. Returns an unsubscribe. A source that talks to a server
+    fills any gap itself. The mock source never reloads.
   */
-  subscribeTimeline: (session: string, listener: (item: TimelineItem) => void) => () => void;
+  subscribeTimeline: (session: string, listener: TimelineListener) => () => void;
 
   /*
     The project actions. None changes the source's projects itself: a new or renamed project

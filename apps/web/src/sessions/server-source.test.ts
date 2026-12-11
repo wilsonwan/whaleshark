@@ -4,7 +4,7 @@ import { connectedState, fakeServer, machine, socket } from "../test/server";
 import { chooseSource } from "./choose";
 import { createMockSource } from "./mock";
 import { appFailures, nameRule, pathRule } from "./project-actions";
-import { createServerSource, noSessionsYet, subscribeRetryMs } from "./server-source";
+import { createServerSource, subscribeRetryMs } from "./server-source";
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -231,14 +231,6 @@ describe("the connection", () => {
     const fake = fakeServer();
     createServerSource(fake.server).retryConnection();
     expect(fake.retry).toHaveBeenCalledOnce();
-  });
-
-  test("every session action fails, because the server has no sessions yet", async () => {
-    const { source } = await connected();
-    await expect(source.pin("s")).rejects.toThrow(noSessionsYet);
-    await expect(source.send("s", "hello")).rejects.toThrow(noSessionsYet);
-    await expect(source.fetchTimeline("s")).rejects.toThrow(noSessionsYet);
-    await expect(source.answer("s", "r", { kind: "deny" } as never)).rejects.toThrow(noSessionsYet);
   });
 });
 

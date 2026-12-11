@@ -27,7 +27,11 @@ const announcementsKept = 3;
 /** Reads the open session's timeline through a feed, for as long as the view shows it. */
 function useFeed(session: string) {
   const source = useSource();
-  const [view, setView] = useState<FeedView>({ timeline: emptyTimeline, loadingOlder: false });
+  const [view, setView] = useState<FeedView>({
+    timeline: emptyTimeline,
+    loadingOlder: false,
+    reloads: 0,
+  });
   const [said, setSaid] = useState<ReadonlyArray<{ key: number; text: string }>>([]);
   const feed = useRef<Feed | null>(null);
   useEffect(() => {
@@ -210,6 +214,10 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
   useLayoutEffect(() => {
     newestRef.current = newest;
   }, [newest]);
+
+  useLayoutEffect(() => {
+    if (view.reloads > 0) follow({ kind: "jump" });
+  }, [view.reloads, follow]);
 
   useLayoutEffect(settle, [settle, items, view.loadingOlder, working, loaded]);
 

@@ -171,6 +171,24 @@ describe("an approval", () => {
   });
 });
 
+describe("hidden characters in an approval", () => {
+  const override = String.fromCharCode(0x202e);
+  const subjects = [
+    { kind: "command", command: `cat a${override}b` },
+    { kind: "tool", name: `look${override}up`, input: `{"q": "a${override}b"}` },
+    { kind: "edit", changes: [{ change: "added", path: `a${override}b.ts`, binary: true }] },
+  ] as const;
+
+  test.each(subjects)("show as marks in a subject of kind $kind", async (subject) => {
+    start([asking(approvalRequest("r1", { subject }))]);
+    await open();
+    const marks = [...queryPanel()!.querySelectorAll<HTMLElement>("[data-hidden-character]")];
+    expect(marks.map((mark) => mark.dataset.hiddenCharacter)).toEqual(
+      subject.kind === "tool" ? ["U+202E", "U+202E"] : ["U+202E"],
+    );
+  });
+});
+
 describe("a question", () => {
   test("shows each question with its header, text and options, named by its text", async () => {
     start([asking(questionRequest())]);

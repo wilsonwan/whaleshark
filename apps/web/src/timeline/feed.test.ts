@@ -1,10 +1,10 @@
 import { describe, expect, test, vi } from "vite-plus/test";
-import type { SessionSource } from "../sessions/data";
+import type { SessionSource, TimelineListener } from "../sessions/data";
 import { createMockSource } from "../sessions/mock";
 import { session } from "../test/sessions";
 import { agentItem, turnEndItem, userItem, version } from "../test/timeline";
 import { announcements, openFeed } from "./feed";
-import type { TimelineItem } from "./model";
+import type { TimelineItem, TimelinePage } from "./model";
 
 /** Frames that run only when the test says so. */
 function manualFrames() {
@@ -96,6 +96,78 @@ describe("a feed", () => {
     source.write("a", { id: "u2", kind: "user", text: "Again", time: 0 });
     expect(frames.count).toBe(0);
     expect(feed.getView().timeline.items).toEqual([]);
+  });
+});
+
+function heldSource() {
+  const pages: Array<{
+    before?: number;
+    resolve: (page: TimelinePage) => void;
+    reject: (error: Error) => void;
+  }> = [];
+  let listener: TimelineListener | undefined;
+  const source: Pick<SessionSource, "fetchTimeline" | "subscribeTimeline"> = {
+    subscribeTimeline: (_, next) => {
+      listener = next;
+      return () => {};
+    },
+    fetchTimeline: (_, before) =>
+      new Promise((resolve, reject) => {
+        pages.push({ before, resolve, reject });
+      }),
+  };
+  return { source, pages, listener: () => listener! };
+}
+
+const ids = (feed: ReturnType<typeof openFeed>) =>
+  feed.getView().timeline.items.map((item) => item.id);
+
+describe("a reload", () => {
+  test("replaces what the feed holds and drops the versions waiting for a frame", async () => {
+    const { source, listener } = heldSource();
+    const frames = manualFrames();
+    const feed = openFeed(source, "a", { frame: frames.frame });
+    listener().item(userItem(1));
+    listener().reload({ items: [userItem(8), userItem(9)], hasOlder: true });
+    expect(frames.count).toBe(0);
+    expect(ids(feed)).toEqual(["i8", "i9"]);
+    expect(feed.getView().timeline.hasOlder).toBe(true);
+    expect(feed.getView().reloads).toBe(1);
+  });
+
+  test("wins over a first page or an older page that arrives after it", async () => {
+    const { source, pages, listener } = heldSource();
+    const feed = openFeed(source, "a", { frame: manualFrames().frame });
+    pages[0]!.resolve({ items: [userItem(5)], hasOlder: true });
+    await settle();
+    feed.loadOlder();
+    expect(feed.getView().loadingOlder).toBe(true);
+    listener().reload({ items: [userItem(9)], hasOlder: false });
+    pages[1]!.resolve({ items: [userItem(4)], hasOlder: false });
+    await settle();
+    expect(ids(feed)).toEqual(["i9"]);
+    expect(feed.getView().loadingOlder).toBe(false);
+
+    const late = heldSource();
+    const lateFeed = openFeed(late.source, "a", { frame: manualFrames().frame });
+    late.listener().reload({ items: [userItem(9)], hasOlder: false });
+    late.pages[0]!.resolve({ items: [userItem(5)], hasOlder: true });
+    await settle();
+    expect(ids(lateFeed)).toEqual(["i9"]);
+  });
+
+  test("an older page that fails after it leaves a newer load of older items running", async () => {
+    const { source, pages, listener } = heldSource();
+    const feed = openFeed(source, "a", { frame: manualFrames().frame });
+    pages[0]!.resolve({ items: [userItem(5)], hasOlder: true });
+    await settle();
+    feed.loadOlder();
+    listener().reload({ items: [userItem(9)], hasOlder: true });
+    feed.loadOlder();
+    pages[1]!.reject(new Error("The connection was lost"));
+    await settle();
+    expect(feed.getView().loadingOlder).toBe(true);
+    expect(pages.map((page) => page.before)).toEqual([undefined, 5, 9]);
   });
 });
 

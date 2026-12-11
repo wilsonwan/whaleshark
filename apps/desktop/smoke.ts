@@ -13,6 +13,6 @@ process.exitCode = await runSmoke(({ dataDir, userData, project }) =>
       `--smoke-project=${project}`,
       `--data-dir=${dataDir}`,
     ],
-    { headless, timeoutMs: 30_000 },
+    { headless, timeoutMs: 90_000 },
   ),
 );

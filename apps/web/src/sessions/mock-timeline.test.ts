@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { parseMarkdown, type Block } from "../markdown/parse";
 import { session, T0 } from "../test/sessions";
+import { itemListener } from "../test/timeline";
 import { bundledLanguages } from "shiki/langs";
 import { languageForPath } from "../diff/language";
 import { diffLength } from "../diff/model";
@@ -12,6 +13,7 @@ import {
   type ToolKind,
 } from "../timeline/model";
 import { createMockSource, olderPageDelay, type ItemDraft, type Script } from "./mock";
+import { hiddenRanges } from "../ui/Revealed";
 import { sampleSet } from "./sample";
 import { longSession, markdownSession, scriptedSessions } from "./sample-timelines";
 
@@ -71,7 +73,10 @@ describe("the mock source's timelines", () => {
   test("every version gets the session's next sequence number, and the stream delivers it", async () => {
     const source = withItems(2);
     const streamed: TimelineItem[] = [];
-    source.subscribeTimeline("a", (item) => streamed.push(item));
+    source.subscribeTimeline(
+      "a",
+      itemListener((item) => streamed.push(item)),
+    );
     const draft = {
       id: "a1",
       kind: "agent",
@@ -102,7 +107,7 @@ describe("the mock source's timelines", () => {
   test("the stream delivers only the subscribed session's versions, until unsubscribed", () => {
     const source = createMockSource({ projects: [], sessions: [session("a"), session("b")] });
     const streamed = vi.fn();
-    const unsubscribe = source.subscribeTimeline("a", streamed);
+    const unsubscribe = source.subscribeTimeline("a", itemListener(streamed));
     source.write("b", user("u1"));
     expect(streamed).not.toHaveBeenCalled();
     source.write("a", user("u1"));
@@ -132,7 +137,10 @@ describe("the mock source's timelines", () => {
       scripts: [script],
     });
     const streamed: TimelineItem[] = [];
-    source.subscribeTimeline("a", (item) => streamed.push(item));
+    source.subscribeTimeline(
+      "a",
+      itemListener((item) => streamed.push(item)),
+    );
     await vi.advanceTimersByTimeAsync(99);
     expect(streamed).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
@@ -183,6 +191,24 @@ describe("the default sample set", () => {
   const sample = sampleSet(T0);
   const source = () => createMockSource(sample);
   const timeline = (id: string) => sample.timelines?.[id] ?? [];
+
+  test("holds thinking that streams and thinking that finished, and an item only a newer app shows", () => {
+    const items = Object.values(sample.timelines ?? {}).flat();
+    const thinking = items.flatMap((item) => (item.kind === "thinking" ? [item] : []));
+    expect(thinking.some((item) => item.streaming)).toBe(true);
+    expect(thinking.some((item) => !item.streaming && item.text.length > 0)).toBe(true);
+    expect(items.some((item) => item.kind === "unknown")).toBe(true);
+  });
+
+  test("never reloads a timeline", async () => {
+    const mock = source();
+    const reload = vi.fn();
+    for (const entry of sample.sessions) {
+      mock.subscribeTimeline(entry.id, { item: () => {}, reload });
+    }
+    await vi.runAllTimersAsync();
+    expect(reload).not.toHaveBeenCalled();
+  });
 
   test("every session has a timeline, and at least one has no items", () => {
     for (const entry of sample.sessions) expect(sample.timelines).toHaveProperty([entry.id]);
@@ -283,7 +309,10 @@ describe("the default sample set", () => {
     const streamed = new Map<string, TimelineItem[]>();
     for (const id of working) {
       streamed.set(id, []);
-      mock.subscribeTimeline(id, (item) => streamed.get(id)!.push(item));
+      mock.subscribeTimeline(
+        id,
+        itemListener((item) => streamed.get(id)!.push(item)),
+      );
     }
     await vi.advanceTimersByTimeAsync(13_000);
     for (const id of working) {
@@ -400,6 +429,48 @@ describe("the default sample set", () => {
         );
       });
       expect(unknown.length).toBeGreaterThan(0);
+    });
+
+    test("hold output and diffs the server cut to fit", () => {
+      expect(
+        tools.some((tool) => tool.kind !== "edit" && tool.kind !== "read" && tool.outputTruncated),
+      ).toBe(true);
+      expect(changes.some((change) => (change.linesOmitted ?? 0) > 0)).toBe(true);
+      expect(edits.some((edit) => (edit.changesOmitted ?? 0) > 0)).toBe(true);
+    });
+
+    test("hold every hidden character on their lines and in their diff lines", () => {
+      const lineTexts = tools.flatMap((tool) => {
+        switch (tool.kind) {
+          case "command":
+            return [tool.command, tool.output ?? ""];
+          case "read":
+            return [tool.path];
+          case "search":
+            return [tool.query, tool.path ?? "", tool.output ?? ""];
+          case "fetch":
+            return [tool.url, tool.output ?? ""];
+          case "other":
+            return [tool.name, tool.summary ?? "", tool.input ?? "", tool.output ?? ""];
+          case "edit":
+            return [];
+        }
+      });
+      const diffTexts = changes.flatMap((change) =>
+        (change.hunks ?? []).flatMap((part) => part.lines.map((line) => line.text)),
+      );
+      for (const [low, high] of hiddenRanges) {
+        for (let code = low; code <= high; code++) {
+          const character = String.fromCharCode(code);
+          expect([code, lineTexts.some((text) => text.includes(character))]).toEqual([code, true]);
+          expect([code, diffTexts.some((text) => text.includes(character))]).toEqual([code, true]);
+        }
+      }
+      const subjects = [
+        ...commands.map((tool) => tool.command),
+        ...tools.flatMap((tool) => (tool.kind === "read" ? [tool.path] : [])),
+      ];
+      expect(subjects.some((text) => text.includes(String.fromCharCode(0x202e)))).toBe(true);
     });
 
     test("the long session includes tool calls among its 2,000 items", () => {

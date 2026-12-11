@@ -86,6 +86,17 @@ export function fakeServer(initial: ServerState = { state: "connecting", socket 
       if (!request) throw new Error("No request is waiting");
       request.resolve(outcome);
     },
+    /** Replies to the oldest request still waiting for the method. */
+    replyTo<M extends MethodName>(method: M, outcome: RequestOutcome<M>) {
+      const index = requests.findIndex((request) => request.method === method);
+      if (index === -1) throw new Error(`No ${method} request is waiting`);
+      const [request] = requests.splice(index, 1);
+      request!.resolve(outcome as RequestOutcome);
+    },
+    /** The methods of the requests still waiting, oldest first. */
+    waiting() {
+      return requests.map((request) => request.method);
+    },
     /** Replies to the oldest request with a subscription result. */
     subscribed(
       connection: number,

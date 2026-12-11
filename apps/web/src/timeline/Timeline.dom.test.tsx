@@ -9,6 +9,8 @@ import type { Session } from "../sessions/model";
 import { resetOverlays } from "../shell/overlays";
 import { setWindowSize } from "../test/app";
 import { session, T0 } from "../test/sessions";
+import { agentItem, toolItem, userItem } from "../test/timeline";
+import type { TimelineListener } from "../sessions/data";
 import { initAppearance } from "../theme/appearance";
 
 beforeEach(() => {
@@ -338,6 +340,84 @@ describe("the live region", () => {
     const region = await open();
     await nextFrame();
     expect(region.parentElement!.querySelector('[aria-live="polite"]')!.textContent).toBe("");
+  });
+});
+
+describe("the server's items", () => {
+  test("thinking says nothing as it streams and finishes, and the reply after it shows its header", async () => {
+    const { source } = setUp({ items: [userDraft("u1")] });
+    const region = await open();
+    const thinking = { id: "th", kind: "thinking", text: "Hm", time: T0 } as const;
+    source.write("a", { ...thinking, streaming: true });
+    await nextFrame();
+    source.write("a", { ...thinking, streaming: false });
+    source.write("a", agentDraft("a1", "Answer", { streaming: true }));
+    await nextFrame();
+    expect(region.parentElement!.querySelector('[aria-live="polite"]')!.textContent).toBe("");
+    expect(
+      screen.getByRole("article", { name: "Claude Code" }).querySelector("header"),
+    ).not.toBeNull();
+  });
+});
+
+describe("a reload", () => {
+  async function openReloadable(items: ItemDraft[]) {
+    const { source } = setUp({ items });
+    const listeners: TimelineListener[] = [];
+    const subscribe = source.subscribeTimeline;
+    vi.spyOn(source, "subscribeTimeline").mockImplementation((id, listener) => {
+      listeners.push(listener);
+      return subscribe(id, listener);
+    });
+    const region = await open();
+    return { source, region, listener: () => listeners.at(-1)! };
+  }
+
+  test("replaces the items with its page, goes to the end and follows, and says nothing", async () => {
+    const { region, listener } = await openReloadable([
+      userDraft("u1", "Old question"),
+      agentDraft("a1", "Old answer"),
+    ]);
+    const sizes = { scrollHeight: 2000, clientHeight: 500 };
+    fakeScroll(region, sizes);
+    region.scrollTop = 1500;
+    fireEvent.wheel(region, { deltaY: -100 });
+    region.scrollTop = 200;
+    fireEvent.scroll(region);
+    expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
+
+    act(() =>
+      listener().reload({
+        items: [userItem(10, "New question"), agentItem(11, "New answer")],
+        hasOlder: false,
+      }),
+    );
+    expect(articles(region).map((article) => article.textContent)).toEqual([
+      "New question",
+      expect.stringContaining("New answer"),
+    ]);
+    expect(region.scrollTop).toBe(1500);
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+
+    sizes.scrollHeight = 2400;
+    act(() => listener().item(userItem(12, "Next")));
+    await nextFrame();
+    expect(region.scrollTop).toBe(1900);
+    expect(region.parentElement!.querySelector('[aria-live="polite"]')!.textContent).toBe("");
+  });
+
+  test("an open tool line stays open when its item is still shown", async () => {
+    const { region, listener } = await openReloadable([userDraft("u1")]);
+    const call = toolItem(5, { kind: "command", command: "make", output: "ok", exitCode: 0 });
+    act(() => listener().item(call));
+    await nextFrame();
+    fireEvent.click(within(region).getByRole("button", { name: /^Ran make/ }));
+    act(() => listener().reload({ items: [call], hasOlder: true }));
+    expect(
+      within(region)
+        .getByRole("button", { name: /^Ran make/ })
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
   });
 });
 

@@ -149,7 +149,7 @@ const drafts: readonly Draft[] = [
     project: "api-gateway",
     title: "Trace slow health checks",
     state: "done",
-    activity: 9 * day,
+    activity: 9 * day - minute,
   },
   {
     id: "s17",

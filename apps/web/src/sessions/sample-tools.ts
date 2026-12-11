@@ -306,3 +306,76 @@ export const scriptedEdit: Tool = {
     },
   ],
 };
+
+const hiddenCodes = [
+  0x061c, 0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2060,
+  0x2061, 0x2062, 0x2063, 0x2064, 0x2066, 0x2067, 0x2068, 0x2069, 0xfeff,
+];
+
+export const hiddenCharacterLines = hiddenCodes.map(
+  (code) =>
+    `U+${code.toString(16).toUpperCase().padStart(4, "0")}: left${String.fromCharCode(code)}right`,
+);
+
+const rightToLeftOverride = String.fromCharCode(0x202e);
+const zeroWidthSpace = String.fromCharCode(0x200b);
+const zeroWidthJoiner = String.fromCharCode(0x200d);
+const leftToRightIsolate = String.fromCharCode(0x2066);
+const popDirectionalIsolate = String.fromCharCode(0x2069);
+const byteOrderMark = String.fromCharCode(0xfeff);
+const wordJoiner = String.fromCharCode(0x2060);
+
+export const hiddenCharacterTools = {
+  command: {
+    kind: "command",
+    command: `cat fixtures/report${rightToLeftOverride}gnp.js`,
+    output: [
+      "line 2980: ok",
+      "line 2981: ok",
+      `line 2982: invoice${zeroWidthSpace}total`,
+      "line 2983: ok",
+    ].join("\n"),
+    outputTruncated: true,
+    exitCode: 0,
+  },
+  read: { kind: "read", path: `fixtures/${zeroWidthSpace}bidi.txt`, lines: null },
+  search: {
+    kind: "search",
+    query: `check${zeroWidthJoiner}Agents`,
+    path: `apps/${leftToRightIsolate}server${popDirectionalIsolate}`,
+    results: 1,
+    output: `apps/server/src/health.ts:22:async function check${zeroWidthJoiner}Agents()`,
+  },
+  fetch: {
+    kind: "fetch",
+    url: `http://127.0.0.1:8080/health${byteOrderMark}?verbose=1`,
+    output: '{ "status": "ok" }',
+  },
+  other: {
+    kind: "other",
+    name: `inspect${wordJoiner}text`,
+    summary: `${hiddenCodes.length} characters`,
+    input: JSON.stringify({ file: "fixtures/bidi.txt" }),
+    output: hiddenCharacterLines.join("\n"),
+  },
+} as const satisfies Record<string, Tool>;
+
+export const cutEdit: Tool = {
+  kind: "edit",
+  changes: [
+    {
+      change: "modified",
+      path: "fixtures/bidi.txt",
+      binary: false,
+      hunks: [
+        hunk(
+          1,
+          1,
+          hiddenCharacterLines.map((line) => `+${line}`),
+        ),
+      ],
+      linesOmitted: 1240,
+    },
+  ],
+  changesOmitted: 3,
+};

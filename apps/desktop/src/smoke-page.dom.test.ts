@@ -6,10 +6,19 @@ import {
   dialogTitled,
   projectRowShown,
   connectionText,
-  noSessionsShown,
-  sampleRowsShown,
+  defaultTurnMissing,
+  onlySmokeSessionShown,
+  replyStreaming,
+  sampleRowShown,
   sampleRowTitle,
+  sendButton,
+  sessionRowCount,
   shellRendered,
+  smokeSessionRow,
+  smokeSessionState,
+  stopButton,
+  stoppedShown,
+  messageField,
 } from "./smoke-page";
 
 function page(html: string) {
@@ -39,14 +48,90 @@ test("the smoke check reads the Connections button, and waits for a machine's na
   expect(connectedToMachine(page(button("Connected to forge")))).toBe(false);
 });
 
-test("the smoke check sees No sessions yet, and any row from the sample set", () => {
-  expect(noSessionsShown(page(sidebar("<p>No sessions yet</p>")))).toBe(true);
-  expect(noSessionsShown(page(sidebar("")))).toBe(false);
-  expect(sampleRowsShown(page(sidebar("<p>No sessions yet</p>")))).toBe(false);
-  const row = `<ul aria-label="Sessions"><li><button aria-label="${sampleRowTitle}, whaleshark, Idle">${sampleRowTitle}</button></li></ul>`;
-  expect(sampleRowsShown(page(sidebar(row)))).toBe(true);
-  const needsYou = '<ul aria-label="Needs you"><li><button></button></li></ul>';
-  expect(sampleRowsShown(page(sidebar(needsYou)))).toBe(true);
+const rowOf = (label: string) => `<li><button aria-label="${label}">${label}</button></li>`;
+const sessionsList = (...labels: string[]) =>
+  `<ul aria-label="Sessions">${labels.map(rowOf).join("")}</ul>`;
+const smokeLabel = (state: string) => `New session, smoke-session, ${state}`;
+
+test("the smoke check finds the smoke session's row and its state", () => {
+  expect(smokeSessionRow(page(sidebar("<p>No sessions yet</p>")))).toBeNull();
+  expect(smokeSessionState(page(sidebar("")))).toBeNull();
+  for (const state of ["Idle", "Working", "Done", "Stopped", "Error"]) {
+    const root = page(sidebar(sessionsList(smokeLabel(state))));
+    expect(smokeSessionRow(root)?.getAttribute("aria-label")).toBe(smokeLabel(state));
+    expect(smokeSessionState(root)).toBe(state);
+  }
+  expect(smokeSessionState(page(sidebar(sessionsList(smokeLabel("Asleep")))))).toBeNull();
+  expect(smokeSessionRow(page(sidebar(sessionsList("Fix, smoke-session, Idle"))))).toBeNull();
+  expect(smokeSessionRow(page(sessionsList(smokeLabel("Idle"))))).toBeNull();
+  expect(smokeSessionRow(page(sidebar(sessionsList(`Re: ${smokeLabel("Idle")}`))))).toBeNull();
+  const needsYou = `<ul aria-label="Needs you">${rowOf(smokeLabel("Idle"))}</ul>`;
+  expect(smokeSessionRow(page(sidebar(needsYou)))).toBeNull();
+});
+
+test("the smoke check wants exactly the smoke session's row, and none from the sample set", () => {
+  const only = page(sidebar(sessionsList(smokeLabel("Idle"))));
+  expect(sessionRowCount(only)).toBe(1);
+  expect(onlySmokeSessionShown(only)).toBe(true);
+  expect(onlySmokeSessionShown(page(sidebar("<p>No sessions yet</p>")))).toBe(false);
+  const other = sessionsList(smokeLabel("Idle"), `${sampleRowTitle}, whaleshark, Idle`);
+  expect(onlySmokeSessionShown(page(sidebar(other)))).toBe(false);
+  const needsYou = `<ul aria-label="Needs you">${rowOf("Other, whaleshark, Idle")}</ul>`;
+  expect(sessionRowCount(page(sidebar(sessionsList(smokeLabel("Idle")) + needsYou)))).toBe(2);
+  expect(sampleRowShown(page(sidebar(other)))).toBe(true);
+  expect(sampleRowShown(only)).toBe(false);
+});
+
+const conversation = (inner: string) => `<section aria-label="Conversation">${inner}</section>`;
+const article = (label: string, text: string) => `<article aria-label="${label}">${text}</article>`;
+const defaultTurn = [
+  article("You", "default"),
+  '<button aria-label="Thought">Thought</button>',
+  '<button aria-label="Ran pnpm test">pnpm test</button>',
+  article("Edited 2 files", "a.ts b.ts"),
+  article("Fake agent", "Done."),
+];
+
+test("the smoke check says what a finished default turn still lacks", () => {
+  expect(defaultTurnMissing(page(conversation(defaultTurn.join(""))))).toBeNull();
+  const without = (index: number) => defaultTurn.filter((_, at) => at !== index).join("");
+  expect(defaultTurnMissing(page(conversation(without(0))))).toMatch(/user message/);
+  expect(defaultTurnMissing(page(conversation(without(1))))).toMatch(/thinking/);
+  expect(defaultTurnMissing(page(conversation(without(2))))).toMatch(/command/);
+  expect(defaultTurnMissing(page(conversation(without(3))))).toMatch(/edit/);
+  expect(defaultTurnMissing(page(conversation(without(4))))).toMatch(/closing/);
+  const before = [defaultTurn[4], ...defaultTurn.slice(0, 4)].join("");
+  expect(defaultTurnMissing(page(conversation(before)))).toMatch(/closing/);
+  expect(defaultTurnMissing(page(defaultTurn.join("")))).toMatch(/user message/);
+  const single = article("Edited 1 file", "a.ts");
+  const one = [...defaultTurn.slice(0, 3), single, defaultTurn[4]].join("");
+  expect(defaultTurnMissing(page(conversation(one)))).toBeNull();
+});
+
+test("the smoke check sees a reply streaming after the second message, and the Stopped mark", () => {
+  const first = article("You", "default") + article("Fake agent", "Working on it");
+  expect(replyStreaming(page(conversation(first)))).toBe(false);
+  const second = first + article("You", "slow");
+  expect(replyStreaming(page(conversation(second)))).toBe(false);
+  expect(replyStreaming(page(conversation(second + article("Fake agent", "Done."))))).toBe(false);
+  expect(replyStreaming(page(conversation(second + article("Fake agent", "Working on"))))).toBe(
+    true,
+  );
+  expect(stoppedShown(page(conversation(second)))).toBe(false);
+  expect(stoppedShown(page(conversation(second + article("Stopped", "Stopped"))))).toBe(true);
+  expect(stoppedShown(page(article("Stopped", "Stopped")))).toBe(false);
+});
+
+test("the smoke check finds the composer's field and its Send and Stop buttons", () => {
+  const root = page(
+    '<textarea aria-label="Message"></textarea><button aria-label="Send"></button><button aria-label="Stop"></button>',
+  );
+  expect(messageField(root)?.tagName).toBe("TEXTAREA");
+  expect(sendButton(root)?.getAttribute("aria-label")).toBe("Send");
+  expect(stopButton(root)?.getAttribute("aria-label")).toBe("Stop");
+  expect(messageField(page(""))).toBeNull();
+  expect(sendButton(page(""))).toBeNull();
+  expect(stopButton(page(""))).toBeNull();
 });
 
 test("the smoke check finds the Add project button, a dialog by its title, and its add button", () => {
