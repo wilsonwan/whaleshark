@@ -1,0 +1,297 @@
+package io.github.wilsonwan.whaleshark.protocol
+
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DirectoryStoreTest {
+    private val server = FakeServer().apply { accept() }
+
+    private fun machine(seq: Long, name: String = "box") =
+        """{"kind":"machine","id":"m","seq":$seq,"data":{"name":"$name"}}"""
+
+    private fun project(id: Int, seq: Long = 1) =
+        """{"kind":"project","id":"p$id","seq":$seq,"data":{"name":"p","path":"/p"}}"""
+
+    private fun reply(
+        id: Long,
+        seq: Long,
+        reset: Boolean,
+        vararg entities: String,
+        epoch: String = "e",
+    ) =
+        """{"type":"reply","id":$id,"result":{"epoch":"$epoch","seq":$seq,"reset":$reset,"entities":[${entities.joinToString(",")}]}}"""
+
+    private fun changed(previous: Long, seq: Long, vararg entities: String, epoch: String = "e") =
+        """{"type":"event","name":"directory.changed","data":{"epoch":"$epoch","previous":$previous,"seq":$seq,"entities":[${entities.joinToString(",")}]}}"""
+
+    private fun TestScope.store() = DirectoryStore(server.connection, backgroundScope)
+
+    private fun TestScope.subscribing(store: DirectoryStore): Deferred<Result<Unit>> =
+        async(start = CoroutineStart.UNDISPATCHED) { runCatching { store.subscribe() } }
+
+    /** The `directory.subscribe` requests the client sent: each id and the cursor it carried. */
+    private fun subscribes(): List<Pair<Long, Cursor?>> =
+        server.sent
+            .filter { it["method"] == JsonPrimitive("directory.subscribe") }
+            .map { request ->
+                val cursor = request.getValue("params").jsonObject["cursor"]?.jsonObject
+                request.getValue("id").jsonPrimitive.long to
+                    cursor?.let {
+                        Cursor(it.string("epoch"), it.getValue("seq").jsonPrimitive.long)
+                    }
+            }
+
+    private fun machineName(store: DirectoryStore) =
+        (store.snapshot.value.entities.getValue(EntityKey("machine", "m")).data
+                as EntityData.Machine)
+            .name
+
+    private suspend fun TestScope.subscribedAt(store: DirectoryStore, seq: Long) {
+        val subscribe = subscribing(store)
+        server.send(reply(subscribes().last().first, seq, true, machine(1)))
+        subscribe.await().getOrThrow()
+    }
+
+    @Test
+    fun aResetReplacesEverythingAndACatchUpAppliesItsEntities() = runTest {
+        val store = store()
+        var subscribe = subscribing(store)
+        assertEquals(listOf(0L to null), subscribes())
+        server.send(reply(0, 3, true, machine(1), project(1, 2), project(2, 3)))
+        subscribe.await().getOrThrow()
+        assertEquals(Cursor("e", 3), store.cursor)
+        assertEquals(3, store.snapshot.value.entities.size)
+
+        subscribe = subscribing(store)
+        assertEquals(1L to Cursor("e", 3), subscribes().last())
+        server.send(reply(1, 4, false, machine(4, "renamed")))
+        subscribe.await().getOrThrow()
+        assertEquals(Cursor("e", 4), store.cursor)
+        assertEquals(3, store.snapshot.value.entities.size)
+        assertEquals("renamed", machineName(store))
+
+        subscribe = subscribing(store)
+        server.send(reply(2, 1, true, machine(1), epoch = "f"))
+        subscribe.await().getOrThrow()
+        assertEquals(
+            DirectorySnapshot(
+                Cursor("f", 1),
+                mapOf(EntityKey("machine", "m") to Entity("m", 1, EntityData.Machine("box"))),
+            ),
+            store.snapshot.value,
+        )
+    }
+
+    @Test
+    fun aHeldEventNotAboveTheHeldSeqIsDropped() = runTest {
+        val store = store()
+        val subscribe = subscribing(store)
+        server.send(reply(0, 5, true, machine(5)), changed(4, 5, machine(5, "older")))
+        subscribe.await().getOrThrow()
+        assertEquals(Cursor("e", 5), store.cursor)
+        assertEquals("box", machineName(store))
+        assertEquals(1, subscribes().size)
+    }
+
+    @Test
+    fun aHeldEventThatFollowsOnIsApplied() = runTest {
+        val store = store()
+        val subscribe = subscribing(store)
+        server.send(
+            reply(0, 5, true, machine(5)),
+            changed(5, 6, machine(6, "newer")),
+            changed(6, 8, project(1, 8)),
+        )
+        subscribe.await().getOrThrow()
+        assertEquals(Cursor("e", 8), store.cursor)
+        assertEquals("newer", machineName(store))
+        assertEquals(2, store.snapshot.value.entities.size)
+        assertEquals(1, subscribes().size)
+    }
+
+    @Test
+    fun aHeldEventAfterAGapSubscribesAgainWithTheHeldCursor() = runTest {
+        val store = store()
+        val subscribe = subscribing(store)
+        server.send(reply(0, 5, true, machine(5)), changed(6, 7, machine(7, "missed")))
+        subscribe.await().getOrThrow()
+        testScheduler.runCurrent()
+        assertEquals(1L to Cursor("e", 5), subscribes().last())
+        assertEquals("box", machineName(store))
+        server.send(reply(1, 7, false, machine(7, "caught up")))
+        testScheduler.runCurrent()
+        assertEquals(Cursor("e", 7), store.cursor)
+        assertEquals("caught up", machineName(store))
+    }
+
+    @Test
+    fun anEventOfAnotherEpochSubscribesAgainWithTheHeldCursor() = runTest {
+        val store = store()
+        subscribedAt(store, 5)
+        server.send(changed(5, 6, machine(6, "other"), epoch = "f"))
+        testScheduler.runCurrent()
+        assertEquals(1L to Cursor("e", 5), subscribes().last())
+        assertEquals("box", machineName(store))
+    }
+
+    @Test
+    fun liveEventsAreJudgedByTheSameRules() = runTest {
+        val store = store()
+        subscribedAt(store, 5)
+        server.send(changed(4, 5, machine(5, "older")), changed(5, 6, machine(6, "newer")))
+        assertEquals(Cursor("e", 6), store.cursor)
+        assertEquals("newer", machineName(store))
+        server.send(changed(7, 8, machine(8)))
+        testScheduler.runCurrent()
+        assertEquals(1L to Cursor("e", 6), subscribes().last())
+    }
+
+    @Test
+    fun eventsAreHeldWhileASubscribeIsInFlight() = runTest {
+        val store = store()
+        subscribedAt(store, 5)
+        val subscribe = subscribing(store)
+        server.send(changed(5, 6, machine(6, "newer")))
+        assertEquals(Cursor("e", 5), store.cursor)
+        server.send(reply(1, 5, false))
+        subscribe.await().getOrThrow()
+        assertEquals(Cursor("e", 6), store.cursor)
+    }
+
+    @Test
+    fun eventsBeforeAnySubscriptionAreIgnored() = runTest {
+        val store = store()
+        server.send(changed(0, 1, machine(1)))
+        testScheduler.runCurrent()
+        assertEquals(DirectorySnapshot(null, emptyMap()), store.snapshot.value)
+        assertEquals(emptyList<Pair<Long, Cursor?>>(), subscribes())
+    }
+
+    @Test
+    fun aStaleReplyArrivingAfterANewerOneIsIgnored() = runTest {
+        val store = store()
+        val first = subscribing(store)
+        val second = subscribing(store)
+        server.send(reply(1, 9, true, machine(9, "newer")), reply(0, 5, true, machine(5, "older")))
+        first.await().getOrThrow()
+        second.await().getOrThrow()
+        assertEquals(Cursor("e", 9), store.cursor)
+        assertEquals("newer", machineName(store))
+    }
+
+    @Test
+    fun theStoreHoldsAtMost10000Entities() = runTest {
+        val store = store()
+        val subscribe = subscribing(store)
+        server.send(reply(0, 1, true, *Array(MAX_ENTITIES) { project(it) }))
+        subscribe.await().getOrThrow()
+        assertEquals(MAX_ENTITIES, store.snapshot.value.entities.size)
+        assertTrue(server.connection.state.value is ConnectionState.Open)
+
+        server.send(changed(1, 2, project(MAX_ENTITIES)))
+        assertEquals(
+            "a change past $MAX_ENTITIES entities ends the connection",
+            ConnectionState.Ended(
+                ConnectionEnd.ProtocolError("the directory holds more than 10000 entities")
+            ),
+            server.connection.state.value,
+        )
+        assertEquals("protocol_error", server.lastSent.string("reason"))
+        assertEquals(MAX_ENTITIES, store.snapshot.value.entities.size)
+    }
+
+    @Test
+    fun aReplyOfMoreThan10000EntitiesEndsTheConnection() = runTest {
+        val store = store()
+        val subscribe = subscribing(store)
+        server.send(reply(0, 1, true, *Array(MAX_ENTITIES + 1) { project(it) }))
+        subscribe.await().getOrThrow()
+        assertEquals(
+            "a reply of ${MAX_ENTITIES + 1} entities ends the connection",
+            ConnectionState.Ended(
+                ConnectionEnd.ProtocolError("the directory holds more than 10000 entities")
+            ),
+            server.connection.state.value,
+        )
+        assertEquals(DirectorySnapshot(null, emptyMap()), store.snapshot.value)
+    }
+
+    @Test
+    fun upTo10000EventsAreHeldWhileASubscribeIsInFlight() = runTest {
+        val store = store()
+        val subscribe = subscribing(store)
+        server.send(*Array(MAX_HELD_EVENTS) { changed(it.toLong(), it + 1L, machine(it + 1L)) })
+        server.send(reply(0, 0, true))
+        subscribe.await().getOrThrow()
+        testScheduler.runCurrent()
+        assertEquals(
+            "$MAX_HELD_EVENTS held events are all judged",
+            Cursor("e", MAX_HELD_EVENTS.toLong()),
+            store.cursor,
+        )
+        assertEquals(1, subscribes().size)
+    }
+
+    @Test
+    fun pastTheHeldEventsBoundTheyAreDroppedAndTheStoreSubscribesAgain() = runTest {
+        val store = store()
+        val subscribe = subscribing(store)
+        server.send(*Array(MAX_HELD_EVENTS + 1) { changed(it.toLong(), it + 1L, machine(it + 1L)) })
+        server.send(reply(0, 0, true))
+        subscribe.await().getOrThrow()
+        testScheduler.runCurrent()
+        assertEquals(
+            "past $MAX_HELD_EVENTS held events none is applied",
+            Cursor("e", 0),
+            store.cursor,
+        )
+        assertEquals(1L to Cursor("e", 0), subscribes().last())
+    }
+
+    @Test
+    fun aFailedResubscribeDoesNotFailTheScope() = runTest {
+        val store = store()
+        subscribedAt(store, 5)
+        server.send(changed(6, 7))
+        testScheduler.runCurrent()
+        server.send("""{"type":"reply","id":1,"error":{"code":"internal","message":"m"}}""")
+        testScheduler.runCurrent()
+        subscribedAt(store, 9)
+        assertEquals(Cursor("e", 9), store.cursor)
+        server.send(changed(9, 11))
+        testScheduler.runCurrent()
+        server.connection.close()
+        testScheduler.runCurrent()
+    }
+
+    @Test
+    fun aFailedSubscribeThrowsItsFailure() = runTest {
+        val store = store()
+        val subscribe = subscribing(store)
+        server.send("""{"type":"reply","id":0,"error":{"code":"too_large","message":"m"}}""")
+        assertEquals(
+            CallFailure.Server(ReplyError("too_large", "m")),
+            (subscribe.await().exceptionOrNull() as CallException).failure,
+        )
+        assertEquals(null, store.cursor)
+    }
+
+    @Test
+    fun theSnapshotIsReadOnly() = runTest {
+        val store = store()
+        subscribedAt(store, 1)
+        val entities = store.snapshot.value.entities as MutableMap<EntityKey, Entity>
+        assertThrows(UnsupportedOperationException::class.java) { entities.clear() }
+    }
+}
