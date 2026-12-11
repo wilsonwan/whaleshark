@@ -32,7 +32,6 @@ useSessionServers();
 const fakeReference = (session: string) =>
   `fake-${createHash("sha256").update(session).digest("hex")}`;
 
-/** Plays `recall` and returns what the agent said it was opened with. */
 async function recalled(client: ProtocolClient, session: string): Promise<string> {
   expect(await turn(client, session, "recall")).toBe("done");
   const reply = known(await timeline(client, session))

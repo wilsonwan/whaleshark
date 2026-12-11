@@ -2,7 +2,6 @@ import type { AdapterEvent, AdapterOpenOptions, AgentAdapter } from "./adapter.t
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { SessionClock } from "./timeline.ts";
 
-/** A recorder that keeps the pids it was given in memory, for tests that run no real server. */
 export class MemoryProcesses implements AgentProcessRecorder {
   readonly pids = new Set<number>();
 

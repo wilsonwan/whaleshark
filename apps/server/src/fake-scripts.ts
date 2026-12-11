@@ -22,7 +22,6 @@ export interface Player {
   exit(code: number): Promise<never>;
   /** A key no other item of the session has. */
   key(): string;
-  /** The reference the program was opened with, or undefined when it was opened with none. */
   reference: string | undefined;
 }
 

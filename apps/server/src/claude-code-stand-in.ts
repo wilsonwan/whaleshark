@@ -29,8 +29,11 @@ if (sdkArguments.includes("--version")) {
 
 if (sdkArguments[0] === "auth" && sdkArguments[1] === "status") {
   answerAuthStatus();
-  // The rest of the stand-in must not run: its input closing would end the process first.
-  await new Promise(() => {});
+  await neverSettles();
+}
+
+function neverSettles(): Promise<never> {
+  return new Promise(() => {});
 }
 
 function answerAuthStatus(): void {

@@ -1,11 +1,6 @@
 /**
  * The one interface every agent is driven through. An adapter is code in the server; its agent
  * runs as a child process. The server's side, which every adapter shares, is in `sessions.ts`.
- *
- * Resuming a session's conversation is part of the contract: every adapter reports a reference to
- * its conversation, and is opened with it again. The interface grows later without changing what
- * is here: answering and reporting requests, steering, the model and the thinking level, and
- * capabilities.
  */
 import type { AgentState } from "@whaleshark/protocol";
 import type { AgentEnvironment } from "./agent-environment.ts";
@@ -26,8 +21,7 @@ export interface AgentAdapter {
    * Reports whether the agent can start a session now. It starts no session, no sign-in flow and
    * no MCP server, and spends no model usage. It ends its work when the signal is aborted, which
    * the server does after 10 seconds. It rejects only for a failure it did not foresee, which the
-   * server reads as `unknown`. Its messages and version are never output of the agent that the
-   * adapter did not read as a version or a state.
+   * server reads as `unknown`.
    */
   check(options: CheckOptions): Promise<AgentCheck>;
 }
@@ -37,7 +31,6 @@ export interface CheckOptions {
   signal: AbortSignal;
 }
 
-/** What a check found: the version as it read it, or null, and for any state but `ready` a text for people. */
 export type AgentCheck =
   | { state: "ready"; version: string | null }
   | { state: Exclude<AgentState, "ready">; version: string | null; message: string };
@@ -64,7 +57,7 @@ export interface AdapterOpenOptions {
   /** Writes a line to the server's log. */
   log: (line: string) => void;
   env: AgentEnvironment;
-  /** The recorder to give every agent process the adapter starts. */
+  /** Given to every agent process the adapter starts, so that a killed server's are found. */
   processes: AgentProcessRecorder;
 }
 

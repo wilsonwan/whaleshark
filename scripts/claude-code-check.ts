@@ -549,7 +549,6 @@ function turnTools(
 
 export interface ChecksRun {
   results: CheckResult[];
-  /** The session the turns ran in. */
   session: string;
 }
 
@@ -802,9 +801,8 @@ async function stopServer(server: RunningServer, name: string): Promise<CheckRes
 
 /**
  * Runs the real check and resolves with the exit code: 0 when every check passed, 1 when one
- * failed or the check could not run, 128 plus the signal's number when interrupted. It stops the
- * server with SIGTERM, starts it again on the same data folder and asks the session what it
- * replied with first. Its temporary folders are deleted also on failure and on SIGINT or SIGTERM.
+ * failed or the check could not run, 128 plus the signal's number when interrupted. Its temporary
+ * folders are deleted also on failure and on SIGINT or SIGTERM.
  */
 export async function runClaudeCodeCheck(options: CheckOptions = {}): Promise<number> {
   const out = options.out ?? ((line) => console.log(line));

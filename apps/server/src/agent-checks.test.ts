@@ -10,7 +10,6 @@ interface Pending {
   reject: (error: unknown) => void;
 }
 
-/** An adapter whose checks the test answers by hand. */
 function adapterWith(id: string, name = `Agent ${id}`) {
   const pending: Pending[] = [];
   const adapter: AgentAdapter = {

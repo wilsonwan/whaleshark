@@ -27,13 +27,10 @@ const agentText = z
     `expected at most ${maxAgentTextLength} characters`,
   );
 
-/** One agent the server offers, and whether it can start a session now. */
 export const agentSchema = z.object({
   id: agentIdSchema,
-  /** The agent's display name. */
   name: agentText,
   state: agentStateSchema,
-  /** The agent's version as the check read it, or `null`. */
   version: agentText.nullable(),
   /** For any state but `ready`, what is wrong and what the user can do. Otherwise `null`. */
   message: agentText.nullable(),

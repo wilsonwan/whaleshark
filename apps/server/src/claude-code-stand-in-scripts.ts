@@ -14,9 +14,7 @@ export interface StandInPlayer {
   uuid(): string;
   readonly version: string;
   readonly folder: string;
-  /** The id of the conversation, from `--session-id` or `--resume`. */
   readonly conversation: string;
-  /** The id `--resume` named, or undefined when the process started a new conversation. */
   readonly resumed: string | undefined;
   readonly environmentNames: readonly string[];
 }
@@ -706,7 +704,6 @@ export const standInScripts: Record<string, StandInScript> = {
 
 export const deafScripts: ReadonlySet<string> = new Set(["deaf"]);
 
-/** Scripts whose process goes on when its input closes, until the script ends. */
 export const lingerScripts: ReadonlySet<string> = new Set(["linger"]);
 
 /** The name of the script a message plays: its first word, or `default`. */

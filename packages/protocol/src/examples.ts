@@ -177,7 +177,6 @@ const projectsRename = {
   result: [{ project: { id: apiId, name: "API server", path: "/home/ada/code/api" } }],
 };
 
-/** Example params and results of `agents.list`: one agent in each state. */
 const agentsList = {
   params: [{}],
   result: [

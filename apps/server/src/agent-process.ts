@@ -44,9 +44,7 @@ export interface AgentProcessOptions {
   sessionId: string;
   log: (line: string) => void;
   rawLog: (text: string) => void;
-  /** Told of the process once it runs, and again once it has ended. */
   processes: AgentProcessRecorder;
-  /** Each line the process writes to stderr, as the raw log also gets it. */
   onStderr?: (line: string) => void;
   /** Each piece of text the process writes to stdout, in order, decoded as UTF-8. */
   onOutput: (text: string) => void;

@@ -64,13 +64,10 @@ function settlement(outcome: TurnOutcome): { turnEnd?: ItemContent; state: Sessi
   }
 }
 
-/** How long an agent may sit idle after its turn ended before the server closes it. */
 export const idleCloseMs = 15 * 60_000;
 
-/** The longest reference the server stores, in characters. */
 const maxReferenceLength = 1024;
 
-/** The error of a turn whose agent could not find the conversation it was asked to resume. */
 export const conversationGoneText =
   "The agent's earlier conversation could not be found. The next message starts a new conversation, without the earlier context.";
 
@@ -103,9 +100,7 @@ export interface SessionsOptions {
    * written. The server's escalation logs it and exits with the code it calls for.
    */
   fail: (error: unknown) => void;
-  /** The recorder every agent process the adapters start is given. */
   processes: AgentProcessRecorder;
-  /** How long an agent may sit idle after its turn ended before it is closed. */
   idleCloseMs: number;
   clock?: SessionClock;
 }
@@ -132,10 +127,8 @@ interface Live {
   turn?: Turn;
   /** The events dropped in the running turn, or since the last turn ended. */
   drops: number;
-  /** Whether the open adapter session has reported a reference. */
   referenceReported: boolean;
-  /** The timer that closes the adapter session once it has been idle long enough. */
-  idle?: unknown;
+  idleTimer?: unknown;
 }
 
 /**
@@ -203,10 +196,6 @@ export class Sessions {
     }
   }
 
-  /**
-   * Checks what a start needs before the agent is: the project exists, the server offers the
-   * agent and holds fewer sessions than its limit. It gives the agent's adapter.
-   */
   checkStart(params: ParsedParams<"sessions.start">): AgentAdapter {
     if (this.#options.projectFolder(params.project) === undefined) {
       throw new MethodError(
@@ -530,7 +519,6 @@ export class Sessions {
     }
   }
 
-  /** Stores the reference an adapter session reported, the first time it reports a valid one. */
   #storeReference(live: Live, reference: unknown): void {
     if (live.referenceReported)
       return this.#drop(live, "a second reference from one agent session");
@@ -548,7 +536,6 @@ export class Sessions {
     this.#options.log(`Stored the agent's reference for session ${live.record.id}`);
   }
 
-  /** Writes a session's reference, or clears it, in one transaction. */
   #changeReference(live: Live, reference: string | undefined): void {
     inTransaction(this.#options.db, () => this.#store.setReference(live.record.id, reference));
     live.record = { ...live.record, reference };
@@ -604,20 +591,20 @@ export class Sessions {
 
   #startIdle(live: Live): void {
     this.#cancelIdle(live);
-    live.idle = this.#clock.setTimeout(
+    live.idleTimer = this.#clock.setTimeout(
       () => this.#guard(() => this.#closeIdle(live)),
       this.#options.idleCloseMs,
     );
   }
 
   #cancelIdle(live: Live): void {
-    if (live.idle === undefined) return;
-    this.#clock.clearTimeout(live.idle);
-    live.idle = undefined;
+    if (live.idleTimer === undefined) return;
+    this.#clock.clearTimeout(live.idleTimer);
+    live.idleTimer = undefined;
   }
 
   #closeIdle(live: Live): void {
-    live.idle = undefined;
+    live.idleTimer = undefined;
     const adapter = live.adapter;
     if (this.#closed || adapter === undefined) return;
     this.#options.log(

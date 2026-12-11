@@ -1069,7 +1069,6 @@ describe("the agent's reference", () => {
       }
     ).reference;
 
-  /** Starts a session whose first turn reported a reference and ended. */
   async function withReference(reference = "ref-one") {
     const test = setup();
     const id = await test.running();

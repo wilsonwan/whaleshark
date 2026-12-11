@@ -818,9 +818,7 @@ describe("agent processes left by a killed server", () => {
       if (child.pid !== undefined) {
         try {
           process.kill(-child.pid, "SIGKILL");
-        } catch {
-          // The group is gone already.
-        }
+        } catch {}
       }
     }
   });

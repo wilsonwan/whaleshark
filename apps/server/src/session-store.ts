@@ -18,7 +18,6 @@ export interface SessionRecord {
   lastActivity: number;
   /** The session's sequence number: the last `seq` or `rev` it gave. It only grows. */
   seq: number;
-  /** The reference by which the agent finds its conversation again, or undefined when none. */
   reference: string | undefined;
 }
 
@@ -130,7 +129,6 @@ export class SessionStore {
     this.#updateSession.run(session.state, session.lastActivity, session.seq, session.id);
   }
 
-  /** Sets a session's reference, or clears it with undefined. */
   setReference(sessionId: string, reference: string | undefined): void {
     this.#setReference.run(reference ?? null, sessionId);
   }

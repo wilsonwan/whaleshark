@@ -79,9 +79,7 @@ test("remove logs, and does not throw, when it cannot remove a record", () => {
 });
 
 interface World {
-  /** The start time of each live pid. */
   starts: Map<number, string>;
-  /** The groups that still hold a process, and how many signals each needs to end. */
   signals: [number, string][];
   alive: Set<number>;
 }

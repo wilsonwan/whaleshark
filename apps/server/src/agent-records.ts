@@ -11,17 +11,14 @@ import { killGraceMs } from "./agent-process.ts";
 import { isSystemError, osReason, unusable } from "./exit.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 
-/** The folder in the data folder that holds one record for each running agent process. */
 export const agentRecordsFolder = "agents";
 
-/** The most a record file is read for. A longer file is not one of this server's. */
 const maxRecordBytes = 4096;
 
-/** What the code that runs agent processes tells about each one, so that a killed server's can be found. */
 export interface AgentProcessRecorder {
-  /** Records a running process. It throws, with a message for people, when it cannot. */
+  /** Throws, with a message for people, when it cannot record. */
   add(pid: number): void;
-  /** Removes the record of a process that ended. It never throws: it logs what it cannot do. */
+  /** Never throws: logs what it cannot do. */
   remove(pid: number): void;
 }
 
@@ -57,7 +54,6 @@ export const readProcessStart: StartReader = (pid) => {
   }
 };
 
-/** Makes the records folder in the data folder, with mode 0700, and returns its path. */
 export function prepareRecordsFolder(dataDir: string): string {
   const folder = join(dataDir, agentRecordsFolder);
   try {
@@ -81,7 +77,6 @@ export interface AgentRecordsOptions {
   readStart?: StartReader;
 }
 
-/** Keeps one file in a folder for each running agent process. */
 export class AgentRecords implements AgentProcessRecorder {
   #options: AgentRecordsOptions;
 

@@ -5,16 +5,14 @@ import { cutString } from "./item-size.ts";
 import { quote } from "./log.ts";
 import type { SessionClock } from "./timeline.ts";
 
-/** How long a settled check is kept, and how long a check has before it counts as unknown. */
 export const checkMs = 10_000;
 
 export const checkFailedMessage = "Whaleshark could not check this agent. Try again in a moment.";
 export const checkTimedOutMessage = `Whaleshark could not check this agent within ${checkMs / 1000} seconds. Try again in a moment.`;
 
 export interface AgentChecksOptions {
-  /** The agents the server offers, in its order. */
   adapters: readonly AgentAdapter[];
-  /** The environment agents start with. It never rejects. */
+  /** Never rejects. */
   environment: () => Promise<AgentEnvironment>;
   clock: SessionClock;
   log: (line: string) => void;
@@ -22,7 +20,6 @@ export interface AgentChecksOptions {
 
 interface Held {
   result: Promise<AgentCheck>;
-  /** When the check settled, or undefined while it runs. */
   settled: number | undefined;
 }
 
@@ -39,7 +36,7 @@ export class AgentChecks {
     this.#options = options;
   }
 
-  /** The agent's check: the kept one, the one running, or a new one. It never rejects. */
+  /** Never rejects. */
   get(adapter: AgentAdapter): Promise<AgentCheck> {
     const held = this.#held.get(adapter.id);
     if (held !== undefined && (held.settled === undefined || this.#fresh(held.settled))) {
@@ -53,7 +50,7 @@ export class AgentChecks {
     return next.result;
   }
 
-  /** Every agent the server offers, in its order, at most 64, each checked at once. */
+  /** At most 64 agents, in the server's order. */
   list(): Promise<Agent[]> {
     return Promise.all(
       this.#options.adapters.slice(0, maxAgents).map(async (adapter) => {

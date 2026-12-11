@@ -33,7 +33,6 @@ export interface ProgramRunOptions {
   env: AgentEnvironment;
   cwd: string;
   clock: SessionClock;
-  /** How long the program has, 10 seconds unless given. */
   timeoutMs?: number;
   /** Ends the program's process group with `SIGKILL` when aborted. */
   signal?: AbortSignal;

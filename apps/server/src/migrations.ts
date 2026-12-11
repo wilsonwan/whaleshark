@@ -90,8 +90,6 @@ export const migrations: readonly Migration[] = [
     number: 5,
     name: "add the agent's reference to sessions",
     run(db) {
-      // The reference is opaque and stays in the server. NULL means none: the next open starts a
-      // new conversation.
       db.exec("ALTER TABLE sessions ADD COLUMN agent_reference TEXT");
     },
   },

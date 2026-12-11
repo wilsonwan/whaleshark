@@ -32,7 +32,6 @@ useSessionServers();
 
 const claude = (client: ProtocolClient) => startSession(client, claudeCodeId);
 
-/** Plays `recall` and returns what the stand-in said it was asked to resume. */
 async function recalled(client: ProtocolClient, session: string): Promise<string> {
   expect(await turn(client, session, "recall")).toBe("done");
   const reply = known(await timeline(client, session))

@@ -52,13 +52,8 @@ export const standInVersion = "2.1.345";
 /** A version older than the minimum, which the `claude-code-old` setup's stand-in reports. */
 export const oldStandInVersion = "2.1.300";
 
-/** What the stand-in's `auth status --json` does, when it is not signed in and well. */
 export type StandInAuthStatus = "signed-out" | "unreadable" | "hang";
 
-/**
- * The stand-in, as a program for the Claude Code adapter, reporting the given version. Its
- * sign-in status is the given one, or a signed-in user's.
- */
 export function standIn(version: string, authStatus?: StandInAuthStatus): ClaudeCodeProgram {
   return {
     command: process.execPath,
@@ -77,7 +72,6 @@ export const testAgents: readonly AgentAdapter[] = [
   strayAdapter,
 ];
 
-/** The idle time of the `idle` setup. */
 export const shortIdleMs = 300;
 
 /** How many pages the database of the `full-disk` setup can grow by. */
@@ -242,12 +236,10 @@ function rapidHostName(): HostNameSetup {
   };
 }
 
-/** The file whose presence turns the program of a `-later` setup into the broken one. */
 export function programChangedFile(dataDir: string): string {
   return join(dirname(dataDir), "program-changed");
 }
 
-/** A server that offers only Claude Code, found by `locate` for the server's data folder. */
 function onlyClaudeCode(
   locateIn: (dataDir: string) => () => ClaudeCodeProgram | undefined,
 ): ServerSetup {
@@ -265,7 +257,6 @@ function onlyClaudeCode(
   };
 }
 
-/** Claude Code as the stand-in, until the test writes `programChangedFile`, and then as `changed`. */
 function onlyClaudeCodeChanging(changed: () => ClaudeCodeProgram | undefined): ServerSetup {
   return onlyClaudeCode(
     (dataDir) => () =>
@@ -344,7 +335,6 @@ export const testSetups: Record<string, ServerSetup> = {
       }),
     hostName: systemHostName,
   },
-  // The same, with an agent closed after a short idle time.
   idle: {
     migrations,
     handlers: (parts) =>
@@ -357,7 +347,6 @@ export const testSetups: Record<string, ServerSetup> = {
       }),
     hostName: systemHostName,
   },
-  // The same, after giving every stored session a reference that the fake agent cannot find.
   "gone-references": {
     migrations,
     handlers: (parts) => {
@@ -372,8 +361,6 @@ export const testSetups: Record<string, ServerSetup> = {
     },
     hostName: systemHostName,
   },
-  // Only the real migrations 1 to 4 with the project handlers: a database as a server before
-  // references left it.
   "real-four": {
     migrations: migrations.slice(0, 4),
     handlers: projectOnlyHandlers,

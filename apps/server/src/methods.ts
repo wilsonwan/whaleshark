@@ -64,7 +64,6 @@ export interface ServerParts {
    * turn runs: the server logs it and exits with the code it calls for.
    */
   fail: (error: unknown) => void;
-  /** The recorder of the agent processes the server's sessions start. */
   processes: AgentProcessRecorder;
 }
 
@@ -82,7 +81,6 @@ export interface HandlerOptions {
   maxSessions: number;
   /** The clock of the sessions. The system's unless a test gives a fake. */
   sessionClock?: SessionClock;
-  /** How long an agent may sit idle after its turn ended before the server closes it. */
   idleCloseMs: number;
   environment: EnvironmentReader;
 }
