@@ -16,10 +16,12 @@ import {
   type RequestDetails,
   type Result,
   type Session,
+  type SessionContext,
   type SessionHold,
   type SessionState,
 } from "@whaleshark/protocol";
 import type { AdapterEvent, AdapterSession, AgentAdapter, ModeSwitch } from "./adapter.ts";
+import type { AgentModels } from "./agent-models.ts";
 import { chooseMode, type AgentModes } from "./agent-modes.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { describeExit } from "./agent-process.ts";
@@ -101,6 +103,9 @@ export const idleCloseMs = 15 * 60_000;
 
 export const modeSwitchMs = 10_000;
 
+/** The shortest time between two changes of a session's context figure. */
+export const contextIntervalMs = 2000;
+
 export const trustWhyText =
   "Trusting this folder lets an agent that starts here run the folder's own agent settings, hooks and MCP servers.";
 
@@ -148,8 +153,24 @@ export interface SessionsOptions {
   processes: AgentProcessRecorder;
   idleCloseMs: number;
   maxQueued: number;
+  models: Pick<AgentModels, "checkChoice">;
   clock?: SessionClock;
   tools?: SessionTools;
+}
+
+type TurnInput = { kind: "message"; text: string } | { kind: "compact" };
+
+type SwitchKind = "mode" | "model";
+
+interface Switch {
+  kind: SwitchKind;
+  /** For people, such as "ask". */
+  value: string;
+  /** For people, such as "the mode ask". */
+  target: string;
+  run(adapter: AdapterSession): Promise<ModeSwitch>;
+  store(): void;
+  refused(text: string): MethodError;
 }
 
 /** A running turn. */
@@ -162,11 +183,29 @@ interface Turn {
 }
 
 const trustChangedReason = "the trust of its project changed";
-const lateSwitchReason = "its mode switch finished after the server gave up on it";
 
 /** The error of a turn cut by a mode switch that finished after the server gave up on it. */
 export const lateSwitchText =
   "The agent switched its mode after the server gave up waiting for it, so the agent was closed. Send the message again.";
+
+/** The error of a turn cut by a model switch that finished after the server gave up on it. */
+export const lateModelSwitchText =
+  "The agent switched its model after the server gave up waiting for it, so the agent was closed. Send the message again.";
+
+const lateSwitch: Record<SwitchKind, { reason: string; text: string }> = {
+  mode: { reason: "its mode switch finished after the server gave up on it", text: lateSwitchText },
+  model: {
+    reason: "its model switch finished after the server gave up on it",
+    text: lateModelSwitchText,
+  },
+};
+
+function modelTarget(model: string | null, thinkingLevel: string | null): string {
+  if (model === null) return "the agent's default model";
+  return thinkingLevel === null
+    ? `the model ${model}`
+    : `the model ${model} at the thinking level ${thinkingLevel}`;
+}
 
 function modeNotOffered(agent: string, mode: PermissionMode): string {
   return `The agent ${quote(agent, 64)} does not offer the mode ${mode}`;
@@ -196,9 +235,10 @@ interface Live {
   drops: number;
   referenceReported: boolean;
   idleTimer?: unknown;
-  switching: boolean;
+  switching: Set<SwitchKind>;
   closeAfterTurn: boolean;
   queue: QueuedEntry[];
+  unwrittenContext?: { figure: SessionContext; timer: unknown };
   hold?: SessionHold & { timer: unknown; adapterGeneration: number };
 }
 
@@ -242,6 +282,7 @@ export class Sessions implements ToolSessions {
       if (record.state !== "working" && record.state !== "needs-you") continue;
       const now = this.#clock.now();
       const cancelled: { id: string; kind: string }[] = [];
+      const compactions: string[] = [];
       let returned: string[] = [];
       inTransaction(this.#options.db, () => {
         let seq = record.seq;
@@ -249,6 +290,7 @@ export class Sessions implements ToolSessions {
           const closedItem = closeStored(item, ++seq);
           this.#store.updateItem(record.id, closedItem.item);
           if (closedItem.request) cancelled.push(closedItem.request);
+          if (closedItem.compaction) compactions.push(closedItem.compaction);
         }
         // The turn end is fitted like every other version, although this one is always small.
         const rev = ++seq;
@@ -262,6 +304,7 @@ export class Sessions implements ToolSessions {
       for (const request of cancelled) {
         this.#logClosed(record.id, request.id, request.kind, "cancelled");
       }
+      for (const trigger of compactions) this.#logCompaction(record.id, trigger, "cancelled");
       this.#options.log(`Recorded the turn of session ${record.id} as interrupted`);
       this.#logReturned(record.id, returned);
     }
@@ -288,7 +331,11 @@ export class Sessions implements ToolSessions {
         `No project has the id ${quote(params.project, 200)}`,
       );
     }
-    const adapter = this.#adapter(params.agent);
+    const adapter = this.adapter(params.agent);
+    if (params.thinkingLevel !== undefined && params.model === undefined) {
+      throw new MethodError(errorCode.invalidParams, "A thinking level needs a model");
+    }
+    if (params.model !== undefined) this.#checkModels(adapter);
     const mode = this.#startMode(params.agent, params.mode);
     const { limit } = this.#options;
     if (this.#sessions.size >= limit) {
@@ -316,6 +363,9 @@ export class Sessions implements ToolSessions {
       reference: undefined,
       mode,
       queueVersion: 0,
+      model: params.model ?? null,
+      thinkingLevel: params.thinkingLevel ?? null,
+      context: null,
     };
     inTransaction(this.#options.db, () => this.#store.insertSession(record));
     const live = this.#live(record);
@@ -344,49 +394,81 @@ export class Sessions implements ToolSessions {
     if (!this.#options.modes.offers(agent, params.mode)) {
       throw new MethodError(errorCode.modeUnavailable, modeNotOffered(agent, params.mode));
     }
-    if (live.switching) {
-      throw new MethodError(
-        errorCode.sessionBusy,
-        "The session is switching its mode, so it cannot switch it again yet",
-      );
-    }
-    live.switching = true;
-    const deadline = this.#deadline();
+    this.#claimSwitch(live, "mode");
     try {
-      if (live.opening) {
-        const outcome = await Promise.race([live.opening, deadline.expired]);
-        if (outcome === "timed-out") throw this.#switchTimedOut(params.mode);
-      }
-      const adapter = live.adapter;
-      if (adapter === undefined) {
-        this.#storeMode(live, params.mode);
-        return {};
-      }
-      const switching = adapter.setMode(params.mode);
-      const result = await Promise.race([switching, deadline.expired]);
-      if (result === "timed-out") {
-        this.#closeOnLateSwitch(live, adapter, switching, params.mode);
-        throw this.#switchTimedOut(params.mode);
-      }
-      if (live.adapter !== adapter) {
-        throw this.#switchFailed(live, params.mode, "The agent ended before it switched");
-      }
-      if (result.outcome === "failed") {
-        throw this.#switchFailed(live, params.mode, result.text);
-      }
-      if (result.outcome === "refused") {
-        this.#options.modes.narrow(agent, params.mode, result.text);
-        throw new MethodError(
-          errorCode.modeUnavailable,
-          cutString(result.text, maxAgentTextLength),
-        );
-      }
-      this.#storeMode(live, params.mode);
+      await this.#switch(live, {
+        kind: "mode",
+        value: params.mode,
+        target: `the mode ${params.mode}`,
+        run: (adapter) => adapter.setMode(params.mode),
+        store: () => this.#storeMode(live, params.mode),
+        refused: (text) => {
+          this.#options.modes.narrow(agent, params.mode, text);
+          return new MethodError(errorCode.modeUnavailable, text);
+        },
+      });
       return {};
     } finally {
-      deadline.cancel();
-      live.switching = false;
+      live.switching.delete("mode");
     }
+  }
+
+  /**
+   * Switches a session's model and thinking level together, to a model in its agent's list and
+   * one of that model's levels, or null for a default, as `setMode` switches its mode. A refusal
+   * fails with `model_unavailable`. One model switch of a session runs at a time, and may run
+   * beside a mode switch.
+   */
+  async setModel(params: ParsedParams<"sessions.setModel">): Promise<Result<"sessions.setModel">> {
+    const live = this.#get(params.session);
+    const adapter = this.adapter(live.record.agent);
+    this.#checkModels(adapter);
+    this.#claimSwitch(live, "model");
+    const { model, thinkingLevel } = params;
+    try {
+      await this.#options.models.checkChoice(adapter, model, thinkingLevel);
+      await this.#switch(live, {
+        kind: "model",
+        value: `${model ?? "default"} at ${thinkingLevel ?? "default"}`,
+        target: modelTarget(model, thinkingLevel),
+        run: (opened) => opened.setModel(model, thinkingLevel),
+        store: () => this.#storeModel(live, model, thinkingLevel),
+        refused: (text) => new MethodError(errorCode.modelUnavailable, text),
+      });
+      return {};
+    } finally {
+      live.switching.delete("model");
+    }
+  }
+
+  /**
+   * Starts a turn in which the agent compacts the session's conversation: the new `lastActivity`
+   * and the state `working` commit together, with no `user` item, and the directory changes
+   * before the reply. The turn then runs and ends as any turn does.
+   */
+  compact(params: ParsedParams<"sessions.compact">): Result<"sessions.compact"> {
+    const live = this.#get(params.session);
+    const adapter = this.adapter(live.record.agent);
+    if (!adapter.capabilities.compact) {
+      throw new MethodError(
+        errorCode.unsupported,
+        `The agent ${quote(live.record.agent, 64)} cannot compact its conversation`,
+      );
+    }
+    if (live.turn !== undefined) {
+      throw new MethodError(
+        errorCode.sessionBusy,
+        "The session is working on a turn, so it cannot compact its conversation",
+      );
+    }
+    if (live.record.state === "idle") {
+      throw new MethodError(
+        errorCode.invalidParams,
+        "The session has no conversation to compact yet: send it a message first",
+      );
+    }
+    this.#startTurn(live, adapter, { kind: "compact" }, { lastActivity: this.#clock.now() });
+    return {};
   }
 
   /**
@@ -397,10 +479,10 @@ export class Sessions implements ToolSessions {
    */
   send(params: ParsedParams<"sessions.send">): Result<"sessions.send"> {
     const live = this.#get(params.session);
-    const adapter = this.#adapter(live.record.agent);
+    const adapter = this.adapter(live.record.agent);
     const now = this.#clock.now();
     if (live.turn === undefined) {
-      this.#startTurn(live, adapter, params.text, { lastActivity: now });
+      this.#startTurn(live, adapter, { kind: "message", text: params.text }, { lastActivity: now });
       return {};
     }
     const kind = queueKind(params.delivery ?? "start");
@@ -589,6 +671,7 @@ export class Sessions implements ToolSessions {
     for (const live of this.#sessions.values()) {
       if (live.turn?.stop) this.#clock.clearTimeout(live.turn.stop.timer);
       this.#guard(() => live.timeline.flushAll());
+      this.#guard(() => this.#writeContext(live));
       live.timeline.dispose();
       this.#cancelIdle(live);
       this.#endDrops(live);
@@ -624,7 +707,7 @@ export class Sessions implements ToolSessions {
       generation: 0,
       drops: 0,
       referenceReported: false,
-      switching: false,
+      switching: new Set(),
       closeAfterTurn: false,
       queue: [],
     };
@@ -640,7 +723,8 @@ export class Sessions implements ToolSessions {
     return this.#options.projects.get(live.record.project);
   }
 
-  #adapter(agent: string): AgentAdapter {
+  /** Fails with `unknown_agent` when no adapter has the id. */
+  adapter(agent: string): AgentAdapter {
     const adapter = this.#adapters.get(agent);
     if (!adapter) {
       throw new MethodError(
@@ -680,45 +764,97 @@ export class Sessions implements ToolSessions {
     return { expired, cancel: () => this.#clock.clearTimeout(timer) };
   }
 
-  #switchTimedOut(mode: PermissionMode): MethodError {
+  #checkModels(adapter: AgentAdapter): void {
+    if (!adapter.capabilities.models) {
+      throw new MethodError(
+        errorCode.unsupported,
+        `The agent ${quote(adapter.id, 64)} offers no choice of model`,
+      );
+    }
+  }
+
+  #claimSwitch(live: Live, kind: SwitchKind): void {
+    if (live.switching.has(kind)) {
+      throw new MethodError(
+        errorCode.sessionBusy,
+        `The session is switching its ${kind}, so it cannot switch it again yet`,
+      );
+    }
+    live.switching.add(kind);
+  }
+
+  async #switch(live: Live, change: Switch): Promise<void> {
+    const deadline = this.#deadline();
+    try {
+      if (live.opening) {
+        const outcome = await Promise.race([live.opening, deadline.expired]);
+        if (outcome === "timed-out") throw this.#switchTimedOut(change.target);
+      }
+      const adapter = live.adapter;
+      if (adapter === undefined) {
+        change.store();
+        return;
+      }
+      const switching = change.run(adapter);
+      const result = await Promise.race([switching, deadline.expired]);
+      if (result === "timed-out") {
+        this.#closeOnLateSwitch(live, adapter, switching, change);
+        throw this.#switchTimedOut(change.target);
+      }
+      if (live.adapter !== adapter) {
+        throw this.#switchFailed(live, change.target, "The agent ended before it switched");
+      }
+      if (result.outcome === "failed") throw this.#switchFailed(live, change.target, result.text);
+      if (result.outcome === "refused") {
+        throw change.refused(cutString(result.text, maxAgentTextLength));
+      }
+      change.store();
+    } finally {
+      deadline.cancel();
+    }
+  }
+
+  #switchTimedOut(target: string): MethodError {
     return new MethodError(
       errorCode.timedOut,
-      `The agent did not switch to the mode ${mode} within ${modeSwitchMs / 1000} seconds`,
+      `The agent did not switch to ${target} within ${modeSwitchMs / 1000} seconds`,
     );
   }
 
   /**
-   * A switch the call gave up on may still take effect in the agent. When it does, the stored mode
-   * no longer says what the agent runs in, so the adapter session is closed and the next send
-   * opens the agent in the stored mode. A late refusal or failure changes nothing.
+   * A switch the call gave up on may still take effect in the agent. When it does, the stored
+   * values no longer say what the agent runs with, so the adapter session is closed and the next
+   * send opens the agent with the stored ones. A late refusal or failure changes nothing.
    */
   #closeOnLateSwitch(
     live: Live,
     adapter: AdapterSession,
     switching: Promise<ModeSwitch>,
-    mode: PermissionMode,
+    change: Switch,
   ): void {
     switching.then(
       (late) => {
-        if (late.outcome === "switched") this.#guard(() => this.#closeSwitched(live, adapter));
+        if (late.outcome === "switched") {
+          this.#guard(() => this.#closeSwitched(live, adapter, change.kind));
+        }
       },
       (error: unknown) =>
         this.#options.log(
-          `The late mode switch of session ${live.record.id} to ${mode} failed: ${quote(describe(error), 256)}`,
+          `The late ${change.kind} switch of session ${live.record.id} to ${change.value} failed: ${quote(describe(error), 256)}`,
         ),
     );
   }
 
-  #closeSwitched(live: Live, adapter: AdapterSession): void {
+  #closeSwitched(live: Live, adapter: AdapterSession, kind: SwitchKind): void {
     if (this.#closed || live.adapter !== adapter) return;
-    this.#closeAgent(live, lateSwitchReason);
-    this.#settle(live, { kind: "failed", error: lateSwitchText });
+    this.#closeAgent(live, lateSwitch[kind].reason);
+    this.#settle(live, { kind: "failed", error: lateSwitch[kind].text });
   }
 
-  #switchFailed(live: Live, mode: PermissionMode, text: string): MethodError {
+  #switchFailed(live: Live, target: string, text: string): MethodError {
     const cut = cutString(text, maxAgentTextLength);
     this.#options.log(
-      `Could not switch session ${live.record.id} to the mode ${mode}: ${quote(cut, 256)}`,
+      `Could not switch session ${live.record.id} to ${target}: ${quote(cut, 256)}`,
     );
     return new MethodError(errorCode.agentUnavailable, cut);
   }
@@ -730,11 +866,22 @@ export class Sessions implements ToolSessions {
     this.#options.log(`Set the mode of session ${live.record.id} to ${mode}`);
   }
 
+  #storeModel(live: Live, model: string | null, thinkingLevel: string | null): void {
+    inTransaction(this.#options.db, () =>
+      this.#store.setModel(live.record.id, model, thinkingLevel),
+    );
+    live.record = { ...live.record, model, thinkingLevel };
+    this.#put(live);
+    this.#options.log(
+      `Set the model of session ${live.record.id} to ${model ?? "the agent's default"} and its thinking level to ${thinkingLevel ?? "the model's default"}`,
+    );
+  }
+
   /**
    * Opens the adapter session if none is open, then starts the turn. What the adapter throws
    * settles the turn as failed; what the settling throws, such as a database error, is escalated.
    */
-  async #begin(live: Live, turn: Turn, adapter: AgentAdapter, text: string): Promise<void> {
+  async #begin(live: Live, turn: Turn, adapter: AgentAdapter, input: TurnInput): Promise<void> {
     if (live.adapter === undefined && !(await this.#decided(live, turn))) return;
     let outcome: TurnOutcome | undefined;
     try {
@@ -759,6 +906,8 @@ export class Sessions implements ToolSessions {
             sessionId: id,
             folder: project.path,
             mode: live.record.mode,
+            model: live.record.model,
+            thinkingLevel: live.record.thinkingLevel,
             trusted: project.trust === "trusted",
             reference: live.record.reference,
             ...(granted && { tools: granted.tools }),
@@ -799,8 +948,9 @@ export class Sessions implements ToolSessions {
       }
       if (live.turn !== turn) return;
       if (turn.stop) outcome = { kind: "stopped" };
+      else if (input.kind === "compact") await opened.compact();
       else {
-        await opened.startTurn(text);
+        await opened.startTurn(input.text);
         if (live.turn !== turn) return;
         turn.startedIn = opened;
         for (const entry of live.queue) {
@@ -862,6 +1012,8 @@ export class Sessions implements ToolSessions {
         return this.#withdraw(live, event.key);
       case "message-taken":
         return this.#taken(live, event.key);
+      case "context":
+        return this.#reportContext(live, event.used, event.limit);
       case "mode-refused": {
         if (
           !(permissionModes as readonly string[]).includes(event.mode) ||
@@ -903,6 +1055,7 @@ export class Sessions implements ToolSessions {
         else if (typeof event.text !== "string") reason = "appended text that is not a string";
         else reason = timeline.append(event.key, event.text, now);
         if (reason !== undefined) this.#drop(live, reason);
+        else if (event.type !== "text-appended") this.#logEnded(live.record.id, event.content);
         return;
       }
       default:
@@ -1238,16 +1391,24 @@ export class Sessions implements ToolSessions {
     const now = this.#clock.now();
     const next: SessionRecord = { ...live.record, state };
     const requests = [...turn.requests.values()];
+    const context = live.unwrittenContext;
+    if (context !== undefined) next.context = context.figure;
     let returned: string[] = [];
+    let ended: ItemContent[] = [];
     live.timeline.commit(() => {
       for (const request of requests) {
         this.#writeClosed(live, request, { outcome: "cancelled" }, now);
       }
-      live.timeline.settle(now, turnEnd);
+      ended = live.timeline.settle(now, turnEnd);
       next.seq = live.timeline.seq;
       this.#store.updateSession(next);
+      if (context !== undefined) this.#store.setContext(live.record.id, context.figure);
       returned = this.#store.steersToFront(live.record.id);
     });
+    if (context !== undefined) {
+      this.#clock.clearTimeout(context.timer);
+      live.unwrittenContext = undefined;
+    }
     live.turn = undefined;
     if (turn.stop) this.#clock.clearTimeout(turn.stop.timer);
     live.record = next;
@@ -1259,6 +1420,7 @@ export class Sessions implements ToolSessions {
       this.#logClosed(live.record.id, request.id, request.kind, "cancelled");
     }
     this.#logReturned(live.record.id, returned);
+    for (const content of ended) this.#logEnded(live.record.id, content);
     const closeForTrust = live.closeAfterTurn;
     live.closeAfterTurn = false;
     if (live.adapter !== undefined && !this.#closed) {
@@ -1272,7 +1434,7 @@ export class Sessions implements ToolSessions {
   #startTurn(
     live: Live,
     adapter: AgentAdapter,
-    text: string,
+    input: TurnInput,
     from: { lastActivity: number; entry?: string },
   ): void {
     const now = this.#clock.now();
@@ -1285,7 +1447,7 @@ export class Sessions implements ToolSessions {
     this.#cancelIdle(live);
     live.timeline.commit(() => {
       if (entry !== undefined) this.#store.removeEntry(live.record.id, entry);
-      live.timeline.addUser(text, now);
+      if (input.kind === "message") live.timeline.addUser(input.text, now);
       next.seq = live.timeline.seq;
       this.#store.updateSession(next);
     });
@@ -1296,17 +1458,23 @@ export class Sessions implements ToolSessions {
     live.turn = turn;
     this.#put(live);
     queueMicrotask(() => {
-      this.#begin(live, turn, adapter, text).catch(this.#escalate);
+      this.#begin(live, turn, adapter, input).catch(this.#escalate);
     });
   }
 
   #drain(live: Live): void {
     const entry = live.queue.find((queued) => queued.kind === "follow-up");
     if (entry === undefined) return;
-    this.#startTurn(live, this.#adapter(live.record.agent), this.#text(live, entry), {
-      lastActivity: live.record.lastActivity,
-      entry: entry.id,
-    });
+    const text = this.#text(live, entry);
+    this.#startTurn(
+      live,
+      this.adapter(live.record.agent),
+      { kind: "message", text },
+      {
+        lastActivity: live.record.lastActivity,
+        entry: entry.id,
+      },
+    );
     this.#options.log(
       `Sent the queued message ${entry.id} of session ${live.record.id} as a new turn`,
     );
@@ -1386,6 +1554,49 @@ export class Sessions implements ToolSessions {
         `Turned the queued message ${id} of session ${sessionId} back into a follow-up: the agent did not take it`,
       );
     }
+  }
+
+  #reportContext(live: Live, used: unknown, limit: unknown): void {
+    if (
+      typeof used !== "number" ||
+      typeof limit !== "number" ||
+      !Number.isSafeInteger(used) ||
+      !Number.isSafeInteger(limit) ||
+      used < 0 ||
+      limit < 1
+    ) {
+      return this.#drop(live, "a context figure that is not two whole numbers in bounds");
+    }
+    const figure = { used, limit };
+    if (live.unwrittenContext !== undefined) {
+      live.unwrittenContext.figure = figure;
+      return;
+    }
+    const timer = this.#clock.setTimeout(
+      () => this.#guard(() => this.#writeContext(live)),
+      contextIntervalMs,
+    );
+    live.unwrittenContext = { figure, timer };
+  }
+
+  #writeContext(live: Live): void {
+    const held = live.unwrittenContext;
+    if (held === undefined) return;
+    this.#clock.clearTimeout(held.timer);
+    inTransaction(this.#options.db, () => this.#store.setContext(live.record.id, held.figure));
+    live.unwrittenContext = undefined;
+    live.record = { ...live.record, context: held.figure };
+    this.#put(live);
+  }
+
+  #logEnded(sessionId: string, content: Readonly<Record<string, unknown>>): void {
+    const { kind, trigger, status } = content;
+    if (kind !== "compaction" || status === "running") return;
+    this.#logCompaction(sessionId, String(trigger), String(status));
+  }
+
+  #logCompaction(sessionId: string, trigger: string, status: string): void {
+    this.#options.log(`A ${trigger} compaction of session ${sessionId} ended as ${status}`);
   }
 
   #put(live: Live): void {
@@ -1484,6 +1695,9 @@ function session(
       created: record.created,
       lastActivity: record.lastActivity,
       mode: record.mode,
+      model: record.model,
+      thinkingLevel: record.thinkingLevel,
+      context: record.context,
       request:
         oldest === undefined
           ? null
@@ -1498,7 +1712,7 @@ function session(
 function closeStored(
   item: StoredItem,
   rev: number,
-): { item: StoredItem; request?: { id: string; kind: string } } {
+): { item: StoredItem; request?: { id: string; kind: string }; compaction?: string } {
   const stored = JSON.parse(item.body) as { id: string; seq: number; time: number };
   const content = itemContentSchema.safeParse(stored);
   // How long a cut tool call ran is not known, so its duration stays as it was.
@@ -1514,8 +1728,13 @@ function closeStored(
       })
     : JSON.stringify({ ...stored, rev });
   const closedItem = { ...item, rev, open: false, body };
-  return content.success && content.data.kind === "request"
-    ? { item: closedItem, request: { id: content.data.request, kind: content.data.details.kind } }
+  if (!content.success) return { item: closedItem };
+  const { data } = content;
+  if (data.kind === "request") {
+    return { item: closedItem, request: { id: data.request, kind: data.details.kind } };
+  }
+  return data.kind === "compaction"
+    ? { item: closedItem, compaction: data.trigger }
     : { item: closedItem };
 }
 

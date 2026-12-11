@@ -1,5 +1,5 @@
 import type { OfferedMode } from "@whaleshark/protocol";
-import type { AgentAdapter, AdapterOpenOptions } from "./adapter.ts";
+import type { AgentAdapter, AdapterOpenOptions, AdapterSession } from "./adapter.ts";
 import { startAgentProcess } from "./agent-process.ts";
 import { fakeAuthor, fakeModel } from "./fake-scripts.ts";
 import { fullAccessOnly } from "./test-sessions.ts";
@@ -8,6 +8,15 @@ import { fullAccessOnly } from "./test-sessions.ts";
   Adapters that only tests use, through the test entry. They are not agents: each makes one
   situation the fake agent's scripts cannot.
 */
+
+const noCapabilities = { models: false, compact: false, contextUsage: false, steer: false };
+
+const noModels = async () => [];
+
+const noModelSwitch: Pick<AdapterSession, "compact" | "setModel"> = {
+  compact: () => {},
+  setModel: async () => ({ outcome: "refused", text: "This test agent offers no choice of model" }),
+};
 
 /** An adapter whose turn is played inside the server, by a function given the open options. */
 function inProcess(
@@ -18,12 +27,14 @@ function inProcess(
     id,
     name: `Test agent ${id}`,
     permissionModes: fullAccessOnly,
-    capabilities: { steer: false },
+    capabilities: noCapabilities,
+    listModels: noModels,
     check: async () => ({ state: "ready", version: null }),
     open: async (options) => ({
       startTurn: (text) => play(options, text),
       interrupt: () => options.report({ type: "turn-ended", outcome: "interrupted" }),
       steer: () => {},
+      ...noModelSwitch,
       answer: () => {},
       setMode: async () => ({ outcome: "switched" }),
       close: async () => {},
@@ -36,7 +47,8 @@ export function modesAdapter(id: string, permissionModes: readonly OfferedMode[]
     id,
     name: `Test agent ${id}`,
     permissionModes,
-    capabilities: { steer: false },
+    capabilities: noCapabilities,
+    listModels: noModels,
     check: async () => ({ state: "ready", version: null }),
     open: () => Promise.reject(new Error("The test opens no session")),
   };
@@ -81,7 +93,8 @@ export const missingAdapter: AgentAdapter = {
   id: "missing",
   name: "Test agent missing",
   permissionModes: fullAccessOnly,
-  capabilities: { steer: false },
+  capabilities: noCapabilities,
+  listModels: noModels,
   check: async () => ({ state: "ready", version: null }),
   async open({ sessionId, folder, report, rawLog, log, env, processes }) {
     const agent = await startAgentProcess({
@@ -100,6 +113,7 @@ export const missingAdapter: AgentAdapter = {
       startTurn: () => {},
       interrupt: () => {},
       steer: () => {},
+      ...noModelSwitch,
       answer: () => {},
       setMode: async () => ({ outcome: "switched" }),
       close: () => agent.close(),
@@ -151,7 +165,8 @@ export const approverAdapter: AgentAdapter = {
   id: "approver",
   name: "Test agent approver",
   permissionModes: fullAccessOnly,
-  capabilities: { steer: false },
+  capabilities: noCapabilities,
+  listModels: noModels,
   check: async () => ({ state: "ready", version: null }),
   open: async ({ report }) => ({
     startTurn: () =>
@@ -171,6 +186,7 @@ export const approverAdapter: AgentAdapter = {
       }),
     interrupt: () => report({ type: "turn-ended", outcome: "interrupted" }),
     steer: () => {},
+    ...noModelSwitch,
     answer: () => report({ type: "turn-ended", outcome: "done" }),
     setMode: async () => ({ outcome: "switched" }),
     close: async () => {},
@@ -207,7 +223,8 @@ export const strayAdapter: AgentAdapter = {
   id: "stray",
   name: "Test agent stray",
   permissionModes: fullAccessOnly,
-  capabilities: { steer: false },
+  capabilities: noCapabilities,
+  listModels: noModels,
   check: async () => ({ state: "ready", version: null }),
   async open({ sessionId, folder, report, rawLog, log, env, processes }) {
     const agent = await startAgentProcess({
@@ -228,6 +245,7 @@ export const strayAdapter: AgentAdapter = {
       startTurn: (text) => agent.write(`${JSON.stringify({ type: "turn", text })}\n`),
       interrupt: () => {},
       steer: () => {},
+      ...noModelSwitch,
       answer: () => {},
       setMode: async () => ({ outcome: "switched" }),
       close: () => agent.close(),

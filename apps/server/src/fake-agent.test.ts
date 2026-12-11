@@ -24,6 +24,8 @@ async function open(report: (event: AdapterEvent) => void): Promise<AdapterSessi
     sessionId: "session-1",
     folder,
     mode: "full-access",
+    model: null,
+    thinkingLevel: null,
     trusted: true,
     reference: undefined,
     report,
