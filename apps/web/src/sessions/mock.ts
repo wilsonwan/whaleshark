@@ -1,4 +1,10 @@
-import { pageSize, type TimelineItem, type TimelinePage } from "../timeline/model";
+import {
+  pageSize,
+  type TimelineItem,
+  type TimelinePage,
+  type ToolCall,
+  type ToolStatus,
+} from "../timeline/model";
 import type { SessionSource, SourceChange, SourceState } from "./data";
 import type { Project, Session, SessionState } from "./model";
 
@@ -15,11 +21,28 @@ export type ItemDraft = DistributiveOmit<TimelineItem, "seq" | "rev">;
 /** An item a script adds. It takes the time the step plays. */
 export type ScriptItem = DistributiveOmit<ItemDraft, "time">;
 
-/** One timed step of a script. `delay` is the time after the step before it, in milliseconds. */
+/**
+  A change to a tool call. A status other than running with no duration given takes the time
+  since the call was added.
+*/
+export interface ToolUpdate {
+  id: string;
+  status?: ToolStatus;
+  /** For a command only. */
+  exitCode?: number | null;
+  duration?: number | null;
+}
+
+/**
+  One timed step of a script. `delay` is the time after the step before it, in milliseconds.
+  `append` adds text to an agent message, or output to a tool call. `finish` ends an agent
+  message's streaming, and `tool` changes a tool call.
+*/
 export type ScriptStep = { delay: number } & (
   | { add: ScriptItem }
   | { append: { id: string; text: string } }
   | { finish: string }
+  | { tool: ToolUpdate }
   | { state: Exclude<SessionState, "needs-you"> }
 );
 
@@ -63,6 +86,26 @@ interface StoredTimeline {
   /** Each item's index in `items`. */
   index: Map<string, number>;
   listeners: Set<(item: TimelineItem) => void>;
+}
+
+/** A tool call with text added to its output. A tool with no output field is left as it is. */
+function withOutput(call: ToolCall, text: string): ToolCall {
+  const { tool } = call;
+  if (tool.kind === "edit" || tool.kind === "read") return call;
+  return { ...call, tool: { ...tool, output: (tool.output ?? "") + text } };
+}
+
+function updateTool(call: ToolCall, update: ToolUpdate): ToolCall {
+  const status = update.status ?? call.status;
+  let duration = update.duration === undefined ? call.duration : update.duration;
+  if (update.duration === undefined && status !== "running" && call.status === "running") {
+    duration = Date.now() - call.time;
+  }
+  const tool =
+    call.tool.kind === "command" && update.exitCode !== undefined
+      ? { ...call.tool, exitCode: update.exitCode }
+      : call.tool;
+  return { ...call, tool, status, duration };
 }
 
 export function createMockSource(sample: SampleSet): MockSource {
@@ -145,6 +188,10 @@ export function createMockSource(sample: SampleSet): MockSource {
     } else if ("append" in step) {
       const item = latest(session, step.append.id);
       if (item?.kind === "agent") write(session, { ...item, text: item.text + step.append.text });
+      if (item?.kind === "tool") write(session, withOutput(item, step.append.text));
+    } else if ("tool" in step) {
+      const item = latest(session, step.tool.id);
+      if (item?.kind === "tool") write(session, updateTool(item, step.tool));
     } else if ("finish" in step) {
       const item = latest(session, step.finish);
       if (item?.kind === "agent") write(session, { ...item, streaming: false });

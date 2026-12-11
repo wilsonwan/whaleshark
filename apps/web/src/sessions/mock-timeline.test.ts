@@ -1,7 +1,16 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { parseMarkdown, type Block } from "../markdown/parse";
 import { session, T0 } from "../test/sessions";
-import type { TimelineItem } from "../timeline/model";
+import { bundledLanguages } from "shiki/langs";
+import { languageForPath } from "../diff/language";
+import { diffLength } from "../diff/model";
+import {
+  toolStatuses,
+  type CommandTool,
+  type TimelineItem,
+  type ToolCall,
+  type ToolKind,
+} from "../timeline/model";
 import { createMockSource, olderPageDelay, type ItemDraft, type Script } from "./mock";
 import { sampleSet } from "./sample";
 import { longSession, markdownSession, scriptedSessions } from "./sample-timelines";
@@ -156,6 +165,8 @@ describe("the mock source's timelines", () => {
   });
 });
 
+const toolKinds: ToolKind[] = ["command", "edit", "read", "search", "fetch", "other"];
+
 /** Every block in a tree, depth first. */
 function allBlocks(blocks: readonly Block[]): Block[] {
   return blocks.flatMap((block) => [
@@ -180,9 +191,7 @@ describe("the default sample set", () => {
 
   test("one session shows every Markdown element and the code blocks the issue lists", () => {
     const blocks = allBlocks(
-      timeline(markdownSession).flatMap((item) =>
-        item.kind === "turn-end" ? [] : parseMarkdown(item.text),
-      ),
+      timeline(markdownSession).flatMap((item) => ("text" in item ? parseMarkdown(item.text) : [])),
     );
     const types = new Set(blocks.map((block) => block.type));
     for (const type of ["paragraph", "heading", "list", "blockquote", "table", "rule", "code"]) {
@@ -265,7 +274,7 @@ describe("the default sample set", () => {
     expect(later.timelines?.s01?.[0]?.time).toBe((sample.timelines?.s01?.[0]?.time ?? 0) + 1000);
   });
 
-  test("each working session streams a reply with a code block for about ten seconds, then is done", async () => {
+  test("each working session runs a command and an edit, streams a reply with a code block, then is done", async () => {
     const mock = source();
     const working = sample.sessions
       .filter((entry) => entry.state === "working")
@@ -276,25 +285,127 @@ describe("the default sample set", () => {
       streamed.set(id, []);
       mock.subscribeTimeline(id, (item) => streamed.get(id)!.push(item));
     }
-    await vi.advanceTimersByTimeAsync(8_000);
+    await vi.advanceTimersByTimeAsync(13_000);
     for (const id of working) {
       expect(mock.getState()!.sessions.find((entry) => entry.id === id)!.state).toBe("working");
     }
-    await vi.advanceTimersByTimeAsync(7_000);
+    await vi.advanceTimersByTimeAsync(5_000);
     for (const id of working) {
       const versions = streamed.get(id)!;
       expect(mock.getState()!.sessions.find((entry) => entry.id === id)!.state).toBe("done");
-      expect(versions.length).toBeGreaterThan(150);
+
+      // The command runs for about three seconds while its output grows line by line.
+      const command = versions.filter(
+        (item): item is ToolCall => item.kind === "tool" && item.tool.kind === "command",
+      );
+      expect(command[0]).toMatchObject({ status: "running", duration: null });
+      const outputs = command.map((item) => (item.tool as CommandTool).output ?? "");
+      for (let index = 1; index < outputs.length - 1; index++) {
+        expect(outputs[index]!.startsWith(outputs[index - 1]!)).toBe(true);
+        expect(outputs[index]!.split("\n").length).toBe(outputs[index - 1]!.split("\n").length + 1);
+      }
+      expect(outputs.length).toBeGreaterThan(20);
+      const ran = command.at(-1)!;
+      expect(ran).toMatchObject({ status: "done", tool: { exitCode: 0 } });
+      expect(ran.duration).toBeGreaterThanOrEqual(2_800);
+      expect(ran.duration).toBeLessThanOrEqual(3_200);
+
+      // The edit appears as running and then becomes done.
+      const edit = versions.filter(
+        (item): item is ToolCall => item.kind === "tool" && item.tool.kind === "edit",
+      );
+      expect(edit.map((item) => item.status)).toEqual(["running", "done"]);
+      expect(edit[1]!.duration).toBeGreaterThan(0);
+
+      const replies = versions.filter((item) => item.kind === "agent");
+      expect(replies.length).toBeGreaterThan(150);
       const last = versions.at(-1)!;
       expect(last).toMatchObject({ kind: "agent", streaming: false });
       expect(last.kind === "agent" && last.text).toContain("```");
       // Each version adds a few words.
-      for (let index = 2; index < versions.length - 1; index++) {
+      for (let index = 2; index < replies.length - 1; index++) {
         const grown =
-          (versions[index] as { text: string }).text.length -
-          (versions[index - 1] as { text: string }).text.length;
+          (replies[index] as { text: string }).text.length -
+          (replies[index - 1] as { text: string }).text.length;
         expect(grown).toBeLessThan(40);
       }
     }
+    // The read the second session started with, running, is done.
+    expect(streamed.get("s08")!.find((item) => item.id === "r1")).toMatchObject({
+      status: "done",
+      duration: 1800,
+    });
+  });
+
+  describe("tool calls", () => {
+    const calls = Object.values(sample.timelines ?? {})
+      .flat()
+      .flatMap((item) => (item.kind === "tool" ? [item] : []));
+    const tools = calls.map((call) => call.tool);
+    const changes = tools.flatMap((tool) => (tool.kind === "edit" ? tool.changes : []));
+    const edits = tools.flatMap((tool) => (tool.kind === "edit" ? [tool] : []));
+    const commands = tools.flatMap((tool) => (tool.kind === "command" ? [tool] : []));
+
+    test("cover every tool kind and every status", () => {
+      expect(new Set(tools.map((tool) => tool.kind))).toEqual(new Set(toolKinds));
+      expect(new Set(calls.map((call) => call.status))).toEqual(new Set(toolStatuses));
+    });
+
+    test("include the commands the issue lists", () => {
+      expect(commands.some((tool) => (tool.output ?? "").split("\n").length > 2000)).toBe(true);
+      expect(commands.some((tool) => (tool.output ?? "").includes("\u001b["))).toBe(true);
+      expect(
+        calls.some(
+          (call) =>
+            call.status === "failed" &&
+            call.tool.kind === "command" &&
+            call.tool.exitCode !== null &&
+            call.tool.exitCode !== 0,
+        ),
+      ).toBe(true);
+    });
+
+    test("include a read with a line range, a search with no results and another tool with input and output", () => {
+      expect(tools.some((tool) => tool.kind === "read" && tool.lines !== null)).toBe(true);
+      expect(tools.some((tool) => tool.kind === "search" && tool.results === 0)).toBe(true);
+      expect(
+        tools.some((tool) => tool.kind === "other" && tool.input !== null && tool.output !== null),
+      ).toBe(true);
+    });
+
+    test("include an edit of several files, with an added, a deleted, a renamed and a binary file", () => {
+      expect(
+        edits.some((tool) => {
+          const kinds = new Set(tool.changes.map((change) => change.change));
+          return (
+            tool.changes.length > 1 &&
+            ["added", "modified", "deleted", "renamed"].every((kind) => kinds.has(kind as never)) &&
+            tool.changes.some((change) => change.binary)
+          );
+        }),
+      ).toBe(true);
+    });
+
+    test("include edits of more than 20 and more than 2,000 lines, and one in an unknown language", async () => {
+      const lengths = changes.map((change) => diffLength(change.hunks ?? []));
+      expect(lengths.some((length) => length > 20 && length <= 2000)).toBe(true);
+      expect(lengths.some((length) => length > 2000)).toBe(true);
+      const unknown = changes.filter((change) => {
+        const lang = languageForPath(change.path);
+        return (
+          !change.binary &&
+          change.hunks.length > 0 &&
+          lang !== null &&
+          !Object.hasOwn(bundledLanguages, lang)
+        );
+      });
+      expect(unknown.length).toBeGreaterThan(0);
+    });
+
+    test("the long session includes tool calls among its 2,000 items", () => {
+      const long = timeline(longSession);
+      expect(long).toHaveLength(2000);
+      expect(long.filter((item) => item.kind === "tool").length).toBeGreaterThan(100);
+    });
   });
 });

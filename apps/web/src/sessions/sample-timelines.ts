@@ -1,4 +1,17 @@
 import type { ItemDraft, Script, ScriptStep } from "./mock";
+import {
+  addedFile,
+  colouredTestOutput,
+  hunk,
+  lockfileLines,
+  longBuildOutput,
+  progressOutput,
+  runningTool,
+  scriptedEdit,
+  sidebarChange,
+  toolCall,
+  tunnelEdit,
+} from "./sample-tools";
 
 /*
   The sample set's timelines and scripts. Times are relative to the moment the app starts.
@@ -15,6 +28,8 @@ const codex = { author: "Codex", model: null } as const;
 export const markdownSession = "s09";
 /** The session with 2,000 items. */
 export const longSession = "s14";
+/** The session with edits and tool lines of every kind, which the smoke check opens. */
+export const toolSession = "s01";
 /** The sessions that play a script after start. */
 export const scriptedSessions = ["s07", "s08"] as const;
 
@@ -161,29 +176,50 @@ function exchange(title: string, at: number, agent: { author: string; model: str
 function longTimeline(start: number): ItemDraft[] {
   const items: ItemDraft[] = [];
   const count = 2000;
-  for (let index = 0; index < count; index++) {
-    // Two items every eight hours, ending a day before start: over 400 days.
-    const time = start - day - (count - index) * 4 * hour;
-    const round = Math.floor(index / 2) + 1;
-    items.push(
-      index % 2 === 0
-        ? {
-            id: `m${index}`,
-            kind: "user",
-            text: `Check the memory limit of container ${round}.\nIt was restarted overnight.`,
-            time,
-          }
-        : {
-            id: `m${index}`,
-            kind: "agent",
-            ...(round % 3 === 0 ? claude : codex),
-            text: `Container ${round} peaks at ${200 + (round % 50) * 7} MiB under load, against a limit of 512 MiB. The restart came from a node drain, not from the limit. I left the limit as it is.`,
-            streaming: false,
-            time,
+  // An item every four hours, ending a day before start: over 300 days.
+  const time = () => start - day - (count - items.length) * 4 * hour;
+  const id = () => `m${items.length}`;
+  for (let round = 1; items.length < count; round++) {
+    items.push({
+      id: id(),
+      kind: "user",
+      text: `Check the memory limit of container ${round}.\nIt was restarted overnight.`,
+      time: time(),
+    });
+    // Every fifth round, the agent looks before it answers.
+    if (round % 5 === 0) {
+      items.push(
+        toolCall(id(), time(), {
+          kind: "read",
+          path: `deploy/containers/${round}.yaml`,
+          lines: null,
+        }),
+      );
+      items.push(
+        toolCall(
+          id(),
+          time(),
+          {
+            kind: "command",
+            command: `kubectl top pod container-${round}`,
+            output: `NAME             CPU(cores)   MEMORY(bytes)\ncontainer-${round}   120m         ${200 + (round % 50) * 7}Mi`,
+            exitCode: 0,
           },
-    );
+          "done",
+          1300,
+        ),
+      );
+    }
+    items.push({
+      id: id(),
+      kind: "agent",
+      ...(round % 3 === 0 ? claude : codex),
+      text: `Container ${round} peaks at ${200 + (round % 50) * 7} MiB under load, against a limit of 512 MiB. The restart came from a node drain, not from the limit. I left the limit as it is.`,
+      streaming: false,
+      time: time(),
+    });
   }
-  return items;
+  return items.slice(0, count);
 }
 
 /** Every session's timeline. Sessions not listed here have none. */
@@ -197,18 +233,66 @@ export function sampleTimelines(start: number): Record<string, ItemDraft[]> {
         text: "Make the SSH tunnel reconnect with exponential backoff and release stale forwarded ports before rebinding. Verify with the ssh package test suite on `build-linux`.",
         time: ago(14 * minute),
       },
+      toolCall(
+        "r1",
+        ago(13 * minute + 50_000),
+        { kind: "read", path: "packages/ssh/src/tunnel.ts", lines: { first: 80, last: 140 } },
+        "done",
+        120,
+      ),
+      toolCall(
+        "q1",
+        ago(13 * minute + 45_000),
+        {
+          kind: "search",
+          query: "keepalive",
+          path: "packages/ssh",
+          results: 12,
+          output: [
+            "packages/ssh/src/tunnel.ts:31:  private keepaliveTimer: Timer | null = null;",
+            "packages/ssh/src/tunnel.ts:88:    this.keepaliveTimer = setInterval(() => this.ping(), 15_000);",
+            "packages/ssh/src/tunnel.ts:126:  private async onKeepaliveTimeout(): Promise<void> {",
+            "packages/ssh/src/config.ts:12:  keepaliveIntervalMs: number;",
+            "packages/ssh/src/config.ts:13:  keepaliveCountMax: number;",
+            'packages/ssh/test/tunnel.test.ts:40:test("a missed keepalive closes the socket", async () => {',
+          ].join("\n"),
+        },
+        "done",
+        340,
+      ),
+      toolCall(
+        "r2",
+        ago(13 * minute + 40_000),
+        { kind: "read", path: "packages/ssh/src/ports.ts", lines: null },
+        "done",
+        60,
+      ),
       {
         id: "a1",
         kind: "agent",
         ...claude,
-        text: `I found two causes in the tunnel lifecycle: dropped keepalives leave the local forward socket bound, and retry delays stayed fixed at 2s. I updated \`tunnel.ts\` and \`ports.ts\` to drain active listeners before reconnecting with jittered backoff.
-
-${fence}ts
-await this.ports.releaseStale(port);
-await this.connectWithBackoff({ minMs: 500, maxMs: 30_000 });
-${fence}
-
-All 14 tests pass on \`build-linux\`. Next I need to restart the user tunnel service to test recovery from a real dropped socket.`,
+        text: "I found two causes in the tunnel lifecycle: dropped keepalives leave the local forward socket bound, and retry delays stayed fixed at 2s. I updated `tunnel.ts` and `ports.ts` to drain active listeners before reconnecting with jittered backoff.",
+        streaming: false,
+        time: ago(12 * minute + 30_000),
+      },
+      toolCall("e1", ago(12 * minute), tunnelEdit, "done", 1200),
+      toolCall(
+        "c1",
+        ago(11 * minute + 30_000),
+        {
+          kind: "command",
+          command: "pnpm test --filter @whaleshark/ssh",
+          output: colouredTestOutput,
+          exitCode: 0,
+        },
+        "done",
+        8400,
+      ),
+      {
+        id: "a2",
+        kind: "agent",
+        ...claude,
+        text: "All 14 tests pass on `build-linux`. Next I need to restart the user tunnel service to test recovery from a real dropped socket.",
         streaming: false,
         time: ago(11 * minute),
       },
@@ -227,6 +311,19 @@ All 14 tests pass on \`build-linux\`. Next I need to restart the user tunnel ser
         time: ago(68 * minute),
       },
       { id: "u2", kind: "user", text: edgeCases.long, time: ago(65 * minute) },
+      toolCall(
+        "c1",
+        ago(67 * minute),
+        {
+          kind: "command",
+          command:
+            'gh release create v0.0.1 dist/* --title "Whaleshark v0.0.1" \\\n  --notes-file CHANGELOG.md --draft',
+          output: null,
+          exitCode: null,
+        },
+        "declined",
+        null,
+      ),
       {
         id: "a2",
         kind: "agent",
@@ -261,6 +358,12 @@ All 14 tests pass on \`build-linux\`. Next I need to restart the user tunnel ser
         text: "Index the repository's search tokens\nand tell me how long it takes.",
         time: ago(1 * minute),
       },
+      toolCall(
+        "r1",
+        ago(30_000),
+        { kind: "read", path: "crates/index/src/tokenizer.rs", lines: null },
+        "running",
+      ),
     ],
     [markdownSession]: [
       {
@@ -301,6 +404,32 @@ All 14 tests pass on \`build-linux\`. Next I need to restart the user tunnel ser
         streaming: false,
         time: ago(28 * minute),
       },
+      toolCall(
+        "c1",
+        ago(27 * minute),
+        {
+          kind: "command",
+          command: "pgbench -c 2000 -j 16 -T 300 -h 127.0.0.1 -p 6432 bench",
+          output:
+            'pgbench (17.2)\npgbench: error: connection to server at "127.0.0.1", port 6432 failed: FATAL:  no more connections allowed (max_client_conn)\npgbench: error: could not create connection for client 1024',
+          exitCode: 2,
+        },
+        "failed",
+        4200,
+      ),
+      toolCall(
+        "c2",
+        ago(26 * minute),
+        {
+          kind: "command",
+          command: "pgbench -c 1000 -j 16 -T 300 -h 127.0.0.1 -p 6432 bench",
+          output:
+            "pgbench (17.2)\nstarting vacuum...end.\nprogress: 30.0 s, 18234.1 tps, lat 54.811 ms stddev 12.402, 0 failed\nprogress: 60.0 s, 17988.7 tps, lat 55.574 ms stddev 13.118, 0 failed",
+          exitCode: null,
+        },
+        "cancelled",
+        72_000,
+      ),
       {
         id: "t1",
         kind: "turn-end",
@@ -324,6 +453,53 @@ All 14 tests pass on \`build-linux\`. Next I need to restart the user tunnel ser
         streaming: false,
         time: ago(2 * hour + 5 * minute),
       },
+      toolCall(
+        "c1",
+        ago(2 * hour + 4 * minute),
+        {
+          kind: "command",
+          command: "pnpm build --filter @whaleshark/desktop",
+          output: longBuildOutput(),
+          exitCode: 0,
+        },
+        "done",
+        125_000,
+      ),
+      toolCall(
+        "c2",
+        ago(2 * hour + 1 * minute),
+        {
+          kind: "command",
+          command: "node scripts/flood-output.ts --lines 100000",
+          output: progressOutput(),
+          exitCode: null,
+        },
+        "cancelled",
+        41_000,
+      ),
+      toolCall(
+        "e1",
+        ago(2 * hour + 30_000),
+        {
+          kind: "edit",
+          changes: [
+            {
+              change: "modified",
+              path: "apps/server/src/terminal/worker.ts",
+              binary: false,
+              hunks: [
+                hunk(57, 57, [
+                  " const reader = pipe.getReader();",
+                  "-const chunkSize = 64 * 1024;",
+                  "+const chunkSize = 256 * 1024;",
+                ]),
+              ],
+            },
+          ],
+        },
+        "failed",
+        300,
+      ),
       { id: "t1", kind: "turn-end", outcome: "stopped", time: ago(2 * hour) },
     ],
     s13: exchange("Tune the CI cache keys", ago(5 * hour + 3 * minute), claude),
@@ -345,11 +521,136 @@ All 14 tests pass on \`build-linux\`. Next I need to restart the user tunnel ser
       },
       { id: "t1", kind: "turn-end", outcome: "interrupted", time: ago(3 * day) },
     ],
-    s16: exchange("Trace the slow health checks", ago(9 * day + 4 * minute), codex),
-    s17: exchange("Profile the sidebar render", ago(2 * day + 4 * minute), claude),
+    s16: [
+      {
+        id: "u1",
+        kind: "user",
+        text: "Trace the slow health checks",
+        time: ago(9 * day + 4 * minute),
+      },
+      toolCall(
+        "o1",
+        ago(9 * day + 3 * minute + 50_000),
+        {
+          kind: "other",
+          name: "update_plan",
+          summary: "3 steps",
+          input: JSON.stringify(
+            {
+              plan: [
+                { step: "Read the health endpoint", status: "in_progress" },
+                { step: "Find the slow check", status: "pending" },
+                { step: "Measure it", status: "pending" },
+              ],
+            },
+            null,
+            2,
+          ),
+          output: "Plan updated",
+        },
+        "done",
+        20,
+      ),
+      toolCall(
+        "f1",
+        ago(9 * day + 3 * minute + 40_000),
+        {
+          kind: "fetch",
+          url: "http://127.0.0.1:8080/health?verbose=1",
+          output: JSON.stringify(
+            {
+              status: "ok",
+              checks: { database: "4ms", disk: "1ms", agents: "2.8s", terminals: "3ms" },
+            },
+            null,
+            2,
+          ),
+        },
+        "done",
+        2900,
+      ),
+      toolCall(
+        "q1",
+        ago(9 * day + 3 * minute + 30_000),
+        { kind: "search", query: "healthTimeoutMs", path: null, results: 0, output: null },
+        "done",
+        210,
+      ),
+      toolCall(
+        "q2",
+        ago(9 * day + 3 * minute + 20_000),
+        {
+          kind: "search",
+          query: "checkAgents",
+          path: "apps/server/src",
+          results: 1,
+          output: "apps/server/src/health.ts:22:async function checkAgents(): Promise<Check> {",
+        },
+        "done",
+        180,
+      ),
+      toolCall(
+        "r1",
+        ago(9 * day + 3 * minute + 10_000),
+        { kind: "read", path: "apps/server/src/health.ts", lines: null },
+        "done",
+        40,
+      ),
+      toolCall(
+        "o2",
+        ago(9 * day + 3 * minute),
+        { kind: "other", name: "list_mcp_resources", summary: null, input: null, output: null },
+        "done",
+        90,
+      ),
+      {
+        id: "a1",
+        kind: "agent",
+        ...codex,
+        text: "The agents check starts every agent's version command in turn, which takes 2.8 seconds. The other checks take under 5 milliseconds.",
+        streaming: false,
+        time: ago(9 * day),
+      },
+    ],
+    s17: [
+      ...exchange("Profile the sidebar render", ago(2 * day + 4 * minute), claude),
+      toolCall(
+        "e1",
+        ago(2 * day + 1 * minute),
+        { kind: "edit", changes: [sidebarChange()] },
+        "done",
+        900,
+      ),
+    ],
     s18: exchange("Follow up on the TLS renewal", ago(4 * day + 4 * minute), codex),
     s19: exchange("Prototype the command palette", ago(6 * day + 4 * minute), claude),
-    s20: exchange("Set up the workspace", ago(12 * day + 4 * minute), claude),
+    s20: [
+      ...exchange("Set up the workspace", ago(12 * day + 4 * minute), claude),
+      toolCall(
+        "e1",
+        ago(12 * day + 1 * minute),
+        {
+          kind: "edit",
+          changes: [
+            addedFile("pnpm-lock.yaml", lockfileLines()),
+            addedFile("Dockerfile", [
+              "FROM node:24-slim",
+              "WORKDIR /app",
+              "COPY . .",
+              "RUN corepack enable && pnpm install --frozen-lockfile",
+              'CMD ["pnpm", "dev"]',
+            ]),
+            addedFile("fixtures/widgets.zorb", [
+              "frobnicate the widgets until they gleam",
+              "  polish: thrice",
+              "  gleam >= 0.9",
+            ]),
+          ],
+        },
+        "done",
+        2100,
+      ),
+    ],
     s21: exchange("Rotate the staging keys", ago(8 * day + 4 * minute), codex),
     s22: exchange("Split the auth middleware", ago(15 * day + 4 * minute), codex),
     s23: exchange("Choose the icon set", ago(20 * day + 4 * minute), claude),
@@ -412,11 +713,47 @@ function streamSteps(id: string, text: string): ScriptStep[] {
   return steps;
 }
 
-/** One script for each working session: a reply streams in, then the session is done. */
+/** A command whose output grows a line every 100ms for about three seconds, then succeeds. */
+function commandSteps(id: string): ScriptStep[] {
+  const steps: ScriptStep[] = [
+    {
+      delay: 300,
+      add: runningTool(id, {
+        kind: "command",
+        command: "pnpm test --filter @whaleshark/web -- diff",
+        output: "",
+        exitCode: null,
+      }),
+    },
+  ];
+  for (let line = 1; line <= 29; line++) {
+    steps.push({
+      delay: 100,
+      append: {
+        id,
+        text: ` \u001b[32m✓\u001b[39m src/diff/rows.test.ts > row ${line} (${line + 2}ms)\n`,
+      },
+    });
+  }
+  steps.push({ delay: 100, tool: { id, status: "done", exitCode: 0 } });
+  return steps;
+}
+
+/**
+  One script for each working session: a command runs with growing output, an edit runs and is
+  done, a reply streams in, then the session is done.
+*/
 export function sampleScripts(): Script[] {
   return scriptedSessions.map((session) => ({
     session,
     steps: [
+      // The read the session started with finishes.
+      ...(session === "s08"
+        ? [{ delay: 200, tool: { id: "r1", status: "done", duration: 1800 } } as const]
+        : []),
+      ...commandSteps("c1"),
+      { delay: 300, add: runningTool("e1", scriptedEdit) },
+      { delay: 900, tool: { id: "e1", status: "done" } },
       {
         delay: 600,
         add: {

@@ -23,7 +23,7 @@ export interface Feed {
 }
 
 export interface FeedOptions {
-  /** Called with the text to announce when a reply finishes or a turn ends early. */
+  /** Called with the text to announce when a reply finishes, a turn ends early or a command fails. */
   announce?: (text: string) => void;
   /** Runs a callback on the next animation frame. Returns a way to cancel it. */
   frame?: (callback: () => void) => () => void;
@@ -54,6 +54,13 @@ export function announcements(
       text = `${item.author} replied`;
     } else if (item.kind === "turn-end" && !previous) {
       text = outcomeLabels[item.outcome];
+    } else if (
+      item.kind === "tool" &&
+      item.tool.kind === "command" &&
+      item.status === "failed" &&
+      (!previous || previous.kind !== "tool" || previous.status !== "failed")
+    ) {
+      text = "Command failed";
     }
     if (text) {
       said.add(item.id);

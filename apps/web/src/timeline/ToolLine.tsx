@@ -1,0 +1,237 @@
+import { Check, CircleMinus, LoaderCircle, X } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { cx } from "../ui/classes";
+import { useKeepInPlace } from "../ui/keep-in-place";
+import { distanceFromEnd, nextFollowing } from "./follow";
+import type { Tool, ToolCall, ToolStatus } from "./model";
+import {
+  endedWords,
+  lastLines,
+  toolDetails,
+  toolLineEnd,
+  toolLineName,
+  toolSubject,
+  toolVerb,
+  type ToolDetails,
+} from "./tools";
+
+/** A tool call drawn as a tool line: every tool kind but an edit. */
+export type LineCall = ToolCall & { tool: Exclude<Tool, { kind: "edit" }> };
+
+const icons: Record<ToolStatus, React.ReactNode> = {
+  running: <LoaderCircle data-status="running" className="animate-spin text-working" />,
+  done: <Check data-status="done" className="text-done" />,
+  failed: <X data-status="failed" className="text-error" />,
+  declined: <CircleMinus data-status="declined" className="text-muted" />,
+  cancelled: <CircleMinus data-status="cancelled" className="text-muted" />,
+};
+
+/** A tool call's status as an icon. With reduced motion the spinner does not turn. */
+export function StatusIcon({ status }: { status: ToolStatus }) {
+  return (
+    <span
+      aria-hidden
+      className="inline-flex shrink-0 [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:stroke-[2]"
+    >
+      {icons[status]}
+    </span>
+  );
+}
+
+/** "Declined" or "Cancelled", for a call that never finished. */
+export function EndedWord({ status }: { status: ToolStatus }) {
+  const word = endedWords[status];
+  return word ? <span className="text-muted">{word}</span> : null;
+}
+
+const awayKeys = new Set(["ArrowUp", "PageUp", "Home"]);
+const scrollKeys = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
+const intentWindow = 250;
+
+/**
+  A tool line's details: its input, then its output. The box follows the end of growing output
+  as the timeline does, for as long as the user has not scrolled it up. Its own scrolling is
+  kept from the timeline, so scrolling inside the box does not stop the timeline following.
+*/
+function DetailsBox({ details, follow }: { details: ToolDetails; follow: boolean }) {
+  const box = useRef<HTMLDivElement>(null);
+  const following = useRef(follow);
+  const lastTop = useRef(0);
+  const output = useMemo(
+    () => (details.output === null ? null : lastLines(details.output)),
+    [details.output],
+  );
+
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (!element) return;
+    if (following.current) element.scrollTop = element.scrollHeight;
+    lastTop.current = element.scrollTop;
+  }, [output]);
+
+  useEffect(() => {
+    const element = box.current;
+    if (!element) return;
+    let intentUntil = 0;
+    const intend = () => (intentUntil = performance.now() + intentWindow);
+    const canScroll = (up: boolean) => (up ? element.scrollTop > 0 : distanceFromEnd(element) > 0);
+    const onWheel = (event: WheelEvent) => {
+      intend();
+      if (event.deltaY < 0 && element.scrollTop > 0) following.current = false;
+      if (event.deltaY !== 0 && canScroll(event.deltaY < 0)) event.stopPropagation();
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (!scrollKeys.has(event.key)) return;
+      intend();
+      const up = awayKeys.has(event.key) || (event.key === " " && event.shiftKey);
+      if (up && element.scrollTop > 0) following.current = false;
+      if (canScroll(up)) event.stopPropagation();
+    };
+    const onScroll = () => {
+      const top = element.scrollTop;
+      if (performance.now() < intentUntil) {
+        following.current = nextFollowing(following.current, {
+          kind: "user-scroll",
+          previousTop: lastTop.current,
+          top,
+          distanceFromEnd: distanceFromEnd(element),
+        });
+      }
+      lastTop.current = top;
+    };
+    element.addEventListener("wheel", onWheel, { passive: true });
+    element.addEventListener("keydown", onKey);
+    element.addEventListener("pointerdown", intend);
+    element.addEventListener("touchmove", intend, { passive: true });
+    element.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      element.removeEventListener("wheel", onWheel);
+      element.removeEventListener("keydown", onKey);
+      element.removeEventListener("pointerdown", intend);
+      element.removeEventListener("touchmove", intend);
+      element.removeEventListener("scroll", onScroll);
+    };
+  }, []);
+
+  return (
+    <div
+      ref={box}
+      tabIndex={0}
+      aria-label="Details"
+      role="region"
+      className="mt-1 max-h-[320px] overflow-auto rounded-lg border border-line bg-surface outline-offset-[-2px]"
+    >
+      <div className="w-max min-w-full font-code text-code">
+        {details.input !== null ? (
+          <pre
+            data-input
+            className={cx(
+              "px-3 py-2 whitespace-pre text-primary",
+              output !== null && "border-b border-line",
+            )}
+          >
+            {details.input}
+          </pre>
+        ) : null}
+        {output !== null ? (
+          <div className="px-3 py-2">
+            {output.hidden > 0 ? (
+              <p className="font-ui text-small text-muted">Earlier output not shown</p>
+            ) : null}
+            <pre data-output className="whitespace-pre text-primary">
+              {output.text}
+            </pre>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/** What a tool line shows at its right end. */
+function LineEnd({ call }: { call: LineCall }) {
+  const parts = toolLineEnd(call);
+  if (parts.length === 0) return null;
+  return (
+    <span data-end className="flex shrink-0 items-center gap-2 text-small text-muted">
+      {parts.map((part) =>
+        part.kind === "exit" ? (
+          <span key={part.kind} className="text-error">
+            {part.text}
+          </span>
+        ) : part.kind === "ended" ? (
+          <EndedWord key={part.kind} status={call.status} />
+        ) : (
+          <span key={part.kind}>{part.text}</span>
+        ),
+      )}
+    </span>
+  );
+}
+
+/**
+  A tool call as one line: a status icon, a verb, the subject and details at the right end. A
+  line with input or output to show is a disclosure button that opens them below it.
+*/
+export function ToolLine({ call }: { call: LineCall }) {
+  const { tool, status } = call;
+  const details = useMemo(() => toolDetails(tool), [tool]);
+  const [open, setOpen] = useState(false);
+  const keepInPlace = useKeepInPlace();
+  const id = useId();
+  const name = toolLineName(call);
+  const subject = toolSubject(tool);
+
+  const row = (
+    <>
+      <StatusIcon status={status} />
+      <span className="shrink-0 text-muted">{toolVerb(tool, status)}</span>
+      <span data-subject className="min-w-0 flex-1 truncate">
+        {subject.map((part, index) =>
+          part.code ? (
+            <span key={index} className="font-code text-code text-primary">
+              {part.text}
+            </span>
+          ) : (
+            <span key={index} className="text-muted">
+              {part.text}
+            </span>
+          ),
+        )}
+      </span>
+      <LineEnd call={call} />
+    </>
+  );
+  const rowClass = "flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-1.5 text-ui";
+
+  return (
+    // Wider than the column by the row's padding, so the icon lines up with messages.
+    // The line is named once: by its button, or by words only a screen reader reads.
+    <article className="-mx-1.5 min-w-0">
+      {details ? (
+        <>
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={id}
+            aria-label={name}
+            onClick={() => keepInPlace(() => setOpen((value) => !value))}
+            className={cx(rowClass, "text-left hover:bg-hover")}
+          >
+            {row}
+          </button>
+          <div id={id} hidden={!open} className="px-1.5">
+            {open ? <DetailsBox details={details} follow={tool.kind === "command"} /> : null}
+          </div>
+        </>
+      ) : (
+        <div className={rowClass}>
+          <span className="sr-only">{name}</span>
+          <span aria-hidden className="contents">
+            {row}
+          </span>
+        </div>
+      )}
+    </article>
+  );
+}

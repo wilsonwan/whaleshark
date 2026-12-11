@@ -154,12 +154,22 @@ const pairs: Array<readonly [foreground: string, background: string]> = [
   ...["--status-working", "--status-done", "--status-error"].flatMap((status) =>
     ["--bg-canvas", "--bg-surface"].map((surface) => [status, surface] as const),
   ),
-  ["--diff-add-fg", "--diff-add-bg"],
-  ["--diff-del-fg", "--diff-del-bg"],
   ["--diff-hunk-fg", "--diff-hunk-bg"],
+  // Diff lines: signs, highlighted code, plain text and comments on added and removed lines.
+  ...[
+    "--diff-add-fg",
+    "--diff-del-fg",
+    "--syn-kw",
+    "--syn-fn",
+    "--syn-str",
+    "--syn-type",
+    "--syn-num",
+    "--text-primary",
+    "--text-muted",
+  ].flatMap((text) => ["--diff-add-bg", "--diff-del-bg"].map((line) => [text, line] as const)),
   ...["--syn-kw", "--syn-fn", "--syn-str", "--syn-type", "--syn-num"].flatMap((syntax) =>
-    // Code blocks sit on --bg-surface.
-    ["--bg-canvas", "--bg-surface"].map((surface) => [syntax, surface] as const),
+    // Code blocks sit on --bg-surface, and a diff's context lines on --bg-elevated.
+    ["--bg-canvas", "--bg-surface", "--bg-elevated"].map((surface) => [syntax, surface] as const),
   ),
 ];
 

@@ -1,0 +1,172 @@
+import { describe, expect, test } from "vite-plus/test";
+import type { Tool } from "./model";
+import {
+  changeVerb,
+  cleanOutput,
+  formatDuration,
+  lastLines,
+  resultCount,
+  toolDetails,
+  toolSubject,
+  toolVerb,
+} from "./tools";
+
+const esc = "\u001b";
+
+describe("durations", () => {
+  test('read "0.4s" under 10 seconds, "12s" under a minute and "2m 05s" from there', () => {
+    expect(formatDuration(400)).toBe("0.4s");
+    expect(formatDuration(0)).toBe("0.0s");
+    expect(formatDuration(9_999)).toBe("9.9s");
+    expect(formatDuration(10_000)).toBe("10s");
+    expect(formatDuration(12_700)).toBe("12s");
+    expect(formatDuration(59_999)).toBe("59s");
+    expect(formatDuration(60_000)).toBe("1m 00s");
+    expect(formatDuration(125_000)).toBe("2m 05s");
+    expect(formatDuration(3_725_000)).toBe("62m 05s");
+  });
+});
+
+describe("result counts", () => {
+  test('read "12 results", "1 result" or "No results"', () => {
+    expect(resultCount(12)).toBe("12 results");
+    expect(resultCount(1)).toBe("1 result");
+    expect(resultCount(0)).toBe("No results");
+    expect(resultCount(1240)).toBe("1,240 results");
+  });
+});
+
+describe("verbs and subjects", () => {
+  test("each kind has a verb while running and another after; other tools show their name", () => {
+    const command: Tool = { kind: "command", command: "ls", output: null, exitCode: null };
+    expect(toolVerb(command, "running")).toBe("Running");
+    for (const status of ["done", "failed", "declined", "cancelled"] as const) {
+      expect(toolVerb(command, status)).toBe("Ran");
+    }
+    const other: Tool = {
+      kind: "other",
+      name: "update_plan",
+      summary: null,
+      input: null,
+      output: null,
+    };
+    expect(toolVerb(other, "running")).toBe("update_plan");
+    expect(toolVerb(other, "done")).toBe("update_plan");
+    expect(changeVerb("renamed", "running")).toBe("Renaming");
+    expect(changeVerb("deleted", "failed")).toBe("Deleted");
+  });
+
+  test("a subject on many lines shows its first", () => {
+    const parts = toolSubject({
+      kind: "command",
+      command: "echo one \\\n  two",
+      output: null,
+      exitCode: null,
+    });
+    expect(parts).toEqual([{ text: "echo one \\", code: true }]);
+  });
+});
+
+describe("output", () => {
+  test("terminal colour and cursor codes are removed", () => {
+    expect(cleanOutput(`${esc}[32m✓${esc}[39m passed ${esc}[1;31mred${esc}[0m`)).toBe(
+      "✓ passed red",
+    );
+    expect(cleanOutput(`${esc}[?25lhidden cursor${esc}[?25h${esc}[2K${esc}[1G done`)).toBe(
+      "hidden cursor done",
+    );
+    expect(
+      cleanOutput(`${esc}]0;title${esc}\\text${esc}]8;;https://x${esc}\\link${esc}]8;;\u0007`),
+    ).toBe("textlink");
+    expect(cleanOutput(`\u009b31mred${esc}(B plain${esc}7`)).toBe("red plain");
+  });
+
+  test("a carriage return or a backspace from a progress bar leaves plain lines", () => {
+    expect(cleanOutput("start\r\n[#.] 10%\r[##] 100%\nnext |\b/\b-\b\\\nend\r")).toBe(
+      "start\n[##] 100%\nnext \\\nend",
+    );
+  });
+
+  test("8-bit strings are skipped whole, up to their terminator", () => {
+    expect(cleanOutput("a\u0090q$q\u009cb")).toBe("ab");
+    expect(cleanOutput("a\u009d0;title\u0007b\u009d8;;x\u001b\\c")).toBe("abc");
+    expect(cleanOutput("a\u0098sos\u009cb\u009eprivate\u009cc\u009fapp\u009cd")).toBe("abcd");
+    expect(cleanOutput("a\u009dunterminated")).toBe("a");
+  });
+
+  test("a backspace removes one character as drawn, even after an emoji", () => {
+    expect(cleanOutput("ok 👍🏽\b!")).toBe("ok !");
+    expect(cleanOutput("café\b\be")).toBe("cae");
+    expect(cleanOutput("\b\bstart")).toBe("start");
+  });
+
+  test.each([
+    ["a long line, then backspaces", () => "A".repeat(500_000) + "B\b".repeat(250_000)],
+    ["a backspace after every two characters", () => "AB\b".repeat(350_000)],
+    [
+      "a long line erased one character at a time",
+      () => "A".repeat(500_000) + "\b".repeat(500_000),
+    ],
+    ["a non-ASCII line erased", () => "é".repeat(500_000) + "\b".repeat(500_000)],
+    ["a progress bar redrawn on one line", () => "\r[####] 40%".repeat(100_000)],
+  ])("a megabyte of %s is cleaned in time proportional to its length", (_name, make) => {
+    const text = make();
+    expect(text.length).toBeGreaterThanOrEqual(1_000_000);
+    const started = performance.now();
+    cleanOutput(text);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  test("other control characters are removed, tabs are kept, and a final line break is dropped", () => {
+    expect(cleanOutput("a\tb\u0007c\u0000\n")).toBe("a\tbc");
+    expect(cleanOutput("")).toBe("");
+    expect(cleanOutput("a\n\n")).toBe("a\n");
+  });
+
+  test("an output longer than 2,000 lines keeps its last 2,000", () => {
+    const text = Array.from({ length: 2500 }, (_, index) => `line ${index + 1}`).join("\n");
+    const { text: shown, hidden } = lastLines(text);
+    expect(hidden).toBe(500);
+    expect(shown.split("\n")).toHaveLength(2000);
+    expect(shown.startsWith("line 501\n")).toBe(true);
+    expect(lastLines("a\nb")).toEqual({ text: "a\nb", hidden: 0 });
+  });
+});
+
+describe("details", () => {
+  test("only a tool line with input or output to show has details", () => {
+    expect(toolDetails({ kind: "command", command: "true", output: null, exitCode: 0 })).toBeNull();
+    expect(
+      toolDetails({ kind: "command", command: "true", output: `${esc}[0m`, exitCode: 0 }),
+    ).toBeNull();
+    expect(
+      toolDetails({ kind: "command", command: "a \\\n b", output: null, exitCode: 0 }),
+    ).toEqual({
+      input: "a \\\n b",
+      output: null,
+    });
+    expect(toolDetails({ kind: "read", path: "a.ts", lines: null })).toBeNull();
+    expect(
+      toolDetails({ kind: "search", query: "x", path: null, results: 0, output: null }),
+    ).toBeNull();
+    expect(
+      toolDetails({ kind: "search", query: "x", path: "src", results: 1, output: "src/a.ts:1" }),
+    ).toEqual({
+      input: "x\nin src",
+      output: "src/a.ts:1",
+    });
+    expect(toolDetails({ kind: "fetch", url: "https://x", output: "ok" })).toEqual({
+      input: "https://x",
+      output: "ok",
+    });
+    expect(
+      toolDetails({ kind: "other", name: "t", summary: null, input: "{}", output: null }),
+    ).toEqual({
+      input: "{}",
+      output: null,
+    });
+    expect(
+      toolDetails({ kind: "other", name: "t", summary: null, input: "", output: "" }),
+    ).toBeNull();
+  });
+});
