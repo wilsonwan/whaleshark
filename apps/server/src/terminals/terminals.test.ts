@@ -8,7 +8,14 @@ import { systemSessionClock } from "../timeline.ts";
 import { hostLaunch } from "./launch.ts";
 import { changeIntervalMs, Terminals } from "./terminals.ts";
 import { writeTestShell } from "./test-shell.ts";
-import { killProcessesWith, processesWith, until } from "./test-terminals.ts";
+import { terminalsSocketName, type HostTerminal } from "./host-protocol.ts";
+import {
+  HostClient,
+  killProcessesWith,
+  processesWith,
+  startHost,
+  until,
+} from "./test-terminals.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -195,6 +202,136 @@ describe("the terminals module, at its edges", () => {
     );
     expect(heldAtStart).toHaveLength(16);
     expect(Math.max(...heldAtStart)).toBeLessThan(1024 * 1024);
+  });
+});
+
+/** A transfers port that keeps transfers as a server connection does, and can be closed. */
+class TestTransfers implements Transfers {
+  readonly written = new Map<number, number>();
+  #open = new Map<number, () => void>();
+  #closed = false;
+
+  open(transfer: number, ended: () => void): boolean {
+    if (this.#closed || this.#open.has(transfer)) return false;
+    this.#open.set(transfer, ended);
+    return true;
+  }
+
+  close(transfer: number): void {
+    this.#open.delete(transfer);
+  }
+
+  write(transfer: number, data: Uint8Array): void {
+    if (this.#closed || !this.#open.has(transfer)) return;
+    this.written.set(transfer, (this.written.get(transfer) ?? 0) + data.length);
+  }
+
+  unsentBytes(): number {
+    return 0;
+  }
+
+  isOpen(transfer: number): boolean {
+    return this.#open.has(transfer);
+  }
+
+  end(): void {
+    this.#closed = true;
+    const ended = [...this.#open.values()];
+    this.#open.clear();
+    for (const callback of ended) callback();
+  }
+}
+
+/** Attaches as a connection's call does, running the after-reply callbacks once it resolves. */
+async function attachOn(module: Terminals, transfers: Transfers, id: string, transfer: number) {
+  const replied: (() => void)[] = [];
+  const result = await module.attach(id, transfer, {
+    transfers,
+    sendEvent: () => {},
+    afterReply: (callback) => replied.push(callback),
+  });
+  for (const callback of replied) callback();
+  return result;
+}
+
+describe("attaching and detaching", () => {
+  test("an attach ended before it finishes leaves alone a newer attach on the same transfer number", async () => {
+    const module = start();
+    const terminal = await module.create({ project: "p1" }, { cols: 80, rows: 24 }, "user");
+    await module.waitFor(terminal.id, { kind: "text", text: "ws$ ", after: 0 }, 10_000);
+    const port = new TestTransfers();
+
+    const first = attachOn(module, port, terminal.id, 5).catch((error: unknown) => error);
+    module.detach(port, 5);
+    const second = await attachOn(module, port, terminal.id, 5);
+    expect(await first).toMatchObject({
+      code: errorCode.notFound,
+      message: "The transfer was ended before its attach finished, so it has no snapshot.",
+    });
+    expect(port.isOpen(5)).toBe(true);
+    expect(port.written.get(5)).toBe(second.snapshotBytes);
+    await module.input(terminal.id, "after\r", "user");
+    await until(
+      () => (port.written.get(5) ?? 0) > second.snapshotBytes,
+      "output on the newer attach",
+    );
+
+    port.end();
+    const ports = Array.from({ length: 16 }, () => new TestTransfers());
+    for (const each of ports) {
+      for (let transfer = 1; transfer <= 16; transfer++) {
+        await attachOn(module, each, terminal.id, transfer);
+      }
+    }
+    await expect(attachOn(module, new TestTransfers(), terminal.id, 1)).rejects.toMatchObject({
+      code: errorCode.tooManyAttachments,
+    });
+  });
+
+  test("an attach to a terminal closed before it finishes answers not_found", async () => {
+    const module = start();
+    const terminal = await module.create({ project: "p1" }, { cols: 80, rows: 24 }, "user");
+    const port = new TestTransfers();
+    const attach = attachOn(module, port, terminal.id, 1).catch((error: unknown) => error);
+    await module.close(terminal.id);
+    expect(await attach).toMatchObject({
+      code: errorCode.notFound,
+      message: "No terminal has this id.",
+    });
+    expect(port.isOpen(1)).toBe(false);
+  });
+});
+
+describe("a host the server lost its connection to", () => {
+  test("is reached again by the next create, with its earlier terminal", async () => {
+    const module = start();
+    await module.settled();
+    const shell = join(root, "bin", "test-shell");
+    const env = { HOME: join(root, "home"), PATH: "/usr/bin:/bin" };
+    const host = startHost(join(root, "data"), env);
+    const earlier = await HostClient.connect(join(root, "data", terminalsSocketName));
+    const { terminal } = await earlier.result<{ terminal: HostTerminal }>({
+      op: "create",
+      target: { project: "p1" },
+      name: "Terminal 1",
+      folder: root,
+      shell,
+      env,
+      startedBy: "user",
+      cols: 80,
+      rows: 24,
+    });
+    await earlier.waitForText(terminal.number, "ws$ ");
+    earlier.close();
+    await until(() => earlier.closed, "the earlier connection to close");
+
+    const next = await module.create({ project: "p1" }, { cols: 80, rows: 24 }, "user");
+    expect(module.list().map(({ id }) => id)).toEqual([terminal.id, next.id]);
+    expect(next.name).toBe("Terminal 2");
+    expect(log).toContain(`Adopted the terminal host, pid ${host.pid}, with 1 terminals`);
+    expect(log.some((line) => line.startsWith("Started the terminal host"))).toBe(false);
+    await module.input(terminal.id, "still here\r", "user");
+    await module.waitFor(terminal.id, { kind: "text", text: "got still here", after: 0 }, 10_000);
   });
 });
 

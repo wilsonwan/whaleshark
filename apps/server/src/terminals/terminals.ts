@@ -21,7 +21,13 @@ import { quote } from "../log.ts";
 import { MethodError } from "../method-error.ts";
 import { maxSocketPathBytes } from "../paths.ts";
 import type { SessionClock } from "../timeline.ts";
-import { HostConnection, unavailable, type HostEvents, type HostHello } from "./host-connection.ts";
+import {
+  HostConnection,
+  hostRequestLimitMs,
+  unavailable,
+  type HostEvents,
+  type HostHello,
+} from "./host-connection.ts";
 import {
   maxReadLines,
   parseHostTerminal,
@@ -261,10 +267,13 @@ export class Terminals {
     try {
       await previous;
       await this.#drained(attachment);
+      if (!this.#isAttached(attachment)) throw this.#attachEnded(attachment);
       ({ snapshot, offset } = await this.#snapshot(connection, attachment, "pending"));
     } catch (error) {
-      this.#detach(attachment);
-      call.transfers.close(transfer);
+      if (this.#isAttached(attachment)) {
+        this.#detach(attachment);
+        call.transfers.close(transfer);
+      }
       throw error;
     }
     call.afterReply(() => this.#begin(attachment, snapshot));
@@ -316,6 +325,8 @@ export class Terminals {
     await this.settled();
     if (this.#host.kind === "unavailable") throw unavailable(this.#host.reason);
     const folder = await this.#options.folder(target);
+    const env = { ...(await this.#options.environment()) };
+    const connection = await this.#ensureHost();
     const entries = [...this.#entries.values()];
     const ofTarget = entries.filter(({ terminal }) => sameTarget(terminal.target, target));
     if (entries.length >= maxTerminals) {
@@ -333,8 +344,6 @@ export class Terminals {
     const names = new Set(ofTarget.map(({ terminal }) => terminal.name));
     let n = 1;
     while (names.has(`Terminal ${n}`)) n++;
-    const env = { ...(await this.#options.environment()) };
-    const connection = await this.#ensureHost();
     let entry: Entry | undefined;
     await connection.request<HostResults["create"]>(
       {
@@ -423,6 +432,12 @@ export class Terminals {
   }
 
   async #adopt(): Promise<HostConnection | undefined> {
+    const connection = await this.#takeOver();
+    if (connection === undefined && this.#host.kind === "connecting") this.#host = { kind: "none" };
+    return connection;
+  }
+
+  async #takeOver(): Promise<HostConnection | undefined> {
     const { log, clock } = this.#options;
     let probe;
     try {
@@ -438,26 +453,23 @@ export class Terminals {
       case "answered":
         return probe.connection;
       case "absent":
-        this.#host = { kind: "none" };
         return undefined;
       case "refused":
         this.#removeSocket();
         log("Removed the terminal host's socket, which no host answered on");
-        this.#host = { kind: "none" };
         return undefined;
       case "other":
         probe.connection.stop();
         log(
           `Stopped the terminal host${probe.pid === undefined ? "" : `, pid ${probe.pid},`} of version ${probe.version}; ${probe.terminals} terminals ended`,
         );
-        this.#host = { kind: "none" };
+        await this.#socketGone();
         return undefined;
       case "silent":
         this.#removeSocket();
         log(
           `The terminal host did not answer within 5 seconds, so it is left alone and its socket removed`,
         );
-        this.#host = { kind: "none" };
         return undefined;
     }
   }
@@ -503,6 +515,9 @@ export class Terminals {
   async #start(): Promise<HostConnection> {
     const { log, clock } = this.#options;
     const limitMs = this.#options.startLimitMs ?? hostStartLimitMs;
+    const found = await this.#takeOver();
+    if (found !== undefined) return found;
+    if (this.#stopping()) throw unavailable("The server is stopping.");
     const launch = this.#options.launch();
     const started = await this.#launch(launch);
     const deadline = clock.now() + limitMs;
@@ -518,7 +533,7 @@ export class Terminals {
         remaining,
       );
       if (probe.kind === "answered") {
-        if (this.#host.kind === "stopped") {
+        if (this.#stopping()) {
           probe.connection.close();
           throw unavailable("The server is stopping.");
         }
@@ -536,8 +551,11 @@ export class Terminals {
     throw unavailable(`The terminal host did not start within ${limitMs / 1000} seconds.`);
   }
 
+  #stopping(): boolean {
+    return this.#host.kind === "stopped";
+  }
+
   #launch(launch: HostLaunch): Promise<{ pid: number | undefined; exited: boolean }> {
-    this.#removeSocket();
     return new Promise((resolve, reject) => {
       const child = spawn(launch.command, launch.args, {
         detached: launch.kind === "detached",
@@ -558,6 +576,19 @@ export class Terminals {
         child.once("spawn", () => resolve(started));
       }
     });
+  }
+
+  async #socketGone(): Promise<void> {
+    const { clock } = this.#options;
+    const deadline = clock.now() + hostRequestLimitMs;
+    while (clock.now() < deadline) {
+      try {
+        lstatSync(this.#socketPath);
+      } catch {
+        return;
+      }
+      await new Promise((resolve) => clock.setTimeout(() => resolve(undefined), startCheckMs));
+    }
   }
 
   #removeSocket(): void {
@@ -672,8 +703,7 @@ export class Terminals {
       attachment.state = "live";
     });
     if (taken === undefined) {
-      if (!this.#isAttached(attachment))
-        throw new MethodError(errorCode.notFound, "No terminal has this id.");
+      if (!this.#isAttached(attachment)) throw this.#attachEnded(attachment);
       throw unavailable("The terminal host sent an invalid reply.");
     }
     return taken;
@@ -710,6 +740,16 @@ export class Terminals {
         bytes.subarray(offset, offset + maxTerminalFrameBytes),
       );
     }
+  }
+
+  #attachEnded(attachment: Attachment): MethodError {
+    if (this.#entries.get(attachment.entry.terminal.id) !== attachment.entry) {
+      return new MethodError(errorCode.notFound, "No terminal has this id.");
+    }
+    return new MethodError(
+      errorCode.notFound,
+      "The transfer was ended before its attach finished, so it has no snapshot.",
+    );
   }
 
   #isAttached(attachment: Attachment): boolean {
