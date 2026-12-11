@@ -1361,6 +1361,29 @@ describe("rolling back a planned worktree", () => {
     expect(worktreeList()).toEqual([repo]);
   });
 
+  test("a roll-back whose branch cannot be deleted fails, and a later one deletes it", async () => {
+    const made = await create(open(), { hint: "locked" });
+    const bin = join(root, "bin");
+    writeGitWrapper(
+      bin,
+      env,
+      `case " $* " in *" update-ref "*)
+echo "fatal: cannot lock ref" >&2
+exit 128;;
+esac`,
+    );
+    const scene = open({ environment: { ...env, PATH: pathWith(env, bin) } });
+    expect(await failure(scene.worktrees.rollBack(scene.project, planOf(made)))).toEqual({
+      code: errorCode.gitFailed,
+      message: "The worktree's branch could not be deleted.",
+    });
+    expect(existsSync(made.folder)).toBe(false);
+    expect(branches()).toEqual(["main", "ws/locked"]);
+    const later = open();
+    await later.worktrees.rollBack(later.project, planOf(made));
+    expect(branches()).toEqual(["main"]);
+  });
+
   test("a roll-back that cannot run Git fails, and leaves the worktree for a later one", async () => {
     const made = await create(open(), { hint: "later" });
     const empty = join(root, "empty-bin");

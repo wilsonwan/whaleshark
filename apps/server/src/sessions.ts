@@ -1849,22 +1849,28 @@ export class Sessions implements ToolSessions {
    * so, and its queue waits.
    */
   async #drainInWorktree(live: Live): Promise<void> {
-    const worktree = live.record.worktree;
-    if (worktree?.state !== "ready" || !live.queue.some((queued) => queued.kind === "follow-up")) {
-      return;
+    for (;;) {
+      await this.whenRemoved(live.record.id);
+      const worktree = live.record.worktree;
+      if (
+        worktree?.state !== "ready" ||
+        !live.queue.some((queued) => queued.kind === "follow-up")
+      ) {
+        return;
+      }
+      const present = await this.#presence.present(worktree);
+      if (this.#closed) return;
+      if (this.#removals.has(live.record.id)) continue;
+      this.#markPresence(live, present);
+      if (
+        live.turn !== undefined ||
+        live.record.archivedAt !== null ||
+        live.record.worktree?.state !== "ready"
+      ) {
+        return;
+      }
+      return this.#drainNow(live);
     }
-    const present = await this.#presence.present(worktree);
-    if (this.#closed) return;
-    this.#markPresence(live, present);
-    if (
-      live.turn !== undefined ||
-      this.#removals.has(live.record.id) ||
-      live.record.archivedAt !== null ||
-      live.record.worktree?.state !== "ready"
-    ) {
-      return;
-    }
-    this.#drainNow(live);
   }
 
   #drainNow(live: Live): void {
@@ -2091,7 +2097,10 @@ export class Sessions implements ToolSessions {
       this.#closeAgent(live, "its worktree is being removed");
       await this.#options.closeTerminals?.(sessionId);
       const result = await remove(project, worktree);
-      if (result.removed) this.#setWorktreeState(this.#get(sessionId), "removed");
+      if (result.removed) {
+        this.#setWorktreeState(this.#get(sessionId), "removed");
+        await this.#options.closeTerminals?.(sessionId);
+      }
       return result;
     } finally {
       this.#removals.delete(sessionId);
@@ -2163,10 +2172,10 @@ export class Sessions implements ToolSessions {
     this.#put(live);
     this.#options.log(
       state === "ready"
-        ? `The worktree of session ${live.record.id} is back: ${quote(worktree.folder, 200)}`
+        ? `The worktree of session ${live.record.id} is back`
         : state === "missing"
-          ? `The worktree of session ${live.record.id} is gone: ${quote(worktree.folder, 200)}`
-          : `Removed the worktree of session ${live.record.id}: ${quote(worktree.folder, 200)}`,
+          ? `The worktree of session ${live.record.id} is gone`
+          : `Removed the worktree of session ${live.record.id}`,
     );
   }
 

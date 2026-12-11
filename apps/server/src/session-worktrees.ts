@@ -81,9 +81,7 @@ export class SessionWorktrees {
     for (const stored of this.#store.worktreesIn(["creating"])) {
       const plan = { ...stored, commit: stored.baseCommit };
       if (await this.#rollBack(stored.id, stored.project, plan)) {
-        this.#options.log(
-          `Rolled back the worktree ${quote(stored.folder, 200)} that a start left unfinished`,
-        );
+        this.#options.log(`Rolled back the worktree ${stored.id} that a start left unfinished`);
       }
     }
     await this.#options.sessions.checkWorktrees();
@@ -208,7 +206,7 @@ export class SessionWorktrees {
       await this.#options.worktrees.rollBack(project, plan);
     } catch (error) {
       this.#options.log(
-        `Could not roll back the worktree ${quote(plan.folder, 200)}, so it is tried again at the next start: ${error instanceof MethodError ? error.code : errorCode.internal}`,
+        `Could not roll back the worktree ${id}, so it is tried again at the next start: ${error instanceof MethodError ? error.code : errorCode.internal}`,
       );
       return false;
     }

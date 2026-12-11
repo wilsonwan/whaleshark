@@ -222,6 +222,13 @@ function worktreeRow(scene: Scene, session: string) {
     .get(session);
 }
 
+function worktreeId(scene: Scene, session: string): string {
+  const row = scene.db.prepare("SELECT worktree_id FROM sessions WHERE id = ?").get(session) as
+    | { worktree_id: string }
+    | undefined;
+  return row?.worktree_id ?? "";
+}
+
 function madeFolders(): string[] {
   const base = join(dataDir, "worktrees");
   if (!existsSync(base)) return [];
@@ -620,10 +627,12 @@ describe("worktrees at start-up", () => {
     const decoy = join(root, "decoy");
     mkdirSync(decoy);
     write(decoy, "keep.txt", "keep\n");
-    storeCreating(first, { folder: made, branch: "ws/made", commit: base });
-    storeCreating(first, { folder: moved, branch: "ws/moved", commit: base });
-    storeCreating(first, { folder: join(root, "never"), branch: "ws/never", commit: base });
-    storeCreating(first, { folder: decoy, branch: "ws/decoy", commit: base });
+    const records = [
+      storeCreating(first, { folder: made, branch: "ws/made", commit: base }),
+      storeCreating(first, { folder: moved, branch: "ws/moved", commit: base }),
+      storeCreating(first, { folder: join(root, "never"), branch: "ws/never", commit: base }),
+      storeCreating(first, { folder: decoy, branch: "ws/decoy", commit: base }),
+    ];
     const scene = await open({ db: first.db });
     await vi.waitFor(() => expect(rows(scene, "worktrees")).toEqual([]));
     expect(worktreeList()).toEqual([repo]);
@@ -631,22 +640,23 @@ describe("worktrees at start-up", () => {
     expect(existsSync(made)).toBe(false);
     expect(existsSync(moved)).toBe(false);
     expect(readFileSync(join(decoy, "keep.txt"), "utf8")).toBe("keep\n");
-    for (const folder of [made, moved, join(root, "never"), decoy]) {
+    for (const record of records) {
       expect(scene.logs).toContain(
-        `Rolled back the worktree "${folder}" that a start left unfinished`,
+        `Rolled back the worktree ${record} that a start left unfinished`,
       );
     }
+    expect(scene.logs.filter((line) => line.includes(root))).toEqual([]);
   });
 
   test("a roll-back that fails at start-up is tried again at the next", async () => {
     const first = await open();
     const made = join(root, "made");
     git(env, repo, "worktree", "add", "-q", "-b", "ws/made", made, head(repo));
-    storeCreating(first, { folder: made, branch: "ws/made", commit: head(repo) });
+    const record = storeCreating(first, { folder: made, branch: "ws/made", commit: head(repo) });
     const failing = await open({ db: first.db, environment: { ...env, PATH: join(root, "none") } });
     await vi.waitFor(() =>
       expect(failing.logs).toContain(
-        `Could not roll back the worktree "${made}", so it is tried again at the next start: ${errorCode.gitUnavailable}`,
+        `Could not roll back the worktree ${record}, so it is tried again at the next start: ${errorCode.gitUnavailable}`,
       ),
     );
     expect(rows(failing, "worktrees")).toMatchObject([{ state: "creating" }]);
@@ -683,13 +693,14 @@ describe("worktrees at start-up", () => {
       expect(states).toEqual(["missing", "missing", "missing", "missing", "ready"]);
     });
     for (const [index, folder] of folders.slice(0, 4).entries()) {
-      expect(scene.logs).toContain(`The worktree of session ${ids[index]} is gone: "${folder}"`);
+      expect(scene.logs).toContain(`The worktree of session ${ids[index]} is gone`);
+      expect(scene.logs.filter((line) => line.includes(folder))).toEqual([]);
       expect(worktreeRow(scene, ids[index] ?? "")).toMatchObject({ state: "missing" });
     }
     renameSync(`${moved}-away`, moved);
     await scene.turnDone(ids[1] ?? "");
     expect((await scene.data(ids[1] ?? "")).worktree?.state).toBe("ready");
-    expect(scene.logs).toContain(`The worktree of session ${ids[1]} is back: "${moved}"`);
+    expect(scene.logs).toContain(`The worktree of session ${ids[1]} is back`);
     expect(scene.agent.last().options.folder).toBe(moved);
   });
 });
@@ -772,8 +783,9 @@ describe("sending to a session whose worktree is missing", () => {
     clock.advance(1);
     await sending;
     expect(scene.logs).toContain(
-      `The check of the worktree "${folder}" took more than 2 seconds, so it counts as present`,
+      `The check of the worktree ${worktreeId(scene, id)} took more than 2 seconds, so it counts as present`,
     );
+    expect(scene.logs.filter((line) => line.includes(folder))).toEqual([]);
     await vi.waitFor(() => expect(scene.agent.last().turns).toEqual(["go"]));
   });
 });
@@ -805,7 +817,8 @@ describe("checking and removing a session's worktree", () => {
       removed: scene.clock.now(),
     });
     expect((await scene.data(id)).worktree).toEqual({ branch, state: "removed" });
-    expect(scene.logs).toContain(`Removed the worktree of session ${id}: "${folder}"`);
+    expect(scene.logs).toContain(`Removed the worktree of session ${id}`);
+    expect(scene.logs.filter((line) => line.includes(folder))).toEqual([]);
     const refused = [
       () => scene.call("sessions.send", { session: id, text: "more" }),
       () => scene.call("sessions.send", { session: id, text: "more", delivery: "queue" }),
@@ -1209,6 +1222,25 @@ describe("what happens while a presence check runs", () => {
     expect(await sending).toEqual(removedError);
     expect(scene.agent.opened.flatMap((opened) => opened.turns)).toEqual(["first"]);
     expect((await scene.data(id)).queue?.count).toBe(1);
+  });
+
+  test("a queued message runs once a removal that began while its worktree was checked fails", async () => {
+    const steps = steppedGit(["remove"]);
+    const { scene, id, presence } = await queuedScene(steps.environment);
+    const { folder } = await scene.details(id);
+    const { fingerprint } = await scene.call("worktrees.check", { session: id });
+    const removing = failure(scene.call("worktrees.remove", { session: id, fingerprint }));
+    await waitForStep(steps, "remove");
+    presence.release();
+    await vi.waitFor(() => expect(presence.checking()).toBe(0));
+    expect(scene.agent.opened.flatMap((opened) => opened.turns)).toEqual(["first"]);
+    git(env, repo, "worktree", "lock", folder);
+    steps.open("remove");
+    expect((await removing).code).toBe("git_failed");
+    await vi.waitFor(() =>
+      expect(scene.agent.opened.flatMap((opened) => opened.turns)).toEqual(["first", "queued"]),
+    );
+    expect((await scene.data(id)).worktree?.state).toBe("ready");
   });
 });
 

@@ -330,7 +330,8 @@ export class Worktrees {
    * Undoes a creation that `planned` announced, in the repository's turn, as a failed `worktree
    * add` is undone: Git's record of the worktree goes, the folder goes when it is that worktree or
    * empty, and the branch is deleted only while its tip is still `commit`. Running it again changes
-   * nothing more. It throws when a step could not run, or the folder is still there.
+   * nothing more. It throws when a step could not run, or the folder, or the branch at `commit`, is
+   * still there.
    */
   rollBack(project: string, plan: WorktreeRecord & { commit: string }): Promise<void> {
     return this.#logged("roll-back", project, async () => {
@@ -831,6 +832,9 @@ export class Worktrees {
     });
     if (await isMadeFolder(folder, located.common)) {
       throw new MethodError(errorCode.gitFailed, "The worktree's folder could not be removed.");
+    }
+    if ((await commitAt(budget, located.root, `refs/heads/${branch}`)) === commit) {
+      throw new MethodError(errorCode.gitFailed, "The worktree's branch could not be deleted.");
     }
   }
 

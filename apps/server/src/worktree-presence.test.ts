@@ -25,7 +25,7 @@ import { presenceLimitMs, systemPresenceFiles, WorktreePresence } from "./worktr
 let root: string;
 let env: GitEnvironment;
 let repo: string;
-let worktree: { folder: string; repository: string };
+let worktree: { id: string; folder: string; repository: string };
 
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "ws-")));
@@ -36,7 +36,7 @@ beforeEach(() => {
   commitAll(env, repo, "first");
   const folder = join(root, "worktrees", "linked");
   git(env, repo, "worktree", "add", "-q", "-b", "linked", folder);
-  worktree = { folder, repository: join(repo, ".git") };
+  worktree = { id: "w1", folder, repository: join(repo, ".git") };
 });
 
 afterEach(() => {
@@ -120,7 +120,7 @@ describe("whether a worktree is present", () => {
     await checking;
     expect(answer).toBe(true);
     expect(slow.logs).toEqual([
-      `The check of the worktree "${worktree.folder}" took more than 2 seconds, so it counts as present`,
+      `The check of the worktree ${worktree.id} took more than 2 seconds, so it counts as present`,
     ]);
     expect(slow.clock.pending).toBe(0);
   });

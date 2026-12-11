@@ -3,7 +3,6 @@ import { lstat, open, realpath } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
 import { isSystemError } from "./exit.ts";
-import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
 import type { SessionClock } from "./timeline.ts";
 
@@ -73,7 +72,7 @@ export class WorktreePresence {
     this.#files = options.files ?? systemPresenceFiles;
   }
 
-  async present(worktree: { folder: string; repository: string }): Promise<boolean> {
+  async present(worktree: { id: string; folder: string; repository: string }): Promise<boolean> {
     const { clock, log } = this.#options;
     let timer: unknown;
     const late = new Promise<"late">((settle) => {
@@ -85,7 +84,7 @@ export class WorktreePresence {
       if (outcome !== "late") return outcome;
       probe.catch(() => {});
       log(
-        `The check of the worktree ${quote(worktree.folder, 200)} took more than ${presenceLimitMs / 1000} seconds, so it counts as present`,
+        `The check of the worktree ${worktree.id} took more than ${presenceLimitMs / 1000} seconds, so it counts as present`,
       );
       return true;
     } finally {

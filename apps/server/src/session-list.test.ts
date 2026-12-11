@@ -1175,6 +1175,7 @@ describe("the worktree of a session", () => {
       return { removed: true };
     });
     expect(seen).toEqual([{ closes: 1, terminals: [id] }]);
+    expect(scene.closedTerminals).toEqual([id, id]);
     expect(scene.data(id).worktree).toEqual({ branch: "ws/held", state: "removed" });
   });
 
@@ -1184,7 +1185,7 @@ describe("the worktree of a session", () => {
     const id = inWorktree(scene);
     await sessions.checkWorktrees();
     expect(scene.data(id).worktree).toEqual({ branch: "ws/held", state: "missing" });
-    expect(scene.logs).toContain(`The worktree of session ${id} is gone: "${worktree.folder}"`);
+    expect(scene.logs).toContain(`The worktree of session ${id} is gone`);
     const missing = {
       code: "worktree_missing",
       message: `This session's worktree is gone: ${worktree.folder}. Remove it to clear Git's record of it, or start a new session`,
@@ -1216,5 +1217,6 @@ describe("the worktree of a session", () => {
       removed: false,
     });
     expect(scene.data(id).worktree?.state).toBe("ready");
+    expect(scene.closedTerminals).toEqual([id, id]);
   });
 });
