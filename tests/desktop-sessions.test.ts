@@ -130,6 +130,11 @@ describe("sessions through a real server", () => {
     };
     desktop.dropSocket();
     connection = await live(desktop, connection);
+    const reconnected = connection;
+    await until(() => {
+      const newest = desktop!.outcomesOf("timeline.subscribe").at(-1);
+      return newest?.outcome === "result" && newest.connection === reconnected;
+    }, "the timeline subscription on the new connection");
     expect(desktop.outcomesOf("timeline.subscribe").at(-1)).toMatchObject({
       outcome: "result",
       connection,
