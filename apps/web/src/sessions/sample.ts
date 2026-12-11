@@ -1,6 +1,7 @@
 import type { PermissionMode } from "../permissions/modes";
-import { sampleSettings, type ItemDraft, type SampleSet } from "./mock";
-import type { Project, Session, SessionState } from "./model";
+import type { QueueEntry } from "./data";
+import { contextLimit, sampleSettings, type ItemDraft, type SampleSet } from "./mock";
+import type { ContextFigure, Project, Session, SessionState } from "./model";
 import { sampleFolderTree } from "./sample-folders";
 import { sampleRequests, sampleScripts, sampleTimelines } from "./sample-timelines";
 
@@ -235,6 +236,44 @@ const drafts: readonly Draft[] = [
   },
 ];
 
+interface Figures {
+  model: string | null;
+  thinkingLevel: string | null;
+  used: number | null;
+}
+
+const figures: Readonly<Record<string, Figures>> = {
+  s01: { model: "sample-large", thinkingLevel: "medium", used: 152_000 },
+  s02: { model: "sample-small", thinkingLevel: null, used: 41_000 },
+  s03: { model: null, thinkingLevel: null, used: 182_000 },
+  s04: { model: null, thinkingLevel: null, used: 9_000 },
+  s06: { model: "sample-large", thinkingLevel: "high", used: 24_000 },
+  s07: { model: "sample-large", thinkingLevel: "high", used: 84_000 },
+  s08: { model: null, thinkingLevel: null, used: 22_000 },
+  s09: { model: "sample-small", thinkingLevel: null, used: 208_000 },
+  s12: { model: "sample-large", thinkingLevel: "low", used: 60_000 },
+  s13: { model: "retired-model", thinkingLevel: null, used: 30_000 },
+};
+
+const queues: Readonly<
+  Record<string, readonly [kind: QueueEntry["kind"], text: string, ago: number][]>
+> = {
+  s01: [
+    ["steer", "Release the stale forwarded ports before the tunnel rebinds.", 20_000],
+    ["follow-up", "Then run the whole ssh package suite again.", 10_000],
+  ],
+  s12: [["follow-up", "Try again with a smaller fixture.", 90 * minute]],
+};
+
+function queueOf(session: string, start: number): QueueEntry[] {
+  return (queues[session] ?? []).map(([kind, text, ago], index) => ({
+    id: `sq${index + 1}`,
+    kind,
+    text,
+    at: start - ago,
+  }));
+}
+
 const modeCycle: readonly PermissionMode[] = ["ask", "accept-edits", "auto", "full-access"];
 
 function agentAndMode(index: number): { agent: string; mode: PermissionMode } {
@@ -244,22 +283,34 @@ function agentAndMode(index: number): { agent: string; mode: PermissionMode } {
     : { agent: "sample-ready", mode };
 }
 
+function contextOf(figure: Figures | undefined): ContextFigure | null {
+  return figure?.used == null ? null : { used: figure.used, limit: contextLimit };
+}
+
 function build(
   draft: Draft,
   start: number,
   index: number,
   timeline: readonly ItemDraft[],
 ): Session {
+  const { agent, mode } = agentAndMode(index);
+  const held = queueOf(draft.id, start);
+  const figure = agent === "sample-ready" ? figures[draft.id] : undefined;
   const fields = {
     id: draft.id,
     project: draft.project,
-    ...agentAndMode(index),
+    agent,
+    mode,
     title: draft.title,
     unread: draft.unread ?? false,
     pinnedAt: draft.pinned === undefined ? null : start - draft.pinned,
     snoozedUntil: draft.snoozed === undefined ? null : start + draft.snoozed,
     archivedAt: draft.archived === undefined ? null : start - draft.archived,
     lastActivity: start - draft.activity,
+    queue: { count: held.length, version: held.length },
+    model: figure?.model ?? null,
+    thinkingLevel: figure?.thinkingLevel ?? null,
+    context: contextOf(figure),
   };
   if (draft.state === "needs-you") {
     const [request, ago] = sampleRequests[draft.id]!;
@@ -284,6 +335,7 @@ export function sampleSet(start: number): SampleSet {
     projects: sampleProjects,
     sessions: drafts.map((draft, index) => build(draft, start, index, timelines[draft.id] ?? [])),
     timelines,
+    queues: Object.fromEntries(Object.keys(queues).map((id) => [id, queueOf(id, start)])),
     settings: sampleSettings,
     scripts: sampleScripts(),
     folders: sampleFolderTree(),

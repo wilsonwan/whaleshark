@@ -18,6 +18,7 @@ const issueCommands: ReadonlyArray<readonly [title: string, shortcut: string | u
   ["Use dark mode", undefined],
   ["Use the system colour scheme", undefined],
   ["Stop the agent", undefined],
+  ["Compact the conversation", undefined],
   ["Open dictation settings", undefined],
   ["Show Git", "Ctrl+Shift+G"],
   ["Git: Refresh", undefined],

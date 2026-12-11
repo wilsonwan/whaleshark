@@ -430,7 +430,18 @@ export function sampleTimelines(start: number): Record<string, ItemDraft[]> {
         time: ago(60 * minute),
       },
     ],
-    s06: exchange("Update the OpenAPI spec", ago(3 * hour + 5 * minute), codex),
+    s06: [
+      ...exchange("Update the OpenAPI spec", ago(3 * hour + 5 * minute), codex),
+      {
+        id: "k1",
+        kind: "compaction",
+        automatic: false,
+        status: "done",
+        tokensBefore: 168_000,
+        tokensAfter: 24_000,
+        time: ago(3 * hour),
+      },
+    ],
     s11: [],
     s07: [
       {
@@ -446,6 +457,15 @@ export function sampleTimelines(start: number): Record<string, ItemDraft[]> {
         kind: "user",
         text: "Index the repository's search tokens\nand tell me how long it takes.",
         time: ago(1 * minute),
+      },
+      {
+        id: "k1",
+        kind: "compaction",
+        automatic: false,
+        status: "running",
+        tokensBefore: 22_000,
+        tokensAfter: null,
+        time: ago(50_000),
       },
       {
         id: "th1",
@@ -596,9 +616,29 @@ export function sampleTimelines(start: number): Record<string, ItemDraft[]> {
         "failed",
         300,
       ),
+      {
+        id: "k1",
+        kind: "compaction",
+        automatic: false,
+        status: "cancelled",
+        tokensBefore: 61_000,
+        tokensAfter: null,
+        time: ago(2 * hour + 10_000),
+      },
       { id: "t1", kind: "turn-end", outcome: "stopped", time: ago(2 * hour) },
     ],
-    s13: exchange("Tune the CI cache keys", ago(5 * hour + 3 * minute), claude),
+    s13: [
+      ...exchange("Tune the CI cache keys", ago(5 * hour + 3 * minute), claude),
+      {
+        id: "k1",
+        kind: "compaction",
+        automatic: true,
+        status: "done",
+        tokensBefore: 198_700,
+        tokensAfter: null,
+        time: ago(5 * hour),
+      },
+    ],
     [longSession]: longTimeline(start),
     s15: [
       {
@@ -746,7 +786,20 @@ export function sampleTimelines(start: number): Record<string, ItemDraft[]> {
         900,
       ),
     ],
-    s18: exchange("Follow up on the TLS renewal", ago(4 * day + 4 * minute), codex),
+    s18: [
+      ...exchange("Follow up on the TLS renewal", ago(4 * day + 4 * minute), codex),
+      {
+        id: "k1",
+        kind: "compaction",
+        automatic: true,
+        status: "failed",
+        tokensBefore: 199_100,
+        tokensAfter: null,
+        error:
+          "The agent could not summarise the conversation: it ran out of room to write the summary.",
+        time: ago(4 * day),
+      },
+    ],
     s19: exchange("Prototype the command palette", ago(6 * day + 4 * minute), claude),
     s20: [
       ...exchange("Set up the workspace", ago(12 * day + 4 * minute), claude),
@@ -893,6 +946,21 @@ export function sampleScripts(): Script[] {
       ...commandSteps("c1"),
       { delay: 300, add: runningTool("e1", scriptedEdit) },
       { delay: 900, tool: { id: "e1", status: "done" } },
+      ...(session === "s08"
+        ? ([
+            {
+              delay: 0,
+              add: {
+                id: "k1",
+                kind: "compaction",
+                automatic: false,
+                status: "done",
+                tokensBefore: 22_000,
+                tokensAfter: 3_300,
+              },
+            },
+          ] as const)
+        : []),
       ...replySteps("a1", session === "s07" ? claude : codex, replies[session], 600),
       { delay: 50, finish: "a1" },
       { delay: 0, state: "done" },

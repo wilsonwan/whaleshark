@@ -17,6 +17,17 @@ export interface Project {
 
 export { requestKinds, type RequestKind, type RequestSummary } from "../requests/model";
 
+export interface QueueSummary {
+  count: number;
+  version: number;
+}
+
+/** How full the agent's context is, in tokens. `used` may pass `limit`. */
+export interface ContextFigure {
+  used: number;
+  limit: number;
+}
+
 export const sessionStates = ["needs-you", "error", "working", "done", "stopped", "idle"] as const;
 export type SessionState = (typeof sessionStates)[number];
 
@@ -37,6 +48,14 @@ interface SessionFields {
   archivedAt: number | null;
   /** When the user last sent it a message, or when it was created. */
   lastActivity: number;
+  /** Empty, at version 0, when the source does not say. */
+  queue: QueueSummary;
+  /** The chosen model's id, or null for the agent's default. */
+  model: string | null;
+  /** The chosen thinking level's id, or null for the model's default. */
+  thinkingLevel: string | null;
+  /** Null until the agent reports it, and when the source does not say. */
+  context: ContextFigure | null;
 }
 
 export type Session = SessionFields &

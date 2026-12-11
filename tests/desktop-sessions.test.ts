@@ -97,7 +97,7 @@ describe("sessions through a real server", () => {
       result: { reset: true },
     });
 
-    expect(await source.send(session, "default")).toEqual({ ok: true, value: undefined });
+    expect(await source.send(session, "default", "start")).toEqual({ ok: true, value: undefined });
     await until(() => stateOf() === "done", "the session to be done");
     await until(
       () =>
@@ -122,7 +122,7 @@ describe("sessions through a real server", () => {
       timeline
         .latest()
         .findLast((item) => item.kind === "agent" && item.text.startsWith("Working"));
-    expect(await source.send(session, "slow")).toEqual({ ok: true, value: undefined });
+    expect(await source.send(session, "slow", "start")).toEqual({ ok: true, value: undefined });
     await until(() => streamingMessage()?.kind === "agent", "the slow message");
     const slowId = streamingMessage()!.id;
     const textOf = () => {
@@ -153,7 +153,7 @@ describe("sessions through a real server", () => {
       "the stopped turn end",
     );
 
-    expect(await source.send(session, "slow")).toEqual({ ok: true, value: undefined });
+    expect(await source.send(session, "slow", "start")).toEqual({ ok: true, value: undefined });
     await until(() => stateOf() === "working", "the session to work");
     await until(
       () => streamingMessage() !== undefined && streamingMessage()!.id !== slowId,

@@ -77,6 +77,8 @@ describe("starting a session through a real server", () => {
       agent: "claudecode",
       text: "default",
       mode: null,
+      model: null,
+      thinkingLevel: null,
     });
     if (started.outcome !== "started") throw new Error(JSON.stringify(started));
     const session = started.session;
@@ -124,6 +126,8 @@ describe("starting a session through a real server", () => {
       agent: "claudecode",
       text: "default",
       mode: null,
+      model: null,
+      thinkingLevel: null,
     });
     expect(refused).toMatchObject({
       outcome: "not-started",

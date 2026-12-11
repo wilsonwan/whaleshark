@@ -190,6 +190,45 @@ describe("Select", () => {
     await waitFor(() => expect(trigger.textContent).toContain("Inter and JetBrains Mono"));
   });
 
+  test("makes a hidden character in a label or a detail visible, in the trigger and the list", async () => {
+    const user = setup(
+      <Select
+        aria-label="Font"
+        items={[
+          { value: "odd", label: "a\u202eb", detail: "c\u200bd" },
+          { value: "plain", label: "Plain" },
+        ]}
+        defaultValue="odd"
+      />,
+    );
+    const trigger = screen.getByRole("combobox", { name: "Font" });
+    expect(trigger.querySelector("[data-hidden-character='U+202E']")).not.toBeNull();
+    await user.click(trigger);
+    const option = (await screen.findAllByRole("option"))[0]!;
+    expect(option.querySelector("[data-hidden-character='U+202E']")).not.toBeNull();
+    expect(option.querySelector("[data-hidden-character='U+200B']")).not.toBeNull();
+  });
+
+  test("shows a notice below the options in the open list, reachable with Tab", async () => {
+    const user = setup(
+      <Select
+        aria-label="Font"
+        items={[{ value: "geist", label: "Geist" }]}
+        defaultValue="geist"
+        notice={<button type="button">Try again</button>}
+      />,
+    );
+    const trigger = screen.getByRole("combobox", { name: "Font" });
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    await user.click(trigger);
+    const notice = await screen.findByRole("button", { name: "Try again" });
+    const option = await screen.findByRole("option", { name: "Geist" });
+    expect(option.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(option));
+    await user.tab();
+    expect(document.activeElement).toBe(notice);
+  });
+
   test("draws an icon in the trigger, and an option's detail is part of its accessible name", async () => {
     const user = setup(
       <Select
@@ -359,6 +398,14 @@ describe("Tabs and segmented control", () => {
 });
 
 describe("Icon button and tooltip", () => {
+  test("shows its tooltip text in place of the label, and keeps the label as its name", async () => {
+    const user = setup(
+      <IconButton label="Edit" tooltip="Empty the field first" icon={<Settings />} />,
+    );
+    await user.hover(screen.getByRole("button", { name: "Edit" }));
+    expect(await screen.findByText("Empty the field first")).toBeTruthy();
+  });
+
   test("a tooltip shows the icon button's label on focus", async () => {
     const user = setup(<IconButton label="Open settings" icon={<Settings />} />);
     const button = screen.getByRole("button", { name: "Open settings" });
