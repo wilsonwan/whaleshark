@@ -1,3 +1,5 @@
+import { readServer, type DesktopServer } from "./server";
+
 /*
   The one place the web app reads the desktop interface. The desktop preload exposes it on
   window as `whaleshark`. In a plain browser it is missing, and so is any part the web app
@@ -18,6 +20,8 @@ export interface DesktopWindow {
 export interface Desktop {
   /** Missing in a plain browser, or when the desktop interface lacks a part. */
   window?: DesktopWindow;
+  /** The connection to the server on this computer, through the main process. */
+  server?: DesktopServer;
 }
 
 const windowMethods = [
@@ -62,13 +66,17 @@ function readWindow(value: unknown): DesktopWindow | undefined {
 
 /** Reads the object the preload exposes. Anything missing or malformed is left out. */
 export function readDesktop(source: unknown): Desktop {
-  try {
-    const desktop = record(source);
-    const window = readWindow(desktop?.window);
-    return window ? { window } : {};
-  } catch {
-    return {};
-  }
+  const desktop = record(source);
+  const part = <T>(read: (value: unknown) => T | undefined, name: string): T | undefined => {
+    try {
+      return read(desktop?.[name]);
+    } catch {
+      return undefined;
+    }
+  };
+  const window = part(readWindow, "window");
+  const server = part(readServer, "server");
+  return { ...(window ? { window } : {}), ...(server ? { server } : {}) };
 }
 
 /** The desktop interface, read once when the app starts. */

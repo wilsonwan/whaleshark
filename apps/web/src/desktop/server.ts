@@ -1,0 +1,254 @@
+import {
+  eventDataSchema,
+  isMethodName,
+  methods,
+  type KnownEvent,
+  type MethodName,
+  type MethodSpec,
+  type Params,
+  type Result,
+} from "@whaleshark/protocol";
+
+/*
+  The `server` part of the desktop interface: the only way the page reaches the server. The
+  main process owns the socket. Everything that comes back through the bridge is checked here,
+  against the protocol package's schemas and the page's own, and anything malformed is a
+  failure, never data.
+*/
+
+export interface ServerApp {
+  name: string;
+  version: string;
+}
+
+/** The main process's connection state. Every state carries the socket's path for people. */
+export type ServerState = (
+  | { state: "connecting" }
+  | {
+      state: "connected";
+      connection: number;
+      server: ServerApp;
+      protocol: number;
+      features: string[];
+    }
+  | { state: "not-running"; connectedBefore: boolean }
+  | { state: "incompatible"; server: ServerApp; serverProtocol: number; appProtocol: number }
+  | { state: "unavailable"; message: string; connectedBefore: boolean }
+) & { socket: string };
+
+/** The outcome of a request. `invalid` is a reply through the bridge that the page cannot read. */
+export type RequestOutcome<M extends MethodName = MethodName> =
+  | { outcome: "result"; connection: number; result: Result<M> }
+  | { outcome: "error"; code: string; message: string }
+  | {
+      outcome: "failure";
+      reason: "not_connected" | "connection_lost" | "timeout" | "invalid";
+    };
+
+/** An event from the server, or one the page could not read. */
+export type ServerEventMessage =
+  | ({ kind: "event"; connection: number } & KnownEvent)
+  | { kind: "invalid" };
+
+export interface DesktopServer {
+  /** The current state. A state the page cannot read comes back as `unavailable`. */
+  getState(): Promise<ServerState>;
+  request<M extends MethodName>(method: M, params: Params<M>): Promise<RequestOutcome<M>>;
+  /** Asks for an attempt now. */
+  retry(): void;
+  /** Calls the listener with each change of state. Returns an unsubscribe. */
+  onStateChange(listener: (state: ServerState) => void): () => void;
+  /** Calls the listener with each event. Returns an unsubscribe. */
+  onEvent(listener: (event: ServerEventMessage) => void): () => void;
+}
+
+/** The state that stands for one the page could not read. */
+export const unreadableState: ServerState = {
+  state: "unavailable",
+  message: "The desktop app reported a connection state that this page cannot read",
+  connectedBefore: false,
+  socket: "",
+};
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+const isText = (value: unknown): value is string => typeof value === "string";
+const isBoolean = (value: unknown): value is boolean => typeof value === "boolean";
+const isInteger = (value: unknown): value is number => Number.isSafeInteger(value);
+const isCount = (value: unknown): value is number => isInteger(value) && value >= 1;
+
+function readApp(value: unknown): ServerApp | undefined {
+  const app = record(value);
+  return app && isText(app.name) && isText(app.version)
+    ? { name: app.name, version: app.version }
+    : undefined;
+}
+
+/** Reads a state from the bridge. Undefined when it is malformed. */
+export function readState(value: unknown): ServerState | undefined {
+  const state = record(value);
+  if (!state || !isText(state.socket)) return undefined;
+  const { socket } = state;
+  switch (state.state) {
+    case "connecting":
+      return { state: "connecting", socket };
+    case "connected": {
+      const server = readApp(state.server);
+      const { features } = state;
+      if (
+        !server ||
+        !isCount(state.connection) ||
+        !isInteger(state.protocol) ||
+        !Array.isArray(features) ||
+        !features.every(isText)
+      ) {
+        return undefined;
+      }
+      return {
+        state: "connected",
+        connection: state.connection,
+        server,
+        protocol: state.protocol,
+        features: [...features],
+        socket,
+      };
+    }
+    case "not-running":
+      return isBoolean(state.connectedBefore)
+        ? { state: "not-running", connectedBefore: state.connectedBefore, socket }
+        : undefined;
+    case "incompatible": {
+      const server = readApp(state.server);
+      if (!server || !isInteger(state.serverProtocol) || !isInteger(state.appProtocol)) {
+        return undefined;
+      }
+      return {
+        state: "incompatible",
+        server,
+        serverProtocol: state.serverProtocol,
+        appProtocol: state.appProtocol,
+        socket,
+      };
+    }
+    case "unavailable":
+      return isText(state.message) && isBoolean(state.connectedBefore)
+        ? {
+            state: "unavailable",
+            message: state.message,
+            connectedBefore: state.connectedBefore,
+            socket,
+          }
+        : undefined;
+    default:
+      return undefined;
+  }
+}
+
+const failureReasons = new Set(["not_connected", "connection_lost", "timeout"]);
+const invalidOutcome = { outcome: "failure", reason: "invalid" } as const;
+
+/** Reads the outcome of a request for a method, checking a result against the method's schema. */
+export function readOutcome<M extends MethodName>(method: M, value: unknown): RequestOutcome<M> {
+  const outcome = record(value);
+  if (!outcome) return invalidOutcome;
+  switch (outcome.outcome) {
+    case "result": {
+      const spec: MethodSpec = methods[method];
+      const result = spec.result.safeParse(outcome.result);
+      if (!isCount(outcome.connection) || !result.success) return invalidOutcome;
+      return {
+        outcome: "result",
+        connection: outcome.connection,
+        result: result.data as Result<M>,
+      };
+    }
+    case "error":
+      return isText(outcome.code) && isText(outcome.message)
+        ? { outcome: "error", code: outcome.code, message: outcome.message }
+        : invalidOutcome;
+    case "failure":
+      return isText(outcome.reason) && failureReasons.has(outcome.reason)
+        ? {
+            outcome: "failure",
+            reason: outcome.reason as "not_connected" | "connection_lost" | "timeout",
+          }
+        : invalidOutcome;
+    default:
+      return invalidOutcome;
+  }
+}
+
+/**
+  Reads an event from the bridge, checking its data against the protocol's event table.
+  Undefined for an event of a name the page does not know, which is ignored.
+*/
+export function readEvent(value: unknown): ServerEventMessage | undefined {
+  const event = record(value);
+  if (!event || !isCount(event.connection) || !isText(event.name)) return { kind: "invalid" };
+  const schema = eventDataSchema(event.name);
+  if (!schema) return undefined;
+  const data = schema.safeParse(event.data);
+  if (!data.success) return { kind: "invalid" };
+  return {
+    kind: "event",
+    connection: event.connection,
+    name: event.name,
+    data: data.data,
+  } as ServerEventMessage;
+}
+
+const serverMethods = ["getState", "request", "retry", "onStateChange", "onEvent"] as const;
+
+/** Reads the `server` part the preload exposes. Undefined when it is missing or malformed. */
+export function readServer(value: unknown): DesktopServer | undefined {
+  const source = record(value);
+  if (!source) return undefined;
+  const raw: Record<string, (...args: unknown[]) => unknown> = {};
+  for (const name of serverMethods) {
+    const method = source[name];
+    if (typeof method !== "function") return undefined;
+    raw[name] = method as (...args: unknown[]) => unknown;
+  }
+  const subscribe = (name: "onStateChange" | "onEvent", forward: (value: unknown) => void) => {
+    let unsubscribe: unknown;
+    try {
+      unsubscribe = raw[name]!(forward);
+    } catch {
+      return () => {};
+    }
+    return () => {
+      if (typeof unsubscribe === "function") unsubscribe();
+    };
+  };
+  return {
+    getState: async () => {
+      try {
+        return readState(await raw.getState!()) ?? unreadableState;
+      } catch {
+        return unreadableState;
+      }
+    },
+    request: async (method, params) => {
+      if (!isMethodName(method)) return invalidOutcome;
+      try {
+        return readOutcome(method, await raw.request!(method, params));
+      } catch {
+        return invalidOutcome;
+      }
+    },
+    retry: () => {
+      raw.retry!();
+    },
+    onStateChange: (listener) =>
+      subscribe("onStateChange", (value) => listener(readState(value) ?? unreadableState)),
+    onEvent: (listener) =>
+      subscribe("onEvent", (value) => {
+        const event = readEvent(value);
+        if (event) listener(event);
+      }),
+  };
+}

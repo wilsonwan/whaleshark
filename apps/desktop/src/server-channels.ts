@@ -1,0 +1,15 @@
+/** The IPC channels of the desktop interface's server part. The preload and the main process share them. */
+export const serverChannels = {
+  /** Invoke: the page reads the current connection state. */
+  getState: "server:get-state",
+  /** Invoke: the page sends a request, with a method name and a params object. */
+  request: "server:request",
+  /** Message: the page asks for an attempt now. */
+  retry: "server:retry",
+  /** Message: the preload acknowledges a count of events it has passed to the page. */
+  acknowledge: "server:acknowledge",
+  /** To the page: the connection state changed. */
+  stateChanged: "server:state-changed",
+  /** To the page: an event from the server. */
+  event: "server:event",
+} as const;

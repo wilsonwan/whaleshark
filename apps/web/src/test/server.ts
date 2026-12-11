@@ -1,0 +1,99 @@
+import type { Entity, MethodName, Params } from "@whaleshark/protocol";
+import { vi } from "vite-plus/test";
+import type {
+  DesktopServer,
+  RequestOutcome,
+  ServerEventMessage,
+  ServerState,
+} from "../desktop/server";
+
+export const socket = "~/.whaleshark/server.sock";
+
+export function connectedState(connection: number, version = "0.0.0"): ServerState {
+  return {
+    state: "connected",
+    connection,
+    server: { name: "whaleshark-server", version },
+    protocol: 1,
+    features: [],
+    socket,
+  };
+}
+
+export function machine(name: string, seq: number, id = "machine-1"): Entity {
+  return { kind: "machine", id, seq, data: { name } };
+}
+
+interface PendingRequest {
+  method: MethodName;
+  params: unknown;
+  resolve: (outcome: RequestOutcome) => void;
+}
+
+/** A `server` part as the web app sees it once read: the test drives states, events and replies. */
+export function fakeServer(initial: ServerState = { state: "connecting", socket }) {
+  let state = initial;
+  const stateListeners = new Set<(state: ServerState) => void>();
+  const eventListeners = new Set<(event: ServerEventMessage) => void>();
+  const requests: PendingRequest[] = [];
+  const retry = vi.fn();
+  const server: DesktopServer = {
+    getState: async () => state,
+    request: <M extends MethodName>(method: M, params: Params<M>) =>
+      new Promise<RequestOutcome<M>>((resolve) => {
+        requests.push({ method, params, resolve: resolve as (outcome: RequestOutcome) => void });
+      }),
+    retry: () => retry(),
+    onStateChange: (listener) => {
+      stateListeners.add(listener);
+      return () => stateListeners.delete(listener);
+    },
+    onEvent: (listener) => {
+      eventListeners.add(listener);
+      return () => eventListeners.delete(listener);
+    },
+  };
+  return {
+    server,
+    requests,
+    /** Called on each "Try again". */
+    retry,
+    setState(next: ServerState) {
+      state = next;
+      for (const listener of stateListeners) listener(next);
+    },
+    emit(event: ServerEventMessage) {
+      for (const listener of eventListeners) listener(event);
+    },
+    /** A `directory.changed` event. */
+    changed(
+      connection: number,
+      epoch: string,
+      previous: number,
+      seq: number,
+      entities: Entity[] = [],
+    ) {
+      this.emit({
+        kind: "event",
+        connection,
+        name: "directory.changed",
+        data: { epoch, previous, seq, entities },
+      });
+    },
+    /** Replies to the oldest request still waiting. */
+    reply(outcome: RequestOutcome) {
+      const request = requests.shift();
+      if (!request) throw new Error("No request is waiting");
+      request.resolve(outcome);
+    },
+    /** Replies to the oldest request with a subscription result. */
+    subscribed(
+      connection: number,
+      result: { epoch: string; seq: number; reset: boolean; entities: Entity[] },
+    ) {
+      this.reply({ outcome: "result", connection, result });
+    },
+  };
+}
+
+export type FakeServer = ReturnType<typeof fakeServer>;

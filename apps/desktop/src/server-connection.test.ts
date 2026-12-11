@@ -1,0 +1,596 @@
+import {
+  encodeMessage,
+  MessageReader,
+  preamble,
+  protocolMajor,
+  type Message,
+} from "@whaleshark/protocol";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import {
+  backoffWait,
+  firstWaitMs,
+  helloTimeoutMs,
+  longestWaitMs,
+  maxUnackedBytes,
+  maxTimedOutRequests,
+  maxUnackedEvents,
+  requestTimeoutMs,
+  ServerConnection,
+  stableMs,
+  type CarrierEvents,
+  type ServerEvent,
+} from "./server-connection";
+import type { ConnectionState } from "./server-state";
+
+/** One attempt the connection made, driven by the test as the server would drive a socket. */
+class FakeSocket {
+  readonly events: CarrierEvents;
+  readonly openedAt = Date.now();
+  readonly received: Message[] = [];
+  closed = false;
+  #reader = new MessageReader();
+
+  constructor(events: CarrierEvents) {
+    this.events = events;
+  }
+
+  write(bytes: Uint8Array) {
+    this.#reader.push(bytes);
+    for (let result = this.#reader.next(); result; result = this.#reader.next()) {
+      if (result.kind !== "message") throw new Error(`The app broke the stream: ${result.kind}`);
+      this.received.push(result.message);
+      if (result.message.type === "hello") this.#reader.helloAccepted();
+    }
+  }
+
+  requests() {
+    return this.received.filter((message) => message.type === "request");
+  }
+
+  /** Accepts the connection. */
+  accept() {
+    this.events.connected();
+  }
+
+  send(...messages: Message[]) {
+    for (const message of messages) this.events.data(encodeMessage(message));
+  }
+
+  /** Accepts, and sends the preamble and a hello. */
+  hello(protocol = protocolMajor, version = "2.0.0") {
+    this.accept();
+    this.events.data(preamble);
+    this.send({
+      type: "hello",
+      protocol,
+      features: [],
+      app: { name: "whaleshark-server", version },
+    });
+  }
+
+  /** The server ends the connection. */
+  end() {
+    if (this.closed) return;
+    this.closed = true;
+    this.events.closed();
+  }
+}
+
+function setup({ random = () => 0 }: { random?: () => number } = {}) {
+  const sockets: FakeSocket[] = [];
+  const states: ConnectionState[] = [];
+  const events: ServerEvent[] = [];
+  const log: string[] = [];
+  const connection = new ServerConnection({
+    socket: "~/.whaleshark/server.sock",
+    app: { name: "whaleshark-desktop", version: "0.0.0" },
+    random,
+    log: (line) => log.push(line),
+    openCarrier: (carrierEvents) => {
+      const socket = new FakeSocket(carrierEvents);
+      sockets.push(socket);
+      return {
+        write: (bytes) => socket.write(bytes),
+        close: () => {
+          socket.closed = true;
+        },
+      };
+    },
+  });
+  connection.attachPage({
+    state: (state) => states.push(state),
+    event: (event) => events.push(event),
+  });
+  connection.start();
+  const last = () => sockets.at(-1)!;
+  return { connection, sockets, states, events, log, last };
+}
+
+/** Lets promise callbacks run, without moving the clock. */
+const settle = () => vi.advanceTimersByTimeAsync(0);
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("hello and states", () => {
+  test("a server's hello with the same major gives connected, with its version and connection 1", async () => {
+    const { connection, last, states } = setup();
+    expect(connection.state.state).toBe("connecting");
+    last().hello(protocolMajor, "2.0.0");
+    await settle();
+    expect(connection.state).toEqual({
+      state: "connected",
+      connection: 1,
+      server: { name: "whaleshark-server", version: "2.0.0" },
+      protocol: protocolMajor,
+      features: [],
+      socket: "~/.whaleshark/server.sock",
+    });
+    expect(states).toEqual([connection.state]);
+    const hello = last().received[0];
+    expect(hello).toEqual({
+      type: "hello",
+      protocol: protocolMajor,
+      features: [],
+      app: { name: "whaleshark-desktop", version: "0.0.0" },
+    });
+  });
+
+  test("a different major followed by bye with incompatible gives incompatible", async () => {
+    const { connection, last } = setup();
+    last().hello(protocolMajor + 1, "3.0.0");
+    last().send({ type: "bye", reason: "incompatible", message: "No" });
+    await settle();
+    expect(connection.state).toMatchObject({
+      state: "incompatible",
+      server: { version: "3.0.0" },
+      serverProtocol: protocolMajor + 1,
+      appProtocol: protocolMajor,
+    });
+    // The app said bye too, and closed its side.
+    expect(last().received.at(-1)).toMatchObject({ type: "bye", reason: "incompatible" });
+    expect(last().closed).toBe(true);
+  });
+
+  test("an app version that differs with the same major still connects", async () => {
+    const { connection, last } = setup();
+    last().hello(protocolMajor, "99.1.0");
+    await settle();
+    expect(connection.state).toMatchObject({ state: "connected", server: { version: "99.1.0" } });
+  });
+
+  test("no hello within 10 seconds gives unavailable, and the app tries again", async () => {
+    const { connection, last, sockets } = setup();
+    last().accept();
+    last().events.data(preamble);
+    await vi.advanceTimersByTimeAsync(helloTimeoutMs - 1);
+    expect(connection.state.state).toBe("connecting");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(connection.state).toMatchObject({
+      state: "unavailable",
+      message: "The server did not send its hello within 10 seconds",
+      connectedBefore: false,
+    });
+    expect(sockets[0]!.closed).toBe(true);
+    await vi.advanceTimersByTimeAsync(firstWaitMs);
+    expect(sockets).toHaveLength(2);
+  });
+
+  test("each change of state is logged as one line, and a retry in the same state is not reported", async () => {
+    const { last, states, log } = setup();
+    last().events.failed({ code: "ENOENT", message: "connect ENOENT" });
+    await vi.advanceTimersByTimeAsync(firstWaitMs);
+    last().events.failed({ code: "ECONNREFUSED", message: "connect ECONNREFUSED" });
+    expect(states.map((state) => state.state)).toEqual(["not-running"]);
+    expect(log).toEqual([
+      "Server connection: connecting to ~/.whaleshark/server.sock",
+      "Server connection: no server is running at ~/.whaleshark/server.sock",
+    ]);
+  });
+});
+
+describe("connect failures", () => {
+  test("an unexpected error shows its code and the shortened path, never the system's message", () => {
+    const { connection, last } = setup();
+    last().events.failed({
+      code: "EPROTOTYPE",
+      message: "connect EPROTOTYPE /home/someone/.whaleshark/server.sock",
+    });
+    expect(connection.state).toMatchObject({
+      state: "unavailable",
+      message: "Cannot connect to ~/.whaleshark/server.sock (EPROTOTYPE)",
+    });
+    expect(JSON.stringify(connection.state)).not.toContain("/home/");
+  });
+
+  test("an error with no code says only that it cannot connect", () => {
+    const { connection, last } = setup();
+    last().events.failed({ message: "Something at /home/someone failed" });
+    expect(connection.state).toMatchObject({
+      message: "Cannot connect to ~/.whaleshark/server.sock",
+    });
+  });
+
+  test.each(["ENOENT", "ECONNREFUSED"])("%s gives not-running", (code) => {
+    const { connection, last } = setup();
+    last().events.failed({ code, message: `connect ${code}` });
+    expect(connection.state).toMatchObject({ state: "not-running", connectedBefore: false });
+  });
+
+  test.each([
+    ["EACCES", "Permission denied"],
+    ["ENOTSOCK", "is not a socket"],
+    ["ENAMETOOLONG", "too long"],
+    ["EIO", "Cannot connect to ~/.whaleshark/server.sock (EIO)"],
+  ])("%s gives unavailable with a message", (code, words) => {
+    const { connection, last } = setup();
+    last().events.failed({
+      code,
+      message: code === "ENAMETOOLONG" ? "The socket path is too long" : "something broke",
+    });
+    expect(connection.state.state).toBe("unavailable");
+    expect(connection.state.state === "unavailable" && connection.state.message).toContain(words);
+  });
+
+  test.each([
+    ["busy", "The server is busy: The server already has 256 connections"],
+    ["protocol_error", "The server reported a protocol error: The server could not read"],
+  ])(
+    "bye with %s gives unavailable with a message, and the app keeps trying",
+    async (reason, message) => {
+      const { connection, last, sockets } = setup();
+      last().hello();
+      last().send({
+        type: "bye",
+        reason,
+        message:
+          reason === "busy"
+            ? "The server already has 256 connections"
+            : "The server could not read",
+      });
+      await settle();
+      expect(connection.state).toMatchObject({ state: "unavailable", message });
+      await vi.advanceTimersByTimeAsync(firstWaitMs);
+      expect(sockets).toHaveLength(2);
+    },
+  );
+});
+
+describe("back-off", () => {
+  /** Fails every attempt for the given time, and returns the waits between attempts. */
+  async function waitsWhileFailing(
+    context: ReturnType<typeof setup>,
+    ms: number,
+    fail = (socket: FakeSocket) => socket.events.failed({ code: "ENOENT", message: "gone" }),
+  ) {
+    const from = context.sockets.length - 1;
+    fail(context.last());
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      const count = context.sockets.length;
+      await vi.advanceTimersByTimeAsync(10);
+      if (context.sockets.length > count) fail(context.last());
+    }
+    const times = context.sockets.slice(from).map((socket) => socket.openedAt);
+    return times.slice(1).map((time, index) => time - times[index]!);
+  }
+
+  test("waits 250 ms, doubling to 5 seconds", async () => {
+    const context = setup();
+    const waits = await waitsWhileFailing(context, 30_000);
+    expect(waits.slice(0, 8)).toEqual([250, 500, 1000, 2000, 4000, 5000, 5000, 5000]);
+  });
+
+  test("a wait is shortened by at most 20% at random", () => {
+    for (const failures of [1, 2, 3, 4, 5, 6, 10]) {
+      const full = Math.min(firstWaitMs * 2 ** (failures - 1), longestWaitMs);
+      for (const random of [0, 0.5, 0.999]) {
+        const wait = backoffWait(failures, random);
+        expect(wait).toBeLessThanOrEqual(full);
+        expect(wait).toBeGreaterThanOrEqual(full * 0.8);
+      }
+    }
+  });
+
+  /** Fails the open attempt the given number of times, and waits for the next attempt. */
+  async function failTimes(context: ReturnType<typeof setup>, times: number) {
+    for (let failed = 0; failed < times; failed++) {
+      const count = context.sockets.length;
+      context.last().events.failed({ code: "ENOENT", message: "gone" });
+      while (context.sockets.length === count) await vi.advanceTimersByTimeAsync(10);
+    }
+  }
+
+  test("the waits reset after a connection stays open for 10 seconds", async () => {
+    const context = setup();
+    await failTimes(context, 4);
+    context.last().hello();
+    await vi.advanceTimersByTimeAsync(stableMs);
+    const before = context.sockets.length;
+    context.last().end();
+    await vi.advanceTimersByTimeAsync(firstWaitMs);
+    expect(context.sockets).toHaveLength(before + 1);
+  });
+
+  test("the waits do not reset after a connection that closes sooner", async () => {
+    const context = setup();
+    await failTimes(context, 4);
+    context.last().hello();
+    await vi.advanceTimersByTimeAsync(stableMs - 1);
+    const before = context.sockets.length;
+    context.last().end();
+    // Four failures, then a fifth: the wait goes on doubling, to 4 seconds.
+    await vi.advanceTimersByTimeAsync(4000 - 1);
+    expect(context.sockets).toHaveLength(before);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(context.sockets).toHaveLength(before + 1);
+  });
+
+  test("a lost connection keeps its state until the next attempt's outcome", async () => {
+    const context = setup();
+    context.last().hello();
+    await vi.advanceTimersByTimeAsync(stableMs);
+    context.last().end();
+    expect(context.connection.state.state).toBe("connected");
+    await vi.advanceTimersByTimeAsync(firstWaitMs);
+    context.last().events.failed({ code: "EACCES", message: "denied" });
+    expect(context.connection.state).toMatchObject({
+      state: "unavailable",
+      connectedBefore: true,
+    });
+  });
+
+  test("try again attempts at once and resets the waits", async () => {
+    const context = setup();
+    await waitsWhileFailing(context, 8000);
+    const before = context.sockets.length;
+    context.connection.retry();
+    expect(context.sockets).toHaveLength(before + 1);
+    context.last().events.failed({ code: "ENOENT", message: "gone" });
+    await vi.advanceTimersByTimeAsync(firstWaitMs);
+    expect(context.sockets).toHaveLength(before + 2);
+  });
+
+  test("try again while an attempt is open makes no second attempt", () => {
+    const context = setup();
+    context.connection.retry();
+    expect(context.sockets).toHaveLength(1);
+  });
+
+  test("incompatible retries only at 5 seconds", async () => {
+    const context = setup();
+    const incompatible = (socket: FakeSocket) => {
+      socket.hello(protocolMajor + 1);
+      socket.send({ type: "bye", reason: "incompatible", message: "No" });
+    };
+    const waits = await waitsWhileFailing(context, 21_000, incompatible);
+    expect(waits).toEqual([5000, 5000, 5000, 5000]);
+    expect(context.states.map((state) => state.state)).toEqual(["incompatible"]);
+  });
+});
+
+describe("stopping", () => {
+  test("bye with stopping gives not-running, a retry at 250 ms, and connection 2 on success", async () => {
+    const context = setup();
+    context.last().hello();
+    await settle();
+    // A connection shorter than 10 seconds, after failures, still retries at the shortest wait.
+    context.last().send({ type: "bye", reason: "stopping", message: "The server is stopping" });
+    expect(context.connection.state).toMatchObject({
+      state: "not-running",
+      connectedBefore: true,
+    });
+    await vi.advanceTimersByTimeAsync(firstWaitMs - 1);
+    expect(context.sockets).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(context.sockets).toHaveLength(2);
+    context.last().hello();
+    await settle();
+    expect(context.connection.state).toMatchObject({ state: "connected", connection: 2 });
+  });
+});
+
+describe("requests", () => {
+  async function connected() {
+    const context = setup();
+    context.last().hello();
+    await settle();
+    return context;
+  }
+
+  test("a method not in the table, and invalid params, are answered without sending", async () => {
+    const { connection, last } = await connected();
+    expect(await connection.request("files.delete", {})).toEqual({
+      outcome: "error",
+      code: "unknown_method",
+      message: "This app has no such method",
+    });
+    expect(await connection.request(42, {})).toMatchObject({ code: "unknown_method" });
+    expect(await connection.request("__proto__", {})).toMatchObject({ code: "unknown_method" });
+    expect(
+      await connection.request("directory.subscribe", { cursor: { epoch: "", seq: -1 } }),
+    ).toMatchObject({ outcome: "error", code: "invalid_params" });
+    expect(await connection.request("ping", "not an object")).toMatchObject({
+      code: "invalid_params",
+    });
+    expect(last().requests()).toEqual([]);
+  });
+
+  test("a request is sent and its result returned with the connection number", async () => {
+    const { connection, last } = await connected();
+    const outcome = connection.request("ping", {});
+    await settle();
+    const [request] = last().requests();
+    expect(request).toMatchObject({ method: "ping", params: {} });
+    last().send({ type: "reply", id: request!.id, result: {} });
+    expect(await outcome).toEqual({ outcome: "result", connection: 1, result: {} });
+  });
+
+  test("a server error is returned with its code and message", async () => {
+    const { connection, last } = await connected();
+    const outcome = connection.request("ping", {});
+    await settle();
+    const [request] = last().requests();
+    last().send({
+      type: "reply",
+      id: request!.id,
+      error: { code: "internal", message: "Broken" },
+    });
+    expect(await outcome).toEqual({ outcome: "error", code: "internal", message: "Broken" });
+  });
+
+  test("a request with no connection gives not_connected", async () => {
+    const { connection, last } = setup();
+    expect(await connection.request("ping", {})).toEqual({
+      outcome: "failure",
+      reason: "not_connected",
+    });
+    last().events.failed({ code: "ENOENT", message: "gone" });
+    expect(await connection.request("ping", {})).toMatchObject({ reason: "not_connected" });
+  });
+
+  test("a request cut by a lost connection gives connection_lost", async () => {
+    const { connection, last } = await connected();
+    const outcome = connection.request("ping", {});
+    await settle();
+    last().end();
+    expect(await outcome).toEqual({ outcome: "failure", reason: "connection_lost" });
+    expect(await connection.request("ping", {})).toMatchObject({ reason: "not_connected" });
+  });
+
+  test("a request with no reply for 30 seconds gives timeout, and the connection stays open", async () => {
+    const { connection, last } = await connected();
+    const outcome = connection.request("ping", {});
+    await vi.advanceTimersByTimeAsync(requestTimeoutMs);
+    expect(await outcome).toEqual({ outcome: "failure", reason: "timeout" });
+    expect(last().closed).toBe(false);
+    expect(connection.state).toMatchObject({ state: "connected", connection: 1 });
+    const next = connection.request("ping", {});
+    await settle();
+    last().send({ type: "reply", id: last().requests()[1]!.id, result: {} });
+    expect(await next).toMatchObject({ outcome: "result" });
+  });
+
+  test("a late reply to a request that timed out is ignored", async () => {
+    const { connection, last } = await connected();
+    const outcome = connection.request("ping", {});
+    await vi.advanceTimersByTimeAsync(requestTimeoutMs);
+    expect(await outcome).toEqual({ outcome: "failure", reason: "timeout" });
+    last().send({ type: "reply", id: last().requests()[0]!.id, result: {} });
+    await settle();
+    expect(connection.state).toMatchObject({ state: "connected", connection: 1 });
+    expect(last().closed).toBe(false);
+  });
+
+  test("past 100 requests that timed out and still wait, the connection closes and reconnects", async () => {
+    const { connection, last, sockets } = await connected();
+    // Replies that come late free their place.
+    const late = connection.request("ping", {});
+    await vi.advanceTimersByTimeAsync(requestTimeoutMs);
+    await late;
+    last().send({ type: "reply", id: last().requests()[0]!.id, result: {} });
+    const outcomes = Array.from({ length: maxTimedOutRequests }, () =>
+      connection.request("ping", {}),
+    );
+    await vi.advanceTimersByTimeAsync(requestTimeoutMs);
+    expect(await Promise.all(outcomes)).toHaveLength(maxTimedOutRequests);
+    expect(last().closed).toBe(false);
+    const one = connection.request("ping", {});
+    await vi.advanceTimersByTimeAsync(requestTimeoutMs);
+    expect(await one).toEqual({ outcome: "failure", reason: "timeout" });
+    expect(last().closed).toBe(true);
+    await vi.advanceTimersByTimeAsync(firstWaitMs);
+    expect(sockets).toHaveLength(2);
+  });
+
+  test("closing on quit closes the socket at once and drops waiting requests", async () => {
+    const { connection, last, sockets } = await connected();
+    const outcome = connection.request("ping", {});
+    await settle();
+    connection.close();
+    expect(last().closed).toBe(true);
+    expect(await outcome).toMatchObject({ reason: "connection_lost" });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(sockets).toHaveLength(1);
+  });
+});
+
+describe("a slow page", () => {
+  function changed(previous: number, name = "host", count = 1) {
+    return {
+      type: "event" as const,
+      name: "directory.changed",
+      data: {
+        epoch: "e",
+        previous,
+        seq: previous + 1,
+        entities: Array.from({ length: count }, (_, index) => ({
+          kind: "machine",
+          id: `m${index}`,
+          seq: previous + 1,
+          data: { name },
+        })),
+      },
+    };
+  }
+
+  test("events reach the page with their connection number", async () => {
+    const { last, events } = setup();
+    last().hello();
+    await settle();
+    last().send(changed(0), { type: "event", name: "unknown.event", data: {} });
+    const { name, data } = changed(0);
+    expect(events).toEqual([{ connection: 1, name, data }]);
+  });
+
+  test("past 1,000 unacknowledged events, forwarding stops and the connection closes", async () => {
+    const { connection, last, events, sockets } = setup();
+    last().hello();
+    await settle();
+    for (let seq = 0; seq < maxUnackedEvents + 50; seq++) last().send(changed(seq));
+    expect(events).toHaveLength(maxUnackedEvents);
+    expect(connection.unacknowledged.events).toBe(maxUnackedEvents);
+    expect(last().closed).toBe(true);
+    // The page catches up, and the next connection forwards again.
+    connection.acknowledge(maxUnackedEvents);
+    expect(connection.unacknowledged).toEqual({ events: 0, bytes: 0 });
+    await vi.advanceTimersByTimeAsync(firstWaitMs);
+    expect(sockets).toHaveLength(2);
+    last().hello();
+    await settle();
+    last().send(changed(0));
+    expect(events.at(-1)).toMatchObject({ connection: 2 });
+  });
+
+  test("past 8 MiB of unacknowledged events, forwarding stops, and the memory held stays bounded", async () => {
+    const { connection, last, events } = setup();
+    last().hello();
+    await settle();
+    const name = "🐋".repeat(250);
+    let seq = 0;
+    // Each event holds about 10 KB, so the bytes reach their limit before the count does.
+    while (!last().closed) last().send(changed(seq++, name, 10));
+    const { bytes, events: held } = connection.unacknowledged;
+    expect(bytes).toBeLessThanOrEqual(maxUnackedBytes);
+    expect(held).toBe(events.length);
+    expect(held).toBeLessThan(maxUnackedEvents);
+  });
+
+  test("acknowledgements that are not a positive count are ignored, and a page reload forgets what it held", async () => {
+    const { connection, last } = setup();
+    last().hello();
+    await settle();
+    last().send(changed(0), changed(1));
+    for (const count of [0, -1, 1.5, "1", null, Number.NaN]) connection.acknowledge(count);
+    expect(connection.unacknowledged.events).toBe(2);
+    connection.acknowledge(10);
+    expect(connection.unacknowledged.events).toBe(0);
+    last().send(changed(2));
+    connection.pageReset();
+    expect(connection.unacknowledged).toEqual({ events: 0, bytes: 0 });
+  });
+});

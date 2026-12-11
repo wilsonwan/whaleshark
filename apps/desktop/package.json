@@ -1,10 +1,14 @@
 {
   "name": "@whaleshark/desktop",
+  "version": "0.0.0",
   "private": true,
   "type": "module",
   "main": "dist/main.cjs",
   "scripts": {
     "build": "vp build && vp build --mode preload"
+  },
+  "dependencies": {
+    "@whaleshark/protocol": "workspace:*"
   },
   "devDependencies": {
     "electron": "45.6.1"

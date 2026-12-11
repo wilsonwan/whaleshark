@@ -9,6 +9,7 @@ import {
 } from "../shell/overlays";
 import { cx } from "../ui/classes";
 import { DialogCloseButton, DialogFrame, DialogTitle } from "../ui/Dialog";
+import { ConnectionsPage } from "./ConnectionsPage";
 import { GeneralPage } from "./GeneralPage";
 import { ProjectsPage } from "./ProjectsPage";
 import { ShortcutsPage } from "./ShortcutsPage";
@@ -36,7 +37,10 @@ export const settingsCategories: readonly Category[] = [
   { title: "Voice", pages: [] },
   {
     title: "Workspace",
-    pages: [{ id: "projects", title: "Projects", render: () => <ProjectsPage /> }],
+    pages: [
+      { id: "projects", title: "Projects", render: () => <ProjectsPage /> },
+      { id: "connections", title: "Connections", render: () => <ConnectionsPage /> },
+    ],
   },
   { title: "Activity", pages: [] },
 ];

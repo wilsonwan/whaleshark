@@ -26,7 +26,7 @@ export interface WindowIpc {
 type SenderEvent = Pick<IpcMainEvent, "sender" | "senderFrame">;
 
 /** True only for a message from the window's own page: its main frame, not a frame inside it. */
-export function fromOwnPage(window: ControlledWindow, event: SenderEvent) {
+export function fromOwnPage(window: { webContents: { mainFrame: unknown } }, event: SenderEvent) {
   return (
     (event.sender as unknown) === window.webContents &&
     event.senderFrame !== null &&
