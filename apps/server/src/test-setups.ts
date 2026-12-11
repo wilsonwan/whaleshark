@@ -480,6 +480,7 @@ export const testSetups: Record<string, ServerSetup> = {
   "real-seven": withMigrations(migrations.slice(0, 7)),
   "real-eight": withMigrations(migrations.slice(0, 8)),
   "real-nine": withMigrations(migrations.slice(0, 9)),
+  "real-ten": withMigrations(migrations.slice(0, 10)),
   // The same, on a database that can grow by only 64 pages: a disk that fills while a turn runs.
   "full-disk": {
     migrations,
