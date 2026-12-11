@@ -359,11 +359,18 @@ describe("sending", () => {
 
   test("two quick sends start one session", async () => {
     const { user, source } = start();
-    const starts = vi.spyOn(source, "startSession");
+    const startSession = source.startSession;
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    const starts = vi.spyOn(source, "startSession").mockImplementation(async (request) => {
+      await answered;
+      return startSession(request);
+    });
     await listed();
     await user.type(field(), "Once");
     await user.keyboard("{Enter}{Enter}");
     expect(starts).toHaveBeenCalledOnce();
+    answer();
     await waitFor(() => expect(sessionView()).toBeTruthy());
     expect(source.getState()!.sessions).toHaveLength(1);
   });
