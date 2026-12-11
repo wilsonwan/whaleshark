@@ -1,8 +1,20 @@
 import {
+  maxCompactionErrorLength,
   maxItemBytes,
+  maxNoticeLength,
+  maxOptionDescriptionLength,
+  maxQuestionHeaderLength,
+  maxQuestionTextLength,
+  maxRequestReasonLength,
+  maxRequestTitleLength,
+  maxSecretLabelLength,
+  maxSecretReasonLength,
+  maxToolNameLength,
+  maxWrittenLength,
   type ApprovalSubject,
   type FileChange,
   type ItemContent,
+  type RequestDetails,
   type Tool,
 } from "@whaleshark/protocol";
 
@@ -155,14 +167,22 @@ export function fitContent(content: ItemContent, budget = maxContentBytes): Fitt
 
 type ToolContent = Extract<ItemContent, { kind: "tool" }>;
 
-/** Cuts every string of the content that is not a message's text or a tool's output. */
+/**
+ * Cuts every string of the content that is not a message's text or a tool's output. A string that
+ * the protocol bounds, apart from the ids and labels that answers name, is cut to its bound, which
+ * only text that was changed after it was checked, such as by scrubbing, can pass.
+ */
 function cutStrings(content: ItemContent): ItemContent {
   switch (content.kind) {
     case "user":
     case "thinking":
-    case "compaction":
-    case "notice":
       return content;
+    case "notice":
+      return { ...content, text: cutString(content.text, maxNoticeLength) };
+    case "compaction":
+      return content.error === undefined
+        ? content
+        : { ...content, error: cutString(content.error, maxCompactionErrorLength) };
     case "agent":
       return {
         ...content,
@@ -176,12 +196,53 @@ function cutStrings(content: ItemContent): ItemContent {
     case "tool":
       return { ...content, tool: cutToolStrings(content.tool) };
     case "request":
-      return content.details.kind === "approval"
-        ? {
-            ...content,
-            details: { ...content.details, subject: cutSubjectStrings(content.details.subject) },
-          }
-        : content;
+      return cutRequestStrings(content);
+  }
+}
+
+type RequestContent = Extract<ItemContent, { kind: "request" }>;
+
+function cutRequestStrings(content: RequestContent): RequestContent {
+  const cut: RequestContent = { ...content, details: cutDetailsStrings(content.details) };
+  if (content.answers !== undefined) {
+    cut.answers = content.answers.map((answer) => ({
+      ...answer,
+      written: cutNullable(answer.written, maxWrittenLength),
+    }));
+  }
+  return cut;
+}
+
+function cutDetailsStrings(details: RequestDetails): RequestDetails {
+  switch (details.kind) {
+    case "approval":
+      return {
+        ...details,
+        title: cutString(details.title, maxRequestTitleLength),
+        reason: cutNullable(details.reason, maxRequestReasonLength),
+        subject: cutSubjectStrings(details.subject),
+      };
+    case "question":
+      return {
+        ...details,
+        questions: details.questions.map((question) => ({
+          ...question,
+          text: cutString(question.text, maxQuestionTextLength),
+          header: cutNullable(question.header, maxQuestionHeaderLength),
+          options: question.options.map((option) => ({
+            ...option,
+            description: cutNullable(option.description, maxOptionDescriptionLength),
+          })),
+        })),
+      };
+    case "trust":
+      return { ...details, why: cutNullable(details.why, maxRequestReasonLength) };
+    case "secret":
+      return {
+        ...details,
+        label: cutString(details.label, maxSecretLabelLength),
+        reason: cutNullable(details.reason, maxSecretReasonLength),
+      };
   }
 }
 
@@ -190,14 +251,18 @@ function cutSubjectStrings(subject: ApprovalSubject): ApprovalSubject {
     case "command":
       return { ...subject, command: cutString(subject.command) };
     case "tool":
-      return { ...subject, input: cutNullable(subject.input) };
+      return {
+        ...subject,
+        name: cutString(subject.name, maxToolNameLength),
+        input: cutNullable(subject.input),
+      };
     case "edit":
       return { ...subject, changes: subject.changes.map(cutChangeStrings) };
   }
 }
 
-function cutNullable(text: string | null): string | null {
-  return text === null ? null : cutString(text);
+function cutNullable(text: string | null, max = maxOtherStringLength): string | null {
+  return text === null ? null : cutString(text, max);
 }
 
 function cutToolStrings(tool: Tool): Tool {
