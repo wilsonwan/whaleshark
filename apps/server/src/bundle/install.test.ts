@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  lutimesSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -251,7 +252,13 @@ describe("installing again", () => {
     fake.err.length = 0;
     expect(installBundle(fake.context, bundle("0.0.3"))).toBe(1);
     expect(fake.err.join("\n")).toMatch(/systemctl --user start .* failed: boom/);
-    expect(readdirSync(program()).sort()).toEqual(["0.0.1", "0.0.2", "0.0.3", "current"]);
+    expect(readdirSync(program()).sort()).toEqual([
+      ".restart-pending",
+      "0.0.1",
+      "0.0.2",
+      "0.0.3",
+      "current",
+    ]);
   });
 
   test("a checkout's unit is replaced and the running server restarts on the bundle", () => {
@@ -261,6 +268,44 @@ describe("installing again", () => {
     mustInstall(bundle());
     expect(restarted()).toBe(true);
     expect(readFileSync(unitPath(fake.context), "utf8")).toContain(`${program()}/current/node`);
+  });
+});
+
+describe("a restart that did not happen", () => {
+  const marker = () => join(program(), ".restart-pending");
+
+  test("a failed restart is made by the next install of the same bundle", () => {
+    markRunning();
+    mustInstall(bundle("0.0.1"));
+    fake.answer("systemctl", "restart", 1, "restart failed");
+    expect(installBundle(fake.context, bundle("0.0.2"))).toBe(1);
+    expect(target()).toBe("0.0.2");
+    expect(existsSync(marker())).toBe(true);
+
+    fake.answer("systemctl", "restart", 0);
+    fake.takeCalls();
+    fake.err.length = 0;
+    fake.out.length = 0;
+    mustInstall(bundle("0.0.2"));
+    expect(restarted()).toBe(true);
+    expect(fake.out).toContain("Service: restarted");
+    expect(existsSync(marker())).toBe(false);
+
+    fake.out.length = 0;
+    mustInstall(bundle("0.0.2"));
+    expect(restarted()).toBe(false);
+    expect(fake.out).toContain("Service: left running");
+  });
+
+  test("an install stopped after current moved restarts the server the next time", () => {
+    markRunning();
+    mustInstall(bundle("0.0.1"));
+    mustInstall(bundle("0.0.2"));
+    writeFileSync(marker(), "");
+    fake.takeCalls();
+    mustInstall(bundle("0.0.2"));
+    expect(restarted()).toBe(true);
+    expect(existsSync(marker())).toBe(false);
   });
 });
 
@@ -366,6 +411,26 @@ describe("a bundle or a copy that fails its check", () => {
   });
 });
 
+describe("a current whose folder is missing", () => {
+  test("the same bundle installs again over it", () => {
+    markRunning();
+    mustInstall(bundle("0.0.1"));
+    rmSync(installed("0.0.1"), { recursive: true });
+    fake.takeCalls();
+    mustInstall(bundle("0.0.1"));
+    expect(target()).toBe("0.0.1");
+    expect(existsSync(join(installed("0.0.1"), "node"))).toBe(true);
+    expect(restarted()).toBe(true);
+  });
+
+  test("another bundle is refused with code 4", () => {
+    mustInstall(bundle("0.0.1"));
+    rmSync(installed("0.0.1"), { recursive: true });
+    expect(installBundle(fake.context, bundle("0.0.2"))).toBe(exitCode.unusable);
+    expect(fake.err.join("\n")).toContain("which is not a folder");
+  });
+});
+
 describe("folders that are not old copies", () => {
   test("an unfinished copy is removed only when it is over an hour old", () => {
     mustInstall(bundle("0.0.1"));
@@ -383,6 +448,46 @@ describe("folders that are not old copies", () => {
     expect(existsSync(stale)).toBe(false);
     expect(existsSync(fresh)).toBe(true);
     expect(fake.out).toContain("Removed old folders: 1");
+  });
+
+  test("a link left by an unfinished swap is removed only when it is over an hour old", () => {
+    mustInstall(bundle("0.0.1"));
+    const outside = join(root, "outside");
+    mkdirSync(outside);
+    writeFileSync(join(outside, "keep.txt"), "keep");
+    const old = join(program(), ".current.0123456789ab.link");
+    const fresh = join(program(), ".current.ba9876543210.link");
+    symlinkSync(outside, old);
+    symlinkSync(outside, fresh);
+    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    lutimesSync(old, twoHoursAgo, twoHoursAgo);
+    mustInstall(bundle("0.0.1"));
+    expect(existsSync(old)).toBe(false);
+    expect(readlinkSync(fresh)).toBe(outside);
+    expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("keep");
+  });
+
+  test("an installed version whose node is not executable is copied again", () => {
+    mustInstall(bundle("0.0.1"));
+    chmodSync(join(installed("0.0.1"), "node"), 0o644);
+    fake.out.length = 0;
+    mustInstall(bundle("0.0.1"));
+    expect(fake.out).toContain("Copied: yes");
+    expect(mode(join(installed("0.0.1"), "node"))).toBe(0o755);
+  });
+
+  test("a current that cannot be swapped is refused with code 4 and a plain message", () => {
+    if (process.getuid?.() === 0) return;
+    mustInstall(bundle("0.0.1"));
+    chmodSync(program(), 0o500);
+    try {
+      expect(installBundle(fake.context, bundle("0.0.1"))).toBe(exitCode.unusable);
+      expect(fake.err).toEqual([
+        `Cannot point ${join(program(), "current")} at 0.0.1: permission denied (EACCES)`,
+      ]);
+    } finally {
+      chmodSync(program(), 0o700);
+    }
   });
 
   test("only real folders are removed: never a link or a file, never what a link points at", () => {
@@ -484,9 +589,9 @@ describe("a current that is not one an install made", () => {
     ["a link to .", "not a folder name", (path) => symlinkSync(".", join(path, "current"))],
     ["a link to ..", "not a folder name", (path) => symlinkSync("..", join(path, "current"))],
     [
-      "a link to a missing folder",
+      "a link to a missing folder of another version",
       "not a folder",
-      (path) => symlinkSync("0.0.1", join(path, "current")),
+      (path) => symlinkSync("0.0.2", join(path, "current")),
     ],
     [
       "a link to a link",

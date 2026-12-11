@@ -1,14 +1,18 @@
 import { randomBytes } from "node:crypto";
 import {
   chmodSync,
+  closeSync,
+  constants,
   copyFileSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readlinkSync,
   renameSync,
   rmSync,
   symlinkSync,
+  unlinkSync,
   type Stats,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -22,7 +26,13 @@ import {
   type ServiceContext,
 } from "../service.ts";
 import { unitText, unusableExecutable } from "../unit.ts";
-import { manifestFileName, readManifest, verifyBundle, type BundleManifest } from "./manifest.ts";
+import {
+  manifestFileName,
+  nodeFileName,
+  readManifest,
+  verifyBundle,
+  type BundleManifest,
+} from "./manifest.ts";
 import { compareVersions, parseVersion } from "./version.ts";
 
 export interface RunningBundle {
@@ -33,6 +43,9 @@ export interface RunningBundle {
 const maxShown = 200;
 const staleAfterMs = 60 * 60 * 1000;
 const partialName = /^\..+\.partial$/;
+const replacedName = /^\..+\.replaced$/;
+const linkName = /^\.current\.[0-9a-f]+\.link$/;
+const restartMarker = ".restart-pending";
 
 /**
  * Undefined in a checkout, which has no `bundle.json`. Throws an ExitError with `unusable` when
@@ -59,7 +72,7 @@ export function findRunningBundle(entry: string): RunningBundle | undefined {
 
 interface Current {
   target: string;
-  manifest: BundleManifest;
+  manifest: BundleManifest | undefined;
 }
 
 /**
@@ -97,19 +110,20 @@ function run(context: ServiceContext, bundle: RunningBundle): number {
   }
 
   prepareProgramFolder(program, context.uid);
-  const previous = readCurrent(program);
-  if (previous !== undefined) {
-    const older = compareVersions(versionOf(manifest), versionOf(previous.manifest)) < 0;
-    if (older) {
-      throw new ExitError(
-        exitCode.older,
-        `This would replace server ${previous.manifest.version} with the older ${manifest.version}.`,
-      );
-    }
+  const previous = readCurrent(program, manifest.version);
+  const installed = previous?.manifest;
+  if (installed !== undefined && compareVersions(versionOf(manifest), versionOf(installed)) < 0) {
+    throw new ExitError(
+      exitCode.older,
+      `This would replace server ${installed.version} with the older ${manifest.version}.`,
+    );
   }
 
   const copied = copyUnlessInstalled(program, bundle);
   const moved = previous?.target !== manifest.version;
+  const marker = join(program, restartMarker);
+  if (moved) markRestart(marker);
+  const restartPending = lstatOrUndefined(marker) !== undefined;
   swapCurrent(program, manifest.version);
 
   const code = applyUnit(
@@ -120,7 +134,7 @@ function run(context: ServiceContext, bundle: RunningBundle): number {
       entryPath: join(current, manifest.entry),
     }),
     {
-      programChanged: copied || moved,
+      programChanged: copied || restartPending,
       announce: (done) => {
         context.out(`Server version: ${manifest.version}`);
         context.out(`Program folder: ${program}`);
@@ -130,6 +144,7 @@ function run(context: ServiceContext, bundle: RunningBundle): number {
     },
   );
   if (code !== 0) return code;
+  if (restartPending) unlinkSync(marker);
 
   const removed = removeOldFolders(context, program, {
     keep: [manifest.version, previous?.target],
@@ -183,20 +198,26 @@ function prepareProgramFolder(program: string, uid: number): void {
   }
 }
 
-function readCurrent(program: string): Current | undefined {
+function readCurrent(program: string, bundleVersion: string): Current | undefined {
   const link = join(program, "current");
   const stats = lstatOrUndefined(link);
   if (stats === undefined) return undefined;
   const refuse = (reason: string) =>
     new ExitError(exitCode.unusable, `Cannot use ${link}: ${reason}`);
   if (!stats.isSymbolicLink()) throw refuse("it is not a symbolic link");
-  const target = readlinkSync(link);
+  let target: string;
+  try {
+    target = readlinkSync(link);
+  } catch (error) {
+    throw refuse(osReason(error));
+  }
   const shown = quote(target, maxShown);
   if (target === "." || target === ".." || target.includes("/")) {
     throw refuse(`it points at ${shown}, which is not a folder name inside ${program}`);
   }
   const folder = join(program, target);
   const folderStats = lstatOrUndefined(folder);
+  if (folderStats === undefined && target === bundleVersion) return { target, manifest: undefined };
   if (folderStats === undefined || !folderStats.isDirectory()) {
     throw refuse(`it points at ${shown}, which is not a folder`);
   }
@@ -234,7 +255,7 @@ function copyUnlessInstalled(program: string, bundle: RunningBundle): boolean {
     }
     if (copyProblem(versionDir, manifest) === undefined) return false;
   }
-  const partial = join(program, `.${manifest.version}.${randomBytes(6).toString("hex")}.partial`);
+  const partial = join(program, `.${manifest.version}.${randomHex()}.partial`);
   try {
     copyBundle(bundle, partial);
     const problem = copyProblem(partial, manifest);
@@ -244,7 +265,9 @@ function copyUnlessInstalled(program: string, bundle: RunningBundle): boolean {
         `The copy of the bundle ${bundle.dir} failed its check: ${problem}`,
       );
     }
-    if (stats !== undefined) rmSync(versionDir, { recursive: true, force: true });
+    if (stats !== undefined) {
+      renameSync(versionDir, join(program, `.${manifest.version}.${randomHex()}.replaced`));
+    }
     renameSync(partial, versionDir);
   } catch (error) {
     rmSync(partial, { recursive: true, force: true });
@@ -275,14 +298,37 @@ function copyBundle(bundle: RunningBundle, destination: string): void {
   for (const path of paths) {
     const target = join(destination, path);
     copyFileSync(join(bundle.dir, path), target);
-    chmodSync(target, path === "node" ? 0o755 : 0o644);
+    chmodSync(target, path === nodeFileName ? 0o755 : 0o644);
+  }
+}
+
+function randomHex(): string {
+  return randomBytes(6).toString("hex");
+}
+
+function markRestart(marker: string): void {
+  try {
+    closeSync(
+      openSync(marker, constants.O_CREAT | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600),
+    );
+  } catch (error) {
+    throw new ExitError(exitCode.unusable, `Cannot write ${marker}: ${osReason(error)}`);
   }
 }
 
 function swapCurrent(program: string, version: string): void {
-  const temporary = join(program, `.current.${randomBytes(6).toString("hex")}.link`);
-  symlinkSync(version, temporary);
-  renameSync(temporary, join(program, "current"));
+  const temporary = join(program, `.current.${randomHex()}.link`);
+  const current = join(program, "current");
+  try {
+    symlinkSync(version, temporary);
+    renameSync(temporary, current);
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    throw new ExitError(
+      exitCode.unusable,
+      `Cannot point ${current} at ${version}: ${osReason(error)}`,
+    );
+  }
 }
 
 function removeOldFolders(
@@ -292,13 +338,14 @@ function removeOldFolders(
 ): number {
   let removed = 0;
   for (const entry of readdirSync(program, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
     const path = join(program, entry.name);
-    const stale =
-      partialName.test(entry.name) && Date.now() - lstatSync(path).mtimeMs > staleAfterMs;
-    const unneeded =
-      pruneVersions && parseVersion(entry.name) !== undefined && !keep.includes(entry.name);
-    if (!stale && !unneeded) continue;
+    const stale = () => Date.now() - lstatSync(path).mtimeMs > staleAfterMs;
+    const unneeded = entry.isDirectory()
+      ? replacedName.test(entry.name) ||
+        (partialName.test(entry.name) && stale()) ||
+        (pruneVersions && parseVersion(entry.name) !== undefined && !keep.includes(entry.name))
+      : entry.isSymbolicLink() && linkName.test(entry.name) && stale();
+    if (!unneeded) continue;
     try {
       rmSync(path, { recursive: true, force: true });
       removed++;
