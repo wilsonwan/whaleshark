@@ -440,6 +440,7 @@ describe("the timeline and the directory", () => {
           item.kind === "request" ? [`item:${item.outcome}`] : [],
         );
       }
+      if (event.name !== "directory.changed") return [];
       return event.data.entities.flatMap((entity) =>
         entity.kind === "session" && entity.id === session ? [`state:${entity.data.state}`] : [],
       );

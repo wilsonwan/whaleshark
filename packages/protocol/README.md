@@ -57,6 +57,13 @@ Every message is a JSON object with a string `type`. Unknown fields are ignored 
 | `mode_unavailable`       | The agent does not offer the mode, or its agent refused the switch. For `sessions.start` and `sessions.setMode`.                                                                                                                                                                                                     |
 | `too_many_sessions`      | The server already holds its most sessions, 2,000.                                                                                                                                                                                                                                                                   |
 | `too_many_subscriptions` | A `timeline.subscribe` for a new session on a connection that already follows 100 timelines.                                                                                                                                                                                                                         |
+| `download_busy`          | A `dictation.download` while a download runs on the machine.                                                                                                                                                                                                                                                         |
+| `no_space`               | A `dictation.download` when the data folder's file system has less free space than the bytes to download and 1 GiB.                                                                                                                                                                                                  |
+| `checksum_mismatch`      | A download whose file has more bytes than pinned, or another SHA-256. It is the `code` of a failed download in the dictation state.                                                                                                                                                                                  |
+| `download_failed`        | A download that failed on the network, its reply or its file. It is the `code` of a failed download in the dictation state.                                                                                                                                                                                          |
+| `dictation_busy`         | A `dictation.deleteModel` of the model a running dictation holds.                                                                                                                                                                                                                                                    |
+| `engine_failed`          | The speech engine failed, or its process ended.                                                                                                                                                                                                                                                                      |
+| `engine_timeout`         | The speech engine passed its time limit for a call, and was ended.                                                                                                                                                                                                                                                   |
 
 Every `message` is written for people, and names the folder where there is one.
 
@@ -97,7 +104,7 @@ The server also treats any message of a known type other than `hello` before the
 - Each side sends its preamble and hello as soon as the connection is open, without waiting for the other's.
 - The protocol major version is `protocolMajor` in `src/version.ts`, starting at 1. There is no minor version.
 - Two peers can talk when their major versions are equal. Nothing else is compared. When they differ, the side that sees it sends `bye` with `incompatible` and closes. The peer has still received this side's hello, so it knows the other version and can offer an update.
-- Each side announces the feature flags it supports. A feature is used on a connection only when both sides announced it: `featuresInUse` computes them from the two hellos. No flag is defined yet.
+- Each side announces the feature flags it supports. A feature is used on a connection only when both sides announced it: `featuresInUse` computes them from the two hellos. `dictation` says that the server transcribes speech, with the methods in [Dictation](#dictation).
 
 ## Methods and events
 
@@ -557,6 +564,33 @@ A session's state lives in the directory, and its items in its timeline: they ar
 - The total counts the bytes the server holds, not the sum of what each connection waits for. An event that goes to many connections is encoded once, and its bytes are held once however many connections still wait for them, so they count once. Sending one event to many readers never trips the total limit, and never multiplies the server's memory. The 32 MiB rule still counts everything its own connection has not sent.
 - A reading connection can still be cut by the total limit when more than 256 MiB of different events wait at once. The client reconnects and catches up with its cursor.
 - Small messages written to one connection in the same turn of the server's event loop are joined into one write, so the memory held for a stalled connection stays within twice its unsent bytes.
+
+## Dictation
+
+A server that announces the `dictation` feature transcribes speech on its machine, with models it downloads on a person's request. This version has the methods that read and change the dictation state; dictating comes in a later version.
+
+| Method                     | Params                                                                      | Result                                                                                |
+| -------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `dictation.subscribe`      | None.                                                                       | The dictation state. Each later state comes as a `dictation.changed` event.           |
+| `dictation.configure`      | One or both of `model`, a model's id, and `device`: `auto`, `gpu` or `cpu`. | An empty object.                                                                      |
+| `dictation.download`       | `model`: a model's id.                                                      | An empty object, once the download has started, or at once when the model is `ready`. |
+| `dictation.cancelDownload` | `model`: a model's id.                                                      | An empty object, also when no download of it runs.                                    |
+| `dictation.deleteModel`    | `model`: a model's id.                                                      | An empty object.                                                                      |
+| `dictation.resetGpu`       | None.                                                                       | An empty object.                                                                      |
+
+| Event               | Data                                                                   |
+| ------------------- | ---------------------------------------------------------------------- |
+| `dictation.changed` | The whole dictation state, sent to a connection that subscribed to it. |
+
+The dictation state has these fields:
+
+- `models`: every model the server offers, in its order, the default first. Each has `id`, `name`, `bytes`, `licence`, `languages`, `wordList`, `liveText` and `download`. `download` has a `state`: `absent`, `downloading` with `received` and `total` bytes, `ready`, or `failed` with an error `code` and a `message` of at most 300 characters. After a model is loaded, `wordList` and `liveText` are what the speech library reports for it.
+- `model`: the chosen model's id. `device`: `auto`, `gpu` or `cpu`.
+- `engine`: its `state` is `stopped`, `starting`, `loading`, `ready`, or `failed` with a `message` of at most 500 characters.
+- `using`: `gpu` or `cpu`, the device the loaded model runs on, or `null`.
+- `gpu`: its `state` is `available`; `none` when the library reports no GPU; or `failed` with the remembered `message`, when a GPU failure is remembered and the CPU is used instead.
+
+A model id that is not in the list is `invalid_params`. A model id is at most 64 lowercase letters, digits, dots and hyphens, starting with a letter.
 
 ## Growth
 

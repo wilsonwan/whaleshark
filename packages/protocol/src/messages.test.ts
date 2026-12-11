@@ -93,6 +93,13 @@ describe("examples", () => {
       "mode_unavailable",
       "too_many_sessions",
       "too_many_subscriptions",
+      "download_busy",
+      "no_space",
+      "checksum_mismatch",
+      "download_failed",
+      "dictation_busy",
+      "engine_failed",
+      "engine_timeout",
     ]);
     expect(Object.values(byeReason)).toEqual([
       "incompatible",

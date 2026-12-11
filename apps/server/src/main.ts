@@ -3,6 +3,7 @@ import { loginShellReader } from "./agent-environment.ts";
 import { agents } from "./agents.ts";
 import { runCli } from "./cli.ts";
 import { systemHostName } from "./machine.ts";
+import { modelList } from "./dictation/models.ts";
 import { createHandlers } from "./methods.ts";
 import { migrations } from "./migrations.ts";
 import { maxProjects } from "./projects.ts";
@@ -18,6 +19,7 @@ await runCli(process.argv.slice(2), {
       checkCacheMs,
       adapters: agents,
       environment: loginShellReader,
+      dictation: { list: modelList, program: () => ({ backend: "real" }) },
     }),
   hostName: systemHostName,
 });

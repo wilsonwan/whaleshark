@@ -1,10 +1,20 @@
 import { describe, expect, test } from "vite-plus/test";
-import { compatible, featuresInUse, protocolMajor, supportedFeatures } from "./version.ts";
+import {
+  compatible,
+  featuresInUse,
+  protocolMajor,
+  serverFeatures,
+  supportedFeatures,
+} from "./version.ts";
 
 describe("compatibility", () => {
   test("the protocol major version is 1, and this version announces no feature flags", () => {
     expect(protocolMajor).toBe(1);
     expect(supportedFeatures).toEqual([]);
+  });
+
+  test("a server announces dictation", () => {
+    expect(serverFeatures).toEqual(["dictation"]);
   });
 
   test("equal majors can talk, whatever else differs", () => {
