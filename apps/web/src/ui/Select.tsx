@@ -2,6 +2,7 @@ import { Select as BaseSelect } from "@base-ui/react/select";
 import { Check, ChevronDown } from "lucide-react";
 import type { ReactNode } from "react";
 import { cx, disabledLook } from "./classes";
+import { Revealed } from "./Revealed";
 
 export interface SelectItem<Value extends string> {
   value: Value;
@@ -11,6 +12,12 @@ export interface SelectItem<Value extends string> {
   detail?: string;
 }
 
+/** The label as drawn: its bidirectional control and zero-width characters made visible. */
+const drawn = <Value extends string>(item: SelectItem<Value>) => ({
+  value: item.value,
+  label: <Revealed text={item.label} />,
+});
+
 export interface SelectProps<Value extends string> {
   items: readonly SelectItem<Value>[];
   value?: Value | null;
@@ -18,6 +25,8 @@ export interface SelectProps<Value extends string> {
   onValueChange?: (value: Value) => void;
   placeholder?: string;
   icon?: ReactNode;
+  /** Shown below the options in the open list, for what the options cannot say. */
+  notice?: ReactNode;
   disabled?: boolean;
   id?: string;
   "aria-label"?: string;
@@ -34,13 +43,14 @@ export function Select<Value extends string>({
   onValueChange,
   placeholder,
   icon,
+  notice,
   disabled,
   className,
   ...triggerProps
 }: SelectProps<Value>) {
   return (
     <BaseSelect.Root
-      items={items}
+      items={items.map(drawn)}
       value={value}
       defaultValue={defaultValue}
       onValueChange={(next) => {
@@ -99,15 +109,18 @@ export function Select<Value extends string>({
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col">
                     <BaseSelect.ItemText className="min-w-0 truncate">
-                      {item.label}
+                      <Revealed text={item.label} />
                     </BaseSelect.ItemText>
                     {item.detail ? (
-                      <span className="text-meta wrap-anywhere text-muted">{item.detail}</span>
+                      <span className="text-meta wrap-anywhere text-muted">
+                        <Revealed text={item.detail} />
+                      </span>
                     ) : null}
                   </span>
                 </BaseSelect.Item>
               ))}
             </BaseSelect.List>
+            {notice}
           </BaseSelect.Popup>
         </BaseSelect.Positioner>
       </BaseSelect.Portal>
