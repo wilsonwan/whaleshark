@@ -140,7 +140,6 @@ const directorySubscribe = {
         session(6, sessionId, "needs-you", 1765451100000, sessionRequest),
       ],
     },
-    // A reset with a session held working by a tool, and one that is not held.
     {
       epoch,
       seq: 6,
@@ -213,14 +212,12 @@ const directoryChanged = [
   { epoch, previous: 15, seq: 16, entities: [queuedSession(16, sessionId, "working", 1, 1)] },
   // The turn ended normally and the queue drained into the next turn.
   { epoch, previous: 16, seq: 17, entities: [queuedSession(17, sessionId, "working", 0, 2)] },
-  // A tool held a session working between turns.
   {
     epoch,
     previous: 17,
     seq: 18,
     entities: [session(18, sessionId, "working", 1765451100000, null, undefined, sessionHold)],
   },
-  // The hold ended.
   {
     epoch,
     previous: 18,

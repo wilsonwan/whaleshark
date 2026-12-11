@@ -43,8 +43,7 @@ export const maxMcpSessionsPerToken = 4;
 /** How long ending a token's calls waits for their answers to be written before it closes their streams. */
 export const answerWaitMs = 1000;
 
-/** How often Node checks the time limits of requests that are still arriving. */
-const timeoutCheckMs = 1000;
+const connectionsCheckingMs = 1000;
 
 export const unauthorizedBody = "The token is missing or not live.\n";
 const methods: ReadonlySet<string> = new Set(["POST", "GET", "DELETE"]);
@@ -55,9 +54,11 @@ const sessionNotFoundBody = jsonRpcError(-32001, "Session not found");
 const noSessionBody = jsonRpcError(-32000, "Bad Request: No valid session ID provided");
 const parseErrorBody = jsonRpcError(-32700, "Parse error: the body is not JSON");
 
-/** What the session code is given: a token per adapter session that opens, and turn ends. */
 export interface SessionTools {
-  /** Makes the token of an adapter session that opens; `revoke` ends it when that one closes. */
+  /**
+   * `revoke` must be called when that adapter session closes. A new grant for the same session
+   * revokes the earlier one.
+   */
   grant(session: string): { tools: AdapterTools; revoke: () => void };
   /** Ends the running calls of tools that work only during a turn. */
   turnEnded(session: string, stopped: boolean): void;
@@ -118,11 +119,9 @@ interface Served {
   calls: ToolCalls;
 }
 
-/** What a request carries to the tool handlers through the MCP library. */
+/** The MCP library passes data of a request to its handlers only in `req.auth`, so these travel in its `extra`. */
 interface RequestEnds {
-  /** Fires when the connection closes before the answer was written. */
   closed: AbortSignal;
-  /** Resolves when the answer was written or the connection closed. */
   answered: Promise<void>;
 }
 
@@ -131,7 +130,7 @@ export interface ToolsEndpointOptions {
   /** The server's version, which MCP reports. */
   version: string;
   clock?: SessionClock;
-  /** Only tests give another address, to see a listener that cannot be opened. */
+  /** The address to listen on; 127.0.0.1 unless given. */
   host?: string;
 }
 
@@ -168,7 +167,7 @@ export class ToolsEndpoint {
     const http = createServer({
       headersTimeout: headersMs,
       requestTimeout: headersMs + bodyMs,
-      connectionsCheckingInterval: timeoutCheckMs,
+      connectionsCheckingInterval: connectionsCheckingMs,
       maxHeaderSize: maxHeaderBytes,
     });
     http.keepAliveTimeout = idleMs;
@@ -249,7 +248,6 @@ export class ToolsEndpoint {
     void this.#end(grant, agentClosedText);
   }
 
-  /** Answers the grant's running calls with a tool error, then ends its MCP sessions. */
   async #end(grant: Grant, reason: string): Promise<void> {
     const answered = [...grant.running].flatMap((call) => call.answered ?? []);
     endCalls(grant, reason);
@@ -348,7 +346,6 @@ export class ToolsEndpoint {
     return this.#tokens.find(authorization.slice(prefix.length));
   }
 
-  /** A new MCP session for the grant, which joins the grant's once the agent initialised it. */
   async #link(grant: Grant): Promise<McpLink | undefined> {
     const served = this.#served;
     if (served === undefined) return undefined;

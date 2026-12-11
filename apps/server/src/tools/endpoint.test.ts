@@ -7,8 +7,7 @@ import { Refusals, refusalLogMs } from "./refusals.ts";
 
 const chunkBytes = 16 * 1024;
 
-/** A body of `total` bytes, made a chunk at a time as it is read, counting what was read. */
-function body(total: number) {
+function countingBody(total: number) {
   const pulled = { bytes: 0 };
   const stream = new Readable({
     highWaterMark: chunkBytes,
@@ -24,18 +23,18 @@ function body(total: number) {
 
 describe("reading a request's body", () => {
   test("keeps a body of up to 256 KiB", async () => {
-    const { stream } = body(maxBodyBytes);
+    const { stream } = countingBody(maxBodyBytes);
     const read = await readBody(stream, maxBodyBytes, bodyMs, new TestClock());
     expect(read.kind).toBe("read");
     expect(read.kind === "read" && read.bytes.length).toBe(maxBodyBytes);
   });
 
   test("stops reading a body of 300 KiB once 256 KiB is passed, so it never holds 300 KiB", async () => {
-    const { stream, pulled } = body(300 * 1024);
+    const { stream, pulled } = countingBody(300 * 1024);
     const read = await readBody(stream, maxBodyBytes, bodyMs, new TestClock());
     expect(read).toEqual({ kind: "too-large" });
     for (let index = 0; index < 5; index++) await new Promise((resolve) => setImmediate(resolve));
-    // What was read is the limit, one chunk past it, and what the stream's buffer takes in.
+    // Node's Readable reads up to one highWaterMark ahead of what is consumed.
     expect(pulled.bytes).toBeLessThanOrEqual(maxBodyBytes + 2 * chunkBytes);
     expect(pulled.bytes).toBeLessThan(300 * 1024);
   });

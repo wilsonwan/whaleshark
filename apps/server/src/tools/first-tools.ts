@@ -64,7 +64,7 @@ const keepWorking = defineTool({
   },
 });
 
-/** The tools of this version, apart from `find_tools`, which serves the rest. */
+/** Excludes `find_tools`; `catalogueOf` adds it. */
 export function firstTools(): ToolEntry[] {
   return [showMessage(), keepWorking];
 }

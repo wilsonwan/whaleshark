@@ -1,10 +1,7 @@
 import { createServer, type Server } from "node:net";
 import type { SinkMessage } from "../fake-tool-scripts.ts";
 
-/**
- * The Unix socket a test gives the fake agent through `WHALESHARK_FAKE_SINK`. It keeps in memory
- * what the fake tells it, and answers a `keep` with the first token it was asked to keep.
- */
+/** Answers every `keep` with the first token it was asked to keep. */
 export class FakeSink {
   readonly path: string;
   readonly messages: SinkMessage[] = [];
@@ -41,8 +38,7 @@ export class FakeSink {
     return sink;
   }
 
-  /** Every `tools` message, in the order the fakes sent them. */
-  received(): Extract<SinkMessage, { type: "tools" }>[] {
+  toolsMessages(): Extract<SinkMessage, { type: "tools" }>[] {
     return this.messages.filter((message) => message.type === "tools");
   }
 

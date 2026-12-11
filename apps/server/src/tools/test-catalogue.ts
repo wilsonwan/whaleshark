@@ -27,7 +27,6 @@ function noticeThenWait({
 
 const empty = z.object({});
 
-/** Tools only the test entry serves, beside the real ones. */
 export const testOnlyTools: readonly ToolEntry[] = [
   defineTool({
     name: "test_lookup",
@@ -80,7 +79,6 @@ export function testTools(): ToolEntry[] {
   return [...firstTools(), ...testOnlyTools];
 }
 
-/** The real tools and one whose name breaks the catalogue's rules, which stops the server at start. */
 export function badTools(): ToolEntry[] {
   return [
     ...firstTools(),

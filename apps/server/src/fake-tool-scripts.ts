@@ -1,8 +1,6 @@
 /**
- * The fake agent's scripts that call Whaleshark's tools, as an agent would, through the MCP
- * library's client. A test that starts the server with `WHALESHARK_FAKE_SINK` set to the path of a
- * Unix socket it listens on gets, on that socket, the address, token and pid the fake received,
- * and how each tool call ended. Only the fake agent's program uses this module.
+ * With `WHALESHARK_FAKE_SINK` set to a Unix socket path, the fake reports to it the address, token
+ * and pid it received, and how each tool call ended.
  */
 import { createConnection } from "node:net";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -61,7 +59,6 @@ function describeOutcome(outcome: CallOutcome): string {
   return outcome.isError ? `tool error: ${outcome.text}` : `result: ${outcome.text}`;
 }
 
-/** The fake's side of Whaleshark's tools: one MCP client on its own token, made at first use. */
 export class FakeTools {
   #access: ToolsAccess;
   #client: Promise<Client> | undefined;
@@ -109,7 +106,7 @@ export class FakeTools {
     return tools.map((tool) => tool.name);
   }
 
-  /** Calls a tool, and tells the sink how the call ended. */
+  /** Reports how the call ended to the sink. */
   call(name: string, args: Record<string, unknown> = {}): Promise<CallOutcome> {
     const outcome = (async (): Promise<CallOutcome> => {
       try {

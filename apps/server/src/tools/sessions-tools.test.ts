@@ -76,8 +76,7 @@ function setup(options: { db?: DatabaseSync; clock?: TestClock; takesTools?: boo
   const data = (id: string) => (directory.get("session", id) as SessionEntity | undefined)?.data;
   const items = (id: string) => sessions.fetch({ session: id }).items as KnownItem[];
   const changes = (id: string) => directory.get("session", id)?.seq ?? 0;
-  /** A session whose first turn ran and ended normally, with its agent open. */
-  const ended = async () => {
+  const afterTurn = async () => {
     const { id } = sessions.start({ project: projectId, agent: "test" }).session;
     sessions.send({ session: id, text: "go" });
     await tick();
@@ -94,7 +93,7 @@ function setup(options: { db?: DatabaseSync; clock?: TestClock; takesTools?: boo
     data,
     items,
     changes,
-    ended,
+    afterTurn,
     hold,
     grants,
     turnEnds,
@@ -104,8 +103,8 @@ function setup(options: { db?: DatabaseSync; clock?: TestClock; takesTools?: boo
 
 describe("the session token", () => {
   test("an adapter that takes tools gets the endpoint and a token of its own when it opens", async () => {
-    const { ended, last, grants } = setup();
-    const id = await ended();
+    const { afterTurn, last, grants } = setup();
+    const id = await afterTurn();
     expect(last().options.tools).toEqual({
       url: "http://127.0.0.1:9/mcp",
       token: "token-1",
@@ -115,15 +114,15 @@ describe("the session token", () => {
   });
 
   test("an adapter that takes no tools gets no token and no tools", async () => {
-    const { ended, last, grants } = setup({ takesTools: false });
-    await ended();
+    const { afterTurn, last, grants } = setup({ takesTools: false });
+    await afterTurn();
     expect(last().options.tools).toBeUndefined();
     expect(grants).toEqual([]);
   });
 
   test("is revoked once when the idle close closes the agent, and the next open makes a new one", async () => {
-    const { ended, clock, grants, sessions, opened } = setup();
-    const id = await ended();
+    const { afterTurn, clock, grants, sessions, opened } = setup();
+    const id = await afterTurn();
     clock.advance(idleCloseMs);
     expect(grants.map((grant) => grant.revoked)).toEqual([1]);
     sessions.send({ session: id, text: "again" });
@@ -133,8 +132,8 @@ describe("the session token", () => {
   });
 
   test("is revoked when the agent's process exits", async () => {
-    const { ended, grants, report } = setup();
-    await ended();
+    const { afterTurn, grants, report } = setup();
+    await afterTurn();
     report({ type: "exited", code: 1, signal: null });
     expect(grants[0]?.revoked).toBe(1);
   });
@@ -162,8 +161,8 @@ describe("the session token", () => {
   });
 
   test("is revoked when the server stops", async () => {
-    const { ended, grants, sessions } = setup();
-    await ended();
+    const { afterTurn, grants, sessions } = setup();
+    await afterTurn();
     await sessions.close();
     expect(grants[0]?.revoked).toBe(1);
   });
@@ -182,8 +181,8 @@ describe("the session token", () => {
 
 describe("a notice", () => {
   test("is added to the timeline with or without a turn, and changes nothing else", async () => {
-    const { ended, sessions, items, data } = setup();
-    const id = await ended();
+    const { afterTurn, sessions, items, data } = setup();
+    const id = await afterTurn();
     const before = data(id);
     sessions.addNotice(id, "The **build** passed.");
     expect(items(id).at(-1)).toMatchObject({ kind: "notice", text: "The **build** passed." });
@@ -193,8 +192,8 @@ describe("a notice", () => {
 
 describe("a hold", () => {
   test("shows the session working with its reason, until its time passes; then the last turn's state", async () => {
-    const { ended, hold, data, changes, clock } = setup();
-    const id = await ended();
+    const { afterTurn, hold, data, changes, clock } = setup();
+    const id = await afterTurn();
     expect(data(id)).toMatchObject({ state: "done", hold: null });
     const before = changes(id);
     hold(id, 2);
@@ -220,8 +219,8 @@ describe("a hold", () => {
   });
 
   test("a later hold replaces the earlier one, and ending it ends the hold", async () => {
-    const { ended, hold, sessions, data, clock } = setup();
-    const id = await ended();
+    const { afterTurn, hold, sessions, data, clock } = setup();
+    const id = await afterTurn();
     hold(id, 1);
     hold(id, 5);
     clock.advance(minute);
@@ -231,8 +230,8 @@ describe("a hold", () => {
   });
 
   test("a send starts a turn, and the session stays working after it until the hold ends", async () => {
-    const { ended, hold, sessions, data, report, last, clock } = setup();
-    const id = await ended();
+    const { afterTurn, hold, sessions, data, report, last, clock } = setup();
+    const id = await afterTurn();
     hold(id, 3);
     sessions.send({ session: id, text: "more" });
     await tick();
@@ -244,8 +243,8 @@ describe("a hold", () => {
   });
 
   test("the idle close waits for the hold, and starts from when it ends", async () => {
-    const { ended, hold, clock, last } = setup();
-    hold(await ended(), 30);
+    const { afterTurn, hold, clock, last } = setup();
+    hold(await afterTurn(), 30);
     clock.advance(idleCloseMs);
     expect(last().closes).toBe(0);
     clock.advance(30 * minute - idleCloseMs);
@@ -257,8 +256,8 @@ describe("a hold", () => {
   });
 
   test("a stop with no turn closes the agent, ends the hold and leaves the session stopped, with no item", async () => {
-    const { ended, hold, sessions, data, items, last, grants } = setup();
-    const id = await ended();
+    const { afterTurn, hold, sessions, data, items, last, grants } = setup();
+    const id = await afterTurn();
     hold(id, 10);
     const before = items(id);
     await sessions.stop({ session: id });
@@ -269,8 +268,8 @@ describe("a hold", () => {
   });
 
   test("a stop with a turn ends the hold and stops the turn as before", async () => {
-    const { ended, hold, sessions, data, report, items } = setup();
-    const id = await ended();
+    const { afterTurn, hold, sessions, data, report, items } = setup();
+    const id = await afterTurn();
     hold(id, 10);
     sessions.send({ session: id, text: "more" });
     await tick();
@@ -283,16 +282,16 @@ describe("a hold", () => {
   });
 
   test("ends when its agent's process ends, as its token is revoked", async () => {
-    const { ended, hold, data, report } = setup();
-    const id = await ended();
+    const { afterTurn, hold, data, report } = setup();
+    const id = await afterTurn();
     hold(id, 10);
     report({ type: "exited", code: 0, signal: null });
     expect(data(id)).toMatchObject({ state: "done", hold: null });
   });
 
   test("ends with no change to the directory when the server stops", async () => {
-    const { ended, hold, sessions, changes, clock } = setup();
-    const id = await ended();
+    const { afterTurn, hold, sessions, changes, clock } = setup();
+    const id = await afterTurn();
     hold(id, 10);
     const before = changes(id);
     await sessions.close();
@@ -303,7 +302,7 @@ describe("a hold", () => {
   test("after a restart, a held session whose turn ended takes that turn's state, with no new item", async () => {
     const clock = new TestClock();
     const first = setup({ clock });
-    const id = await first.ended();
+    const id = await first.afterTurn();
     first.hold(id, 10);
     const before = first.items(id);
     await first.sessions.close();
@@ -315,7 +314,7 @@ describe("a hold", () => {
   test("after a restart, a held session whose turn was cut is settled as interrupted, as before", async () => {
     const clock = new TestClock();
     const first = setup({ clock });
-    const id = await first.ended();
+    const id = await first.afterTurn();
     first.hold(id, 10);
     first.sessions.send({ session: id, text: "more" });
     await tick();
@@ -328,8 +327,8 @@ describe("a hold", () => {
 
 describe("a hold and the follow-up queue", () => {
   test("a hold neither drains the queue during a turn nor stops it draining when the turn ends as done", async () => {
-    const { ended, hold, sessions, data, report, last, clock } = setup();
-    const id = await ended();
+    const { afterTurn, hold, sessions, data, report, last, clock } = setup();
+    const id = await afterTurn();
     sessions.send({ session: id, text: "second" });
     await tick();
     hold(id, 10);
@@ -350,8 +349,8 @@ describe("a hold and the follow-up queue", () => {
   });
 
   test("a send to queue or to steer while only a hold keeps the session working starts a turn", async () => {
-    const { ended, hold, sessions, data, report, last } = setup();
-    const id = await ended();
+    const { afterTurn, hold, sessions, data, report, last } = setup();
+    const id = await afterTurn();
     hold(id, 10);
     sessions.send({ session: id, text: "queued", delivery: "queue" });
     await tick();

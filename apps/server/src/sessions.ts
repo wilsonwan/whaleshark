@@ -149,7 +149,6 @@ export interface SessionsOptions {
   idleCloseMs: number;
   maxQueued: number;
   clock?: SessionClock;
-  /** Whaleshark's tools, for the agents whose adapters take them. */
   tools?: SessionTools;
 }
 
@@ -200,8 +199,7 @@ interface Live {
   switching: boolean;
   closeAfterTurn: boolean;
   queue: QueuedEntry[];
-  /** Set by a tool of the adapter session `generation` opened; it ends when that one closes. */
-  hold?: SessionHold & { timer: unknown; generation: number };
+  hold?: SessionHold & { timer: unknown; adapterGeneration: number };
 }
 
 /**
@@ -1396,7 +1394,7 @@ export class Sessions implements ToolSessions {
     this.#options.directory.put({ kind: "session", id, data });
   }
 
-  /** Adds a `notice` item, after every version waiting in a running turn. */
+  /** Ordered after every version still waiting in a running turn. */
   addNotice(sessionId: string, text: string): void {
     const live = this.#get(sessionId);
     const next: SessionRecord = { ...live.record };
@@ -1421,7 +1419,7 @@ export class Sessions implements ToolSessions {
       () => this.#guard(() => this.#endHold(live)),
       hold.until - this.#clock.now(),
     );
-    live.hold = { ...hold, timer, generation: live.generation };
+    live.hold = { ...hold, timer, adapterGeneration: live.generation };
     this.#cancelIdle(live);
     this.#put(live);
     this.#options.log(`Held session ${sessionId} working until ${hold.until}`);
@@ -1431,10 +1429,11 @@ export class Sessions implements ToolSessions {
     return this.#sessions.get(sessionId)?.turn !== undefined;
   }
 
-  /** Ends the hold, if it is one the adapter session `generation` set when that is given. */
+  /** With `generation` given, ends only a hold that adapter session set. */
   #endHold(live: Live, generation?: number): void {
     const hold = live.hold;
-    if (hold === undefined || (generation !== undefined && hold.generation !== generation)) return;
+    if (hold === undefined || (generation !== undefined && hold.adapterGeneration !== generation))
+      return;
     this.#clock.clearTimeout(hold.timer);
     live.hold = undefined;
     if (this.#closed) return;
@@ -1443,7 +1442,6 @@ export class Sessions implements ToolSessions {
     if (live.adapter !== undefined && live.turn === undefined) this.#startIdle(live);
   }
 
-  /** Stops a held session with no turn: its agent closes, which ends what it started. */
   #stopHeld(live: Live): void {
     const hold = live.hold;
     if (hold === undefined) return;

@@ -87,7 +87,11 @@ async function startWithSink(): Promise<{ server: ServerProcess; url: string; po
 }
 
 /** Sends a message and waits until the session's newest agent message is a new one. */
-async function said(client: ProtocolClient, session: string, text: string): Promise<string> {
+async function sendAndWaitForReply(
+  client: ProtocolClient,
+  session: string,
+  text: string,
+): Promise<string> {
   const before = agentTexts(await timeline(client, session)).length;
   await client.client.call("sessions.send", { session, text });
   const start = Date.now();
@@ -139,10 +143,10 @@ async function sendWhenFree(client: ProtocolClient, session: string, text: strin
 }
 
 /** A session whose agent ran `tools-message`, and the token and pid its fake received. */
-async function messaged(client: ProtocolClient, project?: string) {
+async function startWithToolsMessage(client: ProtocolClient, project?: string) {
   const session = await startSession(client, "fake", project);
   expect(await turn(client, session, "tools-message")).toBe("done");
-  const received = sink.received().at(-1);
+  const received = sink.toolsMessages().at(-1);
   if (received === undefined) throw new Error("The fake received no tools");
   return { session, ...received };
 }
@@ -265,8 +269,8 @@ describe("the checks", () => {
     const { port, url } = await startWithSink();
     const client = await connect();
     const project = await addProject(client);
-    const first = await messaged(client, project);
-    const second = await messaged(client, project);
+    const first = await startWithToolsMessage(client, project);
+    const second = await startWithToolsMessage(client, project);
     expect(first.token).not.toBe(second.token);
     const live = json(first.token);
 
@@ -322,7 +326,7 @@ describe("the checks", () => {
   test("a body declared over 256 KiB gets 413 before it is read", async () => {
     const { port } = await startWithSink();
     const client = await connect();
-    const { token } = await messaged(client);
+    const { token } = await startWithToolsMessage(client);
     const socket = await opened("127.0.0.1", port);
     const answer = closed(socket);
     socket.write(
@@ -344,7 +348,7 @@ describe("the checks", () => {
   test("a body over 256 KiB gets 413 once 256 KiB was read, and its connection closes", async () => {
     const { port } = await startWithSink();
     const client = await connect();
-    const { token } = await messaged(client);
+    const { token } = await startWithToolsMessage(client);
     const socket = await opened("127.0.0.1", port);
     const answer = closed(socket);
     socket.write(
@@ -402,7 +406,7 @@ describe("the scripts", () => {
   test("tools-message lists the core and adds the message as a notice", async () => {
     await startWithSink();
     const client = await connect();
-    const { session } = await messaged(client);
+    const { session } = await startWithToolsMessage(client);
     const items = known(await timeline(client, session));
     expect(items.map((item) => item.kind)).toEqual(["user", "notice", "agent"]);
     expect(notices(items)).toEqual([toolsMessageText]);
@@ -415,9 +419,9 @@ describe("the scripts", () => {
     await startWithSink();
     const client = await connect();
     const session = await startSession(client);
-    const [found, listed, called] = (await said(client, session, "tools-find")).split(
-      /\n(?=Listed |test_lookup gave )/,
-    );
+    const [found, listed, called] = (
+      await sendAndWaitForReply(client, session, "tools-find")
+    ).split(/\n(?=Listed |test_lookup gave )/);
     const matches = [...(found ?? "").matchAll(/^(?:find_tools gave result: )?(\w+): /gm)].map(
       (match) => match[1],
     );
@@ -430,7 +434,7 @@ describe("the scripts", () => {
     await startWithSink();
     const client = await connect();
     const session = await startSession(client);
-    const text = await said(client, session, "tools-find-none");
+    const text = await sendAndWaitForReply(client, session, "tools-find-none");
     expect(text).toBe(`find_tools gave result: ${noMatchText}\nListed ${coreNames.join(", ")}.`);
   });
 
@@ -438,7 +442,7 @@ describe("the scripts", () => {
     await startWithSink();
     const client = await connect();
     const session = await startSession(client);
-    const lines = (await said(client, session, "tools-flood")).split("\n");
+    const lines = (await sendAndWaitForReply(client, session, "tools-flood")).split("\n");
     const outcomes = lines.slice(0, floodCalls).map((line) => line.replace(/^\d+: /, ""));
     const shown = `result: ${shownText}`;
     const tooMany = `tool error: ${tooManyNoticesText}`;
@@ -456,7 +460,7 @@ describe("the scripts", () => {
     await startWithSink();
     const client = await connect();
     const session = await startSession(client);
-    const text = await said(client, session, "tools-bad-input");
+    const text = await sendAndWaitForReply(client, session, "tools-bad-input");
     const lines = text.split("\n");
     expect(lines).toEqual([
       "tool error: The input does not fit the tool's schema at: text.",
@@ -472,18 +476,20 @@ describe("the scripts", () => {
     const client = await connect();
     const project = await addProject(client);
     const session = await startSession(client, "fake", project);
-    expect(await said(client, session, "tools-stale")).toBe("Kept the token.");
-    const [pid] = sink.received().map((each) => each.pid);
+    expect(await sendAndWaitForReply(client, session, "tools-stale")).toBe("Kept the token.");
+    const [pid] = sink.toolsMessages().map((each) => each.pid);
     await client.client.call("projects.setTrust", { project, trust: "untrusted" });
     await waitUntilGone(pid as number);
-    expect(await said(client, session, "tools-stale")).toBe("The kept token was refused with 401.");
+    expect(await sendAndWaitForReply(client, session, "tools-stale")).toBe(
+      "The kept token was refused with 401.",
+    );
   });
 
   test("five calls of the waiting tool at once: the fifth gets the error for too many running", async () => {
     await startWithSink();
     const client = await connect();
     const session = await startSession(client);
-    expect(await said(client, session, "tools-wait-five")).toBe(
+    expect(await sendAndWaitForReply(client, session, "tools-wait-five")).toBe(
       `The first to end gave tool error: ${tooManyRunningText}`,
     );
   });
@@ -508,7 +514,7 @@ describe("the scripts", () => {
     const { server } = await startWithSink();
     const client = await connect();
     const session = await startSession(client);
-    expect(await said(client, session, "tools-large")).toBe(
+    expect(await sendAndWaitForReply(client, session, "tools-large")).toBe(
       `test_large gave tool error: ${tooLargeText}`,
     );
     const lines = server
@@ -554,7 +560,7 @@ describe("the hold", () => {
     const client = await connect();
     const session = await startSession(client);
     const from = client.events.length;
-    expect(await said(client, session, "tools-hold")).toMatch(
+    expect(await sendAndWaitForReply(client, session, "tools-hold")).toMatch(
       /^keep_working gave result: The session is held working until \d\d:\d\d, local time\.$/,
     );
     const held = await entityData(client, "session", session);
@@ -581,7 +587,7 @@ describe("the hold", () => {
   test("a stop of a held session with no turn ends its agent's process and leaves it stopped, with no item", async () => {
     const { server } = await startWithSink();
     const client = await connect();
-    const { session, token, url } = await messaged(client);
+    const { session, token, url } = await startWithToolsMessage(client);
     const [pid] = agentPids(server, session);
     expect(await holdThrough(url, token)).toMatch(/^The session is held working until /);
     expect(await entityData(client, "session", session)).toMatchObject({ state: "working" });
@@ -603,7 +609,7 @@ describe("revoking", () => {
     const session = await startSession(client);
     expect(await turn(client, session, "tools-wait")).toBe("done");
     await waitForNotices(client, session, waitingText, 1);
-    const { token, url } = sink.received()[0] as { token: string; url: string };
+    const { token, url } = sink.toolsMessages()[0] as { token: string; url: string };
     await holdThrough(url, token);
     await client.client.call("sessions.stop", { session });
     const [ended] = await sink.waitFor(
@@ -635,7 +641,7 @@ describe("the token", () => {
   test("is found in no file, log, process argument or environment after tools-message", async () => {
     const { server } = await startWithSink();
     const client = await connect();
-    const { token, pid } = await messaged(client);
+    const { token, pid } = await startWithToolsMessage(client);
     const hash = createHash("sha256").update(token).digest();
     const needles = [
       Buffer.from(token),
@@ -665,7 +671,7 @@ describe("the largest messages", () => {
   test("a tools/list with every test tool loaded and the largest find_tools result each fit in 8 KiB; the largest notice fits an item", async () => {
     await startWithSink();
     const client = await connect();
-    const { session, token, url } = await messaged(client);
+    const { session, token, url } = await startWithToolsMessage(client);
     const { client: mcp } = await mcpClient(url, token);
     expect(mcp.getServerVersion()).toMatchObject({ name: serverName, version: serverApp.version });
     const found = await mcp.callTool({

@@ -1,6 +1,5 @@
 import type { SessionClock } from "../timeline.ts";
 
-/** Why the endpoint refused a request: a row of its checks. */
 export type RefusalReason =
   | "host"
   | "origin"
@@ -24,7 +23,7 @@ const reasonTexts: Record<RefusalReason, string> = {
 
 export const refusalLogMs = 60_000;
 
-/** Counts refused requests, and logs at most one line a minute that says how many and why. */
+/** Logs at most one line a minute, with the count per reason. */
 export class Refusals {
   #counts = new Map<RefusalReason, number>();
   #timer: unknown;

@@ -8,10 +8,7 @@ export const callsPerMinute = 60;
 export const refillMs = 1000;
 export const maxRunningCalls = 4;
 
-/**
- * At most 60 calls a minute: a bucket of 60 that refills one a second. `take` gives 0 when the
- * call may run, or the whole seconds to wait.
- */
+/** `take` gives 0 when the call may run, or the whole seconds to wait. */
 export class CallBucket {
   #tokens = callsPerMinute;
   #at: number;
@@ -31,7 +28,7 @@ export class CallBucket {
   }
 }
 
-/** A tool call that runs. Aborting it with a reason answers it with a tool error that gives the reason. */
+/** Aborting it with a reason answers it with a tool error that gives the reason. */
 export interface RunningCall {
   controller: AbortController;
   needsTurn: boolean;
@@ -40,17 +37,14 @@ export interface RunningCall {
   answered?: Promise<void>;
 }
 
-/** An MCP session made with a token. */
 export interface McpLink {
-  /** Hands a request that passed every check to the MCP library. */
+  /** Takes only a request that passed every endpoint check. */
   handle(req: IncomingMessage, res: ServerResponse, body: unknown): Promise<void>;
   /** Whether the agent initialised it, which gives it its id. */
   initialised(): boolean;
-  /** Ends the MCP session and its streams. */
   close(): Promise<void>;
 }
 
-/** What a live token gives: its session, its limits, its running calls and its MCP sessions. */
 export interface Grant {
   readonly session: string;
   readonly hash: Buffer;
@@ -65,10 +59,7 @@ function hashOf(token: string): Buffer {
   return createHash("sha256").update(token).digest();
 }
 
-/**
- * The live tokens, kept only as SHA-256 hashes in memory, at most one per session: one per open
- * adapter session, so never more than the sessions the server holds.
- */
+/** Live tokens are kept only as SHA-256 hashes in memory, at most one per session. */
 export class TokenStore {
   #byHash = new Map<string, Grant>();
   #bySession = new Map<string, Grant>();
@@ -105,7 +96,6 @@ export class TokenStore {
     return this.#bySession.get(session);
   }
 
-  /** Makes the grant's token unknown. */
   remove(grant: Grant): void {
     grant.revoked = true;
     const key = grant.hash.toString("hex");
@@ -113,7 +103,7 @@ export class TokenStore {
     if (this.#bySession.get(grant.session) === grant) this.#bySession.delete(grant.session);
   }
 
-  /** What the store holds, as it holds it: the hashes, in hex. */
+  /** Hex SHA-256 hashes. */
   contents(): string[] {
     return [...this.#byHash.keys()];
   }

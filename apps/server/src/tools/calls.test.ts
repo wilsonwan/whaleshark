@@ -60,8 +60,7 @@ function setup() {
 const errorOf = (result: CallResult) => ("error" in result ? result.error : undefined);
 const textOf = (result: CallResult) => ("text" in result ? result.text : undefined);
 
-/** Lets the calls that were started reach their handlers. */
-async function settled(): Promise<void> {
+async function letStartedCallsRun(): Promise<void> {
   for (let index = 0; index < 5; index++) await new Promise((resolve) => setImmediate(resolve));
 }
 
@@ -121,7 +120,7 @@ describe("the limits of a token", () => {
     const { call, grant } = setup();
     expect(maxRunningCalls).toBe(4);
     const running = Array.from({ length: 4 }, () => call("test_wait"));
-    await settled();
+    await letStartedCallsRun();
     expect(errorOf(await call("test_wait"))).toBe(tooManyRunningText);
     expect(errorOf(await call("show_message", { text: "Hi" }))).toBe(tooManyRunningText);
     endCalls(grant, agentClosedText);
@@ -131,7 +130,7 @@ describe("the limits of a token", () => {
   test("a call that ends frees its place", async () => {
     const { call, grant } = setup();
     const running = Array.from({ length: 4 }, () => call("test_wait"));
-    await settled();
+    await letStartedCallsRun();
     endCalls(grant, agentClosedText);
     expect((await Promise.all(running)).map(errorOf)).toEqual(Array(4).fill(agentClosedText));
     expect(textOf(await call("test_lookup"))).toBeDefined();
@@ -177,7 +176,7 @@ describe("a call", () => {
     expect(errorOf(await call("test_turn_wait"))).toBe(needsTurnText);
     turn.running = true;
     const during = call("test_turn_wait");
-    await settled();
+    await letStartedCallsRun();
     endCalls(grant, turnStoppedText);
     expect(errorOf(await during)).toBe(turnStoppedText);
   });
@@ -210,7 +209,7 @@ describe("a call", () => {
     const waiting = call("test_wait");
     const duringTurn = call("test_turn_wait");
     const dropped = call("test_wait", {}, connection.signal);
-    await settled();
+    await letStartedCallsRun();
     endCalls(grant, turnStoppedText, (running) => running.needsTurn);
     expect(errorOf(await duringTurn)).toBe(turnStoppedText);
     connection.abort();

@@ -38,7 +38,6 @@ export function invalidInputText(issues: readonly { path: readonly PropertyKey[]
   return `The input does not fit the tool's schema at: ${paths.join(", ")}.`;
 }
 
-/** How a call ended, as one log line says it. */
 type Ending = "ok" | "error" | "refused";
 
 export type CallResult = ToolOutcome | { unknownTool: string };
@@ -60,7 +59,7 @@ export interface ToolCallsOptions {
   log: (line: string) => void;
 }
 
-/** Runs tool calls within the limits of their token, with no knowledge of how they arrived. */
+/** Runs a call only within its token's rate and concurrency limits. */
 export class ToolCalls {
   #options: ToolCallsOptions;
 

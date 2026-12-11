@@ -1,6 +1,4 @@
 /**
- * Whaleshark's tools for agents: one catalogue, served over MCP by the tools endpoint.
- *
  * A later slice adds a tool by adding one entry, with its input schema, its handler, `core`,
  * `askFirst` and `needsTurn`, and the tests for that entry. It never adds a listener, a path, a
  * token or a way of loading: the endpoint, the session's token and `find_tools` serve every entry.
@@ -71,7 +69,7 @@ export interface ToolEntry<Input = unknown> {
   run(call: ToolCall<Input>): ToolOutcome | Promise<ToolOutcome>;
 }
 
-/** Keeps the input type of an entry while the catalogue holds entries of every input type. */
+/** Erases an entry's input type, so that entries of every input type share one catalogue. */
 export function defineTool<Input>(entry: ToolEntry<Input>): ToolEntry {
   return entry as unknown as ToolEntry;
 }
@@ -109,8 +107,7 @@ export function encodedBytes(value: unknown): number {
   return Buffer.byteLength(JSON.stringify(value));
 }
 
-/** The first node of a JSON Schema that is a string with no maximum length or an array with no maximum count. */
-function unboundedPart(schema: unknown, path: string): string | undefined {
+function unboundedProblem(schema: unknown, path: string): string | undefined {
   if (typeof schema !== "object" || schema === null) return undefined;
   const node = schema as Record<string, unknown>;
   const types = Array.isArray(node.type) ? node.type : [node.type];
@@ -123,7 +120,7 @@ function unboundedPart(schema: unknown, path: string): string | undefined {
   for (const [key, value] of Object.entries(node)) {
     const children = Array.isArray(value) ? value : [value];
     for (const [index, child] of children.entries()) {
-      const found = unboundedPart(
+      const found = unboundedProblem(
         child,
         Array.isArray(value) ? `${path}/${key}/${index}` : `${path}/${key}`,
       );
@@ -156,7 +153,7 @@ function entryProblem(entry: ToolEntry): string | undefined {
   if (schema.type !== "object") return "its input is not an object";
   if (encodedBytes(schema) > maxSchemaBytes)
     return `its input's JSON Schema is over ${maxSchemaBytes} bytes`;
-  const unbounded = unboundedPart(schema, "");
+  const unbounded = unboundedProblem(schema, "");
   return unbounded === undefined ? undefined : `in its input, ${unbounded}`;
 }
 
@@ -181,11 +178,9 @@ export function catalogueProblem(entries: readonly ToolEntry[]): string | undefi
   return undefined;
 }
 
-/** The tools served, checked: each entry by its name, with the core first and its listing ready. */
 export class Catalogue {
   readonly entries: ReadonlyMap<string, ToolEntry>;
   readonly core: readonly ToolEntry[];
-  /** The names of the tools whose `askFirst` is false. */
   readonly preAllowed: readonly string[];
   #listings: ReadonlyMap<string, ListedTool>;
 

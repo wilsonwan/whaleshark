@@ -25,7 +25,7 @@ import { FakeTools, toolScripts } from "./fake-tool-scripts.ts";
   each `mode` command. An agent given Whaleshark's tools first gets `tools`, with the endpoint's
   address and its token, before any turn. It ends when its input closes, so it never outlives the
   server. Given tools, it ends on SIGTERM too, and either way only once its tool calls still
-  running were answered, or after 1.5 seconds.
+  running were answered, or after `settleToolsMs`.
   Its arguments are the session's id, the mode it opens in, `trusted` or `untrusted`, and, when it
   was opened with one, the reference.
 */

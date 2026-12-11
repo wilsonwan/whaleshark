@@ -77,7 +77,7 @@ export interface ServerParts {
    */
   fail: (error: unknown) => void;
   processes: AgentProcessRecorder;
-  /** The tools endpoint, listening, for the handlers to serve the catalogue on. */
+  /** Must already be listening. */
   tools: Pick<ToolsEndpoint, "serve">;
 }
 
@@ -101,7 +101,7 @@ export interface HandlerOptions {
   checkCacheMs: number;
   environment: EnvironmentReader;
   dictation: DictationHandlerOptions;
-  /** The catalogue's entries, apart from `find_tools`. Checked here: an entry that breaks a rule stops the start. */
+  /** Excludes `find_tools`. An entry that breaks a catalogue rule fails the start. */
   tools: readonly ToolEntry[];
 }
 

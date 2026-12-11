@@ -431,7 +431,6 @@ export const testSetups: Record<string, ServerSetup> = {
     },
     hostName: systemHostName,
   },
-  // The same, with a catalogue entry that breaks the catalogue's rules.
   "bad-catalogue": {
     migrations,
     handlers: (parts) =>

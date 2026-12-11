@@ -31,16 +31,14 @@ function entry(fields: Partial<ToolEntry> = {}): ToolEntry {
   });
 }
 
-/** An entry whose input's JSON Schema is exactly `bytes` long. */
-function schemaOf(bytes: number): ToolEntry {
+function entryWithSchemaBytes(bytes: number): ToolEntry {
   const base = encodedBytes(
     listed(entry({ input: z.object({}).meta({ description: "" }) })).inputSchema,
   );
   return entry({ input: z.object({}).meta({ description: "d".repeat(bytes - base) }) });
 }
 
-/** `count` core entries whose `tools/list` answer, with nothing else, is exactly `bytes` long. */
-function coreOf(count: number, bytes: number): ToolEntry[] {
+function coreListingOfBytes(count: number, bytes: number): ToolEntry[] {
   const entries = Array.from({ length: count }, (_, index) =>
     entry({ name: `core_${index}`, core: true, description: "d" }),
   );
@@ -112,9 +110,11 @@ describe("the catalogue check", () => {
   });
 
   test("an input's JSON Schema is at most 4 KiB", () => {
-    expect(encodedBytes(listed(schemaOf(maxSchemaBytes)).inputSchema)).toBe(maxSchemaBytes);
-    expect(catalogueProblem([schemaOf(maxSchemaBytes)])).toBeUndefined();
-    expect(catalogueProblem([schemaOf(maxSchemaBytes + 1)])).toBe(
+    expect(encodedBytes(listed(entryWithSchemaBytes(maxSchemaBytes)).inputSchema)).toBe(
+      maxSchemaBytes,
+    );
+    expect(catalogueProblem([entryWithSchemaBytes(maxSchemaBytes)])).toBeUndefined();
+    expect(catalogueProblem([entryWithSchemaBytes(maxSchemaBytes + 1)])).toBe(
       "The tool sample_tool is not valid: its input's JSON Schema is over 4096 bytes",
     );
   });
@@ -152,9 +152,11 @@ describe("the catalogue check", () => {
   });
 
   test("the core's tools/list answer is at most 8 KiB", () => {
-    expect(encodedBytes({ tools: coreOf(3, maxCoreListBytes).map(listed) })).toBe(maxCoreListBytes);
-    expect(catalogueProblem(coreOf(3, maxCoreListBytes))).toBeUndefined();
-    expect(catalogueProblem(coreOf(3, maxCoreListBytes + 1))).toBe(
+    expect(encodedBytes({ tools: coreListingOfBytes(3, maxCoreListBytes).map(listed) })).toBe(
+      maxCoreListBytes,
+    );
+    expect(catalogueProblem(coreListingOfBytes(3, maxCoreListBytes))).toBeUndefined();
+    expect(catalogueProblem(coreListingOfBytes(3, maxCoreListBytes + 1))).toBe(
       "The catalogue's core lists in 8193 bytes, more than 8192",
     );
   });
