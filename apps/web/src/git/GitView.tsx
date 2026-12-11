@@ -8,7 +8,7 @@ import { ScrollArea } from "../ui/ScrollArea";
 import { ActionButton } from "./ActionButton";
 import { CommitBox } from "./CommitBox";
 import { FileLists } from "./FileLists";
-import { dropFocusRequest, registerFocusTarget, settleFocus } from "./focus";
+import { dropFocusRequest, focusPendingRequest, registerFocusTarget } from "./focus";
 import { GitDiff } from "./GitDiff";
 import { gitStoreFor } from "./holder";
 import {
@@ -61,7 +61,7 @@ function Actions({
     <div className="flex flex-wrap items-center gap-1.5 px-3 pt-2">
       <ActionButton
         label="Fetch"
-        hint="Fetch from the remote"
+        tooltip="Fetch from the remote"
         icon={<Download />}
         availability={fetchAvailability(moment)}
         busy={running === "fetch"}
@@ -69,7 +69,7 @@ function Actions({
       />
       <ActionButton
         label="Pull"
-        hint="Pull from the upstream"
+        tooltip="Pull from the upstream"
         icon={<ArrowDown />}
         availability={pullAvailability(repository, moment)}
         busy={running === "pull"}
@@ -77,7 +77,7 @@ function Actions({
       />
       <ActionButton
         label="Push"
-        hint="Push to the remote"
+        tooltip="Push to the remote"
         icon={<ArrowUp />}
         availability={pushAvailability(repository, moment)}
         busy={running === "push"}
@@ -85,7 +85,7 @@ function Actions({
       />
       <ActionButton
         label="Refresh"
-        hint="Read the status again"
+        tooltip="Read the status again"
         icon={<RefreshCw />}
         availability={writeAvailability(moment)}
         onClick={store.refresh}
@@ -184,7 +184,7 @@ function Body({
   const { status } = snapshot;
   const moment: Moment = { connected, running: snapshot.running !== null };
   const last =
-    status.kind === "shown" ? status.status : status.kind === "failed" ? status.last : null;
+    status.kind === "shown" ? status.status : status.kind === "failed" ? status.lastShown : null;
   if (!connected) {
     return (
       <>
@@ -223,7 +223,6 @@ function Body({
   );
 }
 
-/** The Git state of a session, for the tools pane's Git tab. */
 export function GitView({ session }: { session: Session }) {
   const source = useGitSource();
   const store = useMemo(() => gitStoreFor(source, session.id), [source, session.id]);
@@ -250,7 +249,7 @@ export function GitView({ session }: { session: Session }) {
       dropFocusRequest();
     };
   }, []);
-  useEffect(settleFocus);
+  useEffect(focusPendingRequest);
   return (
     <div ref={root} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none">
       <Body store={store} snapshot={snapshot} connected={connected} agent={agent} />

@@ -3,13 +3,6 @@ import { focusTarget, requestFocus } from "./focus";
 import { openedGit } from "./holder";
 import type { GitStore } from "./store";
 
-/*
-  The Git commands, which run outside React on the store of the session open in the centre. Each
-  shows the Git tab first. An action waits for the first read of the status, and then does what
-  its button would do, which is nothing when the button is disabled.
-*/
-
-/** The Git commands can run while a session is open. */
 export const gitCommandAvailable = () => openedGit() !== null;
 
 export const filesTarget = () => focusTarget("files");
@@ -28,10 +21,9 @@ export function showGitCommit() {
 export function refreshGit() {
   const opened = openedGit();
   if (!opened) return;
-  const shown = opened.store.isAttached();
+  const attachWillRead = !opened.store.isAttached();
   showToolsTab("git");
-  // A view that is not drawn yet reads the status as it is drawn.
-  if (shown) opened.store.refresh();
+  if (!attachWillRead) opened.store.refresh();
 }
 
 function runGitAction(act: (store: GitStore) => Promise<void>) {

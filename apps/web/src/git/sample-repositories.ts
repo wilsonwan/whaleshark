@@ -81,12 +81,6 @@ const conflictedFiles = (): MockFile[] => [
   { path: "docs/api.md", head: "# API\n", conflict: "deleted-by-them" },
 ];
 
-/**
-  One repository per session id, each on `main` with the upstream `origin/main` and one commit
-  ahead. The first has a merge in progress and two conflicted files. Every one holds staged,
-  changed and untracked files, a staged rename, a file staged and changed again, and a diff of
-  each kind.
-*/
 export function sampleGitRepositories(
   sessionIds: readonly string[],
 ): Record<string, MockRepositoryInit> {

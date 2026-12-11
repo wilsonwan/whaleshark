@@ -12,7 +12,6 @@ interface ToolsTabEntry {
   panel: (session: Session | null) => ReactNode;
 }
 
-/** The tabs of the tools pane, in order. A later tool is one more entry. */
 const toolsTabs: readonly ToolsTabEntry[] = [
   {
     value: "git",
@@ -28,10 +27,6 @@ const toolsTabs: readonly ToolsTabEntry[] = [
   },
 ];
 
-/**
-  The content of the tools pane: a tab list, and the chosen tab's panel for the session open in
-  the centre. A panel is drawn only while the pane is shown.
-*/
 export function ToolsPane({ session, shown }: { session: Session | null; shown: boolean }) {
   const source = useGitSource();
   const tab = useToolsTab();

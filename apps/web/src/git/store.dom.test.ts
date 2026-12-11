@@ -14,7 +14,6 @@ afterEach(() => {
 
 const head = "1".repeat(40);
 
-/** Lets every answer already given reach the store. */
 async function flush() {
   for (let turn = 0; turn < 10; turn++) await Promise.resolve();
 }
@@ -99,7 +98,7 @@ describe("the first read", () => {
     const { status } = store.getSnapshot();
     expect(status).toMatchObject({
       failure: { message: "Git is missing." },
-      last: { folder: expect.any(String) },
+      lastShown: { folder: expect.any(String) },
     });
   });
 

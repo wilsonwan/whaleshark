@@ -37,50 +37,42 @@ export type GitAction =
   | "pull"
   | "push";
 
-/** A call the source received, with what the view asked. */
 export type GitCall =
   | { action: "status" | "fetch" | "pull" | "push"; session: string; params: Record<string, never> }
   | { action: "diff"; session: string; params: DiffRequest }
   | { action: "stage" | "unstage"; session: string; params: PathsChange }
   | { action: "commit"; session: string; params: { message: string } };
 
-/** An answer to give instead of doing the action: the server's code and message. */
 export interface MockFailure {
   action: GitAction;
-  /** Only for calls about this session. */
   session?: string;
   code: string;
   message: string;
-  /** Give it for the next matching call only. */
   once?: boolean;
 }
 
-/** A call that waits for `release` before it acts and answers. */
 export type HeldCall = GitCall & { release: () => void };
 
 export interface MockGitOptions {
-  /** The repository of each session id. Null for a folder that is not in a repository. A session with no entry is not found. */
+  /** Null: the folder is not in a repository. No entry: the session is not found. */
   repositories: Readonly<Record<string, MockRepositoryInit | null>>;
   failures?: readonly MockFailure[];
-  /** Hold every call, or the calls of these actions, until released. */
   hold?: boolean | readonly GitAction[];
-  /** True unless the test says so. */
   connected?: boolean;
 }
 
 export interface MockGitSource extends GitSource {
-  /** Every call received, oldest first, in the order the view made them. */
+  /** Oldest first. */
   readonly calls: readonly GitCall[];
-  /** The calls held and not yet released, oldest first. */
+  /** Oldest first. */
   pending: () => readonly HeldCall[];
   setHold: (hold: boolean | readonly GitAction[]) => void;
-  /** Fails the matching calls from now on. The function it returns takes the failure away. */
+  /** Returns a function that takes the failure away. */
   fail: (failure: MockFailure) => () => void;
   /** A dropped connection answers the calls held with `connection_lost`. Connecting again gives a new number. */
   setConnected: (connected: boolean) => void;
-  /** Changes a session's repository as an agent or a terminal would. Throws for a session with none. */
+  /** Throws for a session with no repository. */
   edit: (session: string, change: (repository: MockRepository) => void) => void;
-  /** Makes each write answer with a `status` of null, or with the status again. */
   omitStatusAfterWrites: (omit: boolean) => void;
 }
 

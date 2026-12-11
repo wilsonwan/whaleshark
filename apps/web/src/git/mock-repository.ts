@@ -13,7 +13,6 @@ import type {
 export type GitOperation = NonNullable<GitRepository["operation"]>;
 export type GitConflictName = Extract<GitStatusEntry, { kind: "conflicted" }>["conflict"];
 
-/** A file the lines of which are not shown. `revision` tells two such versions apart. */
 export type HiddenVersion =
   | { hidden: "binary"; revision?: string }
   | {
@@ -25,10 +24,6 @@ export type HiddenVersion =
 
 export type FileVersion = string | HiddenVersion;
 
-/**
-  One path of a repository: what the HEAD, the index and the working folder hold, each absent when
-  the path is not there. A path with a `conflict` is conflicted whatever it holds.
-*/
 export interface MockFile {
   path: string;
   head?: FileVersion;
@@ -42,12 +37,10 @@ export interface MockUpstream {
   name: string;
   ahead?: number;
   behind?: number;
-  /** The upstream branch is no longer on the remote. */
   gone?: boolean;
 }
 
-/** What the status reports in place of what it counted, for a test of a long or odd listing. */
-export interface MockReport {
+export interface MockStatusOverrides {
   complete?: boolean;
   truncated?: boolean;
   unlisted?: number;
@@ -55,21 +48,16 @@ export interface MockReport {
 }
 
 export interface MockRepositoryInit {
-  /** The session's folder. The repository's root when absent. */
   folder?: string;
   root?: string;
-  /** Null for a detached HEAD. */
   branch?: string | null;
-  /** The HEAD commit's id, null on a branch with no commit yet. */
   head?: string | null;
   upstream?: MockUpstream | null;
-  /** The remote that fetch and push use, null for none. */
   remote?: string | null;
-  /** Commits on the remote that the branch's upstream does not hold until a fetch or a pull. */
   unfetched?: number;
   operation?: GitOperation | null;
   files?: readonly MockFile[];
-  report?: MockReport;
+  report?: MockStatusOverrides;
 }
 
 export interface MockRepository {
@@ -82,7 +70,7 @@ export interface MockRepository {
   unfetched: number;
   operation: GitOperation | null;
   files: MockFile[];
-  report: MockReport;
+  report: MockStatusOverrides;
 }
 
 export const sampleRoot = "/home/dev/code/whaleshark";
@@ -120,8 +108,7 @@ type Unstaged = Extract<GitStatusEntry, { kind: "changed" }>["unstaged"];
 
 interface Standing {
   file: MockFile;
-  /** The file this one was renamed from, when the index holds a rename. */
-  from?: MockFile;
+  renameSource?: MockFile;
   staged: Staged;
   unstaged: Unstaged;
   untracked: boolean;
@@ -172,7 +159,7 @@ function standings(repository: MockRepository): Standing[] {
     }
     const untracked = head === undefined && index === undefined && worktree !== undefined;
     if (staged === null && unstaged === null && !untracked) continue;
-    found.push({ file, ...(from ? { from } : {}), staged, unstaged, untracked });
+    found.push({ file, ...(from ? { renameSource: from } : {}), staged, unstaged, untracked });
   }
   return found;
 }
@@ -181,7 +168,7 @@ const byPath = (a: Standing, b: Standing) =>
   a.file.path < b.file.path ? -1 : a.file.path > b.file.path ? 1 : 0;
 
 function entryOf(standing: Standing): GitStatusEntry {
-  const { file, from, staged, unstaged, untracked } = standing;
+  const { file, renameSource, staged, unstaged, untracked } = standing;
   const submodule = file.submodule ?? false;
   if (file.conflict)
     return { kind: "conflicted", path: file.path, conflict: file.conflict, submodule };
@@ -191,7 +178,7 @@ function entryOf(standing: Standing): GitStatusEntry {
     path: file.path,
     staged,
     unstaged,
-    ...(from ? { oldPath: from.path } : {}),
+    ...(renameSource ? { oldPath: renameSource.path } : {}),
     submodule,
   };
 }

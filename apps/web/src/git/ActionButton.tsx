@@ -4,13 +4,9 @@ import { Button, type ButtonVariant } from "../ui/Button";
 import { Tooltip } from "../ui/Tooltip";
 import type { Availability } from "./model";
 
-/**
-  A button that does a Git action. When it cannot be pressed its tooltip says why, and it stays
-  in reach of the keyboard, so focus never leaves it as an action starts.
-*/
 export function ActionButton({
   label,
-  hint,
+  tooltip,
   icon,
   availability,
   busy = false,
@@ -18,17 +14,15 @@ export function ActionButton({
   onClick,
 }: {
   label: string;
-  /** The tooltip while the button can be pressed. */
-  hint: string;
+  tooltip: string;
   icon: ReactNode;
   availability: Availability;
-  /** True while the button's own action runs. */
   busy?: boolean;
   variant?: ButtonVariant;
   onClick: () => void;
 }) {
   return (
-    <Tooltip content={availability.enabled ? hint : availability.reason}>
+    <Tooltip content={availability.enabled ? tooltip : availability.reason}>
       <Button
         variant={variant}
         disabled={!availability.enabled}

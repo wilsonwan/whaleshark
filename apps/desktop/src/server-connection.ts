@@ -31,7 +31,6 @@ import {
 export const helloTimeoutMs = 10_000;
 /** A request with no reply within this long fails with `timeout`, unless the page asks for longer. */
 export const requestTimeoutMs = 30_000;
-/** The longest time limit the page may ask for one request. */
 export const maxRequestTimeoutMs = 600_000;
 
 /**

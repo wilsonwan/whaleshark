@@ -10,7 +10,6 @@ import { createMockGitSource, type MockGitOptions, type MockGitSource } from "..
 
 export const head = "1".repeat(40);
 
-/** A repository with a staged, a changed and an untracked file, a file in both, and a staged rename. */
 export const sampleFiles = (): MockFile[] => [
   {
     path: "src/app.ts",
@@ -44,10 +43,6 @@ export interface GitApp {
   sessions: MockSource;
 }
 
-/**
-  The app with two sessions, `s1` and `s2`, and a mock Git source, with no session open and the
-  tools pane hidden.
-*/
 export function startGit({
   repositories = { s1: repositoryOf(), s2: repositoryOf() },
   options = {},
@@ -77,7 +72,6 @@ export async function showGitTab() {
   });
 }
 
-/** Starts the app with session `s1` open and the Git tab shown. */
 export async function startOpen(...args: Parameters<typeof startGit>) {
   const app = startGit(...args);
   await openSession("s1");

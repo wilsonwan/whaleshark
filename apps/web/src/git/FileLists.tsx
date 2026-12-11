@@ -45,28 +45,28 @@ const letterColours: Record<Letter, string> = {
   "!": "text-error",
 };
 
-/** Where focus may go once an action has changed the lists, in the order it is tried. */
-type Wish = { row: string } | { firstOf: ListName } | "commit";
+type FocusCandidate = { row: string } | { firstOf: ListName } | "commit";
 
-/** What ends an action's wish for focus: its row or its whole list is no longer there. */
 type Gone = { row: string } | { list: ListName };
 
 interface Wanted {
   gone: Gone;
-  wishes: readonly Wish[];
+  candidates: readonly FocusCandidate[];
 }
 
 function rowElements(root: HTMLElement) {
   return [...root.querySelectorAll<HTMLElement>("[data-row-key]")];
 }
 
-function findWish(root: HTMLElement, wish: Wish): HTMLElement | null {
-  if (wish === "commit") return focusTarget("commit");
+function findCandidate(root: HTMLElement, candidate: FocusCandidate): HTMLElement | null {
+  if (candidate === "commit") return focusTarget("commit");
   const rows = rowElements(root);
-  if ("row" in wish) return rows.find((element) => element.dataset.rowKey === wish.row) ?? null;
+  if ("row" in candidate) {
+    return rows.find((element) => element.dataset.rowKey === candidate.row) ?? null;
+  }
   return (
     rows.find(
-      (element) => element.closest("[data-list]")?.getAttribute("data-list") === wish.firstOf,
+      (element) => element.closest("[data-list]")?.getAttribute("data-list") === candidate.firstOf,
     ) ?? null
   );
 }
@@ -128,7 +128,7 @@ function Row({
       onClick={onChoose}
       onFocus={onFocus}
       onKeyDown={onKeyDown}
-      // The key's click on release would choose the row it has just staged.
+      // Browsers click a button when Space is released, which would choose the row just staged.
       onKeyUp={(event) => {
         if (event.key === " ") event.preventDefault();
       }}
@@ -225,10 +225,6 @@ function FileList({
   );
 }
 
-/**
-  The lists of files. After an action takes a row away, focus goes to the row below it, or the
-  one above, or the row's new place in the other list, or the commit message.
-*/
 export function FileLists({
   store,
   snapshot,
@@ -248,8 +244,8 @@ export function FileLists({
     if (wanted === null || !root.current) return;
     setWanted(null);
     if (!isGone(root.current, wanted.gone)) return;
-    for (const wish of wanted.wishes) {
-      const element = findWish(root.current, wish);
+    for (const candidate of wanted.candidates) {
+      const element = findCandidate(root.current, candidate);
       if (element) {
         element.focus();
         return;
@@ -261,7 +257,7 @@ export function FileLists({
     const rows = lists[row.list];
     const at = rows.findIndex((candidate) => candidate.key === row.key);
     const there = row.list === "staged" ? "changes" : "staged";
-    const wishes: Wish[] = [
+    const candidates: FocusCandidate[] = [
       ...[rows[at + 1], rows[at - 1]].flatMap((neighbour) =>
         neighbour ? [{ row: neighbour.key }] : [],
       ),
@@ -269,17 +265,18 @@ export function FileLists({
       "commit",
     ];
     const done = row.list === "staged" ? store.unstage(row) : store.stage(row);
-    void done.then(() => setWanted({ gone: { row: row.key }, wishes }));
+    void done.then(() => setWanted({ gone: { row: row.key }, candidates }));
   };
   const actOnList = (list: "staged" | "changes") => {
-    const wishes: Wish[] = list === "changes" ? ["commit"] : [{ firstOf: "changes" }, "commit"];
+    const candidates: FocusCandidate[] =
+      list === "changes" ? ["commit"] : [{ firstOf: "changes" }, "commit"];
     const done = list === "staged" ? store.unstageAll() : store.stageAll();
-    void done.then(() => setWanted({ gone: { list }, wishes }));
+    void done.then(() => setWanted({ gone: { list }, candidates }));
   };
   const bulk = (list: "staged" | "changes") => (
     <ActionButton
       label={list === "staged" ? "Unstage all" : "Stage all"}
-      hint={
+      tooltip={
         list === "staged" ? "Unstage every staged file" : "Stage every changed file, listed or not"
       }
       icon={list === "staged" ? <Minus /> : <Plus />}

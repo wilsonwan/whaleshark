@@ -26,8 +26,8 @@ export function showControls(text: string): string {
 }
 
 /**
-  The text for places that hold plain text, such as a name or a tooltip: control characters as
-  visible codes, and bidirectional and zero-width characters as their code points, such as `U+202E`.
+  Control characters as visible codes, and bidirectional and zero-width characters as their code
+  points in brackets, such as `[U+202E]`.
 */
 export function plainText(text: string): string {
   let shown = "";
@@ -37,7 +37,6 @@ export function plainText(text: string): string {
   return shown;
 }
 
-/** A path split into its last part and the folder before it, which is empty for a top-level file. */
 export function splitPath(path: string): { name: string; folder: string } {
   const slash = path.lastIndexOf("/");
   return slash === -1

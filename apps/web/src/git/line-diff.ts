@@ -1,9 +1,9 @@
 import type { DiffLine, Hunk } from "@whaleshark/protocol";
 
-const contextLines = 3;
+const gitDefaultContextLines = 3;
 const maxTableCells = 4_000_000;
 
-/** The lines of a text, without their line breaks and without the empty line after a final one. */
+/** A final line break does not add an empty last line. */
 export function linesOf(text: string): string[] {
   if (text === "") return [];
   return (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n");
@@ -62,10 +62,6 @@ function middleChanges(before: readonly string[], after: readonly string[]): Dif
   return lines;
 }
 
-/**
-  The hunks that turn one text into another, with three lines of context as Git draws them.
-  Empty when the texts hold the same lines.
-*/
 export function hunksBetween(before: string, after: string): Hunk[] {
   const lines = lineChanges(linesOf(before), linesOf(after));
   const oldBefore: number[] = [];
@@ -81,8 +77,8 @@ export function hunksBetween(before: string, after: string): Hunk[] {
   const ranges: { start: number; end: number }[] = [];
   lines.forEach((line, index) => {
     if (line.kind === "context") return;
-    const start = Math.max(0, index - contextLines);
-    const end = Math.min(lines.length, index + contextLines + 1);
+    const start = Math.max(0, index - gitDefaultContextLines);
+    const end = Math.min(lines.length, index + gitDefaultContextLines + 1);
     const last = ranges.at(-1);
     if (last && start <= last.end) last.end = end;
     else ranges.push({ start, end });

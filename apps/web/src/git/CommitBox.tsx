@@ -1,7 +1,7 @@
 import { GitCommitHorizontal } from "lucide-react";
 import { useEffect, useRef, type KeyboardEvent } from "react";
 import { ActionButton } from "./ActionButton";
-import { registerFocusTarget, settleFocus } from "./focus";
+import { focusPendingRequest, registerFocusTarget } from "./focus";
 import { commitAvailability, type Moment } from "./model";
 import type { GitRepository } from "./source";
 import type { GitSnapshot, GitStore } from "./store";
@@ -20,7 +20,7 @@ export function CommitBox({
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     const stop = registerFocusTarget("commit", () => field.current);
-    settleFocus();
+    focusPendingRequest();
     return stop;
   }, []);
   const availability = commitAvailability(repository, snapshot.message, moment);
@@ -46,7 +46,7 @@ export function CommitBox({
       <div className="flex items-center gap-2">
         <ActionButton
           label="Commit"
-          hint="Commit the staged files"
+          tooltip="Commit the staged files"
           icon={<GitCommitHorizontal />}
           variant="primary"
           availability={availability}

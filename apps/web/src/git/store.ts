@@ -25,8 +25,7 @@ export type WriteAction = "stage" | "unstage" | "commit" | "fetch" | "pull" | "p
 export type StatusState =
   | { kind: "loading" }
   | { kind: "shown"; status: GitStatus }
-  /** `last` is the status shown before the read failed. */
-  | { kind: "failed"; failure: Failure; last: GitStatus | null };
+  | { kind: "failed"; failure: Failure; lastShown: GitStatus | null };
 
 export type DiffState =
   | { kind: "none" }
@@ -35,7 +34,7 @@ export type DiffState =
   | { kind: "no-change" }
   | { kind: "failed"; failure: Failure };
 
-/** The latest result or failure. A new `id` makes the same text announced again. */
+/** A new `id` makes a screen reader announce the same text again. */
 export interface NoticeLine {
   id: number;
   text: string;
@@ -44,21 +43,14 @@ export interface NoticeLine {
 
 export interface GitSnapshot {
   status: StatusState;
-  /** At most one write runs at a time. */
   running: WriteAction | null;
   notice: NoticeLine | null;
-  /** A commit's failure, shown below the message field. */
   commitFailure: NoticeLine | null;
-  /** The commit message, kept as the session's draft. */
   message: string;
   chosen: FileRow | null;
   diff: DiffState;
 }
 
-/**
-  The Git state of one session for as long as it is open: what its view shows, and the actions
-  that change it. It lives outside React so that commands can reach it.
-*/
 export interface GitStore {
   subscribe: (listener: () => void) => () => void;
   getSnapshot: () => GitSnapshot;
@@ -68,27 +60,23 @@ export interface GitStore {
   */
   attach: () => () => void;
   isAttached: () => boolean;
-  /** Tells the store whether the session's agent is running. A turn that ends reads the status. */
+  /** A turn that ends reads the status again. */
   observeSession: (agentRunning: boolean) => void;
   refresh: () => void;
   /** Reads the status again after a failed read, showing it as loading. */
   retry: () => void;
-  /** Resolves once the first read has ended, or at once if it has. */
   afterFirstRead: () => Promise<void>;
   setMessage: (text: string) => void;
-  /** Shows a row's diff, or none with null. */
   choose: (row: FileRow | null) => void;
   retryDiff: () => void;
   stage: (row: FileRow) => Promise<void>;
   unstage: (row: FileRow) => Promise<void>;
   stageAll: () => Promise<void>;
   unstageAll: () => Promise<void>;
-  /** Commits the message in the field. */
   commit: () => Promise<void>;
   fetch: () => Promise<void>;
   pull: () => Promise<void>;
   push: () => Promise<void>;
-  /** Ignores every answer that has not come yet. */
   dispose: () => void;
 }
 
@@ -112,13 +100,8 @@ export function createGitStore(source: GitSource, session: string): GitStore {
   let agentWasRunning: boolean | null = null;
   let connectionSeen: number | null = null;
 
-  /*
-    A status is applied only when it is newer than the last one applied. A read is stamped when
-    it is sent, a write when its answer arrives, so a read sent before a write's answer never
-    replaces that answer.
-  */
-  let stamps = 0;
-  let appliedStamp = 0;
+  let statusClock = 0;
+  let appliedStatusTime = 0;
   let reading = false;
   let readAgain = false;
   let diffStamps = 0;
@@ -173,7 +156,6 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     });
   }
 
-  /** Puts the chosen row's change in the patch, and returns the row whose diff is to be read. */
   function reconcileChosen(status: GitStatus, patch: Partial<GitSnapshot>): FileRow | null {
     const { chosen } = snapshot;
     if (!chosen) return null;
@@ -203,19 +185,23 @@ export function createGitStore(source: GitSource, session: string): GitStore {
   function startRead() {
     reading = true;
     readAgain = false;
-    const stamp = ++stamps;
+    const sentAt = ++statusClock;
     void source.status(session).then((outcome) => {
       reading = false;
       if (disposed) return;
-      if (stamp > appliedStamp) {
-        appliedStamp = stamp;
+      if (sentAt > appliedStatusTime) {
+        appliedStatusTime = sentAt;
         if (outcome.ok) {
           applyStatus(outcome.value);
         } else {
           const { status } = snapshot;
-          const last =
-            status.kind === "shown" ? status.status : status.kind === "failed" ? status.last : null;
-          set({ status: { kind: "failed", failure: outcome.failure, last } });
+          const lastShown =
+            status.kind === "shown"
+              ? status.status
+              : status.kind === "failed"
+                ? status.lastShown
+                : null;
+          set({ status: { kind: "failed", failure: outcome.failure, lastShown } });
         }
       }
       if (readAgain) startRead();
@@ -228,7 +214,6 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     else startRead();
   }
 
-  /** Runs a write and applies its answer. Gives null when the write is not sent. */
   async function write<T extends WriteResult>(
     action: WriteAction,
     allowed: boolean,
@@ -242,7 +227,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       ...(action === "commit" ? { commitFailure: null } : {}),
     });
     const outcome = await send();
-    const stamp = ++stamps;
+    const answeredAt = ++statusClock;
     if (disposed) return outcome;
     if (!outcome.ok) {
       const failure = noticeLine(outcome.failure.message, true);
@@ -264,7 +249,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       set(extra);
       requestRead();
     } else {
-      appliedStamp = stamp;
+      appliedStatusTime = answeredAt;
       applyStatus(status, extra);
     }
     return outcome;

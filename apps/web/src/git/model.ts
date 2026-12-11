@@ -54,18 +54,13 @@ const conflictWords: Readonly<Record<Conflicted["conflict"], string>> = {
   "deleted-by-them": "deleted by them",
 };
 
-/** One file in one list. A file staged and changed again has a row in Staged and one in Changes. */
 export interface FileRow {
-  /** Names the row among all lists: the same path in two lists has two keys. */
   key: string;
   list: ListName;
   path: string;
-  /** The path a staged rename or copy came from. */
   oldPath?: string;
   letter: Letter;
-  /** What changed, in words: "modified", "conflicted, both modified". */
   words: string;
-  /** Said in words for a conflicted row. */
   tooltip?: string;
 }
 
@@ -84,7 +79,6 @@ function row(list: ListName, path: string, change: Staged | Unstaged, oldPath?: 
   };
 }
 
-/** The three lists of a repository's status, each in the order the server listed its files. */
 export function fileLists(repository: GitRepository): FileLists {
   const conflicts: FileRow[] = [];
   const staged: FileRow[] = [];
@@ -117,12 +111,11 @@ export function fileLists(repository: GitRepository): FileLists {
   return { conflicts, staged, changes: [...changes, ...untracked] };
 }
 
-/** The paths to send to stage or unstage a row: a staged rename is unstaged with both its paths. */
+/** Git unstages a staged rename only when given both of its paths. */
 export function pathsOf(row: FileRow): readonly string[] {
   return row.list === "staged" && row.oldPath !== undefined ? [row.path, row.oldPath] : [row.path];
 }
 
-/** The row's name for people who do not see it: "src/app.ts, modified". */
 export function rowName(row: FileRow): string {
   const from = row.oldPath === undefined ? "" : ` from ${plainText(row.oldPath)}`;
   return `${plainText(row.path)}, ${row.words}${from}`;
@@ -130,12 +123,10 @@ export function rowName(row: FileRow): string {
 
 const grouped = (count: number) => count.toLocaleString("en-GB");
 
-/** A count that is a lower bound when Git's output was cut short: "5,231+". */
 function countText(count: number, complete: boolean) {
   return `${grouped(count)}${complete ? "" : "+"}`;
 }
 
-/** How many files a list holds, from the status's counts and not from the files listed. */
 export function listCount(repository: GitRepository, list: ListName): string {
   const { counts, complete } = repository;
   const count =
@@ -147,12 +138,10 @@ export function listCount(repository: GitRepository, list: ListName): string {
   return countText(count, complete);
 }
 
-/** What names a list for people who do not see it: "Staged, 3". */
 export function listLabel(repository: GitRepository, list: ListName): string {
   return `${listTitles[list]}, ${listCount(repository, list)}`;
 }
 
-/** True when the status holds no file at all, listed or not. */
 export function isClean(repository: GitRepository): boolean {
   const { counts } = repository;
   return (
@@ -197,7 +186,7 @@ export type Notice =
   | { kind: "truncated"; listed: number; total: string }
   | { kind: "unlisted"; count: number };
 
-/** What the view says about the status beside the files, in the order it says it. */
+/** In the order the view shows them. */
 export function notices(status: GitStatus, agentRunning: boolean): Notice[] {
   const found: Notice[] = [];
   if (agentRunning) found.push({ kind: "agent-working" });
@@ -241,16 +230,13 @@ export function noticeText(notice: Notice): string {
   }
 }
 
-/** Whether a button can be pressed now, or why not. */
 export type Availability = { enabled: true } | { enabled: false; reason: string };
 
 const enabled: Availability = { enabled: true };
 const refuse = (reason: string): Availability => ({ enabled: false, reason });
 
-/** What the view knows about the moment, apart from the status. */
 export interface Moment {
   connected: boolean;
-  /** A Git action of this view is running. */
   running: boolean;
 }
 
@@ -263,7 +249,6 @@ function momentRefusal({ connected, running }: Moment): Availability | undefined
   return undefined;
 }
 
-/** Stage and unstage, for a row or for a list. */
 export function writeAvailability(moment: Moment): Availability {
   return momentRefusal(moment) ?? enabled;
 }
@@ -319,7 +304,6 @@ export const fetchedText = "Fetched.";
 
 export const committedText = (commit: string) => `Committed ${shortId(commit)}.`;
 
-/** What a diff read shows. */
 export type DiffContent =
   | { kind: "lines"; hunks: readonly Hunk[]; added: number; removed: number; linesOmitted: number }
   | {
@@ -355,7 +339,6 @@ export const hiddenDiffText = {
   "not-utf8": "This file is not UTF-8 text, so its lines are not shown.",
 } as const;
 
-/** "+12 −3", or null when a count is not known. */
 export function lineCountsText(added: number | null, removed: number | null): string | null {
   return added === null || removed === null ? null : `+${grouped(added)} −${grouped(removed)}`;
 }

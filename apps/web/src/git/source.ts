@@ -12,9 +12,7 @@ export type { GitRepository, GitStatusEntry };
 export type GitDiff = GitDiffResult;
 
 export interface GitStatus {
-  /** The session's working folder. */
   folder: string;
-  /** Null when the folder is not inside a Git working tree. */
   repository: GitRepository | null;
 }
 
@@ -49,16 +47,12 @@ export interface PushResult extends WriteResult {
 }
 
 /**
-  Git for a session's working folder, one action per server method. A failure carries the
-  server's code and message, or the app's own message when no answer came. A failed write gives
-  no status: read it again.
+  A failure carries the server's code and message, or the app's own message when no answer came.
+  A failed write gives no status: read it again.
 */
 export interface GitSource {
   readonly sample: boolean;
-  /**
-    The connection actions go through: a number that changes each time the app connects, or null
-    while it is not connected. The mock source stays on one connection until a test changes it.
-  */
+  /** A number that changes each time the app connects, or null while it is not connected. */
   connection: () => number | null;
   subscribeConnection: (listener: () => void) => () => void;
   status: (session: string) => Promise<Outcome<GitStatus>>;
