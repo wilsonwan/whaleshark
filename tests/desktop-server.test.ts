@@ -43,7 +43,11 @@ describe("the desktop app and a real server", () => {
     server = await startListening(dataDir);
     const first = await live(desktop);
     expect(status(desktop).machine).toBe(machineName(hostname()));
-    expect(desktop.source.getState()).toEqual({ projects: [], sessions: [] });
+    expect(desktop.source.getState()).toEqual({
+      projects: [],
+      sessions: [],
+      settings: { defaultPermissionMode: "full-access", defaultProjectTrust: "ask" },
+    });
     const firstEpoch = desktop.source.cursor?.epoch;
 
     // The server stops with SIGTERM: not running, with the data kept.
@@ -53,7 +57,11 @@ describe("the desktop app and a real server", () => {
     expect(status(desktop).state).toMatchObject({ connectedBefore: true });
     expect(status(desktop).live).toBe(false);
     expect(status(desktop).machine).toBe(machineName(hostname()));
-    expect(desktop.source.getState()).toEqual({ projects: [], sessions: [] });
+    expect(desktop.source.getState()).toEqual({
+      projects: [],
+      sessions: [],
+      settings: { defaultPermissionMode: "full-access", defaultProjectTrust: "ask" },
+    });
 
     // A new server on the same folder: connected again, with a reset of a new epoch.
     server = await startListening(dataDir);
@@ -155,7 +163,12 @@ describe("projects through a real server", () => {
       result: { reset: true },
     });
     expect(source.getState()?.projects).toEqual([
-      { id: added.value.id, name: "Whale app", path: join(realHome, "code", "whale") },
+      {
+        id: added.value.id,
+        name: "Whale app",
+        path: join(realHome, "code", "whale"),
+        trust: "ask",
+      },
     ]);
   }, 60_000);
 });

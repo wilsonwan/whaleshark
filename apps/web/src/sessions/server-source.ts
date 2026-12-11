@@ -9,16 +9,19 @@ import type {
   SessionEntity,
   TimelineChanged,
 } from "@whaleshark/protocol";
+import { settingsEntityId } from "@whaleshark/protocol";
 import type {
   DesktopServer,
   RequestOutcome,
   ServerEventMessage,
   ServerState,
 } from "../desktop/server";
+import { requestClosedText, type Request, type SummaryKind } from "../requests/model";
 import type { TimelineItem } from "../timeline/model";
 import type {
   AgentState,
   ConnectionStatus,
+  MachineSettings,
   SessionSource,
   SourceChange,
   SourceState,
@@ -28,7 +31,7 @@ import type {
 } from "./data";
 import type { Project, Session, SessionState } from "./model";
 import { appFailures, checkName, checkPath, failed, ok, type Outcome } from "./project-actions";
-import { timelineItem } from "./server-items";
+import { requestDetails, timelineItem } from "./server-items";
 
 /*
   The source the desktop app uses: the server on this computer, reached through the desktop
@@ -40,8 +43,14 @@ import { timelineItem } from "./server-items";
 /** Why the session row actions fail: the server cannot do them yet. */
 export const noSessionsYet = "The server has no sessions yet";
 
-/** Why answering fails: the server asks no requests yet. */
-export const noRequestsYet = "The server asks no requests yet, so there is none to answer";
+export const noSecretsYet = "The server cannot take a secret yet, so this cannot be answered here";
+
+export const requestMissingText = "The details of this request could not be found.";
+
+export const requestUnshowableText = "This request needs a newer version of the app.";
+
+/** The most fetches of a request's details at once. */
+export const maxDetailFetches = 4;
 
 /** The wait before subscribing again after a subscription that failed on a live connection. */
 export const subscribeRetryMs = 5000;
@@ -67,6 +76,8 @@ const sessionStates: Readonly<Record<string, Exclude<SessionState, "needs-you">>
   error: "error",
 };
 
+const summaryKinds: readonly string[] = ["approval", "question", "trust"];
+
 const agentStates: Readonly<Record<string, AgentState>> = {
   ready: "ready",
   missing: "missing",
@@ -76,16 +87,27 @@ const agentStates: Readonly<Record<string, AgentState>> = {
 };
 
 function sessionOf({ id, data }: SessionEntity): Session {
-  return {
+  const fields = {
     id,
     project: data.project,
+    agent: data.agent,
+    mode: data.mode ?? null,
     title: "",
-    state: Object.hasOwn(sessionStates, data.state) ? sessionStates[data.state]! : "idle",
     unread: false,
     pinnedAt: null,
     snoozedUntil: null,
     archivedAt: null,
     lastActivity: data.lastActivity,
+  };
+  if (data.state === "needs-you") {
+    if (!data.request) return { ...fields, state: "working" };
+    const { id: request, kind, at, seq } = data.request;
+    const known = (summaryKinds.includes(kind) ? kind : "unknown") as SummaryKind;
+    return { ...fields, state: "needs-you", request: { id: request, kind: known, at, seq } };
+  }
+  return {
+    ...fields,
+    state: Object.hasOwn(sessionStates, data.state) ? sessionStates[data.state]! : "idle",
   };
 }
 
@@ -106,6 +128,10 @@ export function createServerSource(server: DesktopServer): ServerSource {
   let machines = new Map<string, MachineEntity>();
   let projects = new Map<string, Project>();
   let sessions = new Map<string, Session>();
+  let settings: MachineSettings | null = null;
+  const details = new Map<string, { request: string; result: Promise<Outcome<Request>> }>();
+  let fetching = 0;
+  const waiting: (() => void)[] = [];
   let data: SourceState | undefined;
   let live = false;
   let tooOld = false;
@@ -134,37 +160,52 @@ export function createServerSource(server: DesktopServer): ServerSource {
 
   const follows = new Map<string, Follow>();
 
-  function apply(entities: readonly Entity[]): Pick<SourceChange, "projects" | "sessions"> {
+  function apply(
+    entities: readonly Entity[],
+  ): Pick<SourceChange, "projects" | "sessions" | "settings"> {
     const changedProjects: Project[] = [];
     const changedSessions: Session[] = [];
+    let changedSettings: MachineSettings | undefined;
     for (const entity of entities) {
       if (entity.kind === "machine") machines.set(entity.id, entity);
       else if (entity.kind === "project") {
         const { name, path } = entity.data;
         // Only the fields the UI knows are kept.
         if (typeof name !== "string" || typeof path !== "string") continue;
-        const project = { id: entity.id, name, path };
+        const project = { id: entity.id, name, path, trust: entity.data.trust ?? null };
         const before = projects.get(project.id);
         projects.set(project.id, project);
-        if (before?.name !== name || before.path !== path) changedProjects.push(project);
+        if (JSON.stringify(before) !== JSON.stringify(project)) changedProjects.push(project);
       } else if (entity.kind === "session") {
         const session = sessionOf(entity);
         const before = sessions.get(session.id);
         sessions.set(session.id, session);
+        if (before?.request && before.request.id !== session.request?.id)
+          details.delete(session.id);
         if (JSON.stringify(before) !== JSON.stringify(session)) changedSessions.push(session);
+      } else if (entity.kind === "settings" && entity.id === settingsEntityId) {
+        const { defaultPermissionMode, defaultProjectTrust } = entity.data;
+        const next = { defaultPermissionMode, defaultProjectTrust };
+        if (JSON.stringify(settings) !== JSON.stringify(next)) changedSettings = next;
+        settings = next;
       }
     }
-    return { projects: changedProjects, sessions: changedSessions };
+    return {
+      projects: changedProjects,
+      sessions: changedSessions,
+      ...(changedSettings && { settings: changedSettings }),
+    };
   }
 
   function report(change: SourceChange, first: boolean) {
     const empty =
       change.projects.length === 0 &&
       change.sessions.length === 0 &&
+      change.settings === undefined &&
       change.removedProjects.length === 0 &&
       change.removedSessions.length === 0;
     if (!first && empty) return;
-    data = { projects: [...projects.values()], sessions: [...sessions.values()] };
+    data = { projects: [...projects.values()], sessions: [...sessions.values()], settings };
     for (const listener of dataListeners) listener(change);
   }
 
@@ -269,11 +310,13 @@ export function createServerSource(server: DesktopServer): ServerSource {
       held = [];
       if (outcome.outcome === "result" && outcome.connection === on) {
         const { result } = outcome;
-        const before = { projects, sessions };
+        const before = { projects, sessions, settings };
         if (result.reset) {
           machines = new Map();
           projects = new Map();
           sessions = new Map();
+          settings = null;
+          details.clear();
         }
         const changed = apply(result.entities);
         cursor = { epoch: result.epoch, seq: result.seq };
@@ -281,6 +324,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
         report(
           {
             ...changed,
+            ...(before.settings !== null && settings === null && { settings: null }),
             removedProjects: [...before.projects.keys()].filter((id) => !projects.has(id)),
             removedSessions: [...before.sessions.keys()].filter((id) => !sessions.has(id)),
           },
@@ -349,12 +393,69 @@ export function createServerSource(server: DesktopServer): ServerSource {
   ): Promise<Outcome<T>> {
     const outcome = await server.request(method, params);
     if (outcome.outcome === "result") return ok(value(outcome.result));
-    if (outcome.outcome === "error") return failed(outcome.message, outcome.code);
+    if (outcome.outcome === "error") {
+      return failed(
+        outcome.code === "request_closed" ? requestClosedText : outcome.message,
+        outcome.code,
+      );
+    }
     return failed(appFailures[outcome.reason]);
   }
 
-  async function startSession({ project, agent, text }: StartRequest): Promise<StartOutcome> {
-    const started = await call("sessions.start", { project, agent }, (result) => result.session.id);
+  async function turn<T>(run: () => Promise<T>): Promise<T> {
+    if (fetching >= maxDetailFetches) await new Promise<void>((resume) => waiting.push(resume));
+    else fetching++;
+    try {
+      return await run();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else fetching--;
+    }
+  }
+
+  async function fetchDetails(session: string, seq: number, request: string) {
+    const outcome = await turn(() =>
+      server.request("timeline.fetch", { session, before: seq + 1 }),
+    );
+    if (outcome.outcome === "error") {
+      return failed<Request>(
+        outcome.code === "request_closed" ? requestClosedText : outcome.message,
+        outcome.code,
+      );
+    }
+    if (outcome.outcome === "failure") return failed<Request>(appFailures[outcome.reason]);
+    const item = outcome.result.items.at(-1);
+    if (item?.kind !== "request" || item.request !== request) {
+      return failed<Request>(requestMissingText);
+    }
+    if (item.outcome !== "open") return failed<Request>(requestClosedText);
+    const shown = requestDetails(item.details);
+    return shown ? ok({ ...shown, id: request }) : failed<Request>(requestUnshowableText);
+  }
+
+  function requestDetailsOf(session: string, request: string): Promise<Outcome<Request>> {
+    const summary = sessions.get(session)?.request;
+    if (summary?.id !== request) return Promise.resolve(failed(requestClosedText));
+    const held = details.get(session);
+    if (held?.request === request) return held.result;
+    const entry = {
+      request,
+      result: fetchDetails(session, summary.seq, request).then((outcome) => {
+        if (!outcome.ok && details.get(session) === entry) details.delete(session);
+        return outcome;
+      }),
+    };
+    details.set(session, entry);
+    return entry.result;
+  }
+
+  async function startSession({ project, agent, text, mode }: StartRequest): Promise<StartOutcome> {
+    const started = await call(
+      "sessions.start",
+      mode === null ? { project, agent } : { project, agent, mode },
+      (result) => result.session.id,
+    );
     if (!started.ok) return { outcome: "not-started", failure: started.failure };
     const session = started.value;
     const sent = await call("sessions.send", { session, text }, () => undefined);
@@ -401,7 +502,22 @@ export function createServerSource(server: DesktopServer): ServerSource {
     markUnread: noSessions,
     send: (session, text) => call("sessions.send", { session, text }, () => undefined),
     stop: (session) => call("sessions.stop", { session }, () => undefined),
-    answer: () => Promise.reject(new Error(noRequestsYet)),
+    answer: (session, request, answer) => {
+      if (answer.kind === "secret") return Promise.resolve(failed(noSecretsYet));
+      const given =
+        answer.kind === "question"
+          ? {
+              kind: answer.kind,
+              answers: answer.answers?.map((one) => ({ ...one, chosen: [...one.chosen] })) ?? null,
+            }
+          : answer;
+      return call("sessions.answer", { session, request, answer: given }, () => undefined);
+    },
+    requestDetails: requestDetailsOf,
+    setMode: (session, mode) => call("sessions.setMode", { session, mode }, () => undefined),
+    setProjectTrust: (project, trust) =>
+      call("projects.setTrust", { project, trust }, () => undefined),
+    updateSettings: (change) => call("settings.update", change, () => undefined),
     fetchTimeline: async (session, before) => {
       const outcome = await server.request(
         "timeline.fetch",
@@ -444,8 +560,8 @@ export function createServerSource(server: DesktopServer): ServerSource {
       const invalid = checkPath(path);
       if (invalid) return Promise.resolve({ ok: false, failure: invalid });
       return call("projects.add", { path }, (result) => {
-        const { id, name, path: real } = result.project;
-        return { id, name, path: real };
+        const { id, name, path: real, trust } = result.project;
+        return { id, name, path: real, trust: trust ?? null };
       });
     },
     renameProject: (id, name) => {
@@ -455,12 +571,13 @@ export function createServerSource(server: DesktopServer): ServerSource {
     },
     listAgents: () =>
       call("agents.list", {}, ({ agents }) =>
-        agents.map(({ id, name, state, version, message }) => ({
+        agents.map(({ id, name, state, version, message, permissionModes }) => ({
           id,
           name,
           state: Object.hasOwn(agentStates, state) ? agentStates[state]! : "unknown",
           version,
           message,
+          modes: permissionModes ?? null,
         })),
       ),
     startSession,

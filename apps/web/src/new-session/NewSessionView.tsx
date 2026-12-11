@@ -1,8 +1,11 @@
 import { Fish, Folder } from "lucide-react";
+import { useState } from "react";
 import { commandById, runCommand } from "../commands/registry";
 import { messageText } from "../composer/Composer";
 import { clearFailure, useFailure } from "../composer/failures";
 import { composerColumn, MessageField, SendButton } from "../composer/MessageField";
+import { modeItems } from "../permissions/ModePicker";
+import { startingMode, type PermissionMode } from "../permissions/modes";
 import { useSource, useSourceState, type Agent } from "../sessions/data";
 import { Button } from "../ui/Button";
 import { KeyHint } from "../ui/KeyHint";
@@ -89,6 +92,16 @@ export function NewSessionView() {
   const project = startingProject(projects, rememberedProject);
   const agents = list.status === "listed" ? list.agents : [];
   const agent = startingAgent(agents, rememberedAgent);
+  const offered = agents.find((entry) => entry.id === agent)?.modes ?? [];
+  const [picked, setPicked] = useState<{ agent: string; mode: PermissionMode } | null>(null);
+  const starts = startingMode(
+    offered.map((entry) => entry.mode),
+    state?.settings?.defaultPermissionMode ?? null,
+  );
+  const mode =
+    picked?.agent === agent && offered.some((entry) => entry.mode === picked.mode)
+      ? picked.mode
+      : starts;
   const message = messageText(draft);
   const canStart = message !== "" && project !== null && agent !== null && !starting;
   const unavailable = list.status === "listed" ? agents[0]?.message : undefined;
@@ -96,7 +109,7 @@ export function NewSessionView() {
   const send = () => {
     if (!canStart) return;
     clearFailure(newSessionKey);
-    void startNewSession(source, { project, agent, text: message }).then((outcome) => {
+    void startNewSession(source, { project, agent, text: message, mode }).then((outcome) => {
       if (outcome?.outcome === "not-started") reload();
     });
   };
@@ -146,9 +159,22 @@ export function NewSessionView() {
               <AgentPicker
                 list={list}
                 chosen={agent}
-                onChoose={(id) => remember({ agent: id })}
+                onChoose={(id) => {
+                  setPicked(null);
+                  remember({ agent: id });
+                }}
                 onRetry={reload}
               />
+              {agent !== null && mode !== null ? (
+                <div className="@container w-56 max-w-full min-w-0">
+                  <Select
+                    aria-label="Permission mode"
+                    items={modeItems(offered)}
+                    value={mode}
+                    onValueChange={(next) => setPicked({ agent, mode: next })}
+                  />
+                </div>
+              ) : null}
             </div>
           )}
         </div>

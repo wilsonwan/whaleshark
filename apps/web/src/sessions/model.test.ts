@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 import { hour, minute, needing, session, T0 } from "../test/sessions";
 import { arrange, byLastActivity, placement, type Session } from "./model";
-import { trustRequest } from "../test/requests";
 
 const ids = (sessions: readonly Session[]) => sessions.map((entry) => entry.id);
 
@@ -108,11 +107,12 @@ describe("ordering", () => {
 describe("types", () => {
   test("a needs you session without a request, and a request on another state, do not compile", () => {
     const base = session("a");
+    const summary = { id: "r1", kind: "trust", at: T0, seq: 1 } as const;
     // @ts-expect-error A session that needs the user must have its request.
     const missing: Session = { ...base, state: "needs-you" };
     // @ts-expect-error No other state may have a request.
-    const extra: Session = { ...base, state: "working", request: { ...trustRequest(), at: T0 } };
-    const valid: Session = { ...base, state: "needs-you", request: { ...trustRequest(), at: T0 } };
+    const extra: Session = { ...base, state: "working", request: summary };
+    const valid: Session = { ...base, state: "needs-you", request: summary };
     expect([missing, extra, valid]).toHaveLength(3);
   });
 });

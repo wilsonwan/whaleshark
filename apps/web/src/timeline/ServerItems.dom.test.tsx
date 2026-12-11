@@ -1,6 +1,8 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vite-plus/test";
+import { itemExamples, timelineItemSchema } from "@whaleshark/protocol";
+import { timelineItem } from "../sessions/server-items";
 import { lockfileLines, addedFile } from "../sessions/sample-tools";
 import { T0 } from "../test/sessions";
 import { toolItem } from "../test/timeline";
@@ -125,5 +127,23 @@ describe("what the server cut to fit", () => {
     unmount();
     draw(toolItem(1, { kind: "edit", changes: [change], changesOmitted: 1 }));
     expect(screen.getByText("1 more file not shown")).toBeTruthy();
+  });
+});
+
+describe("items from the server that were once unknown", () => {
+  const items = itemExamples.map((item) => timelineItem(timelineItemSchema.parse(item)));
+
+  test("a request item shows as a request line, not as unknown", () => {
+    const request = items.find((item) => item.kind === "request" && item.outcome === "open")!;
+    draw(request);
+    expect(screen.queryByText("This item needs a newer version of the app.")).toBeNull();
+    expect(screen.getByText("Waiting for you")).toBeTruthy();
+  });
+
+  test("a declined tool shows as declined", () => {
+    const tool = items.find((item) => item.kind === "tool" && item.status === "declined")!;
+    draw(tool);
+    expect(screen.queryByText("This item needs a newer version of the app.")).toBeNull();
+    expect(document.querySelector('[data-status="declined"]')).not.toBeNull();
   });
 });

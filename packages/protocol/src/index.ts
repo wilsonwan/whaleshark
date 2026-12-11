@@ -5,6 +5,7 @@ export * from "./directory.ts";
 export * from "./examples.ts";
 export * from "./folders.ts";
 export * from "./frame.ts";
+export * from "./git.ts";
 export * from "./messages.ts";
 export * from "./methods.ts";
 export * from "./paths.ts";
