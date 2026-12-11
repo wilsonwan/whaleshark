@@ -423,6 +423,24 @@ describe("what a search refuses", () => {
     expect((await failure(h.search("x"))).code).toBe(errorCode.gitFailed);
   });
 
+  test("a regular expression Git refuses after a warning is still not valid", async () => {
+    const h = harness({
+      environment: (base, root) => {
+        writeGitWrapper(
+          join(root, "bin"),
+          base,
+          `case "$*" in *grep*) echo "warning: a line before Git's own" >&2;; esac`,
+        );
+        return { ...base, PATH: pathWith(base, join(root, "bin")) };
+      },
+    });
+    h.write("a.txt", "a(b\n");
+    expect(await failure(h.search("a(b", { regex: true }))).toEqual({
+      code: errorCode.invalidParams,
+      message: "The regular expression is not valid.",
+    });
+  });
+
   test("a folder Git reports as dubious ownership is git_failed, not a plain folder", async () => {
     const h = harness({
       environment: (base, root) => {

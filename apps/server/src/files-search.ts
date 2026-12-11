@@ -89,7 +89,7 @@ async function grepFolder(
     if (
       params.regex === true &&
       output.code === 128 &&
-      output.stderr.startsWith("fatal: -e option")
+      lastFatalLine(output.stderr)?.startsWith("fatal: -e option")
     ) {
       throw new MethodError(errorCode.invalidParams, "The regular expression is not valid.");
     }
@@ -103,6 +103,10 @@ async function grepFolder(
     caseSensitive: params.caseSensitive === true,
   });
   return { files: found.files, complete: found.complete && !output.cut, skipped: found.skipped };
+}
+
+function lastFatalLine(stderr: string): string | undefined {
+  return stderr.split("\n").findLast((line) => line.startsWith("fatal:"));
 }
 
 async function runGit(
