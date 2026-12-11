@@ -567,7 +567,7 @@ A session's state lives in the directory, and its items in its timeline: they ar
 
 ## Git
 
-`git.status` and `git.diff` read where a working folder stands in Git. Neither changes anything in the folder or in the repository.
+`git.status` and `git.diff` read where a working folder stands in Git, and change nothing in the folder or in the repository. `git.stage`, `git.unstage`, `git.commit`, `git.fetch`, `git.pull` and `git.push` change it, one write at a time per repository, and each returns the status after it.
 
 ### The target
 
@@ -660,27 +660,86 @@ The result has:
 - The schema rejects a diff whose hunks hold more than 20,000 lines in all, or a line longer than 10,000 characters, counted as code points. The largest result is under 8 MiB encoded, and fits one frame.
 - A submodule gives Git's one-line summary of its commit change, as text. A conflicted file has no staged hunks; its unstaged diff is Git's combined diff, where a line added or removed against either side counts as added or removed.
 
+### Writes
+
+| Method        | Params                                                                                                                | Result                                                                             |
+| ------------- | --------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `git.stage`   | `target`, and either `paths` (1 to 1,000 paths by the rules in [Paths](#paths), none twice) or `all: true`. Not both. | `status`                                                                           |
+| `git.unstage` | The same as `git.stage`.                                                                                              | `status`                                                                           |
+| `git.commit`  | `target`, and `message`: 1 to 20,000 characters, counted as code points, once trimmed at both ends.                   | `commit`, the new commit's id, 40 or 64 lowercase hex characters, and `status`.    |
+| `git.fetch`   | `target`                                                                                                              | `status`                                                                           |
+| `git.pull`    | `target`                                                                                                              | `updated`, `true` when the branch moved, and `status`.                             |
+| `git.push`    | `target`                                                                                                              | `remote` and `branch`, where it pushed, each at most 200 characters, and `status`. |
+
+- **One write at a time per repository.** The repository is its own Git folder, as `git rev-parse --absolute-git-dir` gives it. Two sessions in one folder share it, and two worktrees of one repository do not. A write that finds another write running in the same repository fails at once with `git_busy`. It is refused, not queued. Reads (`git.status` and `git.diff`) never wait for a write. An agent's own Git commands are not stopped or waited for: when an agent holds Git's index lock, Git fails and the method gives `git_failed` with Git's reason.
+- **`status`.** Every write returns the repository's status after it, as `git.status` gives it. The server reads it after the write ends, within the write's own time limit. When the write succeeded but the status could not be read in time, the result still succeeds with `status` `null`, and the client asks again. A write that fails gives only its error, and the client asks for the status.
+- **Hooks run.** `pre-commit`, `prepare-commit-msg`, `commit-msg`, `post-commit`, `post-merge` and `pre-push` run as the user configured them. A commit's hooks get empty input.
+- **Signing** follows the user's configuration. The server adds and removes nothing.
+- **No prompt.** Git and `ssh` never ask for a credential, a passphrase or a host key. A sign-in that needs one fails with `authentication_failed`. Whaleshark never stores a password or a passphrase.
+
+Before it runs Git, a write checks what it needs from a status read in the same call. A check that fails gives its own code, and nothing is run:
+
+| Check                                               | `code`                  | Message                                                                                                                              |
+| --------------------------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| The folder is in a repository                       | `not_a_repository`      | "This folder is not in a Git repository."                                                                                            |
+| No operation is in progress, for commit, pull, push | `operation_in_progress` | "A merge is in progress, so this is not done here. Finish or abort it in a terminal, or ask the agent to." with the operation's name |
+| The HEAD is on a branch, for pull and push          | `no_branch`             | "HEAD is not on a branch, so there is nothing to pull or push."                                                                      |
+| Something is staged, for commit                     | `nothing_to_commit`     | "Nothing is staged. Stage files first."                                                                                              |
+| No file is conflicted, for commit                   | `operation_in_progress` | "Some files are in conflict. Resolve and stage them first."                                                                          |
+| The branch has an upstream, for pull                | `no_upstream`           | "This branch has no upstream, so there is nothing to pull. Push it first."                                                           |
+| The repository has a remote, for fetch and push     | `no_remote`             | "This repository has no remote."                                                                                                     |
+
+Stage and unstage are allowed during an operation: staging a conflicted file is how Git marks it resolved.
+
+| Method                     | Git                                                                                                                                                                                                                                                  | Time limit  |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| `git.stage` with `paths`   | `git add --all --pathspec-from-file=- --pathspec-file-nul`, the paths NUL-separated on its input. A deleted file's deletion is staged, and an untracked file is added.                                                                               | 60 seconds  |
+| `git.stage` with `all`     | `git add --all`, run from the repository's top-level folder, so it takes every change in the repository, untracked files included.                                                                                                                   | 60 seconds  |
+| `git.unstage` with `paths` | `git reset -q --pathspec-from-file=- --pathspec-file-nul`, the paths NUL-separated on its input. The paths go back to what the HEAD holds, and the files in the working folder are left alone. On a branch with no commit yet, they leave the index. | 60 seconds  |
+| `git.unstage` with `all`   | `git reset -q -- .`, run from the repository's top-level folder: the same for every staged path. A merge or another operation in progress stays in progress.                                                                                         | 60 seconds  |
+| `git.commit`               | `git commit --cleanup=whitespace --file=-`, the message on its input, so a line that starts with `#` is kept and no editor opens. The id is read with `git rev-parse HEAD` after Git ends.                                                           | 300 seconds |
+| `git.fetch`                | `git fetch --no-write-fetch-head <remote>`, with the remote's own configured refspecs.                                                                                                                                                               | 120 seconds |
+| `git.pull`                 | `git pull --ff-only --no-rebase --no-autostash`.                                                                                                                                                                                                     | 120 seconds |
+| `git.push`                 | `git -c remote.<remote>.mirror=false push --porcelain <remote> refs/heads/<branch>:refs/heads/<branch>`, with `--set-upstream` when the branch has no upstream yet.                                                                                  | 120 seconds |
+
+- **Paths** travel on Git's input, never on its command line, so 1,000 long paths fit. A path that Git does not know and that matches nothing fails with `git_failed` with Git's reason, and nothing is staged. A path that names a folder holding a change fails with `not_found`, because Git would take every change in the folder. A staged rename is unstaged by naming both its paths. A path Git ignores is never staged, and `all` never stages an ignored file.
+- **The message** is trimmed at both ends; an empty one fails with `invalid_params`, "Write a commit message first." The server never generates, changes or adds to it: no trailer, no footer, no co-author line. What is committed is what is staged. There is no "commit all".
+- **Remote for fetch and push.** The current branch's remote (`branch.<name>.remote`); else `origin` when it exists; else the only remote; else `no_remote`. Push looks at `branch.<name>.pushRemote` and `remote.pushDefault` first when they are set.
+- **Push** sends the current branch to the branch of the same name, even when its upstream has another name. It is never forced, with no `--force`, no `+` and no `--force-with-lease`, and it sets a missing upstream. Tags follow the user's configuration.
+- **Pull** is fast-forward only. It never makes a merge commit, never rebases and never stashes, whatever `pull.rebase`, `pull.ff` or `rebase.autoStash` say, and a pull that cannot fast-forward changes nothing. When it fails and the branch is both ahead and behind its upstream, it gives `diverged`. `updated` compares the HEAD before and after.
+- **A failing hook** makes no commit, and the staged files stay staged. The message ends with the hook's last output line.
+
 ### Errors
 
-| `code`             | When                                                                                                                                                                              |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `git_unavailable`  | Git cannot be started, is older than 2.34.0, or its version cannot be read. The message says which, and names the version found.                                                  |
-| `not_a_repository` | A method other than `git.status` was called on a folder that is not in a Git working tree.                                                                                        |
-| `git_busy`         | The server already holds 64 Git commands waiting to run. The client tries again in a moment.                                                                                      |
-| `git_failed`       | Git ran and failed for a reason with no code of its own, such as a repository owned by another user. The message is Git's reason, with any credential in a URL replaced by `***`. |
+| `code`                  | When                                                                                                                                                                                                                                       |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `git_unavailable`       | Git cannot be started, is older than 2.34.0, or its version cannot be read. The message says which, and names the version found.                                                                                                           |
+| `not_a_repository`      | A method other than `git.status` was called on a folder that is not in a Git working tree.                                                                                                                                                 |
+| `git_busy`              | The server already holds 64 Git commands waiting to run, so the client tries again in a moment. Or another write is running in the same repository: "Another Git action is running in this folder. Try again when it ends."                |
+| `git_failed`            | Git ran and failed for a reason with no code of its own, such as a repository owned by another user. The message is Git's reason, with any credential in a URL replaced by `***`. For a write, every URL is replaced by "the remote".      |
+| `operation_in_progress` | A merge, rebase, cherry-pick, revert or bisect is in progress, or files are conflicted, for a write that cannot run then.                                                                                                                  |
+| `no_branch`             | The HEAD is detached, for pull and push.                                                                                                                                                                                                   |
+| `nothing_to_commit`     | Nothing is staged.                                                                                                                                                                                                                         |
+| `no_upstream`           | The branch has no upstream, for pull.                                                                                                                                                                                                      |
+| `no_remote`             | No remote can be chosen, for fetch and push. With several remotes and none chosen, the message says to set the branch's upstream in a terminal.                                                                                            |
+| `hook_failed`           | A hook stopped the commit or the push. The message ends with the hook's last output line.                                                                                                                                                  |
+| `signing_failed`        | The commit could not be signed.                                                                                                                                                                                                            |
+| `diverged`              | The pull could not fast-forward because the branch and its upstream each gained commits. The message names both.                                                                                                                           |
+| `rejected`              | The remote refused the push, because it has commits the branch lacks, or by its own rule. The message holds up to 10 of the remote's `remote:` lines, each cut to 200 characters with control characters removed, 2,000 characters in all. |
+| `authentication_failed` | Git could not sign in to the remote, or the remote's SSH host key is not trusted on this machine.                                                                                                                                          |
 
 The existing codes apply to these methods too:
 
-| `code`              | When                                                                                                                                             |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `invalid_params`    | The params do not match the schema: a target with both or neither of its ids, a path that breaks the rules, or `oldPath` on the `unstaged` side. |
-| `not_found`         | The project, the session or the folder does not exist, or an untracked file is not one Git lists.                                                |
-| `permission_denied` | The server cannot enter the folder.                                                                                                              |
-| `timed_out`         | Git did not answer within 30 seconds of the request's arrival.                                                                                   |
-| `too_large`         | The reply would not fit in one frame.                                                                                                            |
-| `internal`          | The method failed in the server.                                                                                                                 |
+| `code`              | When                                                                                                                                                                    |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `invalid_params`    | The params do not match the schema: a target with both or neither of its ids, a path that breaks the rules, or `oldPath` on the `unstaged` side.                        |
+| `not_found`         | The project, the session or the folder does not exist, or an untracked file is not one Git lists. For a stage or an unstage, a path names a folder that holds a change. |
+| `permission_denied` | The server cannot enter the folder.                                                                                                                                     |
+| `timed_out`         | Git did not answer within 30 seconds of the request's arrival, or a write did not end within its time limit, above.                                                     |
+| `too_large`         | The reply would not fit in one frame. For a stage or an unstage of `paths`, the status passed 32 MiB, so the paths cannot be checked.                                   |
+| `internal`          | The method failed in the server.                                                                                                                                        |
 
-No message holds a path or anything else the client sent.
+No message holds a path, a URL or anything the client sent beyond the names stated: a branch, an upstream and a remote, each cut to 200 characters. The `timed_out` message of a write says how long its limit was and, for a commit and a push, that the action may have happened.
 
 ### Newer values
 

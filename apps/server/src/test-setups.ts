@@ -127,6 +127,12 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => ({
   "timeline.unsubscribe": noSessions,
   "git.status": noProjects,
   "git.diff": noProjects,
+  "git.stage": noProjects,
+  "git.unstage": noProjects,
+  "git.commit": noProjects,
+  "git.fetch": noProjects,
+  "git.pull": noProjects,
+  "git.push": noProjects,
 });
 
 const [first] = migrations;

@@ -92,6 +92,10 @@ export const gitStatusEntrySchema = z.discriminatedUnion("kind", [
 
 export type GitStatusEntry = z.output<typeof gitStatusEntrySchema>;
 
+export const gitCommitIdSchema = z
+  .string()
+  .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "expected a commit id");
+
 export const gitUpstreamSchema = z
   .object({
     name: boundedText(maxPathLength),
@@ -114,10 +118,7 @@ export const gitRepositorySchema = z.object({
   /** Null when the HEAD is detached. */
   branch: boundedText(maxPathLength).nullable(),
   /** Null on a branch with no commit yet. */
-  head: z
-    .string()
-    .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "expected a commit id")
-    .nullable(),
+  head: gitCommitIdSchema.nullable(),
   upstream: gitUpstreamSchema.nullable(),
   operation: z.enum(gitOperations).nullable(),
   /** Conflicted first, then changed with something staged, then other changed, then untracked. */
@@ -224,3 +225,61 @@ export const gitDiffResultSchema = z
   });
 
 export type GitDiffResult = z.output<typeof gitDiffResultSchema>;
+
+export const maxGitWritePaths = 1000;
+/** In characters, once trimmed at both ends. */
+export const maxGitCommitMessageLength = 20_000;
+/** In characters. */
+export const maxGitNameLength = 200;
+
+const distinctPaths = z
+  .array(gitPathSchema)
+  .min(1)
+  .max(maxGitWritePaths)
+  .refine((paths) => new Set(paths).size === paths.length, "expected no path twice");
+
+export const gitPathsParamsSchema = z.union([
+  z.object({ target: gitTargetSchema, paths: distinctPaths, all: z.never().optional() }),
+  z.object({ target: gitTargetSchema, all: z.literal(true), paths: z.never().optional() }),
+]);
+
+/** The status after the write, or null when it could not be read in time after a write that succeeded. */
+const statusAfterWrite = gitStatusResultSchema.nullable();
+
+export const gitWriteResultSchema = z.object({ status: statusAfterWrite });
+
+export const gitCommitParamsSchema = z.object({
+  target: gitTargetSchema,
+  /** Trimmed at both ends before it is checked. */
+  message: z
+    .string()
+    .transform((message) => message.trim())
+    .pipe(
+      z
+        .string()
+        .refine((message) => message !== "", "Write a commit message first.")
+        .refine(
+          (message) => !longerThan(message, maxGitCommitMessageLength),
+          `expected at most ${maxGitCommitMessageLength} characters`,
+        ),
+    ),
+});
+
+export const gitCommitResultSchema = z.object({
+  commit: gitCommitIdSchema,
+  status: statusAfterWrite,
+});
+
+export const gitTargetParamsSchema = z.object({ target: gitTargetSchema });
+
+export const gitPullResultSchema = z.object({
+  /** True when the HEAD moved. */
+  updated: z.boolean(),
+  status: statusAfterWrite,
+});
+
+export const gitPushResultSchema = z.object({
+  remote: boundedText(maxGitNameLength),
+  branch: boundedText(maxGitNameLength),
+  status: statusAfterWrite,
+});

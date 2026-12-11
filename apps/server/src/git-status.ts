@@ -32,8 +32,7 @@ const operationFiles: readonly [string, (typeof gitOperations)[number]][] = [
 ];
 
 /**
- * The status of a repository, as `git.status` gives it. `visitPath` is given each path of the
- * status, old paths of renames included, listed or not.
+ * `visitPath` is given each path of the status, old paths of renames included, listed or not.
  */
 export async function readStatus(
   run: Run,
