@@ -1,0 +1,5 @@
+{
+  "name": "@whaleshark/server",
+  "private": true,
+  "type": "module"
+}

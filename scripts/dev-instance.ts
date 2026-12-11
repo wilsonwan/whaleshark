@@ -1,0 +1,40 @@
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { constants } from "node:os";
+import { basename, join } from "node:path";
+import { serverArgs } from "../apps/server/src/paths.ts";
+
+/**
+ * The data folder of a checkout's development instance: `~/.whaleshark-dev/<id>`. The id is the
+ * checkout folder's name, for people to recognise, and a hash of its real path, so it stays the
+ * same across runs and differs between checkouts.
+ */
+export function devDataDir(checkout: string, home: string): string {
+  const real = realpathSync(checkout);
+  const hash = createHash("sha256").update(real).digest("hex").slice(0, 12);
+  const name = basename(real)
+    .replace(/[^A-Za-z0-9._-]/g, "-")
+    .slice(0, 24)
+    .replace(/-+$/, "");
+  return join(home, ".whaleshark-dev", name ? `${name}-${hash}` : hash);
+}
+
+/**
+ * Runs a server command in the foreground and resolves with its exit code. Ctrl+C reaches the
+ * server with the rest of the terminal's process group; the stop signals are also passed on, so
+ * the server stops cleanly however this process is asked to stop.
+ */
+export function runServerCommand(args: readonly string[]): Promise<number> {
+  const child = spawn(process.execPath, serverArgs(args), { stdio: "inherit" });
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+  const forward = (signal: NodeJS.Signals) => child.kill(signal);
+  for (const signal of signals) process.on(signal, forward);
+  return new Promise<number>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code, signal) => {
+      for (const name of signals) process.off(name, forward);
+      resolve(code ?? 128 + (signal ? constants.signals[signal] : 0));
+    });
+  });
+}
