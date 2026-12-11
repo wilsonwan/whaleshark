@@ -2,7 +2,14 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
-import { installedClaudeCode, readSignedIn, StreamBatch } from "./claude-code.ts";
+import type { AdapterOpenOptions } from "./adapter.ts";
+import {
+  claudeCodeAdapter,
+  installedClaudeCode,
+  readSignedIn,
+  StreamBatch,
+  untrustedText,
+} from "./claude-code.ts";
 import { entryText, maxEntryTextBytes } from "./raw-log.ts";
 
 let root: string;
@@ -50,6 +57,37 @@ describe("installedClaudeCode", () => {
     install(native);
     const path = install(onPath);
     expect(installedClaudeCode({ PATH: onPath, HOME: home })?.command).toBe(path);
+  });
+});
+
+describe("the modes and the trust", () => {
+  test("the adapter offers full access only, enforced by the agent", () => {
+    expect(claudeCodeAdapter({ locate: () => undefined }).permissionModes).toEqual([
+      { mode: "full-access", enforcedBy: "agent" },
+    ]);
+  });
+
+  test("an adapter opened in a project that is not trusted rejects with its text, before it looks for the program", async () => {
+    const located: string[] = [];
+    const adapter = claudeCodeAdapter({
+      locate: () => {
+        located.push("located");
+        return undefined;
+      },
+    });
+    const options = {
+      sessionId: "s1",
+      folder: root,
+      mode: "full-access",
+      trusted: false,
+      env: { PATH: onPath },
+    } as unknown as AdapterOpenOptions;
+    await expect(adapter.open(options)).rejects.toThrow(untrustedText);
+    expect(located).toEqual([]);
+    await expect(adapter.open({ ...options, trusted: true })).rejects.toThrow(
+      "Claude Code is not installed",
+    );
+    expect(located).toEqual(["located"]);
   });
 });
 

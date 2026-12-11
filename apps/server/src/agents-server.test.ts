@@ -25,6 +25,8 @@ vi.setConfig({ testTimeout: 60_000 });
 
 useSessionServers();
 
+const claudeCodeModes = [{ mode: "full-access", enforcedBy: "agent" }];
+
 const secrets = ["stand-in-secret@example.com", "Stand-in secret org"];
 
 async function listed(setup: string) {
@@ -37,10 +39,22 @@ describe("agents.list", () => {
   test("gives the fake and Claude Code as ready, with the version Claude Code reported", async () => {
     const { agents } = await listed("sessions");
     expect(agents.slice(0, 2)).toEqual([
-      { id: "fake", name: expect.any(String), state: "ready", version: null, message: null },
+      {
+        id: "fake",
+        name: expect.any(String),
+        permissionModes: [
+          { mode: "ask", enforcedBy: "agent" },
+          { mode: "accept-edits", enforcedBy: "agent" },
+          { mode: "full-access", enforcedBy: "agent" },
+        ],
+        state: "ready",
+        version: null,
+        message: null,
+      },
       {
         id: "claudecode",
         name: "Claude Code",
+        permissionModes: claudeCodeModes,
         state: "ready",
         version: standInVersion,
         message: null,
@@ -55,6 +69,7 @@ describe("agents.list", () => {
       {
         id: "claudecode",
         name: "Claude Code",
+        permissionModes: claudeCodeModes,
         state: "outdated",
         version: oldStandInVersion,
         message: outdatedMessage(oldStandInVersion, "2.1.341"),
@@ -68,6 +83,7 @@ describe("agents.list", () => {
       {
         id: "claudecode",
         name: "Claude Code",
+        permissionModes: claudeCodeModes,
         state: "missing",
         version: null,
         message: missingMessage,
@@ -90,6 +106,7 @@ describe("agents.list", () => {
       {
         id: "claudecode",
         name: "Claude Code",
+        permissionModes: claudeCodeModes,
         state: "signed-out",
         version: standInVersion,
         message: signedOutMessage,
@@ -104,6 +121,7 @@ describe("agents.list", () => {
       {
         id: "claudecode",
         name: "Claude Code",
+        permissionModes: claudeCodeModes,
         state: "unknown",
         version: standInVersion,
         message: unreadableStatusMessage,
@@ -213,6 +231,7 @@ describe("the production server on a machine without Claude Code", () => {
       {
         id: "claudecode",
         name: "Claude Code",
+        permissionModes: claudeCodeModes,
         state: "missing",
         version: null,
         message: expect.stringContaining("not installed"),

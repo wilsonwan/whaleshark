@@ -423,6 +423,7 @@ interface Fake {
   view: CheckView;
   sent: string[];
   stops: { atText: string }[];
+  trusts: { project: string; trust: string }[];
 }
 
 type Turn = (turn: {
@@ -439,6 +440,7 @@ function fakeServer(turns: readonly Turn[], earlier?: Earlier): Fake {
   const view = new CheckView();
   const sent: string[] = [];
   const stops: { atText: string }[] = [];
+  const trusts: { project: string; trust: string }[] = [];
   let seq = 1;
   const setState = (state: SessionState) => view.applyEntities([session(++seq, state)]);
   const add = (...items: TimelineItem[]) => view.applyItems(items);
@@ -453,7 +455,11 @@ function fakeServer(turns: readonly Turn[], earlier?: Earlier): Fake {
         };
       case "projects.add":
         return { project: { id: "p1", name: "project", path: String(params.path) } };
+      case "projects.setTrust":
+        trusts.push({ project: String(params.project), trust: String(params.trust) });
+        return {};
       case "sessions.start":
+        if (trusts.at(-1)?.trust !== "trusted") throw new Error("the project is not trusted");
         view.applyEntities([session(1, "idle")]);
         return { session: { id: "s1", data: session(1, "idle").data } };
       case "timeline.subscribe":
@@ -479,7 +485,13 @@ function fakeServer(turns: readonly Turn[], earlier?: Earlier): Fake {
         throw new Error(`unexpected ${method}`);
     }
   };
-  return { client: { call } as unknown as Pick<ClientConnection, "call">, view, sent, stops };
+  return {
+    client: { call } as unknown as Pick<ClientConnection, "call">,
+    view,
+    sent,
+    stops,
+    trusts,
+  };
 }
 
 const fast = { turnMs: 50, stopMs: 50 };
@@ -512,6 +524,12 @@ describe("runChecks", () => {
       ["turn 4: an edit", true],
     ]);
     expect(fake.stops).toEqual([{ atText: "ok" + "ok" + "1\n2\n3" }]);
+  });
+
+  test("trusts its project before it starts the session", async () => {
+    const fake = fakeServer(turnsThatPass);
+    await runChecks(fake.client, fake.view, "/p", { timing: fast });
+    expect(fake.trusts).toEqual([{ project: "p1", trust: "trusted" }]);
   });
 
   test("goes on after a failed check, and reports the failure", async () => {

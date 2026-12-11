@@ -7,11 +7,13 @@
  * It holds no logic for any real agent.
  */
 
-import type { Answer, QuestionAnswer } from "@whaleshark/protocol";
+import type { Answer, PermissionMode, QuestionAnswer } from "@whaleshark/protocol";
 import { maxOpenRequests } from "./requests.ts";
 
 export const fakeAuthor = "Fake agent";
 export const fakeModel = "scripted";
+
+export const fakeModes: readonly PermissionMode[] = ["ask", "accept-edits", "full-access"];
 
 /** How the fake agent plays a script: what it reports, and how it waits. */
 export interface Player {
@@ -28,6 +30,8 @@ export interface Player {
   /** Waits for a person's answer to the request with this key. It throws when the turn is interrupted. */
   answer(key: string): Promise<Answer>;
   reference: string | undefined;
+  opened: { mode: string; trusted: boolean };
+  mode(): string;
 }
 
 export type Script = (player: Player) => Promise<void>;
@@ -248,6 +252,17 @@ async function ask(player: Player, details: Record<string, unknown>): Promise<st
   return key;
 }
 
+const allowOnce: Answer = { kind: "approval", choice: "once" };
+
+async function askIn(
+  player: Player,
+  modes: readonly PermissionMode[],
+  details: Record<string, unknown>,
+): Promise<Answer> {
+  if (!(modes as readonly string[]).includes(player.mode())) return allowOnce;
+  return player.answer(await ask(player, details));
+}
+
 function allows(answer: Answer): boolean {
   return (
     answer.kind === "approval" &&
@@ -340,6 +355,10 @@ export function answeredText(answers: readonly QuestionAnswer[] | null): string 
     return `${index + 1}. ${parts.join(", ")}`;
   });
   return `You answered:\n${lines.join("\n")}`;
+}
+
+export function settingsText(opened: { mode: string; trusted: boolean }, now: string): string {
+  return `Opened in ${opened.mode}, ${opened.trusted ? "trusted" : "not trusted"}. Now in ${now}.`;
 }
 
 export const floodRequests = maxOpenRequests + 1;
@@ -582,11 +601,11 @@ export const scripts: Record<string, Script> = {
   },
 
   async approval(player) {
-    const key = await ask(
+    const answer = await askIn(
       player,
+      ["ask", "accept-edits"],
       approval("Run a command", { kind: "command", command: approvalCommand }),
     );
-    const answer = await player.answer(key);
     await runIfAllowed(player, approvalCommand, answer);
     await Item.add(
       player,
@@ -602,7 +621,7 @@ export const scripts: Record<string, Script> = {
 
   async edit(player) {
     const subject = { kind: "edit", changes: requestedChanges, changesOmitted: 0 };
-    const answer = await player.answer(await ask(player, approval("Edit two files", subject)));
+    const answer = await askIn(player, ["ask"], approval("Edit two files", subject));
     const tool = { kind: "edit", changes: requestedChanges, changesOmitted: 0 };
     await Item.add(player, {
       kind: "tool",
@@ -680,6 +699,11 @@ export const scripts: Record<string, Script> = {
       choices,
     });
     await player.answer(key);
+    await player.emit(done);
+  },
+
+  async settings(player) {
+    await Item.add(player, agent(settingsText(player.opened, player.mode()), false));
     await player.emit(done);
   },
 

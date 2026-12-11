@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from "vite-pl
 import { closingText, defaultText } from "../apps/server/src/claude-code-stand-in-scripts";
 import { standInVersion } from "../apps/server/src/test-setups";
 import {
+  connectProtocolClient,
   killStartedServers,
   removeIsolatedEnvironment,
   startTestServer,
@@ -54,6 +55,13 @@ describe("starting a session through a real server", () => {
       () => source.getState()?.projects.some((entry) => entry.id === project) === true,
       "the project in the source",
     );
+
+    const trusting = await connectProtocolClient(socketPath);
+    try {
+      await trusting.client.call("projects.setTrust", { project, trust: "trusted" });
+    } finally {
+      trusting.close();
+    }
 
     const listed = await source.listAgents();
     if (!listed.ok) throw new Error(listed.failure.message);

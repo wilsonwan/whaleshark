@@ -16,7 +16,8 @@ export type AnswerForm =
   | {
       kind: "question";
       questions: readonly { labels: ReadonlySet<string>; multiple: boolean; written: boolean }[];
-    };
+    }
+  | { kind: "trust" };
 
 export function answerForm(details: RequestDetails): AnswerForm {
   if (details.kind === "approval") {
@@ -30,6 +31,7 @@ export function answerForm(details: RequestDetails): AnswerForm {
       ),
     };
   }
+  if (details.kind === "trust") return { kind: "trust" };
   return {
     kind: "question",
     questions: details.questions.map((question) => ({
@@ -41,19 +43,32 @@ export function answerForm(details: RequestDetails): AnswerForm {
 }
 
 /** Its id is its item's id. */
-export interface OpenRequest {
+interface OpenRequestBase {
   id: string;
-  key: string;
-  kind: RequestKind;
   seq: number;
   at: number;
   form: AnswerForm;
 }
 
+/**
+ * A request that is open: an adapter's, which it names by a key, or the server's trust request,
+ * whose turn waits for its answer. `settle` gives the waiting turn the answer, or `undefined`
+ * when the request was cancelled.
+ */
+export type OpenRequest =
+  | (OpenRequestBase & { kind: "approval" | "question"; key: string })
+  | TrustRequest;
+
+export type TrustRequest = OpenRequestBase & {
+  kind: "trust";
+  settle: (trusted: boolean | undefined) => void;
+};
+
 export type Closing =
   | { outcome: "cancelled" | "dismissed" }
   | { outcome: "answered"; choice: { label: string; allows: boolean } }
-  | { outcome: "answered"; answers: QuestionAnswer[] };
+  | { outcome: "answered"; answers: QuestionAnswer[] }
+  | { outcome: "answered"; trusted: boolean };
 
 /** The reason an answer does not fit never quotes the answer. */
 export function closingOf(form: AnswerForm, answer: Answer): Closing | string {
@@ -67,6 +82,9 @@ export function closingOf(form: AnswerForm, answer: Answer): Closing | string {
     return answer.answers === null
       ? { outcome: "dismissed" }
       : questionsClosing(form.questions, answer.answers);
+  }
+  if (form.kind === "trust" && answer.kind === "trust") {
+    return { outcome: "answered", trusted: answer.trusted };
   }
   return `The answer is for ${article(answer.kind)}, and the request is ${article(form.kind)}`;
 }
@@ -103,7 +121,8 @@ function questionProblem(question: QuestionForm, given: QuestionAnswer): string 
 }
 
 function article(kind: RequestKind): string {
-  return kind === "approval" ? "an approval" : "a question";
+  if (kind === "approval") return "an approval";
+  return kind === "question" ? "a question" : "a trust request";
 }
 
 function count(n: number, noun: string): string {

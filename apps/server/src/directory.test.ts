@@ -8,7 +8,8 @@ import {
 import { describe, expect, test } from "vite-plus/test";
 import { maxHeldOutputBytes } from "./connection.ts";
 import { Directory } from "./directory.ts";
-import { setupConnection } from "./test-connection.ts";
+import { directoryHandlers } from "./methods.ts";
+import { setupConnection, setupHandlers } from "./test-connection.ts";
 import { ping } from "./test-support.ts";
 
 const machine = (id: string, name: string) => ({ kind: "machine" as const, id, data: { name } });
@@ -19,6 +20,11 @@ function record(directory: Directory, cursor?: { epoch: string; seq: number }) {
   const subscription = directory.subscribe(cursor, (change) => changes.push(change));
   return { ...subscription, changes };
 }
+
+const handlersOn = (directory: Directory) => ({
+  ...setupHandlers(),
+  ...directoryHandlers(directory),
+});
 
 const events = (sent: Message[]) =>
   sent.filter((message) => message.type === "event" && message.name === "directory.changed");
@@ -176,7 +182,7 @@ describe("ordering", () => {
 describe("directory.subscribe on a connection", () => {
   function subscribed(directory = new Directory()) {
     directory.put(machine("m1", "workstation"));
-    const client = setupConnection({ directory });
+    const client = setupConnection({ directory, handlers: handlersOn(directory) });
     client.hello();
     return client;
   }
@@ -259,6 +265,7 @@ describe("directory.subscribe on a connection", () => {
     // wrote the reply.
     const client: ReturnType<typeof setupConnection> = setupConnection({
       directory,
+      handlers: handlersOn(directory),
       unsentBytes: () => {
         if (armed && !changed && client.sent.some((message) => message.type === "reply")) {
           changed = true;

@@ -8,6 +8,7 @@ import {
   maxChoiceIdLength,
 } from "./timeline.ts";
 import { boundedText } from "./messages.ts";
+import { permissionModeSchema } from "./permissions.ts";
 
 /** The longest message a user sends a session, in characters. */
 export const maxMessageLength = 100_000;
@@ -38,12 +39,21 @@ export const sessionsStartParamsSchema = z.object({
   project: entityIdSchema,
   /** The id of the agent to run. */
   agent: agentIdSchema,
+  /** The mode to start in. The default mode, or the nearest the agent offers, when absent. */
+  mode: permissionModeSchema.optional(),
 });
 
 export const sessionsStartResultSchema = z.object({
   /** The new session. */
   session: sessionSchema,
 });
+
+export const sessionsSetModeParamsSchema = z.object({
+  session: entityIdSchema,
+  mode: permissionModeSchema,
+});
+
+export const sessionsSetModeResultSchema = z.object({});
 
 export const sessionsSendParamsSchema = z.object({
   /** The session's id. */
@@ -88,6 +98,7 @@ export const answerSchema = z.discriminatedUnion("kind", [
     kind: z.literal("question"),
     answers: z.array(questionAnswerSchema).min(1).max(maxQuestions).nullable(),
   }),
+  z.object({ kind: z.literal("trust"), trusted: z.boolean() }),
 ]);
 
 export type Answer = z.output<typeof answerSchema>;

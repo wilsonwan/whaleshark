@@ -12,6 +12,7 @@ import {
 } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
+import { AgentModes } from "./agent-modes.ts";
 import { Directory } from "./directory.ts";
 import { idleCloseMs, maxSessions, Sessions } from "./sessions.ts";
 import type { StoredItem } from "./session-store.ts";
@@ -40,7 +41,13 @@ function setup() {
     directory,
     adapters: [agent.adapter],
     limit: maxSessions,
-    projectFolder: (id) => (id === projectId ? "/srv/api" : undefined),
+    projects: {
+      get: (id) => (id === projectId ? { path: "/srv/api", trust: "trusted" } : undefined),
+      writeTrust: () => {},
+      trustStored: () => false,
+    },
+    modes: new AgentModes([agent.adapter], () => {}),
+    defaultMode: () => "full-access",
     log: () => {},
     rawLog: { write: () => {} },
     environment: () => Promise.resolve({}),
@@ -444,10 +451,11 @@ describe("splitting", () => {
 describe("the methods on a connection", () => {
   function connected() {
     const db = memoryDatabase();
-    db.prepare("INSERT INTO projects (id, name, path) VALUES (?, ?, ?)").run(
+    db.prepare("INSERT INTO projects (id, name, path, trust) VALUES (?, ?, ?, ?)").run(
       projectId,
       "api",
       "/srv/api",
+      "trusted",
     );
     const agent = testAdapter();
     const logs: string[] = [];

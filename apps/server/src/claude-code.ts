@@ -12,7 +12,13 @@ import {
   type SpawnedProcess,
   type SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { AdapterEvent, AdapterOpenOptions, AdapterSession, AgentAdapter } from "./adapter.ts";
+import type {
+  AdapterEvent,
+  AdapterOpenOptions,
+  AdapterSession,
+  AgentAdapter,
+  ModeSwitch,
+} from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { findProgram, pathFolders } from "./agent-program.ts";
 import {
@@ -55,6 +61,9 @@ export const notInstalledText =
   "Claude Code is not installed on this machine. Install it, then send the message again.";
 export const unreadableVersionText =
   "Whaleshark could not read the version of Claude Code, so it did not start it. Check that Claude Code runs, then send the message again.";
+
+export const untrustedText =
+  "Claude Code cannot run in a project that is not trusted yet. Trust the project, then send the message again.";
 
 export const missingMessage =
   "Claude Code is not installed on this machine. Install it, then check again.";
@@ -106,7 +115,9 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
   return {
     id: claudeCodeId,
     name: claudeCodeName,
+    permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],
     async open(open) {
+      if (!open.trusted) throw new Error(untrustedText);
       const program = options.locate(open.env);
       if (program === undefined) throw new Error(notInstalledText);
       checkFolder(open.folder);
@@ -386,6 +397,10 @@ class ClaudeCodeSession implements AdapterSession {
   }
 
   answer(): void {}
+
+  async setMode(): Promise<ModeSwitch> {
+    return { outcome: "switched" };
+  }
 
   close(): Promise<void> {
     this.#closing ??= this.#close();

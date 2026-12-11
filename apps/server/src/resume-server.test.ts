@@ -5,10 +5,10 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { conversationGoneText } from "./sessions.ts";
 import {
-  addProject,
   agentPids,
   connect,
   dataDir,
+  folder,
   known,
   kinds,
   start,
@@ -194,14 +194,16 @@ describe("a conversation that is gone", () => {
 describe("migration 5", () => {
   test("a database at version 4 is backed up and migrated, and its sessions remain with no reference", async () => {
     const old = await start("real-four");
-    let client = await connect();
-    const project = await addProject(client);
-    client.close();
     await stop(old);
 
+    const project = "4c1d2e3f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
     const session = "6f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
     const db = new DatabaseSync(join(dataDir, "server.db"));
     expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(4);
+    db.prepare("INSERT INTO projects (id, name, path) VALUES (?, 'project', ?)").run(
+      project,
+      folder,
+    );
     db.prepare(
       "INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq) VALUES (?, ?, 'fake', '', 'idle', 1, 1, 0)",
     ).run(session, project);
@@ -215,11 +217,12 @@ describe("migration 5", () => {
     expect(backup.prepare("PRAGMA user_version").get()?.user_version).toBe(4);
     backup.close();
 
-    client = await connect();
+    const client = await connect();
     const snapshot = await client.client.call("directory.subscribe", {});
     expect(snapshot.entities).toContainEqual(
       expect.objectContaining({ kind: "session", id: session }),
     );
+    await client.client.call("projects.setTrust", { project, trust: "trusted" });
     expect(await recalled(client, session)).toBe("Opened with the reference none");
   });
 });
