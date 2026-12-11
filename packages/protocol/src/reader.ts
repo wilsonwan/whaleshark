@@ -1,4 +1,10 @@
-import { FrameDecoder, frameKind, maxFrameLength, maxFrameLengthBeforeHello } from "./frame.ts";
+import {
+  decodeDataBody,
+  FrameDecoder,
+  frameKind,
+  maxFrameLength,
+  maxFrameLengthBeforeHello,
+} from "./frame.ts";
 import { parseMessage, type Message } from "./messages.ts";
 
 /** What a reader has next. */
@@ -12,6 +18,14 @@ export type ReadResult =
   /** Nothing until more bytes arrive. */
   | undefined;
 
+export interface ReaderOptions {
+  /**
+   * Called inside `next`, once per data frame, in stream order with the messages. Without it, data
+   * frames are skipped. A data frame that does not decode is a protocol error.
+   */
+  onData?(transfer: number, data: Uint8Array): void;
+}
+
 /**
  * Reads the messages one side of a connection receives. It skips frames of unknown kinds and
  * messages of unknown types, and validates every other message before returning it. Frames are
@@ -21,6 +35,11 @@ export type ReadResult =
 export class MessageReader {
   #decoder = new FrameDecoder(maxFrameLengthBeforeHello);
   #failure: ReadResult;
+  #options: ReaderOptions;
+
+  constructor(options: ReaderOptions = {}) {
+    this.#options = options;
+  }
 
   /** Bytes received and not yet read, which is at most one incomplete frame after `next` returns undefined. */
   get bufferedBytes(): number {
@@ -54,6 +73,13 @@ export class MessageReader {
                     : `a frame of ${error.length} bytes is over the limit of ${error.limit} bytes`,
               },
         );
+      }
+      if (result.frame.kind === frameKind.data && this.#options.onData) {
+        const data = decodeDataBody(result.frame.body);
+        if (!data)
+          return this.#fail({ kind: "protocol_error", problem: "a data frame is invalid" });
+        this.#options.onData(data.transfer, data.data);
+        continue;
       }
       if (result.frame.kind !== frameKind.message) continue;
       const parsed = parseMessage(result.frame.body);

@@ -46,7 +46,11 @@ const executableMode = 0o755;
 const folderMode = 0o755;
 const fileMode = 0o644;
 const entryFile = "lib/main.js";
-const builtPrograms = { main: "src/main.ts", "engine-program": "src/dictation/engine-program.ts" };
+const builtPrograms = {
+  main: "src/main.ts",
+  "engine-program": "src/dictation/engine-program.ts",
+  "host-main": "src/terminals/host-main.ts",
+};
 const fakeBackendStub = `export function createFakeBackend() {
   throw new Error("The fake speech backend is not part of the server bundle");
 }

@@ -15,6 +15,7 @@ export * from "./projects.ts";
 export * from "./reader.ts";
 export * from "./sessions.ts";
 export * from "./settings.ts";
+export * from "./terminals.ts";
 export * from "./timeline.ts";
 export * from "./timeline-sync.ts";
 export * from "./version.ts";

@@ -140,6 +140,13 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => ({
   "git.push": noProjects,
   "files.list": noProjects,
   "files.read": noProjects,
+  "terminals.list": noProjects,
+  "terminals.create": noProjects,
+  "terminals.attach": noProjects,
+  "terminals.detach": noProjects,
+  "terminals.input": noProjects,
+  "terminals.resize": noProjects,
+  "terminals.close": noProjects,
 });
 
 const [first] = migrations;
