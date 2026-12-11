@@ -19,6 +19,7 @@ function inProcess(
     open: async (options) => ({
       startTurn: (text) => play(options, text),
       interrupt: () => options.report({ type: "turn-ended", outcome: "interrupted" }),
+      answer: () => {},
       close: async () => {},
     }),
   };
@@ -76,7 +77,12 @@ export const missingAdapter: AgentAdapter = {
       onOutput: () => {},
       onExit: (exit) => report({ type: "exited", ...exit }),
     });
-    return { startTurn: () => {}, interrupt: () => {}, close: () => agent.close() };
+    return {
+      startTurn: () => {},
+      interrupt: () => {},
+      answer: () => {},
+      close: () => agent.close(),
+    };
   },
 };
 
@@ -119,6 +125,32 @@ export const editorAdapter = inProcess("editor", ({ report }) => {
   });
   report({ type: "turn-ended", outcome: "done" });
 });
+
+export const approverAdapter: AgentAdapter = {
+  id: "approver",
+  name: "Test agent approver",
+  check: async () => ({ state: "ready", version: null }),
+  open: async ({ report }) => ({
+    startTurn: () =>
+      report({
+        type: "request",
+        key: "edit",
+        details: {
+          kind: "approval",
+          title: "Edit files",
+          reason: null,
+          subject: { kind: "edit", changes: manyChanges(editorChanges), changesOmitted: 0 },
+          choices: [
+            { id: "yes", label: "Allow", allows: true },
+            { id: "no", label: "Deny", allows: false },
+          ],
+        },
+      }),
+    interrupt: () => report({ type: "turn-ended", outcome: "interrupted" }),
+    answer: () => report({ type: "turn-ended", outcome: "done" }),
+    close: async () => {},
+  }),
+};
 
 /** The file in the session's folder where the `stray` agent writes the pid of what it started. */
 export const strayPidFile = "stray.pid";
@@ -168,6 +200,7 @@ export const strayAdapter: AgentAdapter = {
     return {
       startTurn: (text) => agent.write(`${JSON.stringify({ type: "turn", text })}\n`),
       interrupt: () => {},
+      answer: () => {},
       close: () => agent.close(),
     };
   },

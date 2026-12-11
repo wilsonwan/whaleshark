@@ -34,6 +34,7 @@ export function timelineItem(item: ServerItem): TimelineItem {
       return item.outcome === "failed"
         ? { ...fields, kind: "turn-end", outcome: "failed", error: item.error ?? "" }
         : { ...fields, kind: "turn-end", outcome: item.outcome };
+    case "request":
     case "unknown":
       return { ...fields, kind: "unknown" };
   }

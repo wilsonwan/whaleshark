@@ -7,6 +7,9 @@
  * It holds no logic for any real agent.
  */
 
+import type { Answer, QuestionAnswer } from "@whaleshark/protocol";
+import { maxOpenRequests } from "./requests.ts";
+
 export const fakeAuthor = "Fake agent";
 export const fakeModel = "scripted";
 
@@ -20,8 +23,10 @@ export interface Player {
   check(): void;
   /** Ends the program with an exit code, once what it reported has been written. */
   exit(code: number): Promise<never>;
-  /** A key no other item of the session has. */
+  /** A key no other item or request of the session has. */
   key(): string;
+  /** Waits for a person's answer to the request with this key. It throws when the turn is interrupted. */
+  answer(key: string): Promise<Answer>;
   reference: string | undefined;
 }
 
@@ -226,6 +231,120 @@ export function largeChanges(): Record<string, unknown>[] {
 
 /** The size of the `flood` script's output: 64 MiB. */
 export const floodBytes = 64 * 1024 * 1024;
+
+export const approvalChoices = [
+  { id: "once", label: "Allow once", allows: true },
+  { id: "session", label: "Allow for this session", allows: true },
+  { id: "deny", label: "Deny", allows: false },
+];
+
+function approval(title: string, subject: Record<string, unknown>): Record<string, unknown> {
+  return { kind: "approval", title, reason: null, subject, choices: approvalChoices };
+}
+
+async function ask(player: Player, details: Record<string, unknown>): Promise<string> {
+  const key = player.key();
+  await player.emit({ type: "request", key, details });
+  return key;
+}
+
+function allows(answer: Answer): boolean {
+  return (
+    answer.kind === "approval" &&
+    approvalChoices.some((choice) => choice.id === answer.choice && choice.allows)
+  );
+}
+
+function commandTool(command: string): Record<string, unknown> {
+  return { kind: "command", command, output: null, outputTruncated: false, exitCode: null };
+}
+
+async function runIfAllowed(player: Player, command: string, answer: Answer): Promise<void> {
+  if (!allows(answer)) {
+    await Item.add(player, {
+      kind: "tool",
+      tool: commandTool(command),
+      status: "declined",
+      duration: null,
+    });
+    return;
+  }
+  const tool = await Item.add(player, running(commandTool(command)));
+  await tool.append(`Ran ${command}\n`);
+  await tool.changeTool({ exitCode: 0 }, { status: "done" });
+}
+
+export const approvalCommand = "pnpm install";
+
+export const requestedChanges = [
+  {
+    change: "modified",
+    path: "src/folders.ts",
+    binary: false,
+    hunks: [
+      {
+        oldStart: 3,
+        newStart: 3,
+        lines: [
+          { kind: "removed", text: "const limit = 100;" },
+          { kind: "added", text: "const limit = 2000;" },
+        ],
+      },
+    ],
+    linesOmitted: 0,
+  },
+  {
+    change: "added",
+    path: "src/limit.test.ts",
+    binary: false,
+    hunks: [
+      {
+        oldStart: 0,
+        newStart: 1,
+        lines: [{ kind: "added", text: 'test("limit", () => expect(limit).toBe(2000));' }],
+      },
+    ],
+    linesOmitted: 0,
+  },
+];
+
+export const questions = [
+  {
+    text: "Which package manager should the project use?",
+    header: "Package manager",
+    options: [
+      { label: "pnpm", description: "Fast, and strict about dependencies." },
+      { label: "npm", description: "Comes with Node." },
+      { label: "Yarn", description: null },
+    ],
+    multiple: false,
+    written: true,
+  },
+  {
+    text: "Which checks should run before each commit?",
+    header: null,
+    options: [
+      { label: "Lint", description: null },
+      { label: "Type check", description: null },
+      { label: "Tests", description: "Only the fast ones." },
+    ],
+    multiple: true,
+    written: false,
+  },
+];
+
+export function answeredText(answers: readonly QuestionAnswer[] | null): string {
+  if (answers === null) return "You dismissed the questions, so I will go on without them.";
+  const lines = answers.map((answer, index) => {
+    const parts = [...answer.chosen, ...(answer.written === null ? [] : [answer.written])];
+    return `${index + 1}. ${parts.join(", ")}`;
+  });
+  return `You answered:\n${lines.join("\n")}`;
+}
+
+export const floodRequests = maxOpenRequests + 1;
+
+export const withdrawAfterMs = 1000;
 
 export const scripts: Record<string, Script> = {
   async default(player) {
@@ -459,6 +578,108 @@ export const scripts: Record<string, Script> = {
       await command.append(piece);
     }
     await command.changeTool({ exitCode: 0 }, { status: "done" });
+    await player.emit(done);
+  },
+
+  async approval(player) {
+    const key = await ask(
+      player,
+      approval("Run a command", { kind: "command", command: approvalCommand }),
+    );
+    const answer = await player.answer(key);
+    await runIfAllowed(player, approvalCommand, answer);
+    await Item.add(
+      player,
+      agent(
+        allows(answer)
+          ? "The packages are installed."
+          : `I did not run ${approvalCommand}, because it was denied.`,
+        false,
+      ),
+    );
+    await player.emit(done);
+  },
+
+  async edit(player) {
+    const subject = { kind: "edit", changes: requestedChanges, changesOmitted: 0 };
+    const answer = await player.answer(await ask(player, approval("Edit two files", subject)));
+    const tool = { kind: "edit", changes: requestedChanges, changesOmitted: 0 };
+    await Item.add(player, {
+      kind: "tool",
+      tool,
+      status: allows(answer) ? "done" : "declined",
+      duration: null,
+    });
+    await Item.add(
+      player,
+      agent(allows(answer) ? "Both files are changed." : "I left both files as they were.", false),
+    );
+    await player.emit(done);
+  },
+
+  async question(player) {
+    const answer = await player.answer(await ask(player, { kind: "question", questions }));
+    await Item.add(
+      player,
+      agent(answeredText(answer.kind === "question" ? answer.answers : null), false),
+    );
+    await player.emit(done);
+  },
+
+  async twice(player) {
+    const commands = ["pnpm lint", "pnpm test"];
+    const keys: string[] = [];
+    for (const command of commands) {
+      keys.push(await ask(player, approval("Run a command", { kind: "command", command })));
+    }
+    let reported = Promise.resolve();
+    await Promise.all(
+      commands.map(async (command, index) => {
+        const answer = await player.answer(keys[index] as string);
+        reported = reported.then(() => runIfAllowed(player, command, answer));
+        await reported;
+      }),
+    );
+    await Item.add(player, agent("Both commands are answered.", false));
+    await player.emit(done);
+  },
+
+  async withdraw(player) {
+    const key = await ask(
+      player,
+      approval("Run a command", { kind: "command", command: "pnpm build" }),
+    );
+    await player.sleep(withdrawAfterMs);
+    await player.emit({ type: "request-withdrawn", key });
+    await Item.add(player, agent("I no longer need to run the build.", false));
+    await player.emit(done);
+  },
+
+  async "flood-requests"(player) {
+    const keys: string[] = [];
+    for (let index = 1; index <= floodRequests; index++) {
+      keys.push(
+        await ask(
+          player,
+          approval("Run a command", { kind: "command", command: `pnpm test ${index}` }),
+        ),
+      );
+    }
+    await Promise.all(keys.map((key) => player.answer(key)));
+    await player.emit(done);
+  },
+
+  async "bad-request"(player) {
+    const choices = Array.from({ length: 9 }, (_, index) => ({
+      id: `choice-${index + 1}`,
+      label: `Choice ${index + 1}`,
+      allows: index === 0,
+    }));
+    const key = await ask(player, {
+      ...approval("Run a command", { kind: "command", command: "pnpm test" }),
+      choices,
+    });
+    await player.answer(key);
     await player.emit(done);
   },
 

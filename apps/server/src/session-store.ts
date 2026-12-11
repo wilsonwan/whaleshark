@@ -68,6 +68,8 @@ export class SessionStore {
   #updateItem: StatementSync;
   #page: StatementSync;
   #changed: StatementSync;
+  #item: StatementSync;
+  #itemKind: StatementSync;
 
   constructor(db: DatabaseSync) {
     this.db = db;
@@ -89,6 +91,12 @@ export class SessionStore {
     );
     this.#changed = db.prepare(
       "SELECT body FROM timeline_items WHERE session_id = ? AND rev > ? ORDER BY rev",
+    );
+    this.#itemKind = db.prepare(
+      "SELECT json_extract(body, '$.kind') AS kind FROM timeline_items WHERE session_id = ? AND id = ?",
+    );
+    this.#item = db.prepare(
+      "SELECT seq, id, rev, open, body FROM timeline_items WHERE session_id = ? AND id = ?",
     );
   }
 
@@ -141,7 +149,24 @@ export class SessionStore {
     this.#updateItem.run(item.rev, item.open ? 1 : 0, item.body, sessionId, item.seq);
   }
 
-  /** The items of a session that are still streaming or running. */
+  itemKind(sessionId: string, id: string): string | undefined {
+    const kind = this.#itemKind.get(sessionId, id)?.kind;
+    return typeof kind === "string" ? kind : undefined;
+  }
+
+  item(sessionId: string, id: string): StoredItem | undefined {
+    const row = this.#item.get(sessionId, id);
+    if (row === undefined) return undefined;
+    return {
+      seq: Number(row.seq),
+      id: String(row.id),
+      rev: Number(row.rev),
+      open: Number(row.open) === 1,
+      body: String(row.body),
+    };
+  }
+
+  /** The items of a session that are still streaming, running or open. */
   openItems(sessionId: string): StoredItem[] {
     return this.db
       .prepare(

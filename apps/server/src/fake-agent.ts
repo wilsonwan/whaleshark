@@ -16,6 +16,8 @@ const eventTypes = new Set([
   "turn-ended",
   "reference",
   "conversation-gone",
+  "request",
+  "request-withdrawn",
 ]);
 
 /**
@@ -65,6 +67,7 @@ export const fakeAdapter: AgentAdapter = {
     return {
       startTurn: (text) => agent.write(`${JSON.stringify({ type: "turn", text })}\n`),
       interrupt: () => agent.write(`${JSON.stringify({ type: "interrupt" })}\n`),
+      answer: (key, answer) => agent.write(`${JSON.stringify({ type: "answer", key, answer })}\n`),
       close: () => agent.close(),
     };
   },

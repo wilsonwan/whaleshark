@@ -13,6 +13,8 @@ import {
   projectsRenameResultSchema,
 } from "./projects.ts";
 import {
+  sessionsAnswerParamsSchema,
+  sessionsAnswerResultSchema,
   sessionsSendParamsSchema,
   sessionsSendResultSchema,
   sessionsStartParamsSchema,
@@ -64,6 +66,8 @@ export const methods = {
   "sessions.start": { params: sessionsStartParamsSchema, result: sessionsStartResultSchema },
   /** Sends a message to a session, which starts a turn. */
   "sessions.send": { params: sessionsSendParamsSchema, result: sessionsSendResultSchema },
+  /** Answers a session's open request, or dismisses its questions. */
+  "sessions.answer": { params: sessionsAnswerParamsSchema, result: sessionsAnswerResultSchema },
   /** Stops a session's running turn. */
   "sessions.stop": { params: sessionsStopParamsSchema, result: sessionsStopResultSchema },
   /** Reads a page of a session's timeline. */

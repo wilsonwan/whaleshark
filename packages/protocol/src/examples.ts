@@ -19,19 +19,29 @@ const project = (seq: number, id: string, name: string, path: string) => ({
 
 const sessionId = "8e2d4c6a-1f3b-4a5c-9d7e-0b1c2d3e4f5a";
 const otherSessionId = "f1e2d3c4-b5a6-4978-8a9b-0c1d2e3f4a5b";
-const sessionData = (state: string, lastActivity = 1765450800000) => ({
+const requestId = "7c1e5b3a-4d2f-4e8a-9b6c-0a1b2c3d4e5f";
+const questionRequestId = "2a9d6e4c-8b1f-4c3a-a5d7-9e0f1a2b3c4d";
+const sessionRequest = { id: requestId, kind: "approval", at: 1765451100500, seq: 32 };
+const sessionData = (state: string, lastActivity = 1765450800000, request: unknown = null) => ({
   project: apiId,
   agent: "fake",
   title: "",
   state,
   created: 1765450800000,
   lastActivity,
+  request,
 });
-const session = (seq: number, id: string, state: string, lastActivity?: number) => ({
+const session = (
+  seq: number,
+  id: string,
+  state: string,
+  lastActivity?: number,
+  request?: unknown,
+) => ({
   kind: "session",
   id,
   seq,
-  data: sessionData(state, lastActivity),
+  data: sessionData(state, lastActivity, request),
 });
 
 /** Example params and results of `directory.subscribe`. */
@@ -69,6 +79,16 @@ const directorySubscribe = {
         session(5, otherSessionId, "stopped"),
       ],
     },
+    {
+      epoch,
+      seq: 6,
+      reset: true,
+      entities: [
+        machine(1, "workstation"),
+        project(2, apiId, "api", "/home/ada/code/api"),
+        session(6, sessionId, "needs-you", 1765451100000, sessionRequest),
+      ],
+    },
     // A catch-up: the machine was renamed after the client's cursor.
     { epoch, seq: 4, reset: false, entities: [machine(4, "workstation.lan")] },
     // A catch-up from the current cursor: nothing changed.
@@ -91,6 +111,13 @@ const directoryChanged = [
   { epoch, previous: 8, seq: 9, entities: [session(9, sessionId, "done", 1765451100000)] },
   // A turn failed.
   { epoch, previous: 9, seq: 10, entities: [session(10, otherSessionId, "error")] },
+  {
+    epoch,
+    previous: 10,
+    seq: 11,
+    entities: [session(11, sessionId, "needs-you", 1765451100000, sessionRequest)],
+  },
+  { epoch, previous: 11, seq: 12, entities: [session(12, sessionId, "working", 1765451100000)] },
 ];
 
 /** Example params and results of `folders.list`. */
@@ -236,6 +263,37 @@ const sessionsSend = {
 /** Example params and results of `sessions.stop`. */
 const sessionsStop = { params: [{ session: sessionId }], result: [{}] };
 
+const sessionsAnswer = {
+  params: [
+    { session: sessionId, request: requestId, answer: { kind: "approval", choice: "allow-once" } },
+    { session: sessionId, request: requestId, answer: { kind: "approval", choice: "deny" } },
+    {
+      session: sessionId,
+      request: questionRequestId,
+      answer: {
+        kind: "question",
+        answers: [
+          { chosen: ["Vitest"], written: null },
+          { chosen: ["Unit", "End to end"], written: "Also the smoke check" },
+        ],
+      },
+    },
+    {
+      session: sessionId,
+      request: questionRequestId,
+      answer: {
+        kind: "question",
+        answers: [
+          { chosen: [], written: "Something else" },
+          { chosen: ["Unit"], written: null },
+        ],
+      },
+    },
+    { session: sessionId, request: questionRequestId, answer: { kind: "question", answers: null } },
+  ],
+  result: [{}],
+};
+
 const at = 1765451100000;
 const author = "Fake agent";
 const model = "scripted";
@@ -247,6 +305,83 @@ const envelope = (seq: number, rev = seq, time = at + seq) => ({
   rev,
   time,
 });
+
+const allowOnce = { id: "allow-once", label: "Allow once", allows: true };
+const allowSession = { id: "allow-session", label: "Allow for this session", allows: true };
+const deny = { id: "deny", label: "Deny", allows: false };
+
+const commandApproval = {
+  kind: "approval",
+  title: "Run a command",
+  reason: "The tests must run before the change is done",
+  subject: { kind: "command", command: "pnpm test" },
+  choices: [allowOnce, allowSession, deny],
+};
+
+const editApproval = {
+  kind: "approval",
+  title: "Edit 2 files",
+  reason: null,
+  subject: {
+    kind: "edit",
+    changes: [
+      {
+        change: "modified",
+        path: "src/folders.ts",
+        binary: false,
+        hunks: [
+          {
+            oldStart: 10,
+            newStart: 10,
+            lines: [
+              { kind: "removed", text: "  return [];" },
+              { kind: "added", text: "  return entries;" },
+            ],
+          },
+        ],
+        linesOmitted: 0,
+      },
+      { change: "added", path: "assets/logo.png", binary: true, linesOmitted: 0 },
+    ],
+    changesOmitted: 0,
+  },
+  choices: [allowOnce, allowSession, deny],
+};
+
+const toolApproval = {
+  kind: "approval",
+  title: "Use lookup_issue",
+  reason: "It reads an issue from the tracker",
+  subject: { kind: "tool", name: "lookup_issue", input: '{"number":36}' },
+  choices: [allowOnce, deny],
+};
+
+const questionDetails = {
+  kind: "question",
+  questions: [
+    {
+      text: "Which test runner should the package use?",
+      header: "Runner",
+      options: [
+        { label: "Vitest", description: "The runner the repository already uses" },
+        { label: "Node", description: null },
+        { label: "Jest", description: null },
+      ],
+      multiple: false,
+      written: true,
+    },
+    {
+      text: "Which kinds of test should it add?",
+      header: null,
+      options: [
+        { label: "Unit", description: null },
+        { label: "End to end", description: "Through the real server" },
+      ],
+      multiple: true,
+      written: true,
+    },
+  ],
+};
 
 /**
  * Example items, one or more of every kind and tool kind, as `timeline.fetch` returns them. Each
@@ -453,6 +588,96 @@ export const itemExamples: readonly unknown[] = [
     status: "done",
     duration: 40,
   },
+  {
+    ...envelope(32),
+    kind: "request",
+    request: requestId,
+    details: commandApproval,
+    outcome: "open",
+  },
+  {
+    ...envelope(33, 34),
+    kind: "request",
+    request: "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a",
+    details: commandApproval,
+    outcome: "answered",
+    choice: { label: "Allow once", allows: true },
+  },
+  {
+    ...envelope(35, 36),
+    kind: "request",
+    request: "c4f8a2e6-1b3d-4f5a-8c7e-2d4f6a8c0e1b",
+    details: commandApproval,
+    outcome: "answered",
+    choice: { label: "Deny", allows: false },
+  },
+  {
+    ...envelope(37, 38),
+    kind: "request",
+    request: "e5a9b3c7-2d4f-4a6b-9c8d-3e5f7a9b1c2d",
+    details: editApproval,
+    outcome: "answered",
+    choice: { label: "Allow for this session", allows: true },
+  },
+  {
+    ...envelope(39),
+    kind: "request",
+    request: "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+    details: toolApproval,
+    outcome: "open",
+  },
+  {
+    ...envelope(42, 43),
+    kind: "request",
+    request: "b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e",
+    details: toolApproval,
+    outcome: "cancelled",
+  },
+  {
+    ...envelope(44),
+    kind: "request",
+    request: questionRequestId,
+    details: questionDetails,
+    outcome: "open",
+  },
+  {
+    ...envelope(45, 46),
+    kind: "request",
+    request: "d4e5f6a7-b8c9-4d0e-8f1a-2b3c4d5e6f7a",
+    details: questionDetails,
+    outcome: "answered",
+    answers: [
+      { chosen: ["Vitest"], written: null },
+      { chosen: ["Unit", "End to end"], written: "Also the smoke check" },
+    ],
+  },
+  {
+    ...envelope(47, 48),
+    kind: "request",
+    request: "e6f7a8b9-c0d1-4e2f-9a3b-4c5d6e7f8a9b",
+    details: questionDetails,
+    outcome: "dismissed",
+  },
+  {
+    ...envelope(49, 51),
+    kind: "request",
+    request: "f7a8b9c0-d1e2-4f3a-8b4c-5d6e7f8a9b0c",
+    details: questionDetails,
+    outcome: "cancelled",
+  },
+  {
+    ...envelope(52, 53),
+    kind: "tool",
+    tool: {
+      kind: "command",
+      command: "rm -rf build",
+      output: null,
+      outputTruncated: false,
+      exitCode: null,
+    },
+    status: "declined",
+    duration: 0,
+  },
   { ...envelope(28), kind: "turn-end", outcome: "stopped" },
   { ...envelope(29), kind: "turn-end", outcome: "interrupted" },
   {
@@ -469,7 +694,13 @@ export const itemExamples: readonly unknown[] = [
  */
 export const unknownItemExamples: readonly { item: unknown; read: unknown }[] = [
   {
-    item: { ...envelope(40), kind: "request", request: "r1", question: "Continue?" },
+    item: {
+      ...envelope(40),
+      kind: "request",
+      request: requestId,
+      details: commandApproval,
+      outcome: "expired",
+    },
     read: { ...envelope(40), kind: "unknown" },
   },
   {
@@ -477,7 +708,7 @@ export const unknownItemExamples: readonly { item: unknown; read: unknown }[] = 
       ...envelope(41, 42),
       kind: "tool",
       tool: { kind: "read", path: "a.ts", lines: null },
-      status: "declined",
+      status: "skipped",
       duration: null,
     },
     read: { ...envelope(41, 42), kind: "unknown" },
@@ -638,7 +869,7 @@ const sessionRefusals = [
   refusal(
     402,
     "too_many_sessions",
-    "The server already holds 20000 sessions, its most, so no session can be started",
+    "The server already holds 2000 sessions, its most, so no session can be started",
   ),
   refusal(403, "not_found", "No session has the id 8e2d4c6a-0000-4000-8000-000000000000"),
   refusal(404, "session_busy", "The session is working on a turn, so it cannot take a message"),
@@ -661,6 +892,22 @@ const sessionRefusals = [
     408,
     "agent_unavailable",
     "Codex is not installed on this machine. Install it, then try again.",
+  ),
+  refusal(409, "request_closed", "The request was answered, dismissed or cancelled already"),
+  refusal(
+    410,
+    "not_found",
+    "The session has no request with the id 7c1e5b3a-0000-4000-8000-000000000000",
+  ),
+  refusal(
+    411,
+    "invalid_params",
+    "Invalid params for sessions.answer at params.answer.choice: the request has no such choice",
+  ),
+  refusal(
+    412,
+    "invalid_params",
+    "Invalid params for sessions.answer at params.answer.answers[1].written: expected 1 to 10000 characters",
   ),
 ];
 
@@ -713,6 +960,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.start", 260, sessionsStart.params),
     ...requests("sessions.send", 270, sessionsSend.params),
     ...requests("sessions.stop", 280, sessionsStop.params),
+    ...requests("sessions.answer", 285, sessionsAnswer.params),
     ...requests("timeline.fetch", 290, timelineFetch.params),
     ...requests("timeline.subscribe", 500, timelineSubscribe.params),
     ...requests("timeline.unsubscribe", 520, timelineUnsubscribe.params),
@@ -731,6 +979,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(260, sessionsStart.result),
     ...replies(270, sessionsSend.result),
     ...replies(280, sessionsStop.result),
+    ...replies(285, sessionsAnswer.result),
     ...replies(290, timelineFetch.result),
     ...replies(500, timelineSubscribe.result),
     ...replies(520, timelineUnsubscribe.result),
@@ -798,6 +1047,7 @@ export const methodExamples: Record<
   "sessions.start": sessionsStart,
   "sessions.send": sessionsSend,
   "sessions.stop": sessionsStop,
+  "sessions.answer": sessionsAnswer,
   "timeline.fetch": timelineFetch,
   "timeline.subscribe": timelineSubscribe,
   "timeline.unsubscribe": timelineUnsubscribe,

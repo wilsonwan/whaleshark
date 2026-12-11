@@ -21,6 +21,7 @@ import type { ServerSetup } from "./server.ts";
 import { idleCloseMs, maxSessions } from "./sessions.ts";
 import {
   editorAdapter,
+  approverAdapter,
   loudAdapter,
   missingAdapter,
   pagerAdapter,
@@ -71,6 +72,7 @@ export const testAgents: readonly AgentAdapter[] = [
   loudAdapter,
   missingAdapter,
   editorAdapter,
+  approverAdapter,
   strayAdapter,
 ];
 
@@ -112,6 +114,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => ({
   "sessions.start": noSessions,
   "sessions.send": noSessions,
   "sessions.stop": noSessions,
+  "sessions.answer": noSessions,
   "timeline.fetch": noSessions,
   "timeline.subscribe": noSessions,
   "timeline.unsubscribe": noSessions,
@@ -131,6 +134,7 @@ const projectOnlyHandlers = (parts: ServerParts): Handlers => {
     "sessions.start": noSessions,
     "sessions.send": noSessions,
     "sessions.stop": noSessions,
+    "sessions.answer": noSessions,
     "timeline.fetch": noSessions,
     "timeline.subscribe": noSessions,
     "timeline.unsubscribe": noSessions,

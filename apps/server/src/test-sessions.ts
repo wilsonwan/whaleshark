@@ -1,3 +1,4 @@
+import type { Answer } from "@whaleshark/protocol";
 import type { AdapterEvent, AdapterOpenOptions, AgentAdapter } from "./adapter.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { SessionClock } from "./timeline.ts";
@@ -56,6 +57,7 @@ export interface Opened {
   options: AdapterOpenOptions;
   turns: string[];
   interrupts: number;
+  answers: { key: string; answer: Answer }[];
   closes: number;
 }
 
@@ -70,7 +72,7 @@ export function testAdapter(id = "test") {
     async open(options) {
       if (failures.hold) await failures.hold;
       if (failures.open) throw failures.open;
-      const record: Opened = { options, turns: [], interrupts: 0, closes: 0 };
+      const record: Opened = { options, turns: [], interrupts: 0, answers: [], closes: 0 };
       opened.push(record);
       return {
         startTurn(text) {
@@ -79,6 +81,9 @@ export function testAdapter(id = "test") {
         },
         interrupt() {
           record.interrupts++;
+        },
+        answer(key, answer) {
+          record.answers.push({ key, answer });
         },
         async close() {
           record.closes++;

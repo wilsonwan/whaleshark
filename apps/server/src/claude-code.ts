@@ -385,6 +385,8 @@ class ClaudeCodeSession implements AdapterSession {
     });
   }
 
+  answer(): void {}
+
   close(): Promise<void> {
     this.#closing ??= this.#close();
     return this.#closing;

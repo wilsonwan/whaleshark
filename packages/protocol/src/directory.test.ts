@@ -6,8 +6,9 @@ import {
   directorySubscribeResultSchema,
   entityKinds,
   entityListSchema,
+  maxRequestKindLength,
 } from "./directory.ts";
-import { methodExamples } from "./examples.ts";
+import { eventExamples, methodExamples } from "./examples.ts";
 import { methods } from "./methods.ts";
 
 const epoch = "q8Jm3vX2bN5tR7wY9zA1cQ";
@@ -120,6 +121,57 @@ describe("entities", () => {
     ]) {
       expect(entityListSchema.safeParse([entity]).success, JSON.stringify(entity)).toBe(false);
     }
+  });
+});
+
+describe("a session's request", () => {
+  const data = {
+    project: "p",
+    agent: "fake",
+    title: "",
+    state: "needs-you",
+    created: 1,
+    lastActivity: 2,
+  };
+  const request = { id: "7c1e5b3a-4d2f-4e8a-9b6c-0a1b2c3d4e5f", kind: "approval", at: 3, seq: 4 };
+  const parse = (fields: Record<string, unknown>) =>
+    entityKinds.session.data.safeParse({ ...data, ...fields });
+
+  test("a needs-you session carries its oldest open request", () => {
+    expect(parse({ request })).toEqual({ success: true, data: { ...data, request } });
+    expect(parse({ request: null })).toMatchObject({ success: true });
+    expect(parse({})).toMatchObject({ success: true });
+  });
+
+  test("the request's kind is an open string, and its id and numbers are checked", () => {
+    expect(parse({ request: { ...request, kind: "secret" } }).success).toBe(true);
+    expect(parse({ request: { ...request, id: "x".repeat(65) } }).success).toBe(false);
+    expect(parse({ request: { ...request, id: "a b" } }).success).toBe(false);
+    expect(parse({ request: { ...request, at: -1 } }).success).toBe(false);
+    expect(parse({ request: { ...request, seq: 1.5 } }).success).toBe(false);
+    expect(parse({ request: { id: request.id, kind: "approval", at: 3 } }).success).toBe(false);
+  });
+
+  test("the request's kind has 1 to 64 characters", () => {
+    expect(maxRequestKindLength).toBe(64);
+    expect(parse({ request: { ...request, kind: "k".repeat(64) } }).success).toBe(true);
+    expect(parse({ request: { ...request, kind: "🐋".repeat(64) } }).success).toBe(true);
+    expect(parse({ request: { ...request, kind: "k".repeat(65) } }).success).toBe(false);
+    expect(parse({ request: { ...request, kind: "" } }).success).toBe(false);
+  });
+
+  test("the examples include a needs-you session with its request", () => {
+    const changed = eventExamples["directory.changed"].flatMap(
+      (event) => directoryChangedSchema.parse(event).entities,
+    );
+    expect(changed).toContainEqual(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          state: "needs-you",
+          request: expect.objectContaining({ kind: "approval" }),
+        }),
+      }),
+    );
   });
 });
 

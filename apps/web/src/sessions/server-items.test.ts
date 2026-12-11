@@ -24,12 +24,13 @@ describe("the UI's items for the server's", () => {
     expect([...toolKinds].sort()).toEqual(toolSchema.options.map((o) => o.shape.kind.value).sort());
   });
 
-  test.each(examples.map((item) => [`${item.kind} ${item.id}`, item] as const))(
-    "%s keeps the same content",
-    (_, item) => {
-      expect(timelineItem(item)).toStrictEqual(JSON.parse(JSON.stringify(item)));
-    },
-  );
+  test.each(
+    examples
+      .filter((item) => item.kind !== "request")
+      .map((item) => [`${item.kind} ${item.id}`, item] as const),
+  )("%s keeps the same content", (_, item) => {
+    expect(timelineItem(item)).toStrictEqual(JSON.parse(JSON.stringify(item)));
+  });
 
   test("thinking keeps its text and whether it streams", () => {
     const thinking = examples.find((item) => item.kind === "thinking");

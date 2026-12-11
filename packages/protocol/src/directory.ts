@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { boundedText, jsonObject, safeCount } from "./messages.ts";
 import { maxPathLength } from "./paths.ts";
+import { requestIdSchema } from "./timeline.ts";
 
 /**
  * The directory: the latest state of each entity the server owns, with a sequence number for
@@ -21,6 +22,8 @@ export const entityIdSchema = boundedText(maxEntityIdLength);
 
 /** The longest agent id, in characters. */
 export const maxAgentIdLength = 64;
+/** The longest request kind in a session's `request` field, in characters. */
+export const maxRequestKindLength = 64;
 
 /** An agent's id: a lowercase ASCII word of 1 to 64 characters, such as `fake`. */
 export const agentIdSchema = z
@@ -28,8 +31,11 @@ export const agentIdSchema = z
   .regex(/^[a-z][a-z0-9]*$/, "expected a lowercase ASCII word")
   .max(maxAgentIdLength);
 
-/** The states of a session this version knows. A later version adds a state by growth. */
-export const sessionStates = ["idle", "working", "done", "stopped", "error"] as const;
+/**
+ * The states of a session this version knows. A later version adds a state by growth. `needs-you`:
+ * a turn runs and waits on at least one open request.
+ */
+export const sessionStates = ["idle", "working", "needs-you", "done", "stopped", "error"] as const;
 export type SessionState = (typeof sessionStates)[number];
 
 /**
@@ -41,6 +47,21 @@ export const sessionStateSchema = z
   .transform((state): SessionState =>
     (sessionStates as readonly string[]).includes(state) ? (state as SessionState) : "idle",
   );
+
+/**
+ * A session's oldest open request, while it is `needs-you`. Its details are on the timeline, in the
+ * item whose `seq` this names. `kind` is an open set: `approval` or `question` in this version.
+ */
+export const sessionRequestSchema = z.object({
+  id: requestIdSchema,
+  kind: boundedText(maxRequestKindLength),
+  /** When it arrived, in milliseconds since the epoch. */
+  at: safeCount(),
+  /** The `seq` of its `request` item. */
+  seq: safeCount(),
+});
+
+export type SessionRequest = z.output<typeof sessionRequestSchema>;
 
 /**
  * The entity kinds: the schema of each kind's `data`. A later version adds a kind by adding an
@@ -73,6 +94,8 @@ export const entityKinds = {
       created: safeCount(),
       /** When the user last sent it a message, or when it started. */
       lastActivity: safeCount(),
+      /** Its oldest open request while it is `needs-you`, otherwise null. Absent from older servers. */
+      request: sessionRequestSchema.nullable().optional(),
     }),
   },
 } as const satisfies Record<string, { data: z.ZodType<Record<string, unknown>> }>;

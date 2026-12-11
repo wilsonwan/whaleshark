@@ -143,6 +143,8 @@ export const errorCode = {
   agentUnavailable: "agent_unavailable",
   /** A message was sent to a session whose turn is running. */
   sessionBusy: "session_busy",
+  /** The request was answered, dismissed or cancelled already. */
+  requestClosed: "request_closed",
   /** The server already holds its most sessions. */
   tooManySessions: "too_many_sessions",
   /** The connection already holds its most timeline subscriptions. */

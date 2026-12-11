@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   errorCode,
   itemContentSchema,
+  requestDetailsSchema,
   type ItemContent,
   type ParsedParams,
   type Result,
@@ -18,6 +19,16 @@ import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
 import type { RawLogWriter } from "./raw-log.ts";
 import {
+  answerForm,
+  closingOf,
+  maxOpenRequests,
+  maxRequestKeyLength,
+  tooManyRequestsText,
+  unshownRequestText,
+  type Closing,
+  type OpenRequest,
+} from "./requests.ts";
+import {
   inTransaction,
   SessionStore,
   type SessionRecord,
@@ -31,7 +42,7 @@ import { TimelineFeed, type TimelineListener } from "./timeline-feed.ts";
  * The most sessions the production server holds. With the limit on projects it keeps the
  * directory's snapshot inside one frame. Only a test entry gives the start code another limit.
  */
-export const maxSessions = 20_000;
+export const maxSessions = 2000;
 
 /** How long a stopped turn has to end before the server closes its agent. */
 export const stopTimeoutMs = 5000;
@@ -109,6 +120,8 @@ export interface SessionsOptions {
 interface Turn {
   /** Set once the user asked to stop it. */
   stop?: { done: Promise<void>; resolve: () => void; timer: unknown };
+  requests: Map<string, OpenRequest>;
+  requestKeys: Set<string>;
 }
 
 /** A session as the server holds it while it runs. */
@@ -123,7 +136,6 @@ interface Live {
   opening?: Promise<AdapterSession | undefined>;
   /** Counts the adapter sessions opened: what an earlier one reports is ignored. */
   generation: number;
-  /** The running turn, while the state is `working`. */
   turn?: Turn;
   /** The events dropped in the running turn, or since the last turn ended. */
   drops: number;
@@ -162,18 +174,20 @@ export class Sessions {
   }
 
   /**
-   * Settles every session stored as `working`, whose turn a server stop or crash cut: its open
-   * items close, an `interrupted` turn end is added and the state becomes `stopped`. Each session
-   * is one transaction. Nothing resumes on its own.
+   * Settles every session stored as `working` or `needs-you`, whose turn a server stop or crash
+   * cut, as interrupted, each in its own transaction. Nothing resumes on its own.
    */
   recover(): void {
     for (const record of this.#store.sessions()) {
-      if (record.state !== "working") continue;
+      if (record.state !== "working" && record.state !== "needs-you") continue;
       const now = this.#clock.now();
+      const cancelled: { id: string; kind: string }[] = [];
       inTransaction(this.#options.db, () => {
         let seq = record.seq;
         for (const item of this.#store.openItems(record.id)) {
-          this.#store.updateItem(record.id, closeStored(item, ++seq));
+          const closedItem = closeStored(item, ++seq);
+          this.#store.updateItem(record.id, closedItem.item);
+          if (closedItem.request) cancelled.push(closedItem.request);
         }
         // The turn end is fitted like every other version, although this one is always small.
         const rev = ++seq;
@@ -183,6 +197,9 @@ export class Sessions {
         this.#store.insertItem(record.id, { seq: rev, id, rev, open: false, body });
         this.#store.updateSession({ ...record, state: "stopped", seq });
       });
+      for (const request of cancelled) {
+        this.#logClosed(record.id, request.id, request.kind, "cancelled");
+      }
       this.#options.log(`Recorded the turn of session ${record.id} as interrupted`);
     }
   }
@@ -237,7 +254,7 @@ export class Sessions {
     this.#options.log(
       `Started the session ${record.id} in the project ${record.project} with the agent ${record.agent}`,
     );
-    return { session: session(record) };
+    return { session: session(record, undefined) };
   }
 
   /**
@@ -264,7 +281,7 @@ export class Sessions {
     });
     live.record = next;
     this.#endDrops(live);
-    const turn: Turn = {};
+    const turn: Turn = { requests: new Map(), requestKeys: new Set() };
     live.turn = turn;
     this.#put(live);
     queueMicrotask(() => {
@@ -274,14 +291,18 @@ export class Sessions {
   }
 
   /**
-   * Stops a working session's turn: the adapter is asked to interrupt it, and when it has not
-   * ended within 5 seconds its agent is closed. Either way the turn is settled as stopped before
-   * the reply. A session that is not working is left as it is.
+   * Stops a session's running turn: its open requests are cancelled at once, the adapter is asked
+   * to interrupt the turn, and when it has not ended within 5 seconds its agent is closed. Either
+   * way the turn is settled as stopped before the reply. A session with no running turn is left as
+   * it is.
    */
   async stop(params: ParsedParams<"sessions.stop">): Promise<Result<"sessions.stop">> {
     const live = this.#get(params.session);
     const turn = live.turn;
     if (turn === undefined) return {};
+    if (turn.requests.size > 0) {
+      this.#closeRequests(live, turn, [...turn.requests.values()], { outcome: "cancelled" });
+    }
     if (turn.stop === undefined) {
       let resolve = () => {};
       const done = new Promise<void>((settled) => (resolve = settled));
@@ -296,6 +317,38 @@ export class Sessions {
       }
     }
     await turn.stop.done;
+    return {};
+  }
+
+  /** The adapter gets the answer after the reply, once the answer is committed. */
+  answer(params: ParsedParams<"sessions.answer">): Result<"sessions.answer"> {
+    const live = this.#get(params.session);
+    const turn = live.turn;
+    const request = turn?.requests.get(params.request);
+    if (turn === undefined || request === undefined) {
+      if (this.#isRequestItem(live.record.id, params.request)) {
+        throw new MethodError(
+          errorCode.requestClosed,
+          "The request is no longer open: it was answered, dismissed or cancelled",
+        );
+      }
+      throw new MethodError(
+        errorCode.notFound,
+        `The session has no request with the id ${quote(params.request, 64)}`,
+      );
+    }
+    const closing = closingOf(request.form, params.answer);
+    if (typeof closing === "string") throw new MethodError(errorCode.invalidParams, closing);
+    this.#closeRequests(live, turn, [request], closing);
+    queueMicrotask(() => {
+      try {
+        live.adapter?.answer(request.key, params.answer);
+      } catch (error) {
+        this.#options.log(
+          `Cannot hand the answer to request ${request.id} of session ${live.record.id} to its agent: ${describe(error)}`,
+        );
+      }
+    });
     return {};
   }
 
@@ -481,6 +534,10 @@ export class Sessions {
       }
       case "reference":
         return this.#storeReference(live, event.reference);
+      case "request":
+        return this.#openRequest(live, event.key, event.details);
+      case "request-withdrawn":
+        return this.#withdraw(live, event.key);
       case "conversation-gone": {
         const { adapter } = live;
         this.#cancelIdle(live);
@@ -517,6 +574,126 @@ export class Sessions {
       default:
         return this.#drop(live, "an event of an unknown type");
     }
+  }
+
+  #openRequest(live: Live, key: unknown, reported: unknown): void {
+    const turn = live.turn;
+    if (turn === undefined) return this.#drop(live, "a request while no turn runs");
+    if (turn.stop) return this.#drop(live, "a request while the turn stops");
+    const details = requestDetailsSchema.safeParse(reported);
+    let reason: string | undefined;
+    if (typeof key !== "string" || key.length === 0 || key.length > maxRequestKeyLength) {
+      reason = `a request with no key of 1 to ${maxRequestKeyLength} characters`;
+    } else if (turn.requestKeys.has(key)) reason = "a request with a key already used";
+    else if (!details.success) reason = "a request whose details fail their schema";
+    if (reason !== undefined || typeof key !== "string" || !details.success) {
+      this.#drop(live, reason ?? "a request that cannot be shown");
+      return this.#failTurn(live, turn, unshownRequestText);
+    }
+    turn.requestKeys.add(key);
+    if (turn.requests.size >= maxOpenRequests) {
+      this.#options.log(
+        `Refused a request of session ${live.record.id}: ${maxOpenRequests} requests are open already`,
+      );
+      return this.#failTurn(live, turn, tooManyRequestsText);
+    }
+    const id = randomUUID();
+    const now = this.#clock.now();
+    const next: SessionRecord = { ...live.record, state: "needs-you" };
+    let seq = 0;
+    try {
+      live.timeline.commit(() => {
+        seq = live.timeline.addNow(
+          id,
+          { kind: "request", request: id, details: details.data, outcome: "open" },
+          now,
+        ).seq;
+        next.seq = live.timeline.seq;
+        this.#store.updateSession(next);
+      });
+    } catch {
+      return this.#failTurn(live, turn, unshownRequestText);
+    }
+    const kind = details.data.kind;
+    turn.requests.set(id, { id, key, kind, seq, at: now, form: answerForm(details.data) });
+    live.record = next;
+    this.#put(live);
+    this.#options.log(`Opened the ${kind} ${id} in session ${live.record.id}`);
+  }
+
+  #withdraw(live: Live, key: unknown): void {
+    const turn = live.turn;
+    if (turn === undefined) return this.#drop(live, "a withdrawal while no turn runs");
+    const request = [...turn.requests.values()].find((open) => open.key === key);
+    if (request === undefined) {
+      return this.#drop(
+        live,
+        typeof key === "string" && turn.requestKeys.has(key)
+          ? "a withdrawal of a request no longer open"
+          : "a withdrawal of a key it does not know",
+      );
+    }
+    this.#closeRequests(live, turn, [request], { outcome: "cancelled" });
+  }
+
+  #closeRequests(live: Live, turn: Turn, requests: readonly OpenRequest[], closing: Closing): void {
+    const now = this.#clock.now();
+    const open = turn.requests.size - requests.length;
+    const next: SessionRecord = { ...live.record, state: open > 0 ? "needs-you" : "working" };
+    live.timeline.commit(() => {
+      for (const request of requests) this.#writeClosed(live, request, closing, now);
+      next.seq = live.timeline.seq;
+      this.#store.updateSession(next);
+    });
+    for (const request of requests) turn.requests.delete(request.id);
+    live.record = next;
+    this.#put(live);
+    for (const request of requests) {
+      this.#logClosed(live.record.id, request.id, request.kind, closing.outcome);
+    }
+  }
+
+  #writeClosed(live: Live, request: OpenRequest, closing: Closing, now: number): void {
+    const stored = this.#store.item(live.record.id, request.id);
+    if (stored === undefined) {
+      throw new Error(`The item of request ${request.id} of session ${live.record.id} is missing`);
+    }
+    const {
+      id,
+      seq,
+      time,
+      rev: _rev,
+      ...content
+    } = JSON.parse(stored.body) as {
+      id: string;
+      seq: number;
+      rev: number;
+      time: number;
+    } & ItemContent;
+    live.timeline.rewrite({ id, seq, time }, { ...content, ...closing } as ItemContent, now);
+  }
+
+  #isRequestItem(sessionId: string, id: string): boolean {
+    return this.#store.itemKind(sessionId, id) === "request";
+  }
+
+  #logClosed(sessionId: string, id: string, kind: string, outcome: string): void {
+    this.#options.log(`Closed the ${kind} ${id} in session ${sessionId} as ${outcome}`);
+  }
+
+  #failTurn(live: Live, turn: Turn, error: string): void {
+    const adapter = live.adapter;
+    try {
+      adapter?.interrupt();
+    } catch (interruptError) {
+      this.#options.log(
+        `Cannot interrupt the turn of session ${live.record.id}: ${describe(interruptError)}`,
+      );
+    }
+    live.adapter = undefined;
+    live.generation++;
+    void adapter?.close();
+    this.#settle(live, turn.stop ? { kind: "stopped" } : { kind: "failed", error });
   }
 
   #storeReference(live: Live, reference: unknown): void {
@@ -643,7 +820,11 @@ export class Sessions {
     const { turnEnd, state } = settlement(outcome);
     const now = this.#clock.now();
     const next: SessionRecord = { ...live.record, state };
+    const requests = [...turn.requests.values()];
     live.timeline.commit(() => {
+      for (const request of requests) {
+        this.#writeClosed(live, request, { outcome: "cancelled" }, now);
+      }
       live.timeline.settle(now, turnEnd);
       next.seq = live.timeline.seq;
       this.#store.updateSession(next);
@@ -653,18 +834,22 @@ export class Sessions {
     live.record = next;
     this.#endDrops(live);
     this.#put(live);
+    for (const request of requests) {
+      this.#logClosed(live.record.id, request.id, request.kind, "cancelled");
+    }
     if (live.adapter !== undefined && !this.#closed) this.#startIdle(live);
     turn.stop?.resolve();
   }
 
   #put(live: Live): void {
-    const { id, data } = session(live.record);
+    const oldest = live.turn?.requests.values().next().value;
+    const { id, data } = session(live.record, oldest);
     this.#options.directory.put({ kind: "session", id, data });
   }
 }
 
 /** A session as a method returns it and the directory holds it. */
-function session(record: SessionRecord): Session {
+function session(record: SessionRecord, oldest: OpenRequest | undefined): Session {
   return {
     id: record.id,
     data: {
@@ -674,12 +859,19 @@ function session(record: SessionRecord): Session {
       state: record.state,
       created: record.created,
       lastActivity: record.lastActivity,
+      request:
+        oldest === undefined
+          ? null
+          : { id: oldest.id, kind: oldest.kind, at: oldest.at, seq: oldest.seq },
     },
   };
 }
 
 /** A stored item that was open when its turn was cut, closed with a new `rev`. */
-function closeStored(item: StoredItem, rev: number): StoredItem {
+function closeStored(
+  item: StoredItem,
+  rev: number,
+): { item: StoredItem; request?: { id: string; kind: string } } {
   const stored = JSON.parse(item.body) as { id: string; seq: number; time: number };
   const content = itemContentSchema.safeParse(stored);
   // How long a cut tool call ran is not known, so its duration stays as it was.
@@ -694,7 +886,10 @@ function closeStored(item: StoredItem, rev: number): StoredItem {
         ...fitContent(closed(content.data, null)).content,
       })
     : JSON.stringify({ ...stored, rev });
-  return { ...item, rev, open: false, body };
+  const closedItem = { ...item, rev, open: false, body };
+  return content.success && content.data.kind === "request"
+    ? { item: closedItem, request: { id: content.data.request, kind: content.data.details.kind } }
+    : { item: closedItem };
 }
 
 function describe(error: unknown): string {

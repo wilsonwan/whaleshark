@@ -4,6 +4,8 @@ import { itemExamples, methodExamples, unknownItemExamples } from "./examples.ts
 import { methods } from "./methods.ts";
 import {
   maxMessageLength,
+  sessionsAnswerParamsSchema,
+  sessionsAnswerResultSchema,
   sessionsSendParamsSchema,
   sessionsStartParamsSchema,
   sessionsStartResultSchema,
@@ -14,6 +16,9 @@ import {
 import {
   fileChangeSchema,
   itemContentSchema,
+  requestDetailsSchema,
+  requestIdSchema,
+  requestItemSchema,
   timelineItemSchema,
   toolSchema,
   type KnownItem,
@@ -75,13 +80,30 @@ describe("unknown items", () => {
 
   test("an item with an unknown tool status is an unknown item", () => {
     const tool = { kind: "read", path: "a", lines: null };
-    expect(read({ ...envelope, kind: "tool", tool, status: "declined", duration: null })).toEqual({
+    expect(read({ ...envelope, kind: "tool", tool, status: "skipped", duration: null })).toEqual({
       ...envelope,
       kind: "unknown",
     });
     expect(read({ ...envelope, kind: "tool", tool, status: "done", duration: 1 })).toMatchObject({
       kind: "tool",
     });
+    expect(
+      read({ ...envelope, kind: "tool", tool, status: "declined", duration: 0 }),
+    ).toMatchObject({ kind: "tool", status: "declined" });
+  });
+
+  test("a request item with an unknown outcome is an unknown item", () => {
+    const item = itemExamples.find(
+      (example) => (example as KnownItem).kind === "request",
+    ) as KnownItem;
+    expect(read({ ...item, outcome: "expired" })).toEqual({
+      id: item.id,
+      seq: item.seq,
+      rev: item.rev,
+      time: item.time,
+      kind: "unknown",
+    });
+    expect(read(item)).toEqual(item);
   });
 
   test("an item whose fields do not match its kind is an unknown item", () => {
@@ -194,7 +216,7 @@ describe("unknown fields", () => {
 
 describe("session state", () => {
   test("every known state is read as itself", () => {
-    for (const state of ["idle", "working", "done", "stopped", "error"]) {
+    for (const state of ["idle", "working", "needs-you", "done", "stopped", "error"]) {
       expect(sessionStateSchema.parse(state)).toBe(state);
     }
   });
@@ -293,5 +315,380 @@ describe("params", () => {
     expect(methods["sessions.send"].params).toBe(sessionsSendParamsSchema);
     expect(methods["sessions.stop"].params).toBe(sessionsStopParamsSchema);
     expect(methods["timeline.fetch"].params).toBe(timelineFetchParamsSchema);
+    expect(methods["sessions.answer"].params).toBe(sessionsAnswerParamsSchema);
+    expect(methods["sessions.answer"].result).toBe(sessionsAnswerResultSchema);
+  });
+});
+
+const requestId = "7c1e5b3a-4d2f-4e8a-9b6c-0a1b2c3d4e5f";
+const choice = (id: string, allows: boolean, label = id) => ({ id, label, allows });
+const approval = (fields: Record<string, unknown> = {}) => ({
+  kind: "approval",
+  title: "Run a command",
+  reason: null,
+  subject: { kind: "command", command: "ls" },
+  choices: [choice("yes", true), choice("no", false)],
+  ...fields,
+});
+const question = (fields: Record<string, unknown> = {}) => ({
+  text: "Which one?",
+  header: null,
+  options: [
+    { label: "a", description: null },
+    { label: "b", description: null },
+  ],
+  multiple: false,
+  written: false,
+  ...fields,
+});
+const questions = (...list: unknown[]) => ({ kind: "question", questions: list });
+const requestItem = (fields: Record<string, unknown>) => ({
+  kind: "request",
+  request: requestId,
+  details: approval(),
+  outcome: "open",
+  ...fields,
+});
+const accepts = (schema: { safeParse(value: unknown): { success: boolean } }, value: unknown) =>
+  schema.safeParse(value).success;
+
+describe("request examples", () => {
+  const requests = (itemExamples as KnownItem[]).flatMap((item) =>
+    item.kind === "request" ? [item] : [],
+  );
+
+  test("they cover each kind with each outcome, and each subject of an approval", () => {
+    const seen = (kind: string, outcome: string) =>
+      requests.some((item) => item.details.kind === kind && item.outcome === outcome);
+    for (const outcome of ["open", "answered", "cancelled"])
+      expect(seen("approval", outcome)).toBe(true);
+    for (const outcome of ["open", "answered", "dismissed", "cancelled"]) {
+      expect(seen("question", outcome), outcome).toBe(true);
+    }
+    const subjects = requests.flatMap((item) =>
+      item.details.kind === "approval" ? [item.details.subject.kind] : [],
+    );
+    expect(new Set(subjects)).toEqual(new Set(["command", "edit", "tool"]));
+    expect(requests.some((item) => item.choice?.allows === false)).toBe(true);
+    expect(requests.some((item) => item.answers?.some((answer) => answer.written !== null))).toBe(
+      true,
+    );
+  });
+
+  test("a declined tool is among the items", () => {
+    expect(itemExamples).toContainEqual(
+      expect.objectContaining({ kind: "tool", status: "declined" }),
+    );
+  });
+});
+
+describe("the request item", () => {
+  const answeredApproval = { outcome: "answered", choice: { label: "Yes", allows: true } };
+  const answeredQuestion = (answers: unknown) => ({
+    details: questions(question(), question()),
+    outcome: "answered",
+    answers,
+  });
+  const noChosen = { chosen: [], written: null };
+
+  test("each valid combination is accepted", () => {
+    for (const fields of [
+      {},
+      answeredApproval,
+      { outcome: "cancelled" },
+      { details: questions(question()) },
+      answeredQuestion([noChosen, noChosen]),
+      { details: questions(question()), outcome: "dismissed" },
+      { details: questions(question()), outcome: "cancelled" },
+    ]) {
+      expect(accepts(requestItemSchema, requestItem(fields)), JSON.stringify(fields)).toBe(true);
+    }
+  });
+
+  test("an answered approval needs a choice", () => {
+    expect(accepts(requestItemSchema, requestItem({ outcome: "answered" }))).toBe(false);
+  });
+
+  test("an answered question needs answers", () => {
+    expect(
+      accepts(
+        requestItemSchema,
+        requestItem({ details: questions(question()), outcome: "answered" }),
+      ),
+    ).toBe(false);
+  });
+
+  test("the answers are one per question", () => {
+    expect(accepts(requestItemSchema, requestItem(answeredQuestion([noChosen])))).toBe(false);
+    expect(
+      accepts(requestItemSchema, requestItem(answeredQuestion([noChosen, noChosen, noChosen]))),
+    ).toBe(false);
+    expect(accepts(requestItemSchema, requestItem(answeredQuestion([])))).toBe(false);
+  });
+
+  test("a choice only on an answered approval", () => {
+    const given = { choice: { label: "Yes", allows: true } };
+    for (const outcome of ["open", "cancelled"]) {
+      expect(accepts(requestItemSchema, requestItem({ outcome, ...given })), outcome).toBe(false);
+    }
+    expect(
+      accepts(
+        requestItemSchema,
+        requestItem({ details: questions(question()), outcome: "dismissed", ...given }),
+      ),
+    ).toBe(false);
+    expect(
+      accepts(
+        requestItemSchema,
+        requestItem({ ...answeredQuestion([noChosen, noChosen]), ...given }),
+      ),
+    ).toBe(false);
+  });
+
+  test("answers only on an answered question", () => {
+    const given = { answers: [noChosen] };
+    for (const outcome of ["open", "cancelled"]) {
+      expect(accepts(requestItemSchema, requestItem({ outcome, ...given })), outcome).toBe(false);
+      expect(
+        accepts(
+          requestItemSchema,
+          requestItem({ details: questions(question()), outcome, ...given }),
+        ),
+        outcome,
+      ).toBe(false);
+    }
+    expect(
+      accepts(
+        requestItemSchema,
+        requestItem({ details: questions(question()), outcome: "dismissed", ...given }),
+      ),
+    ).toBe(false);
+    expect(accepts(requestItemSchema, requestItem({ ...answeredApproval, ...given }))).toBe(false);
+  });
+
+  test("an approval is never dismissed", () => {
+    expect(accepts(requestItemSchema, requestItem({ outcome: "dismissed" }))).toBe(false);
+  });
+
+  test("a request's id is 1 to 64 ASCII letters, digits and hyphens", () => {
+    for (const value of ["a", "A-9", "x".repeat(64), requestId]) {
+      expect(accepts(requestIdSchema, value), value).toBe(true);
+    }
+    for (const value of ["", "x".repeat(65), "a b", "a_b", "é", "a.b", "🐋"]) {
+      expect(accepts(requestIdSchema, value), value).toBe(false);
+    }
+    expect(accepts(requestItemSchema, requestItem({ request: "x".repeat(65) }))).toBe(false);
+  });
+
+  test("a written answer of 1 to 10,000 characters, or null", () => {
+    const written = (text: string | null) =>
+      requestItem({
+        details: questions(question()),
+        outcome: "answered",
+        answers: [{ chosen: [], written: text }],
+      });
+    expect(accepts(requestItemSchema, written("w".repeat(10_000)))).toBe(true);
+    expect(accepts(requestItemSchema, written("w".repeat(10_001)))).toBe(false);
+    expect(accepts(requestItemSchema, written(""))).toBe(false);
+  });
+});
+
+describe("approval limits", () => {
+  const valid = (fields: Record<string, unknown>) =>
+    accepts(requestDetailsSchema, approval(fields));
+  const choices = (count: number) =>
+    Array.from({ length: count }, (_, index) => choice(`c${index}`, index % 2 === 0));
+
+  test("a title of 1 to 200 characters", () => {
+    expect(valid({ title: "t" })).toBe(true);
+    expect(valid({ title: "t".repeat(200) })).toBe(true);
+    expect(valid({ title: "t".repeat(201) })).toBe(false);
+    expect(valid({ title: "" })).toBe(false);
+  });
+
+  test("a reason of 1 to 4,000 characters, or null", () => {
+    expect(valid({ reason: null })).toBe(true);
+    expect(valid({ reason: "r" })).toBe(true);
+    expect(valid({ reason: "r".repeat(4000) })).toBe(true);
+    expect(valid({ reason: "r".repeat(4001) })).toBe(false);
+    expect(valid({ reason: "" })).toBe(false);
+  });
+
+  test("2 to 8 choices", () => {
+    expect(valid({ choices: choices(1) })).toBe(false);
+    expect(valid({ choices: choices(2) })).toBe(true);
+    expect(valid({ choices: choices(8) })).toBe(true);
+    expect(valid({ choices: choices(9) })).toBe(false);
+    expect(valid({ choices: [] })).toBe(false);
+  });
+
+  test("a choice's id and label", () => {
+    const one = (fields: Record<string, unknown>) => ({
+      choices: [{ ...choice("yes", true), ...fields }, choice("no", false)],
+    });
+    expect(valid(one({ id: "i".repeat(64) }))).toBe(true);
+    expect(valid(one({ id: "i".repeat(65) }))).toBe(false);
+    expect(valid(one({ id: "" }))).toBe(false);
+    expect(valid(one({ label: "l".repeat(100) }))).toBe(true);
+    expect(valid(one({ label: "l".repeat(101) }))).toBe(false);
+    expect(valid(one({ label: "" }))).toBe(false);
+  });
+
+  test("at least one choice allows and one denies", () => {
+    expect(valid({ choices: [choice("a", true), choice("b", true)] })).toBe(false);
+    expect(valid({ choices: [choice("a", false), choice("b", false)] })).toBe(false);
+    expect(valid({ choices: [choice("a", true), choice("b", false), choice("c", true)] })).toBe(
+      true,
+    );
+  });
+
+  test("choice ids are unique", () => {
+    expect(valid({ choices: [choice("a", true), choice("a", false)] })).toBe(false);
+    expect(valid({ choices: [choice("a", true), choice("b", false), choice("a", false)] })).toBe(
+      false,
+    );
+  });
+
+  test("a tool subject's name is 1 to 200 characters, and its input text or null", () => {
+    const tool = (name: string, input: string | null = null) =>
+      valid({ subject: { kind: "tool", name, input } });
+    expect(tool("n")).toBe(true);
+    expect(tool("n".repeat(200), "{}")).toBe(true);
+    expect(tool("n".repeat(201))).toBe(false);
+    expect(tool("")).toBe(false);
+  });
+
+  test("a subject of an unknown kind, or an edit with no changes, fails", () => {
+    expect(valid({ subject: { kind: "network", host: "a" } })).toBe(false);
+    expect(valid({ subject: { kind: "edit", changes: [], changesOmitted: 0 } })).toBe(false);
+  });
+});
+
+describe("question limits", () => {
+  const valid = (fields: Record<string, unknown>) =>
+    accepts(requestDetailsSchema, questions(question(fields)));
+  const options = (count: number, description: string | null = null) =>
+    Array.from({ length: count }, (_, index) => ({ label: `o${index}`, description }));
+
+  test("1 to 8 questions", () => {
+    expect(accepts(requestDetailsSchema, questions())).toBe(false);
+    expect(accepts(requestDetailsSchema, questions(question()))).toBe(true);
+    expect(accepts(requestDetailsSchema, questions(...Array(8).fill(question())))).toBe(true);
+    expect(accepts(requestDetailsSchema, questions(...Array(9).fill(question())))).toBe(false);
+  });
+
+  test("text of 1 to 4,000 characters", () => {
+    expect(valid({ text: "t" })).toBe(true);
+    expect(valid({ text: "t".repeat(4000) })).toBe(true);
+    expect(valid({ text: "t".repeat(4001) })).toBe(false);
+    expect(valid({ text: "" })).toBe(false);
+  });
+
+  test("a header of 1 to 100 characters, or null", () => {
+    expect(valid({ header: null })).toBe(true);
+    expect(valid({ header: "h".repeat(100) })).toBe(true);
+    expect(valid({ header: "h".repeat(101) })).toBe(false);
+    expect(valid({ header: "" })).toBe(false);
+  });
+
+  test("0 to 16 options", () => {
+    expect(valid({ options: options(16) })).toBe(true);
+    expect(valid({ options: options(17) })).toBe(false);
+    expect(valid({ options: options(1) })).toBe(true);
+  });
+
+  test("an option's label is 1 to 200 characters, and its description 1 to 4,000 or null", () => {
+    const one = (fields: Record<string, unknown>) => ({
+      options: [{ label: "a", description: null, ...fields }],
+    });
+    expect(valid(one({ label: "l".repeat(200) }))).toBe(true);
+    expect(valid(one({ label: "l".repeat(201) }))).toBe(false);
+    expect(valid(one({ label: "" }))).toBe(false);
+    expect(valid(one({ description: "d" }))).toBe(true);
+    expect(valid(one({ description: "d".repeat(4000) }))).toBe(true);
+    expect(valid(one({ description: "d".repeat(4001) }))).toBe(false);
+    expect(valid(one({ description: "" }))).toBe(false);
+  });
+
+  test("option labels are unique within a question, and may repeat between questions", () => {
+    const same = [
+      { label: "a", description: null },
+      { label: "a", description: "other" },
+    ];
+    expect(valid({ options: same })).toBe(false);
+    expect(accepts(requestDetailsSchema, questions(question(), question()))).toBe(true);
+  });
+
+  test("a question with no options is written", () => {
+    expect(valid({ options: [], written: true })).toBe(true);
+    expect(valid({ options: [], written: false })).toBe(false);
+    expect(valid({ options: options(1), written: false })).toBe(true);
+  });
+});
+
+describe("sessions.answer", () => {
+  const params = (answer: unknown, fields: Record<string, unknown> = {}) =>
+    accepts(sessionsAnswerParamsSchema, { session: id, request: requestId, answer, ...fields });
+  const entry = (fields: Record<string, unknown> = {}) => ({
+    chosen: ["a"],
+    written: null,
+    ...fields,
+  });
+  const answers = (list: unknown) => ({ kind: "question", answers: list });
+
+  test("every example of the method parses", () => {
+    for (const example of methodExamples["sessions.answer"].params) {
+      expect(accepts(sessionsAnswerParamsSchema, example)).toBe(true);
+    }
+    for (const example of methodExamples["sessions.answer"].result) {
+      expect(accepts(sessionsAnswerResultSchema, example)).toBe(true);
+    }
+  });
+
+  test("an approval's answer is a choice id of 1 to 64 characters", () => {
+    expect(params({ kind: "approval", choice: "c" })).toBe(true);
+    expect(params({ kind: "approval", choice: "c".repeat(64) })).toBe(true);
+    expect(params({ kind: "approval", choice: "c".repeat(65) })).toBe(false);
+    expect(params({ kind: "approval", choice: "" })).toBe(false);
+    expect(params({ kind: "approval" })).toBe(false);
+    expect(params({ kind: "approval", choice: 1 })).toBe(false);
+  });
+
+  test("a question's answer holds 1 to 8 entries, or null to dismiss", () => {
+    expect(params(answers(null))).toBe(true);
+    expect(params(answers([]))).toBe(false);
+    expect(params(answers([entry()]))).toBe(true);
+    expect(params(answers(Array(8).fill(entry())))).toBe(true);
+    expect(params(answers(Array(9).fill(entry())))).toBe(false);
+    expect(params({ kind: "question" })).toBe(false);
+  });
+
+  test("an entry chooses 0 to 16 labels of 1 to 200 characters", () => {
+    const chosen = (list: unknown) => params(answers([entry({ chosen: list })]));
+    expect(chosen([])).toBe(true);
+    expect(chosen(Array.from({ length: 16 }, (_, index) => `o${index}`))).toBe(true);
+    expect(chosen(Array.from({ length: 17 }, (_, index) => `o${index}`))).toBe(false);
+    expect(chosen(["l".repeat(200)])).toBe(true);
+    expect(chosen(["l".repeat(201)])).toBe(false);
+    expect(chosen([""])).toBe(false);
+  });
+
+  test("an entry's written answer is 1 to 10,000 characters, or null", () => {
+    const written = (text: unknown) => params(answers([entry({ written: text })]));
+    expect(written(null)).toBe(true);
+    expect(written("w")).toBe(true);
+    expect(written("w".repeat(10_000))).toBe(true);
+    expect(written("🐋".repeat(10_000))).toBe(true);
+    expect(written("w".repeat(10_001))).toBe(false);
+    expect(written("")).toBe(false);
+    expect(written(undefined)).toBe(false);
+  });
+
+  test("the session and request ids are checked, and an answer of another kind fails", () => {
+    expect(params({ kind: "approval", choice: "c" }, { request: "a b" })).toBe(false);
+    expect(params({ kind: "approval", choice: "c" }, { request: "x".repeat(65) })).toBe(false);
+    expect(params({ kind: "approval", choice: "c" }, { session: "" })).toBe(false);
+    expect(params({ kind: "secret", value: "x" })).toBe(false);
+    expect(params(undefined)).toBe(false);
   });
 });

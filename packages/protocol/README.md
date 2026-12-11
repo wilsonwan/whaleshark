@@ -37,24 +37,25 @@ Every message is a JSON object with a string `type`. Unknown fields are ignored 
 
 `error.code` is an open set. A reader that meets a code it does not know treats it as a failure with no further meaning, and shows its `message`.
 
-| `code`                   | When                                                                                                                                                                                                                               |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `unknown_method`         | The method is not in the server's method table.                                                                                                                                                                                    |
-| `invalid_params`         | The params do not match the method's schema. The message names the first path.                                                                                                                                                     |
-| `internal`               | The method failed in the server.                                                                                                                                                                                                   |
-| `too_large`              | The reply would not fit in one frame.                                                                                                                                                                                              |
-| `not_found`              | The path, or a folder on the way to it, does not exist. For `projects.rename` and `sessions.start`, no project has the id. For `sessions.send`, `sessions.stop`, `timeline.fetch` and `timeline.subscribe`, no session has the id. |
-| `not_a_folder`           | The path is a file or anything else that is not a folder.                                                                                                                                                                          |
-| `permission_denied`      | The user cannot list the folder, or cannot reach it.                                                                                                                                                                               |
-| `not_allowed`            | The folder's real path is not valid UTF-8. For `projects.add`, it also holds a control character, or is the server's data folder or inside it.                                                                                     |
-| `already_added`          | A project already has the folder's real path.                                                                                                                                                                                      |
-| `too_many_projects`      | The server already holds its most projects, 1,000.                                                                                                                                                                                 |
-| `timed_out`              | A listing, or the checks of `projects.add`, were not finished 10 seconds after the request arrived.                                                                                                                                |
-| `unknown_agent`          | No agent on this server has the id. For `sessions.send`, this includes a stored session whose agent this server does not offer.                                                                                                    |
-| `agent_unavailable`      | A `sessions.start` for an agent that is not `ready`. The message is the one `agents.list` gives for it.                                                                                                                            |
-| `session_busy`           | A `sessions.send` while the session is `working`.                                                                                                                                                                                  |
-| `too_many_sessions`      | The server already holds its most sessions, 20,000.                                                                                                                                                                                |
-| `too_many_subscriptions` | A `timeline.subscribe` for a new session on a connection that already follows 100 timelines.                                                                                                                                       |
+| `code`                   | When                                                                                                                                                                                                                                                                                                                 |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `unknown_method`         | The method is not in the server's method table.                                                                                                                                                                                                                                                                      |
+| `invalid_params`         | The params do not match the method's schema. The message names the first path.                                                                                                                                                                                                                                       |
+| `internal`               | The method failed in the server.                                                                                                                                                                                                                                                                                     |
+| `too_large`              | The reply would not fit in one frame.                                                                                                                                                                                                                                                                                |
+| `not_found`              | The path, or a folder on the way to it, does not exist. For `projects.rename` and `sessions.start`, no project has the id. For `sessions.send`, `sessions.stop`, `sessions.answer`, `timeline.fetch` and `timeline.subscribe`, no session has the id. For `sessions.answer`, the session has no request with the id. |
+| `not_a_folder`           | The path is a file or anything else that is not a folder.                                                                                                                                                                                                                                                            |
+| `permission_denied`      | The user cannot list the folder, or cannot reach it.                                                                                                                                                                                                                                                                 |
+| `not_allowed`            | The folder's real path is not valid UTF-8. For `projects.add`, it also holds a control character, or is the server's data folder or inside it.                                                                                                                                                                       |
+| `already_added`          | A project already has the folder's real path.                                                                                                                                                                                                                                                                        |
+| `too_many_projects`      | The server already holds its most projects, 1,000.                                                                                                                                                                                                                                                                   |
+| `timed_out`              | A listing, or the checks of `projects.add`, were not finished 10 seconds after the request arrived.                                                                                                                                                                                                                  |
+| `unknown_agent`          | No agent on this server has the id. For `sessions.send`, this includes a stored session whose agent this server does not offer.                                                                                                                                                                                      |
+| `agent_unavailable`      | A `sessions.start` for an agent that is not `ready`. The message is the one `agents.list` gives for it.                                                                                                                                                                                                              |
+| `session_busy`           | A `sessions.send` while the session is `working` or `needs-you`.                                                                                                                                                                                                                                                     |
+| `request_closed`         | A `sessions.answer` for a request that exists and is no longer open: it was answered, dismissed or cancelled.                                                                                                                                                                                                        |
+| `too_many_sessions`      | The server already holds its most sessions, 2,000.                                                                                                                                                                                                                                                                   |
+| `too_many_subscriptions` | A `timeline.subscribe` for a new session on a connection that already follows 100 timelines.                                                                                                                                                                                                                         |
 
 Every `message` is written for people, and names the folder where there is one.
 
@@ -99,20 +100,21 @@ The server also treats any message of a known type other than `hello` before the
 
 ## Methods and events
 
-| Method                 | Params                                                                           | Result                                                                                                                            |
-| ---------------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `ping`                 | None.                                                                            | An empty object. It checks that the connection is alive and that the server answers.                                              |
-| `directory.subscribe`  | `cursor`, optional: `epoch` and `seq`.                                           | `epoch` and `seq`: the directory's current cursor. `reset`: a boolean. `entities`: an array.                                      |
-| `folders.list`         | `path`, optional: a path. `hidden`, optional: a boolean, `false` when absent.    | `path`, `parent`, `home`, `project`, optional, `entries` and `truncated`. See [Folders](#folders).                                |
-| `projects.add`         | `path`: a path.                                                                  | `project`: the new project's `id`, `name` and `path`. See [Projects](#projects).                                                  |
-| `projects.rename`      | `id`: a project's id. `name`: the new name.                                      | `project`: the project's `id`, `name` and `path`, after the change.                                                               |
-| `agents.list`          | None.                                                                            | `agents`: up to 64 entries, each with `id`, `name`, `state`, `version` and `message`. See [Agents](#agents).                      |
-| `sessions.start`       | `project`: a project's id. `agent`: an agent's id.                               | `session`: the new session's `id` and `data`, as in the directory. See [Sessions](#sessions).                                     |
-| `sessions.send`        | `session`: a session's id. `text`: the user's message.                           | An empty object.                                                                                                                  |
-| `sessions.stop`        | `session`: a session's id.                                                       | An empty object.                                                                                                                  |
-| `timeline.fetch`       | `session`: a session's id. `before`, optional: a `seq`, an integer of 1 or more. | `items` and `older`. See [Fetching a timeline](#fetching-a-timeline).                                                             |
-| `timeline.subscribe`   | `session`: a session's id. `cursor`, optional: `epoch` and `seq`.                | `epoch` and `seq`: the session's current cursor. `reset`, `items` and `older`. See [Following a timeline](#following-a-timeline). |
-| `timeline.unsubscribe` | `session`: a session's id.                                                       | An empty object.                                                                                                                  |
+| Method                 | Params                                                                             | Result                                                                                                                            |
+| ---------------------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `ping`                 | None.                                                                              | An empty object. It checks that the connection is alive and that the server answers.                                              |
+| `directory.subscribe`  | `cursor`, optional: `epoch` and `seq`.                                             | `epoch` and `seq`: the directory's current cursor. `reset`: a boolean. `entities`: an array.                                      |
+| `folders.list`         | `path`, optional: a path. `hidden`, optional: a boolean, `false` when absent.      | `path`, `parent`, `home`, `project`, optional, `entries` and `truncated`. See [Folders](#folders).                                |
+| `projects.add`         | `path`: a path.                                                                    | `project`: the new project's `id`, `name` and `path`. See [Projects](#projects).                                                  |
+| `projects.rename`      | `id`: a project's id. `name`: the new name.                                        | `project`: the project's `id`, `name` and `path`, after the change.                                                               |
+| `agents.list`          | None.                                                                              | `agents`: up to 64 entries, each with `id`, `name`, `state`, `version` and `message`. See [Agents](#agents).                      |
+| `sessions.start`       | `project`: a project's id. `agent`: an agent's id.                                 | `session`: the new session's `id` and `data`, as in the directory. See [Sessions](#sessions).                                     |
+| `sessions.send`        | `session`: a session's id. `text`: the user's message.                             | An empty object.                                                                                                                  |
+| `sessions.answer`      | `session`: a session's id. `request`: a request's id. `answer`: a person's answer. | An empty object. See [`sessions.answer`](#sessionsanswer).                                                                        |
+| `sessions.stop`        | `session`: a session's id.                                                         | An empty object.                                                                                                                  |
+| `timeline.fetch`       | `session`: a session's id. `before`, optional: a `seq`, an integer of 1 or more.   | `items` and `older`. See [Fetching a timeline](#fetching-a-timeline).                                                             |
+| `timeline.subscribe`   | `session`: a session's id. `cursor`, optional: `epoch` and `seq`.                  | `epoch` and `seq`: the session's current cursor. `reset`, `items` and `older`. See [Following a timeline](#following-a-timeline). |
+| `timeline.unsubscribe` | `session`: a session's id.                                                         | An empty object.                                                                                                                  |
 
 | Event               | Data                                                                                                                                     |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
@@ -132,11 +134,11 @@ The directory is the latest state of each entity the server owns. A client subsc
 - `data` is the entity's whole latest state. A change always carries the whole entity, never a part of it.
 - A reader validates `kind`, `id`, `seq` and `data` on every entity, whatever its kind, and validates `data` against the schema of its kind.
 
-| `kind`    | `data`                                                                                                                                                                                                                                                                                           | Notes                                                                                                                                                                                                                                                                                                                                                                                      |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `machine` | `name`: the machine's host name, a string of 1 to 255 characters.                                                                                                                                                                                                                                | Exactly one, the machine the server runs on. Its `id` is random and made at each start. It is never removed.                                                                                                                                                                                                                                                                               |
-| `project` | `name`: the project's name, 1 to 100 characters. `path`: the folder's real path, 1 to 4,096 characters.                                                                                                                                                                                          | A folder on the server's machine, added by the user. Its `id` is random, made when it is added, and never changes. No two projects have the same `path`, and a `path` holds no character from U+0000 to U+001F or U+007F; two may have the same `name`. None is removed in this version. At most 1,000 exist, which with the rule on `path` keeps the snapshot below the frame limit.      |
-| `session` | `project`: the project's id. `agent`: the agent's id. `title`: a string, empty in this version. `state`: `idle`, `working`, `done`, `stopped` or `error`. `created`: when it started, in milliseconds since the epoch. `lastActivity`: when the user last sent it a message, or when it started. | A conversation with an agent in a project. Its `id` is random, made when it starts, and never changes. None is removed in this version. At most 20,000 exist, which with the limits on projects keeps the snapshot below the frame limit. A client that meets a `state` it does not know treats the session as `idle`; the package's schema reads it as `idle`. See [Sessions](#sessions). |
+| `kind`    | `data`                                                                                                                                                                                                                                                                                                                                                                                            | Notes                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `machine` | `name`: the machine's host name, a string of 1 to 255 characters.                                                                                                                                                                                                                                                                                                                                 | Exactly one, the machine the server runs on. Its `id` is random and made at each start. It is never removed.                                                                                                                                                                                                                                                                                                                 |
+| `project` | `name`: the project's name, 1 to 100 characters. `path`: the folder's real path, 1 to 4,096 characters.                                                                                                                                                                                                                                                                                           | A folder on the server's machine, added by the user. Its `id` is random, made when it is added, and never changes. No two projects have the same `path`, and a `path` holds no character from U+0000 to U+001F or U+007F; two may have the same `name`. None is removed in this version. At most 1,000 exist, which with the rule on `path` keeps the snapshot below the frame limit.                                        |
+| `session` | `project`: the project's id. `agent`: the agent's id. `title`: a string, empty in this version. `state`: `idle`, `working`, `needs-you`, `done`, `stopped` or `error`. `request`: the session's oldest open request, or `null`, see [Requests](#requests). `created`: when it started, in milliseconds since the epoch. `lastActivity`: when the user last sent it a message, or when it started. | A conversation with an agent in a project. Its `id` is random, made when it starts, and never changes. None is removed in this version. At most 2,000 exist, which with the limits on projects and on a session's `request` field keeps the snapshot below the frame limit. A client that meets a `state` it does not know treats the session as `idle`; the package's schema reads it as `idle`. See [Sessions](#sessions). |
 
 ### Epoch, sequence numbers and cursors
 
@@ -271,19 +273,20 @@ Adding a project, and renaming one to a different name, are each one change to t
 
 A session is a conversation with one agent, in one project's folder. The server owns it, runs its agent, and keeps its timeline. A client sees sessions only through the directory, as entities of the kind `session`, and reads a timeline with `timeline.fetch`. Closing a client stops nothing.
 
-| `state`   | Meaning                                                                      |
-| --------- | ---------------------------------------------------------------------------- |
-| `idle`    | Started, and no turn has run yet.                                            |
-| `working` | A turn is running.                                                           |
-| `done`    | The last turn ended normally.                                                |
-| `stopped` | The last turn was stopped by the user, or cut by a server stop or crash.     |
-| `error`   | The last turn failed, or the agent could not start or ended during the turn. |
+| `state`     | Meaning                                                                              |
+| ----------- | ------------------------------------------------------------------------------------ |
+| `idle`      | Started, and no turn has run yet.                                                    |
+| `working`   | A turn is running, and waits on no request.                                          |
+| `needs-you` | A turn is running and waits on at least one open request, see [Requests](#requests). |
+| `done`      | The last turn ended normally.                                                        |
+| `stopped`   | The last turn was stopped by the user, or cut by a server stop or crash.             |
+| `error`     | The last turn failed, or the agent could not start or ended during the turn.         |
 
-A later version adds a state by growth. A client that meets a `state` it does not know treats the session as `idle`, and `sessionStateSchema` reads it as `idle`.
+A later version adds a state by growth. A client that meets a `state` it does not know treats the session as `idle`, and `sessionStateSchema` reads it as `idle`. A client that meets `needs-you` knows it. `needs-you` counts as a running turn wherever this document speaks of `working`: a send fails with `session_busy`, and a stop ends the turn.
 
-- `sessions.start` creates a session as `idle`, with no items. It starts no agent. It fails with `not_found` for an unknown project, `unknown_agent` for an agent the server does not offer, `agent_unavailable` for an agent that is not `ready`, and `too_many_sessions` when the server already holds 20,000 sessions.
-- `sessions.send` takes `text` of 1 to 100,000 characters, counted as Unicode code points, that is not only white space; other text fails with `invalid_params`. It adds a `user` item with the text, sets `lastActivity` to now and the state to `working`, and then starts the turn. A send while the session is `working` fails with `session_busy`, so only one turn runs at a time.
-- `sessions.stop` on a `working` session asks the agent to end its turn. The reply comes once the turn has ended, as `stopped`, which is within 6 seconds. On a session that is not `working` it changes nothing and succeeds.
+- `sessions.start` creates a session as `idle`, with no items. It starts no agent. It fails with `not_found` for an unknown project, `unknown_agent` for an agent the server does not offer, `agent_unavailable` for an agent that is not `ready`, and `too_many_sessions` when the server already holds 2,000 sessions.
+- `sessions.send` takes `text` of 1 to 100,000 characters, counted as Unicode code points, that is not only white space; other text fails with `invalid_params`. It adds a `user` item with the text, sets `lastActivity` to now and the state to `working`, and then starts the turn. A send while the session is `working` or `needs-you` fails with `session_busy`, so only one turn runs at a time.
+- `sessions.stop` on a `working` or `needs-you` session asks the agent to end its turn. The reply comes once the turn has ended, as `stopped`, which is within 6 seconds. On a session that is neither it changes nothing and succeeds.
 - Each change to a session is one directory change, made before the reply, so a subscriber on the same connection sees it first.
 - A turn cut by a server stop or crash is settled when the server next starts: its open items close, an `interrupted` turn end is added, and the session is `stopped`. Nothing resumes on its own; the next send starts a new turn.
 
@@ -301,15 +304,18 @@ A session's timeline is a list of items. Every item has these fields:
 
 An item is never removed, and its `seq` never changes. A newer version of it has a higher `rev`, and the higher `rev` wins.
 
-| `kind`     | Fields                                                                                                                                                                          |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `user`     | `text`.                                                                                                                                                                         |
-| `agent`    | `author`: the agent's display name. `model`: a model label, or `null`. `text`. `streaming`: a boolean.                                                                          |
-| `thinking` | `text`: the agent's thinking, as it reports it. `streaming`: a boolean.                                                                                                         |
-| `tool`     | `tool`: an object described below. `status`: `running`, `done`, `failed` or `cancelled`. `duration`: how long it ran, in milliseconds, once it is no longer running, or `null`. |
-| `turn-end` | `outcome`: `stopped`, `interrupted` or `failed`. `error`: a string, present only when `outcome` is `failed`.                                                                    |
+| `kind`     | Fields                                                                                                                                                                                      |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `user`     | `text`.                                                                                                                                                                                     |
+| `agent`    | `author`: the agent's display name. `model`: a model label, or `null`. `text`. `streaming`: a boolean.                                                                                      |
+| `thinking` | `text`: the agent's thinking, as it reports it. `streaming`: a boolean.                                                                                                                     |
+| `tool`     | `tool`: an object described below. `status`: `running`, `done`, `failed`, `declined` or `cancelled`. `duration`: how long it ran, in milliseconds, once it is no longer running, or `null`. |
+| `turn-end` | `outcome`: `stopped`, `interrupted` or `failed`. `error`: a string, present only when `outcome` is `failed`.                                                                                |
+| `request`  | `request`: the request's id. `details`: the request, see [Requests](#requests). `outcome`: `open`, `answered`, `dismissed` or `cancelled`. `choice` and `answers`, below.                   |
 
 A turn that ends normally has no `turn-end` item.
+
+`declined` is a final status, like `done`, `failed` and `cancelled`: the tool did not run, because a person or a rule refused it before it started. A `declined` tool gets its `duration` like the others, and the settling of a turn does not change it.
 
 | `tool.kind` | Fields                                                                                                                          |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -329,7 +335,7 @@ A file change has `change`: `added`, `modified`, `deleted` or `renamed`; `path`;
 
 ### Unknown items
 
-A client that meets an item whose `kind` it does not know, or whose fields do not match the schema of its kind, such as a `status` value added later, keeps the item by its `id`, `seq`, `rev` and `time`, and treats it as an item it cannot show. It never fails the message that carried it. `timelineItemSchema` yields such an item as a distinct case, with `kind` set to `"unknown"`. An item whose `id`, `seq`, `rev` or `time` is missing or wrong is broken, and fails the message. `unknownItemExamples` in `src/examples.ts` shows what each example reads as.
+A client that meets an item whose `kind` it does not know, or whose fields do not match the schema of its kind, such as a `status` or an `outcome` value added later, keeps the item by its `id`, `seq`, `rev` and `time`, and treats it as an item it cannot show. It never fails the message that carried it. `timelineItemSchema` yields such an item as a distinct case, with `kind` set to `"unknown"`. An item whose `id`, `seq`, `rev` or `time` is missing or wrong is broken, and fails the message. `unknownItemExamples` in `src/examples.ts` shows what each example reads as, among them a `request` item with an `outcome` this version does not know and a tool with an unknown `status`.
 
 ### Sizes
 
@@ -339,6 +345,99 @@ A client that meets an item whose `kind` it does not know, or whose fields do no
   - Changes that would pass the limit lose lines from the end of their hunks, change by change from the last, and each change's `linesOmitted` says how many of its lines went. When they still do not fit with no hunks at all, the last changes go, and `changesOmitted` says how many.
   - Any other string, such as a command line, a path, an input or an error, is cut to 65,536 characters, ending with `…`.
 - `sessions.send` takes at most 100,000 characters, so a user message always fits.
+
+## Requests
+
+A request is something an agent asks a person during a turn, and waits on. This version has two kinds, `approval` and `question`. A later version adds a kind, such as a secret or a trust question, by growth.
+
+Only a person answers a request, and only through `sessions.answer`. The server never answers one itself, never gives one a default answer and never lets one time out: a turn waits for as long as it takes. A request ends without an answer only when its turn ends, or when the agent withdraws it.
+
+### Kinds
+
+`details` is an object with a `kind`, and the fields of that kind:
+
+| `kind`     | Fields                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `approval` | `title`: what the agent wants to do, such as "Run a command", 1 to 200 characters. `reason`: why it asks, as the agent gives it, 1 to 4,000 characters, or `null`. `subject`: what it is for, below. `choices`: 2 to 8 choices, in order, each with an `id` of 1 to 64 characters, a `label` of 1 to 100 characters and `allows`, a boolean. At least one choice allows and at least one denies. Choice ids are unique within the request.       |
+| `question` | `questions`: 1 to 8 questions. Each has `text`, 1 to 4,000 characters; `header`, 1 to 100 characters, or `null`; `options`, 0 to 16, each with a `label` of 1 to 200 characters, unique within the question, and a `description` of 1 to 4,000 characters or `null`; `multiple`, whether more than one option may be chosen; and `written`, whether the user may write their own answer. A question with no options has `written` set to `true`. |
+
+The `subject` of an approval has a `kind`:
+
+| `subject.kind` | Fields                                                                                                     |
+| -------------- | ---------------------------------------------------------------------------------------------------------- |
+| `command`      | `command`: the command line.                                                                               |
+| `edit`         | `changes` and `changesOmitted`, as an `edit` tool has them, with each change's `linesOmitted`.             |
+| `tool`         | `name`: the tool's name as the agent gives it, 1 to 200 characters. `input`: its input as text, or `null`. |
+
+The schemas reject a count or a length outside these limits. A request id is 1 to 64 ASCII letters, digits and hyphens, made by the server, and unique within its session. It is also the id the `request` item names it by.
+
+### The `request` item
+
+A request is a `request` item on the session's timeline, with the fields in the table of [Timeline items](#timeline-items) and these rules:
+
+- The item is added as `open` when the request arrives, and changes once, when it closes. It is never changed again.
+- `outcome` is `open`, `answered`, `dismissed` or `cancelled`. `answered` is a person's answer. `dismissed` is for a question the user dismissed. An approval is never dismissed: the user picks one of its choices, and a choice that denies is the way to refuse. `cancelled` is for a request whose turn ended before it was answered, or that the agent withdrew.
+- `choice` is present only on an answered approval: the chosen choice's `label` and `allows`.
+- `answers` is present only on an answered question: one entry per question, in order, each with `chosen`, the labels of the options chosen, and `written`, the written answer or `null`.
+- The schemas reject an `answered` approval without `choice`, an `answered` question without `answers`, `answers` whose count differs from the questions', `choice` or `answers` on any other outcome or kind, and a `dismissed` approval.
+- A client that meets an outcome or a kind it does not know shows the item as an unknown item, as [Unknown items](#unknown-items) says.
+- A session may have several open requests at once, at most 16, each its own item in the order they arrived. They may be answered in any order.
+- `src/examples.ts` has a `request` item of each kind with each outcome in `itemExamples`, and a `declined` tool.
+
+### The session's request
+
+While a session is `needs-you`, its `request` field in the directory names its oldest open request, and is `null` otherwise:
+
+| Field  | Meaning                                                                                       |
+| ------ | --------------------------------------------------------------------------------------------- |
+| `id`   | The request's id.                                                                             |
+| `kind` | The request's kind, a string of 1 to 64 characters: `approval` or `question` in this version. |
+| `at`   | When it arrived, in milliseconds since the epoch.                                             |
+| `seq`  | The `seq` of its `request` item.                                                              |
+
+- The directory carries only this summary, never a request's details. A client reads the details from the `request` item. `timeline.fetch` with `before` set to one more than `seq` returns a page whose newest item is that item, so a client finds it with one request.
+- A client reads `kind` as an open set: a kind it does not know is a request it cannot show, and the session still needs the user. The field is absent from an older server, which a client reads as `null`.
+- A client that does not know the state `needs-you` reads it as `idle`, as [Sessions](#sessions) says.
+
+### `sessions.answer`
+
+`sessions.answer` takes `session`, a session's id; `request`, a request's id; and `answer`, one of these shapes. It replies with an empty object.
+
+| `answer.kind` | Fields                                                                                                                                                                                     |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `approval`    | `choice`: the id of one of the request's choices, 1 to 64 characters.                                                                                                                      |
+| `question`    | `answers`: 1 to 8 entries, one per question, in order, each with `chosen`, 0 to 16 labels of 1 to 200 characters, and `written`, 1 to 10,000 characters, or `null`. Or `null`, to dismiss. |
+
+The server checks the answer against the request:
+
+- The kind matches the request's kind. An approval's choice is one it offers.
+- A question's `answers` has one entry per question. Every label in `chosen` is an option of its question, with no label twice. A question that does not allow several options has at most one label. `written` is `null` for a question that does not allow a written answer. Every question is answered: at least one label, or a written answer.
+
+When the answer passes, the server closes the item with its outcome and what the answer gave, and sets the session's state and `request` field, in one commit. It replies after the directory change and the item's new version are committed, and then hands the answer to the agent. A request with no other open request leaves the session `working`; one with another still open leaves it `needs-you`.
+
+| `code`           | When                                                                                                          |
+| ---------------- | ------------------------------------------------------------------------------------------------------------- |
+| `not_found`      | The session does not exist, or has no request with this id.                                                   |
+| `request_closed` | The request exists and is no longer open: it was answered, dismissed or cancelled.                            |
+| `invalid_params` | The params do not match the schema, or the answer does not fit the request, as above. The request stays open. |
+| `internal`       | The commit failed. Nothing changed, and nothing reached the agent.                                            |
+
+- Two clients answer the same request: the first to commit wins, and the other gets `request_closed`. The agent gets one answer.
+- An error's `message` never holds the answer, a label or written text.
+- A `sessions.stop` on a `needs-you` session cancels its open requests at once, so an answer sent after it gets `request_closed`.
+- A client that disconnects while a request is open changes nothing. The request stays open until a person answers it from any client, or its turn ends.
+
+### How a request ends
+
+| What happens                                                                                         | The request                                                   | The session                                     |
+| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------- |
+| A person answers                                                                                     | `answered`, with the choice or the answers                    | `working`, or `needs-you` while another is open |
+| A person dismisses a question                                                                        | `dismissed`                                                   | as above                                        |
+| The agent withdraws it                                                                               | `cancelled`                                                   | as above                                        |
+| The turn ends in any way: normally, failed, stopped, the agent's process exits, or too many requests | `cancelled`                                                   | as the turn's ending says                       |
+| The server stops or crashes while it is open                                                         | `cancelled` at the next start, with an `interrupted` turn end | `stopped`                                       |
+
+A session holds at most 16 open requests. When the agent asks for a 17th, or asks something the server cannot show, the turn fails and its open requests are `cancelled`, so no agent waits on a request nobody can see.
 
 ## Fetching a timeline
 
