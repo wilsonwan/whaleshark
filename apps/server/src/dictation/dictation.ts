@@ -165,7 +165,7 @@ export class Dictation {
     const changed = next.model !== this.#settings.model || next.device !== this.#settings.device;
     writeSettings(this.#settingsPath, next);
     this.#settings = next;
-    if (changed && this.#loaded !== undefined) {
+    if (changed && (this.#loaded !== undefined || this.#loading !== undefined)) {
       if (this.#holds > 0) this.#closeOnRelease = true;
       else void this.#close("the dictation settings changed");
     }

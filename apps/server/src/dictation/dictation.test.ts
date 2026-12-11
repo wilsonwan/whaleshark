@@ -315,6 +315,27 @@ describe("a close", () => {
       expect(dictation.state().engine).toEqual({ state: "stopped" });
     });
   }
+
+  for (const change of [{ model: "second" }, { device: "cpu" }] as const) {
+    test(`a change of ${Object.keys(change)[0]} during a load ends the engine at release, and the next use takes it`, async () => {
+      const { dictation, pids } = setup({ scripts: [slow(), { name: "echo" }] });
+      const opening = dictation.open();
+      const load = await steps.waiting();
+      dictation.configure(change);
+      steps.release(load);
+      const hold = await opening;
+      expect(hold.model.id).toBe("first");
+      expect(dictation.state().using).toBe("gpu");
+      hold.release();
+      await stopped(dictation);
+      await gone(pids()[0]!);
+      const next = await dictation.open();
+      expect(pids()).toHaveLength(2);
+      expect(next.model.id).toBe("model" in change ? "second" : "first");
+      expect(dictation.state().using).toBe("model" in change ? "gpu" : "cpu");
+      next.release();
+    });
+  }
 });
 
 describe("the GPU", () => {
