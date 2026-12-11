@@ -137,6 +137,12 @@ export const errorCode = {
   tooManyProjects: "too_many_projects",
   /** A listing, or the checks of an add, passed its time limit. */
   timedOut: "timed_out",
+  /** No agent this server offers has the agent's id. */
+  unknownAgent: "unknown_agent",
+  /** A message was sent to a session whose turn is running. */
+  sessionBusy: "session_busy",
+  /** The server already holds its most sessions. */
+  tooManySessions: "too_many_sessions",
 } as const;
 
 /** The `bye` reasons of this version. The set is open: a reader treats any other as a closing. */

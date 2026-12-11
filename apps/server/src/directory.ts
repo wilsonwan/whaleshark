@@ -52,8 +52,8 @@ export class Directory {
   }
 
   /** The entity of a kind and id, if the directory has it. */
-  get(kind: Entity["kind"], id: string): Entity | undefined {
-    return this.#entities.get(key(kind, id));
+  get<K extends Entity["kind"]>(kind: K, id: string): Extract<Entity, { kind: K }> | undefined {
+    return this.#entities.get(key(kind, id)) as Extract<Entity, { kind: K }> | undefined;
   }
 
   /**

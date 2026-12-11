@@ -88,13 +88,21 @@ export function describeNewestBackup(folder: string): string {
  * the group or for others.
  */
 export function prepareBackupsFolder(folder: string, uid: number): void {
+  preparePrivateFolder(folder, uid, "backups folder");
+}
+
+/**
+ * Makes sure a folder of the data folder that only this user may use is usable, by the rules of
+ * the backups folder. `what` names it in messages, such as "backups folder".
+ */
+export function preparePrivateFolder(folder: string, uid: number, what: string): void {
   let created = false;
   try {
     mkdirSync(folder, { mode: 0o700 });
     created = true;
   } catch (error) {
     if (!isSystemError(error) || error.code !== "EEXIST") {
-      throw unusable(`Cannot create the backups folder ${folder}`, error);
+      throw unusable(`Cannot create the ${what} ${folder}`, error);
     }
   }
   let stats: Stats;
@@ -103,22 +111,22 @@ export function prepareBackupsFolder(folder: string, uid: number): void {
     if (created) chmodSync(folder, 0o700);
     stats = lstatSync(folder);
   } catch (error) {
-    throw unusable(`Cannot use the backups folder ${folder}`, error);
+    throw unusable(`Cannot use the ${what} ${folder}`, error);
   }
   if (stats.isSymbolicLink() || !stats.isDirectory()) {
     throw new ExitError(
       exitCode.unusable,
-      `The backups folder ${folder} is ${stats.isSymbolicLink() ? "a symbolic link" : "not a folder"}, so the server leaves it alone and does not start`,
+      `The ${what} ${folder} is ${stats.isSymbolicLink() ? "a symbolic link" : "not a folder"}, so the server leaves it alone and does not start`,
     );
   }
   if (stats.uid !== uid) {
     throw new ExitError(
       exitCode.unusable,
-      `The backups folder ${folder} belongs to user id ${stats.uid}, not to this user (${uid})`,
+      `The ${what} ${folder} belongs to user id ${stats.uid}, not to this user (${uid})`,
     );
   }
   if (created) {
-    log(`Created the backups folder ${folder}`);
+    log(`Created the ${what} ${folder}`);
     return;
   }
   const mode = stats.mode & 0o777;
@@ -126,9 +134,9 @@ export function prepareBackupsFolder(folder: string, uid: number): void {
   try {
     chmodSync(folder, 0o700);
   } catch (error) {
-    throw unusable(`Cannot set the mode of the backups folder ${folder}`, error);
+    throw unusable(`Cannot set the mode of the ${what} ${folder}`, error);
   }
-  log(`Changed the backups folder ${folder} from mode ${octal(mode)} to 0700`);
+  log(`Changed the ${what} ${folder} from mode ${octal(mode)} to 0700`);
 }
 
 /** Removes every unfinished backup in the folder, which only a crash can have left. */

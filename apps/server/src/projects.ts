@@ -77,6 +77,11 @@ export class Projects {
     }
   }
 
+  /** The project with this id. */
+  get(id: string): Project | undefined {
+    return this.#byId.get(id);
+  }
+
   /** The project whose path is this real path. */
   at(realPath: string): Project | undefined {
     return this.#byPath.get(realPath);

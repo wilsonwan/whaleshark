@@ -8,4 +8,6 @@ export * from "./methods.ts";
 export * from "./paths.ts";
 export * from "./projects.ts";
 export * from "./reader.ts";
+export * from "./sessions.ts";
+export * from "./timeline.ts";
 export * from "./version.ts";

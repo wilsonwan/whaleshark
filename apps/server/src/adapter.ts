@@ -1,0 +1,73 @@
+/**
+ * The one interface every agent is driven through. An adapter is code in the server; its agent
+ * runs as a child process. The server's side, which every adapter shares, is in `sessions.ts`.
+ *
+ * The interface grows later without changing what is here: resume and history, answering and
+ * reporting requests, steering, the model and the thinking level, and capabilities.
+ */
+
+/** An agent the server offers, described by its adapter. */
+export interface AgentAdapter {
+  /** The agent's id: a lowercase ASCII word of 1 to 64 characters. */
+  readonly id: string;
+  /** The agent's name, for people. */
+  readonly name: string;
+  /**
+   * Prepares a session. It may start the agent's process now or at the first turn. It rejects with
+   * an error whose message is for people when the agent cannot be started.
+   */
+  open(options: AdapterOpenOptions): Promise<AdapterSession>;
+}
+
+export interface AdapterOpenOptions {
+  /** The session's id. */
+  sessionId: string;
+  /** The folder the session runs in: its project's folder. */
+  folder: string;
+  /** Reports an event. The server applies one session's events strictly in this order. */
+  report: (event: AdapterEvent) => void;
+  /** Writes a line to the raw log, for debugging only. */
+  rawLog: (text: string) => void;
+  /** Writes a line to the server's log. */
+  log: (line: string) => void;
+}
+
+/** A session as an adapter holds it. */
+export interface AdapterSession {
+  /** Starts a turn with the user's text. The server calls it only when no turn runs. */
+  startTurn(text: string): void | Promise<void>;
+  /** Asks the running turn to end. The adapter reports the turn's end once the agent ended it. */
+  interrupt(): void;
+  /**
+   * Ends the agent's process and frees what the session holds. It can be called at any time and
+   * more than once, never fails, and resolves once the process has ended.
+   */
+  close(): Promise<void>;
+}
+
+/**
+ * An item's content as an adapter reports it: a kind and its fields, without `id`, `seq`, `rev`
+ * or `time`. The server checks it against the protocol's schema, so its type is open here.
+ */
+export type ReportedContent = Readonly<Record<string, unknown>>;
+
+/** How a turn ended, as the adapter reports it. */
+export type ReportedTurnEnd =
+  /** The turn ended normally. */
+  | { outcome: "done" }
+  /** The turn failed, with a text for people. */
+  | { outcome: "failed"; error: string }
+  /** The agent ended the turn after an interrupt. */
+  | { outcome: "interrupted" };
+
+/** What an adapter reports, as one ordered stream per session. */
+export type AdapterEvent =
+  /** A new item, with a key of the adapter's own, unique within the session. */
+  | { type: "item-added"; key: string; content: ReportedContent }
+  /** The whole new content of an item it added. */
+  | { type: "item-changed"; key: string; content: ReportedContent }
+  /** Text added to the end of an item's growing text: a message's, thinking's or a tool's output. */
+  | { type: "text-appended"; key: string; text: string }
+  | ({ type: "turn-ended" } & ReportedTurnEnd)
+  /** The agent's process ended. The adapter session can do nothing more. */
+  | { type: "exited"; code: number | null; signal: string | null };

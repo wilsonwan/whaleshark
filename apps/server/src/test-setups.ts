@@ -2,20 +2,48 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { systemHostName, type HostNameSetup } from "./machine.ts";
-import { createHandlers, directoryHandlers, type Handlers, type ServerParts } from "./methods.ts";
+import type { AgentAdapter } from "./adapter.ts";
+import { fakeAdapter } from "./fake-agent.ts";
+import {
+  createHandlers,
+  createProjectHandlers,
+  directoryHandlers,
+  type Handlers,
+  type ServerParts,
+} from "./methods.ts";
 import { migrations, type Migration } from "./migrations.ts";
 import { maxProjects } from "./projects.ts";
 import type { ServerSetup } from "./server.ts";
+import { maxSessions } from "./sessions.ts";
+import { loudAdapter, missingAdapter, pagerAdapter } from "./test-adapters.ts";
 
 /**
  * What tests build a server from, by name. Each starts with the real migration 1. The test entry
  * passes one of them to the same start code that the production entry gives the real setup.
- * Only the setups named for the host name read it from anywhere but the operating system, and
- * only the `few-projects` setup holds fewer than the real number of projects.
+ * Only the setups named for the host name read it from anywhere but the operating system, only
+ * the `few-projects` setup holds fewer than the real number of projects, and only the
+ * `few-sessions` setup fewer than the real number of sessions. Only the session setups offer
+ * agents: the scripted fake agent and the test adapters.
  */
 
-/** The real handlers, with the real limit on projects. */
-const realHandlers = (parts: ServerParts): Handlers => createHandlers(parts, { maxProjects });
+/** The real handlers, with the real limits and the production list of agents, which is empty. */
+const realHandlers = (parts: ServerParts): Handlers =>
+  createHandlers(parts, { maxProjects, maxSessions, adapters: [] });
+
+/** The agents the session setups offer. */
+export const testAgents: readonly AgentAdapter[] = [
+  fakeAdapter,
+  pagerAdapter,
+  loudAdapter,
+  missingAdapter,
+];
+
+/** The smaller limit on sessions of the `few-sessions` setup. */
+export const fewSessions = 3;
+
+const noSessions = () => {
+  throw new Error("This test setup has no sessions table");
+};
 
 /** The smaller limit on projects of the `few-projects` setup. */
 export const fewProjects = 3;
@@ -33,7 +61,28 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => ({
   "folders.list": noProjects,
   "projects.add": noProjects,
   "projects.rename": noProjects,
+  "sessions.start": noSessions,
+  "sessions.send": noSessions,
+  "sessions.stop": noSessions,
+  "timeline.fetch": noSessions,
 });
+
+/**
+ * The handlers of a server at version 2, with projects and no sessions, to build a database that
+ * a server with sessions then migrates.
+ */
+const projectOnlyHandlers = (parts: ServerParts): Handlers => {
+  const { projects, handlers } = createProjectHandlers(parts, { maxProjects });
+  projects.load();
+  return {
+    ...directoryHandlers(parts.directory),
+    ...handlers,
+    "sessions.start": noSessions,
+    "sessions.send": noSessions,
+    "sessions.stop": noSessions,
+    "timeline.fetch": noSessions,
+  };
+};
 
 const [first] = migrations;
 if (first === undefined) throw new Error("The real list of migrations is empty");
@@ -180,7 +229,27 @@ export const testSetups: Record<string, ServerSetup> = {
   // The real migrations and handlers, with a smaller limit on projects.
   "few-projects": {
     migrations,
-    handlers: (parts) => createHandlers(parts, { maxProjects: fewProjects }),
+    handlers: (parts) =>
+      createHandlers(parts, { maxProjects: fewProjects, maxSessions, adapters: [] }),
+    hostName: systemHostName,
+  },
+  // The real migrations 1 and 2 with their handlers: a database as a server before sessions left it.
+  two: {
+    migrations: migrations.slice(0, 2),
+    handlers: projectOnlyHandlers,
+    hostName: systemHostName,
+  },
+  // The real migrations and handlers, offering the fake agent and the test adapters.
+  sessions: {
+    migrations,
+    handlers: (parts) => createHandlers(parts, { maxProjects, maxSessions, adapters: testAgents }),
+    hostName: systemHostName,
+  },
+  // The same, with a smaller limit on sessions.
+  "few-sessions": {
+    migrations,
+    handlers: (parts) =>
+      createHandlers(parts, { maxProjects, maxSessions: fewSessions, adapters: testAgents }),
     hostName: systemHostName,
   },
 };
