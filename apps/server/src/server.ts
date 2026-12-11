@@ -8,7 +8,7 @@ import { prepareDataDir } from "./data-dir.ts";
 import { ExitError, exitCode, exitWith } from "./exit.ts";
 import { acquireLock } from "./lock.ts";
 import { log } from "./log.ts";
-import { isDamageError } from "./database.ts";
+import { isDamageError, isStorageError } from "./database.ts";
 import { Directory } from "./directory.ts";
 import { Machine, type HostNameSetup } from "./machine.ts";
 import type { Handlers, ServerParts } from "./methods.ts";
@@ -22,7 +22,12 @@ import {
   socketIdentity,
   type Listener,
 } from "./socket.ts";
-import { damagedDatabaseFailure, openStorage, stopSeen } from "./storage.ts";
+import {
+  damagedDatabaseFailure,
+  openStorage,
+  stopSeen,
+  unwritableDatabaseFailure,
+} from "./storage.ts";
 
 /** How often the server checks that its socket file is still the one it created. */
 const socketCheckMs = 1000;
@@ -74,10 +79,14 @@ export async function runServer(dataDir: string, setup: ServerSetup): Promise<ne
 
 /**
  * Logs a failure and exits with its code: an ExitError's own, 7 for an error that says the
- * database is damaged, wherever it was found, and 1 for anything else.
+ * database is damaged and 4 for one that says it cannot be written, such as a full disk, wherever
+ * it was found, and 1 for anything else.
  */
 export function fail(error: unknown): never {
-  const failure = error instanceof ExitError ? error : damagedDatabaseFailure(error);
+  const failure =
+    error instanceof ExitError
+      ? error
+      : (damagedDatabaseFailure(error) ?? unwritableDatabaseFailure(error));
   if (failure) {
     log(failure.message);
     exitWith(failure.exitCode);
@@ -140,10 +149,12 @@ async function start(
       uid,
       log,
       onStop: (close) => stopWork.push(close),
+      fail,
     }),
-    // A damaged database ends the server with code 7, even when a method found it.
+    // A damaged database ends the server with code 7, and one that cannot be written with code
+    // 4, even when a method found it.
     escalate: (error) => {
-      if (isDamageError(error)) fail(error);
+      if (isDamageError(error) || isStorageError(error)) fail(error);
     },
   });
   const listener = await listen(socketPath, (socket) => pool.accept(socket));

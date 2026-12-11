@@ -15,14 +15,21 @@ import { migrations, type Migration } from "./migrations.ts";
 import { maxProjects } from "./projects.ts";
 import type { ServerSetup } from "./server.ts";
 import { maxSessions } from "./sessions.ts";
-import { loudAdapter, missingAdapter, pagerAdapter } from "./test-adapters.ts";
+import {
+  editorAdapter,
+  loudAdapter,
+  missingAdapter,
+  pagerAdapter,
+  strayAdapter,
+} from "./test-adapters.ts";
 
 /**
  * What tests build a server from, by name. Each starts with the real migration 1. The test entry
  * passes one of them to the same start code that the production entry gives the real setup.
  * Only the setups named for the host name read it from anywhere but the operating system, only
  * the `few-projects` setup holds fewer than the real number of projects, and only the
- * `few-sessions` setup fewer than the real number of sessions. Only the session setups offer
+ * `few-sessions` setup fewer than the real number of sessions. Only the `full-disk` setup
+ * limits how far its database can grow. Only the session setups offer
  * agents: the scripted fake agent and the test adapters.
  */
 
@@ -36,7 +43,12 @@ export const testAgents: readonly AgentAdapter[] = [
   pagerAdapter,
   loudAdapter,
   missingAdapter,
+  editorAdapter,
+  strayAdapter,
 ];
+
+/** How many pages the database of the `full-disk` setup can grow by. */
+export const fullDiskPages = 64;
 
 /** The smaller limit on sessions of the `few-sessions` setup. */
 export const fewSessions = 3;
@@ -243,6 +255,19 @@ export const testSetups: Record<string, ServerSetup> = {
   sessions: {
     migrations,
     handlers: (parts) => createHandlers(parts, { maxProjects, maxSessions, adapters: testAgents }),
+    hostName: systemHostName,
+  },
+  // The same, on a database that can grow by only 64 pages: a disk that fills while a turn runs.
+  "full-disk": {
+    migrations,
+    handlers: (parts) => {
+      const handlers = createHandlers(parts, { maxProjects, maxSessions, adapters: testAgents });
+      const { page_count: pages } = parts.db.prepare("PRAGMA page_count").get() as {
+        page_count: number;
+      };
+      parts.db.exec(`PRAGMA max_page_count = ${pages + fullDiskPages}`);
+      return handlers;
+    },
     hostName: systemHostName,
   },
   // The same, with a smaller limit on sessions.

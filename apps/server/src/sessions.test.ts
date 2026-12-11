@@ -14,7 +14,9 @@ import type { AdapterEvent, AdapterOpenOptions, AgentAdapter } from "./adapter.t
 import { Directory } from "./directory.ts";
 import { MethodError } from "./method-error.ts";
 import { maxProjects } from "./projects.ts";
-import { maxSessions, Sessions, stopTimeoutMs } from "./sessions.ts";
+import { isStorageError } from "./database.ts";
+import { maxSessions, noErrorGiven, Sessions, stopTimeoutMs } from "./sessions.ts";
+import { manyChanges } from "./test-adapters.ts";
 import { memoryDatabase } from "./test-connection.ts";
 import { batchMs, largeItemIntervalMs, type SessionClock } from "./timeline.ts";
 
@@ -66,11 +68,12 @@ interface Opened {
 /** An adapter whose events the test reports by hand. */
 function testAdapter(id = "test") {
   const opened: Opened[] = [];
-  const failures: { open?: Error; turn?: Error } = {};
+  const failures: { open?: Error; turn?: Error; hold?: Promise<void> } = {};
   const adapter: AgentAdapter = {
     id,
     name: "Test agent",
     async open(options) {
+      if (failures.hold) await failures.hold;
       if (failures.open) throw failures.open;
       const record: Opened = { options, turns: [], interrupts: 0, closes: 0 };
       opened.push(record);
@@ -120,6 +123,8 @@ function setup(options: { db?: DatabaseSync; clock?: TestClock; limit?: number }
   const directory = new Directory();
   const logs: string[] = [];
   const raw: string[] = [];
+  /** What the sessions escalated, which would end the server. */
+  const failed: unknown[] = [];
   const test = testAdapter();
   const sessions = new Sessions({
     db,
@@ -129,6 +134,7 @@ function setup(options: { db?: DatabaseSync; clock?: TestClock; limit?: number }
     projectFolder: (id) => (id === projectId ? "/srv/api" : undefined),
     log: (line) => logs.push(line),
     rawLog: { write: (_, text) => raw.push(text) },
+    fail: (error) => failed.push(error),
     clock,
   });
   sessions.recover();
@@ -144,7 +150,20 @@ function setup(options: { db?: DatabaseSync; clock?: TestClock; limit?: number }
   };
   const dropped = (id: string) =>
     logs.filter((line) => line.startsWith(`Dropped an event of session ${id}: `));
-  return { db, clock, directory, logs, raw, sessions, items, state, running, dropped, ...test };
+  return {
+    db,
+    clock,
+    directory,
+    logs,
+    raw,
+    failed,
+    sessions,
+    items,
+    state,
+    running,
+    dropped,
+    ...test,
+  };
 }
 
 const message = (text: string, streaming = true) => ({
@@ -272,6 +291,9 @@ describe("starting and sending", () => {
       projectFolder: () => "/srv/api",
       log: () => {},
       rawLog: { write: () => {} },
+      fail: (error) => {
+        throw error;
+      },
       clock: first.clock,
     });
     other.recover();
@@ -562,8 +584,10 @@ describe("batching", () => {
 });
 
 describe("dropped events", () => {
-  test("each event the server cannot apply is dropped and logged, and nothing is stored", async () => {
-    const { running, report, clock, items, dropped } = setup();
+  /** A turn with a running read, a finished message and a finished command, all written. */
+  async function prepared() {
+    const context = setup();
+    const { running, report, clock } = context;
     const id = await running();
     report({
       type: "item-added",
@@ -583,7 +607,10 @@ describe("dropped events", () => {
       content: { ...runningCommand, status: "done" },
     });
     clock.advance(batchMs);
-    const before = items(id);
+    return { ...context, id };
+  }
+
+  test("each event the server cannot apply is dropped and logged, and nothing is stored", async () => {
     const cases: [AdapterEvent, string][] = [
       [
         { type: "item-added", key: "x", content: { kind: "agent", text: 42 } },
@@ -638,15 +665,24 @@ describe("dropped events", () => {
         "a change to another kind of item",
       ],
     ];
-    for (const [event, reason] of cases) {
-      const count = dropped(id).length;
-      report(event);
-      expect(dropped(id).slice(count), JSON.stringify(event)).toEqual([
-        `Dropped an event of session ${id}: ${reason}`,
-      ]);
+    // A turn logs its first 10 drops one by one, so the cases are played in two turns.
+    for (const part of [cases.slice(0, 7), cases.slice(7)]) {
+      const { id, report, dropped, clock, items } = await prepared();
+      const before = items(id);
+      for (const [event, reason] of part) {
+        const count = dropped(id).length;
+        report(event);
+        expect(dropped(id).slice(count), JSON.stringify(event)).toEqual([
+          `Dropped an event of session ${id}: ${reason}`,
+        ]);
+      }
+      clock.advance(batchMs);
+      expect(items(id)).toEqual(before);
     }
-    clock.advance(batchMs);
-    expect(items(id)).toEqual(before);
+  });
+
+  test("each event while no turn runs is dropped and logged, and nothing is stored", async () => {
+    const { id, report, dropped, clock, items } = await prepared();
 
     report({ type: "turn-ended", outcome: "done" });
     const settled = items(id);
@@ -664,6 +700,49 @@ describe("dropped events", () => {
     }
     clock.advance(batchMs);
     expect(items(id)).toEqual(settled);
+  });
+
+  test("1,000 drops in one turn give 10 log lines and one with the count of the other 990", async () => {
+    const { running, report, logs } = setup();
+    const id = await running();
+    for (let index = 0; index < 1000; index++) {
+      report({ type: "text-appended", key: "nobody", text: "Hi" });
+    }
+    const lines = () => logs.filter((line) => line.startsWith("Dropped "));
+    expect(lines()).toHaveLength(10);
+    report({ type: "turn-ended", outcome: "done" });
+    expect(lines()).toHaveLength(11);
+    expect(lines().at(-1)).toBe(
+      `Dropped 990 more events of session ${id}, past the first 10 it logged`,
+    );
+  });
+
+  test("drops between two turns are counted apart from the turns, until the next send", async () => {
+    const { running, report, logs, sessions } = setup();
+    const id = await running();
+    report({ type: "item-added", key: "x", content: { kind: "picture" } });
+    report({ type: "turn-ended", outcome: "done" });
+    const lines = () => logs.filter((line) => line.startsWith("Dropped "));
+    expect(lines()).toHaveLength(1);
+    for (let index = 0; index < 12; index++) report({ type: "turn-ended", outcome: "done" });
+    expect(lines()).toHaveLength(11);
+    sessions.send({ session: id, text: "again" });
+    expect(lines()).toHaveLength(12);
+    expect(lines().at(-1)).toBe(
+      `Dropped 2 more events of session ${id}, past the first 10 it logged`,
+    );
+  });
+
+  test("a line the adapter cannot read counts as a dropped event, within the same limit", async () => {
+    const { running, last, logs } = setup();
+    const id = await running();
+    for (let index = 0; index < 20; index++) last().options.drop("a line that is not an event");
+    expect(logs.filter((line) => line.startsWith("Dropped "))).toEqual(
+      Array.from(
+        { length: 10 },
+        () => `Dropped an event of session ${id}: a line that is not an event`,
+      ),
+    );
   });
 
   test("no item content and no message text reach the log", async () => {
@@ -783,5 +862,223 @@ describe("stopping the server", () => {
     report({ type: "turn-ended", outcome: "done" });
     clock.advance(largeItemIntervalMs);
     expect(state(id)).toBe("working");
+  });
+});
+
+describe("sizes of every kind, through the path that stores them", () => {
+  const long = "x".repeat(200_000);
+  const cut = `${"x".repeat(65_535)}…`;
+  const output = "o".repeat(3 * 1024 * 1024);
+
+  /** Every stored item of a session, read from the table, and the size of each. */
+  function stored(db: DatabaseSync): { item: KnownItem; bytes: number }[] {
+    return db
+      .prepare("SELECT body FROM timeline_items ORDER BY seq")
+      .all()
+      .map((row) => ({
+        item: JSON.parse(String(row.body)) as KnownItem,
+        bytes: Buffer.byteLength(String(row.body)),
+      }));
+  }
+
+  test("each kind is fitted when it is stored, the turn end among them", async () => {
+    const { running, report, db } = setup();
+    // The longest message a send takes, of characters that JSON writes as six bytes each.
+    const userText = "\u0001".repeat(100_000);
+    await running(userText);
+    const done = (tool: object) => ({ kind: "tool", tool, status: "done", duration: 1 });
+    const events: AdapterEvent[] = [
+      { type: "item-added", key: "a", content: { ...message("Hi", false), author: long } },
+      {
+        type: "item-added",
+        key: "t",
+        content: { kind: "thinking", text: "t".repeat(1_500_000), streaming: false },
+      },
+      {
+        type: "item-added",
+        key: "command",
+        content: done({
+          kind: "command",
+          command: long,
+          output,
+          outputTruncated: false,
+          exitCode: 0,
+        }),
+      },
+      { type: "item-added", key: "read", content: done({ kind: "read", path: long, lines: null }) },
+      {
+        type: "item-added",
+        key: "search",
+        content: done({
+          kind: "search",
+          query: long,
+          path: long,
+          results: 1,
+          output,
+          outputTruncated: false,
+        }),
+      },
+      {
+        type: "item-added",
+        key: "fetch",
+        content: done({ kind: "fetch", url: long, output, outputTruncated: false }),
+      },
+      {
+        type: "item-added",
+        key: "other",
+        content: done({
+          kind: "other",
+          name: long,
+          summary: long,
+          input: long,
+          output,
+          outputTruncated: false,
+        }),
+      },
+      {
+        type: "item-added",
+        key: "edit",
+        content: done({
+          kind: "edit",
+          changes: [{ ...manyChanges(1)[0], path: long }, ...manyChanges(10_000)],
+          changesOmitted: 0,
+        }),
+      },
+      { type: "turn-ended", outcome: "failed", error: "e".repeat(5_000_000) },
+    ];
+    for (const event of events) report(event);
+    const items = stored(db);
+    for (const { bytes } of items) expect(bytes).toBeLessThanOrEqual(maxItemBytes);
+    const [user, agent, thinking, more, command, read, search, fetch, other, edit, turnEnd] =
+      items.map(({ item }) => item);
+    expect(items).toHaveLength(11);
+    expect(user).toMatchObject({ kind: "user", text: userText });
+    expect(agent).toMatchObject({ kind: "agent", author: cut, text: "Hi" });
+    expect(thinking).toMatchObject({ kind: "thinking", streaming: false });
+    expect(more).toMatchObject({ kind: "thinking", streaming: false });
+    expect(
+      [thinking, more].map((item) => (item as KnownItem & { kind: "thinking" }).text).join(""),
+    ).toBe("t".repeat(1_500_000));
+    const tail = (item: KnownItem | undefined) => {
+      const tool = (item as KnownItem & { kind: "tool" }).tool as { output: string };
+      expect(output.endsWith(tool.output)).toBe(true);
+      // What the other strings leave of the item goes to the output.
+      expect(tool.output.length).toBeGreaterThan(700_000);
+      return tool;
+    };
+    expect(command).toMatchObject({ tool: { command: cut, outputTruncated: true } });
+    tail(command);
+    expect(read).toMatchObject({ tool: { path: cut } });
+    expect(search).toMatchObject({ tool: { query: cut, path: cut, outputTruncated: true } });
+    tail(search);
+    expect(fetch).toMatchObject({ tool: { url: cut, outputTruncated: true } });
+    tail(fetch);
+    expect(other).toMatchObject({
+      tool: { name: cut, summary: cut, input: cut, outputTruncated: true },
+    });
+    tail(other);
+    const changes = (edit as KnownItem & { kind: "tool" }).tool as {
+      changes: { path: string; linesOmitted: number }[];
+    };
+    expect(changes.changes[0]?.path).toBe(cut);
+    expect(changes.changes.some((change) => change.linesOmitted > 0)).toBe(true);
+    expect(turnEnd).toEqual(
+      expect.objectContaining({
+        kind: "turn-end",
+        outcome: "failed",
+        error: `${"e".repeat(65_535)}…`,
+      }),
+    );
+  });
+
+  test("a turn that cannot start, with a very long reason, gets a turn end within the limits", async () => {
+    const { running, failures, items } = setup();
+    failures.turn = new Error("r".repeat(5_000_000));
+    const id = await running();
+    expect(items(id).at(-1)).toEqual(
+      expect.objectContaining({ outcome: "failed", error: `${"r".repeat(65_535)}…` }),
+    );
+  });
+});
+
+describe("a failed turn with no error text", () => {
+  test.each([undefined, "", "   "])("the turn end says no reason was given: %j", async (error) => {
+    const { running, report, items, state } = setup();
+    const id = await running();
+    // An adapter outside the type, such as one that reads an agent's output, can leave it out.
+    report({
+      type: "turn-ended",
+      outcome: "failed",
+      ...(error === undefined ? {} : { error }),
+    } as AdapterEvent);
+    expect(state(id)).toBe("error");
+    expect(items(id).at(-1)).toEqual(
+      expect.objectContaining({ kind: "turn-end", outcome: "failed", error: noErrorGiven }),
+    );
+  });
+});
+
+describe("database errors", () => {
+  /** Makes every later write fail with a SQLite error, as a read-only file system would. */
+  const readOnly = (db: DatabaseSync) => db.exec("PRAGMA query_only = ON");
+
+  test("a stop while the agent opens, with a database that cannot be written, is escalated", async () => {
+    const { sessions, failures, failed, db, state, directory } = setup();
+    let release = () => {};
+    failures.hold = new Promise<void>((resolve) => (release = resolve));
+    const { id } = sessions.start({ project: projectId, agent: "test" }).session;
+    sessions.send({ session: id, text: "go" });
+    await tick();
+    const stopping = sessions.stop({ session: id });
+    readOnly(db);
+    const seq = directory.seq;
+    release();
+    await tick();
+    await tick();
+    expect(failed).toHaveLength(1);
+    expect(isStorageError(failed[0])).toBe(true);
+    // The session is left as it was, and takes no message.
+    expect(state(id)).toBe("working");
+    expect(directory.seq).toBe(seq);
+    expect(refusalOf(() => sessions.send({ session: id, text: "again" }))).toMatchObject({
+      code: "session_busy",
+    });
+    void stopping;
+  });
+
+  test("a batch the timer commits, to a database that cannot be written, is escalated", async () => {
+    const { running, report, failed, db, clock } = setup();
+    await running();
+    report({ type: "item-added", key: "m", content: message("Hi") });
+    readOnly(db);
+    clock.advance(batchMs);
+    expect(failed).toHaveLength(1);
+    expect(isStorageError(failed[0])).toBe(true);
+  });
+
+  test("a turn end reported to a database that cannot be written is escalated, not thrown into the adapter", async () => {
+    const { running, report, failed, db } = setup();
+    await running();
+    readOnly(db);
+    expect(() => report({ type: "turn-ended", outcome: "done" })).not.toThrow();
+    expect(failed).toHaveLength(1);
+  });
+
+  test("an agent closed late, with a database that cannot be written, is escalated", async () => {
+    const { running, sessions, failed, db, clock } = setup();
+    const id = await running();
+    void sessions.stop({ session: id });
+    readOnly(db);
+    clock.advance(stopTimeoutMs);
+    expect(failed).toHaveLength(1);
+  });
+
+  test("what waits at a server stop, to a database that cannot be written, is escalated", async () => {
+    const { running, report, sessions, failed, db } = setup();
+    await running();
+    report({ type: "item-added", key: "m", content: message("Hi") });
+    readOnly(db);
+    await sessions.close();
+    expect(failed).toHaveLength(1);
   });
 });

@@ -26,6 +26,11 @@ export interface AdapterOpenOptions {
   folder: string;
   /** Reports an event. The server applies one session's events strictly in this order. */
   report: (event: AdapterEvent) => void;
+  /**
+   * Reports something the agent wrote that the adapter could not read as an event. The server
+   * counts it as a dropped event, and logs it within the same limit.
+   */
+  drop: (reason: string) => void;
   /** Writes a line to the raw log, for debugging only. */
   rawLog: (text: string) => void;
   /** Writes a line to the server's log. */

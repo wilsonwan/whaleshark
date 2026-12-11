@@ -43,6 +43,11 @@ export interface ServerParts {
    * database closes. The server waits for it, within its time to stop.
    */
   onStop: (close: () => Promise<void>) => void;
+  /**
+   * Escalates an error found outside a method, such as a database that cannot be written while a
+   * turn runs: the server logs it and exits with the code it calls for.
+   */
+  fail: (error: unknown) => void;
 }
 
 /** What the handlers are built with, apart from the running server's parts. */
@@ -113,6 +118,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     projectFolder: (id) => projects.get(id)?.path,
     log: parts.log,
     rawLog,
+    fail: parts.fail,
     ...(options.sessionClock ? { clock: options.sessionClock } : {}),
   });
   sessions.recover();

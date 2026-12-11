@@ -21,6 +21,7 @@ import {
   type SessionRecord,
   type StoredItem,
 } from "./session-store.ts";
+import { fitContent } from "./item-size.ts";
 import { closed, systemSessionClock, Timeline, type SessionClock } from "./timeline.ts";
 
 /**
@@ -60,6 +61,12 @@ function settlement(outcome: TurnOutcome): { turnEnd?: ItemContent; state: Sessi
   }
 }
 
+/** How many dropped events of a session are logged one by one, in a turn or between two turns. */
+export const loggedDrops = 10;
+
+/** The error of a failed turn whose adapter gave no error text. */
+export const noErrorGiven = "The agent reported that the turn failed, and gave no reason";
+
 /** The text of a failed turn whose agent's process ended during it. */
 export function unexpectedExit(exit: { code: number | null; signal: string | null }): string {
   return `The agent stopped unexpectedly with ${describeExit(exit)}`;
@@ -76,6 +83,11 @@ export interface SessionsOptions {
   projectFolder: (id: string) => string | undefined;
   log: (line: string) => void;
   rawLog: RawLogWriter;
+  /**
+   * Escalates an error that the server cannot go on from, such as a database that cannot be
+   * written. The server's escalation logs it and exits with the code it calls for.
+   */
+  fail: (error: unknown) => void;
   clock?: SessionClock;
 }
 
@@ -97,6 +109,8 @@ interface Live {
   generation: number;
   /** The running turn, while the state is `working`. */
   turn?: Turn;
+  /** The events dropped in the running turn, or since the last turn ended. */
+  drops: number;
 }
 
 /**
@@ -138,9 +152,10 @@ export class Sessions {
         for (const item of this.#store.openItems(record.id)) {
           this.#store.updateItem(record.id, closeStored(item, ++seq));
         }
+        // The turn end is fitted like every other version, although this one is always small.
         const rev = ++seq;
         const id = randomUUID();
-        const turnEnd = { kind: "turn-end", outcome: "interrupted" };
+        const turnEnd = fitContent({ kind: "turn-end", outcome: "interrupted" }).content;
         const body = JSON.stringify({ id, seq: rev, rev, time: now, ...turnEnd });
         this.#store.insertItem(record.id, { seq: rev, id, rev, open: false, body });
         this.#store.updateSession({ ...record, state: "stopped", seq });
@@ -218,10 +233,13 @@ export class Sessions {
       this.#store.updateSession(next);
     });
     live.record = next;
+    this.#endDrops(live);
     const turn: Turn = {};
     live.turn = turn;
     this.#put(live);
-    queueMicrotask(() => void this.#begin(live, turn, adapter, params.text));
+    queueMicrotask(() => {
+      this.#begin(live, turn, adapter, params.text).catch(this.#options.fail);
+    });
     return {};
   }
 
@@ -273,14 +291,9 @@ export class Sessions {
     const closing: Promise<void>[] = [];
     for (const live of this.#sessions.values()) {
       if (live.turn?.stop) this.#clock.clearTimeout(live.turn.stop.timer);
-      try {
-        live.timeline.flushAll();
-      } catch (error) {
-        this.#options.log(
-          `Cannot commit the last versions of session ${live.record.id}: ${describe(error)}`,
-        );
-      }
+      this.#guard(() => live.timeline.flushAll());
       live.timeline.dispose();
+      this.#endDrops(live);
       live.generation++;
       if (live.adapter) closing.push(live.adapter.close());
       if (live.opening) closing.push(live.opening.then((opened) => opened?.close()));
@@ -300,8 +313,9 @@ export class Sessions {
         if (live) live.record = { ...live.record, seq };
         this.#store.updateSession({ ...(live?.record ?? record), seq });
       },
+      fail: this.#options.fail,
     });
-    return { record, timeline, generation: 0 };
+    return { record, timeline, generation: 0, drops: 0 };
   }
 
   #get(id: string): Live {
@@ -321,8 +335,12 @@ export class Sessions {
     return adapter;
   }
 
-  /** Opens the adapter session if none is open, then starts the turn. */
+  /**
+   * Opens the adapter session if none is open, then starts the turn. What the adapter throws
+   * settles the turn as failed; what the settling throws, such as a database error, is escalated.
+   */
   async #begin(live: Live, turn: Turn, adapter: AgentAdapter, text: string): Promise<void> {
+    let outcome: TurnOutcome | undefined;
     try {
       let opened = live.adapter;
       if (opened === undefined) {
@@ -334,6 +352,9 @@ export class Sessions {
           sessionId: id,
           folder,
           report: (event) => this.#report(live, generation, event),
+          drop: (reason) => {
+            if (!this.#closed && generation === live.generation) this.#drop(live, reason);
+          },
           rawLog: (line) => this.#options.rawLog.write(id, line),
           log: this.#options.log,
         });
@@ -354,23 +375,27 @@ export class Sessions {
         live.adapter = opened;
       }
       if (live.turn !== turn) return;
-      if (turn.stop) {
-        this.#settle(live, { kind: "stopped" });
-        return;
-      }
-      await opened.startTurn(text);
+      if (turn.stop) outcome = { kind: "stopped" };
+      else await opened.startTurn(text);
     } catch (error) {
       if (this.#closed || live.turn !== turn) return;
-      this.#settle(
-        live,
-        turn.stop ? { kind: "stopped" } : { kind: "failed", error: describe(error) },
-      );
+      outcome = turn.stop ? { kind: "stopped" } : { kind: "failed", error: describe(error) };
     }
+    if (outcome === undefined || this.#closed || live.turn !== turn) return;
+    const settled = outcome;
+    this.#guard(() => this.#settle(live, settled));
   }
 
-  /** Applies one event an adapter session reported, in the order reported. */
+  /**
+   * Applies one event an adapter session reported, in the order reported. An error in applying it,
+   * such as a database error, is escalated, and never thrown back into the adapter.
+   */
   #report(live: Live, generation: number, event: AdapterEvent): void {
     if (this.#closed || generation !== live.generation) return;
+    this.#guard(() => this.#apply(live, event));
+  }
+
+  #apply(live: Live, event: AdapterEvent): void {
     const now = this.#clock.now();
     const turn = live.turn;
     switch (event.type) {
@@ -389,7 +414,9 @@ export class Sessions {
         if (!turn) return this.#drop(live, "a turn end while no turn runs");
         if (turn.stop) return this.#settle(live, { kind: "stopped" });
         if (event.outcome === "failed") {
-          return this.#settle(live, { kind: "failed", error: String(event.error) });
+          const error =
+            typeof event.error === "string" && /\S/u.test(event.error) ? event.error : noErrorGiven;
+          return this.#settle(live, { kind: "failed", error });
         }
         return this.#settle(live, {
           kind: event.outcome === "interrupted" ? "interrupted" : "done",
@@ -415,11 +442,42 @@ export class Sessions {
     }
   }
 
+  /**
+   * Logs a dropped event: one line for each of the first 10 in a turn or between two turns, and
+   * the count of the rest when that turn or that time ends, so that an agent cannot fill the log.
+   */
   #drop(live: Live, reason: string): void {
-    this.#options.log(`Dropped an event of session ${live.record.id}: ${reason}`);
+    live.drops++;
+    if (live.drops <= loggedDrops) {
+      this.#options.log(`Dropped an event of session ${live.record.id}: ${reason}`);
+    }
+  }
+
+  /** Ends a turn's count of dropped events, or the count between two turns. */
+  #endDrops(live: Live): void {
+    const rest = live.drops - loggedDrops;
+    live.drops = 0;
+    if (rest > 0) {
+      this.#options.log(
+        `Dropped ${rest} more ${rest === 1 ? "event" : "events"} of session ${live.record.id}, past the first ${loggedDrops} it logged`,
+      );
+    }
+  }
+
+  /** Runs work that writes to the database, and escalates what it throws. */
+  #guard(work: () => void): void {
+    try {
+      work();
+    } catch (error) {
+      this.#options.fail(error);
+    }
   }
 
   #stopTimedOut(live: Live, turn: Turn): void {
+    this.#guard(() => this.#closeLate(live, turn));
+  }
+
+  #closeLate(live: Live, turn: Turn): void {
     if (live.turn !== turn) return;
     this.#options.log(
       `Closed the agent of session ${live.record.id}: it did not end its turn within ${stopTimeoutMs / 1000} seconds of the stop`,
@@ -433,14 +491,13 @@ export class Sessions {
 
   /**
    * Settles the running turn in one transaction: its open items close, every waiting version is
-   * written, the turn end for the outcome is added, and the state changes. The directory changes
-   * after the commit.
+   * written, the turn end for the outcome is added, and the state changes. The turn counts as
+   * ended, and the directory changes, only after the commit: when the transaction throws, the
+   * error goes to the caller and the session is left as it was.
    */
   #settle(live: Live, outcome: TurnOutcome): void {
     const turn = live.turn;
     if (turn === undefined) return;
-    live.turn = undefined;
-    if (turn.stop) this.#clock.clearTimeout(turn.stop.timer);
     const { turnEnd, state } = settlement(outcome);
     const now = this.#clock.now();
     const next: SessionRecord = { ...live.record, state };
@@ -449,7 +506,10 @@ export class Sessions {
       next.seq = live.timeline.seq;
       this.#store.updateSession(next);
     });
+    live.turn = undefined;
+    if (turn.stop) this.#clock.clearTimeout(turn.stop.timer);
     live.record = next;
+    this.#endDrops(live);
     this.#put(live);
     turn.stop?.resolve();
   }
@@ -480,13 +540,15 @@ function closeStored(item: StoredItem, rev: number): StoredItem {
   const stored = JSON.parse(item.body) as { id: string; seq: number; time: number };
   const content = itemContentSchema.safeParse(stored);
   // How long a cut tool call ran is not known, so its duration stays as it was.
+  // Closing adds a byte or two to a version already fitted, which the room kept for the envelope
+  // takes, so fitting it again never splits a message.
   const body = content.success
     ? JSON.stringify({
         id: stored.id,
         seq: stored.seq,
         rev,
         time: stored.time,
-        ...closed(content.data, null),
+        ...fitContent(closed(content.data, null)).content,
       })
     : JSON.stringify({ ...stored, rev });
   return { ...item, rev, open: false, body };

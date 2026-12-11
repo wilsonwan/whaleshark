@@ -18,7 +18,7 @@ import {
 } from "./fake-scripts.ts";
 import { latestVersion, migrations } from "./migrations.ts";
 import { maxRawLogBytes } from "./raw-log.ts";
-import { pagerItems } from "./test-adapters.ts";
+import { editorChanges, pagerItems, strayPidFile } from "./test-adapters.ts";
 import { fewSessions } from "./test-setups.ts";
 import {
   connectProtocolClient,
@@ -42,10 +42,11 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * The most the server's resident memory may grow while the fake agent floods a command with 64 MiB
- * of output. It grew by 100 to 122 MiB when this was written, most of it text already read and not
- * yet collected; what the server holds for the session stays within a few MiB.
+ * of output. When this was written it grew by 105 to 122 MiB, most of it text already read and not
+ * yet collected, while what the server holds for the session stayed within a few MiB. A server that
+ * kept the whole output in memory grew by 295 to 303 MiB, which this bound refuses.
  */
-const floodMemoryBound = 256 * 1024 * 1024;
+const floodMemoryBound = 192 * 1024 * 1024;
 
 let root: string;
 let removeRoot: () => Promise<void>;
@@ -382,13 +383,12 @@ describe("scripts", () => {
     await server.waitForLog(
       new RegExp(`^The agent process ${pid} of session ${session} ended with exit code 0$`, "m"),
     );
-    await sleep(100);
-    expect(kinds(await timeline(client, session))).toEqual(["user", "agent"]);
-    expect(states(client, session).at(-1)).toBe("done");
-    expect(server.stderr()).not.toContain(`Dropped an event of session ${session}`);
-
+    // The next turn comes after the exit, so whatever the exit added would be before it.
     expect(await turn(client, session, "silent")).toBe("done");
     expect(new Set(agentPids(server, session)).size).toBe(2);
+    expect(kinds(await timeline(client, session))).toEqual(["user", "agent", "user"]);
+    expect(states(client, session)).toEqual(["idle", "working", "done", "working", "done"]);
+    expect(server.stderr()).not.toContain(`Dropped an event of session ${session}`);
   });
 
   test("large: the message goes on in a second item, the output keeps its end, and the edit drops lines", async () => {
@@ -547,7 +547,8 @@ describe("stop", () => {
     const stopAndCheck = async (state: SessionState) => {
       const from = client.events.length;
       expect(await client.client.call("sessions.stop", { session })).toEqual({});
-      await sleep(100);
+      // A change the stop made would come before its reply, and so before this ping's.
+      await client.client.call("ping", {});
       expect(states(client, session, from)).toEqual([]);
       expect(states(client, session).at(-1)).toBe(state);
     };
@@ -583,9 +584,19 @@ describe("stop", () => {
     expect(new Set([...first, ...second].map((item) => item.id)).size).toBe(
       first.length + second.length,
     );
-    await sleep(700);
-    const grown = known(await timeline(client, two))[1] as KnownItem & { kind: "agent" };
-    expect(grown.streaming).toBe(true);
+    // The other session's message goes on growing after the stop.
+    const textOf = async () =>
+      (known(await timeline(client, two))[1] as KnownItem & { kind: "agent" }).text;
+    const atStop = await textOf();
+    const stoppedAt = Date.now();
+    let grown = atStop;
+    while (grown === atStop) {
+      if (Date.now() - stoppedAt > 10_000) throw new Error("The other session's message stopped");
+      await sleep(50);
+      grown = await textOf();
+    }
+    expect(grown.startsWith(atStop)).toBe(true);
+    expect(states(client, two).at(-1)).toBe("working");
     await client.client.call("sessions.stop", { session: two });
     expect(states(client, two).at(-1)).toBe("stopped");
   });
@@ -678,6 +689,79 @@ describe("restart", () => {
     expect(Date.now() - asked).toBeLessThan(5000);
     for (const session of sessions)
       await waitUntilGone(agentPids(server, session)[0] as number, 100);
+  });
+});
+
+describe("left behind", () => {
+  /** Waits for the pid the stray agent wrote for this turn, and then until that process is gone. */
+  async function strayGone(previous?: number): Promise<number> {
+    const path = join(folder, strayPidFile);
+    const began = Date.now();
+    let pid: number | undefined;
+    while (pid === undefined || pid === previous) {
+      if (Date.now() - began > 10_000) throw new Error("The stray agent wrote no pid");
+      if (existsSync(path)) pid = Number(readFileSync(path, "utf8")) || undefined;
+      await sleep(20);
+    }
+    await waitUntilGone(pid, 3000);
+    return pid;
+  }
+
+  test("what an agent started in its group ends when the agent exits, in a turn or between turns", async () => {
+    await start();
+    const client = await connect();
+    const session = await startSession(client, "stray");
+    // In a turn: the agent exits with code 1, and the turn ends as for crash.
+    expect(await turn(client, session, "crash")).toBe("error");
+    const first = await strayGone();
+    expect(known(await timeline(client, session)).at(-1)).toEqual(
+      expect.objectContaining({
+        outcome: "failed",
+        error: "The agent stopped unexpectedly with exit code 1",
+      }),
+    );
+    // Between turns: the turn ends normally, then the agent exits with code 0.
+    expect(await turn(client, session, "exit")).toBe("done");
+    await strayGone(first);
+    expect(kinds(await timeline(client, session))).toEqual(["user", "turn-end", "user"]);
+  });
+});
+
+describe("a large edit", () => {
+  test("an edit of 70,000 changes is fitted, and another connection is served meanwhile", async () => {
+    await start();
+    const client = await connect();
+    const other = await connect();
+    const session = await startSession(client, "editor");
+    const from = client.events.length;
+    await client.client.call("sessions.send", { session, text: "go" });
+    let slowestPing = 0;
+    while (states(client, session, from).at(-1) !== "done") {
+      const sent = Date.now();
+      await withTimeout(other.client.call("ping", {}), 5000, "a ping during the edit");
+      slowestPing = Math.max(slowestPing, Date.now() - sent);
+      await sleep(10);
+    }
+    expect(slowestPing).toBeLessThan(2000);
+    const [, edit] = known(await timeline(client, session));
+    if (edit?.kind !== "tool" || edit.tool.kind !== "edit") throw new Error("expected an edit");
+    expect(Buffer.byteLength(JSON.stringify(edit))).toBeLessThanOrEqual(maxItemBytes);
+    expect(edit.tool.changes.length + edit.tool.changesOmitted).toBe(editorChanges);
+    expect(edit.tool.changesOmitted).toBeGreaterThan(0);
+  });
+});
+
+describe("a full disk", () => {
+  test("a turn that cannot be written ends the server with code 4 and the reason", async () => {
+    const server = await start("full-disk");
+    const client = await connect();
+    const session = await startSession(client);
+    await client.client.call("sessions.send", { session, text: "large" });
+    const { code } = await withTimeout(server.exited, 30_000, "the server to exit");
+    expect(code).toBe(4);
+    expect(server.stderr()).toMatch(/^Cannot use the database .*: database or disk is full$/m);
+    expect(server.stderr()).toMatch(/^Exiting with code 4$/m);
+    expect(server.stderr()).not.toContain("Unexpected error");
   });
 });
 

@@ -43,6 +43,10 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
       uid: process.getuid?.() ?? 0,
       log: options.log ?? (() => {}),
       onStop: () => {},
+      // A test that meets an error the server would exit for fails with it.
+      fail: (error) => {
+        throw error;
+      },
     },
     {
       maxProjects: options.maxProjects ?? maxProjects,

@@ -19,7 +19,7 @@ const eventTypes = new Set(["item-added", "item-changed", "text-appended", "turn
 export const fakeAdapter: AgentAdapter = {
   id: "fake",
   name: fakeAuthor,
-  async open({ sessionId, folder, report, rawLog, log }) {
+  async open({ sessionId, folder, report, drop, rawLog, log }) {
     const lines = new LineSplitter(
       maxLine,
       (line) => {
@@ -27,9 +27,12 @@ export const fakeAdapter: AgentAdapter = {
         rawLog(line);
         const event = parseEvent(line);
         if (event) report(event);
-        else log(`The fake agent of session ${sessionId} wrote a line that is not an event`);
+        else drop("a line from the fake agent that is not an event");
       },
-      () => rawLog("(a line over 8 MiB was left out)"),
+      () => {
+        rawLog("(a line over 8 MiB was left out)");
+        drop("a line from the fake agent over 8 MiB");
+      },
     );
     const agent = await startAgentProcess({
       command: process.execPath,

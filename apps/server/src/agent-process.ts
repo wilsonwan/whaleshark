@@ -99,6 +99,9 @@ export class AgentProcess {
     );
     child.stderr?.setEncoding("utf8").on("data", (text: string) => stderr.push(text));
     child.once("exit", () => {
+      // When the process exits on its own, what is left of its group ends the way a close ends
+      // it, so that nothing the agent started keeps running.
+      void this.close();
       // A process the agent started and that kept the pipes open must not hold back the report.
       setTimeout(() => {
         child.stdout?.destroy();

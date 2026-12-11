@@ -10,6 +10,7 @@ import {
   maxOtherStringLength,
   takeStart,
 } from "./item-size.ts";
+import { manyChanges } from "./test-adapters.ts";
 
 const mib = 1024 * 1024;
 
@@ -246,6 +247,27 @@ describe("edits", () => {
     expect(
       fitted.tool.changes.every((each) => each.hunks?.length === 0 && each.linesOmitted === 1),
     ).toBe(true);
+  });
+
+  test("an edit of 70,000 changes is fitted in under a second, keeping as many changes as fit", () => {
+    const content = edit(manyChanges(70_000));
+    const started = performance.now();
+    const fitted = fitContent(content).content;
+    const took = performance.now() - started;
+    checkFits(fitted);
+    expect(took).toBeLessThan(1000);
+    if (fitted.kind !== "tool" || fitted.tool.kind !== "edit") throw new Error("expected an edit");
+    const { changes, changesOmitted } = fitted.tool;
+    expect(changes.length + changesOmitted).toBe(70_000);
+    expect(changesOmitted).toBeGreaterThan(0);
+    // Every change lost its lines, and one more change would not fit.
+    expect(changes.every((each) => each.hunks?.length === 0 && each.linesOmitted === 4)).toBe(true);
+    const next = { ...changes[0], path: `src/module-${changes.length}/index.ts` };
+    const longer = {
+      ...fitted,
+      tool: { ...fitted.tool, changes: [...changes, next], changesOmitted: changesOmitted - 1 },
+    };
+    expect(jsonBytes(longer)).toBeGreaterThan(maxContentBytes);
   });
 
   test("a binary change keeps no hunks, and a rename keeps its old path", () => {

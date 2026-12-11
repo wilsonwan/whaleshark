@@ -194,11 +194,17 @@ function cutChangeStrings(change: FileChange): FileChange {
 type EditTool = Extract<Tool, { kind: "edit" }>;
 type Hunk = NonNullable<FileChange["hunks"]>[number];
 
+/** The digits of a count, as JSON writes it. */
+function digits(count: number): number {
+  return String(count).length;
+}
+
 /**
  * Drops lines from the end of the hunks, change by change from the last, counting them in each
  * change's `linesOmitted`; a hunk left with no line goes too. When the changes do not fit with no
  * hunks at all, it drops the last changes and counts them in `changesOmitted`. The first change is
- * always kept.
+ * always kept. It takes time in step with the size of the edit: each line and each change is
+ * measured once, and the whole is measured again only a few times.
  */
 function fitEdit(content: ToolContent, tool: EditTool, budget: number): EditTool {
   const changes: FileChange[] = tool.changes.map((change) =>
@@ -208,13 +214,10 @@ function fitEdit(content: ToolContent, tool: EditTool, budget: number): EditTool
   );
   let changesOmitted = tool.changesOmitted;
   const measure = () => jsonBytes({ ...content, tool: { ...tool, changes, changesOmitted } });
-  const dropHunk = (hunks: Hunk[]) => {
-    const hunk = hunks.pop() as Hunk;
-    return jsonBytes({ ...hunk, lines: [] }) + 1;
-  };
   let excess = measure() - budget;
-  // Lines are dropped by their own size, then the whole is measured again, because the counts and
-  // the commas change the size a little; the loop goes on until it fits or no line is left.
+  // Each line is taken off by its own size, with its comma and the growth of the change's count,
+  // and each hunk left empty by its own. The whole is then measured again, in case the estimate
+  // was short; every pass after the first has only a few bytes left to take.
   while (excess > 0) {
     let dropped = false;
     for (let index = changes.length - 1; index >= 0 && excess > 0; index--) {
@@ -226,19 +229,33 @@ function fitEdit(content: ToolContent, tool: EditTool, budget: number): EditTool
         const line = lines.pop();
         dropped = true;
         if (line !== undefined) {
-          excess -= jsonBytes(line) + 1;
+          excess -= jsonBytes(line) + (lines.length > 0 ? 1 : 0);
+          excess += digits(change.linesOmitted + 1) - digits(change.linesOmitted);
           change.linesOmitted++;
         }
-        if (lines.length === 0) excess -= dropHunk(hunks);
+        if (lines.length === 0) {
+          const hunk = hunks.pop() as Hunk;
+          excess -= jsonBytes({ ...hunk, lines: [] }) + (hunks.length > 0 ? 1 : 0);
+        }
       }
     }
     if (!dropped) break;
     excess = measure() - budget;
   }
-  while (excess > 0 && changes.length > 1) {
-    changes.pop();
-    changesOmitted++;
-    excess = measure() - budget;
+  if (excess > 0 && changes.length > 1) {
+    // Keeps the longest run of changes from the first that fits with the count of the rest, by
+    // adding up the size of each change once.
+    const empty = jsonBytes({ ...content, tool: { ...tool, changes: [], changesOmitted: 0 } }) - 1;
+    let total = empty;
+    let keep = 1;
+    for (let count = 1; count <= changes.length; count++) {
+      total += jsonBytes(changes[count - 1]) + (count > 1 ? 1 : 0);
+      const omitted = changesOmitted + changes.length - count;
+      if (count > 1 && total + digits(omitted) > budget) break;
+      keep = count;
+    }
+    changesOmitted += changes.length - keep;
+    changes.length = keep;
   }
   return { ...tool, changes, changesOmitted };
 }

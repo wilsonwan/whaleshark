@@ -80,7 +80,9 @@ export interface TimelineOptions {
   /** The session's sequence number. */
   seq: number;
   /** Stores the session's sequence number. Called inside each transaction the timeline runs. */
-  save(seq: number): void;
+  save: (seq: number) => void;
+  /** Escalates an error of a batch the timer commits, such as a database that cannot be written. */
+  fail: (error: unknown) => void;
 }
 
 /**
@@ -332,8 +334,14 @@ export class Timeline {
     return versions;
   }
 
-  /** The next version of an entry: a new `rev`, and a `seq` for its first version. */
+  /**
+   * The next version of an entry: a new `rev`, and a `seq` for its first version. Every version
+   * that is stored passes here, and is fitted to the size rules here, whatever its kind. A message
+   * or thinking was already split by `#plan`, so fitting it again only checks it.
+   */
   #version(entry: Entry, now: number): StoredItem {
+    entry.content = fitContent(entry.content).content;
+    entry.open = isOpen(entry.content);
     const rev = ++this.#seq;
     entry.seq ??= rev;
     entry.lastWritten = now;
@@ -376,7 +384,11 @@ export class Timeline {
     this.#timer = clock.setTimeout(
       () => {
         this.#timer = undefined;
-        this.flush();
+        try {
+          this.flush();
+        } catch (error) {
+          this.#options.fail(error);
+        }
       },
       Math.max(at - clock.now(), 0),
     );
