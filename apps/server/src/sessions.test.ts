@@ -2150,7 +2150,7 @@ describe("switching a session's mode", () => {
 
   test("an agent that does not switch within 10 seconds fails with timed_out, and the stored mode stays", async () => {
     const context = setup();
-    const { sessions, running, manual, pending, clock, db, directory, logs } = context;
+    const { sessions, running, manual, clock, db, directory, logs } = context;
     manual.switches = true;
     const id = await running();
     const seq = directory.seq;
