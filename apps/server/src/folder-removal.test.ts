@@ -8,14 +8,28 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { removeFolderTree } from "./folder-removal.ts";
+
+const beforeLstat = vi.hoisted(() => ({ once: undefined as (() => void) | undefined }));
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  const lstat = ((...args: Parameters<typeof actual.lstat>) => {
+    const once = beforeLstat.once;
+    beforeLstat.once = undefined;
+    once?.();
+    return actual.lstat(...args);
+  }) as typeof actual.lstat;
+  return { ...actual, lstat };
+});
 
 let root: string;
 
@@ -181,5 +195,23 @@ describe("a tree that cannot be emptied", () => {
     await expect(removeFolderTree(folder)).rejects.toMatchObject({ code: "EACCES" });
     expect(existsSync(join(folder, "a", "b", "two.txt"))).toBe(true);
     expect(existsSync(folder)).toBe(true);
+  });
+});
+
+describe("a folder replaced while it is emptied", () => {
+  test("is not removed, and neither is the folder now at its name", async () => {
+    const folder = join(root, "target");
+    nested(folder);
+    const moved = join(root, "moved");
+    beforeLstat.once = () => {
+      renameSync(folder, moved);
+      mkdirSync(folder);
+      writeFileSync(join(folder, "new.txt"), "new");
+    };
+    await expect(removeFolderTree(folder)).rejects.toThrow(
+      "The folder to remove was replaced while it was emptied",
+    );
+    expect(readFileSync(join(folder, "new.txt"), "utf8")).toBe("new");
+    expect(existsSync(moved)).toBe(true);
   });
 });

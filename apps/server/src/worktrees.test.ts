@@ -44,6 +44,7 @@ import {
   maxCheckPaths,
   notARepositoryMessage,
   tooManyChangesMessage,
+  submodulesMessage,
   tooManyIgnoredMessage,
   Worktrees,
   type CreatedWorktree,
@@ -336,6 +337,20 @@ describe("branch and folder names", () => {
     expect(existsSync(join(repo, "worktrees"))).toBe(false);
     expect(existsSync(join(other, "worktrees"))).toBe(false);
     expect(branches()).toEqual(["main"]);
+  });
+
+  test("a worktree folder that cannot be made gives git_failed with the reason, and nothing is made", async () => {
+    const locked = join(root, "locked");
+    mkdirSync(locked, { mode: 0o500 });
+    const scene = open();
+    scene.settings.worktreeFolder = join(locked, "worktrees");
+    expect(await failure(create(scene, { hint: "nowhere" }))).toEqual({
+      code: errorCode.gitFailed,
+      message:
+        "The worktree folder could not be made: permission denied (EACCES). Choose another worktree folder in the settings.",
+    });
+    expect(branches()).toEqual(["main"]);
+    expect(readdirSync(locked)).toEqual([]);
   });
 
   test("the default worktree folder is made with mode 0700, and a chosen one is used as it is", async () => {
@@ -765,6 +780,7 @@ describe("the check", () => {
       unpushed: { count: 0, more: false, commits: [] },
       operation: null,
       locked: null,
+      submodules: false,
       branch: { name: "ws/clean", tip: made.commit, delete: true },
       head: made.commit,
       fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
@@ -1110,6 +1126,130 @@ describe("removing a worktree", () => {
     expect(refused.message).not.toContain(root);
     expect(readFileSync(join(other, "keep.txt"), "utf8")).toBe("keep\n");
     expect(branches()).toContain("ws/real");
+  });
+
+  test("a worktree with a checked-out submodule holding a commit of its own is refused, and the commit stays", async () => {
+    const sub = join(root, "sub");
+    initRepository(env, sub);
+    write(sub, "s.txt", "s\n");
+    commitAll(env, sub, "sub");
+    git(env, repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "sub");
+    commitAll(env, repo, "add the submodule");
+    const scene = open();
+    const made = await create(scene, { hint: "with sub" });
+    git(
+      env,
+      made.folder,
+      "-c",
+      "protocol.file.allow=always",
+      "submodule",
+      "update",
+      "--init",
+      "-q",
+    );
+    const inside = join(made.folder, "sub");
+    git(env, inside, "checkout", "-q", "-b", "own");
+    write(inside, "own.txt", "own\n");
+    commitAll(env, inside, "only in the worktree's submodule");
+    const own = head(inside);
+    git(env, inside, "checkout", "-q", "--detach", "HEAD~1");
+    const check = await scene.worktrees.check(scene.project, record(made));
+    expect(check.submodules).toBe(true);
+    const steps = steppedGit([]);
+    const watched = open({ environment: steps.environment });
+    expect(
+      await failure(
+        watched.worktrees.remove(watched.project, record(made), {
+          fingerprint: check.fingerprint,
+          deleteUnpushed: true,
+        }),
+      ),
+    ).toEqual({ code: errorCode.notAllowed, message: submodulesMessage });
+    expect(steps.calls().filter((line) => line.includes("worktree remove"))).toEqual([]);
+    expect(head(inside, "own")).toBe(own);
+    expect(worktreeList()).toContain(made.folder);
+    expect(branches()).toContain(made.branch);
+  });
+
+  test("Git's own refusal of a submodule it finds is never forced past", async () => {
+    const scene = open();
+    const made = await create(scene, { hint: "embedded" });
+    const embedded = join(made.folder, "embedded");
+    initRepository(env, embedded);
+    write(embedded, "e.txt", "e\n");
+    commitAll(env, embedded, "embedded");
+    const own = head(embedded);
+    shell(env, made.folder, "git add embedded 2>/dev/null");
+    commitAll(env, made.folder, "add an embedded repository");
+    const check = await scene.worktrees.check(scene.project, record(made));
+    expect(check.submodules).toBe(false);
+    expect(
+      await failure(
+        scene.worktrees.remove(scene.project, record(made), {
+          fingerprint: check.fingerprint,
+          deleteUnpushed: true,
+        }),
+      ),
+    ).toEqual({ code: errorCode.notAllowed, message: submodulesMessage });
+    expect(head(embedded)).toBe(own);
+    expect(branches()).toContain(made.branch);
+  });
+
+  test("when Git's removal fails, nothing of the folder is removed after it", async () => {
+    const made = await create(open(), { hint: "refused" });
+    write(made.folder, "work.txt", "work\n");
+    const bin = join(root, "bin");
+    writeGitWrapper(
+      bin,
+      env,
+      `case " $* " in *" worktree remove "*)
+echo "fatal: refused for the test" >&2
+exit 128;;
+esac`,
+    );
+    const scene = open({ environment: { ...env, PATH: pathWith(env, bin) } });
+    const { fingerprint } = await scene.worktrees.check(scene.project, record(made));
+    expect(
+      await failure(
+        scene.worktrees.remove(scene.project, record(made), { fingerprint, deleteUnpushed: true }),
+      ),
+    ).toEqual({ code: errorCode.gitFailed, message: "fatal: refused for the test" });
+    expect(readFileSync(join(made.folder, "work.txt"), "utf8")).toBe("work\n");
+    expect(readFileSync(join(made.folder, "a.txt"), "utf8")).toBe("one\n");
+    expect(worktreeList()).toContain(made.folder);
+    expect(branches()).toContain(made.branch);
+  });
+
+  test("a record naming the main working folder, or a worktree of another repository, removes nothing", async () => {
+    const other = join(root, "other");
+    initRepository(env, other);
+    write(other, "o.txt", "o\n");
+    commitAll(env, other, "other");
+    const otherWorktree = join(root, "other-worktree");
+    git(env, other, "worktree", "add", "-q", "-b", "elsewhere", otherWorktree);
+    const scene = open();
+    const made = await create(scene, { hint: "real" });
+    for (const fake of [
+      { folder: repo, branch: "main", repository: made.repository },
+      { folder: otherWorktree, branch: made.branch, repository: made.repository },
+    ]) {
+      const check = await scene.worktrees.check(scene.project, fake);
+      expect(check.present).toBe(false);
+      expect(
+        (
+          await failure(
+            scene.worktrees.remove(scene.project, fake, {
+              fingerprint: check.fingerprint,
+              deleteUnpushed: true,
+            }),
+          )
+        ).code,
+      ).toBe(errorCode.gitFailed);
+    }
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("one\n");
+    expect(readFileSync(join(otherWorktree, "o.txt"), "utf8")).toBe("o\n");
+    expect(worktreeList(other)).toContain(otherWorktree);
+    expect(branches()).toEqual(["main", made.branch]);
   });
 
   test("a removal has 300 seconds in all", async () => {

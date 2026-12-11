@@ -16,7 +16,7 @@ import {
   byteLength,
   gitOperations,
 } from "@whaleshark/protocol";
-import { isSystemError } from "./exit.ts";
+import { isSystemError, osReason } from "./exit.ts";
 import type { FilesSystem } from "./files-system.ts";
 import { removeFolderTree } from "./folder-removal.ts";
 import { isInside } from "./folders.ts";
@@ -65,7 +65,14 @@ export const tooManyChangesMessage =
   "This worktree has too many changes to check here. Remove it in a terminal.";
 export const tooManyIgnoredMessage =
   "This worktree has too many ignored files to compare here. Remove it in a terminal.";
+export const submodulesMessage =
+  "A submodule is checked out in this worktree, so it is not removed: its own Git folder, with any commits made in it, would go too.";
 export const fetchTimedOutMessage = "The fetch did not finish within 2 minutes and was stopped.";
+
+// Git's own refusals of `worktree remove` without `--force`. It checks for submodules before it
+// checks for changed or untracked files, so the second means there are no submodules.
+const gitSubmodulesRefusal = "working trees containing submodules cannot be moved or removed";
+const gitUncleanRefusal = "contains modified or untracked files, use --force to delete it";
 
 const maxRecordFileBytes = 8192;
 const maxLockFileBytes = 4096;
@@ -120,6 +127,8 @@ export interface WorktreeCheck {
   };
   operation: GitOperation | null;
   locked: { reason: string } | null;
+  /** Whether Git keeps a submodule's own Git folder in the worktree's record: removal is then refused. */
+  submodules: boolean;
   branch: {
     name: string;
     /** Null when the branch no longer exists. */
@@ -693,8 +702,16 @@ export class Worktrees {
     place: { base: string; folder: string },
     branch: string,
   ): Promise<string> {
-    await mkdir(place.base, { recursive: true, mode: 0o700 });
-    await mkdir(place.folder, { recursive: true, mode: 0o700 });
+    try {
+      await mkdir(place.base, { recursive: true, mode: 0o700 });
+      await mkdir(place.folder, { recursive: true, mode: 0o700 });
+    } catch (error) {
+      if (!isSystemError(error)) throw error;
+      throw new MethodError(
+        errorCode.gitFailed,
+        `The worktree folder could not be made: ${osReason(error)}. Choose another worktree folder in the settings.`,
+      );
+    }
     if (!(await lstat(place.folder)).isDirectory()) {
       throw new MethodError(
         errorCode.gitFailed,
@@ -857,6 +874,7 @@ export class Worktrees {
     }
     const admin = inspected?.admin ?? (await findAdminFolder(worktree));
     const locked = admin === null ? null : await readLock(admin);
+    const submodules = admin !== null && (await isFolder(join(admin, "modules")));
     const tip = await commitAt(budget, located.root, `refs/heads/${worktree.branch}`);
     const unpushed = await this.#unpushed(
       budget,
@@ -873,6 +891,7 @@ export class Worktrees {
       unpushed,
       operation,
       locked,
+      submodules,
       branch: {
         name: worktree.branch,
         tip,
@@ -1034,6 +1053,7 @@ export class Worktrees {
           : `Git has this worktree locked, so it is not removed: ${check.locked.reason}`,
       );
     }
+    if (check.submodules) throw new MethodError(errorCode.notAllowed, submodulesMessage);
     if (check.operation !== null) {
       throw new MethodError(
         errorCode.operationInProgress,
@@ -1059,21 +1079,33 @@ export class Worktrees {
     present: boolean,
     folders: readonly string[],
   ): Promise<void> {
-    const remove = () =>
+    const remove = (force: boolean) =>
       budget.git(
         {
           cwd: located.root,
-          args: ["worktree", "remove", "--force", "--end-of-options", worktree.folder],
+          args: [
+            "worktree",
+            "remove",
+            ...(force ? ["--force"] : []),
+            "--end-of-options",
+            worktree.folder,
+          ],
           maxStdout: maxSmallOutputBytes,
           overflow: "drop",
         },
         { ms: removeTimeLimitMs, timedOut: budget.timedOut },
       );
-    let output = await remove();
-    if (present && (await removeLeftovers(worktree.folder))) output = await remove();
-    if (output.code === 0) return;
-    if (output.stderr.includes("is not a working tree") && !(await exists(worktree.folder))) return;
-    throw new MethodError(errorCode.gitFailed, gitMessage(output.stderr, [], folders));
+    let output = await remove(false);
+    if (output.code !== 0 && output.stderr.includes(gitSubmodulesRefusal)) {
+      throw new MethodError(errorCode.notAllowed, submodulesMessage);
+    }
+    if (output.code !== 0 && output.stderr.includes(gitUncleanRefusal)) output = await remove(true);
+    if (output.code !== 0) {
+      if (output.stderr.includes("is not a working tree") && !(await exists(worktree.folder)))
+        return;
+      throw new MethodError(errorCode.gitFailed, gitMessage(output.stderr, [], folders));
+    }
+    if (present) await removeLeftovers(worktree.folder);
   }
 
   async #deleteBranch(
@@ -1224,6 +1256,15 @@ function fitsName(name: string): boolean {
 
 function shown(name: string): string {
   return Array.from(name.replace(controlCharacters, "")).slice(0, 200).join("");
+}
+
+async function isFolder(path: string): Promise<boolean> {
+  try {
+    return (await lstat(path)).isDirectory();
+  } catch (error) {
+    if (isSystemError(error) && (error.code === "ENOENT" || error.code === "ENOTDIR")) return false;
+    throw error;
+  }
 }
 
 async function exists(path: string): Promise<boolean> {
