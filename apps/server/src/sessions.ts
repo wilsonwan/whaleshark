@@ -15,7 +15,7 @@ import {
   type Session,
   type SessionState,
 } from "@whaleshark/protocol";
-import type { AdapterEvent, AdapterSession, AgentAdapter, ModeSwitch } from "./adapter.ts";
+import type { AdapterEvent, AdapterSession, AgentAdapter } from "./adapter.ts";
 import { chooseMode, type AgentModes } from "./agent-modes.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { describeExit } from "./agent-process.ts";
@@ -328,7 +328,7 @@ export class Sessions {
         this.#storeMode(live, params.mode);
         return {};
       }
-      const result = await this.#switch(adapter, params.mode, deadline.expired);
+      const result = await Promise.race([adapter.setMode(params.mode), deadline.expired]);
       if (result === "timed-out") throw this.#switchTimedOut(params.mode);
       if (live.adapter !== adapter) {
         throw this.#switchFailed(live, params.mode, "The agent ended before it switched");
@@ -608,14 +608,6 @@ export class Sessions {
       `Could not switch session ${live.record.id} to the mode ${mode}: ${quote(cut, 256)}`,
     );
     return new MethodError(errorCode.agentUnavailable, cut);
-  }
-
-  #switch(
-    adapter: AdapterSession,
-    mode: PermissionMode,
-    expired: Promise<"timed-out">,
-  ): Promise<ModeSwitch | "timed-out"> {
-    return Promise.race([adapter.setMode(mode), expired]);
   }
 
   #storeMode(live: Live, mode: PermissionMode): void {

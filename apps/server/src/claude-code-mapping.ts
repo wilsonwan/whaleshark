@@ -13,9 +13,9 @@ export interface MappingSink {
    * returns a text for people when the mode is not the one the session runs in: the mapping then
    * fails the turn with it and discards the rest of the turn.
    */
-  init(version: string, permissionMode: unknown): string | undefined | void;
+  init(version: string, permissionMode: unknown): string | undefined;
   /** A turn that failed at startup, with the reason Claude Code gave, before the failed turn end. */
-  startupFailed?(reason: string, text: string): void;
+  startupFailed(reason: string, text: string): void;
 }
 
 type Fields = Readonly<Record<string, unknown>>;
@@ -382,7 +382,7 @@ export class ClaudeCodeMapping {
         return this.#sink.drop("an init message that does not match its schema");
       }
       const failure = this.#sink.init(message.claude_code_version, message.permissionMode);
-      if (typeof failure !== "string") return;
+      if (failure === undefined) return;
       this.#sink.report({ type: "turn-ended", outcome: "failed", error: failure });
       this.#reset();
       this.#discarding = true;
@@ -415,7 +415,7 @@ export class ClaudeCodeMapping {
     const end = this.#turnEnd(message);
     const reason = message.startup_failure_reason;
     if (end.outcome === "failed" && typeof reason === "string") {
-      this.#sink.startupFailed?.(reason, end.error);
+      this.#sink.startupFailed(reason, end.error);
     }
     this.#sink.report({ type: "turn-ended", ...end });
     this.#reset();

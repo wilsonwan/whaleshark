@@ -197,7 +197,8 @@ export function tallyDropped(messages: readonly LoggedMessage[]): DroppedTally {
       const mapping = new ClaudeCodeMapping({
         report: () => reports.count++,
         drop: (reason) => bump(tally.unreadable, reason),
-        init: () => {},
+        init: () => undefined,
+        startupFailed: () => {},
       });
       held = { mapping, reports };
       mappings.set(session, held);
