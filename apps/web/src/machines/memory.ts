@@ -3,11 +3,7 @@ import type { SessionSource } from "../sessions/data";
 
 const lastOpen = new Map<string, string>();
 
-/**
-  Remembers the conversation open on each machine for the life of the app, and opens it again
-  when the source comes back to that machine, unless the person has gone on to another view or
-  the session is gone. Returns what ends this.
-*/
+/** Reopens the conversation last open on a machine when the source returns to that machine. */
 export function keepConversations(source: SessionSource): () => void {
   let machine: string | undefined;
   let reopen: string | undefined;

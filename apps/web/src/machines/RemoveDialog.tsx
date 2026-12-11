@@ -4,7 +4,6 @@ import { Dialog, DialogClose } from "../ui/Dialog";
 import { useMachinesStore } from "./context";
 import type { MachineSummary } from "./interface";
 
-/** Asks before a saved connection is removed. Removing ends the link and changes nothing on the machine. */
 export function RemoveDialog({
   machine,
   onClose,

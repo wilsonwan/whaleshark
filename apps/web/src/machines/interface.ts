@@ -1,20 +1,12 @@
 import { readState, unreadableState, type ServerState } from "../desktop/server";
 
-/*
-  The `machines` part of the desktop interface: the machines the desktop app keeps a link to,
-  the saved connections, and the choice of the one the page shows. Everything that comes back
-  through the bridge is checked here, and anything malformed is dropped or read as a failure.
-*/
-
 export interface MachineSummary {
-  /** "local", or the id of a saved connection. */
   id: string;
   name: string;
   kind: "local" | "ssh";
-  /** The app keeps, or tries to keep, a link. False after Disconnect. */
+  /** False after Disconnect, when the app keeps no link. */
   active: boolean;
   state: ServerState;
-  /** The saved fields of a connection. Missing for this computer, and when not set. */
   host?: string;
   user?: string;
   port?: number;
@@ -22,8 +14,8 @@ export interface MachineSummary {
   connectAtStart?: boolean;
 }
 
-/** A saved connection as the person enters it. The `id` is there to edit an entry. */
 export interface MachineEntryInput {
+  /** Set to edit a saved connection. */
   id?: string;
   name: string;
   host: string;
@@ -41,33 +33,27 @@ export type MachineResult =
   | { ok: true; id: string }
   | { ok: false; field?: EntryField; message: string };
 
-/** What `ssh -G` makes of a connection, or why it could not say. */
 export type MachineView = { user: string; hostname: string; port: number } | { error: string };
 
 export interface DesktopMachines {
   /** This computer first, then the saved connections in the order saved. */
   list(): Promise<MachineSummary[]>;
-  /** Calls the listener when the list or any machine's state changes. Returns an unsubscribe. */
   onChange(listener: (machines: MachineSummary[]) => void): () => void;
-  /** Saves a connection. A new one connects in the background and becomes the chosen machine. */
+  /** A new connection connects in the background and becomes the chosen machine. */
   save(entry: MachineEntryInput): Promise<MachineResult>;
-  /** Ends the link and deletes the connection. */
   remove(id: string): Promise<MachineResult>;
   connect(id: string): void;
   disconnect(id: string): void;
-  /** Tries again now. */
   retry(id: string): void;
-  /** Makes the machine the one the `server` part speaks to. Also connects an inactive one. */
+  /** Also connects an inactive machine. */
   choose(id: string): void;
   chosen(): Promise<string>;
   describe(id: string): Promise<MachineView>;
-  /** Why the saved connections could not be read at start, or null. */
   storeProblem(): Promise<string | null>;
 }
 
 export const unreadableResultText = "The desktop app gave an answer this page cannot read.";
 
-/** The most characters of the store problem or a view's error the page keeps. */
 export const maxNoteLength = 300;
 
 const methods = [
@@ -95,7 +81,6 @@ const isPort = (value: unknown): value is number =>
   Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= 65535;
 const cut = (text: string) => Array.from(text).slice(0, maxNoteLength).join("");
 
-/** Reads one machine. Undefined when a field every machine has is missing or wrong. */
 function readSummary(value: unknown): MachineSummary | undefined {
   const summary = record(value);
   if (!summary) return undefined;
@@ -154,7 +139,6 @@ function readView(value: unknown): MachineView {
   return { error: view && isText(view.error) ? cut(view.error) : unreadableResultText };
 }
 
-/** Reads the `machines` part the preload exposes. Undefined when it is missing or malformed. */
 export function readMachines(value: unknown): DesktopMachines | undefined {
   const source = record(value);
   if (!source) return undefined;

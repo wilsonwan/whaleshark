@@ -12,7 +12,6 @@ import { connectedState, socket } from "./server";
 export const forgeId = "0123456789ab";
 export const anvilId = "ba9876543210";
 
-/** This computer, connected unless the test gives its state. */
 export function localSummary(
   state: ServerState = connectedState(1),
   change: Partial<MachineSummary> = {},
@@ -20,7 +19,6 @@ export function localSummary(
   return { id: "local", name: "This computer", kind: "local", active: true, state, ...change };
 }
 
-/** A saved connection. Its state is that of a link that has not been tried yet. */
 export function sshSummary(
   id: string,
   name: string,
@@ -38,14 +36,12 @@ export function sshSummary(
   };
 }
 
-/** A state of a machine reached over SSH, from the fields that depend on the state. */
 export function sshState(id: string, body: object): ServerState {
   return { ...body, socket: `ssh://${id}`, machine: id } as ServerState;
 }
 
 export { connectedState, socket };
 
-/** A `machines` part as the web app sees it once read: the test drives the list. */
 export function fakeMachines(
   initial: MachineSummary[],
   options: { storeProblem?: string | null; view?: MachineView } = {},
@@ -83,9 +79,7 @@ export function fakeMachines(
   };
   return {
     part,
-    /** The part's actions, as spies. */
     mocks,
-    /** Changes the list, as the main process does when a machine or its state changes. */
     set(next: MachineSummary[]) {
       list = next;
       for (const listener of listeners) listener(next);

@@ -72,7 +72,6 @@ async function openEditDialog(user: User, name = "Forge") {
   return within(await screen.findByRole("dialog", { name: "Edit connection" }));
 }
 
-/** The message under a field: the element its `aria-describedby` points at. */
 function describedBy(field: HTMLElement) {
   const id = field.getAttribute("aria-describedby");
   return id ? document.getElementById(id)?.textContent : undefined;
@@ -341,7 +340,6 @@ describe("adding a connection", () => {
     await user.type(dialog.getByRole("textbox", { name: "Host" }), "anvil");
     await user.click(saveButton(dialog));
     await waitFor(() => expect(machines.mocks.save).toHaveBeenCalledOnce());
-    // The main process chooses the new machine.
     act(() => fake.setState(sshState(anvilId, { state: "connecting" })));
     expect(currentView(getHistory())).toEqual({ kind: "new" });
     await user.click(await screen.findByRole("button", { name: "Close" }));

@@ -71,7 +71,6 @@ afterEach(async () => {
 });
 afterAll(removeIsolatedEnvironment);
 
-/** A machine: a home with a running server and one project, named as the machine. */
 async function startMachine(name: string) {
   const home = join(root, name);
   const dataDir = join(home, ".whaleshark");
@@ -96,7 +95,6 @@ function reachOverSsh(remote: Machine) {
   setStandIn(bin, { home: remote.home });
 }
 
-/** The app with one saved machine, which the stand-in `ssh` joins to the remote server. */
 function startApp(local: Machine, remote: Machine) {
   reachOverSsh(remote);
   const store = new MachineStore(join(root, "app"));

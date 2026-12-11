@@ -10,7 +10,6 @@ import type {
 
 export const socket = "~/.whaleshark/server.sock";
 
-/** The fields every state carries for this computer's server. */
 export const onLocal = { socket, machine: "local" } as const;
 
 export function connectedState(

@@ -54,20 +54,13 @@ function Field({
   );
 }
 
-/**
-  The dialog that adds a connection, or edits one when it is given the machine. Each field is
-  checked as the person types, and its message shows under it once the field has been touched.
-  What the desktop app refuses shows under the field it names.
-*/
 export function ConnectionDialog({
   machine,
-  others,
+  otherNames,
   onClose,
 }: {
-  /** The connection being edited. Missing to add one. */
   machine?: MachineSummary;
-  /** The names of the other saved connections. */
-  others: readonly string[];
+  otherNames: readonly string[];
   onClose: () => void;
 }) {
   const store = useMachinesStore();
@@ -75,7 +68,7 @@ export function ConnectionDialog({
   const [touched, setTouched] = useState<ReadonlySet<EntryField>>(new Set());
   const [refused, setRefused] = useState<FieldErrors & { form?: string }>({});
   const [saving, setSaving] = useState(false);
-  const { errors, formError, entry } = checkDraft(draft, others, machine?.id);
+  const { errors, formError, entry } = checkDraft(draft, otherNames, machine?.id);
   const formId = useId();
 
   const change = (field: EntryField, value: string) => {

@@ -48,7 +48,6 @@ function State({ summary }: { summary: Summary }) {
   );
 }
 
-/** `ssh -G`'s view of a connection, read when the row opens and again when the connection is edited. */
 function ConnectsAs({ machine }: { machine: MachineSummary }) {
   const store = useMachinesStore();
   const [view, setView] = useState<MachineView | null>(null);
@@ -75,12 +74,10 @@ function ConnectsAs({ machine }: { machine: MachineSummary }) {
 interface Row {
   id: string;
   name: string;
-  /** The saved connection, for a machine reached over SSH. */
   entry?: MachineSummary;
   state: ServerState;
   summary: Summary;
   active: boolean;
-  /** The name the server gives its machine, known for the chosen machine only. */
   serverName: string | null;
 }
 
@@ -228,7 +225,7 @@ export function ConnectionsPage() {
       </SettingsGroup>
       {dialog?.kind === "add" ? (
         <ConnectionDialog
-          others={entries.map((machine) => machine.name)}
+          otherNames={entries.map((machine) => machine.name)}
           onClose={() => setDialog(null)}
         />
       ) : null}
@@ -236,7 +233,7 @@ export function ConnectionsPage() {
         <ConnectionDialog
           key={edited.id}
           machine={edited}
-          others={entries.filter((m) => m.id !== edited.id).map((m) => m.name)}
+          otherNames={entries.filter((m) => m.id !== edited.id).map((m) => m.name)}
           onClose={() => setDialog(null)}
         />
       ) : null}

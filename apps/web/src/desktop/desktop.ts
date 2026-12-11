@@ -21,9 +21,8 @@ export interface DesktopWindow {
 export interface Desktop {
   /** Missing in a plain browser, or when the desktop interface lacks a part. */
   window?: DesktopWindow;
-  /** The connection to the chosen machine's server, through the main process. */
+  /** Speaks to the chosen machine's server. */
   server?: DesktopServer;
-  /** The machines the app is linked to, and the choice of the one `server` speaks to. */
   machines?: DesktopMachines;
 }
 

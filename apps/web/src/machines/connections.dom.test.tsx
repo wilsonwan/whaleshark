@@ -113,7 +113,6 @@ describe("the Connections page with machines", () => {
       ]),
     );
     await waitFor(() => expect(machines.mocks.describe).toHaveBeenCalledTimes(2));
-    // A change of state alone does not ask again.
     act(() =>
       machines.set([
         localSummary(),

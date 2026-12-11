@@ -1,9 +1,6 @@
 import type { EntryField, MachineEntryInput } from "./interface";
 
-/*
-  The checks on a saved connection's fields, as the person types. The desktop app checks every
-  field again with the same rules and the same messages; this copy is for the person.
-*/
+// The desktop app's `checkEntry` has the same rules and messages.
 
 export const maxEntries = 32;
 export const maxNameCharacters = 64;
@@ -25,7 +22,6 @@ export const messages = {
   tooMany: "At most 32 connections can be saved.",
 } as const;
 
-/** The fields as the person typed them. Spaces around a value are not part of it. */
 export interface EntryDraft {
   name: string;
   host: string;
@@ -49,7 +45,6 @@ function isIPv4(text: string): boolean {
   );
 }
 
-/** How many 16-bit groups a run of an IPv6 address holds, or undefined when it is malformed. */
 function groupCount(run: string, last: boolean): number | undefined {
   if (run === "") return 0;
   const groups = run.split(":");
@@ -78,17 +73,16 @@ function isIPv6(text: string): boolean {
   return before !== undefined && after !== undefined && before + after <= 7;
 }
 
-/** What each field's rule needs besides its own value: the lower-cased names of the other entries. */
 interface Others {
-  names: ReadonlySet<string>;
+  lowerCaseNames: ReadonlySet<string>;
 }
 
 const rules: Record<EntryField, (value: string, others: Others) => string | undefined> = {
-  name: (value, { names }) => {
+  name: (value, { lowerCaseNames }) => {
     if (value === "") return messages.nameEmpty;
     if (Array.from(value).length > maxNameCharacters) return messages.nameLong;
     if (controlCharacter.test(value)) return messages.nameControl;
-    return names.has(value.toLowerCase()) ? messages.nameTaken : undefined;
+    return lowerCaseNames.has(value.toLowerCase()) ? messages.nameTaken : undefined;
   },
   host: (value) => {
     if (value === "") return messages.hostEmpty;
@@ -115,23 +109,19 @@ const rules: Record<EntryField, (value: string, others: Others) => string | unde
       : messages.identityFile,
 };
 
-/** The fields in the order they are shown. */
 export const fieldOrder: readonly EntryField[] = ["name", "host", "user", "port", "identityFile"];
 
 export interface DraftCheck {
-  /** The message under each wrong field. */
   errors: FieldErrors;
-  /** Why no entry can be saved at all: there are too many already. */
   formError?: string;
-  /** The entry to save. Missing while anything is wrong. */
   entry?: MachineEntryInput;
 }
 
-/**
-  Checks a draft against the rules. `others` are the names of the saved connections besides
-  the one being edited. An empty name is filled from the host before it is checked.
-*/
-export function checkDraft(draft: EntryDraft, others: readonly string[], id?: string): DraftCheck {
+export function checkDraft(
+  draft: EntryDraft,
+  otherNames: readonly string[],
+  id?: string,
+): DraftCheck {
   const host = draft.host.trim();
   const trimmed = {
     name: draft.name.trim() || host,
@@ -140,13 +130,13 @@ export function checkDraft(draft: EntryDraft, others: readonly string[], id?: st
     port: draft.port.trim(),
     identityFile: draft.identityFile.trim(),
   };
-  const context: Others = { names: new Set(others.map((name) => name.toLowerCase())) };
+  const context: Others = { lowerCaseNames: new Set(otherNames.map((name) => name.toLowerCase())) };
   const errors: FieldErrors = {};
   for (const field of fieldOrder) {
     const message = rules[field](trimmed[field], context);
     if (message) errors[field] = message;
   }
-  const tooMany = others.length >= maxEntries;
+  const tooMany = otherNames.length >= maxEntries;
   if (tooMany || Object.keys(errors).length > 0) {
     return { errors, ...(tooMany ? { formError: messages.tooMany } : {}) };
   }

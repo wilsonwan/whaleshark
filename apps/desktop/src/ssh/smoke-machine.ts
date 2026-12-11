@@ -18,11 +18,6 @@ function withRuntimeDir(env: NodeJS.ProcessEnv, runtimeDir: string): NodeJS.Proc
   };
 }
 
-/**
-  Runs a check in an environment whose `ssh` is the stand-in, which reaches the server on the
-  data folder through the real `attach`. A check that passed still fails unless the app used that
-  `ssh` for exactly one link.
-*/
 export async function withSmokeMachine(
   dataDir: string,
   check: (env: NodeJS.ProcessEnv) => Promise<number>,

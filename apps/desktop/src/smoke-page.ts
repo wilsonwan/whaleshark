@@ -14,10 +14,9 @@
   sidebar, types the path of the smoke run's `smoke-project` folder, adds it, and rejects unless
   the Projects page then shows a row named `smoke-project`. It opens the Dictation page of the
   settings window and rejects unless it lists the server's models. Last, it saves a connection,
-  which the run's stand-in `ssh` answers, and rejects unless the machine picker then shows that
-  machine connected, the sidebar shows its directory, and the picker's menu goes back to this
-  computer. The preload fails the run on any content security policy violation, which is the
-  check that none of this caused one.
+  which the run's stand-in `ssh` answers, and rejects unless the picker and the sidebar show that
+  machine and then this computer again. The preload fails the run on any content security policy
+  violation, which is the check that none of this caused one.
 */
 
 export interface SmokeChannel {
@@ -399,7 +398,6 @@ export async function checkDictation() {
   );
 }
 
-/** The name and the state the machine picker's button gives, or null while it is missing. */
 export function chosenMachine(root: ParentNode): string | null {
   const label = root
     .querySelector('aside[aria-label="Sidebar"] button[aria-label^="Machine: "]')
@@ -407,7 +405,6 @@ export function chosenMachine(root: ParentNode): string | null {
   return label ? label.slice("Machine: ".length) : null;
 }
 
-/** The names and states the open machine menu lists. */
 export function listedMachines(root: ParentNode): string[] {
   const items = root.querySelectorAll('[role="menu"] [role="menuitem"][aria-label^="Machine: "]');
   return [...items].map((item) => item.getAttribute("aria-label")!.slice("Machine: ".length));
@@ -435,7 +432,6 @@ export function fieldLabelled(root: ParentNode, label: string): HTMLInputElement
 
 const smokeMachineName = "Smoke machine";
 
-/** Saves a connection, checks that machine's directory shows, and goes back to this computer. */
 async function checkMachines() {
   settingsPageButton(document, "Connections")!.click();
   const addButton = () => {

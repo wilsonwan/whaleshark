@@ -18,15 +18,12 @@ import { tailnetHint } from "./tailnet";
 
 export interface SshLinkOptions {
   app: { name: string; version: string };
-  /** The environment the app was started with. */
   env: NodeJS.ProcessEnv;
-  /** `app` for the default instance, else the instance's id. */
   instance?: string;
   log: (line: string) => void;
   random?: () => number;
-  /** See `ServerConnectionOptions.nextConnection`. */
   nextConnection?: () => number;
-  /** Tests only: `-F <config>` and the like, put before the forced options of every `ssh` run. */
+  /** Tests only, such as `-F <config>`. */
   extraArgs?: readonly string[];
   spawn?: Spawn;
   home?: string;
@@ -40,7 +37,6 @@ export interface SshLinks {
   describe: RegistryOptions["describe"];
 }
 
-/** What the registry needs to make a connection per machine, all run through the system `ssh`. */
 export function sshLinks(options: SshLinkOptions): SshLinks {
   const spawn = options.spawn ?? nodeSpawn;
   const env = sshEnvironment(options.env);

@@ -20,10 +20,6 @@ import { SettingsWindow } from "./settings/SettingsWindow";
 import { Shell } from "./shell/Shell";
 import { TooltipProvider } from "./ui/Tooltip";
 
-/**
-  Drops from the history the views of sessions the source does not have, and the drafts of
-  sessions that the machine they were typed on no longer has.
-*/
 function useDropMissing(source: SessionSource) {
   useEffect(() => {
     const sessionsOf = new Map<string, ReadonlySet<string>>();
@@ -56,7 +52,6 @@ export function App({
   useMouseHistoryButtons();
   useDropMissing(source);
   useEffect(() => keepConversations(source), [source]);
-  // Machines belong to the desktop app's server. With sample data there are none.
   const part = desktop.server ? desktop.machines : undefined;
   const machines = useMemo(() => (part ? createMachinesStore(part) : null), [part]);
   useEffect(() => machines?.start(), [machines]);

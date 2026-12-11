@@ -329,7 +329,6 @@ describe("the chosen machine", () => {
     pushEvent({ connection: 1, machine: anvil, name: "directory.changed", data: directoryData });
     expect(events).toEqual([]);
     pushState(connecting(anvil));
-    // A read that was on its way when the state was pushed is older.
     raw.getState.mockResolvedValueOnce(connecting(forge));
     await server.getState();
     pushEvent({ connection: 1, machine: anvil, name: "directory.changed", data: directoryData });

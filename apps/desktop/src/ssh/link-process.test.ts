@@ -70,7 +70,6 @@ afterEach(async () => {
   await removeRoot();
 });
 
-/** The pid of the one ssh a test started as a link. */
 function onlyLink(folder: string): number {
   const [call, ...rest] = standInLinks(folder);
   if (!call || rest.length > 0) throw new Error("Expected exactly one link");

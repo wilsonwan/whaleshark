@@ -121,7 +121,6 @@ describe("an SSH machine's connection", () => {
 });
 
 describe("the waits between attempts", () => {
-  /** The wait before each next attempt after failures in a row, found by moving the clock. */
   async function waits(
     options: Parameters<typeof setup>[0],
     count: number,

@@ -9,7 +9,6 @@ export interface MenuProps {
   trigger: ReactElement;
   children: ReactNode;
   align?: "start" | "center" | "end";
-  /** Makes the menu controlled. It is open when true. */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }

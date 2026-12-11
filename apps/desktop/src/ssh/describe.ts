@@ -10,12 +10,10 @@ import {
 } from "./tailnet";
 import { lastLine } from "./text";
 
-/** What `ssh -G` reports for a machine, or why it could not be read. */
 export type MachineView = { user: string; hostname: string; port: number } | { error: string };
 
 export const unreadableConfigMessage = "The SSH configuration for this host could not be read.";
 
-/** Reads the person's configuration for a machine with `ssh -G`, which connects nowhere. */
 export async function describeMachine(
   entry: Pick<MachineEntry, "host" | "user" | "port">,
   deps: TailnetDeps,

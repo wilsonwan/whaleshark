@@ -8,19 +8,13 @@ export type LimitedRun =
   | { kind: "failed" };
 
 export interface LimitedRunOptions {
-  /** The whole run is ended after this long. */
   timeoutMs: number;
-  /** At most this many bytes of standard output and standard error together are read. */
+  /** Counts standard output and standard error together. */
   maxBytes: number;
   env: NodeJS.ProcessEnv;
   spawn?: Spawn;
 }
 
-/**
-  Runs a program with no input, reads at most `maxBytes` of what it prints (standard output and
-  standard error, in arrival order), and ends it after `timeoutMs` or once the limit is reached.
-  The program is started in its own process group with no controlling terminal.
-*/
 export function runLimited(
   command: string,
   args: readonly string[],

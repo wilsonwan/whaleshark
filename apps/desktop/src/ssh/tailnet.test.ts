@@ -25,7 +25,6 @@ beforeEach(async () => {
 });
 afterEach(() => remove());
 
-/** A stand-in `tailscale` that prints a file. */
 function tailscale(text: string) {
   writeFileSync(join(root, "status.json"), text);
   const program = join(bin, "tailscale");

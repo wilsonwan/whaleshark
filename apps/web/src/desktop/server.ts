@@ -21,12 +21,11 @@ export interface ServerApp {
   version: string;
 }
 
-/** Why a machine needs the person: the sign-in was refused, or its host key is not trusted. */
 export type NeedsPersonReason = "auth" | "host-key-unknown" | "host-key-changed";
 
 /**
-  The main process's connection state. Every state carries the socket's path for people, and
-  the machine it is the state of: "local", or the id of a saved connection.
+  The main process's connection state. `socket` is the address for people, and `machine` is
+  "local" or the id of a saved connection.
 */
 export type ServerState = (
   | { state: "connecting" }
@@ -82,7 +81,6 @@ export interface DesktopServer {
   onEvent(listener: (event: ServerEventMessage) => void): () => void;
 }
 
-/** The machine of this computer's server, which a state or message with no machine belongs to. */
 export const localMachine = "local";
 
 /** The state that stands for one the page could not read. */
@@ -112,10 +110,6 @@ function readApp(value: unknown): ServerApp | undefined {
     : undefined;
 }
 
-/**
-  The machine a message from the bridge says it comes from: this computer's when it says none,
-  and undefined when the message is not an object or names its machine in a way that is not text.
-*/
 function machineOf(value: unknown): string | undefined {
   const message = record(value);
   if (!message) return undefined;
@@ -283,9 +277,8 @@ const serverMethods = ["getState", "request", "retry", "onStateChange", "onEvent
 /**
   Reads the `server` part the preload exposes. Undefined when it is missing or malformed.
 
-  The part always speaks to the chosen machine, which is the machine of the newest state. An
-  event from another machine is dropped, and a reply from another machine, at the time it
-  arrives, is a lost connection.
+  The chosen machine is that of the newest state. An event from another machine is dropped, and a
+  reply from another machine is a lost connection.
 */
 export function readServer(value: unknown): DesktopServer | undefined {
   const source = record(value);
@@ -307,7 +300,6 @@ export function readServer(value: unknown): DesktopServer | undefined {
       if (typeof unsubscribe === "function") unsubscribe();
     };
   };
-  /** The machine of the newest state. Unknown until the first state. */
   let chosen: string | undefined;
   let streamed = false;
   const stateListeners = new Set<(state: ServerState) => void>();

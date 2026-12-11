@@ -27,7 +27,6 @@ const sshSummary = {
   connectAtStart: false,
 };
 
-/** A raw `machines` part, as the preload exposes it. */
 function rawMachines() {
   let changeListener: (value: unknown) => void = () => {};
   const unsubscribe = vi.fn();

@@ -67,14 +67,12 @@ function setup(overrides: Partial<SshCarrierDeps> = {}) {
         record.order.push("closed");
       },
     });
-  /** Opens a carrier and waits for its `ssh`. */
   const run = async () => {
     const carrier = start();
     await settle();
     const child = spawned.at(-1)!.child;
     return { carrier, child };
   };
-  /** Opens a carrier that starts no ssh. */
   const runWithoutSsh = async () => {
     start();
     await settle();

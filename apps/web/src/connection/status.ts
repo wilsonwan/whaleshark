@@ -2,7 +2,6 @@ import type { NeedsPersonReason, ServerState } from "../desktop/server";
 import type { MachineSummary } from "../machines/interface";
 import type { ConnectionStatus } from "../sessions/data";
 
-/** The colour a connection's dot shows. The words beside it always say the same. */
 export type ConnectionTone = "sample" | "off" | "connected" | "trying" | "failed";
 
 export interface Summary {
@@ -16,7 +15,6 @@ const needsPersonText = {
   "host-key-changed": "Host key changed",
 } as const;
 
-/** A state in words, for the picker and a machine's row, with its dot's colour. */
 export function stateSummary(state: ServerState): Summary {
   switch (state.state) {
     case "connecting":
@@ -42,12 +40,10 @@ export function stateSummary(state: ServerState): Summary {
   }
 }
 
-/** A machine in words: not connected when the app keeps no link, else its state's. */
 export function machineSummary(machine: MachineSummary): Summary {
   return machine.active ? stateSummary(machine.state) : { text: "Not connected", tone: "off" };
 }
 
-/** A connection state in words, for the Connections button and page, with its dot's colour. */
 export function connectionSummary(status: ConnectionStatus): Summary {
   if (status.source === "sample") return { text: "Sample data", tone: "sample" };
   const { state } = status;
@@ -61,23 +57,16 @@ export function connectionSummary(status: ConnectionStatus): Summary {
   return stateSummary(state);
 }
 
-/** The machine a notice is about. This computer is named in the sentence as "this computer". */
 export interface NoticeMachine {
   name: string;
   local: boolean;
 }
 
-/** What a notice says when the machine cannot give the page its data. */
 export interface NoticeText {
   title: string;
-  /** What the person can do, when the state has more to say than its title. */
   advice?: string;
 }
 
-/**
-  The notice for a state: its title, which names the machine, and advice for the states only
-  the person can fix. Undefined for the states with no notice: connecting, and connected.
-*/
 export function noticeText(
   state: ServerState,
   machine: NoticeMachine,

@@ -62,7 +62,6 @@ afterEach(() => {
   setPickerOpen(false);
 });
 
-/** The desktop app on this computer, with a saved connection that needs the person and one that is off. */
 async function renderDesktop(
   options: {
     list?: MachineSummary[];
@@ -241,7 +240,6 @@ describe("the machine picker", () => {
 
 type Harness = Awaited<ReturnType<typeof renderDesktop>>;
 
-/** Chooses the connection, then this computer again, whose directory then holds the sessions. */
 async function leaveAndReturn(
   { user, fake, machines }: Harness,
   back: { connection: number; sessions: string[]; meanwhile?: () => void },
@@ -296,7 +294,6 @@ describe("choosing a machine", () => {
     await user.click(menu.getByRole("menuitem", { name: /^Machine: This computer/ }));
     expect(machines.mocks.choose).toHaveBeenLastCalledWith("local");
     act(() => fake.setState(connectedState(2)));
-    // Nothing comes back before the machine's directory has arrived.
     expect(currentView(getHistory())).toEqual({ kind: "new" });
     await act(async () => {
       fake.subscribed(2, {
@@ -398,7 +395,6 @@ describe("choosing a machine", () => {
     await leaveAndReturn(harness, { connection: 2, sessions: ["s1", "s2"] });
     expect(currentView(getHistory())).toEqual({ kind: "session", id: "s2" });
     act(() => showView({ kind: "new" }));
-    // The link drops and comes back: the directory is live again on the same machine.
     act(() => harness.fake.setState(connectedState(3)));
     await act(async () => {
       harness.fake.subscribed(3, {
@@ -413,7 +409,6 @@ describe("choosing a machine", () => {
   });
 
   test("opens nothing on a machine other than the one whose conversation it remembered", async () => {
-    // Both machines have a session of the same id.
     const { user, fake, machines } = await renderDesktop({ sessions: ["s1"] });
     const forgeConnected = sshState(forgeId, {
       state: "connected",
@@ -450,8 +445,6 @@ describe("choosing a machine", () => {
     });
     await flush();
     expect(currentView(getHistory())).toEqual({ kind: "new" });
-    // Forge's conversation is to come back when Forge is chosen. This computer's directory
-    // changes before Forge's state arrives, and has a session of the same id.
     menu = await openMenu(user);
     await user.click(menu.getByRole("menuitem", { name: /^Machine: Forge/ }));
     await act(async () => {

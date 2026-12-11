@@ -13,7 +13,6 @@ import type { MachinesState, MachinesStore } from "./store";
 
 const MachinesContext = createContext<MachinesStore | null>(null);
 
-/** Provides the machines store. With none, as in a plain browser, there are no machines. */
 export function MachinesProvider({
   store,
   children,
@@ -27,12 +26,10 @@ export function MachinesProvider({
 const none: MachinesState = { machines: [], storeProblem: null };
 const noSubscription = () => () => {};
 
-/** The machines store, or null where there are no machines. */
 export function useMachinesStore(): MachinesStore | null {
   return useContext(MachinesContext);
 }
 
-/** The machines and their states. Empty where there are no machines, and until the first list. */
 export function useMachines(): MachinesState {
   const store = useMachinesStore();
   const subscribe = useCallback(
@@ -43,10 +40,6 @@ export function useMachines(): MachinesState {
   return useSyncExternalStore(subscribe, get, get);
 }
 
-/**
-  The machine a state belongs to, for the words of a notice: its name when the list has it,
-  else the address the state carries.
-*/
 export function useNoticeMachine(state: ServerState | undefined): NoticeMachine {
   const { machines } = useMachines();
   const found = machines.find((machine: MachineSummary) => machine.id === state?.machine);

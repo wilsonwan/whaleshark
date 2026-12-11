@@ -35,7 +35,6 @@ const settings = (seq: number): Entity =>
 
 const onForge = (connection: number) => connectedState(connection, "0.0.0", [], "forge-id");
 
-/** A source connected to this computer, with what the directory gave it. */
 async function onThisComputer(entities: Entity[]) {
   const fake = fakeServer(connectedState(1));
   const source = createServerSource(fake.server);
@@ -63,7 +62,6 @@ describe("a change of machine", () => {
     expect(source.cursor).toEqual({ epoch: "e1", seq: 5 });
     const listener = vi.fn();
     source.subscribe(listener);
-    // The new machine's first connection has the same number as the old one's.
     fake.setState(onForge(1));
     expect(listener).toHaveBeenCalledOnce();
     expect(listener).toHaveBeenCalledWith({

@@ -64,9 +64,7 @@ export const stableMs = 10_000;
   reconnects.
 */
 export const maxTimedOutRequests = 100;
-/** A machine with no server installed is looked at again this often. */
 export const notInstalledRecheckMs = 300_000;
-/** The state of a machine the person disconnected, or has not connected yet. */
 export const notConnectedMessage = "Not connected.";
 /** The page may hold at most this many events, or this many bytes of them, unacknowledged. */
 export const maxUnackedEvents = 1000;
@@ -89,21 +87,18 @@ export interface CarrierEvents {
 
 export type OpenCarrier = (events: CarrierEvents) => Carrier;
 
-/** The waits between attempts, and how long a connection must last to reset them. */
 export interface Backoff {
   firstWaitMs: number;
   longestWaitMs: number;
+  /** How long a connection must last to reset the waits. */
   stableMs: number;
 }
 
-/** What this computer's connection uses. */
 export const localBackoff: Backoff = { firstWaitMs, longestWaitMs, stableMs };
-/** What an SSH machine's connection uses: each attempt starts a sign-in. */
 export const sshBackoff: Backoff = { firstWaitMs: 1_000, longestWaitMs: 30_000, stableMs: 60_000 };
 
 /** An event from the server, as the page receives it. */
 export interface ServerEvent {
-  /** The machine it came from. */
   machine: string;
   /** The connection it arrived on. */
   connection: number;
@@ -138,14 +133,9 @@ export interface ServerConnectionOptions {
   log?: (line: string) => void;
   /** A number in [0, 1), for the spread of waits. */
   random?: () => number;
-  /** `local` (the default) or the saved connection's id. */
   machine?: string;
-  /** The waits. This computer's by default. */
   backoff?: Backoff;
-  /**
-    Gives each connection its number. The app's machines share one, so that a connection's number
-    names it whatever machine it is to. Counts from 1 by default.
-  */
+  /** The app's machines share one, so a connection's number is unique across them. */
   nextConnection?: () => number;
 }
 
@@ -178,7 +168,6 @@ export function backoffWait(
 
 const encoder = new TextEncoder();
 
-/** Numbers from 1, each given once. */
 export function connectionNumbers(): () => number {
   let last = 0;
   return () => ++last;
@@ -236,7 +225,6 @@ export class ServerConnection {
     return this.#machine;
   }
 
-  /** True while the connection waits for its next attempt. */
   get waiting(): boolean {
     return this.#wait !== undefined;
   }
@@ -250,7 +238,6 @@ export class ServerConnection {
     return { events: this.#unacked.length, bytes: this.#unackedBytes };
   }
 
-  /** Makes the first attempt. After `stop`, starts again as if new. */
   start(): void {
     if (this.#started || this.#closed) return;
     this.#started = true;
@@ -259,10 +246,7 @@ export class ServerConnection {
     this.#connect();
   }
 
-  /**
-    Ends the attempt or the connection and makes no further attempt, until `start`. The state
-    becomes "Not connected." Waiting requests are dropped. The page and the listeners stay.
-  */
+  /** Unlike `close`, keeps the page and the listeners, and `start` begins again as if new. */
   stop(): void {
     if (this.#closed) return;
     this.#end();
@@ -272,10 +256,7 @@ export class ServerConnection {
     this.#setState({ state: "unavailable", message: notConnectedMessage, connectedBefore: false });
   }
 
-  /**
-    Ends the attempt or the connection and starts a new one now, for the machine's new address.
-    A connection that was never started, or was stopped, only takes the new address.
-  */
+  /** Reconnects at the new address. A connection that is not started only takes the address. */
   restart(socket: string): void {
     if (this.#closed) return;
     this.#socket = socket;
@@ -310,10 +291,7 @@ export class ServerConnection {
     this.#unackedBytes = 0;
   }
 
-  /**
-    Resets the back-off, and starts an attempt now unless one is running: from a wait, or from the
-    stop after a failure only a person can fix.
-  */
+  /** Resets the back-off, and tries now unless an attempt is running. */
   retry(): void {
     if (!this.#started || this.#closed) return;
     this.#failures = 0;
@@ -393,7 +371,6 @@ export class ServerConnection {
     this.#page = undefined;
   }
 
-  /** Cancels the wait and closes the attempt, if any. */
   #end(): void {
     clearTimeout(this.#wait);
     this.#wait = undefined;
@@ -480,11 +457,9 @@ export class ServerConnection {
     this.#setState(next);
     switch (next.state) {
       case "incompatible":
-        // Only the longest wait: the user updates one side, and the app then connects.
         this.#schedule(this.#backoff.longestWaitMs);
         break;
       case "needs-person":
-        // Retrying cannot fix it: the person acts, and `retry` starts the next attempt.
         break;
       case "not-installed":
         this.#schedule(notInstalledRecheckMs);

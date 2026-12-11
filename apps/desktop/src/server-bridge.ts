@@ -61,10 +61,6 @@ export function installServerBridge(
   window.webContents.on("did-navigate", () => connection.pageReset());
 }
 
-/**
-  The `machines` part of the desktop interface, for the window's own page only. An invoke from
-  anywhere else gets an empty answer.
-*/
 export function installMachinesBridge(
   ipc: ServerIpc,
   window: BridgedWindow,

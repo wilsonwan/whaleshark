@@ -17,7 +17,6 @@ import { createServerSource } from "../apps/web/src/sessions/server-source";
 
 const plain = <T>(value: T): T => structuredClone(value);
 
-/** The page on what the bridge reaches: one connection, or the chosen machine's. */
 export function connectPage(connection: ChosenServer) {
   const stateListeners = new Set<(value: unknown) => void>();
   const eventListeners = new Set<(value: unknown) => void>();

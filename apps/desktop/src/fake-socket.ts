@@ -7,7 +7,6 @@ import {
 } from "@whaleshark/protocol";
 import type { CarrierEvents } from "./server-connection";
 
-/** One attempt the connection made, driven by the test as the server would drive a socket. */
 export class FakeSocket {
   readonly events: CarrierEvents;
   readonly openedAt = Date.now();
@@ -32,7 +31,6 @@ export class FakeSocket {
     return this.received.filter((message) => message.type === "request");
   }
 
-  /** Accepts the connection. */
   accept() {
     this.events.connected();
   }
@@ -41,7 +39,6 @@ export class FakeSocket {
     for (const message of messages) this.events.data(encodeMessage(message));
   }
 
-  /** Accepts, and sends the preamble and a hello. */
   hello(protocol = protocolMajor, version = "2.0.0") {
     this.accept();
     this.events.data(preamble);
@@ -53,7 +50,6 @@ export class FakeSocket {
     });
   }
 
-  /** The server ends the connection. */
   end() {
     if (this.closed) return;
     this.closed = true;

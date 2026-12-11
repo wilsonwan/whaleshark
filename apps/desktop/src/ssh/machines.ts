@@ -10,7 +10,7 @@ export interface MachineSummary {
   id: string;
   name: string;
   kind: "local" | "ssh";
-  /** The app keeps, or tries to keep, a link. False after Disconnect. */
+  /** False after Disconnect, when the app keeps no link. */
   active: boolean;
   state: ConnectionState;
   host?: string;
@@ -29,7 +29,6 @@ export const saveFailedMessage = "The connection could not be saved.";
 export const gone = "This connection no longer exists.";
 export const onlinePollMs = 2_000;
 
-/** What the page's `machines` part reaches. */
 export interface Machines {
   list(): MachineSummary[];
   onChange(listener: (machines: MachineSummary[]) => void): () => void;
@@ -44,7 +43,6 @@ export interface Machines {
   storeProblem(): string | null;
 }
 
-/** What the `server` part of the desktop interface reaches: the chosen machine. */
 export type ChosenServer = Pick<
   ServerConnection,
   "state" | "request" | "retry" | "acknowledge" | "attachPage" | "pageReset"
@@ -54,10 +52,9 @@ export interface RegistryOptions {
   local: ServerConnection;
   store: MachineStore;
   gate: Pick<OpenSshGate, "refresh">;
-  /** A connection for a saved machine. It is not started. */
+  /** Returns a connection that is not started. */
   connect(machine: { id: string; socket: string; entry: () => MachineEntry }): ServerConnection;
   describe(entry: MachineEntry): Promise<MachineView>;
-  /** Whether the operating system reports a network, for example Electron's `net.online`. */
   online?: () => boolean;
   pollMs?: number;
   log?: (line: string) => void;
@@ -71,10 +68,6 @@ interface Link {
   off: () => void;
 }
 
-/**
-  The links of the app: this computer's first, then one per saved machine, each with its own
-  connection that stays open whatever is chosen. The `server` facade speaks to the chosen one.
-*/
 export class MachineRegistry {
   #options: RegistryOptions;
   #links = new Map<string, Link>();
@@ -117,7 +110,6 @@ export class MachineRegistry {
     return link;
   }
 
-  /** Starts this computer and every machine that connects at start, and watches the network. */
   start(): void {
     for (const link of this.#links.values()) if (link.active) link.connection.start();
     const online = this.#options.online;
@@ -132,7 +124,6 @@ export class MachineRegistry {
     }
   }
 
-  /** Every active SSH machine that is waiting for its next attempt tries now. */
   networkBack(): void {
     for (const link of this.#links.values()) {
       if (link.entry && link.connection.waiting) link.connection.retry();
@@ -181,7 +172,6 @@ export class MachineRegistry {
     this.#changed();
   }
 
-  /** Makes a link the chosen one: the page moves from the old connection to the new. */
   #select(next: Link): void {
     if (next === this.#current) return;
     this.#current.connection.attachPage(undefined);
@@ -292,7 +282,6 @@ export class MachineRegistry {
     return this.#options.describe(entry);
   }
 
-  /** The chosen machine, as the `server` part of the desktop interface sees it. */
   get server(): ChosenServer {
     const current = () => this.#current;
     return {
@@ -311,7 +300,6 @@ export class MachineRegistry {
     };
   }
 
-  /** The `machines` part of the desktop interface. */
   get machines(): Machines {
     return {
       list: () => this.list(),

@@ -22,7 +22,7 @@ function expandIPv6(address: string): number[] | undefined {
   return [...first, ...Array.from({ length: 8 - first.length - last.length }, () => 0), ...last];
 }
 
-/** Whether a host is in 100.64.0.0/10, in fd7a:115c:a1e0::/48, or ends in `.ts.net`. */
+/** Tailscale's own ranges, 100.64.0.0/10 and fd7a:115c:a1e0::/48, and its DNS suffix. */
 export function isTailnetHost(host: string): boolean {
   const bare = host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
   if (isIPv4(bare)) {
@@ -34,7 +34,6 @@ export function isTailnetHost(host: string): boolean {
   return bare.toLowerCase().replace(/\.$/, "").endsWith(".ts.net");
 }
 
-/** What `ssh -G` reports for a host: the lines `user`, `hostname` and `port`. */
 export function parseConfigView(output: string): {
   user?: string;
   hostname?: string;
@@ -61,7 +60,6 @@ export interface HostTarget {
   user?: string;
 }
 
-/** The arguments of `ssh -G` for a machine, after any test-only arguments. */
 export function configArguments(target: HostTarget): string[] {
   return [
     "-G",
@@ -78,7 +76,6 @@ export interface TailnetDeps {
   spawn?: Spawn;
 }
 
-/** The host name `ssh -G` reports, or undefined when it cannot be read. */
 export async function configuredHostname(
   target: HostTarget,
   deps: TailnetDeps,
@@ -92,10 +89,6 @@ export async function configuredHostname(
   return run.kind === "done" ? parseConfigView(run.output).hostname : undefined;
 }
 
-/**
-  The second line of an `unavailable` message for a tailnet host, or undefined for any other. The
-  host as entered is looked at first, then the one `ssh -G` reports for it.
-*/
 export async function tailnetHint(
   target: HostTarget,
   deps: TailnetDeps,

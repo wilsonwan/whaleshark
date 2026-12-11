@@ -32,7 +32,6 @@ if (!usable) {
 
 interface SshServer {
   port: number;
-  /** TCP connections accepted, and sign-ins that were accepted. */
   connections: number;
   authenticated: number;
   commands: string[];
@@ -40,13 +39,10 @@ interface SshServer {
   close(): Promise<void>;
 }
 
-/** An SSH server inside the test process on loopback, which runs each command with `sh -c`. */
 async function startSshServer(options: {
   home: string;
   authorized: ParsedKey;
-  /** What the machine's login script prints before the command runs. */
-  banner?: string;
-  /** The machine's login script never ends, so the command never runs. */
+  loginOutput?: string;
   loginHangs?: boolean;
   address?: string;
 }): Promise<SshServer> {
@@ -75,7 +71,7 @@ async function startSshServer(options: {
       session.on("exec", (acceptExec, _reject, info) => {
         state.commands.push(info.command);
         const stream = acceptExec();
-        if (options.banner) stream.write(options.banner);
+        if (options.loginOutput) stream.write(options.loginOutput);
         if (options.loginHangs) return;
         const child = spawn("sh", ["-c", info.command], {
           env: { PATH: process.env.PATH, HOME: options.home },
@@ -131,7 +127,6 @@ const connections: ServerConnection[] = [];
 const log: string[] = [];
 const processes = trackedSpawn();
 
-/** A configuration for `-F`: nothing of the account's own is read, and no agent is used. */
 function writeConfig(options: { knownHost?: string; key?: string } = {}) {
   const known = join(root, "known_hosts");
   writeFileSync(known, options.knownHost ?? "");
@@ -343,7 +338,11 @@ describe.skipIf(!usable)("the system ssh against an SSH server in the test proce
   test("a login script that prints before the command does not reach the protocol", async () => {
     whaleshark = await startServer(dataDir, home);
     await ssh!.close();
-    ssh = await startSshServer({ home, authorized, banner: "Welcome to the box\n".repeat(100) });
+    ssh = await startSshServer({
+      home,
+      authorized,
+      loginOutput: "Welcome to the box\n".repeat(100),
+    });
     writeConfig({ knownHost: `[127.0.0.1]:${ssh.port} ${ssh.hostKey.public}` });
     const { connection } = connect();
     await untilState(connection, (s) => s.state === "connected", "connected");

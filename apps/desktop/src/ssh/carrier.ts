@@ -8,17 +8,12 @@ import { classifyFailure, usageExit } from "./failure";
 import type { OpenSshCheck } from "./openssh";
 import type { Spawn } from "./run-limited";
 
-/** The status line starts with this, then the version `1`, then the reason. */
 export const statusPrefix = "WHALESHARK-ATTACH ";
-/** What may arrive before the status line: a login script can print there. */
+/** A machine's login script can print before the status line. */
 export const maxBytesBeforeStatus = 64 * 1024;
-/** The status line, without its line break. */
 export const maxStatusLineBytes = 128;
-/** The status line must arrive this long after `ssh` is started. */
 export const statusDeadlineMs = 30_000;
-/** Only the end of what `ssh` prints on standard error is kept. */
 export const maxStderrBytes = 16 * 1024;
-/** After SIGTERM, an `ssh` that is still running is killed this much later. */
 export const killAfterMs = 2_000;
 
 const marker = Buffer.from(statusPrefix);
@@ -30,7 +25,6 @@ export type StatusScan =
   | { kind: "too-much-output" }
   | { kind: "line-too-long" };
 
-/** Finds the status line in the bytes a machine prints, and discards what comes before it. */
 export class StatusReader {
   #buffer: Buffer = Buffer.alloc(0);
   #discarded = 0;
@@ -39,10 +33,9 @@ export class StatusReader {
     this.#buffer = Buffer.concat([this.#buffer, chunk]);
     const at = this.#buffer.indexOf(marker);
     if (at < 0) {
-      // A partial marker can be at the end; everything before it is gone for good.
-      const keep = Math.min(this.#buffer.length, marker.length - 1);
-      this.#discarded += this.#buffer.length - keep;
-      this.#buffer = this.#buffer.subarray(this.#buffer.length - keep);
+      const possibleMarkerBytes = Math.min(this.#buffer.length, marker.length - 1);
+      this.#discarded += this.#buffer.length - possibleMarkerBytes;
+      this.#buffer = this.#buffer.subarray(this.#buffer.length - possibleMarkerBytes);
       return this.#discarded > maxBytesBeforeStatus
         ? { kind: "too-much-output" }
         : { kind: "more" };
@@ -71,7 +64,6 @@ export type Status =
   | { kind: "unusable"; code?: string }
   | { kind: "unknown" };
 
-/** Reads `WHALESHARK-ATTACH 1 <reason>`. A code is kept only when it is 1 to 32 of `[A-Z0-9_]`. */
 export function parseStatus(line: string): Status {
   const reason = line.startsWith(`${statusPrefix}1 `) ? line.slice(statusPrefix.length + 2) : "";
   if (reason === "ok" || reason === "not-running" || reason === "not-installed") {
@@ -85,30 +77,21 @@ export function parseStatus(line: string): Status {
 }
 
 export interface SshCarrierDeps {
-  /** The entry as it is now: an edit reaches the next attempt. */
   entry: () => MachineEntry;
   openssh: () => Promise<OpenSshCheck>;
-  /** The private folder and the machine's control socket, or why they cannot be used. */
   control: (id: string) => ControlPathResult;
-  /** The second line of an `unavailable` message, for a tailnet host. */
   hint: (entry: MachineEntry) => Promise<string | undefined>;
   spawn: Spawn;
-  /** A program and its arguments that replace themselves with `ssh`. None when empty. */
+  /** A program that replaces itself with the command it is given, so the child is `ssh` itself. */
   launcher?: () => Promise<readonly string[]>;
   env: NodeJS.ProcessEnv;
-  /** Arguments before the forced options, for tests only. */
   extraArgs?: readonly string[];
   home?: string;
   log: (line: string) => void;
 }
 
-/** Every `ssh` this app started and that has not ended. */
 const running = new Set<ChildProcess>();
 
-/**
-  Kills every `ssh` still running, at once. The app calls it as it exits, when the wait for a
-  stubborn one's SIGKILL is not possible.
-*/
 export function killRunningSsh(): void {
   for (const child of running) child.kill("SIGKILL");
 }
@@ -127,7 +110,6 @@ class SshRun implements Carrier {
   #deadline: ReturnType<typeof setTimeout> | undefined;
   #killTimer: ReturnType<typeof setTimeout> | undefined;
   #resolveExited!: () => void;
-  /** Resolves when the `ssh` of this run has ended, or when none was started. */
   readonly exited: Promise<void>;
 
   constructor(deps: SshCarrierDeps, events: CarrierEvents, previous: Promise<void>) {
@@ -323,12 +305,7 @@ class SshRun implements Carrier {
   }
 }
 
-/**
-  An `OpenCarrier` that runs the system `ssh` to a machine and joins to the server's socket there
-  with the server's `attach`. The carrier never reads what follows the status line: the
-  protocol's bytes pass through unchanged. One machine's runs are serialised: a new `ssh` starts
-  only after the one before it has exited.
-*/
+/** Runs are serialised: a new `ssh` starts only after the one before it has exited. */
 export function sshCarrier(deps: SshCarrierDeps): OpenCarrier {
   let last: Promise<void> = Promise.resolve();
   return (events) => {

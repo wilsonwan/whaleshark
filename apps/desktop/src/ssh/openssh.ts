@@ -9,7 +9,6 @@ export const opensshMissingMessage = "The ssh program was not found. Install Ope
 
 export type OpenSshCheck = { ok: true } | { ok: false; message: string };
 
-/** Whether `ssh -V` output names OpenSSH 8.4 or newer. */
 export function opensshVersionOk(output: string): boolean {
   const found = /OpenSSH_(\d+)\.(\d+)/.exec(output);
   if (!found) return false;
@@ -18,7 +17,6 @@ export function opensshVersionOk(output: string): boolean {
   return major > 8 || (major === 8 && minor >= 4);
 }
 
-/** Runs `ssh -V` and judges it. */
 export async function checkOpenSsh(env: NodeJS.ProcessEnv, spawn?: Spawn): Promise<OpenSshCheck> {
   const run = await runLimited("ssh", ["-V"], {
     timeoutMs: opensshTimeoutMs,
@@ -37,7 +35,6 @@ export async function checkOpenSsh(env: NodeJS.ProcessEnv, spawn?: Spawn): Promi
   };
 }
 
-/** The check once at start, and again on request. Runs never overlap. */
 export class OpenSshGate {
   #env: NodeJS.ProcessEnv;
   #spawn: Spawn | undefined;
@@ -50,12 +47,10 @@ export class OpenSshGate {
     this.#current = this.#run();
   }
 
-  /** The latest result, or the run that makes it. */
   current(): Promise<OpenSshCheck> {
     return this.#current;
   }
 
-  /** Runs the check again, unless one is running, and resolves with its result. */
   refresh(): Promise<OpenSshCheck> {
     if (!this.#running) this.#current = this.#run();
     return this.#current;

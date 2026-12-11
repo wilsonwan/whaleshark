@@ -19,7 +19,6 @@ const smoke = process.argv.includes("--smoke");
 const smokeUserData = app.commandLine.getSwitchValue("smoke-user-data");
 if (smoke && smokeUserData) app.setPath("userData", smokeUserData);
 
-// The app never starts a server, and never creates or removes the data folder or the socket.
 const home = homedir();
 const socketPath = socketPathFor(dataDirOrQuit());
 const shownSocket = displayPath(socketPath, home);
@@ -44,7 +43,7 @@ const registry = new MachineRegistry({
   gate: links.gate,
   connect: links.connect,
   describe: links.describe,
-  // Electron has no event for a change of this, and refuses to read it before the app is ready.
+  // Electron has no event for a change of this, and `net` works only once the app is ready.
   online: () => !app.isReady() || net.online,
   log,
 });

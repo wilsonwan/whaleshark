@@ -16,20 +16,16 @@ export const storeFileName = "machines.json";
 export const maxStoreBytes = 64 * 1024;
 export const storeProblemMessage = "The saved connections could not be read.";
 
-/** What `machines.json` holds. */
 export interface StoreData {
   machines: MachineEntry[];
-  /** The id the person chose last, or `local`. */
   chosen?: string;
 }
 
 export interface StoreRead {
   data: StoreData;
-  /** Set when the file was bad and has been set aside. */
   problem: boolean;
 }
 
-/** Parses the file's text by hand. Returns undefined for anything the rules refuse. */
 export function parseStore(text: string): StoreData | undefined {
   let value: unknown;
   try {
@@ -50,7 +46,6 @@ export function parseStore(text: string): StoreData | undefined {
     ) {
       return undefined;
     }
-    // Checked against none of the others for the limit, and against all of them for the name.
     const checked = checkEntry(item, accepted);
     if (!checked.ok || accepted.some((other) => other.id === checked.entry.id)) return undefined;
     accepted.push(checked.entry);
@@ -80,11 +75,9 @@ function readLimited(path: string): string | undefined {
   }
 }
 
-/** The saved connections of one app storage folder. */
 export class MachineStore {
   #folder: string;
   #now: () => number;
-  #problem = false;
 
   constructor(folder: string, now: () => number = Date.now) {
     this.#folder = folder;
@@ -95,16 +88,7 @@ export class MachineStore {
     return join(this.#folder, storeFileName);
   }
 
-  /** True when the file read at start was set aside. */
-  get problem(): boolean {
-    return this.#problem;
-  }
-
-  /**
-    Reads the file. A missing file is no entries. A file over the limit, not JSON or failing the
-    rules is renamed to `machines.json.bad-<time>`, the older such file is deleted, and the
-    result is empty with `problem` set.
-  */
+  /** Moves a file it cannot accept to `machines.json.bad-<time>`, and deletes any older one. */
   read(): StoreRead {
     let data: StoreData | undefined;
     let bad = false;
@@ -117,12 +101,10 @@ export class MachineStore {
       bad = true;
     }
     if (!bad && data) return { data, problem: false };
-    this.#problem = true;
     this.#setAside();
     return { data: { machines: [] }, problem: true };
   }
 
-  /** Writes the file with mode 0600 to a temporary name, then renames it into place. */
   write(data: StoreData): void {
     const text = serializeStore(data);
     if (Buffer.byteLength(text) > maxStoreBytes) throw new RangeError("The store is too large");
@@ -147,8 +129,6 @@ export class MachineStore {
           rmSync(join(this.#folder, name), { force: true });
         }
       }
-    } catch {
-      // The old file stays: only the newest is promised, and nothing depends on the others.
-    }
+    } catch {}
   }
 }

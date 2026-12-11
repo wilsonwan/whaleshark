@@ -13,7 +13,6 @@ import type { ConnectionState } from "../server-state";
 import type { MachineEntry } from "./entry";
 import type { Spawn } from "./run-limited";
 
-/** The server's source in this checkout, which the tests run as the machine's server. */
 export const serverMain = fileURLToPath(new URL("../../../server/src/main.ts", import.meta.url));
 export const serverTestEntry = fileURLToPath(
   new URL("../../../server/src/test-entry.ts", import.meta.url),
@@ -26,13 +25,12 @@ export const entry: MachineEntry = {
   connectAtStart: true,
 };
 
-/** A short temporary folder: socket and control paths have to stay short. */
+/** Short, because the kernel limits the length of a socket's path. */
 export async function temporaryFolder(): Promise<{ path: string; remove: () => Promise<void> }> {
   const path = await mkdtemp(join(tmpdir(), "ws-"));
   return { path, remove: () => rm(path, { recursive: true, force: true }) };
 }
 
-/** A process a test watches, standing in for `ssh`. Everything on it is synchronous. */
 export class FakeChild extends EventEmitter {
   readonly stdout = new EventEmitter();
   readonly stderr = new EventEmitter();
@@ -47,7 +45,6 @@ export class FakeChild extends EventEmitter {
   exitCode: number | null = null;
   signalCode: NodeJS.Signals | null = null;
   readonly signals: NodeJS.Signals[] = [];
-  /** Signals that end it, the way the real `ssh` ends on SIGTERM. */
   endsOn: NodeJS.Signals[] = ["SIGTERM", "SIGKILL"];
 
   kill(signal: NodeJS.Signals = "SIGTERM"): boolean {
@@ -66,7 +63,6 @@ export class FakeChild extends EventEmitter {
     this.stderr.emit("data", Buffer.from(text));
   }
 
-  /** The process ends, and its output is complete. */
   end(code: number | null, signal: NodeJS.Signals | null = null): void {
     this.exitCode = code;
     this.signalCode = signal;
@@ -82,7 +78,6 @@ export interface Spawned {
   child: FakeChild;
 }
 
-/** A `spawn` that starts no process and hands out `FakeChild`ren. */
 export function fakeSpawn(): { spawn: Spawn; spawned: Spawned[] } {
   const spawned: Spawned[] = [];
   const fake = vi.fn((command: string, args: string[], options: Spawned["options"]) => {
@@ -94,12 +89,10 @@ export function fakeSpawn(): { spawn: Spawn; spawned: Spawned[] } {
 }
 
 export interface ServerProcess {
-  /** Stops it with SIGTERM and waits for it to be gone. */
   stop(): Promise<void>;
   child: ChildProcess;
 }
 
-/** Starts the checkout's server with the fake agents on a data folder, with a temporary home. */
 export async function startServer(
   dataDir: string,
   home: string,
@@ -138,7 +131,6 @@ export async function startServer(
 
 const realSetTimeout = globalThis.setTimeout;
 
-/** Resolves when the check holds, polling in real time; rejects after `timeoutMs`. */
 export async function until(check: () => boolean, what: string, timeoutMs = 30_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!check()) {
@@ -147,7 +139,6 @@ export async function until(check: () => boolean, what: string, timeoutMs = 30_0
   }
 }
 
-/** Whether a process with this id is still there. */
 export function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -157,7 +148,6 @@ export function isAlive(pid: number): boolean {
   }
 }
 
-/** A real `spawn` that keeps each process it starts, so that a test ends only its own. */
 export function trackedSpawn() {
   const children: ChildProcess[] = [];
   const tracked = (command: string, args: string[], options: SpawnOptions) => {
@@ -174,7 +164,6 @@ export function trackedSpawn() {
   };
 }
 
-/** The processes whose command line or environment holds the text. */
 export function processesWith(text: string): number[] {
   const found: number[] = [];
   for (const name of readdirSync("/proc")) {
@@ -190,7 +179,6 @@ export function processesWith(text: string): number[] {
   return found;
 }
 
-/** Resolves when the connection is in a state the check accepts. */
 export function untilState(
   connection: ServerConnection,
   check: (state: ConnectionState) => boolean,
@@ -216,7 +204,6 @@ export function untilState(
   });
 }
 
-/** A client of the server's socket, for making things happen on the server. */
 export async function directClient(dataDir: string) {
   const socket = connect(join(dataDir, "server.sock"));
   const events: { name: string; data: unknown }[] = [];

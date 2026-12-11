@@ -10,11 +10,6 @@ import { setPickerOpen, usePickerOpen } from "./picker";
 import { requestAddConnection } from "./request";
 import { StateDot } from "./StateDot";
 
-/**
-  The sidebar's machine picker: a button with the chosen machine's name and a dot in the colour
-  of its state, and a menu of every machine with its state, the choice of a new connection and
-  the Connections page. Missing where there are no machines, as with sample data.
-*/
 export function MachinePicker({ className }: { className?: string }) {
   const store = useMachinesStore();
   const { machines } = useMachines();

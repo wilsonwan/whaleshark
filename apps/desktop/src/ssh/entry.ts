@@ -2,9 +2,7 @@ import { randomBytes } from "node:crypto";
 import { isAbsolute } from "node:path";
 import { isIPv6 } from "node:net";
 
-/** A saved connection to a machine reached over SSH. */
 export interface MachineEntry {
-  /** 12 lowercase hex characters, made by the app. */
   id: string;
   name: string;
   host: string;
@@ -60,12 +58,7 @@ function unset(value: unknown): boolean {
   return value === undefined || value === "";
 }
 
-/**
-  Checks an entry as the page or the store gives it, and returns it with only the fields it
-  knows. `otherEntries` are the saved entries besides the one being edited. A missing `id` is made
-  here. The result is the same for the same input, so the runner checks the entry again before
-  every spawn.
-*/
+/** `otherEntries` are the saved entries besides the one being edited. */
 export function checkEntry(
   input: unknown,
   otherEntries: readonly MachineEntry[],
@@ -141,17 +134,15 @@ export function checkEntry(
   return { ok: true, entry };
 }
 
-/** The host as `ssh` takes it: an IPv6 address without the brackets, which `ssh` cannot resolve. */
+/** `ssh` cannot resolve an IPv6 address in brackets. */
 export function sshHost(host: string): string {
   return host.startsWith("[") ? host.slice(1, -1) : host;
 }
 
-/** The address for people: `ssh://[user@]host[:port]`, as entered. */
 export function endpointOf(entry: Pick<MachineEntry, "host" | "user" | "port">): string {
   return `ssh://${entry.user ? `${entry.user}@` : ""}${entry.host}${entry.port === undefined ? "" : `:${entry.port}`}`;
 }
 
-/** Whether the two entries reach the machine the same way. */
 export function sameRoute(a: MachineEntry, b: MachineEntry): boolean {
   return (
     a.host === b.host && a.user === b.user && a.port === b.port && a.identityFile === b.identityFile

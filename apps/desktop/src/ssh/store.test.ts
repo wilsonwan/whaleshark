@@ -131,7 +131,6 @@ describe("the machines file", () => {
     writeFileSync(path, text);
     const first = store(() => Date.UTC(2026, 0, 1));
     expect(first.read()).toEqual({ data: { machines: [] }, problem: true });
-    expect(first.problem).toBe(true);
     expect(existsSync(path)).toBe(false);
     expect(bad()).toHaveLength(1);
     writeFileSync(path, text);

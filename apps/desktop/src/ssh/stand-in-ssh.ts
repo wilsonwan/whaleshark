@@ -2,8 +2,6 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-// A stand-in for `ssh`, run by node directly. It is written for tests and the smoke check; see
-// stand-in.ts. Its first argument is the folder it keeps its script and its record in.
 const [folder = "", ...args] = process.argv.slice(2);
 
 interface Script {
@@ -27,7 +25,6 @@ function readScript(): Script {
   }
 }
 
-/** The kernel's view of this process: its group, session and controlling terminal. */
 function processFacts() {
   try {
     const stat = readFileSync("/proc/self/stat", "utf8");
@@ -63,7 +60,7 @@ appendFileSync(
 );
 
 function finish(code: number): never {
-  // Output is flushed before the process ends.
+  // `process.exit` can drop output still queued for a pipe.
   process.stdout.write("", () => process.stderr.write("", () => process.exit(code)));
   return undefined as never;
 }

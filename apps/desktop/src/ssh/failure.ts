@@ -1,16 +1,15 @@
 import type { FailureOutcome } from "../server-state";
 import { boundedMessage, lastLine } from "./text";
 
-/** The exit code `ssh` gives when it failed itself, as opposed to the remote command. */
+/** `ssh` exits with this when it failed itself. Any other code is the remote command's. */
 export const sshFailedExit = 255;
-/** The exit code of a server's usage error, which an older server gives for `attach`. */
+/** A server's usage error, which one that has no `attach` gives. */
 export const usageExit = 2;
 
 export interface Classified {
-  /** A fixed name for the log. It holds nothing `ssh` printed. */
+  /** Goes to the log, so it never holds what `ssh` printed. */
   classification: string;
   outcome: FailureOutcome;
-  /** True when `ssh` could not resolve or reach the host, so a tailnet hint may apply. */
   unreachable: boolean;
 }
 
@@ -36,7 +35,6 @@ const unreachable = (phrase: string) => () => ({
   unreachable: true,
 });
 
-/** The issue's table, in its order. The first row that matches decides. */
 export const failureRows: readonly Row[] = [
   {
     classification: "host-key-changed",
@@ -88,10 +86,6 @@ export const failureRows: readonly Row[] = [
   },
 ];
 
-/**
-  What an `ssh` that ended before the server answered means. The table applies only to `ssh`'s own
-  failure, exit 255: any other code is the remote command's, whose output can say anything.
-*/
 export function classifyFailure(stderr: string, exitCode: number | null, host: string): Classified {
   if (exitCode === sshFailedExit) {
     for (const row of failureRows) {

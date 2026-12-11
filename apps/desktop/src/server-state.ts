@@ -18,7 +18,7 @@ export type StateBody =
   /** Hellos exchanged and the majors match. */
   | {
       state: "connected";
-      /** Names this connection among all the app has made, to any machine. Later ones are higher. */
+      /** Unique across all the app's machines. Later connections have higher numbers. */
       connection: number;
       server: ServerApp;
       /** The server's protocol major. */
@@ -32,13 +32,13 @@ export type StateBody =
   | { state: "incompatible"; server: ServerApp; serverProtocol: number; appProtocol: number }
   /** Any other failure, with a message for people. */
   | { state: "unavailable"; message: string; connectedBefore: boolean }
-  /** Only the person can fix it. No attempt is made until they ask. */
+  /** No attempt is made until the person asks for one. */
   | {
       state: "needs-person";
       reason: "auth" | "host-key-unknown" | "host-key-changed";
       message: string;
     }
-  /** No server is installed on the machine, or the one there cannot `attach`. */
+  /** `old`: the server there cannot `attach`. */
   | { state: "not-installed"; reason: "missing" | "old" };
 
 export type ConnectionState = StateBody & {
@@ -48,10 +48,8 @@ export type ConnectionState = StateBody & {
   machine: string;
 };
 
-/** The machine id of this computer. */
 export const localMachine = "local";
 
-/** A state a carrier names itself, which `connectFailureState` completes. */
 export type FailureOutcome =
   | Extract<StateBody, { state: "needs-person" | "not-installed" }>
   | { state: "unavailable"; message: string }
@@ -66,7 +64,7 @@ export interface ConnectFailure {
     writes with the socket's path as people see it.
   */
   message: string;
-  /** The state to show, when the carrier knows it. It decides over the code. */
+  /** Decides over `code`. */
   outcome?: FailureOutcome;
 }
 

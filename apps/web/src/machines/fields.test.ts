@@ -18,7 +18,6 @@ describe("the name", () => {
   test("is 1 to 64 characters", () => {
     expect(check({ name: "x".repeat(64) }).errors).toEqual({});
     expect(check({ name: "x".repeat(65) }).errors).toEqual({ name: messages.nameLong });
-    // Characters, not bytes or UTF-16 units.
     expect(check({ name: "😀".repeat(64) }).errors).toEqual({});
     expect(check({ name: "😀".repeat(65) }).errors).toEqual({ name: messages.nameLong });
   });
@@ -144,7 +143,6 @@ describe("the identity file", () => {
     expect(check({ identityFile: long(1025) }).errors).toEqual({
       identityFile: messages.identityFile,
     });
-    // Bytes, not characters.
     expect(check({ identityFile: `/${"é".repeat(512)}` }).errors).toEqual({
       identityFile: messages.identityFile,
     });
