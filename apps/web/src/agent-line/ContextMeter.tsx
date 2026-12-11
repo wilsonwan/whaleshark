@@ -52,7 +52,7 @@ export function ContextMeter({ session }: { session: Session }) {
 
   const { context } = session;
   const percent = contextPercent(context);
-  const level = percent === null ? "normal" : contextLevel(percent);
+  const level = context === null || percent === null ? "normal" : contextLevel(context);
 
   const compact = () => {
     if (started.current) return;

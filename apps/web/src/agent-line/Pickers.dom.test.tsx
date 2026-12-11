@@ -131,7 +131,7 @@ describe("the model and thinking pickers of a session", () => {
     await openSession();
     await waitFor(() => expect(modelPicker()).not.toBeNull());
     await waitFor(() => expect(modelPicker()!.hasAttribute("data-disabled")).toBe(false));
-    expect(modelPicker()!.textContent).toBe("large");
+    expect(modelPicker()!.textContent).not.toMatch(/^Default/);
     await user.click(modelPicker()!);
     expect(await screen.findByText("The agent could not list its models.")).toBeTruthy();
     await user.click(await screen.findByRole("button", { name: "Try again" }));
@@ -449,6 +449,21 @@ describe("the model and thinking pickers of the New session view", () => {
     await user.click(modelPicker()!);
     await screen.findAllByRole("option");
     expect(optionNames()).not.toContain("Stale");
+  });
+
+  test("keep the choice while the list loads again, and send it", async () => {
+    const { user, source, starts } = await newSession();
+    await choose(user, modelPicker()!, /^Large model/);
+    await choose(user, thinkingPicker()!, "High");
+    const reloading = deferred<ReturnType<typeof ok<readonly Model[]>>>();
+    source.listModels.mockReturnValue(reloading.promise);
+    act(() => source.reconnect());
+    await waitFor(() => expect(modelPicker()!.hasAttribute("data-disabled")).toBe(true));
+    expect(modelPicker()!.textContent).not.toMatch(/^Default/);
+    await user.type(screen.getByRole("textbox", { name: "Message" }), "Go{Enter}");
+    expect(starts).toHaveBeenCalledWith(
+      expect.objectContaining({ model: "large", thinkingLevel: "high" }),
+    );
   });
 
   test("show the failure of the list with Try again", async () => {

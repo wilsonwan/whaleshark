@@ -559,7 +559,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
       ),
     unqueue: async (session, entry) => {
       const outcome = await call("sessions.unqueue", { session, entry }, () => undefined);
-      return !outcome.ok && outcome.failure.code === errorCode.notFound
+      return !outcome.ok && outcome.failure.code === errorCode.notFound && sessions.has(session)
         ? failed(alreadySentText, errorCode.notFound)
         : outcome;
     },

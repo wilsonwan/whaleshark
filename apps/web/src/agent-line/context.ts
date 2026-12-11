@@ -11,7 +11,8 @@ export function contextPercent(context: ContextFigure | null): number | null {
   return Math.max(0, Math.round((context.used / context.limit) * 100));
 }
 
-export function contextLevel(percent: number): ContextLevel {
+export function contextLevel({ used, limit }: ContextFigure): ContextLevel {
+  const percent = (used / limit) * 100;
   if (percent >= dangerFromPercent) return "danger";
   if (percent >= warnFromPercent) return "warning";
   return "normal";

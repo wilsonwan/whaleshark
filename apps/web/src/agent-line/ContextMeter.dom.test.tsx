@@ -85,11 +85,11 @@ describe("the context meter", () => {
     expect(arc()!.getAttribute("stroke-dasharray")).toBe(`${used} 100`);
   });
 
-  test("changes the arc's colour by the whole percentage it names", async () => {
+  test("colours the arc by the share used, not by the rounded percentage it names", async () => {
     start(withContext(746, 1000));
     await openSession();
     await screen.findByRole("button", { name: "Context: 75% used" });
-    expect(arc()!.getAttribute("class")).toBe("stroke-appr-badge-fg");
+    expect(arc()!.getAttribute("class")).toBe("stroke-accent");
   });
 
   test("draws a full ring above the limit, and the popover gives the real percentage", async () => {
@@ -147,8 +147,9 @@ describe("the figures of the ring", () => {
     expect(ringShare({ used: 5, limit: 0 })).toBe(0);
   });
 
-  test("the levels change at 75 and 90", () => {
-    expect([74, 75, 89, 90].map(contextLevel)).toEqual(["normal", "warning", "warning", "danger"]);
+  test("the levels change at 75 and 90, of the share itself and not of the rounded figure", () => {
+    const levels = [74, 74.6, 75, 89, 89.6, 90].map((used) => contextLevel({ used, limit: 100 }));
+    expect(levels).toEqual(["normal", "normal", "warning", "warning", "warning", "danger"]);
   });
 });
 

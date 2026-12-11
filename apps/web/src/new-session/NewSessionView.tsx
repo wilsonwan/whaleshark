@@ -112,8 +112,9 @@ export function NewSessionView() {
   );
   const choice = offersModels && pickedModel?.agent === agent ? pickedModel : null;
   const modelEntry = findModel(models, choice?.model ?? null);
-  const model = modelEntry?.id ?? null;
-  const level = keptLevel(modelEntry, choice?.level ?? null);
+  const listed = models.status === "listed";
+  const model = listed ? (modelEntry?.id ?? null) : (choice?.model ?? null);
+  const level = listed ? keptLevel(modelEntry, choice?.level ?? null) : (choice?.level ?? null);
   const starts = startingMode(
     offered.map((entry) => entry.mode),
     state?.settings?.defaultPermissionMode ?? null,

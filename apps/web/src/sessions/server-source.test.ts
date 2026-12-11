@@ -1171,11 +1171,23 @@ describe("the queue, models, compaction and the session's new fields", () => {
   });
 
   test("unqueue of an entry the server no longer holds says it was already sent", async () => {
-    const { fake, result } = await call((source) => source.unqueue("s1", "q1"));
+    const { fake, source } = await connected();
+    fake.subscribed(1, { epoch: "e1", seq: 1, reset: true, entities: [sessionEntity("s1", 1)] });
+    await flush();
+    const result = source.unqueue("s1", "q1");
     refuse(fake, "not_found", "The session has no queued message with the id q1");
     expect(await result).toEqual({
       ok: false,
       failure: { code: "not_found", message: alreadySentText },
+    });
+  });
+
+  test("unqueue in a session the directory does not hold keeps the server's text", async () => {
+    const { fake, result } = await call((source) => source.unqueue("s9", "q1"));
+    refuse(fake, "not_found", "No session has the id s9");
+    expect(await result).toEqual({
+      ok: false,
+      failure: { code: "not_found", message: "No session has the id s9" },
     });
   });
 

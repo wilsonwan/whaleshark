@@ -1,5 +1,5 @@
 import { Square } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { commandById, runCommand } from "../commands/registry";
 import { useCapabilities } from "../new-session/agents";
 import { agentRunning } from "../sessions/current";
@@ -37,6 +37,23 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   const { entries, failure: queueFailure } = useQueue(session);
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const inFlight = useRef(new Set<string>());
+  const unqueuing = useRef(new Set<string>());
+  const listed = useRef(entries);
+  listed.current = entries;
+
+  const showPending = () => setPending(new Set(inFlight.current));
+
+  useEffect(() => {
+    const ids = new Set(entries.map((entry) => entry.id));
+    let gone = false;
+    for (const taken of inFlight.current) {
+      if (!ids.has(taken) && !unqueuing.current.has(taken)) {
+        inFlight.current.delete(taken);
+        gone = true;
+      }
+    }
+    if (gone) showPending();
+  }, [entries]);
 
   const enterDelivery: Delivery = !running ? "start" : steer ? "steer" : "queue";
 
@@ -85,11 +102,16 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   const take = (entry: QueueEntry, then?: () => void) => {
     if (inFlight.current.has(entry.id)) return;
     inFlight.current.add(entry.id);
-    setPending(new Set(inFlight.current));
+    unqueuing.current.add(entry.id);
+    showPending();
     clearFailure(id);
     void source.unqueue(id, entry.id).then((outcome) => {
-      inFlight.current.delete(entry.id);
-      setPending(new Set(inFlight.current));
+      unqueuing.current.delete(entry.id);
+      const stillListed = listed.current.some((candidate) => candidate.id === entry.id);
+      if (!outcome.ok || !stillListed) {
+        inFlight.current.delete(entry.id);
+        showPending();
+      }
       if (outcome.ok) then?.();
       else showFailure(id, outcome.failure.message);
       field.current?.focus();
@@ -104,7 +126,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
       void source.send(id, entry.text, "start").then((outcome) => {
         if (outcome.ok) return;
         showFailure(id, outcome.failure.message);
-        putInField(entry.text);
+        if (getDraft(id) === "") putInField(entry.text);
       });
     });
   };
