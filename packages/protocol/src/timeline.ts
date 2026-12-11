@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { boundedText, safeCount } from "./messages.ts";
+import { maxPathLength } from "./paths.ts";
 
 /**
  * A session's timeline: the normalised items every client can draw. The README describes the
@@ -226,7 +227,18 @@ export const questionsSchema = z.object({
   questions: z.array(questionSchema).min(1).max(maxQuestions),
 });
 
-export const requestDetailsSchema = z.discriminatedUnion("kind", [approvalSchema, questionsSchema]);
+/** The server asks whether the project's folder may run its own agent settings. */
+export const trustRequestSchema = z.object({
+  kind: z.literal("trust"),
+  folder: boundedText(maxPathLength),
+  why: boundedText(maxRequestReasonLength).nullable(),
+});
+
+export const requestDetailsSchema = z.discriminatedUnion("kind", [
+  approvalSchema,
+  questionsSchema,
+  trustRequestSchema,
+]);
 
 export type ApprovalSubject = z.output<typeof approvalSubjectSchema>;
 export type Approval = z.output<typeof approvalSchema>;
@@ -250,7 +262,8 @@ export type RequestOutcome = (typeof requestOutcomes)[number];
 
 /**
  * A request item: added `open`, and changed once, when it closes. An answered approval carries
- * `choice` and an answered question `answers`, one per question; no other item carries either.
+ * `choice`, an answered question `answers`, one per question, and an answered trust request
+ * `trusted`; no other item carries any of them. A trust request is never dismissed.
  */
 export const requestItemSchema = z
   .object({
@@ -260,6 +273,7 @@ export const requestItemSchema = z
     outcome: z.enum(requestOutcomes),
     choice: z.object({ label: boundedText(maxChoiceLabelLength), allows: z.boolean() }).optional(),
     answers: z.array(questionAnswerSchema).optional(),
+    trusted: z.boolean().optional(),
   })
   .superRefine((item, context) => {
     const answered = item.outcome === "answered";
@@ -271,7 +285,14 @@ export const requestItemSchema = z
         message: "expected a choice on an answered approval, and only on one",
       });
     }
-    if ((answered && !approval) !== (item.answers !== undefined)) {
+    if ((answered && item.details.kind === "trust") !== (item.trusted !== undefined)) {
+      context.addIssue({
+        code: "custom",
+        path: ["trusted"],
+        message: "expected trusted on an answered trust request, and only on one",
+      });
+    }
+    if ((answered && item.details.kind === "question") !== (item.answers !== undefined)) {
       context.addIssue({
         code: "custom",
         path: ["answers"],
@@ -289,11 +310,12 @@ export const requestItemSchema = z
         message: "expected one answer per question",
       });
     }
-    if (approval && item.outcome === "dismissed") {
+    if (item.details.kind !== "question" && item.outcome === "dismissed") {
       context.addIssue({
         code: "custom",
         path: ["outcome"],
-        message: "expected an approval to be answered or cancelled, never dismissed",
+        message:
+          "expected an approval or a trust request to be answered or cancelled, never dismissed",
       });
     }
   });

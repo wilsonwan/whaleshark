@@ -104,7 +104,7 @@ describe("approval", () => {
   ])("%s runs the command, and the session goes needs-you, working, done", async (label, id) => {
     await start();
     const client = await connect();
-    const session = await startSession(client);
+    const session = await startSession(client, "fake", undefined, "ask");
     const from = client.events.length;
     const [request] = await asked(client, session, "approval");
     expect(request?.details).toMatchObject({
@@ -133,7 +133,7 @@ describe("approval", () => {
   test("Deny adds the command as declined, and a message says it was not run", async () => {
     await start();
     const client = await connect();
-    const session = await startSession(client);
+    const session = await startSession(client, "fake", undefined, "ask");
     const from = client.events.length;
     const [request] = await asked(client, session, "approval");
     await answer(client, session, request?.request as string, deny);
@@ -158,7 +158,7 @@ describe("approval", () => {
       [allowOnce, "done"],
       [deny, "declined"],
     ] as const) {
-      const session = await startSession(client, "fake", project);
+      const session = await startSession(client, "fake", project, "ask");
       const from = client.events.length;
       const [request] = await asked(client, session, "edit");
       expect(request?.details).toMatchObject({
@@ -177,7 +177,7 @@ describe("question", () => {
   test("answered: a message repeats the answers", async () => {
     await start();
     const client = await connect();
-    const session = await startSession(client);
+    const session = await startSession(client, "fake", undefined, "ask");
     const from = client.events.length;
     const [request] = await asked(client, session, "question");
     expect(request?.details).toEqual({ kind: "question", questions });
@@ -195,7 +195,7 @@ describe("question", () => {
   test("dismissed: a message says so", async () => {
     await start();
     const client = await connect();
-    const session = await startSession(client);
+    const session = await startSession(client, "fake", undefined, "ask");
     const from = client.events.length;
     const [request] = await asked(client, session, "question");
     await answer(client, session, request?.request as string, { kind: "question", answers: null });
@@ -208,7 +208,7 @@ describe("question", () => {
   test("answers that do not fit are invalid_params, never quoted, and the question stays open", async () => {
     await start();
     const client = await connect();
-    const session = await startSession(client);
+    const session = await startSession(client, "fake", undefined, "ask");
     const [request] = await asked(client, session, "question");
     const id = request?.request as string;
     const second = { chosen: ["Lint"], written: null };
@@ -239,7 +239,7 @@ describe("several requests", () => {
   test("twice answered in reverse order: the second's tool comes first, and the field names the first until it is answered", async () => {
     await start();
     const client = await connect();
-    const session = await startSession(client);
+    const session = await startSession(client, "fake", undefined, "ask");
     const from = client.events.length;
     const [first, second] = await asked(client, session, "twice", 2);
     expect(requestFields(client, session).at(-1)?.id).toBe(first?.request);
@@ -259,7 +259,7 @@ describe("several requests", () => {
   test("withdraw: the request is cancelled, the session works again, then is done", async () => {
     const server = await start();
     const client = await connect();
-    const session = await startSession(client);
+    const session = await startSession(client, "fake", undefined, "ask");
     const from = client.events.length;
     await client.client.call("sessions.send", { session, text: "withdraw" });
     expect(await waitForEnd(client, session, from)).toBe("done");
@@ -275,7 +275,7 @@ describe("several requests", () => {
   test("flood-requests: 16 open, then the turn fails and all 16 are cancelled", async () => {
     await start();
     const client = await connect();
-    const session = await startSession(client);
+    const session = await startSession(client, "fake", undefined, "ask");
     const from = client.events.length;
     await client.client.call("sessions.send", { session, text: "flood-requests" });
     expect(await waitForEnd(client, session, from)).toBe("error");
@@ -294,7 +294,7 @@ describe("several requests", () => {
   test("bad-request: no request is shown, one line is logged, and the turn fails", async () => {
     const server = await start();
     const client = await connect();
-    const session = await startSession(client);
+    const session = await startSession(client, "fake", undefined, "ask");
     const from = client.events.length;
     await client.client.call("sessions.send", { session, text: "bad-request" });
     expect(await waitForEnd(client, session, from)).toBe("error");
@@ -320,7 +320,7 @@ describe("two clients", () => {
     await start();
     const client = await connect();
     const other = await connect();
-    const session = await startSession(client);
+    const session = await startSession(client, "fake", undefined, "ask");
     const from = client.events.length;
     const [request] = await asked(client, session, "approval");
     const id = request?.request as string;
@@ -343,7 +343,7 @@ describe("two clients", () => {
   test("a connection that closes leaves the request open, and a new connection answers it", async () => {
     await start();
     const client = await connect();
-    const session = await startSession(client);
+    const session = await startSession(client, "fake", undefined, "ask");
     const [request] = await asked(client, session, "approval");
     client.close();
     const later = await connect();
@@ -361,7 +361,7 @@ describe("ending a turn that waits", () => {
   test("a stop cancels the request, the turn ends stopped, and a later answer is request_closed", async () => {
     await start();
     const client = await connect();
-    const session = await startSession(client);
+    const session = await startSession(client, "fake", undefined, "ask");
     const [request] = await asked(client, session, "approval");
     await client.client.call("sessions.stop", { session });
     expect(states(client, session).at(-1)).toBe("stopped");
@@ -376,7 +376,7 @@ describe("ending a turn that waits", () => {
   test("the agent's process exits: the request is cancelled and the turn fails", async () => {
     const server = await start();
     const client = await connect();
-    const session = await startSession(client);
+    const session = await startSession(client, "fake", undefined, "ask");
     const from = client.events.length;
     await asked(client, session, "approval");
     const [pid] = agentPids(server, session);
@@ -392,7 +392,7 @@ describe("ending a turn that waits", () => {
     async (signal) => {
       const server = await start();
       const client = await connect();
-      const session = await startSession(client);
+      const session = await startSession(client, "fake", undefined, "ask");
       const [request] = await asked(client, session, "approval");
       if (signal === "SIGTERM") {
         await stop(server);
@@ -428,7 +428,7 @@ describe("the timeline and the directory", () => {
   test("a subscriber gets the request item added, then closed, and the directory's changes, in order", async () => {
     await start();
     const client = await connect();
-    const session = await startSession(client);
+    const session = await startSession(client, "fake", undefined, "ask");
     await client.client.call("timeline.subscribe", { session });
     const from = client.events.length;
     const [request] = await asked(client, session, "approval");

@@ -9,6 +9,7 @@ import {
   notInstalledText,
   tooOldText,
   unreadableVersionText,
+  untrustedText,
 } from "./claude-code.ts";
 import {
   bashStderr,
@@ -52,6 +53,7 @@ import {
   folder,
   kinds,
   known,
+  refusal,
   sleep,
   start,
   startSession,
@@ -61,6 +63,7 @@ import {
   turn,
   useSessionServers,
   waitForAgentItem,
+  waitForOpenRequests,
   waitUntilGone,
 } from "./test-session-server.ts";
 import { oldStandInVersion, programChangedFile, standInVersion } from "./test-setups.ts";
@@ -723,5 +726,55 @@ describe("a program that cannot run after the session started", () => {
     const items = known(await timeline(client, session));
     expect(items[1]).toMatchObject({ outcome: "failed", error: unreadableVersionText });
     expect(server.stderr()).not.toContain("Started the agent process");
+  });
+});
+
+describe("modes and trust", () => {
+  test("offers one mode, full-access, and refuses a start in another", async () => {
+    await start();
+    const client = await connect();
+    const { agents } = await client.client.call("agents.list", {});
+    expect(agents.find((agent) => agent.id === claudeCodeId)?.permissionModes).toEqual([
+      { mode: "full-access", enforcedBy: "agent" },
+    ]);
+    const project = await addProject(client);
+    expect(
+      await refusal(
+        client.client.call("sessions.start", { project, agent: claudeCodeId, mode: "ask" }),
+      ),
+    ).toMatchObject({ code: "mode_unavailable" });
+    const { entities } = await client.client.call("directory.subscribe", {});
+    expect(entities.filter((entity) => entity.kind === "session")).toEqual([]);
+  });
+
+  test("in a project answered not trusted the turn fails and nothing starts, and after trusting the next send runs", async () => {
+    const server = await start();
+    const client = await connect();
+    const project = await addProject(client, "ask");
+    const session = await startSession(client, claudeCodeId, project);
+    await client.client.call("sessions.send", { session, text: "default" });
+    const [request] = await waitForOpenRequests(client, session);
+    await client.client.call("sessions.answer", {
+      session,
+      request: request?.request as string,
+      answer: { kind: "trust", trusted: false },
+    });
+    await vi.waitFor(() => expect(states(client, session).at(-1)).toBe("error"), {
+      timeout: 30_000,
+    });
+    expect(known(await timeline(client, session)).at(-1)).toMatchObject({
+      kind: "turn-end",
+      outcome: "failed",
+      error: untrustedText,
+    });
+    expect(untrustedText).toBe(
+      "Claude Code cannot run in a project that is not trusted yet. Trust the project, then send the message again.",
+    );
+    expect(agentPids(server, session)).toEqual([]);
+    expect(server.stderr()).not.toContain("Started the agent process");
+
+    await client.client.call("projects.setTrust", { project, trust: "trusted" });
+    expect(await turn(client, session, "default")).toBe("done");
+    expect(agentPids(server, session)).toHaveLength(1);
   });
 });

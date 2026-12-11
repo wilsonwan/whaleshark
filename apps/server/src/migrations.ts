@@ -93,6 +93,17 @@ export const migrations: readonly Migration[] = [
       db.exec("ALTER TABLE sessions ADD COLUMN agent_reference TEXT");
     },
   },
+  {
+    number: 6,
+    name: "add project trust, session modes and the settings table",
+    run(db) {
+      db.exec(`
+        ALTER TABLE projects ADD COLUMN trust TEXT NOT NULL DEFAULT 'ask';
+        ALTER TABLE sessions ADD COLUMN mode TEXT NOT NULL DEFAULT 'full-access';
+        CREATE TABLE settings (name TEXT NOT NULL PRIMARY KEY, value TEXT NOT NULL) STRICT;
+      `);
+    },
+  },
 ];
 
 /**

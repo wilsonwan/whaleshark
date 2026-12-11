@@ -5,11 +5,13 @@ import {
   type EventName,
   type MethodName,
   type ParsedParams,
+  type ProjectTrust,
   type Result,
 } from "@whaleshark/protocol";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAdapter } from "./adapter.ts";
 import { AgentChecks } from "./agent-checks.ts";
+import { AgentModes, checkAdapterModes } from "./agent-modes.ts";
 import { AgentEnvironments, type EnvironmentReader } from "./agent-environment.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Clock } from "./connection.ts";
@@ -20,6 +22,7 @@ import { MethodError } from "./method-error.ts";
 import { Projects } from "./projects.ts";
 import { RawLog } from "./raw-log.ts";
 import { Sessions } from "./sessions.ts";
+import { Settings } from "./settings.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 
 /** What a handler can do on the connection its request came from. */
@@ -91,7 +94,9 @@ export interface HandlerOptions {
 /** The handlers of the project methods, with the projects they serve. */
 export function createProjectHandlers(
   parts: ServerParts,
-  options: Pick<HandlerOptions, "maxProjects" | "reader" | "clock">,
+  options: Pick<HandlerOptions, "maxProjects" | "reader" | "clock"> & {
+    defaultTrust: () => ProjectTrust;
+  },
 ): {
   projects: Projects;
   handlers: Pick<Handlers, "folders.list" | "projects.add" | "projects.rename">;
@@ -101,6 +106,7 @@ export function createProjectHandlers(
     directory: parts.directory,
     log: parts.log,
     limit: options.maxProjects,
+    defaultTrust: options.defaultTrust,
   });
   const folders = new Folders({
     home: parts.home,
@@ -124,13 +130,14 @@ export function createProjectHandlers(
   };
 }
 
-/**
- * Builds the method handlers on the parts of a running server. It settles every session a server
- * stop or crash cut, then puts every stored project and then every stored session in the
- * directory.
- */
 export function createHandlers(parts: ServerParts, options: HandlerOptions): Handlers {
-  const { projects, handlers } = createProjectHandlers(parts, options);
+  checkAdapterModes(options.adapters);
+  const modes = new AgentModes(options.adapters, parts.log);
+  const settings = new Settings({ db: parts.db, directory: parts.directory, log: parts.log });
+  const { projects, handlers } = createProjectHandlers(parts, {
+    ...options,
+    defaultTrust: () => settings.values.defaultProjectTrust,
+  });
   const rawLog = new RawLog({ dataDir: parts.dataDir, uid: parts.uid, log: parts.log });
   const sessionClock = options.sessionClock ?? systemSessionClock;
   const environments = new AgentEnvironments({
@@ -144,7 +151,9 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     directory: parts.directory,
     adapters: options.adapters,
     limit: options.maxSessions,
-    projectFolder: (id) => projects.get(id)?.path,
+    projects,
+    modes,
+    defaultMode: () => settings.values.defaultPermissionMode,
     log: parts.log,
     rawLog,
     environment: () => environments.get(),
@@ -155,11 +164,13 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
   });
   const checks = new AgentChecks({
     adapters: options.adapters,
+    modes,
     environment: () => environments.get(),
     cacheMs: options.checkCacheMs,
     clock: sessionClock,
     log: parts.log,
   });
+  settings.load();
   sessions.recover();
   projects.load();
   sessions.load();
@@ -174,14 +185,23 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     ...dictation.handlers,
     "agents.list": async () => ({ agents: await checks.list() }),
     "sessions.start": async (params) => {
-      const adapter = sessions.checkStart(params);
+      const { adapter } = sessions.checkStart(params);
       const check = await checks.get(adapter);
       if (check.state !== "ready") throw new MethodError(errorCode.agentUnavailable, check.message);
       return sessions.start(params);
     },
+    "sessions.setMode": (params) => sessions.setMode(params),
     "sessions.send": (params) => sessions.send(params),
     "sessions.stop": (params) => sessions.stop(params),
     "sessions.answer": (params) => sessions.answer(params),
+    "projects.setTrust": (params) => {
+      if (projects.setTrust(params.project, params.trust)) sessions.trustChanged(params.project);
+      return {};
+    },
+    "settings.update": (params) => {
+      settings.update(params);
+      return {};
+    },
     "timeline.fetch": (params) => sessions.fetch(params),
     "timeline.subscribe": (params, call) => {
       sessions.check(params.session);

@@ -61,12 +61,15 @@ describe("examples", () => {
     }
   });
 
-  test("method and event names are lowercase ASCII words joined by dots", () => {
+  test("method and event names are ASCII words joined by dots, each starting in lowercase", () => {
     for (const name of [...Object.keys(methods), ...Object.keys(events)]) {
       expect(name).toMatch(namePattern);
     }
     expect("directory.subscribe").toMatch(namePattern);
+    expect("sessions.setMode").toMatch(namePattern);
     expect("Directory").not.toMatch(namePattern);
+    expect("sessions.SetMode").not.toMatch(namePattern);
+    expect("set_mode").not.toMatch(namePattern);
     expect("a..b").not.toMatch(namePattern);
   });
 
@@ -87,6 +90,7 @@ describe("examples", () => {
       "agent_unavailable",
       "session_busy",
       "request_closed",
+      "mode_unavailable",
       "too_many_sessions",
       "too_many_subscriptions",
       "download_busy",

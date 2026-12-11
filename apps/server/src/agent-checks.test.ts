@@ -1,8 +1,9 @@
-import { agentStates, maxAgentTextLength, maxAgents } from "@whaleshark/protocol";
+import { agentStates, maxAgentTextLength, maxAgents, type OfferedMode } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
 import type { AgentAdapter, AgentCheck, CheckOptions } from "./adapter.ts";
 import { AgentChecks, checkCacheMs, checkMs } from "./agent-checks.ts";
-import { TestClock } from "./test-sessions.ts";
+import { AgentModes } from "./agent-modes.ts";
+import { fullAccessOnly, TestClock } from "./test-sessions.ts";
 
 interface Pending {
   options: CheckOptions;
@@ -10,11 +11,16 @@ interface Pending {
   reject: (error: unknown) => void;
 }
 
-function adapterWith(id: string, name = `Agent ${id}`) {
+function adapterWith(
+  id: string,
+  name = `Agent ${id}`,
+  permissionModes: readonly OfferedMode[] = fullAccessOnly,
+) {
   const pending: Pending[] = [];
   const adapter: AgentAdapter = {
     id,
     name,
+    permissionModes,
     open: () => Promise.reject(new Error("The test opens no session")),
     check: (options) =>
       new Promise((resolve, reject) => {
@@ -28,8 +34,10 @@ function setup(adapters: readonly AgentAdapter[]) {
   const clock = new TestClock();
   const logs: string[] = [];
   let environmentReads = 0;
+  const modes = new AgentModes(adapters, (line) => logs.push(line));
   const checks = new AgentChecks({
     adapters,
+    modes,
     environment: async () => {
       environmentReads++;
       return { PATH: "/usr/bin" };
@@ -38,7 +46,7 @@ function setup(adapters: readonly AgentAdapter[]) {
     clock,
     log: (line) => logs.push(line),
   });
-  return { checks, clock, logs, environmentReads: () => environmentReads };
+  return { checks, clock, logs, modes, environmentReads: () => environmentReads };
 }
 
 const ready: AgentCheck = { state: "ready", version: "1.2.3" };
@@ -86,8 +94,22 @@ test("ten concurrent lists run one check per agent", async () => {
   two.pending[0]?.resolve({ state: "missing", version: null, message: "Install it." });
   for (const list of await Promise.all(lists)) {
     expect(list).toEqual([
-      { id: "one", name: "Agent one", state: "ready", version: "1.2.3", message: null },
-      { id: "two", name: "Agent two", state: "missing", version: null, message: "Install it." },
+      {
+        id: "one",
+        name: "Agent one",
+        state: "ready",
+        version: "1.2.3",
+        message: null,
+        permissionModes: fullAccessOnly,
+      },
+      {
+        id: "two",
+        name: "Agent two",
+        state: "missing",
+        version: null,
+        message: "Install it.",
+        permissionModes: fullAccessOnly,
+      },
     ]);
   }
 });
@@ -132,6 +154,7 @@ test("a check that throws while starting is unknown", async () => {
   const adapter: AgentAdapter = {
     id: "one",
     name: "One",
+    permissionModes: fullAccessOnly,
     open: () => Promise.reject(new Error("no")),
     check: () => {
       throw new Error("at once");
@@ -159,7 +182,14 @@ test.each(agentStates.filter((state) => state !== "ready"))(
     await settled();
     pending[0]?.resolve({ state, version: "9.9.9", message: `Message for ${state}` });
     expect(await list).toEqual([
-      { id: "one", name: "Agent one", state, version: "9.9.9", message: `Message for ${state}` },
+      {
+        id: "one",
+        name: "Agent one",
+        state,
+        version: "9.9.9",
+        message: `Message for ${state}`,
+        permissionModes: fullAccessOnly,
+      },
     ]);
   },
 );
@@ -171,8 +201,30 @@ test("a ready agent has no message", async () => {
   await settled();
   pending[0]?.resolve({ state: "ready", version: null });
   expect(await list).toEqual([
-    { id: "one", name: "Agent one", state: "ready", version: null, message: null },
+    {
+      id: "one",
+      name: "Agent one",
+      state: "ready",
+      version: null,
+      message: null,
+      permissionModes: fullAccessOnly,
+    },
   ]);
+});
+
+test("each agent lists the modes it offers in ladder order, and none it has refused", async () => {
+  const some: readonly OfferedMode[] = [
+    { mode: "ask", enforcedBy: "agent" },
+    { mode: "auto", enforcedBy: "agent" },
+  ];
+  const { adapter, pending } = adapterWith("one", "One", some);
+  const { checks, modes } = setup([adapter]);
+  const first = checks.list();
+  await settled();
+  pending[0]?.resolve(ready);
+  expect((await first)[0]?.permissionModes).toEqual(some);
+  modes.narrow("one", "auto", "Not on this plan.");
+  expect((await checks.list())[0]?.permissionModes).toEqual([{ mode: "ask", enforcedBy: "agent" }]);
 });
 
 test("texts are cut to 1,024 characters, counted in code points", async () => {

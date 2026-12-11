@@ -41,11 +41,12 @@ export const maxFeatureNameLength = 64;
 export const maxAppTextLength = 100;
 
 /**
- * Method, event and feature names are lowercase ASCII words joined by dots. Names declared in this
+ * Method, event and feature names are ASCII words joined by dots. A word starts with a lowercase
+ * letter and may hold digits and capital letters, as in `sessions.setMode`. Names declared in this
  * package follow it. A received name is only required to be a string, so that a name the reader
  * does not know is handled as unknown rather than as a broken message.
  */
-export const namePattern = /^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)*$/;
+export const namePattern = /^[a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*)*$/;
 
 export const helloSchema = z.object({
   type: z.literal("hello"),
@@ -145,6 +146,7 @@ export const errorCode = {
   sessionBusy: "session_busy",
   /** The request was answered, dismissed or cancelled already. */
   requestClosed: "request_closed",
+  modeUnavailable: "mode_unavailable",
   /** The server already holds its most sessions. */
   tooManySessions: "too_many_sessions",
   /** The connection already holds its most timeline subscriptions. */

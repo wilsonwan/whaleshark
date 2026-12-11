@@ -366,7 +366,7 @@ function shrinkable(copy: ItemContent): { holder: Record<string, unknown>; key: 
           consider(change, "oldPath");
         }
       }
-    } else {
+    } else if (details.kind === "question") {
       for (const question of details.questions) {
         consider(question, "text");
         consider(question, "header");

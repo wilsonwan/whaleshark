@@ -2,7 +2,12 @@ import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import {
   maxItemBytes,
+  type ProjectEntity,
+  type SessionEntity,
+  type SettingsEntity,
   type KnownItem,
+  type PermissionMode,
+  type ProjectTrust,
   type SessionState,
   type TimelineItem,
 } from "@whaleshark/protocol";
@@ -101,9 +106,13 @@ export async function refusal(
   return { code: failure.code, message: failure.message };
 }
 
-/** Adds the test's project folder, and returns the project's id. */
-export async function addProject(client: ProtocolClient): Promise<string> {
-  return (await client.client.call("projects.add", { path: folder })).project.id;
+export async function addProject(
+  client: ProtocolClient,
+  trust: ProjectTrust = "trusted",
+): Promise<string> {
+  const { id } = (await client.client.call("projects.add", { path: folder })).project;
+  if (trust !== "ask") await client.client.call("projects.setTrust", { project: id, trust });
+  return id;
 }
 
 /** Starts a session in a new project, or in the given one. */
@@ -111,9 +120,11 @@ export async function startSession(
   client: ProtocolClient,
   agent = "fake",
   project?: string,
+  mode?: PermissionMode,
 ): Promise<string> {
   const id = project ?? (await addProject(client));
-  return (await client.client.call("sessions.start", { project: id, agent })).session.id;
+  const params = mode === undefined ? { project: id, agent } : { project: id, agent, mode };
+  return (await client.client.call("sessions.start", params)).session.id;
 }
 
 /** The states a session went through in the directory, as one client saw them. */
@@ -216,6 +227,66 @@ export async function waitForAgentItem(client: ProtocolClient, session: string):
     if (Date.now() - start > 10_000) throw new Error("No agent message arrived");
     await sleep(50);
   }
+}
+
+export type RequestItem = Extract<KnownItem, { kind: "request" }>;
+
+export async function waitForOpenRequests(
+  client: ProtocolClient,
+  session: string,
+  count = 1,
+  timeoutMs = 30_000,
+): Promise<RequestItem[]> {
+  const start = Date.now();
+  for (;;) {
+    const open = known(await timeline(client, session)).filter(
+      (item): item is RequestItem => item.kind === "request" && item.outcome === "open",
+    );
+    if (open.length >= count) return open;
+    if (Date.now() - start > timeoutMs) {
+      throw new Error(`${open.length} of ${count} requests open in session ${session}`);
+    }
+    await sleep(20);
+  }
+}
+
+interface EntityData {
+  session: SessionEntity["data"];
+  project: ProjectEntity["data"];
+  settings: SettingsEntity["data"];
+}
+
+export async function entityData<K extends keyof EntityData>(
+  client: ProtocolClient,
+  kind: K,
+  id: string,
+): Promise<EntityData[K]> {
+  const { entities } = await client.client.call("directory.subscribe", {});
+  const entity = entities.find((each) => each.kind === kind && each.id === id);
+  if (entity === undefined) throw new Error(`The directory has no ${kind} ${id}`);
+  return entity.data as EntityData[K];
+}
+
+/**
+ * The directory changes a client saw from its `from`-th event on, as `project:<trust>`,
+ * `session:<state>` and `settings` labels, in the order they came.
+ */
+export function directoryChanges(
+  client: ProtocolClient,
+  from: number,
+  sessions: readonly string[] = [],
+): string[] {
+  return client.events.slice(from).flatMap((event) => {
+    if (event.name !== "directory.changed") return [];
+    return event.data.entities.flatMap((entity) => {
+      if (entity.kind === "project") return [`project:${entity.data.trust}`];
+      if (entity.kind === "settings") return ["settings"];
+      if (entity.kind === "session" && sessions.includes(entity.id)) {
+        return [`${entity.id === sessions[0] ? "session" : "other"}:${entity.data.state}`];
+      }
+      return [];
+    });
+  });
 }
 
 export function checkOrder(items: TimelineItem[]): void {

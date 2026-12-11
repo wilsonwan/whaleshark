@@ -29,7 +29,7 @@ Every message is a JSON object with a string `type`. Unknown fields are ignored 
 
 - `params`, `result`, `data` and `error` are always JSON objects, never a bare value or an array.
 - Every character count in this file, for feature names as well as for `app.name` and `app.version`, is in Unicode code points, not in UTF-16 code units or bytes.
-- Method, event and feature names are lowercase ASCII words joined by dots, such as `ping` or `directory.subscribe`. A received name is only checked to be a string: a name that is not in a table is unknown, not invalid.
+- Method, event and feature names are ASCII words joined by dots. A word starts with a lowercase letter and may hold digits and capital letters, such as `ping`, `directory.subscribe` or `sessions.setMode`. A received name is only checked to be a string: a name that is not in a table is unknown, not invalid.
 - Replies come in any order. A client matches each reply to its request by `id`. A server may send events between replies.
 - A side sends nothing before its preamble and hello, and nothing after a `bye`.
 
@@ -49,11 +49,12 @@ Every message is a JSON object with a string `type`. Unknown fields are ignored 
 | `not_allowed`            | The folder's real path is not valid UTF-8. For `projects.add`, it also holds a control character, or is the server's data folder or inside it.                                                                                                                                                                       |
 | `already_added`          | A project already has the folder's real path.                                                                                                                                                                                                                                                                        |
 | `too_many_projects`      | The server already holds its most projects, 1,000.                                                                                                                                                                                                                                                                   |
-| `timed_out`              | A listing, or the checks of `projects.add`, were not finished 10 seconds after the request arrived.                                                                                                                                                                                                                  |
+| `timed_out`              | A listing, the checks of `projects.add`, or a `sessions.setMode` switch, were not finished 10 seconds after the request arrived.                                                                                                                                                                                     |
 | `unknown_agent`          | No agent on this server has the id. For `sessions.send`, this includes a stored session whose agent this server does not offer.                                                                                                                                                                                      |
 | `agent_unavailable`      | A `sessions.start` for an agent that is not `ready`. The message is the one `agents.list` gives for it.                                                                                                                                                                                                              |
 | `session_busy`           | A `sessions.send` while the session is `working` or `needs-you`.                                                                                                                                                                                                                                                     |
 | `request_closed`         | A `sessions.answer` for a request that exists and is no longer open: it was answered, dismissed or cancelled.                                                                                                                                                                                                        |
+| `mode_unavailable`       | The agent does not offer the mode, or its agent refused the switch. For `sessions.start` and `sessions.setMode`.                                                                                                                                                                                                     |
 | `too_many_sessions`      | The server already holds its most sessions, 2,000.                                                                                                                                                                                                                                                                   |
 | `too_many_subscriptions` | A `timeline.subscribe` for a new session on a connection that already follows 100 timelines.                                                                                                                                                                                                                         |
 | `download_busy`          | A `dictation.download` while a download runs on the machine.                                                                                                                                                                                                                                                         |
@@ -114,9 +115,12 @@ The server also treats any message of a known type other than `hello` before the
 | `folders.list`         | `path`, optional: a path. `hidden`, optional: a boolean, `false` when absent.      | `path`, `parent`, `home`, `project`, optional, `entries` and `truncated`. See [Folders](#folders).                                |
 | `projects.add`         | `path`: a path.                                                                    | `project`: the new project's `id`, `name` and `path`. See [Projects](#projects).                                                  |
 | `projects.rename`      | `id`: a project's id. `name`: the new name.                                        | `project`: the project's `id`, `name` and `path`, after the change.                                                               |
-| `agents.list`          | None.                                                                              | `agents`: up to 64 entries, each with `id`, `name`, `state`, `version` and `message`. See [Agents](#agents).                      |
-| `sessions.start`       | `project`: a project's id. `agent`: an agent's id.                                 | `session`: the new session's `id` and `data`, as in the directory. See [Sessions](#sessions).                                     |
+| `projects.setTrust`    | `project`: a project's id. `trust`: `ask`, `trusted` or `untrusted`.               | An empty object. See [Project trust](#project-trust).                                                                             |
+| `settings.update`      | One or more of `defaultPermissionMode` and `defaultProjectTrust`.                  | An empty object. See [Settings](#settings).                                                                                       |
+| `agents.list`          | None.                                                                              | `agents`: up to 64 entries, each with `id`, `name`, `state`, `version`, `message` and `permissionModes`. See [Agents](#agents).   |
+| `sessions.start`       | `project`: a project's id. `agent`: an agent's id. `mode`, optional: a mode.       | `session`: the new session's `id` and `data`, as in the directory. See [Sessions](#sessions).                                     |
 | `sessions.send`        | `session`: a session's id. `text`: the user's message.                             | An empty object.                                                                                                                  |
+| `sessions.setMode`     | `session`: a session's id. `mode`: a mode.                                         | An empty object. See [Permission modes](#permission-modes).                                                                       |
 | `sessions.answer`      | `session`: a session's id. `request`: a request's id. `answer`: a person's answer. | An empty object. See [`sessions.answer`](#sessionsanswer).                                                                        |
 | `sessions.stop`        | `session`: a session's id.                                                         | An empty object.                                                                                                                  |
 | `timeline.fetch`       | `session`: a session's id. `before`, optional: a `seq`, an integer of 1 or more.   | `items` and `older`. See [Fetching a timeline](#fetching-a-timeline).                                                             |
@@ -141,11 +145,12 @@ The directory is the latest state of each entity the server owns. A client subsc
 - `data` is the entity's whole latest state. A change always carries the whole entity, never a part of it.
 - A reader validates `kind`, `id`, `seq` and `data` on every entity, whatever its kind, and validates `data` against the schema of its kind.
 
-| `kind`    | `data`                                                                                                                                                                                                                                                                                                                                                                                            | Notes                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `machine` | `name`: the machine's host name, a string of 1 to 255 characters.                                                                                                                                                                                                                                                                                                                                 | Exactly one, the machine the server runs on. Its `id` is random and made at each start. It is never removed.                                                                                                                                                                                                                                                                                                                 |
-| `project` | `name`: the project's name, 1 to 100 characters. `path`: the folder's real path, 1 to 4,096 characters.                                                                                                                                                                                                                                                                                           | A folder on the server's machine, added by the user. Its `id` is random, made when it is added, and never changes. No two projects have the same `path`, and a `path` holds no character from U+0000 to U+001F or U+007F; two may have the same `name`. None is removed in this version. At most 1,000 exist, which with the rule on `path` keeps the snapshot below the frame limit.                                        |
-| `session` | `project`: the project's id. `agent`: the agent's id. `title`: a string, empty in this version. `state`: `idle`, `working`, `needs-you`, `done`, `stopped` or `error`. `request`: the session's oldest open request, or `null`, see [Requests](#requests). `created`: when it started, in milliseconds since the epoch. `lastActivity`: when the user last sent it a message, or when it started. | A conversation with an agent in a project. Its `id` is random, made when it starts, and never changes. None is removed in this version. At most 2,000 exist, which with the limits on projects and on a session's `request` field keeps the snapshot below the frame limit. A client that meets a `state` it does not know treats the session as `idle`; the package's schema reads it as `idle`. See [Sessions](#sessions). |
+| `kind`     | `data`                                                                                                                                                                                                                                                                                                                                                                                            | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `machine`  | `name`: the machine's host name, a string of 1 to 255 characters.                                                                                                                                                                                                                                                                                                                                 | Exactly one, the machine the server runs on. Its `id` is random and made at each start. It is never removed.                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `project`  | `name`: the project's name, 1 to 100 characters. `path`: the folder's real path, 1 to 4,096 characters. `trust`: `ask`, `trusted` or `untrusted`, see [Project trust](#project-trust); absent from an older server.                                                                                                                                                                               | A folder on the server's machine, added by the user. Its `id` is random, made when it is added, and never changes. No two projects have the same `path`, and a `path` holds no character from U+0000 to U+001F or U+007F; two may have the same `name`. None is removed in this version. At most 1,000 exist, which with the rule on `path` keeps the snapshot below the frame limit. `trust`: `ask`, `trusted` or `untrusted`, see [Project trust](#project-trust); absent from an older server.                                                                           |
+| `session`  | `project`: the project's id. `agent`: the agent's id. `title`: a string, empty in this version. `state`: `idle`, `working`, `needs-you`, `done`, `stopped` or `error`. `request`: the session's oldest open request, or `null`, see [Requests](#requests). `created`: when it started, in milliseconds since the epoch. `lastActivity`: when the user last sent it a message, or when it started. | A conversation with an agent in a project. Its `id` is random, made when it starts, and never changes. None is removed in this version. At most 2,000 exist, which with the limits on projects and on a session's `request` field keeps the snapshot below the frame limit. A client that meets a `state` it does not know treats the session as `idle`; the package's schema reads it as `idle`. See [Sessions](#sessions). `mode`: the session's permission mode, a string of 1 to 64 characters, see [Permission modes](#permission-modes); absent from an older server. |
+| `settings` | `defaultPermissionMode`: a string of 1 to 64 characters. `defaultProjectTrust`: `ask`, `trusted` or `untrusted`. See [Settings](#settings).                                                                                                                                                                                                                                                       |
 
 ### Epoch, sequence numbers and cursors
 
@@ -256,13 +261,14 @@ Adding a project, and renaming one to a different name, are each one change to t
 
 `agents.list` takes no params, an empty object. It gives `agents`: one entry per agent the server offers, in the server's order, at most 64. Each entry has these fields:
 
-| Field     | Meaning                                                                                                            |
-| --------- | ------------------------------------------------------------------------------------------------------------------ |
-| `id`      | The agent's id, as `sessions.start` takes it.                                                                      |
-| `name`    | Its display name, for people.                                                                                      |
-| `state`   | `ready`, `missing`, `outdated`, `signed-out` or `unknown`, below.                                                  |
-| `version` | The agent's version as the check read it, or `null`.                                                               |
-| `message` | For any `state` but `ready`, a text for people that says what is wrong and what the user can do. Otherwise `null`. |
+| Field             | Meaning                                                                                                                                                     |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`              | The agent's id, as `sessions.start` takes it.                                                                                                               |
+| `name`            | Its display name, for people.                                                                                                                               |
+| `state`           | `ready`, `missing`, `outdated`, `signed-out` or `unknown`, below.                                                                                           |
+| `version`         | The agent's version as the check read it, or `null`.                                                                                                        |
+| `message`         | For any `state` but `ready`, a text for people that says what is wrong and what the user can do. Otherwise `null`.                                          |
+| `permissionModes` | The modes the agent offers now, in ladder order, each with `mode` and `enforcedBy`, see [Permission modes](#permission-modes). Absent from an older server. |
 
 | `state`      | When                                                       |
 | ------------ | ---------------------------------------------------------- |
@@ -296,6 +302,50 @@ A later version adds a state by growth. A client that meets a `state` it does no
 - `sessions.stop` on a `working` or `needs-you` session asks the agent to end its turn. The reply comes once the turn has ended, as `stopped`, which is within 6 seconds. On a session that is neither it changes nothing and succeeds.
 - Each change to a session is one directory change, made before the reply, so a subscriber on the same connection sees it first.
 - A turn cut by a server stop or crash is settled when the server next starts: its open items close, an `interrupted` turn end is added, and the session is `stopped`. Nothing resumes on its own; the next send starts a new turn.
+
+## Permission modes
+
+A session has a **permission mode**: how freely its agent acts without asking. The modes of this version are a ladder, from the least to the most permissive:
+
+| Mode           | Meaning                                                      |
+| -------------- | ------------------------------------------------------------ |
+| `ask`          | The agent asks before it edits a file or runs a command.     |
+| `accept-edits` | The agent edits files without asking, and asks for the rest. |
+| `auto`         | The agent decides for itself which actions need a person.    |
+| `full-access`  | The agent acts without asking.                               |
+
+- Params take only these four ids: any other value fails with `invalid_params`. A session's `mode` in the directory is an open string of 1 to 64 characters, so that a later version can add a mode. A client that does not know a mode shows it as it is.
+- An agent offers some of the modes, in ladder order, in `permissionModes` of its `agents.list` entry. Each entry has `mode` and `enforcedBy`: `agent` when the agent holds itself to the mode, `app` when the server does. A client ignores an entry whose mode or enforcer it does not know, and `offeredModesSchema` drops it. The list is the modes on offer now: a mode an agent refused during a session is left out until the server restarts.
+- `sessions.start` takes an optional `mode`. A mode the agent does not offer fails with `mode_unavailable` and creates no session. Without one, the session starts in the settings' `defaultPermissionMode` when the agent offers it, otherwise in the most permissive offered mode below it, otherwise in the least permissive offered mode.
+- `sessions.setMode` takes `session` and `mode` and replies with an empty object. It works in any state. It fails with `not_found` for an unknown session, `mode_unavailable` for a mode the agent does not offer or refuses, `session_busy` while another switch of the session runs, and `timed_out` when the agent does not answer in 10 seconds. A failed switch leaves the mode as it was. A switch to the mode the session is in succeeds.
+- A switch is one directory change of the session, made before the reply.
+
+## Project trust
+
+A project's **trust** says whether its folder may run its own agent settings, hooks, MCP servers, commands, skills, subagent definitions and instruction files. The user's own configuration always loads.
+
+| `trust`     | Meaning                                                                           |
+| ----------- | --------------------------------------------------------------------------------- |
+| `ask`       | The user has not decided. A session asks before it starts an agent in the folder. |
+| `trusted`   | The folder's own agent configuration loads.                                       |
+| `untrusted` | It does not. An agent that cannot run without it does not start, and says so.     |
+
+- A project's `trust` in the directory is absent from an older server. A client reads a value it does not know as `ask`, and `projectTrustReadSchema` does so.
+- `projects.setTrust` takes `project` and `trust`, one of the three values, and replies with an empty object. An unknown project fails with `not_found`. The same trust changes nothing. Otherwise it is one directory change, made before the reply. An agent already running in the project is closed when it is idle, or when its turn ends, and the next message starts it with the new trust.
+- When a session must start an agent in a project whose trust is `ask`, the server adds a `trust` request to the turn and waits for a person, see [Requests](#requests). The answer sets the project's trust to `trusted` or `untrusted`, and answers every other open trust request of the project. A request cancelled without an answer leaves the trust as `ask` and starts nothing.
+
+## Settings
+
+The machine's default settings are one entity of the kind `settings`, with the id `machine`. The server puts it in the directory after the machine and before the projects when it starts.
+
+| Setting                 | Meaning                                                   |
+| ----------------------- | --------------------------------------------------------- |
+| `defaultPermissionMode` | The mode a new session starts in. `full-access` at first. |
+| `defaultProjectTrust`   | The trust a new project starts with. `ask` at first.      |
+
+- `settings.update` takes one or more settings by name and replies with an empty object. A name this version does not know, a value that is not allowed, and an empty object each fail with `invalid_params` and change nothing. It is one directory change, made before the reply.
+- The `data` of the entity takes at most 64 KiB encoded, `maxSettingsBytes`, and later settings keep to it.
+- A client reads `defaultPermissionMode` as an open string, and a `defaultProjectTrust` it does not know as `ask`.
 
 ## Timeline items
 
@@ -355,7 +405,7 @@ A client that meets an item whose `kind` it does not know, or whose fields do no
 
 ## Requests
 
-A request is something an agent asks a person during a turn, and waits on. This version has two kinds, `approval` and `question`. A later version adds a kind, such as a secret or a trust question, by growth.
+A request is something an agent asks a person during a turn, and waits on. This version has three kinds, `approval`, `question` and `trust`. A later version adds a kind, such as a secret, by growth.
 
 Only a person answers a request, and only through `sessions.answer`. The server never answers one itself, never gives one a default answer and never lets one time out: a turn waits for as long as it takes. A request ends without an answer only when its turn ends, or when the agent withdraws it.
 
@@ -367,6 +417,7 @@ Only a person answers a request, and only through `sessions.answer`. The server 
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `approval` | `title`: what the agent wants to do, such as "Run a command", 1 to 200 characters. `reason`: why it asks, as the agent gives it, 1 to 4,000 characters, or `null`. `subject`: what it is for, below. `choices`: 2 to 8 choices, in order, each with an `id` of 1 to 64 characters, a `label` of 1 to 100 characters and `allows`, a boolean. At least one choice allows and at least one denies. Choice ids are unique within the request.       |
 | `question` | `questions`: 1 to 8 questions. Each has `text`, 1 to 4,000 characters; `header`, 1 to 100 characters, or `null`; `options`, 0 to 16, each with a `label` of 1 to 200 characters, unique within the question, and a `description` of 1 to 4,000 characters or `null`; `multiple`, whether more than one option may be chosen; and `written`, whether the user may write their own answer. A question with no options has `written` set to `true`. |
+| `trust`    | `folder`: the project's folder, 1 to 4,096 characters. `why`: what trusting it allows, 1 to 4,000 characters, or `null`. Only the server asks it, never an agent.                                                                                                                                                                                                                                                                                |
 
 The `subject` of an approval has a `kind`:
 
@@ -386,7 +437,8 @@ A request is a `request` item on the session's timeline, with the fields in the 
 - `outcome` is `open`, `answered`, `dismissed` or `cancelled`. `answered` is a person's answer. `dismissed` is for a question the user dismissed. An approval is never dismissed: the user picks one of its choices, and a choice that denies is the way to refuse. `cancelled` is for a request whose turn ended before it was answered, or that the agent withdrew.
 - `choice` is present only on an answered approval: the chosen choice's `label` and `allows`.
 - `answers` is present only on an answered question: one entry per question, in order, each with `chosen`, the labels of the options chosen, and `written`, the written answer or `null`.
-- The schemas reject an `answered` approval without `choice`, an `answered` question without `answers`, `answers` whose count differs from the questions', `choice` or `answers` on any other outcome or kind, and a `dismissed` approval.
+- `trusted` is present only on an answered trust request: the person's answer. A trust request is never dismissed.
+- The schemas reject an `answered` approval without `choice`, an `answered` question without `answers`, `answers` whose count differs from the questions', `choice`, `answers` or `trusted` on any other outcome or kind, and a `dismissed` approval or trust request.
 - A client that meets an outcome or a kind it does not know shows the item as an unknown item, as [Unknown items](#unknown-items) says.
 - A session may have several open requests at once, at most 16, each its own item in the order they arrived. They may be answered in any order.
 - `src/examples.ts` has a `request` item of each kind with each outcome in `itemExamples`, and a `declined` tool.
@@ -395,12 +447,12 @@ A request is a `request` item on the session's timeline, with the fields in the 
 
 While a session is `needs-you`, its `request` field in the directory names its oldest open request, and is `null` otherwise:
 
-| Field  | Meaning                                                                                       |
-| ------ | --------------------------------------------------------------------------------------------- |
-| `id`   | The request's id.                                                                             |
-| `kind` | The request's kind, a string of 1 to 64 characters: `approval` or `question` in this version. |
-| `at`   | When it arrived, in milliseconds since the epoch.                                             |
-| `seq`  | The `seq` of its `request` item.                                                              |
+| Field  | Meaning                                                                                                |
+| ------ | ------------------------------------------------------------------------------------------------------ |
+| `id`   | The request's id.                                                                                      |
+| `kind` | The request's kind, a string of 1 to 64 characters: `approval`, `question` or `trust` in this version. |
+| `at`   | When it arrived, in milliseconds since the epoch.                                                      |
+| `seq`  | The `seq` of its `request` item.                                                                       |
 
 - The directory carries only this summary, never a request's details. A client reads the details from the `request` item. `timeline.fetch` with `before` set to one more than `seq` returns a page whose newest item is that item, so a client finds it with one request.
 - A client reads `kind` as an open set: a kind it does not know is a request it cannot show, and the session still needs the user. The field is absent from an older server, which a client reads as `null`.
@@ -414,6 +466,7 @@ While a session is `needs-you`, its `request` field in the directory names its o
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `approval`    | `choice`: the id of one of the request's choices, 1 to 64 characters.                                                                                                                      |
 | `question`    | `answers`: 1 to 8 entries, one per question, in order, each with `chosen`, 0 to 16 labels of 1 to 200 characters, and `written`, 1 to 10,000 characters, or `null`. Or `null`, to dismiss. |
+| `trust`       | `trusted`: a boolean.                                                                                                                                                                      |
 
 The server checks the answer against the request:
 
@@ -429,6 +482,7 @@ When the answer passes, the server closes the item with its outcome and what the
 | `invalid_params` | The params do not match the schema, or the answer does not fit the request, as above. The request stays open. |
 | `internal`       | The commit failed. Nothing changed, and nothing reached the agent.                                            |
 
+- A trust answer closes the request as `answered` with `trusted`, and does the same for every other open trust request of a session in the same project, in one commit with the project's new trust. See [Project trust](#project-trust).
 - Two clients answer the same request: the first to commit wins, and the other gets `request_closed`. The agent gets one answer.
 - An error's `message` never holds the answer, a label or written text.
 - A `sessions.stop` on a `needs-you` session cancels its open requests at once, so an answer sent after it gets `request_closed`.
@@ -443,6 +497,8 @@ When the answer passes, the server closes the item with its outcome and what the
 | The agent withdraws it                                                                               | `cancelled`                                                   | as above                                        |
 | The turn ends in any way: normally, failed, stopped, the agent's process exits, or too many requests | `cancelled`                                                   | as the turn's ending says                       |
 | The server stops or crashes while it is open                                                         | `cancelled` at the next start, with an `interrupted` turn end | `stopped`                                       |
+
+A trust request cancelled by a stop or by the turn ending leaves the project's trust as it was.
 
 A session holds at most 16 open requests. When the agent asks for a 17th, or asks something the server cannot show, the turn fails and its open requests are `cancelled`, so no agent waits on a request nobody can see.
 

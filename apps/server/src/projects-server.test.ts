@@ -319,7 +319,12 @@ describe("projects.add", () => {
 
     const reply = await client.call(2, "projects.add", { path: `${work}/./api/` });
     const project = resultOf(reply).project as Project;
-    expect(project).toEqual({ id: expect.any(String) as string, name: "api", path: folder });
+    expect(project).toEqual({
+      id: expect.any(String) as string,
+      name: "api",
+      path: folder,
+      trust: "ask",
+    });
     const change = client.messages.findIndex(
       (message) => message.type === "event" && message.name === "directory.changed",
     );
@@ -333,7 +338,12 @@ describe("projects.add", () => {
         previous: seq,
         seq: seq + 1,
         entities: [
-          { kind: "project", id: project.id, seq: seq + 1, data: { name: "api", path: folder } },
+          {
+            kind: "project",
+            id: project.id,
+            seq: seq + 1,
+            data: { name: "api", path: folder, trust: "ask" },
+          },
         ],
       },
     });
@@ -486,7 +496,7 @@ describe("projects.rename", () => {
           kind: "project",
           id: project.id,
           seq: seq + 1,
-          data: { name: "Payments", path: join(work, "api") },
+          data: { name: "Payments", path: join(work, "api"), trust: "ask" },
         },
       ],
     });
@@ -537,13 +547,14 @@ describe("a restart", () => {
     expect(reset).toBe(true);
     expect(entities.map((entity) => entity.kind)).toEqual([
       "machine",
+      "settings",
       "project",
       "project",
       "project",
     ]);
-    expect(entities.slice(1).map((entity) => ({ id: entity.id, ...entity.data }))).toEqual(added);
+    expect(entities.slice(2).map((entity) => ({ id: entity.id, ...entity.data }))).toEqual(added);
     // Each is a change with its own seq.
-    expect(entities.map((entity) => entity.seq)).toEqual([1, 2, 3, 4]);
+    expect(entities.map((entity) => entity.seq)).toEqual([1, 2, 3, 4, 5]);
   });
 });
 

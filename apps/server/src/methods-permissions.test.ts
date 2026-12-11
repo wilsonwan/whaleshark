@@ -1,0 +1,266 @@
+import type { Message, OfferedMode, ProjectTrust } from "@whaleshark/protocol";
+import { describe, expect, test } from "vite-plus/test";
+import type { AgentAdapter } from "./adapter.ts";
+import { Directory } from "./directory.ts";
+import { ExitError } from "./exit.ts";
+import { modesAdapter } from "./test-adapters.ts";
+import { memoryDatabase, setupConnection, setupHandlers } from "./test-connection.ts";
+import { everyMode, testAdapter } from "./test-sessions.ts";
+
+const projectId = "3b9e1f4a-62c8-4d0e-a7b5-8c1d2e3f4a5b";
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+function connected(options: { trust?: ProjectTrust; offered?: readonly OfferedMode[] } = {}) {
+  const db = memoryDatabase();
+  db.prepare("INSERT INTO projects (id, name, path, trust) VALUES (?, ?, ?, ?)").run(
+    projectId,
+    "api",
+    "/srv/api",
+    options.trust ?? "trusted",
+  );
+  const agent = testAdapter("test", options.offered ?? everyMode);
+  const checks = { count: 0 };
+  const adapter: AgentAdapter = {
+    ...agent.adapter,
+    check: async () => {
+      checks.count++;
+      return { state: "ready", version: null };
+    },
+  };
+  const directory = new Directory();
+  const logs: string[] = [];
+  const client = setupConnection({
+    directory,
+    handlers: setupHandlers({
+      db,
+      directory,
+      adapters: [adapter],
+      home: "/",
+      dataDir: "/nonexistent",
+      log: (line) => logs.push(line),
+    }),
+  });
+  client.hello();
+  let id = 1;
+  const call = async (method: string, params?: unknown): Promise<Message> => {
+    const request = id++;
+    client.request(request, method, params);
+    for (;;) {
+      await tick();
+      const reply = client.sent.find(
+        (message) => message.type === "reply" && message.id === request,
+      );
+      if (reply) return reply;
+    }
+  };
+  const start = async (mode?: string) => {
+    const reply = await call("sessions.start", {
+      project: projectId,
+      agent: "test",
+      ...(mode ? { mode } : {}),
+    });
+    return reply.type === "reply" ? (reply.result as { session: { id: string } })?.session.id : "";
+  };
+  return { call, start, directory, agent, checks, logs, db, client };
+}
+
+describe("sessions.start with a mode", () => {
+  test("a mode the agent does not offer is refused before the agent is checked", async () => {
+    const { call, checks } = connected({ offered: [{ mode: "ask", enforcedBy: "agent" }] });
+    expect(
+      await call("sessions.start", { project: projectId, agent: "test", mode: "full-access" }),
+    ).toMatchObject({ error: { code: "mode_unavailable" } });
+    expect(checks.count).toBe(0);
+    expect(
+      await call("sessions.start", { project: projectId, agent: "test", mode: "ask" }),
+    ).toMatchObject({ result: { session: { data: { mode: "ask" } } } });
+    expect(checks.count).toBe(1);
+  });
+
+  test("a mode off the ladder is refused by the schema", async () => {
+    const { call, directory } = connected();
+    const seq = directory.seq;
+    expect(
+      await call("sessions.start", { project: projectId, agent: "test", mode: "plan" }),
+    ).toMatchObject({ error: { code: "invalid_params" } });
+    expect(directory.seq).toBe(seq);
+  });
+});
+
+describe("agents.list", () => {
+  test("each agent lists its modes, and a mode its agent refused is gone", async () => {
+    const { call, start, agent } = connected();
+    const listed = async () => {
+      const reply = await call("agents.list");
+      return reply.type === "reply"
+        ? (
+            reply.result as { agents: { permissionModes: OfferedMode[] }[] }
+          ).agents[0]?.permissionModes.map((offer) => offer.mode)
+        : undefined;
+    };
+    expect(await listed()).toEqual(["ask", "accept-edits", "auto", "full-access"]);
+    const session = await start();
+    await call("sessions.send", { session, text: "go" });
+    await tick();
+    agent.manual.switches = true;
+    const refused = call("sessions.setMode", { session, mode: "auto" });
+    await tick();
+    agent.pending[0]?.settle({ outcome: "refused", text: "Auto needs another plan." });
+    expect(await refused).toMatchObject({
+      error: { code: "mode_unavailable", message: "Auto needs another plan." },
+    });
+    expect(await listed()).toEqual(["ask", "accept-edits", "full-access"]);
+  });
+});
+
+describe("settings.update", () => {
+  const settingsData = (directory: Directory) => directory.get("settings", "machine")?.data;
+
+  test("it changes the settings entity, with one directory change, and logs each setting", async () => {
+    const { call, directory, logs } = connected();
+    expect(settingsData(directory)).toEqual({
+      defaultPermissionMode: "full-access",
+      defaultProjectTrust: "ask",
+    });
+    const seq = directory.seq;
+    expect(await call("settings.update", { defaultPermissionMode: "accept-edits" })).toMatchObject({
+      result: {},
+    });
+    expect(settingsData(directory)).toEqual({
+      defaultPermissionMode: "accept-edits",
+      defaultProjectTrust: "ask",
+    });
+    expect(directory.seq).toBe(seq + 1);
+    expect(logs).toContain("Set the setting defaultPermissionMode to accept-edits");
+  });
+
+  test.each([
+    ["a mode off the ladder", { defaultPermissionMode: "plan" }],
+    ["an unknown name", { defaultColour: "blue" }],
+    [
+      "an unknown name beside a good value",
+      { defaultPermissionMode: "ask", defaultColour: "blue" },
+    ],
+    [
+      "a good value beside a bad one",
+      { defaultPermissionMode: "ask", defaultProjectTrust: "never" },
+    ],
+    ["nothing", {}],
+  ])("%s gives invalid_params, and nothing changes", async (_, params) => {
+    const { call, directory, db } = connected();
+    const seq = directory.seq;
+    expect(await call("settings.update", params)).toMatchObject({
+      error: { code: "invalid_params" },
+    });
+    expect(directory.seq).toBe(seq);
+    expect(db.prepare("SELECT count(*) AS n FROM settings").get()).toEqual({ n: 0 });
+  });
+
+  test("a new project and a new session take the defaults as they are then", async () => {
+    const first = connected();
+    expect(await first.call("projects.add", { path: "/" })).toMatchObject({
+      result: { project: { trust: "ask" } },
+    });
+    const before = await first.start();
+    expect(first.directory.get("session", before)?.data.mode).toBe("full-access");
+
+    const { call, start, directory } = connected();
+    await call("settings.update", {
+      defaultPermissionMode: "accept-edits",
+      defaultProjectTrust: "untrusted",
+    });
+    const added = await call("projects.add", { path: "/" });
+    expect(added).toMatchObject({ result: { project: { trust: "untrusted" } } });
+    const session = await start();
+    expect(directory.get("session", session)?.data.mode).toBe("accept-edits");
+  });
+
+  test("changing the default mode leaves the sessions that exist in their modes", async () => {
+    const { call, start, directory } = connected();
+    const session = await start();
+    await call("settings.update", { defaultPermissionMode: "ask" });
+    expect(directory.get("session", session)?.data.mode).toBe("full-access");
+  });
+});
+
+describe("projects.setTrust", () => {
+  const trustOf = (directory: Directory) => directory.get("project", projectId)?.data.trust;
+
+  test("it changes the project's trust as one directory change", async () => {
+    const { call, directory } = connected({ trust: "ask" });
+    const seq = directory.seq;
+    expect(await call("projects.setTrust", { project: projectId, trust: "trusted" })).toMatchObject(
+      {
+        result: {},
+      },
+    );
+    expect(trustOf(directory)).toBe("trusted");
+    expect(directory.seq).toBe(seq + 1);
+  });
+
+  test("a project that does not exist is not_found, and a value off the list is invalid_params", async () => {
+    const { call } = connected();
+    expect(await call("projects.setTrust", { project: "nope", trust: "trusted" })).toMatchObject({
+      error: { code: "not_found" },
+    });
+    expect(await call("projects.setTrust", { project: projectId, trust: "maybe" })).toMatchObject({
+      error: { code: "invalid_params" },
+    });
+  });
+
+  test("a new trust closes the idle agents of the project, and the same trust closes nothing", async () => {
+    const { call, start, agent, directory } = connected({ trust: "trusted" });
+    const session = await start();
+    await call("sessions.send", { session, text: "go" });
+    await tick();
+    agent.report({ type: "turn-ended", outcome: "done" });
+    const seq = directory.seq;
+    await call("projects.setTrust", { project: projectId, trust: "trusted" });
+    expect(directory.seq).toBe(seq);
+    expect(agent.opened[0]?.closes).toBe(0);
+    await call("projects.setTrust", { project: projectId, trust: "untrusted" });
+    expect(agent.opened[0]?.closes).toBe(1);
+  });
+});
+
+describe("building the handlers", () => {
+  test("the settings come after the machine and before the projects and the sessions", () => {
+    const db = memoryDatabase();
+    db.prepare("INSERT INTO projects (id, name, path) VALUES (?, ?, ?)").run(
+      projectId,
+      "api",
+      "/srv/api",
+    );
+    db.prepare(
+      "INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq) VALUES (?, ?, 'test', '', 'idle', 1, 1, 0)",
+    ).run("session-1", projectId);
+    const directory = new Directory();
+    directory.put({ kind: "machine", id: "m1", data: { name: "workstation" } });
+    setupHandlers({ db, directory, adapters: [testAdapter().adapter] });
+    const { result } = directory.subscribe(undefined, () => {});
+    expect(result.entities.map((entity) => entity.kind)).toEqual([
+      "machine",
+      "settings",
+      "project",
+      "session",
+    ]);
+    expect(result.entities[1]).toMatchObject({ id: "machine" });
+    expect(result.entities[3]).toMatchObject({ data: { mode: "full-access" } });
+    expect(result.entities[2]).toMatchObject({ data: { trust: "ask" } });
+  });
+
+  test("an agent that offers no mode stops the server from starting, and puts nothing in the directory", () => {
+    const directory = new Directory();
+    expect(() => setupHandlers({ directory, adapters: [modesAdapter("none", [])] })).toThrow(
+      ExitError,
+    );
+    expect(directory.seq).toBe(0);
+  });
+
+  test("an agent that offers auto enforced by the app stops the server from starting", () => {
+    expect(() =>
+      setupHandlers({ adapters: [modesAdapter("app", [{ mode: "auto", enforcedBy: "app" }])] }),
+    ).toThrow("The agent app offers the mode auto enforced by the app");
+  });
+});
