@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { defaultDataDir, serverArgs, socketPathFor } from "../apps/server/src/paths.ts";
 import { ServiceManager, unitPath, type ServiceContext } from "../apps/server/src/service.ts";
-import { socketAnswers } from "../apps/server/src/socket.ts";
+import { checkServer } from "../apps/server/src/check.ts";
 import { unitName } from "../apps/server/src/unit.ts";
 
 /**
@@ -110,6 +110,11 @@ export async function checkUserService(
       cli("uninstall");
     }
   }
+}
+
+/** Whether a server exchanges hellos and answers `ping` on the socket. */
+async function socketAnswers(path: string): Promise<boolean> {
+  return (await checkServer(path)).kind === "answers";
 }
 
 function expectEqual(actual: unknown, expected: unknown, what: string): void {

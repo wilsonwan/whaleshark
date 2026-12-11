@@ -1,0 +1,317 @@
+import {
+  byeReason,
+  compatible,
+  describeIssue,
+  encodeMessage,
+  errorCode,
+  featuresInUse,
+  isMethodName,
+  MessageReader,
+  methods,
+  preamble,
+  protocolMajor,
+  supportedFeatures,
+  type Hello,
+  type Message,
+  type ReplyError,
+  type Request,
+} from "@whaleshark/protocol";
+import { quote } from "./log.ts";
+import { handlers } from "./methods.ts";
+
+/** How long a client has, from the moment it connects, to send its preamble and a valid hello. */
+export const helloTimeoutMs = 30_000;
+
+/** Where a connection writes, and how it closes, so that its logic runs without a socket. */
+export interface ConnectionIo {
+  write(bytes: Uint8Array): void;
+  /** Ends the connection after what was written so far. Called once. */
+  close(): void;
+}
+
+/** The timers a connection uses, so that tests can give a fake clock. */
+export interface Clock {
+  setTimeout(callback: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+export const systemClock: Clock = {
+  setTimeout: (callback, ms) => setTimeout(callback, ms),
+  clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
+export interface ConnectionOptions {
+  io: ConnectionIo;
+  /** The program and its version, for the hello. */
+  app: { name: string; version: string };
+  log: (line: string) => void;
+  clock?: Clock;
+}
+
+/**
+ * The server's side of one connection, apart from the socket: the hello, the method table and
+ * the rules for what a client sends. It is fed the bytes that arrive and writes through `io`.
+ */
+export class ServerConnection {
+  #io: ConnectionIo;
+  #log: (line: string) => void;
+  #clock: Clock;
+  #hello: Hello;
+  #reader = new MessageReader();
+  #state: "new" | "hello" | "open" | "closed" = "new";
+  #peer: Hello | undefined;
+  #features: string[] = [];
+  #helloTimer: unknown;
+  #failed = false;
+
+  constructor(options: ConnectionOptions) {
+    this.#io = options.io;
+    this.#log = options.log;
+    this.#clock = options.clock ?? systemClock;
+    this.#hello = {
+      type: "hello",
+      protocol: protocolMajor,
+      features: [...supportedFeatures],
+      app: { name: options.app.name, version: options.app.version },
+    };
+  }
+
+  /** Waiting for the client's hello, open after it, or closed. */
+  get state(): "new" | "hello" | "open" | "closed" {
+    return this.#state;
+  }
+
+  /** The feature flags in use, once the client's hello is accepted. */
+  get features(): readonly string[] {
+    return this.#features;
+  }
+
+  /** Bytes received and not yet read: at most one incomplete frame between reads. */
+  get bufferedBytes(): number {
+    return this.#reader.bufferedBytes;
+  }
+
+  /** Sends the preamble and the hello, and starts the time limit for the client's hello. */
+  open(): void {
+    if (this.#state !== "new") return;
+    this.#state = "hello";
+    this.#sendHello();
+    this.#helloTimer = this.#clock.setTimeout(() => {
+      if (this.#state !== "hello") return;
+      this.#closeWithBye(
+        byeReason.helloTimeout,
+        `No valid hello arrived within ${helloTimeoutMs / 1000} seconds`,
+      );
+    }, helloTimeoutMs);
+  }
+
+  /** Sends the preamble, the hello and `bye` with `busy`, then closes. */
+  refuseBusy(maxConnections: number): void {
+    if (this.#state !== "new") return;
+    this.#state = "hello";
+    this.#sendHello();
+    this.#closeWithBye(byeReason.busy, `The server already has ${maxConnections} connections`);
+  }
+
+  /**
+   * Feeds bytes that arrived from the client. Whatever goes wrong while they are handled ends this
+   * connection only: no exception leaves it.
+   */
+  receive(bytes: Uint8Array): void {
+    if (this.#state === "closed" || this.#state === "new") return;
+    try {
+      this.#reader.push(bytes);
+      for (;;) {
+        if (this.#isClosed()) return;
+        const result = this.#reader.next();
+        if (result === undefined) return;
+        if (result.kind === "no_preamble") return this.#close();
+        if (result.kind === "protocol_error") return this.#protocolError(result.problem);
+        this.#handle(result.message);
+      }
+    } catch {
+      this.#fail("handling what the client sent failed");
+    }
+  }
+
+  /**
+   * Stops the connection because the server stops: a client that has had its hello gets `bye`
+   * with `stopping` when `canWrite` says it can take it. The caller closes the socket.
+   */
+  stop(canWrite: boolean): void {
+    if (this.#state === "open" && canWrite) {
+      this.#send({ type: "bye", reason: byeReason.stopping, message: "The server is stopping" });
+    }
+    this.#closed();
+  }
+
+  /** Tells the connection that its socket closed, normally or not. */
+  closed(): void {
+    this.#closed();
+  }
+
+  // A method, so that the state is read again after a message was handled.
+  #isClosed(): boolean {
+    return this.#state === "closed";
+  }
+
+  #sendHello(): void {
+    if (this.#write(preamble)) this.#send(this.#hello);
+  }
+
+  #handle(message: Message): void {
+    if (this.#state === "hello") {
+      if (message.type !== "hello") {
+        return this.#protocolError(`a ${message.type} message came before the client's hello`);
+      }
+      this.#peer = message;
+      if (!compatible(this.#hello, message)) {
+        this.#log(
+          `Closed a connection (${byeReason.incompatible}): this server speaks protocol ${protocolMajor}${this.#peerText()}`,
+        );
+        return this.#closeWithBye(
+          byeReason.incompatible,
+          `The server speaks protocol ${protocolMajor}, and this client speaks protocol ${message.protocol}`,
+        );
+      }
+      this.#clock.clearTimeout(this.#helloTimer);
+      this.#state = "open";
+      this.#reader.helloAccepted();
+      this.#features = featuresInUse(this.#hello, message);
+      return;
+    }
+    switch (message.type) {
+      case "hello":
+        return this.#protocolError("the client sent a second hello");
+      case "request":
+        return this.#request(message);
+      case "bye":
+        return this.#close();
+      case "reply":
+      case "event":
+        // A later version may define requests from the server, which a newer client answers.
+        return;
+    }
+  }
+
+  #request(request: Request): void {
+    const { id, method } = request;
+    if (!isMethodName(method)) {
+      return this.#replyError(id, {
+        code: errorCode.unknownMethod,
+        message: `The server has no method called ${quote(method, 64)}`,
+      });
+    }
+    const params = methods[method].params.safeParse(request.params ?? {});
+    if (!params.success) {
+      return this.#replyError(id, {
+        code: errorCode.invalidParams,
+        message: `Invalid params for ${method} at ${describeIssue(params.error, "params")}`,
+      });
+    }
+    const failed = () => {
+      this.#log(`The method ${method} failed`);
+      this.#replyError(id, {
+        code: errorCode.internal,
+        message: `The method ${method} failed in the server`,
+      });
+    };
+    const handler = handlers[method] as (params: unknown) => unknown;
+    let result: unknown;
+    try {
+      result = handler(params.data);
+    } catch {
+      return failed();
+    }
+    if (result instanceof Promise) {
+      result.then((value: unknown) => this.#replyResult(id, value, failed), failed);
+    } else {
+      this.#replyResult(id, result, failed);
+    }
+  }
+
+  #replyResult(id: number, result: unknown, failed: () => void): void {
+    if (this.#state !== "open") return;
+    let bytes: Uint8Array;
+    try {
+      bytes = encodeMessage({ type: "reply", id, result: result as Record<string, unknown> });
+    } catch {
+      // A result that cannot be encoded, such as one over the frame limit, is a failed method.
+      return failed();
+    }
+    this.#write(bytes);
+  }
+
+  #replyError(id: number, error: ReplyError): void {
+    if (this.#state !== "open") return;
+    this.#send({ type: "reply", id, error });
+  }
+
+  #protocolError(problem: string): void {
+    this.#log(`Closed a connection (${byeReason.protocolError}): ${problem}${this.#peerText()}`);
+    this.#closeWithBye(byeReason.protocolError, `The server could not read the client: ${problem}`);
+  }
+
+  /** The peer's app and protocol for a log line, quoted so that they cannot forge a line. */
+  #peerText(): string {
+    const peer = this.#peer;
+    if (!peer) return "";
+    return `; the client is ${quote(peer.app.name)} version ${quote(peer.app.version)} on protocol ${peer.protocol}`;
+  }
+
+  /** Encodes and writes a message. A message that cannot be sent ends this connection only. */
+  #send(message: Message): boolean {
+    let bytes: Uint8Array;
+    try {
+      bytes = encodeMessage(message);
+    } catch {
+      this.#fail("a message to the client could not be encoded");
+      return false;
+    }
+    return this.#write(bytes);
+  }
+
+  #write(bytes: Uint8Array): boolean {
+    if (this.#failed) return false;
+    try {
+      this.#io.write(bytes);
+      return true;
+    } catch {
+      this.#fail("writing to the client failed");
+      return false;
+    }
+  }
+
+  /** Ends the connection after a failure of its own, and logs one line. */
+  #fail(problem: string): void {
+    if (this.#failed) return;
+    this.#failed = true;
+    this.#log(`Closed a connection: ${problem}${this.#peerText()}`);
+    this.#closed();
+    try {
+      this.#io.close();
+    } catch {
+      // The connection is gone either way.
+    }
+  }
+
+  #closeWithBye(reason: string, message: string): void {
+    this.#send({ type: "bye", reason, message });
+    this.#close();
+  }
+
+  #close(): void {
+    if (this.#state === "closed") return;
+    this.#closed();
+    try {
+      this.#io.close();
+    } catch {
+      // The connection is gone either way.
+    }
+  }
+
+  #closed(): void {
+    this.#state = "closed";
+    this.#clock.clearTimeout(this.#helloTimer);
+  }
+}

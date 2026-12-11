@@ -1,5 +1,7 @@
 import { unlinkSync } from "node:fs";
 import { join } from "node:path";
+import { serverApp } from "./app.ts";
+import { ConnectionPool } from "./connections.ts";
 import { prepareDataDir } from "./data-dir.ts";
 import { ExitError, exitCode } from "./exit.ts";
 import { acquireLock } from "./lock.ts";
@@ -68,7 +70,8 @@ async function start(dataDir: string): Promise<Running> {
   if (uid === undefined) throw new Error("The server runs only on Linux");
   const lock = await acquireLock(uid, realDataDir);
   await clearStaleSocket(socketPath, realDataDir);
-  const listener = await listen(socketPath);
+  const pool = new ConnectionPool({ app: serverApp, log });
+  const listener = await listen(socketPath, (socket) => pool.accept(socket));
   log(`Listening on ${socketPath}`);
 
   const isOurs = () => sameFile(socketIdentity(socketPath), listener.identity);
@@ -92,7 +95,7 @@ async function start(dataDir: string): Promise<Running> {
       stopping = true;
       log(`Stopping after ${signal}`);
       clearInterval(watch);
-      stopListener(listener, socketPath, isOurs);
+      stopListener(listener, pool, socketPath, isOurs);
       lock.close();
       log("Stopped");
       process.exit(exitCode.stopped);
@@ -101,18 +104,23 @@ async function start(dataDir: string): Promise<Running> {
 }
 
 /**
- * Stops accepting connections, closes every open one and removes the socket file if it is still
- * the one this server created. It all runs in one turn of the event loop, so no connection is
- * accepted once it begins.
+ * Stops accepting connections, says `bye` to every client that can take it, closes every open
+ * connection and removes the socket file if it is still the one this server created. It all runs
+ * in one turn of the event loop, so no connection is accepted once it begins.
  */
-function stopListener(listener: Listener, socketPath: string, isOurs: () => boolean): void {
+function stopListener(
+  listener: Listener,
+  pool: ConnectionPool,
+  socketPath: string,
+  isOurs: () => boolean,
+): void {
   let ours = false;
   try {
     ours = isOurs();
   } catch (error) {
     log(`Cannot check the socket file ${socketPath}: ${String(error)}`);
   }
-  for (const connection of listener.connections) connection.destroy();
+  pool.stop();
   if (!ours) {
     log(
       `The socket file ${socketPath} is no longer the one this server created, so it is left alone`,

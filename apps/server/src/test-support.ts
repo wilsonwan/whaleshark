@@ -1,9 +1,17 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
-import { connect, type Socket } from "node:net";
+import { connect, createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  encodeMessage,
+  MessageReader,
+  preamble,
+  protocolMajor,
+  type Hello,
+  type Message,
+} from "@whaleshark/protocol";
 import { serverArgs } from "./paths.ts";
 
 /**
@@ -179,4 +187,160 @@ export function connectClient(path: string): Promise<Socket> {
 export async function temporaryFolder(): Promise<{ path: string; remove: () => Promise<void> }> {
   const path = await mkdtemp(join(tmpdir(), "ws-"));
   return { path, remove: () => rm(path, { recursive: true, force: true }) };
+}
+
+/** The hello a test client sends, with the protocol major it is given. */
+export function clientHello(protocol = protocolMajor): Hello {
+  return { type: "hello", protocol, features: [], app: { name: "test-client", version: "1.0.0" } };
+}
+
+/** A ping request with the given id. */
+export function ping(id: number): Uint8Array {
+  return encodeMessage({ type: "request", id, method: "ping", params: {} });
+}
+
+/**
+ * A client that speaks the protocol by hand, for tests that send raw bytes. It reads what the
+ * server sends with the package's reader and records every message.
+ */
+export class RawClient {
+  readonly socket: Socket;
+  readonly messages: Message[] = [];
+  /** Every byte received, in order. */
+  readonly bytes: Buffer[] = [];
+  /** Resolves when the connection has closed. */
+  readonly closed: Promise<void>;
+  #reader = new MessageReader();
+  #listeners = new Set<() => void>();
+  #isClosed = false;
+
+  constructor(socket: Socket, read = true) {
+    this.socket = socket;
+    this.#reader.helloAccepted();
+    socket.on("error", () => {});
+    this.closed = new Promise((resolve) =>
+      socket.once("close", () => {
+        this.#isClosed = true;
+        resolve();
+        this.#notify();
+      }),
+    );
+    if (read) this.read();
+  }
+
+  static async connect(path: string, read = true): Promise<RawClient> {
+    return new RawClient(await connectClient(path), read);
+  }
+
+  /** Starts reading what the server sends. */
+  read(): void {
+    this.socket.on("data", (chunk: Buffer) => {
+      this.bytes.push(chunk);
+      this.#reader.push(chunk);
+      for (let result = this.#reader.next(); result; result = this.#reader.next()) {
+        if (result.kind !== "message")
+          throw new Error(`The server broke the stream: ${result.kind}`);
+        this.messages.push(result.message);
+      }
+      this.#notify();
+    });
+  }
+
+  get isClosed(): boolean {
+    return this.#isClosed;
+  }
+
+  write(...parts: Uint8Array[]): void {
+    for (const part of parts) this.socket.write(part);
+  }
+
+  /** Sends the preamble and a hello. */
+  hello(protocol = protocolMajor): void {
+    this.write(preamble, encodeMessage(clientHello(protocol)));
+  }
+
+  /** Waits until a message matches, and returns it. */
+  waitFor(match: (message: Message) => boolean, timeoutMs = 5000): Promise<Message> {
+    return this.#until(() => this.messages.find(match), timeoutMs, "a matching message");
+  }
+
+  /** Waits for the reply to a request. */
+  reply(id: number, timeoutMs = 5000): Promise<Message> {
+    return this.waitFor((message) => message.type === "reply" && message.id === id, timeoutMs);
+  }
+
+  /** Waits until the connection closes, and returns every message received. */
+  async waitForClose(timeoutMs = 5000): Promise<Message[]> {
+    await withTimeout(this.closed, timeoutMs, "the connection to close");
+    return this.messages;
+  }
+
+  #until<T>(check: () => T | undefined, timeoutMs: number, what: string): Promise<T> {
+    return new Promise((resolve, reject) => {
+      const run = () => {
+        const value = check();
+        if (value !== undefined) finish(value);
+        else if (this.#isClosed)
+          finish(undefined, new Error(`The connection closed before ${what}`));
+      };
+      const finish = (value: T | undefined, error?: Error) => {
+        clearTimeout(timer);
+        this.#listeners.delete(run);
+        if (error) reject(error);
+        else resolve(value as T);
+      };
+      const timer = setTimeout(
+        () => finish(undefined, new Error(`Timed out waiting for ${what}`)),
+        timeoutMs,
+      );
+      this.#listeners.add(run);
+      run();
+    });
+  }
+
+  #notify(): void {
+    for (const listener of this.#listeners) listener();
+  }
+
+  destroy(): void {
+    this.socket.destroy();
+  }
+}
+
+/**
+ * A fake server on a socket path that speaks the protocol with the given major version: it sends
+ * its hello, answers `ping` and, on a different major, sends `bye` with `incompatible`.
+ */
+export async function listenFakeServer(
+  path: string,
+  protocol: number,
+  version = "9.9.9",
+): Promise<Server> {
+  const server = createServer((socket) => {
+    socket.on("error", () => {});
+    const hello: Hello = { type: "hello", protocol, features: [], app: { name: "fake", version } };
+    socket.write(concatBytes(preamble, encodeMessage(hello)));
+    const reader = new MessageReader();
+    socket.on("data", (chunk: Buffer) => {
+      reader.push(chunk);
+      for (let result = reader.next(); result; result = reader.next()) {
+        if (result.kind !== "message") return socket.destroy();
+        const message = result.message;
+        if (message.type === "hello" && message.protocol !== protocol) {
+          socket.end(encodeMessage({ type: "bye", reason: "incompatible", message: "No" }));
+          return;
+        }
+        if (message.type === "hello") reader.helloAccepted();
+        if (message.type === "request") {
+          socket.write(encodeMessage({ type: "reply", id: message.id, result: {} }));
+        }
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(path, resolve));
+  return server;
+}
+
+export function concatBytes(...parts: Uint8Array[]): Buffer {
+  return Buffer.concat(parts);
 }

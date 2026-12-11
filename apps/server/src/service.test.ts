@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
 import { install, status, uninstall, unitPath, type ServiceContext } from "./service.ts";
-import { temporaryFolder } from "./test-support.ts";
+import { listenFakeServer, temporaryFolder } from "./test-support.ts";
 import { unitText } from "./unit.ts";
 
 /**
@@ -237,12 +237,10 @@ describe("status", () => {
     server = undefined;
   });
 
-  async function listen() {
+  /** Listens with a fake server that speaks the protocol with the given major version. */
+  async function listen(protocol = 1) {
     mkdirSync(dataDir(), { recursive: true, mode: 0o700 });
-    server = createServer((connection) => connection.destroy());
-    await new Promise<void>((resolve) =>
-      server?.listen(join(dataDir(), "server.sock"), () => resolve()),
-    );
+    server = await listenFakeServer(join(dataDir(), "server.sock"), protocol);
   }
 
   test("reports each state and exits with 0 when a server answers", async () => {
@@ -260,7 +258,31 @@ describe("status", () => {
       "Starts with the machine: yes",
       `Socket: ${join(dataDir(), "server.sock")}`,
       "Server answers: yes",
+      "Server version: 9.9.9",
+      "Server protocol: 1",
     ]);
+  });
+
+  test("reports an incompatible server with both protocols and exits with 1", async () => {
+    await listen(2);
+    expect(await status(context, dataDir())).toBe(1);
+    expect(out.slice(-4)).toEqual([
+      `Socket: ${join(dataDir(), "server.sock")}`,
+      "Server answers: no, the server is incompatible",
+      "Server version: 9.9.9",
+      "Server protocol: 2, and this command speaks protocol 1",
+    ]);
+  });
+
+  test("a socket that accepts and says nothing does not count as answering", async () => {
+    mkdirSync(dataDir(), { recursive: true, mode: 0o700 });
+    // It reads and discards, so that it sees the client close.
+    server = createServer((connection) => connection.resume());
+    await new Promise<void>((resolve) => server?.listen(join(dataDir(), "server.sock"), resolve));
+    const startedAt = Date.now();
+    expect(await status(context, dataDir())).toBe(1);
+    expect(Date.now() - startedAt).toBeLessThan(4000);
+    expect(out.at(-1)).toBe("Server answers: no");
   });
 
   test("reports a missing service and exits with 1 when nothing answers", async () => {
@@ -294,6 +316,8 @@ describe("status", () => {
     expect(out.slice(4)).toEqual([
       `Socket: ${join(dataDir(), "server.sock")}`,
       "Server answers: yes",
+      "Server version: 9.9.9",
+      "Server protocol: 1",
     ]);
     expect(takeCalls()).toEqual(["systemctl --user show --property=Version"]);
   });

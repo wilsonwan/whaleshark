@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -14,11 +13,13 @@ import {
 } from "node:fs";
 import { connect, createServer } from "node:net";
 import { join } from "node:path";
+import { encodeFrame, encodeMessage, preamble } from "@whaleshark/protocol";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { maxSocketPathBytes } from "./paths.ts";
 import {
+  clientHello,
+  concatBytes,
   connectClient,
-  isolatedEnvironment,
   removeIsolatedEnvironment,
   killStartedServers,
   startListening,
@@ -286,7 +287,11 @@ describe("stop", () => {
       const closed = Promise.all(
         clients.map((client) => new Promise<void>((resolve) => client.once("close", resolve))),
       );
-      for (const client of clients) client.on("error", () => {});
+      for (const client of clients) {
+        client.on("error", () => {});
+        // Read and discard the server's hello, so that each client sees its connection close.
+        client.resume();
+      }
       const startedAt = Date.now();
       server.child.kill(signal);
       const { code } = await exitOf(server, 5000);
@@ -303,25 +308,7 @@ describe("stop", () => {
 });
 
 describe("connections", () => {
-  test("a client that sends data gets nothing back and stays connected", async () => {
-    const dataDir = join(root, "data");
-    const socketPath = join(dataDir, "server.sock");
-    const server = await startListening(dataDir);
-    const client = await connectClient(socketPath);
-    let received = 0;
-    let closed = false;
-    client.on("data", (chunk: Buffer) => (received += chunk.length));
-    client.on("close", () => (closed = true));
-    client.write(Buffer.alloc(1024 * 1024, 1));
-    client.write("hello\n");
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    expect(received).toBe(0);
-    expect(closed).toBe(false);
-    client.destroy();
-    await stop(server);
-  });
-
-  test("a large amount of data does not grow the server's memory", async () => {
+  test("a large amount of data after the hello does not grow the server's memory", async () => {
     const dataDir = join(root, "data");
     const server = await startListening(dataDir);
     const rss = () => {
@@ -331,10 +318,12 @@ describe("connections", () => {
       return Number(match?.[1]) * 1024;
     };
     const client = await connectClient(join(dataDir, "server.sock"));
-    const chunk = Buffer.alloc(1024 * 1024, 7);
+    client.write(concatBytes(preamble, encodeMessage(clientHello())));
+    // Frames of a kind the server does not know are read and skipped.
+    const frame = encodeFrame(0x02, new Uint8Array(1024 * 1024 - 1).fill(7));
     const send = async (megabytes: number) => {
       for (let sent = 0; sent < megabytes; sent++) {
-        if (!client.write(chunk)) await new Promise((resolve) => client.once("drain", resolve));
+        if (!client.write(frame)) await new Promise((resolve) => client.once("drain", resolve));
       }
     };
     // The first data warms up the heap. After that, more data must not grow it.
@@ -345,29 +334,6 @@ describe("connections", () => {
     expect(rss() - warm).toBeLessThan(32 * 1024 * 1024);
     await stop(server);
   }, 30_000);
-
-  test("a client killed while connected does not stop the server, and nothing is logged", async () => {
-    const dataDir = join(root, "data");
-    const socketPath = join(dataDir, "server.sock");
-    const server = await startListening(dataDir);
-    const logged = server.stderr();
-    const client = spawn(
-      process.execPath,
-      [
-        "-e",
-        `const s = require("node:net").connect(${JSON.stringify(socketPath)}, () => { s.write("x".repeat(65536)); console.log("connected"); });`,
-      ],
-      { env: isolatedEnvironment(), stdio: ["ignore", "pipe", "ignore"] },
-    );
-    await new Promise((resolve) => client.stdout.once("data", resolve));
-    client.kill("SIGKILL");
-    await new Promise((resolve) => client.once("exit", resolve));
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    (await connectClient(socketPath)).destroy();
-    expect(server.child.exitCode).toBeNull();
-    expect(server.stderr()).toBe(logged);
-    await stop(server);
-  });
 });
 
 describe("socket removed", () => {

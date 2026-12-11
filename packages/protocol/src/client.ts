@@ -1,0 +1,310 @@
+import { preamble } from "./frame.ts";
+import {
+  byeReason,
+  describeIssue,
+  encodeMessage,
+  type Bye,
+  type Hello,
+  type Message,
+} from "./messages.ts";
+import {
+  events,
+  eventDataSchema,
+  methods,
+  type MethodName,
+  type Params,
+  type Result,
+} from "./methods.ts";
+import { MessageReader } from "./reader.ts";
+import { compatible, featuresInUse, protocolMajor, supportedFeatures } from "./version.ts";
+
+/** How a connection ended. */
+export type ConnectionEnd =
+  /** The server's major version differs from this side's. */
+  | { kind: "incompatible"; serverHello: Hello }
+  /** The server sent `bye`, with a reason this side may not know. */
+  | { kind: "bye"; bye: Bye }
+  /** The server broke the rules of the stream or the envelope. This side sent `bye` and closed. */
+  | { kind: "protocol_error"; problem: string }
+  /** The stream ended without a `bye`, or this side closed it. */
+  | { kind: "closed" };
+
+/** Why a call failed. */
+export type CallFailure =
+  /** The server replied with an error. Its code may be one this side does not know. */
+  | { kind: "error"; code: string; message: string }
+  /** The server's result does not match the method's result schema. */
+  | { kind: "invalid_result"; problem: string }
+  /** The connection ended before the reply. */
+  | { kind: "ended"; end: ConnectionEnd };
+
+export class CallError extends Error {
+  readonly failure: CallFailure;
+
+  constructor(failure: CallFailure) {
+    super(describeFailure(failure));
+    this.name = "CallError";
+    this.failure = failure;
+  }
+}
+
+/** A sentence for people about why a call failed. */
+export function describeFailure(failure: CallFailure): string {
+  switch (failure.kind) {
+    case "error":
+      return failure.message;
+    case "invalid_result":
+      return `The server's result is invalid: ${failure.problem}`;
+    case "ended":
+      return describeEnd(failure.end);
+  }
+}
+
+/** A sentence for people about how a connection ended. */
+export function describeEnd(end: ConnectionEnd): string {
+  switch (end.kind) {
+    case "incompatible":
+      return `The server speaks protocol ${end.serverHello.protocol}, and this program speaks protocol ${protocolMajor}`;
+    case "bye":
+      return end.bye.message;
+    case "protocol_error":
+      return `The server broke the protocol: ${end.problem}`;
+    case "closed":
+      return "The connection closed";
+  }
+}
+
+/** An event of a name this side knows, with its data parsed. This version knows none. */
+export type KnownEvent = {
+  [N in keyof typeof events]: { name: N; data: unknown };
+}[keyof typeof events];
+
+export interface ClientOptions {
+  /** Writes bytes to the carrier, in order. */
+  write(bytes: Uint8Array): void;
+  /** Closes the carrier. Called once, after the last write. */
+  close(): void;
+  /** The program and its version, for the hello. */
+  app: { name: string; version: string };
+  /** Reports an event this side knows. Events of other names are ignored. */
+  onEvent?(event: KnownEvent): void;
+  /** Reports how the connection ended. Called once. */
+  onEnd?(end: ConnectionEnd): void;
+}
+
+interface PendingCall {
+  method: MethodName;
+  resolve(result: Record<string, unknown>): void;
+  reject(error: CallError): void;
+}
+
+/**
+ * The client side of a connection, on any byte carrier. It writes through the function it is
+ * given and is fed the bytes that arrive. It holds no timers and no socket: a caller that wants a
+ * time limit sets one, and closes the connection when it runs out.
+ *
+ * `open` sends the preamble and the hello at once. `ready` resolves with the server's hello once
+ * it is accepted, and rejects with how the connection ended if it is not. Calls can be made
+ * before that: they are sent at once, and fail when the connection ends.
+ */
+export class ClientConnection {
+  /** This side's hello. */
+  readonly hello: Hello;
+  /** Resolves with the server's hello once it is accepted. Rejects with a CallError otherwise. */
+  readonly ready: Promise<Hello>;
+  /** Resolves with how the connection ended. */
+  readonly ended: Promise<ConnectionEnd>;
+
+  #options: ClientOptions;
+  #reader = new MessageReader();
+  #pending = new Map<number, PendingCall>();
+  #nextId = 1;
+  #opened = false;
+  #serverHello: Hello | undefined;
+  #features: string[] = [];
+  #end: ConnectionEnd | undefined;
+  #resolveReady!: (hello: Hello) => void;
+  #rejectReady!: (error: CallError) => void;
+  #resolveEnded!: (end: ConnectionEnd) => void;
+
+  constructor(options: ClientOptions) {
+    this.#options = options;
+    this.hello = {
+      type: "hello",
+      protocol: protocolMajor,
+      features: [...supportedFeatures],
+      app: { name: options.app.name, version: options.app.version },
+    };
+    this.ready = new Promise<Hello>((resolve, reject) => {
+      this.#resolveReady = resolve;
+      this.#rejectReady = reject;
+    });
+    // A caller that only awaits `ended` or a call must not see an unhandled rejection.
+    this.ready.catch(() => {});
+    this.ended = new Promise((resolve) => (this.#resolveEnded = resolve));
+  }
+
+  /** The server's hello, once received. */
+  get serverHello(): Hello | undefined {
+    return this.#serverHello;
+  }
+
+  /** The feature flags in use, once the server's hello is accepted. */
+  get features(): readonly string[] {
+    return this.#features;
+  }
+
+  /** How the connection ended, once it has. */
+  get end(): ConnectionEnd | undefined {
+    return this.#end;
+  }
+
+  /** Sends the preamble and the hello. */
+  open(): void {
+    if (this.#opened) throw new Error("The connection is already open");
+    this.#opened = true;
+    this.#options.write(preamble);
+    this.#send(this.hello);
+  }
+
+  /** Calls a method and resolves with its result, or rejects with a CallError. */
+  call<M extends MethodName>(method: M, params: Params<M> = {} as Params<M>): Promise<Result<M>> {
+    if (!this.#opened) return Promise.reject(new Error("Open the connection before calling"));
+    if (this.#end) return Promise.reject(new CallError({ kind: "ended", end: this.#end }));
+    const id = this.#nextId++;
+    return new Promise<Result<M>>((resolve, reject) => {
+      this.#pending.set(id, {
+        method,
+        resolve: resolve as (result: Record<string, unknown>) => void,
+        reject,
+      });
+      try {
+        this.#send({ type: "request", id, method, params });
+      } catch (error) {
+        this.#pending.delete(id);
+        reject(error);
+      }
+    });
+  }
+
+  /** Feeds bytes that arrived from the server. */
+  receive(bytes: Uint8Array): void {
+    if (this.#end) return;
+    this.#reader.push(bytes);
+    for (;;) {
+      if (this.#end) return;
+      const result = this.#reader.next();
+      if (result === undefined) return;
+      if (result.kind === "no_preamble")
+        return this.#finish({
+          kind: "protocol_error",
+          problem: "the stream does not start with the preamble",
+        });
+      if (result.kind === "protocol_error") return this.#protocolError(result.problem);
+      this.#handle(result.message);
+    }
+  }
+
+  /** Tells the connection that the carrier closed. Every call still waiting fails. */
+  streamClosed(): void {
+    this.#finish({ kind: "closed" }, false);
+  }
+
+  /** Closes the connection from this side. Every call still waiting fails. */
+  close(): void {
+    this.#finish({ kind: "closed" });
+  }
+
+  #handle(message: Message): void {
+    if (message.type === "bye") {
+      const end: ConnectionEnd =
+        message.reason === byeReason.incompatible && this.#serverHello
+          ? { kind: "incompatible", serverHello: this.#serverHello }
+          : { kind: "bye", bye: message };
+      return this.#finish(end);
+    }
+    if (!this.#serverHello) {
+      if (message.type !== "hello") {
+        return this.#protocolError(`a ${message.type} message came before the server's hello`);
+      }
+      this.#serverHello = message;
+      if (!compatible(this.hello, message)) {
+        this.#sendBye(
+          byeReason.incompatible,
+          `This client speaks protocol ${protocolMajor}, and the server speaks protocol ${message.protocol}`,
+        );
+        return this.#finish({ kind: "incompatible", serverHello: message });
+      }
+      this.#reader.helloAccepted();
+      this.#features = featuresInUse(this.hello, message);
+      this.#resolveReady(message);
+      return;
+    }
+    switch (message.type) {
+      case "hello":
+        return this.#protocolError("the server sent a second hello");
+      case "request":
+        // A later version may define requests from the server, which a newer client answers.
+        return;
+      case "reply": {
+        const call = this.#pending.get(message.id);
+        // A reply to no waiting call is ignored.
+        if (!call) return;
+        this.#pending.delete(message.id);
+        if (message.error) {
+          call.reject(new CallError({ kind: "error", ...message.error }));
+          return;
+        }
+        const parsed = methods[call.method].result.safeParse(message.result);
+        if (parsed.success) call.resolve(parsed.data);
+        else {
+          call.reject(
+            new CallError({
+              kind: "invalid_result",
+              problem: describeIssue(parsed.error, "result"),
+            }),
+          );
+        }
+        return;
+      }
+      case "event": {
+        const schema = eventDataSchema(message.name);
+        if (!schema) return;
+        const parsed = schema.safeParse(message.data);
+        if (!parsed.success) {
+          return this.#protocolError(
+            `a ${message.name} event is invalid: ${describeIssue(parsed.error, "data")}`,
+          );
+        }
+        this.#options.onEvent?.({ name: message.name, data: parsed.data } as KnownEvent);
+        return;
+      }
+    }
+  }
+
+  #protocolError(problem: string): void {
+    this.#sendBye(byeReason.protocolError, `The client could not read the server: ${problem}`);
+    this.#finish({ kind: "protocol_error", problem });
+  }
+
+  #send(message: Message): void {
+    this.#options.write(encodeMessage(message));
+  }
+
+  #sendBye(reason: string, message: string): void {
+    this.#send({ type: "bye", reason, message });
+  }
+
+  #finish(end: ConnectionEnd, closeCarrier = true): void {
+    if (this.#end) return;
+    this.#end = end;
+    if (closeCarrier) this.#options.close();
+    const error = new CallError({ kind: "ended", end });
+    this.#rejectReady(error);
+    const pending = [...this.#pending.values()];
+    this.#pending.clear();
+    for (const call of pending) call.reject(error);
+    this.#resolveEnded(end);
+    this.#options.onEnd?.(end);
+  }
+}

@@ -1,0 +1,261 @@
+import { describe, expect, test } from "vite-plus/test";
+import { CallError, ClientConnection, type ConnectionEnd } from "./client.ts";
+import { encodeFrame, preamble } from "./frame.ts";
+import { encodeMessage, type Hello, type Message } from "./messages.ts";
+import { MessageReader } from "./reader.ts";
+import { concat } from "./test-random.ts";
+
+const serverHello = (protocol = 1): Hello => ({
+  type: "hello",
+  protocol,
+  features: [],
+  app: { name: "fake-server", version: "9.9.9" },
+});
+
+/**
+ * A fake server built on the package's encoder and reader. It records what the client sends and
+ * writes whatever a test tells it to.
+ */
+function setup() {
+  const reader = new MessageReader();
+  const received: Message[] = [];
+  const raw: Uint8Array[] = [];
+  let closed = 0;
+  const ends: ConnectionEnd[] = [];
+  const client = new ClientConnection({
+    app: { name: "test-client", version: "1.2.3" },
+    write(bytes) {
+      raw.push(bytes.slice());
+      reader.push(bytes);
+      for (let result = reader.next(); result; result = reader.next()) {
+        if (result.kind !== "message")
+          throw new Error(`The client broke the stream: ${result.kind}`);
+        received.push(result.message);
+        if (result.message.type === "hello") reader.helloAccepted();
+      }
+    },
+    close: () => closed++,
+    onEnd: (end) => ends.push(end),
+  });
+  return {
+    client,
+    received,
+    raw,
+    ends,
+    closed: () => closed,
+    send: (...messages: Message[]) =>
+      client.receive(concat(...messages.map((message) => encodeMessage(message)))),
+    sendBytes: (bytes: Uint8Array) => client.receive(bytes),
+    requests: () => received.filter((message) => message.type === "request"),
+  };
+}
+
+async function failure(promise: Promise<unknown>) {
+  const error = await promise.then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  expect(error).toBeInstanceOf(CallError);
+  return (error as CallError).failure;
+}
+
+describe("client connection", () => {
+  test("it sends its preamble and hello first, before any server byte arrives", () => {
+    const { client, raw, received } = setup();
+    client.open();
+    expect(raw[0]).toEqual(preamble);
+    expect(received).toEqual([
+      {
+        type: "hello",
+        protocol: 1,
+        features: [],
+        app: { name: "test-client", version: "1.2.3" },
+      },
+    ]);
+  });
+
+  test("it accepts the server's hello and calls ping", async () => {
+    const fake = setup();
+    fake.client.open();
+    fake.sendBytes(preamble);
+    fake.send(serverHello());
+    expect(await fake.client.ready).toEqual(serverHello());
+    expect(fake.client.features).toEqual([]);
+    const result = fake.client.call("ping");
+    expect(fake.requests()).toEqual([{ type: "request", id: 1, method: "ping", params: {} }]);
+    fake.send({ type: "reply", id: 1, result: { extra: "dropped" } });
+    expect(await result).toEqual({});
+  });
+
+  test("it matches replies that arrive out of order, and uses fresh ids", async () => {
+    const fake = setup();
+    fake.client.open();
+    fake.sendBytes(concat(preamble, encodeMessage(serverHello())));
+    const calls = [fake.client.call("ping"), fake.client.call("ping"), fake.client.call("ping")];
+    const ids = fake.requests().map((request) => (request.type === "request" ? request.id : -1));
+    expect(new Set(ids).size).toBe(3);
+    const settled: number[] = [];
+    calls.forEach(
+      (call, index) =>
+        void call.then(
+          () => settled.push(index),
+          () => {},
+        ),
+    );
+    fake.send(
+      { type: "reply", id: ids[2]!, result: {} },
+      { type: "reply", id: ids[0]!, error: { code: "internal", message: "Broken" } },
+      { type: "reply", id: ids[1]!, result: {} },
+    );
+    expect(await calls[2]).toEqual({});
+    expect(await calls[1]).toEqual({});
+    expect(await failure(calls[0]!)).toEqual({
+      kind: "error",
+      code: "internal",
+      message: "Broken",
+    });
+    expect(settled).toEqual([2, 1]);
+  });
+
+  test("an unknown error code is a failure with its message", async () => {
+    const fake = setup();
+    fake.client.open();
+    fake.sendBytes(concat(preamble, encodeMessage(serverHello())));
+    const call = fake.client.call("ping");
+    fake.send({ type: "reply", id: 1, error: { code: "quota_exceeded", message: "Try later" } });
+    const error = await call.catch((error: unknown) => error);
+    expect(error).toBeInstanceOf(CallError);
+    expect((error as CallError).message).toBe("Try later");
+    expect((error as CallError).failure).toEqual({
+      kind: "error",
+      code: "quota_exceeded",
+      message: "Try later",
+    });
+  });
+
+  test("it ignores an unknown event, an unknown message type and an unknown frame kind", async () => {
+    const fake = setup();
+    fake.client.open();
+    fake.sendBytes(concat(preamble, encodeMessage(serverHello())));
+    const call = fake.client.call("ping");
+    fake.sendBytes(
+      concat(
+        encodeMessage({ type: "event", name: "directory.changed", data: { sequence: 1 } }),
+        encodeFrame(0x01, new TextEncoder().encode('{"type":"something-new","x":1}')),
+        encodeFrame(0x02, new Uint8Array([9, 9])),
+        encodeMessage({ type: "request", id: 5, method: "client.ask" }),
+        encodeMessage({ type: "reply", id: 999, result: {} }),
+        encodeMessage({ type: "reply", id: 1, result: {} }),
+      ),
+    );
+    expect(await call).toEqual({});
+    expect(fake.client.end).toBeUndefined();
+  });
+
+  test("a reply whose result is not an object is a protocol error", async () => {
+    const fake = setup();
+    fake.client.open();
+    fake.sendBytes(concat(preamble, encodeMessage(serverHello())));
+    const call = fake.client.call("ping");
+    fake.sendBytes(
+      encodeFrame(0x01, new TextEncoder().encode('{"type":"reply","id":1,"result":[]}')),
+    );
+    expect(fake.client.end).toEqual({
+      kind: "protocol_error",
+      problem: expect.any(String) as string,
+    });
+    expect((await failure(call)).kind).toBe("ended");
+    expect(fake.received.at(-1)).toMatchObject({ type: "bye", reason: "protocol_error" });
+  });
+
+  test("a major mismatch fails with incompatible and the server's hello", async () => {
+    const fake = setup();
+    fake.client.open();
+    const call = fake.client.call("ping");
+    fake.sendBytes(concat(preamble, encodeMessage(serverHello(2))));
+    const end = { kind: "incompatible", serverHello: serverHello(2) };
+    expect(await failure(fake.client.ready)).toEqual({ kind: "ended", end });
+    expect(await failure(call)).toEqual({ kind: "ended", end });
+    expect(fake.received.at(-1)).toMatchObject({ type: "bye", reason: "incompatible" });
+    expect(fake.closed()).toBe(1);
+    expect(fake.ends).toEqual([end]);
+    expect((await failure(fake.client.call("ping"))).kind).toBe("ended");
+  });
+
+  test("a bye with incompatible after the server's hello is reported as incompatible", async () => {
+    const other = setup();
+    other.client.open();
+    other.sendBytes(concat(preamble, encodeMessage(serverHello())));
+    other.send({ type: "bye", reason: "incompatible", message: "No" });
+    expect(other.client.end).toEqual({ kind: "incompatible", serverHello: serverHello() });
+  });
+
+  test("every waiting call fails when the stream closes", async () => {
+    const fake = setup();
+    fake.client.open();
+    fake.sendBytes(concat(preamble, encodeMessage(serverHello())));
+    const calls = [fake.client.call("ping"), fake.client.call("ping")];
+    fake.client.streamClosed();
+    for (const call of calls) {
+      expect(await failure(call)).toEqual({ kind: "ended", end: { kind: "closed" } });
+    }
+    expect(fake.closed()).toBe(0);
+    expect(await fake.client.ended).toEqual({ kind: "closed" });
+  });
+
+  test("a bye ends the connection with its reason, even one this side does not know", async () => {
+    const fake = setup();
+    fake.client.open();
+    fake.sendBytes(concat(preamble, encodeMessage(serverHello())));
+    const call = fake.client.call("ping");
+    fake.send({ type: "bye", reason: "moving.house", message: "Gone" });
+    const end = { kind: "bye", bye: { type: "bye", reason: "moving.house", message: "Gone" } };
+    expect(await failure(call)).toEqual({ kind: "ended", end });
+    expect(fake.closed()).toBe(1);
+  });
+
+  test("a message before the server's hello, or a second hello, is a protocol error", async () => {
+    const early = setup();
+    early.client.open();
+    early.sendBytes(concat(preamble, encodeMessage({ type: "reply", id: 1, result: {} })));
+    expect(early.client.end).toEqual({
+      kind: "protocol_error",
+      problem: "a reply message came before the server's hello",
+    });
+    expect(early.received.at(-1)).toMatchObject({ type: "bye", reason: "protocol_error" });
+    expect(await failure(early.client.ready)).toMatchObject({ kind: "ended" });
+
+    const twice = setup();
+    twice.client.open();
+    twice.sendBytes(concat(preamble, encodeMessage(serverHello()), encodeMessage(serverHello())));
+    expect(twice.client.end).toEqual({
+      kind: "protocol_error",
+      problem: "the server sent a second hello",
+    });
+  });
+
+  test("a stream without the preamble is closed without a bye", () => {
+    const fake = setup();
+    fake.client.open();
+    fake.send(serverHello());
+    expect(fake.client.end?.kind).toBe("protocol_error");
+    expect(fake.received.map((message) => message.type)).toEqual(["hello"]);
+    expect(fake.closed()).toBe(1);
+  });
+
+  test("bytes split anywhere read the same", async () => {
+    const stream = concat(
+      preamble,
+      encodeMessage(serverHello()),
+      encodeMessage({ type: "reply", id: 1, result: {} }),
+    );
+    for (let offset = 0; offset <= stream.length; offset++) {
+      const fake = setup();
+      fake.client.open();
+      const call = fake.client.call("ping");
+      fake.sendBytes(stream.subarray(0, offset));
+      fake.sendBytes(stream.subarray(offset));
+      expect(await call).toEqual({});
+    }
+  });
+});

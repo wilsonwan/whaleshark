@@ -1,0 +1,33 @@
+import type { Hello } from "./messages.ts";
+
+/**
+ * The protocol major version. Two peers can talk when theirs are equal. It goes up only for a
+ * change that cannot be made by growth alone.
+ */
+export const protocolMajor = 1;
+
+/**
+ * The feature flags this version supports and announces in its hello. A feature is used on a
+ * connection only when both sides announced it. This version defines none.
+ */
+export const supportedFeatures: readonly string[] = [];
+
+/** Whether two peers can talk: only their major versions are compared. */
+export function compatible(
+  ours: Pick<Hello, "protocol">,
+  theirs: Pick<Hello, "protocol">,
+): boolean {
+  return ours.protocol === theirs.protocol;
+}
+
+/**
+ * The feature flags in use on a connection: those both hellos announced, in the order of `ours`.
+ * A flag only one side announced, such as one this side does not know, is not in use.
+ */
+export function featuresInUse(
+  ours: Pick<Hello, "features">,
+  theirs: Pick<Hello, "features">,
+): string[] {
+  const announced = new Set(theirs.features);
+  return [...new Set(ours.features)].filter((feature) => announced.has(feature));
+}
