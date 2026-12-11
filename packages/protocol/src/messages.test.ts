@@ -104,6 +104,9 @@ describe("examples", () => {
       "dictation_busy",
       "engine_failed",
       "engine_timeout",
+      "not_a_file",
+      "outside_folder",
+      "files_busy",
     ]);
     expect(Object.values(byeReason)).toEqual([
       "incompatible",
