@@ -11,6 +11,7 @@ import {
 import { cx } from "../ui/classes";
 import { DialogCloseButton, DialogFrame, DialogTitle } from "../ui/Dialog";
 import { ConnectionsPage } from "./ConnectionsPage";
+import { DictationPage } from "./DictationPage";
 import { GeneralPage } from "./GeneralPage";
 import { addProjectButtonMark, ProjectsPage } from "./ProjectsPage";
 import { ShortcutsPage } from "./ShortcutsPage";
@@ -35,7 +36,10 @@ export const settingsCategories: readonly Category[] = [
       { id: "shortcuts", title: "Shortcuts", render: () => <ShortcutsPage /> },
     ],
   },
-  { title: "Voice", pages: [] },
+  {
+    title: "Voice",
+    pages: [{ id: "dictation", title: "Dictation", render: () => <DictationPage /> }],
+  },
   {
     title: "Workspace",
     pages: [

@@ -6,7 +6,8 @@
   Then it starts the smoke run's `smoke-session` project's first session through the New session
   view and follows it, and it opens the Add project dialog from the sidebar, types the path of the smoke run's
   `smoke-project` folder, adds it, and rejects unless the Projects page then shows a row named
-  `smoke-project`. The preload fails the run on any content security policy violation.
+  `smoke-project`. Last, it opens the Dictation page of the settings window and rejects unless it
+  lists the server's models. The preload fails the run on any content security policy violation.
 */
 
 export interface SmokeChannel {
@@ -211,6 +212,35 @@ export function projectRowShown(root: ParentNode, name: string): boolean {
   return false;
 }
 
+export function settingsPageButton(root: ParentNode, title: string): HTMLButtonElement | null {
+  const buttons = root.querySelectorAll<HTMLButtonElement>(
+    '[role="dialog"] nav[aria-label="Settings pages"] button',
+  );
+  return [...buttons].find((button) => button.textContent === title) ?? null;
+}
+
+export function dictationModels(root: ParentNode): string[] {
+  const page = dialogTitled(root, "Dictation");
+  if (!page) return [];
+  const radios = page.querySelectorAll('[role="radiogroup"][aria-label="Model"] [role="radio"]');
+  return [...radios].map((radio) => {
+    const name = radio.getAttribute("aria-labelledby");
+    return (name ? page.ownerDocument.getElementById(name)?.textContent : null) ?? "";
+  });
+}
+
+export async function checkDictation() {
+  await until(
+    () => settingsPageButton(document, "Dictation") !== null,
+    "the settings window's Dictation page button",
+  );
+  settingsPageButton(document, "Dictation")!.click();
+  await until(
+    () => dictationModels(document).length > 0,
+    "the Dictation page to list the server's models",
+  );
+}
+
 /**
   Types text into a field of the page. The check runs in the preload's isolated world, so the
   page's own handlers see the change as they see typing: an input event on a new value.
@@ -322,4 +352,5 @@ export async function checkShell(channel: SmokeChannel) {
   if (sampleRowShown(document)) throw new Error("A row from the sample set is shown");
   await checkSession();
   await checkAddProject(channel);
+  await checkDictation();
 }

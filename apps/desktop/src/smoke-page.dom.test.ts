@@ -4,6 +4,8 @@ import {
   addProjectButton,
   connectedToMachine,
   dialogTitled,
+  dictationModels,
+  settingsPageButton,
   projectRowShown,
   connectionText,
   defaultTurnMissing,
@@ -207,4 +209,35 @@ test("the smoke check reads what the New session view's pickers show", () => {
   expect(pickerText(root, "Agent")).toBe("Fake agent");
   expect(pickerText(page(view(picker("Project", "x"))), "Agent")).toBeNull();
   expect(pickerText(page(picker("Project", "x")), "Project")).toBeNull();
+});
+
+test("the smoke check finds a settings page button only in the open settings window", () => {
+  const nav =
+    '<nav aria-label="Settings pages"><button>General</button><button>Dictation</button></nav>';
+  expect(settingsPageButton(page(nav), "Dictation")).toBeNull();
+  const root = page(`<div role="dialog">${nav}</div>`);
+  expect(settingsPageButton(root, "Dictation")?.textContent).toBe("Dictation");
+  expect(settingsPageButton(root, "Dict")).toBeNull();
+});
+
+test("the smoke check reads the models of the Dictation page, and none elsewhere", () => {
+  const table =
+    '<div role="radiogroup" aria-label="Model">' +
+    '<span role="radio" aria-labelledby="m1"></span><span id="m1">Cohere Transcribe 2 Nano</span>' +
+    '<span role="radio" aria-labelledby="m2"></span><span id="m2">Qwen3-ASR 1.7B</span></div>';
+  const dialog = (title: string, inner: string) =>
+    `<div role="dialog" aria-labelledby="d"><h2 id="d">${title}</h2>${inner}</div>`;
+  for (const [html, models] of [
+    [dialog("Dictation", table), ["Cohere Transcribe 2 Nano", "Qwen3-ASR 1.7B"]],
+    [dialog("Dictation", ""), []],
+    [dialog("Projects", table), []],
+  ] as const) {
+    const root = page(html);
+    document.body.append(root);
+    try {
+      expect(dictationModels(root)).toEqual(models);
+    } finally {
+      root.remove();
+    }
+  }
 });
