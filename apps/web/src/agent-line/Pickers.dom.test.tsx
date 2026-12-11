@@ -150,6 +150,8 @@ describe("the model and thinking pickers of a session", () => {
     modelPicker()!.focus();
     await user.keyboard("{Enter}");
     await screen.findByText("Nope.");
+    const listed = screen.getAllByRole("option").find((option) => option.ariaSelected === "true");
+    await waitFor(() => expect(document.activeElement).toBe(listed));
     await user.tab();
     expect(document.activeElement).toBe(await screen.findByRole("button", { name: "Try again" }));
   });

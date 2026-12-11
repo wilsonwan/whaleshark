@@ -224,6 +224,7 @@ describe("Select", () => {
     const notice = await screen.findByRole("button", { name: "Try again" });
     const option = await screen.findByRole("option", { name: "Geist" });
     expect(option.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(option));
     await user.tab();
     expect(document.activeElement).toBe(notice);
   });
