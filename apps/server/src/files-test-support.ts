@@ -67,6 +67,8 @@ export interface Harness {
     extra?: SearchOptions,
     signal?: AbortSignal,
   ): ReturnType<Files["search"]>;
+  find(query: string, id?: string): ReturnType<typeof findResult>;
+  rawFind(query: string, id?: string): ReturnType<Files["find"]>;
   deny(path: string): void;
   write(path: string, content?: string | Uint8Array): void;
   mkdir(path: string): string;
@@ -83,6 +85,10 @@ async function readResult(promise: ReturnType<Files["read"]>) {
 
 async function searchResult(promise: ReturnType<Files["search"]>) {
   return methods["files.search"].result.parse(await promise);
+}
+
+async function findResult(promise: ReturnType<Files["find"]>) {
+  return methods["files.find"].result.parse(await promise);
 }
 
 export function createHarness(options: HarnessOptions = {}): Harness {
@@ -134,6 +140,8 @@ export function createHarness(options: HarnessOptions = {}): Harness {
       methods["files.search"].params.parse({ target: { project: id }, query, ...extra }),
       signal ?? new AbortController().signal,
     );
+  const rawFind = (query: string, id = "p") =>
+    files.find(methods["files.find"].params.parse({ target: { project: id }, query }));
   return {
     root,
     project,
@@ -151,6 +159,8 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     rawRead,
     search: (query, extra, signal) => searchResult(rawSearch(query, extra, signal)),
     rawSearch,
+    find: (query, id) => findResult(rawFind(query, id)),
+    rawFind,
     deny(path) {
       denied.push(path);
       chmodSync(path, 0);

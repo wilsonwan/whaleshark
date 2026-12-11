@@ -221,3 +221,28 @@ export const filesSearchResultSchema = z
   );
 
 export type FilesSearchResult = z.output<typeof filesSearchResultSchema>;
+
+/** In characters, counted as code points. */
+export const maxFindQueryLength = 200;
+export const maxFindPaths = 50;
+
+export const filesFindParamsSchema = z.object({
+  target: gitTargetSchema,
+  /** Matched against each file's path with case ignored. Every file matches an empty query. */
+  query: z
+    .string()
+    .max(maxFindQueryLength * 2)
+    .refine(
+      (query) => Array.from(query).length <= maxFindQueryLength,
+      `expected at most ${maxFindQueryLength} characters`,
+    ),
+});
+
+export const filesFindResultSchema = z.object({
+  /** Best match first. */
+  paths: z.array(gitPathSchema).max(maxFindPaths),
+  /** False when the listing stopped at a limit, so that a file of the folder was not considered. */
+  complete: z.boolean(),
+});
+
+export type FilesFindResult = z.output<typeof filesFindResultSchema>;
