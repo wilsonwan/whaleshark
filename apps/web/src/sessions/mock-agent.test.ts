@@ -83,15 +83,30 @@ describe("send", () => {
     expect(kinds(await timeline())).toEqual(["user", "thinking"]);
   });
 
-  test("is ignored while the session works or needs the user", async () => {
+  test("a start fails as busy while the session works or needs the user, and changes nothing", async () => {
     for (const busy of [session("a", { state: "working" }), needing("a")]) {
       const { source, entry, timeline } = setUp([busy]);
       const before = entry();
-      await source.send("a", "Hello", "start");
+      const outcome = await source.send("a", "Hello", "start");
       await playOut();
+      expect(outcome).toEqual({
+        ok: false,
+        failure: {
+          code: "session_busy",
+          message: "The session is working on a turn, so it cannot take a message",
+        },
+      });
       expect(entry()).toBe(before);
       expect(await timeline()).toEqual([]);
     }
+  });
+
+  test("a send to a session the source does not have fails as not found", async () => {
+    const { source } = setUp();
+    expect(await source.send("nope", "Hello", "start")).toMatchObject({
+      ok: false,
+      failure: { code: "not_found" },
+    });
   });
 
   test("works from done, idle, stopped and error", async () => {

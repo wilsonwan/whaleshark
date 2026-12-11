@@ -103,6 +103,10 @@ describe("sessions", () => {
       snoozedUntil: null,
       archivedAt: null,
       lastActivity: 200,
+      queue: { count: 0, version: 0 },
+      model: null,
+      thinkingLevel: null,
+      context: null,
     };
     expect(source.getState()?.sessions).toEqual([expected]);
 

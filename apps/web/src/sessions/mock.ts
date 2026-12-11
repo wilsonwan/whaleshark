@@ -16,9 +16,12 @@ import {
 } from "../requests/model";
 import type {
   Agent,
+  AgentCapabilities,
   ConnectionStatus,
   Delivery,
   MachineSettings,
+  Model,
+  QueueEntry,
   SettingsChange,
   SessionSource,
   SourceChange,
@@ -28,10 +31,24 @@ import type {
   TimelineListener,
 } from "./data";
 import { noCapabilities } from "./data";
-import { mockAgent, type MockAgent, type ReplyContext } from "./mock-agent";
+import {
+  compactionTurn,
+  mockAgent,
+  steeredReply,
+  type MockAgent,
+  type ReplyContext,
+} from "./mock-agent";
 import { folder, maxProjects, mockFolders, projectNameFor, type FolderTree } from "./mock-folders";
-import type { Project, Session, SessionState } from "./model";
-import { checkName, failed, ok, type Outcome } from "./project-actions";
+import type { ContextFigure, Project, Session, SessionState } from "./model";
+import {
+  alreadySentText,
+  checkName,
+  failed,
+  ok,
+  queueFullText,
+  unsupportedText,
+  type Outcome,
+} from "./project-actions";
 
 /*
   A source held in memory. It starts from a sample set and keeps its changes until the page
@@ -89,6 +106,8 @@ export interface SampleSet {
   timelines?: Readonly<Record<string, readonly ItemDraft[]>>;
   /** Scripts the source plays once, from when it is made. */
   scripts?: readonly Script[];
+  /** Each session's queue, oldest first. Each session's `queue` field says how many it holds. */
+  queues?: Readonly<Record<string, readonly QueueEntry[]>>;
   /** The folders the folder browser lists. An empty home folder when missing. */
   folders?: FolderTree;
   /** The machine's settings: the sample settings when missing, none when null, as from an older server. */
@@ -117,7 +136,38 @@ export interface MockOptions {
   agent?: MockAgent;
   /** The agents a session can be started with. The sample agents unless a test gives its own. */
   agents?: readonly Agent[];
+  /** The models each agent offers, by agent id. The sample models unless a test gives its own. */
+  models?: Readonly<Record<string, readonly Model[]>>;
 }
+
+/** The most messages a session's queue holds. */
+export const maxQueuedMessages = 20;
+
+/** The size of the context window the mock's agents report, in tokens. */
+export const contextLimit = 200_000;
+
+/** How many tokens a reply adds to the context the mock's agents report. */
+export const replyContextTokens = 6_000;
+
+/** The share of the context that stays after a compaction. */
+const compactedShare = 0.15;
+
+export const sampleModels: Readonly<Record<string, readonly Model[]>> = {
+  "sample-ready": [
+    {
+      id: "sample-large",
+      name: "Sample large",
+      description: "The larger sample model, which thinks in three levels",
+      isDefault: true,
+      levels: [
+        { id: "low", name: "Low" },
+        { id: "medium", name: "Medium" },
+        { id: "high", name: "High" },
+      ],
+    },
+    { id: "sample-small", name: "Sample small", description: null, isDefault: false, levels: [] },
+  ],
+};
 
 export const sampleSettings: MachineSettings = {
   defaultPermissionMode: "full-access",
@@ -137,7 +187,7 @@ export const sampleAgents: readonly Agent[] = [
       { mode: "auto", enforcedBy: "agent" },
       { mode: "full-access", enforcedBy: "agent" },
     ],
-    capabilities: noCapabilities,
+    capabilities: { steer: true, models: true, compact: true, contextUsage: true },
   },
   {
     id: "sample-careful",
@@ -245,6 +295,7 @@ interface Player {
 export function createMockSource(sample: SampleSet, options: MockOptions = {}): MockSource {
   const agent = options.agent ?? mockAgent;
   const agents = options.agents ?? sampleAgents;
+  const models = options.models ?? sampleModels;
   let state: SourceState = {
     projects: [...sample.projects],
     sessions: [...sample.sessions],
@@ -254,6 +305,15 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   const timelines = new Map<string, StoredTimeline>();
   /** The script each session plays. */
   const players = new Map<string, Player>();
+  /** Each session's queue, oldest first. */
+  const queues = new Map<string, readonly QueueEntry[]>(Object.entries(sample.queues ?? {}));
+  /**
+    The sessions that run a compaction turn, each with the figure the context drops to when it
+    is done, or null when the session has no figure.
+  */
+  const compacting = new Map<string, number | null>();
+  /** The number of messages queued so far, which keeps the ids of entries apart. */
+  let queued = 0;
   /** The number of messages sent so far, which keeps the ids of replies apart. */
   let sent = 0;
   /** The number of projects added so far, which keeps their ids apart. */
@@ -301,9 +361,92 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return Promise.resolve();
   }
 
+  const capabilitiesOf = (session: Session): AgentCapabilities =>
+    agents.find((candidate) => candidate.id === session.agent)?.capabilities ?? noCapabilities;
+
+  const queueOf = (session: string): readonly QueueEntry[] => queues.get(session) ?? [];
+
+  /** The session with a new queue, and a new queue version. */
+  function withQueue(session: Session, entries: readonly QueueEntry[]): Session {
+    queues.set(session.id, entries);
+    return { ...session, queue: { count: entries.length, version: session.queue.version + 1 } };
+  }
+
   /** Sets a session's state other than needs you, which clears its request. */
   function setState(id: string, next: Exclude<SessionState, "needs-you">) {
-    void update(id, ({ request: _request, ...session }) => ({ ...session, state: next }));
+    const entry = find(id);
+    if (!entry) return;
+    const { request: _request, ...session } = entry;
+    if (next === "working" || (entry.state !== "working" && entry.state !== "needs-you")) {
+      publish({ sessions: [{ ...session, state: next }] });
+    } else endTurn({ ...session, state: next });
+  }
+
+  /** The context figure after a turn: dropped by a compaction that is done, otherwise grown. */
+  function contextAfterTurn(session: Session): ContextFigure | null {
+    const dropsTo = compacting.get(session.id);
+    compacting.delete(session.id);
+    if (!capabilitiesOf(session).contextUsage) return session.context;
+    if (dropsTo !== undefined) {
+      return dropsTo !== null && session.state === "done" && session.context
+        ? { ...session.context, used: dropsTo }
+        : session.context;
+    }
+    const { used = 0, limit = contextLimit } = session.context ?? {};
+    return { used: used + replyContextTokens, limit };
+  }
+
+  /**
+    Ends a turn: the steered messages the agent did not take become follow-ups at the front of
+    the queue, the context figure moves, and after a turn that ends normally the oldest follow-up
+    runs as the next turn.
+  */
+  function endTurn(ended: Session) {
+    const held = queueOf(ended.id);
+    const untaken = held.filter((entry) => entry.kind === "steer");
+    const entries =
+      untaken.length === 0
+        ? held
+        : [
+            ...untaken.map((entry) => ({ ...entry, kind: "follow-up" as const })),
+            ...held.filter((entry) => entry.kind !== "steer"),
+          ];
+    const session: Session = { ...ended, context: contextAfterTurn(ended) };
+    const [oldest, ...rest] = entries;
+    if (ended.state === "done" && oldest?.kind === "follow-up") {
+      beginTurn(withQueue(session, rest), oldest.text, {});
+    } else {
+      publish({ sessions: [untaken.length === 0 ? session : withQueue(session, entries)] });
+    }
+  }
+
+  /**
+    Hands every steer entry of a session to the agent, which takes it at its next step: the entry
+    goes, its text joins the timeline, and the agent replies. Returns the steps of the replies.
+  */
+  function takeSteers(session: string): ScriptStep[] {
+    const held = queueOf(session);
+    const entry = find(session);
+    const steers = held.filter((candidate) => candidate.kind === "steer");
+    if (!entry || steers.length === 0) return [];
+    publish({
+      sessions: [
+        withQueue(
+          entry,
+          held.filter((candidate) => candidate.kind !== "steer"),
+        ),
+      ],
+    });
+    return steers.flatMap((steer) => {
+      const context = replyContext(session);
+      write(session, {
+        id: `${context.prefix}message`,
+        kind: "user",
+        text: steer.text,
+        time: Date.now(),
+      });
+      return steeredReply(steer.text, context);
+    });
   }
 
   function timeline(session: string): StoredTimeline {
@@ -413,6 +556,12 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         return;
       }
       timer = setTimeout(() => {
+        const steered = takeSteers(session);
+        if (steered.length > 0) {
+          queue = [...steered, { ...step, delay: 0 }, ...queue];
+          next();
+          return;
+        }
         playStep(session, step);
         if ("ask" in step) waiting = step;
         else next();
@@ -446,26 +595,153 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   }
 
   const done = Promise.resolve(ok(undefined));
-  const notYet = () => Promise.resolve(failed<never>("Not built yet"));
 
-  function send(session: string, text: string, _delivery: Delivery): Promise<Outcome<void>> {
+  const refusal = <T>(message: string, code: string): Promise<Outcome<T>> =>
+    Promise.resolve(failed<T>(message, code));
+
+  const noSuchSession = <T>(session: string) =>
+    refusal<T>(`No session has the id ${JSON.stringify(session)}`, errorCode.notFound);
+
+  /** Starts a turn on a session that runs none: its message joins the timeline, and the agent replies. */
+  function beginTurn(entry: Session, text: string, fields: Partial<Session>) {
+    const context = replyContext(entry.id);
+    write(entry.id, {
+      id: `${context.prefix}message`,
+      kind: "user",
+      text,
+      time: Date.now(),
+    });
+    publish({ sessions: [{ ...entry, state: "working", ...fields } as Session] });
+    play({ session: entry.id, steps: agent.reply(text, context) });
+  }
+
+  function send(session: string, text: string, delivery: Delivery): Promise<Outcome<void>> {
     const entry = find(session);
-    if (!entry || entry.state === "working" || entry.state === "needs-you") return done;
-    const context = replyContext(session);
+    if (!entry) return noSuchSession(session);
     const now = Date.now();
-    write(session, { id: `${context.prefix}message`, kind: "user", text, time: now });
+    const fresh = { lastActivity: now, snoozedUntil: null, archivedAt: null };
+    if (entry.state !== "working" && entry.state !== "needs-you") {
+      beginTurn(entry, text, fresh);
+      return done;
+    }
+    if (delivery === "start") {
+      return refusal(
+        "The session is working on a turn, so it cannot take a message",
+        errorCode.sessionBusy,
+      );
+    }
+    if (delivery === "steer" && !capabilitiesOf(entry).steer) {
+      return refusal(unsupportedText, errorCode.unsupported);
+    }
+    const held = queueOf(session);
+    if (held.length >= maxQueuedMessages) return refusal(queueFullText, errorCode.queueFull);
+    const added: QueueEntry = {
+      id: `q${++queued}`,
+      kind: delivery === "steer" ? "steer" : "follow-up",
+      text,
+      at: now,
+    };
+    publish({ sessions: [{ ...withQueue(entry, [...held, added]), ...fresh } as Session] });
+    return done;
+  }
+
+  function readQueue(session: string): Promise<Outcome<readonly QueueEntry[]>> {
+    return find(session) ? Promise.resolve(ok(queueOf(session))) : noSuchSession(session);
+  }
+
+  function unqueue(session: string, entry: string): Promise<Outcome<void>> {
+    const found = find(session);
+    if (!found) return noSuchSession(session);
+    const held = queueOf(session);
+    const target = held.find((candidate) => candidate.id === entry);
+    if (!target) return refusal(alreadySentText, errorCode.notFound);
+    if (target.kind === "steer") return refusal(alreadySentText, errorCode.alreadySent);
     publish({
       sessions: [
-        {
-          ...entry,
-          state: "working",
-          lastActivity: now,
-          snoozedUntil: null,
-          archivedAt: null,
-        },
+        withQueue(
+          found,
+          held.filter((candidate) => candidate !== target),
+        ),
       ],
     });
-    play({ session, steps: agent.reply(text, context) });
+    return done;
+  }
+
+  /** What stops the agent from running the model at the level, or undefined when it can. */
+  function modelRefusal(
+    agent: string,
+    capabilities: AgentCapabilities,
+    model: string | null,
+    level: string | null,
+  ) {
+    if (!capabilities.models) return { message: unsupportedText, code: errorCode.unsupported };
+    if (model === null) {
+      return level === null
+        ? undefined
+        : { message: "Expected a model with a thinking level", code: errorCode.invalidParams };
+    }
+    const listed = (models[agent] ?? []).find((candidate) => candidate.id === model);
+    if (!listed) {
+      return {
+        message: `The agent does not list the model ${model}`,
+        code: errorCode.modelUnavailable,
+      };
+    }
+    if (model.startsWith("refuse-")) {
+      return { message: `The agent refused the model ${model}`, code: errorCode.modelUnavailable };
+    }
+    if (level !== null && !listed.levels.some((candidate) => candidate.id === level)) {
+      return {
+        message: `The model ${model} does not offer the thinking level ${level}`,
+        code: errorCode.modelUnavailable,
+      };
+    }
+    return undefined;
+  }
+
+  function listModels(agentId: string): Promise<Outcome<readonly Model[]>> {
+    const listed = agents.find((candidate) => candidate.id === agentId);
+    if (!listed) {
+      return refusal(`No agent has the id ${JSON.stringify(agentId)}`, errorCode.unknownAgent);
+    }
+    if (!listed.capabilities.models) return refusal(unsupportedText, errorCode.unsupported);
+    return Promise.resolve(ok(models[agentId] ?? []));
+  }
+
+  function setModel(
+    session: string,
+    model: string | null,
+    level: string | null,
+  ): Promise<Outcome<void>> {
+    const entry = find(session);
+    if (!entry) return noSuchSession(session);
+    const refused = modelRefusal(entry.agent, capabilitiesOf(entry), model, level);
+    if (refused) return refusal(refused.message, refused.code);
+    publish({ sessions: [{ ...entry, model, thinkingLevel: level }] });
+    return done;
+  }
+
+  function compact(session: string): Promise<Outcome<void>> {
+    const entry = find(session);
+    if (!entry) return noSuchSession(session);
+    if (!capabilitiesOf(entry).compact) return refusal(unsupportedText, errorCode.unsupported);
+    if (entry.state === "working" || entry.state === "needs-you") {
+      return refusal(
+        "The session is working on a turn, so it cannot compact its conversation",
+        errorCode.sessionBusy,
+      );
+    }
+    if (entry.state === "idle") {
+      return refusal(
+        "The session has no conversation to compact yet: send it a message first",
+        errorCode.invalidParams,
+      );
+    }
+    const before = entry.context?.used ?? null;
+    const after = before === null ? null : Math.round(before * compactedShare);
+    compacting.set(session, after);
+    publish({ sessions: [{ ...entry, state: "working", lastActivity: Date.now() } as Session] });
+    play({ session, steps: compactionTurn(replyContext(session), before, after) });
     return done;
   }
 
@@ -474,6 +750,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     agent: agentId,
     text,
     mode: wanted,
+    model,
+    thinkingLevel,
   }: StartRequest): Promise<StartOutcome> {
     const notStarted = (message: string, code: string): Promise<StartOutcome> =>
       Promise.resolve({ outcome: "not-started", failure: { message, code } });
@@ -494,6 +772,11 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         errorCode.modeUnavailable,
       );
     }
+    const refused =
+      model === null && thinkingLevel === null
+        ? undefined
+        : modelRefusal(chosen.id, chosen.capabilities, model, thinkingLevel);
+    if (refused) return notStarted(refused.message, refused.code);
     const mode = wanted ?? startingMode(offered, state.settings?.defaultPermissionMode ?? null);
     let id: string;
     do id = `started-${++started}`;
@@ -513,8 +796,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
           archivedAt: null,
           lastActivity: Date.now(),
           queue: { count: 0, version: 0 },
-          model: null,
-          thinkingLevel: null,
+          model,
+          thinkingLevel,
           context: null,
         },
       ],
@@ -530,6 +813,9 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     for (const item of timelines.get(session)?.items ?? []) {
       if ((item.kind === "agent" || item.kind === "thinking") && item.streaming) {
         write(session, { ...item, streaming: false });
+      }
+      if (item.kind === "compaction" && item.status === "running") {
+        write(session, { ...item, status: "cancelled" });
       }
       if (item.kind === "tool" && item.status === "running") {
         write(session, updateTool(item, { id: item.id, status: "cancelled" }));
@@ -679,11 +965,11 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     markRead: (id) => update(id, (session) => ({ ...session, unread: false })),
     markUnread: (id) => update(id, (session) => ({ ...session, unread: true })),
     send,
-    queue: notYet,
-    unqueue: notYet,
-    listModels: notYet,
-    setModel: notYet,
-    compact: notYet,
+    queue: readQueue,
+    unqueue,
+    listModels,
+    setModel,
+    compact,
     stop,
     answer,
     requestDetails,
@@ -751,7 +1037,10 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     startSession,
     put: ({ projects = [], sessions = [] }) => publish({ projects, sessions }),
     remove: ({ projects = [], sessions = [] }) => {
-      for (const session of sessions) players.get(session)?.stop();
+      for (const session of sessions) {
+        players.get(session)?.stop();
+        queues.delete(session);
+      }
       publish({ removedProjects: projects, removedSessions: sessions });
     },
     write,

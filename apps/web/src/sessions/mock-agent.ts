@@ -89,6 +89,29 @@ function runTool(id: string, tool: Tool, output: readonly string[] = []): Script
 
 const done: ScriptStep = { delay: 0, state: "done" };
 
+/** The short reply to a message that steered the turn. */
+export function steeredReply(text: string, context: ReplyContext): ScriptStep[] {
+  return say(`${context.prefix}reply`, `Steered: ${text}`, context, 200);
+}
+
+/** How long a compaction runs in the mock, in milliseconds. */
+export const compactionDuration = 1200;
+
+/** A compaction turn: the compaction runs, then it is done with the figures it gives, and so is the session. */
+export function compactionTurn(
+  context: ReplyContext,
+  tokensBefore: number | null,
+  tokensAfter: number | null,
+): ScriptStep[] {
+  const id = `${context.prefix}compaction`;
+  const fields = { id, kind: "compaction", automatic: false, tokensBefore } as const;
+  return [
+    { delay: 300, add: { ...fields, status: "running", tokensAfter: null } },
+    { delay: compactionDuration, add: { ...fields, status: "done", tokensAfter } },
+    done,
+  ];
+}
+
 const allowOrDeny = approvalChoices([
   { id: "once", label: "Approve once", allows: true },
   { id: "session", label: "Approve for session", allows: true },
