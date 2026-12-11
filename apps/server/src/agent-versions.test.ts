@@ -137,6 +137,7 @@ describe("compareVersions and formatVersion", () => {
 
   test("formats with dots", () => {
     expect(formatVersion(minimumVersions.claudecode)).toBe("2.1.341");
+    expect(formatVersion(minimumVersions.codex)).toBe("0.177.1");
   });
 });
 
