@@ -353,8 +353,11 @@ class ClaudeCodeSession implements AdapterSession {
     this.#mapping = new ClaudeCodeMapping({
       report: (event) => this.#report(event),
       drop: (reason) => this.#drop(reason),
-      init: (version) =>
-        open.log(`Claude Code in session ${open.sessionId} reports version ${quote(version, 40)}`),
+      init: (version) => {
+        open.log(`Claude Code in session ${open.sessionId} reports version ${quote(version, 40)}`);
+        return undefined;
+      },
+      startupFailed: () => {},
     });
     // Claude Code reads CLAUDE_CODE_RESUME_INTERRUPTED_TURN to re-run an interrupted turn by itself.
     const { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: _rerun, ...inherited } = open.env;

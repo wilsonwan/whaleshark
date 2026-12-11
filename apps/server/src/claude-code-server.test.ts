@@ -318,7 +318,7 @@ describe("a turn", () => {
     }
   });
 
-  test("errors: a failed command, a failed edit and a refused tool are failed, and the turn ends normally", async () => {
+  test("errors: a failed command and a failed edit are failed, a refused tool is declined, and the turn ends normally", async () => {
     await start();
     const client = await connect();
     const session = await claude(client);
@@ -334,7 +334,7 @@ describe("a turn", () => {
       tool: { changes: [{ change: "modified", path: "src/names.ts", hunks: [] }] },
     });
     expect(items[3]).toMatchObject({
-      status: "failed",
+      status: "declined",
       tool: {
         command: "sudo systemctl stop sshd",
         output: "Permission to use Bash has been denied: nobody can approve it.",
