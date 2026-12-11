@@ -43,29 +43,27 @@ export function readCommands(
 
 /**
  * The latest list of commands for each session, in memory. A list stays when its session's agent
- * process ends. It holds the lists of at most `limit` sessions, ordered by when each was reported,
+ * process ends. It holds the lists of at most 200 sessions, ordered by when each was reported,
  * longest ago first.
  */
 export class SessionCommands {
   #lists = new Map<string, AgentCommand[]>();
   #isOpen: (sessionId: string) => boolean;
-  #limit: number;
 
   /** `isOpen` tells whether the session has an open agent process now. */
-  constructor(isOpen: (sessionId: string) => boolean, limit = maxCommandSessions) {
+  constructor(isOpen: (sessionId: string) => boolean) {
     this.#isOpen = isOpen;
-    this.#limit = limit;
   }
 
   /**
    * Replaces the session's list with what the agent reported. When the session has none and
-   * `limit` lists are held, the list reported longest ago among sessions with no open process is
+   * 200 lists are held, the list reported longest ago among sessions with no open process is
    * let go, or the list reported longest ago when every session is open.
    */
   report(sessionId: string, reported: unknown, drop: (reason: string) => void): void {
     const list = readCommands(reported, drop);
     if (list === undefined) return;
-    if (!this.#lists.delete(sessionId) && this.#lists.size >= this.#limit) this.#letGo();
+    if (!this.#lists.delete(sessionId) && this.#lists.size >= maxCommandSessions) this.#letGo();
     this.#lists.set(sessionId, list);
   }
 
