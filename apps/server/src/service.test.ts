@@ -166,6 +166,16 @@ describe("install", () => {
     expect(takeCalls()).toEqual(["systemctl --user show --property=Version"]);
   });
 
+  test("a Node path that systemd cannot run is refused before anything is written", () => {
+    context.nodePath = '/opt/"node"/bin/node';
+    expect(install(context)).toBe(1);
+    expect(err.join("\n")).toMatch(
+      /Cannot install the user service with this Node.*a double quote/,
+    );
+    expect(existsSync(unitPath(context))).toBe(false);
+    expect(takeCalls()).toEqual([]);
+  });
+
   test("a missing systemctl gives code 1", () => {
     context.env.PATH = join(root, "empty");
     expect(install(context)).toBe(1);

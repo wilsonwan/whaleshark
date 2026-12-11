@@ -5,22 +5,49 @@ export const unitName = "whaleshark-server.service";
 export const journalTag = "whaleshark-server";
 
 /**
- * Quotes one word of an `ExecStart=` line by systemd's rules: the word is double-quoted, a
+ * Quotes one argument of an `ExecStart=` line by systemd's rules: the word is double-quoted, a
  * backslash and a double quote are escaped with a backslash, `%` is written `%%` so it is not
  * read as a specifier, `$` is written `$$` so it is not read as a variable, and control
  * characters are written as `\xNN`.
  */
-export function quoteExecWord(word: string): string {
+export function quoteExecArgument(word: string): string {
   let quoted = '"';
   for (const char of word) {
     const code = char.codePointAt(0) ?? 0;
     if (char === "\\" || char === '"') quoted += `\\${char}`;
     else if (char === "%") quoted += "%%";
     else if (char === "$") quoted += "$$";
-    else if (code < 0x20 || code === 0x7f) quoted += `\\x${code.toString(16).padStart(2, "0")}`;
+    else if (isControl(char)) quoted += `\\x${code.toString(16).padStart(2, "0")}`;
     else quoted += char;
   }
   return `${quoted}"`;
+}
+
+/**
+ * Why systemd cannot run an executable at this path, or undefined when it can. systemd takes the
+ * executable of an `ExecStart=` line literally, and rejects one that holds a double quote, a
+ * backslash or a control character.
+ */
+export function unusableExecutable(path: string): string | undefined {
+  let name: string | undefined;
+  for (const char of path) {
+    if (char === '"') name = "a double quote";
+    else if (char === "\\") name = "a backslash";
+    else if (isControl(char)) name = "a control character";
+    if (name !== undefined) break;
+  }
+  if (name === undefined) return undefined;
+  return `systemd cannot run an executable whose path holds ${name}: ${JSON.stringify(path)}`;
+}
+
+/**
+ * Quotes the executable of an `ExecStart=` line. systemd expands no variable in it, so only `%`
+ * is escaped, as `%%`. The path must pass `unusableExecutable` first.
+ */
+export function quoteExecutable(path: string): string {
+  const problem = unusableExecutable(path);
+  if (problem !== undefined) throw new Error(problem);
+  return `"${path.replaceAll("%", "%%")}"`;
 }
 
 export interface UnitOptions {
@@ -37,9 +64,9 @@ export interface UnitOptions {
  */
 export function unitText({ nodePath, entryPath }: UnitOptions): string {
   const execStart = [
-    quoteExecWord(nodePath),
+    quoteExecutable(nodePath),
     "--disable-sigusr1",
-    quoteExecWord(entryPath),
+    quoteExecArgument(entryPath),
     "run",
   ].join(" ");
   return `[Unit]
@@ -60,4 +87,9 @@ SyslogIdentifier=${journalTag}
 [Install]
 WantedBy=default.target
 `;
+}
+
+function isControl(char: string): boolean {
+  const code = char.codePointAt(0) ?? 0;
+  return code < 0x20 || code === 0x7f;
 }

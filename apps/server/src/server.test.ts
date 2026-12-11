@@ -12,12 +12,14 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { connect } from "node:net";
+import { connect, createServer } from "node:net";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { maxSocketPathBytes } from "./paths.ts";
 import {
   connectClient,
+  isolatedEnvironment,
+  removeIsolatedEnvironment,
   killStartedServers,
   startListening,
   startServer,
@@ -28,6 +30,8 @@ import {
 
 // Each test starts real server processes, which can be slow on a busy machine.
 vi.setConfig({ testTimeout: 20_000 });
+
+afterAll(removeIsolatedEnvironment);
 
 let root: string;
 let removeRoot: () => Promise<void>;
@@ -223,6 +227,31 @@ describe("stale socket", () => {
   });
 });
 
+describe("live socket", () => {
+  test("a socket that answers is left alone even when the lock is free, and the server exits with 3", async () => {
+    // A server the lock cannot see, as from another network namespace, is staged by a listener
+    // on the socket path that holds no lock.
+    const dataDir = join(root, "data");
+    mkdirSync(dataDir, { mode: 0o700 });
+    const socketPath = join(dataDir, "server.sock");
+    const other = createServer((connection) => connection.destroy());
+    await new Promise<void>((resolve) => other.listen(socketPath, resolve));
+    try {
+      const { ino } = lstatSync(socketPath);
+      const server = startServer(["run", "--data-dir", dataDir]);
+      expect((await exitOf(server)).code).toBe(3);
+      expect(server.stderr()).toContain(
+        `Another server is already running for the data folder ${realpathSync(dataDir)}`,
+      );
+      expect(server.stderr()).not.toMatch(/Replaced/);
+      expect(lstatSync(socketPath).ino).toBe(ino);
+      (await connectClient(socketPath)).destroy();
+    } finally {
+      await new Promise((resolve) => other.close(resolve));
+    }
+  });
+});
+
 describe("not a socket", () => {
   const cases: [string, (path: string) => void][] = [
     ["a regular file", (path) => writeFileSync(path, "keep")],
@@ -328,7 +357,7 @@ describe("connections", () => {
         "-e",
         `const s = require("node:net").connect(${JSON.stringify(socketPath)}, () => { s.write("x".repeat(65536)); console.log("connected"); });`,
       ],
-      { stdio: ["ignore", "pipe", "ignore"] },
+      { env: isolatedEnvironment(), stdio: ["ignore", "pipe", "ignore"] },
     );
     await new Promise((resolve) => client.stdout.once("data", resolve));
     client.kill("SIGKILL");

@@ -1,14 +1,28 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { fileURLToPath } from "node:url";
+import { afterAll, afterEach, beforeEach, expect, test } from "vite-plus/test";
+import {
+  isolatedEnvironment,
+  killStartedServers,
+  removeIsolatedEnvironment,
+  startProcess,
+  withTimeout,
+} from "../apps/server/src/test-support.ts";
 import { devDataDir } from "./dev-instance.ts";
 
 let root: string;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "ws-dev-"));
 });
-afterEach(() => rmSync(root, { recursive: true, force: true }));
+afterEach(() => {
+  killStartedServers();
+  rmSync(root, { recursive: true, force: true });
+});
+afterAll(removeIsolatedEnvironment);
+
+const devServer = fileURLToPath(new URL("dev-server.ts", import.meta.url));
 
 test("a checkout keeps its data folder across runs, outside the checkout", () => {
   const checkout = join(root, "whaleshark");
@@ -27,3 +41,24 @@ test("two checkouts get different data folders, and a link to a checkout gets th
   expect(devDataDir(one, "/h")).not.toBe(devDataDir(two, "/h"));
   expect(devDataDir(join(root, "link"), "/h")).toBe(devDataDir(one, "/h"));
 });
+
+test.each(["SIGTERM", "SIGINT"] as const)(
+  "%s to the runner stops the server, and the runner exits with the server's code",
+  async (signal) => {
+    const checkout = fileURLToPath(new URL("..", import.meta.url));
+    const dataDir = devDataDir(checkout, isolatedEnvironment().HOME ?? "");
+    const runner = startProcess([devServer]);
+    await runner.waitForLog(/^Listening on /m);
+    expect(runner.stdout()).toContain(`Data folder: ${dataDir}`);
+    expect(runner.stderr()).toContain(`Listening on ${join(dataDir, "server.sock")}`);
+
+    const second = startProcess([devServer]);
+    expect((await withTimeout(second.exited, 10_000, "the second runner to exit")).code).toBe(3);
+
+    runner.child.kill(signal);
+    expect((await withTimeout(runner.exited, 5000, "the runner to exit")).code).toBe(0);
+    expect(runner.stderr()).toContain(`Stopping after ${signal}`);
+    expect(existsSync(join(dataDir, "server.sock"))).toBe(false);
+  },
+  20_000,
+);

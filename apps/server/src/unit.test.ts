@@ -1,9 +1,9 @@
 import { expect, test } from "vite-plus/test";
-import { quoteExecWord, unitText } from "./unit.ts";
+import { quoteExecArgument, quoteExecutable, unitText, unusableExecutable } from "./unit.ts";
 
 const checkout = String.raw`/home/user/my "odd" \ 50% $HOME/whaleshark`;
 const text = unitText({
-  nodePath: "/opt/node 26/bin/node",
+  nodePath: "/opt/node $v 26%/bin/node",
   entryPath: `${checkout}/apps/server/src/main.ts`,
 });
 
@@ -17,15 +17,17 @@ function directives(section: string): Map<string, string> {
   );
 }
 
-test("the ExecStart line escapes a space, a quote, a backslash, % and $ by systemd's rules", () => {
+test("the ExecStart line escapes the executable and the entry by systemd's rules", () => {
+  // systemd takes the executable literally apart from specifiers, so only % is escaped there.
+  // The entry is an argument: a quote and a backslash are escaped, and so are % and $.
   expect(text).toContain(
-    String.raw`ExecStart="/opt/node 26/bin/node" --disable-sigusr1 "/home/user/my \"odd\" \\ 50%% $$HOME/whaleshark/apps/server/src/main.ts" run` +
+    String.raw`ExecStart="/opt/node $v 26%%/bin/node" --disable-sigusr1 "/home/user/my \"odd\" \\ 50%% $$HOME/whaleshark/apps/server/src/main.ts" run` +
       "\n",
   );
 });
 
 test("control characters are written as hexadecimal escapes", () => {
-  expect(quoteExecWord("a\nb\tc")).toBe(String.raw`"a\x0ab\x09c"`);
+  expect(quoteExecArgument("a\nb\tc")).toBe(String.raw`"a\x0ab\x09c"`);
 });
 
 test("the unit restarts after any exit but 0 and 2, without a start limit", () => {
@@ -62,4 +64,12 @@ test("the unit uses only directives that systemd 240 has", () => {
   for (const section of ["Unit", "Service", "Install"]) {
     for (const name of directives(section).keys()) expect(known).toContain(name);
   }
+});
+
+test("an executable path with a quote, a backslash or a control character is refused", () => {
+  expect(unusableExecutable("/opt/node $v 26%/bin/node")).toBeUndefined();
+  expect(unusableExecutable('/opt/"node"/bin/node')).toMatch(/a double quote/);
+  expect(unusableExecutable(String.raw`/opt/no\de/bin/node`)).toMatch(/a backslash/);
+  expect(unusableExecutable("/opt/no\nde/bin/node")).toMatch(/a control character/);
+  expect(() => quoteExecutable('/opt/"node"/bin/node')).toThrow(/a double quote/);
 });

@@ -67,7 +67,7 @@ async function start(dataDir: string): Promise<Running> {
   const uid = process.getuid?.();
   if (uid === undefined) throw new Error("The server runs only on Linux");
   const lock = await acquireLock(uid, realDataDir);
-  clearStaleSocket(socketPath);
+  await clearStaleSocket(socketPath, realDataDir);
   const listener = await listen(socketPath);
   log(`Listening on ${socketPath}`);
 

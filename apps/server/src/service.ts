@@ -13,7 +13,7 @@ import { homedir, userInfo } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { entryPath, socketPathFor } from "./paths.ts";
 import { socketAnswers } from "./socket.ts";
-import { journalTag, unitName, unitText } from "./unit.ts";
+import { journalTag, unitName, unitText, unusableExecutable } from "./unit.ts";
 
 /** What the service commands need from the machine, so tests can give their own. */
 export interface ServiceContext {
@@ -181,6 +181,11 @@ function yesNo(value: boolean | undefined): string {
  * same state: an unchanged unit that is running is left running, and a changed one is restarted.
  */
 export function install(context: ServiceContext): number {
+  const badNode = unusableExecutable(context.nodePath);
+  if (badNode !== undefined) {
+    context.err(`Cannot install the user service with this Node: ${badNode}`);
+    return 1;
+  }
   const manager = new ServiceManager(context);
   const problem = manager.unreachable();
   if (problem !== undefined) {
