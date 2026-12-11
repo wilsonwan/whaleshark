@@ -3,6 +3,7 @@ export * from "./client.ts";
 export * from "./dictation.ts";
 export * from "./directory.ts";
 export * from "./examples.ts";
+export * from "./files.ts";
 export * from "./folders.ts";
 export * from "./frame.ts";
 export * from "./git.ts";

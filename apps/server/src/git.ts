@@ -82,7 +82,7 @@ export class GitReader {
 
   status(params: ParsedParams<"git.status">): Promise<Result<"git.status">> {
     return this.#logged("git.status", params.target, async (run) => {
-      const folder = await this.#folder(params.target);
+      const folder = await this.folder(params.target);
       const repository = await this.#repository(run, folder);
       if (repository === null) return { folder, repository: null };
       const output = await run({
@@ -108,7 +108,7 @@ export class GitReader {
 
   diff(params: ParsedParams<"git.diff">): Promise<Result<"git.diff">> {
     return this.#logged("git.diff", params.target, async (run) => {
-      const folder = await this.#folder(params.target);
+      const folder = await this.folder(params.target);
       const repository = await this.#repository(run, folder);
       if (repository === null) {
         throw new MethodError(
@@ -178,7 +178,7 @@ export class GitReader {
     }
   }
 
-  async #folder(target: GitTarget): Promise<string> {
+  async folder(target: GitTarget): Promise<string> {
     const { db, projects } = this.#options;
     let projectId = target.project;
     if (projectId === undefined) {

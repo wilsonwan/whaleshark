@@ -17,6 +17,7 @@ import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Clock } from "./connection.ts";
 import { createDictationHandlers, type DictationHandlerOptions } from "./dictation/handlers.ts";
 import type { Directory } from "./directory.ts";
+import { Files } from "./files-methods.ts";
 import { Folders, type FolderReader } from "./folders.ts";
 import { GitReader } from "./git.ts";
 import { gitRunner } from "./git-run.ts";
@@ -172,11 +173,18 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     clock: sessionClock,
     log: parts.log,
   });
+  const runGit = gitRunner({ environment: () => environments.get(), clock: sessionClock });
   const git = new GitReader({
-    runGit: gitRunner({ environment: () => environments.get(), clock: sessionClock }),
+    runGit,
     clock: sessionClock,
     db: parts.db,
     projects,
+    log: parts.log,
+  });
+  const files = new Files({
+    folder: (target) => git.folder(target),
+    runGit,
+    clock: sessionClock,
     log: parts.log,
   });
   settings.load();
@@ -240,6 +248,8 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     },
     "git.status": (params) => git.status(params),
     "git.diff": (params) => git.diff(params),
+    "files.list": (params) => files.list(params),
+    "files.read": (params) => files.read(params),
   };
 }
 
