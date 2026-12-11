@@ -217,18 +217,35 @@ class ClientConnectionTest {
     }
 
     @Test
-    fun idsIncreaseFrom0AndRepliesMatchInAnyOrder() = runTest {
+    fun idsIncreaseFrom0AndAreNeverReused() = runTest {
+        val server = FakeServer()
+        server.accept()
+        val first =
+            List(2) {
+                async(start = CoroutineStart.UNDISPATCHED) { server.connection.call("m$it") }
+            }
+        server.send(
+            """{"type":"reply","id":0,"result":{}}""",
+            """{"type":"reply","id":1,"result":{}}""",
+        )
+        first.forEach { it.await() }
+        val next = async(start = CoroutineStart.UNDISPATCHED) { server.connection.call("m2") }
+        assertEquals(
+            listOf(0L, 1L, 2L),
+            server.sent.drop(1).map { it.getValue("id").jsonPrimitive.long },
+        )
+        assertEquals(listOf("m0", "m1", "m2"), server.sent.drop(1).map { it.string("method") })
+        next.cancel()
+    }
+
+    @Test
+    fun repliesOutOfOrderReachTheirCalls() = runTest {
         val server = FakeServer()
         server.accept()
         val calls =
             List(3) {
                 async(start = CoroutineStart.UNDISPATCHED) { server.connection.call("m$it") }
             }
-        assertEquals(
-            listOf(0L, 1L, 2L),
-            server.sent.drop(1).map { it.getValue("id").jsonPrimitive.long },
-        )
-        assertEquals(listOf("m0", "m1", "m2"), server.sent.drop(1).map { it.string("method") })
         server.send(
             """{"type":"reply","id":2,"result":{"n":2}}""",
             """{"type":"reply","id":0,"result":{"n":0}}""",
@@ -446,5 +463,17 @@ class ClientConnectionTest {
             """{"type":"event","name":"directory.changed","data":{"epoch":"e","previous":0,"seq":1,"entities":[]}}""",
         )
         assertEquals(emptyList<KnownEvent>(), seen)
+    }
+
+    @Test
+    fun bytesAfterTheEndAreDropped() {
+        val server = FakeServer()
+        server.accept()
+        server.receive(
+            messageFrame("""{"type":"bye","reason":"stopping","message":"m"}""") +
+                ByteArray(1024 * 1024)
+        )
+        server.receive(ByteArray(1024 * 1024))
+        assertEquals("bytes held after the end", 0L, server.connection.heldBytes)
     }
 }

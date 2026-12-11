@@ -39,6 +39,16 @@ class GrowthTest {
     }
 
     @Test
+    fun aServerRequestWithParamsThatAreNotAnObjectIsIgnored() {
+        server.accept()
+        server.send(
+            """{"type":"request","id":1,"method":"x","params":[1]}""",
+            """{"type":"request","id":2,"method":"x","params":"text"}""",
+        )
+        assertOpen()
+    }
+
+    @Test
     fun anUnknownEventIsIgnored() {
         server.accept()
         server.send("""{"type":"event","name":"timeline.changed","data":{"session":"s"}}""")

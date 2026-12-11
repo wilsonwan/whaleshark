@@ -55,6 +55,10 @@ class FrameDecoder(limit: Int = ProtocolLimits.MAX_FRAME_LENGTH_BEFORE_HELLO) {
     val allocatedBytes: Long
         get() = blocks.sumOf { it.size.toLong() } + (block?.size ?: 0)
 
+    /** Bytes pushed that [next] has not read yet. */
+    val unreadBytes: Long
+        get() = pieces.sumOf { it.size.toLong() } - pieceOffset
+
     /** Takes the next piece of the stream. The array is read in place until [next] has read it. */
     fun push(bytes: ByteArray) {
         if (failure == null && bytes.isNotEmpty()) pieces.addLast(bytes)

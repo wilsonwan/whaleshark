@@ -1,5 +1,7 @@
 package io.github.wilsonwan.whaleshark.protocol
 
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertArrayEquals
@@ -77,7 +79,6 @@ class MessagesTest {
         assertInvalid("""{"type":"hello","protocol":1,"features":[]}""")
         assertInvalid("""{"type":"request","id":"1","method":"ping"}""")
         assertInvalid("""{"type":"request","id":1}""")
-        assertInvalid("""{"type":"request","id":1,"method":"ping","params":[]}""")
         assertInvalid("""{"type":"reply","id":1}""")
         assertInvalid("""{"type":"reply","id":1,"result":{},"error":{"code":"c","message":"m"}}""")
         assertInvalid("""{"type":"reply","id":1,"result":[]}""")
@@ -90,9 +91,20 @@ class MessagesTest {
 
     @Test
     fun anOptionalFieldThatIsNullIsInvalid() {
-        assertInvalid("""{"type":"request","id":1,"method":"ping","params":null}""")
         assertInvalid("""{"type":"reply","id":1,"result":null}""")
         assertInvalid("""{"type":"reply","id":1,"result":{},"error":null}""")
+    }
+
+    @Test
+    fun aRequestsParamsMayBeAnyValue() {
+        assertEquals(
+            Request(1, "ping", JsonArray(listOf(JsonPrimitive(1)))),
+            known("""{"type":"request","id":1,"method":"ping","params":[1]}"""),
+        )
+        assertEquals(
+            Request(1, "ping", JsonNull),
+            known("""{"type":"request","id":1,"method":"ping","params":null}"""),
+        )
     }
 
     @Test

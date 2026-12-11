@@ -62,15 +62,15 @@ private val eventReaders: Map<String, (Fields) -> KnownEvent> =
  * Writes through [write] and is fed the bytes that arrive through [receive]. It holds no timer: a
  * caller that wants a time limit closes the connection when it runs out.
  *
- * [write] is called in stream order while the connection's lock is held, so it must not call back
- * into the connection. [receive], [streamClosed] and [close] may run on another thread than the
- * calls; [receive] is called by one thread at a time.
+ * [write] is called in stream order while the connection's lock is held, so it must not block on
+ * the peer or call back into the connection. [receive], [streamClosed] and [close] may run on
+ * another thread than the calls; [receive] is called by one thread at a time.
  */
 class ClientConnection(private val write: (ByteArray) -> Unit, appVersion: String) {
     private val lock = Any()
     private val hello =
         Hello(PROTOCOL_MAJOR.toLong(), emptyList(), AppInfo(ANDROID_APP_NAME, appVersion))
-    private val decoder = FrameDecoder()
+    private var decoder: FrameDecoder? = FrameDecoder()
     private val waiting = HashMap<Long, CancellableContinuation<JsonObject>>()
     private val listeners = mutableListOf<(KnownEvent) -> Unit>()
     private val mutableState = MutableStateFlow<ConnectionState>(ConnectionState.AwaitingHello)
@@ -147,7 +147,7 @@ class ClientConnection(private val write: (ByteArray) -> Unit, appVersion: Strin
         }
 
     fun receive(bytes: ByteArray) {
-        synchronized(lock) { decoder.push(bytes) }
+        synchronized(lock) { decoder?.push(bytes) }
         while (true) {
             val effect = synchronized(lock) { if (ended()) null else readNext() } ?: return
             effect()
@@ -165,11 +165,14 @@ class ClientConnection(private val write: (ByteArray) -> Unit, appVersion: Strin
         return (mutableState.value as ConnectionState.Ended).end
     }
 
+    internal val heldBytes: Long
+        get() = synchronized(lock) { decoder?.let { it.unreadBytes + it.allocatedBytes } ?: 0 }
+
     private fun ended() = mutableState.value is ConnectionState.Ended
 
     private fun readNext(): OutsideLock? {
         while (true) {
-            return when (val result = decoder.next()) {
+            return when (val result = decoder?.next()) {
                 null -> null
                 is DecodeResult.Failure ->
                     when (val error = result.error) {
@@ -223,7 +226,7 @@ class ClientConnection(private val write: (ByteArray) -> Unit, appVersion: Strin
                 )
                 return end(ConnectionEnd.Incompatible(message))
             }
-            decoder.limit = ProtocolLimits.MAX_FRAME_LENGTH
+            decoder?.limit = ProtocolLimits.MAX_FRAME_LENGTH
             mutableState.value =
                 ConnectionState.Open(message, featuresInUse(hello.features, message.features))
             return null
@@ -279,6 +282,7 @@ class ClientConnection(private val write: (ByteArray) -> Unit, appVersion: Strin
     private fun end(end: ConnectionEnd): OutsideLock {
         if (ended()) return {}
         mutableState.value = ConnectionState.Ended(end)
+        decoder = null
         val failed = waiting.values.toList()
         waiting.clear()
         return { failed.forEach { it.resumeWithException(CallException(CallFailure.Ended(end))) } }

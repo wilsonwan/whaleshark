@@ -6,6 +6,7 @@ import java.nio.charset.CodingErrorAction
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -18,8 +19,11 @@ data class AppInfo(val name: String, val version: String)
 /** [protocol] is the major version. Feature names and app texts are counted in code points. */
 data class Hello(val protocol: Long, val features: List<String>, val app: AppInfo) : Message
 
-/** [params] is empty when the request has none. */
-data class Request(val id: Long, val method: String, val params: JsonObject) : Message
+/**
+ * [params] is empty when the request has none. A received request's [params] may be any JSON value,
+ * as the package reads it; a request this client sends carries an object.
+ */
+data class Request(val id: Long, val method: String, val params: JsonElement) : Message
 
 sealed interface Reply : Message {
     val id: Long
@@ -181,7 +185,7 @@ private fun readRequest(fields: Fields) =
     Request(
         id = fields.count("id"),
         method = fields.string("method"),
-        params = fields.optional("params", ::readObject) ?: JsonObject(emptyMap()),
+        params = fields.json["params"] ?: JsonObject(emptyMap()),
     )
 
 private fun readReply(fields: Fields): Reply {
