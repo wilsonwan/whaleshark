@@ -6,7 +6,6 @@ import type { SessionSource, StartOutcome, StartRequest } from "../sessions/data
 import { openSession } from "../sessions/open";
 import { newSessionKey, remember } from "./memory";
 
-/** Calls `then` once the source lists the session, at once when it already does. */
 function whenListed(source: SessionSource, id: string, then: () => void) {
   const listed = () => source.getState()?.sessions.some((session) => session.id === id) ?? false;
   if (listed()) return then();
@@ -17,11 +16,6 @@ function whenListed(source: SessionSource, id: string, then: () => void) {
   });
 }
 
-/**
-  Starts a session from the New session view and says how it ended. The new session is shown,
-  with its composer focused, once the source lists it, and only while the New session view is
-  still the one shown.
-*/
 export async function startNewSession(
   source: SessionSource,
   request: StartRequest,

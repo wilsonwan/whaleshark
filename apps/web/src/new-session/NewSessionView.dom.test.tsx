@@ -20,7 +20,6 @@ const agent = (id: string, state: AgentState = "ready", message: string | null =
   message: state === "ready" ? null : (message ?? `${id} cannot run`),
 });
 
-/** An agent that answers nothing, so a started session stays working. */
 const quiet: MockOptions = { agent: { reply: () => [], followUp: () => [] } };
 
 function start({

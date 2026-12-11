@@ -106,7 +106,6 @@ export interface MockOptions {
   agents?: readonly Agent[];
 }
 
-/** One agent that can run and one in each other state, each not ready with its message. */
 export const sampleAgents: readonly Agent[] = [
   { id: "sample-ready", name: "Sample agent", state: "ready", version: "1.0.0", message: null },
   {
@@ -203,7 +202,6 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   let sent = 0;
   /** The number of projects added so far, which keeps their ids apart. */
   let added = 0;
-  /** The number of sessions started so far, which keeps their ids apart. */
   let started = 0;
   const folders = mockFolders(
     sample.folders ?? emptyFolderTree(),

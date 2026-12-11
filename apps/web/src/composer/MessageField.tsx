@@ -10,10 +10,8 @@ import {
 } from "react";
 import { registerComposer } from "./focus";
 
-/** The column a composer sits in, at the width of the session view's timeline. */
 export const composerColumn = "mx-auto w-full max-w-[calc(780px+32px)] shrink-0 px-[16px]";
 
-/** The round button that sends. */
 export function SendButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
   return (
     <BaseButton
@@ -27,12 +25,6 @@ export function SendButton({ onClick, disabled }: { onClick: () => void; disable
   );
 }
 
-/**
-  The field both composers write in: a text area that grows with its text up to its largest
-  height, where Enter sends and Shift+Enter starts a new line, with the button at the right end
-  that `action` gives and the failure of the last send on a line below, announced politely. The
-  field registers under `focusKey`, so focus can be put in it.
-*/
 export function MessageField({
   focusKey,
   value,

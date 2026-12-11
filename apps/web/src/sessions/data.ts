@@ -58,7 +58,6 @@ export interface TimelineListener {
 /** `unknown` stands for any state this app does not know. Only `ready` can run. */
 export type AgentState = "ready" | "missing" | "outdated" | "signed-out" | "unknown";
 
-/** An agent a session can be started with, as `agents.list` gives it. */
 export interface Agent {
   id: string;
   name: string;
@@ -148,9 +147,7 @@ export interface SessionSource {
     The session start actions. Neither changes the source's sessions itself: the new session
     reaches the UI through a change, as every change does.
   */
-  /** The agents a session can be started with, in the source's order. */
   listAgents: () => Promise<Outcome<readonly Agent[]>>;
-  /** Starts a session in a project with an agent, and sends the first message. */
   startSession: (request: StartRequest) => Promise<StartOutcome>;
 }
 

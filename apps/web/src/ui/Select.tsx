@@ -16,9 +16,7 @@ export interface SelectProps<Value extends string> {
   value?: Value | null;
   defaultValue?: Value | null;
   onValueChange?: (value: Value) => void;
-  /** Shown while no item is chosen. */
   placeholder?: string;
-  /** Drawn before the value in the trigger. */
   icon?: ReactNode;
   disabled?: boolean;
   id?: string;

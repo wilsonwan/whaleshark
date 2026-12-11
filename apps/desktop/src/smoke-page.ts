@@ -19,7 +19,6 @@ export interface SmokeChannel {
 /** The name of the folder the smoke check adds as a project. */
 export const smokeProjectName = "smoke-project";
 
-/** The name of the folder the smoke run adds as a project before the page runs. */
 export const smokeSessionName = "smoke-session";
 
 const sessionStates = ["Idle", "Working", "Done", "Stopped", "Error"] as const;
@@ -76,14 +75,12 @@ export function connectedToMachine(root: ParentNode): boolean {
   return /^Connected to \S/.test(connectionText(root) ?? "");
 }
 
-/** The sidebar's New session button, if it shows. */
 export function newSessionButton(root: ParentNode): HTMLButtonElement | null {
   return root.querySelector<HTMLButtonElement>(
     'aside[aria-label="Sidebar"] button[aria-label="New session"]',
   );
 }
 
-/** What the New session view's picker of the given label shows as its value, or null. */
 export function pickerText(root: ParentNode, label: "Project" | "Agent"): string | null {
   const picker = root.querySelector(
     `main[aria-label="Main"] [data-view="new-session"] [role="combobox"][aria-label="${label}"]`,

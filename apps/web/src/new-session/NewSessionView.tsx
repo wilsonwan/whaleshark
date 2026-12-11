@@ -79,11 +79,6 @@ function AgentPicker({
   );
 }
 
-/**
-  The view for starting a session: the start content in the free space, and at the bottom the
-  composer with the project and agent pickers below it. Sending starts the session in the
-  chosen project with the chosen agent.
-*/
 export function NewSessionView() {
   const source = useSource();
   const state = useSourceState();

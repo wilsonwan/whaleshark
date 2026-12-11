@@ -14,7 +14,6 @@ export const listenTimeoutMs = 30_000;
 /** The name of the folder the smoke check adds as a project. */
 export const smokeProjectName = "smoke-project";
 
-/** The name of the folder the smoke run adds as a project, and the app starts a session in. */
 export const smokeSessionName = "smoke-session";
 
 /** The temporary folders of one smoke run. */
@@ -27,7 +26,6 @@ export interface SmokeFolders {
   home: string;
   /** A folder named `smoke-project` in the home folder, for the check to add as a project. */
   project: string;
-  /** A folder named `smoke-session` in the home folder: a project with no session. */
   session: string;
 }
 

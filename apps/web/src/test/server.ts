@@ -97,7 +97,6 @@ export function fakeServer(initial: ServerState = { state: "connecting", socket 
     waiting() {
       return requests.map((request) => request.method);
     },
-    /** Replies to the oldest `directory.subscribe` request with a subscription result. */
     subscribed(
       connection: number,
       result: { epoch: string; seq: number; reset: boolean; entities: Entity[] },

@@ -24,7 +24,6 @@ export interface Command {
   /** Whether the command can run now. */
   available: () => boolean;
   run: () => void;
-  /** Where focus goes when the command ran from the palette, in place of where it was before. */
   focusAfter?: () => HTMLElement | null;
 }
 

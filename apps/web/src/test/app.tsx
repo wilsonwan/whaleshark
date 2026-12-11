@@ -11,7 +11,6 @@ import { createMockSource } from "../sessions/mock";
 import { resetOverlays } from "../shell/overlays";
 import { initAppearance } from "../theme/appearance";
 
-/** The New session view, while the centre area shows it. */
 export const newSessionView = () => document.querySelector('[data-view="new-session"]');
 
 /** Sets the window's size, as the browser reports it, and tells listeners it changed. */

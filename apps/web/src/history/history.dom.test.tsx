@@ -25,7 +25,6 @@ const back = () => screen.getByRole("button", { name: "Go back" });
 const forward = () => screen.getByRole("button", { name: "Go forward" });
 const disabled = (button: HTMLElement) => button.getAttribute("aria-disabled") === "true";
 
-/** The title the centre area shows, or null for the New session view. */
 function shown() {
   if (newSessionView()) return null;
   return main().querySelector(".font-semibold")?.textContent ?? null;

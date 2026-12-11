@@ -111,7 +111,6 @@ export function dropMissingViews(exists: (id: string) => boolean) {
   publish(withoutMissing(history, exists));
 }
 
-/** Starts again on the New session view, as at start. */
 export function resetHistory() {
   publish(initialHistory);
 }
