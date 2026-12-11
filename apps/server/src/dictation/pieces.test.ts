@@ -12,7 +12,6 @@ const speech = 0.9;
 const quiet = 0.05;
 const none = new Int16Array(0);
 
-/** Frames of speech, each filled with `level`, or of silence. */
 function frames(count: number, probability: number, level = probability >= 0.5 ? 1000 : 0) {
   return {
     pcm: new Int16Array(count * frameSamples).fill(level),

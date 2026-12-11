@@ -20,7 +20,6 @@ import { frameSamples, PieceCutter, type Cut, type Piece } from "./pieces.ts";
 export const maxHeldSamples = 2 * 60 * dictationSampleRate;
 /** How long a finish has, from the moment it is asked, to end the dictation. */
 export const finishLimitMs = 60_000;
-/** Previews stop for the rest of a piece when they are this far behind the audio received. */
 export const previewLagSamples = 3 * dictationSampleRate;
 
 const detectBatchFrames = 31;
@@ -48,7 +47,6 @@ interface Ready {
 
 interface Preview {
   mode: "idle" | "streaming" | "stopped";
-  /** The position in the audio that the preview has been fed up to. */
   fedTo: number;
   shown: boolean;
 }
@@ -57,7 +55,6 @@ type DictationEventName = "dictation.text" | "dictation.preview" | "dictation.en
 
 export interface RecordingOptions {
   id: string;
-  /** The id of the model the client was told. */
   model: string;
   hold: Promise<DictationHold>;
   clock: SessionClock;
@@ -100,12 +97,10 @@ export class Recording {
     );
   }
 
-  /** Whether the dictation takes audio. */
   get accepting(): boolean {
     return this.#phase.name === "recording";
   }
 
-  /** The samples of audio held and not yet transcribed. */
   get heldSamples(): number {
     return (
       this.#queue.length +

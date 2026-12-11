@@ -31,7 +31,6 @@ export type DictationHandlers = Pick<
   | "dictation.cancel"
 >;
 
-/** The 16-bit little-endian samples in base64 `pcm`, which the protocol's schema has checked. */
 function decodePcm(pcm: string): Int16Array {
   const bytes = Buffer.from(pcm, "base64");
   const samples = new Int16Array(bytes.length / 2);

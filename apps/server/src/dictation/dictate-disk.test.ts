@@ -19,7 +19,6 @@ vi.setConfig({ testTimeout: 60_000 });
 
 useSessionServers();
 
-/** The bytes of a signature, and its base64 as it reads at each of the three byte alignments. */
 function needles(signature: Buffer): Buffer[] {
   const variants = [0, 1, 2].map((offset) =>
     Buffer.concat([Buffer.alloc(offset), signature])
@@ -37,7 +36,6 @@ function filesUnder(folder: string): string[] {
   });
 }
 
-/** The files of `folders`, and the texts in `texts`, that hold one of the needles. */
 function leaks(folders: string[], texts: string[], signature: Buffer): string[] {
   const found = needles(signature);
   const holds = (content: Buffer) => found.some((needle) => content.includes(needle));

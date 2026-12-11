@@ -177,7 +177,6 @@ export class StepServer {
     return new Promise((resolve) => this.#watchers.push(resolve));
   }
 
-  /** The name of the call a waiting socket stands for, such as `detectVoice`. */
   callOf(socket: Socket): string {
     return this.#calls.get(socket) ?? "";
   }

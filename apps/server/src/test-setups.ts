@@ -422,7 +422,6 @@ export const testSetups: Record<string, ServerSetup> = {
       }),
     hostName: systemHostName,
   },
-  // The real migrations and handlers, with the test models on the fake engine that streams.
   dictation: {
     migrations,
     handlers: (parts) =>

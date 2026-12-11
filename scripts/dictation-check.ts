@@ -32,7 +32,6 @@ const liveTextModel = "parakeet-unified-en";
 export const dictateRequiredWords = 30;
 const dictateChunkSamples = (sampleRate * 200) / 1000;
 const dictateSilenceSamples = 2 * sampleRate;
-/** The most chunks a client keeps without a reply. */
 export const maxChunksWithoutReply = 10;
 const serverStopMs = 15_000;
 const downloadWaitMs = 60 * 60_000;
@@ -42,7 +41,6 @@ export interface CheckArgs {
   data: string | undefined;
   device: DictationDevice;
   model: string;
-  /** Dictate to a real server on `data`, over the connection, instead of calling the engine. */
   dictate: boolean;
 }
 
@@ -180,7 +178,6 @@ function waitForDownload(dictation: Dictation, id: string, out: (line: string) =
   });
 }
 
-/** The clip, 2 seconds of silence and the clip again. */
 export function dictateAudio(clip: Int16Array): Int16Array {
   const audio = new Int16Array(clip.length * 2 + dictateSilenceSamples);
   audio.set(clip, 0);
@@ -188,7 +185,6 @@ export function dictateAudio(clip: Int16Array): Int16Array {
   return audio;
 }
 
-/** Calls that keep at most `max` of them without a reply. */
 export class ReplyWindow {
   #max: number;
   #open = new Set<Promise<void>>();
@@ -272,13 +268,10 @@ function waitMs(ms: number): Promise<void> {
   return ms > 0 ? new Promise((done) => setTimeout(done, ms)) : Promise.resolve();
 }
 
-/** What the dictation check runs on. The real server and the real sample clip unless a test says. */
 export interface DictateDeps {
-  /** The Node arguments that start the server on a data folder. */
   serverArgs: (dataDir: string) => string[];
   env?: NodeJS.ProcessEnv;
   clip: () => Promise<Int16Array>;
-  /** The time between two chunks: 200 ms, the time the chunk takes to say. */
   chunkMs: number;
 }
 
@@ -288,7 +281,6 @@ const realDictateDeps: DictateDeps = {
   chunkMs: 200,
 };
 
-/** Starts the server on a data folder, and resolves with its socket path once it listens. */
 function startServer(
   dataDir: string,
   deps: DictateDeps,
@@ -330,10 +322,6 @@ async function stopServer(child: ChildProcess): Promise<void> {
   clearTimeout(timer);
 }
 
-/**
- * Dictates the clip, 2 seconds of silence and the clip again to a server on `data`, as a client
- * over the connection, and returns the exit code.
- */
 export async function runDictate(
   parsed: CheckArgs & { data: string },
   out: (line: string) => void,

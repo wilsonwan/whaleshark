@@ -1,15 +1,8 @@
 import { maxAudioChunkSamples } from "@whaleshark/protocol";
 
-/**
- * Samples waiting to be read, oldest first. They are held in blocks of one chunk's largest size,
- * so the number of objects held is bounded by the samples held divided by that size, however
- * small the chunks that were appended.
- */
 export class PcmQueue {
   #blocks: Int16Array[] = [];
-  /** Where the first block's unread samples begin. */
   #read = 0;
-  /** How many samples of the last block are written. */
   #written = 0;
   #length = 0;
 

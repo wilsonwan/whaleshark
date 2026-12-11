@@ -165,7 +165,6 @@ export const pcmSchema = z
 export const dictationBeginParamsSchema = z.object({});
 export const dictationBeginResultSchema = z.object({
   dictation: dictationIdSchema,
-  /** The id of the model used. */
   model: dictationModelIdSchema,
   /** Whether `dictation.preview` events will come. */
   liveText: z.boolean(),

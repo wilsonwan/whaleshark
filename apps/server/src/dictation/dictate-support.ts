@@ -14,7 +14,6 @@ import { placeTestModels, testDictation } from "./test-dictation.ts";
 const folders: string[] = [];
 const dictations: Dictation[] = [];
 
-/** The audio of speech to the fake engine: 440 Hz at an amplitude of 8,000, as a square wave. */
 export function speech(ms: number): Int16Array {
   return Int16Array.from({ length: ms * 16 }, (_, index) =>
     Math.floor((index * 880) / 16_000) % 2 === 0 ? 8000 : -8000,
@@ -39,7 +38,6 @@ export function base64(samples: Int16Array): string {
   return Buffer.from(samples.buffer, samples.byteOffset, samples.byteLength).toString("base64");
 }
 
-/** Waits until `check` stops throwing. Only a failing test waits its whole time. */
 export function until(check: () => void): Promise<void> {
   return vi.waitFor(check, { timeout: 60_000, interval: 5 });
 }
@@ -105,7 +103,6 @@ export function setup(options: SetupOptions = {}) {
   };
 }
 
-/** A connection with the dictation handlers and no socket. Every method it calls is synchronous. */
 export function connect(handlers: Handlers) {
   const connection = setupConnection({ handlers });
   connection.hello();
@@ -136,7 +133,6 @@ export function begin(client: Client) {
   const dictation = {
     id,
     result,
-    /** Sends audio in chunks of 200 ms, or less for the last. */
     send(samples: Int16Array, chunk = 3200) {
       for (let from = 0; from < samples.length; from += chunk) {
         const reply = client.call("dictation.audio", {

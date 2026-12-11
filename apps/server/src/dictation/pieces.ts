@@ -2,43 +2,29 @@ import { dictationSampleRate } from "@whaleshark/protocol";
 
 /** The samples voice detection reads at a time: 32 ms. */
 export const frameSamples = 512;
-/** A frame is speech when its probability is at least this. */
 export const speechProbability = 0.5;
 
 const msToSamples = (ms: number) => (dictationSampleRate * ms) / 1000;
 
-/** A pause this long cuts a piece that holds at least `longPauseMinPiece`. */
 export const longPause = msToSamples(600);
 export const longPauseMinPiece = msToSamples(3000);
-/** A pause this long cuts a piece that holds at least `shortPauseMinPiece`. */
 export const shortPause = msToSamples(300);
 export const shortPauseMinPiece = msToSamples(15_000);
-/** The most whole frames in a piece: those within 30 seconds. */
 export const maxPieceFrames = Math.floor(msToSamples(30_000) / frameSamples);
-/** A piece that reaches its longest is cut at the quietest frame within its last 5 seconds. */
 export const quietWindowFrames = Math.floor(msToSamples(5000) / frameSamples);
-/** A piece with less speech than this is dropped. */
 export const minSpeech = msToSamples(250);
-/** What is kept of the silence at each end of a piece. */
 export const edgeMargin = msToSamples(200);
-/** A run of silence inside a piece longer than this is shortened to `shortenedSilence`. */
 export const longSilence = msToSamples(1000);
 export const shortenedSilence = msToSamples(300);
 
 /** A piece, with its silence removed, or `null` when it holds too little speech to decode. */
 export type Piece = Int16Array | null;
 
-/** A piece cut off, and the position where the next piece starts. */
 export interface Cut {
   piece: Piece;
   next: number;
 }
 
-/**
- * Cuts a stream of audio into pieces at pauses. It is given whole frames with the probability that
- * each is speech, never more than one piece of them is held, and it does no work on a clock or on
- * the engine. Positions are counted in samples from the start of the stream.
- */
 export class PieceCutter {
   #samples: Int16Array | undefined = new Int16Array((maxPieceFrames + 1) * frameSamples);
   #probabilities = new Float32Array(maxPieceFrames);
@@ -47,12 +33,10 @@ export class PieceCutter {
   #pauseStart = 0;
   #pauseFrames = 0;
 
-  /** The position of the first sample of the piece being held. */
   get start(): number {
     return this.#start;
   }
 
-  /** The position after the last sample of the piece being held. */
   get end(): number {
     return this.#start + this.#frames * frameSamples;
   }
@@ -61,7 +45,6 @@ export class PieceCutter {
     return this.#frames * frameSamples;
   }
 
-  /** A copy of the samples between two positions of the piece being held. */
   slice(from: number, to: number): Int16Array {
     return (this.#samples ?? new Int16Array(0)).slice(from - this.#start, to - this.#start);
   }
@@ -110,7 +93,6 @@ export class PieceCutter {
     this.#pauseFrames = 0;
   }
 
-  /** The number of frames to cut off the front, when the piece is to be cut now. */
   #cutAt(): number | undefined {
     if (this.#pauseFrames > 0) {
       const pause = this.#pauseFrames * frameSamples;
@@ -152,7 +134,6 @@ export class PieceCutter {
     return (this.#probabilities[frame] as number) >= speechProbability;
   }
 
-  /** The first `frames` frames and `extra` samples after them, without silence, or `null`. */
   #trim(frames: number, extra: number): Piece {
     const samples = this.#samples as Int16Array;
     let first = -1;

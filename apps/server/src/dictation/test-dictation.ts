@@ -41,7 +41,6 @@ export const testModelList: ModelList = {
   voiceDetection: testFile("voice", testContents.voice),
 };
 
-/** Writes the test models and the voice detection file where a server on `dataDir` looks. */
 export function placeTestModels(dataDir: string): void {
   const folder = join(dataDir, "dictation", "models");
   mkdirSync(folder, { recursive: true });
@@ -50,7 +49,6 @@ export function placeTestModels(dataDir: string): void {
   files.forEach((file, index) => writeFileSync(join(folder, file.file), contents[index] as Buffer));
 }
 
-/** Options for a dictation on the test models, run on the fake engine with `script`. */
 export function testDictation(
   script: FakeScript | (() => FakeScript),
   clock?: SessionClock,

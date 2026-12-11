@@ -14,12 +14,10 @@ import {
   type RecordingOptions,
 } from "./recording.ts";
 
-/** Lets every engine call that has already been answered run its consequences. */
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 class FakeHold implements DictationHold {
   readonly model: ModelOffer;
-  /** The engine calls, and `release`, in order. */
   readonly log: string[] = [];
   readonly detected: number[] = [];
   releases = 0;
