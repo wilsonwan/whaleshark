@@ -5,6 +5,7 @@ import {
   agentsModelsParamsSchema,
   agentsModelsResultSchema,
 } from "./agents.ts";
+import { sessionsCommandsParamsSchema, sessionsCommandsResultSchema } from "./commands.ts";
 import {
   dictationAudioParamsSchema,
   dictationAudioResultSchema,
@@ -41,6 +42,8 @@ import {
   filesListResultSchema,
   filesReadParamsSchema,
   filesReadResultSchema,
+  filesFindParamsSchema,
+  filesFindResultSchema,
   filesSearchParamsSchema,
   filesSearchResultSchema,
 } from "./files.ts";
@@ -89,6 +92,12 @@ import {
   timelineFetchResultSchema,
 } from "./sessions.ts";
 import { settingsUpdateParamsSchema, settingsUpdateResultSchema } from "./settings.ts";
+import {
+  projectsSetWorktreeSettingsParamsSchema,
+  projectsSetWorktreeSettingsResultSchema,
+  worktreesBasesParamsSchema,
+  worktreesBasesResultSchema,
+} from "./worktrees.ts";
 import {
   terminalsAttachParamsSchema,
   terminalsAttachResultSchema,
@@ -168,6 +177,11 @@ export const methods = {
   },
   /** Starts a turn in which the agent compacts the session's conversation. */
   "sessions.compact": { params: sessionsCompactParamsSchema, result: sessionsCompactResultSchema },
+  /** Gives the slash commands a session's agent reported last. */
+  "sessions.commands": {
+    params: sessionsCommandsParamsSchema,
+    result: sessionsCommandsResultSchema,
+  },
   /** Answers a session's open request, or dismisses its questions. */
   "sessions.answer": { params: sessionsAnswerParamsSchema, result: sessionsAnswerResultSchema },
   /** Stops a session's running turn. */
@@ -216,6 +230,8 @@ export const methods = {
    * A newer search on the same connection ends this one with `superseded`.
    */
   "files.search": { params: filesSearchParamsSchema, result: filesSearchResultSchema },
+  /** Finds the files of a working folder whose paths match what the user typed. */
+  "files.find": { params: filesFindParamsSchema, result: filesFindResultSchema },
   /** Gives the dictation state, and starts sending each later one as a `dictation.changed` event. */
   "dictation.subscribe": {
     params: dictationSubscribeParamsSchema,
@@ -268,6 +284,12 @@ export const methods = {
   "dictation.cancel": {
     params: dictationCancelParamsSchema,
     result: dictationCancelResultSchema,
+  },
+  /** Lists the bases a project's new worktree can start from, and the project's worktree defaults. */
+  "worktrees.bases": { params: worktreesBasesParamsSchema, result: worktreesBasesResultSchema },
+  "projects.setWorktreeSettings": {
+    params: projectsSetWorktreeSettingsParamsSchema,
+    result: projectsSetWorktreeSettingsResultSchema,
   },
   /** Lists the terminals, and with `watch` starts sending each later change as an event. */
   "terminals.list": { params: terminalsListParamsSchema, result: terminalsListResultSchema },

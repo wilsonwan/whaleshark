@@ -1,10 +1,13 @@
 import type { DatabaseSync } from "node:sqlite";
 import {
+  branchPrefixSchema,
+  defaultBranchPrefix,
   permissionModeSchema,
   projectTrustSchema,
   settingsEntityId,
   type ParsedParams,
   type SettingsValues,
+  worktreeFolderSchema,
 } from "@whaleshark/protocol";
 import type { Directory } from "./directory.ts";
 import { inTransaction } from "./session-store.ts";
@@ -12,6 +15,8 @@ import { inTransaction } from "./session-store.ts";
 export const defaultSettings: SettingsValues = {
   defaultPermissionMode: "full-access",
   defaultProjectTrust: "ask",
+  worktreeFolder: null,
+  branchPrefix: defaultBranchPrefix,
 };
 
 interface ValueSchema<T> {
@@ -21,7 +26,14 @@ interface ValueSchema<T> {
 const valueSchemas: { [Name in keyof SettingsValues]: ValueSchema<SettingsValues[Name]> } = {
   defaultPermissionMode: permissionModeSchema,
   defaultProjectTrust: projectTrustSchema,
+  worktreeFolder: worktreeFolderSchema.nullable(),
+  branchPrefix: branchPrefixSchema,
 };
+
+const unloggedValues: ReadonlySet<keyof SettingsValues> = new Set([
+  "worktreeFolder",
+  "branchPrefix",
+]);
 
 const names = Object.keys(valueSchemas) as (keyof SettingsValues)[];
 
@@ -84,7 +96,10 @@ export class Settings {
     });
     this.#values = { ...this.#values, ...Object.fromEntries(given) };
     this.#put();
-    for (const [name, value] of given) this.#options.log(`Set the setting ${name} to ${value}`);
+    for (const [name, value] of given) {
+      if (unloggedValues.has(name)) this.#options.log(`Set the setting ${name}`);
+      else this.#options.log(`Set the setting ${name} to ${value}`);
+    }
   }
 
   #put(): void {

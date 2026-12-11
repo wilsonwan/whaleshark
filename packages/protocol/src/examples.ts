@@ -418,7 +418,13 @@ const agentsList = {
           state: "ready",
           version: "2.1.4",
           message: null,
-          capabilities: { models: false, compact: false, contextUsage: false, steer: false },
+          capabilities: {
+            models: false,
+            compact: false,
+            contextUsage: false,
+            steer: false,
+            commands: false,
+          },
         },
         {
           id: "fake",
@@ -426,7 +432,13 @@ const agentsList = {
           state: "ready",
           version: null,
           message: null,
-          capabilities: { models: false, compact: false, contextUsage: false, steer: true },
+          capabilities: {
+            models: false,
+            compact: false,
+            contextUsage: false,
+            steer: true,
+            commands: false,
+          },
         },
       ],
     },
@@ -439,7 +451,13 @@ const agentsList = {
           state: "ready",
           version: "2.1.4",
           message: null,
-          capabilities: { models: false, compact: false, contextUsage: false, steer: false },
+          capabilities: {
+            models: false,
+            compact: false,
+            contextUsage: false,
+            steer: false,
+            commands: false,
+          },
         },
         {
           id: "fake",
@@ -447,7 +465,45 @@ const agentsList = {
           state: "ready",
           version: null,
           message: null,
-          capabilities: { models: true, compact: true, contextUsage: true, steer: true },
+          capabilities: {
+            models: true,
+            compact: true,
+            contextUsage: true,
+            steer: true,
+            commands: false,
+          },
+        },
+      ],
+    },
+    {
+      agents: [
+        {
+          id: "claudecode",
+          name: "Claude Code",
+          state: "ready",
+          version: "2.1.4",
+          message: null,
+          capabilities: {
+            models: false,
+            compact: false,
+            contextUsage: false,
+            steer: false,
+            commands: false,
+          },
+        },
+        {
+          id: "fake",
+          name: "Fake agent",
+          state: "ready",
+          version: null,
+          message: null,
+          capabilities: {
+            models: true,
+            compact: true,
+            contextUsage: true,
+            steer: true,
+            commands: true,
+          },
         },
       ],
     },
@@ -537,6 +593,21 @@ const sessionsSetModel = {
 /** Example params and results of `sessions.compact`. */
 const sessionsCompact = { params: [{ session: sessionId }], result: [{}] };
 
+const sessionsCommands = {
+  params: [{ session: sessionId }],
+  result: [
+    {
+      commands: [
+        { name: "review", description: "Review the last change", hint: "<path>" },
+        { name: "summary", description: "Summarise the conversation", hint: null },
+        { name: "release-notes", description: null, hint: null },
+      ],
+      known: true,
+    },
+    { commands: [], known: false },
+  ],
+};
+
 /** Example params and results of `projects.setTrust`. */
 const projectsSetTrust = {
   params: [
@@ -553,6 +624,9 @@ const settingsUpdate = {
     { defaultPermissionMode: "accept-edits" },
     { defaultProjectTrust: "untrusted" },
     { defaultPermissionMode: "ask", defaultProjectTrust: "trusted" },
+    { worktreeFolder: "/home/ada/worktrees", branchPrefix: "ada/" },
+    { worktreeFolder: null },
+    { branchPrefix: "" },
   ],
   result: [{}],
 };
@@ -1661,6 +1735,12 @@ const dictationEnded = [
   },
 ];
 
+const worktreeRefusals = [
+  refusal(901, "fetch_failed", "The fetch did not finish within 2 minutes and was stopped."),
+  refusal(902, "invalid_branch", "fatal: 'bad..name' is not a valid branch name"),
+  refusal(903, "branch_exists", "A branch is already named main."),
+];
+
 const dictationRefusals = [
   refusal(600, "invalid_params", "This server has no dictation model with the id whisper-large"),
   refusal(601, "download_busy", "Another model is downloading, so this one cannot start"),
@@ -1944,6 +2024,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...sessionRefusals,
     ...gitRefusals,
     ...filesRefusals,
+    ...worktreeRefusals,
     {
       type: "reply",
       id: 42,
@@ -2499,6 +2580,53 @@ const filesRead = {
   ],
 };
 
+const worktreeDefaults = {
+  copyIgnored: [".env", ".env.*"],
+  worktreeByDefault: false,
+  defaultBase: null,
+};
+
+const worktreesBases = {
+  params: [{ project: apiId }],
+  result: [
+    {
+      current: { branch: "main", commit: "4f2a9c1" },
+      local: [{ branch: "main" }, { branch: "ws/fix-login" }],
+      remote: [
+        { remote: "origin", branch: "main" },
+        { remote: "origin", branch: "release/1.2" },
+      ],
+      default: { kind: "remote", remote: "origin", branch: "main", fetch: true },
+      truncated: false,
+      omitted: 0,
+      defaults: worktreeDefaults,
+    },
+    {
+      current: { branch: null, commit: null },
+      local: [],
+      remote: [],
+      default: { kind: "current" },
+      truncated: true,
+      omitted: 1,
+      defaults: {
+        copyIgnored: ["config/*.local.json"],
+        worktreeByDefault: true,
+        defaultBase: { kind: "local", branch: "develop" },
+      },
+    },
+  ],
+};
+
+const projectsSetWorktreeSettings = {
+  params: [
+    { project: apiId, copyIgnored: [".env", ".env.*", "config/*.local.json"] },
+    { project: apiId, worktreeByDefault: true },
+    { project: apiId, defaultBase: { kind: "remote", remote: "origin", branch: "main" } },
+    { project: apiId, defaultBase: null, copyIgnored: [] },
+  ],
+  result: [{}],
+};
+
 const searchFill = (seed: string, size: number) =>
   seed.repeat(Math.ceil(size / seed.length)).slice(0, size);
 
@@ -2621,6 +2749,20 @@ const filesSearch = {
   ],
 };
 
+const filesFind = {
+  params: [
+    { target: { project: apiId }, query: "rdme" },
+    { target: { session: sessionId }, query: "src/cli" },
+    { target: { project: apiId }, query: "" },
+  ],
+  result: [
+    { paths: ["README.md", "docs/readme-old/notes.txt"], complete: true },
+    { paths: ["src/client.ts", "src/server/cli.ts", "src/server/client test.ts"], complete: true },
+    { paths: [], complete: true },
+    { paths: ["Makefile", "README.md", "src/index.ts"], complete: false },
+  ],
+};
+
 /** Example params and results of each method in the method table. */
 export const methodExamples: Record<
   MethodName,
@@ -2639,6 +2781,7 @@ export const methodExamples: Record<
   "sessions.setMode": sessionsSetMode,
   "sessions.setModel": sessionsSetModel,
   "sessions.compact": sessionsCompact,
+  "sessions.commands": sessionsCommands,
   "projects.setTrust": projectsSetTrust,
   "settings.update": settingsUpdate,
   "sessions.answer": sessionsAnswer,
@@ -2658,6 +2801,7 @@ export const methodExamples: Record<
   "files.list": filesList,
   "files.read": filesRead,
   "files.search": filesSearch,
+  "files.find": filesFind,
   "dictation.subscribe": dictationSubscribe,
   "dictation.configure": dictationConfigure,
   "dictation.download": dictationDownload,
@@ -2668,6 +2812,8 @@ export const methodExamples: Record<
   "dictation.audio": dictationAudio,
   "dictation.finish": dictationFinish,
   "dictation.cancel": dictationCancel,
+  "worktrees.bases": worktreesBases,
+  "projects.setWorktreeSettings": projectsSetWorktreeSettings,
   "terminals.list": terminalsList,
   "terminals.create": terminalsCreate,
   "terminals.attach": terminalsAttach,

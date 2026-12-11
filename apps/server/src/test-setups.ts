@@ -22,6 +22,7 @@ import { idleCloseMs, maxSessions } from "./sessions.ts";
 import {
   editorAdapter,
   approverAdapter,
+  commanderAdapter,
   loudAdapter,
   missingAdapter,
   modesAdapter,
@@ -78,6 +79,7 @@ export const testAgents: readonly AgentAdapter[] = [
   editorAdapter,
   approverAdapter,
   strayAdapter,
+  commanderAdapter,
 ];
 
 export const shortIdleMs = 300;
@@ -129,6 +131,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => ({
   "sessions.setMode": noSessions,
   "sessions.setModel": noSessions,
   "sessions.compact": noSessions,
+  "sessions.commands": noSessions,
   "sessions.send": noSessions,
   "sessions.stop": noSessions,
   "sessions.answer": noSessions,
@@ -147,6 +150,8 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => ({
   "git.push": noProjects,
   "files.list": noProjects,
   "files.read": noProjects,
+  "worktrees.bases": noProjects,
+  "projects.setWorktreeSettings": noProjects,
   "terminals.list": noProjects,
   "terminals.create": noProjects,
   "terminals.attach": noProjects,
@@ -155,6 +160,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => ({
   "terminals.resize": noProjects,
   "terminals.close": noProjects,
   "files.search": noProjects,
+  "files.find": noProjects,
 });
 
 const [first] = migrations;
@@ -458,6 +464,7 @@ export const testSetups: Record<string, ServerSetup> = {
   "real-five": withMigrations(migrations.slice(0, 5)),
   "real-six": withMigrations(migrations.slice(0, 6)),
   "real-seven": withMigrations(migrations.slice(0, 7)),
+  "real-eight": withMigrations(migrations.slice(0, 8)),
   // The same, on a database that can grow by only 64 pages: a disk that fills while a turn runs.
   "full-disk": {
     migrations,

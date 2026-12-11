@@ -1,5 +1,6 @@
 export * from "./agents.ts";
 export * from "./client.ts";
+export * from "./commands.ts";
 export * from "./dictation.ts";
 export * from "./directory.ts";
 export * from "./examples.ts";
@@ -19,3 +20,4 @@ export * from "./terminals.ts";
 export * from "./timeline.ts";
 export * from "./timeline-sync.ts";
 export * from "./version.ts";
+export * from "./worktrees.ts";

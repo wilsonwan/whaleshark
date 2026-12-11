@@ -70,6 +70,9 @@ Every message is a JSON object with a string `type`. Unknown fields are ignored 
 | `audio_out_of_order`     | A `dictation.audio` whose `seq` is not the one after the last chunk's. It cancels the dictation.                                                                                                                                                                                                                                                                                         |
 | `engine_failed`          | The speech engine failed, or its process ended.                                                                                                                                                                                                                                                                                                                                          |
 | `engine_timeout`         | The speech engine passed its time limit for a call, and was ended.                                                                                                                                                                                                                                                                                                                       |
+| `fetch_failed`           | The fetch before a worktree's creation failed or did not end within 2 minutes. See [Worktrees](#worktrees).                                                                                                                                                                                                                                                                              |
+| `invalid_branch`         | A new worktree's given branch name is not valid as Git checks it.                                                                                                                                                                                                                                                                                                                        |
+| `branch_exists`          | A new worktree's given branch name is already a local branch, or a formed one is taken with every suffix up to `-99`.                                                                                                                                                                                                                                                                    |
 | `terminals_unavailable`  | No terminal host could be started or reached. The message says why.                                                                                                                                                                                                                                                                                                                      |
 | `too_many_terminals`     | A `terminals.create` when the target holds 8 terminals or the machine holds 32.                                                                                                                                                                                                                                                                                                          |
 | `too_many_attachments`   | A `terminals.attach` when the connection holds 16 transfers or the server holds 256.                                                                                                                                                                                                                                                                                                     |
@@ -301,6 +304,8 @@ Adding a project, and renaming one to a different name, are each one change to t
 
 A later version adds a key to `capabilities` by growth. A client ignores a key it does not know, and treats every capability of an agent with no `capabilities` as absent. A missing capability is never faked: a client offers steering only for an agent whose `steer` is `true`, a choice of model only for one whose `models` is `true`, a Compact action only for one whose `compact` is `true`, and a context meter only for one whose `contextUsage` is `true`.
 
+`capabilities` also has `commands`, whether the agent reports the slash commands it takes, see [Slash commands](#slash-commands). A client offers a list of commands only for an agent whose `commands` is `true`.
+
 ### Models
 
 `agents.models` takes `agent`, an agent's id, and gives `models`: the models the agent offers now, in the agent's order. It starts no conversation and spends no model usage.
@@ -420,6 +425,29 @@ An agent that declares `contextUsage` reports how full its context window is. Th
 - The figure is kept across restarts, as the last known one. It changes only when the agent reports a new one.
 - A figure outside these bounds is dropped.
 
+### Slash commands
+
+An agent that declares `commands` reports the slash commands it takes, such as its own commands and the user's skills. Agents tell their commands only once they run, so the list is the one the running agent last reported; the server never makes one up.
+
+`sessions.commands` takes `session` and gives `commands`, the latest list in the agent's order, and `known`, whether the agent has reported a list since the server started.
+
+- It fails with `not_found` for an unknown session and `unsupported` when the agent does not declare `commands`.
+- With no list yet, it gives no commands and `known` `false`, so a client can say that the commands are listed once the agent has started.
+- Each report replaces the list before it. The server keeps the latest list of each session in memory, also after the agent's process ends, and does not store it: after a restart, `known` is `false` until the agent reports again.
+- The server keeps the lists of at most 200 sessions. When one more session reports a list, it lets go of the list reported longest ago among the sessions with no open agent process, or, when each has one, the list reported longest ago. A session whose list was let go answers as one with no list yet.
+
+A command has these fields:
+
+| Field         | Meaning                                                                                                         |
+| ------------- | --------------------------------------------------------------------------------------------------------------- |
+| `name`        | What the user types after `/`: 1 to 100 characters, with no white space and no control character, no `/` first. |
+| `description` | What it does: 1 to 1,000 characters, or `null`.                                                                 |
+| `hint`        | What its arguments look like, such as `<file>`: 1 to 200 characters, or `null`.                                 |
+
+A list holds at most 500 commands, and the server keeps the first 500. A command that breaks a rule, and a second command with a name already in the list, are dropped and logged, and the rest of the list is kept. The largest result fits in one frame.
+
+**Running a command.** A client sends a command as an ordinary message through `sessions.send`, whose text is `/`, the command's name, and then its arguments, such as `/review src/app.ts`. The server neither reads nor changes the text. The agent runs the command, and what it produces reaches the timeline like any other output, after the `user` item that holds the text as typed.
+
 ## Permission modes
 
 A session has a **permission mode**: how freely its agent acts without asking. The modes of this version are a ladder, from the least to the most permissive:
@@ -459,10 +487,15 @@ The machine's default settings are one entity of the kind `settings`, with the i
 | ----------------------- | --------------------------------------------------------- |
 | `defaultPermissionMode` | The mode a new session starts in. `full-access` at first. |
 | `defaultProjectTrust`   | The trust a new project starts with. `ask` at first.      |
+| `worktreeFolder`        | Where new worktrees go. `null` at first.                  |
+| `branchPrefix`          | The prefix of formed branch names. `ws/` at first.        |
 
 - `settings.update` takes one or more settings by name and replies with an empty object. A name this version does not know, a value that is not allowed, and an empty object each fail with `invalid_params` and change nothing. It is one directory change, made before the reply.
 - The `data` of the entity takes at most 64 KiB encoded, `maxSettingsBytes`, and later settings keep to it.
 - A client reads `defaultPermissionMode` as an open string, and a `defaultProjectTrust` it does not know as `ask`.
+- `worktreeFolder` is an absolute path of at most 4,096 bytes with no control character, or `null` for `worktrees` in the data folder. A change applies to new worktrees only.
+- `branchPrefix` is at most 50 bytes that form a valid branch name with a slug after them, and may be empty.
+- `worktreeFolder` and `branchPrefix` are absent from older servers.
 
 ## Timeline items
 
@@ -882,9 +915,55 @@ No message holds a path, a URL or anything the client sent beyond the names stat
 
 A client that calls a Git method on a server that does not have it gets `unknown_method`.
 
+## Worktrees
+
+A project's new worktrees start from a base, on a new branch, in a folder of the worktree folder named after the repository and the branch. `worktrees.bases` lists the bases, and `projects.setWorktreeSettings` changes a project's worktree settings. Neither changes the repository.
+
+| Method                         | Params                                                                                                                                  | Result           |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| `worktrees.bases`              | `project`: a project's id.                                                                                                              | Below.           |
+| `projects.setWorktreeSettings` | `project`: a project's id, and one or more of `copyIgnored`, `worktreeByDefault` and `defaultBase`. It is one change, and needs no Git. | An empty object. |
+
+A base is one of:
+
+| `kind`    | Fields                                     | Meaning                                                                                                                                           |
+| --------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `current` | None.                                      | The commit checked out in the project's folder.                                                                                                   |
+| `local`   | `branch`.                                  | A local branch.                                                                                                                                   |
+| `remote`  | `remote`, `branch`, and `fetch`, optional. | A remote's branch. Unless `fetch` is `false`, that one branch is fetched first; with `fetch` `false`, the remote-tracking branch as last fetched. |
+
+A `branch` or `remote` a client sends is 1 to 255 bytes and a valid branch name as Git checks it, not starting with `-`.
+
+### `worktrees.bases`
+
+The result reads only what the repository has. It never fetches.
+
+- `current`: `branch`, the branch checked out in the project's folder or `null` when the HEAD is detached, and `commit`, its short id or `null` with no commit yet.
+- `local`: up to 200 local branches, each as `branch`, newest commit first.
+- `remote`: up to 500 remote-tracking branches, each as `remote` and `branch`, newest commit first, without the remotes' `HEAD` entries.
+- `default`: the base used when the user picks none: the project's `defaultBase` when it is set and still exists; else the branch `refs/remotes/<remote>/HEAD` names for `origin`, or for the only remote, as a `remote` base with `fetch` `true`; else `current`.
+- `truncated`: whether either list was cut or left a name out. `omitted`: how many names were left out because they are longer than 255 bytes, hold a control character, are not UTF-8 or start with `-`.
+- `defaults`: the project's `copyIgnored`, `worktreeByDefault` and `defaultBase`.
+
+A project folder that is not in a Git working tree, or is in a bare repository, fails with `not_a_repository`, "This project's folder is not in a Git repository". Git missing or older than 2.34.0 gives `git_unavailable`, too many waiting Git commands `git_busy`, and 30 seconds after the request's arrival `timed_out`.
+
+### Per-project settings
+
+| Setting             | Values                                                                                                                                                                                                                                                | Default          |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| `copyIgnored`       | Up to 30 paths relative to the project's folder, each 1 to 200 bytes with `/` between parts. A part may use `*` and `?` to match within it. `**`, a `.` or `..` part, a leading `/`, an empty part, a `.git` part and control characters are refused. | `.env`, `.env.*` |
+| `worktreeByDefault` | Whether a new session starts with a worktree chosen.                                                                                                                                                                                                  | `false`          |
+| `defaultBase`       | A base, or `null` for the default rule above. It is stored as given.                                                                                                                                                                                  | `null`           |
+
+Only the files Git ignores in the project's repository are copied into a new worktree, never through a link, at most 1,000 files and 100 MiB. The settings are kept out of the directory. An unknown project fails with `not_found`, and invalid params with `invalid_params`, changing nothing.
+
+`projects.add` refuses a folder that is the worktree folder or inside it with `not_allowed`, "This folder is a worktree Whaleshark made for a session".
+
 ## Files
 
 `files.list` and `files.read` browse a working folder and read its files, and `files.search` searches their text. None writes, creates, renames, deletes or locks anything.
+
+`files.find` finds files by their paths, for [mentions](#mentions) and for going to a file.
 
 ### The root and the paths
 
@@ -994,9 +1073,36 @@ A line:
 - **Time.** A search has 15 seconds from its request's arrival, or it fails with `timed_out`, "The search took longer than 15 seconds. Search in a folder, or make the query longer.", and Git's process group is ended.
 - **Git.** A search is one `git rev-parse` and one `git grep`, within the bounds of 8 Git processes running and 64 waiting over all connections; one more waiting fails with `git_busy`. Without Git, or with a Git older than 2.34.0, it fails with `git_unavailable`, while listing and reading still work. When Git fails, the search fails with `git_failed`, "Git could not search this folder.", which never holds Git's own message.
 
+### `files.find`
+
+It finds the files of the working folder whose paths match what the user typed, such as after `@`. It works for a session of any agent; it is not a capability.
+
+| Param    | Meaning                                                      |
+| -------- | ------------------------------------------------------------ |
+| `target` | The working folder: its session's folder, or its project's.  |
+| `query`  | The text typed: 0 to 200 characters, counted as code points. |
+
+| Field      | Meaning                                                                                                           |
+| ---------- | ----------------------------------------------------------------------------------------------------------------- |
+| `paths`    | At most 50 paths of files from the root, with `/` between parts, best match first.                                |
+| `complete` | `false` when the listing of the folder stopped at a limit below, so that a file of the folder was not considered. |
+
+- **Which files.** When the root is inside a Git working tree, the files Git reports below it as tracked, or as untracked and not ignored: `git ls-files -z --stage --cached`, which tells a submodule apart so that it is left out, then `git ls-files -z --others --exclude-standard`, both run in the root. Otherwise every file below the root, read through open handles as `files.list` reads a folder, with links not followed: a link to a file is listed by its own path, and a link to a folder is not entered. That walk skips folders named `.git` in any case and folders named `node_modules`, and lists only regular files and links to them. A path with a part named `.git` in any case, a name that is not valid UTF-8 and a path longer than 4,096 characters are left out.
+- **Matching.** Case is ignored. A path matches when every character of the query appears in it in order; every file matches an empty query. A path whose file name starts with the query comes first, then one whose file name holds the query's characters in order, then one where they are spread over its folders. Among equals, the shorter path comes first, then the lower in UTF-16 order, so the same listing and query always give the same result.
+- **Limits.** A listing reads at most 200,000 paths and holds at most 32 MiB of them; past either it stops, and `complete` is `false`. Git's output is read to 32 MiB, and Git is ended past that.
+- **Kept listings.** The server keeps a folder's listing for 10 seconds after it is made, so that each key the user types does not list the folder again; requests for the same folder meanwhile share one listing. It holds at most 8 listings, made or being made, and lets go of the oldest made one first.
+- **When Git fails.** When Git exits with an error, is missing or too old, or has 64 commands waiting, the server lists the folder without Git instead, within the same time.
+- **Time.** A request has 10 seconds from its arrival, or it fails with `timed_out`, "The folder took longer than 10 seconds to list.", and its listing starts nothing more. The largest result, 50 paths of 4,096 control characters, fits one frame.
+
+### Mentions
+
+A mention names a file of the session's folder in a message. The client writes `@` and the file's path from `files.find` into the message's text, such as `@src/app.ts`, and a path that holds white space in double quotes after the `@`, such as `@"docs/release notes.md"`. The text reaches the agent as typed; whether and how the agent reads the file is the agent's own.
+
 ### How many run at once
 
 At most 8 `files.list`, `files.read` and `files.search` calls run at once over all connections, and at most 64 wait, within their own time limits. One more fails at once with `files_busy`. A search holds its place only while it opens the folder; Git then runs it within Git's own bounds. The server sends no file event and runs no watcher; a client asks again when it needs to, and `known` makes that cheap for an open file.
+
+`files.find` is a files call too, and waits in the same queue. A request that shares a listing being made holds its place while it waits for it.
 
 ### Errors
 
