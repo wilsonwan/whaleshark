@@ -1,0 +1,416 @@
+import { RequestError } from "@agentclientprotocol/sdk";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
+import {
+  AcpLink,
+  maxLineBytes,
+  maxOwnRequests,
+  RequestTimedOut,
+  TooManyRequests,
+  type AcpLinkOptions,
+} from "./acp-stream.ts";
+import { TestClock } from "./test-sessions.ts";
+
+interface Harness {
+  link: AcpLink;
+  clock: TestClock;
+  written: string[];
+  raw: string[];
+  drops: string[];
+  logs: string[];
+  updates: unknown[];
+  permissions: unknown[];
+}
+
+const links: AcpLink[] = [];
+
+function harness(options: Partial<AcpLinkOptions> = {}): Harness {
+  const clock = new TestClock();
+  const made: Harness = {
+    clock,
+    written: [],
+    raw: [],
+    drops: [],
+    logs: [],
+    updates: [],
+    permissions: [],
+    link: undefined as unknown as AcpLink,
+  };
+  made.link = new AcpLink({
+    write: (text) => made.written.push(text),
+    rawLog: (text) => made.raw.push(text),
+    drop: (reason) => made.drops.push(reason),
+    log: (line) => made.logs.push(line),
+    clock,
+    onUpdate: (params) => made.updates.push(params),
+    onPermission: (params) => {
+      made.permissions.push(params);
+      return { outcome: { outcome: "cancelled" } };
+    },
+    ...options,
+  });
+  links.push(made.link);
+  return made;
+}
+
+afterEach(() => {
+  for (const link of links.splice(0)) link.close();
+  vi.restoreAllMocks();
+});
+
+const update = (extra: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    jsonrpc: "2.0",
+    method: "session/update",
+    params: { sessionId: "s", ...extra },
+  });
+
+/** A `session/update` line that is exactly `bytes` bytes long, of the character given. */
+function updateOfSize(bytes: number, character = "x"): string {
+  const empty = Buffer.byteLength(update({ pad: "" }));
+  const unit = Buffer.byteLength(character);
+  const count = Math.floor((bytes - empty) / unit);
+  const line = update({ pad: character.repeat(count) });
+  const missing = bytes - Buffer.byteLength(line);
+  return missing === 0 ? line : update({ pad: `${character.repeat(count)}${"x".repeat(missing)}` });
+}
+
+const sentRequests = (written: readonly string[]) =>
+  written
+    .map((text) => JSON.parse(text) as { id?: number; method?: string })
+    .filter((message) => message.method !== undefined && message.id !== undefined);
+
+const response = (id: number, result: unknown = {}) =>
+  `${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`;
+
+async function sent(made: Harness, count: number) {
+  await vi.waitFor(() => expect(sentRequests(made.written)).toHaveLength(count));
+  return sentRequests(made.written);
+}
+
+describe("framing", () => {
+  test("a line split across reads is one update", () => {
+    const made = harness();
+    const line = update({ update: { sessionUpdate: "agent_message_chunk" } });
+    made.link.push(line.slice(0, 20));
+    made.link.push(line.slice(20, 60));
+    expect(made.updates).toEqual([]);
+    made.link.push(`${line.slice(60)}\n`);
+    expect(made.updates).toEqual([
+      { sessionId: "s", update: { sessionUpdate: "agent_message_chunk" } },
+    ]);
+  });
+
+  test("several lines in one read are each read, in order", () => {
+    const made = harness();
+    made.link.push(
+      `${update({ n: 1 })}\n${update({ n: 2 })}\n${update({ n: 3 })}\n${update({ n: 4 })}`,
+    );
+    expect(made.updates).toHaveLength(3);
+    made.link.end();
+    expect(made.updates.map((params) => (params as { n: number }).n)).toEqual([1, 2, 3, 4]);
+  });
+
+  test("a line of exactly 16 MiB is read, and one of 16 MiB plus a byte is dropped and skipped to its end", () => {
+    const made = harness();
+    expect(maxLineBytes).toBe(16 * 1024 * 1024);
+    const exact = updateOfSize(maxLineBytes);
+    expect(Buffer.byteLength(exact)).toBe(maxLineBytes);
+    made.link.push(`${exact}\n`);
+    expect(made.updates).toHaveLength(1);
+    expect(made.drops).toEqual([]);
+
+    const over = updateOfSize(maxLineBytes + 1);
+    expect(Buffer.byteLength(over)).toBe(maxLineBytes + 1);
+    made.link.push(over.slice(0, 5_000_000));
+    made.link.push(over.slice(5_000_000));
+    made.link.push(`\n${update({ n: 2 })}\n`);
+    expect(made.updates).toHaveLength(2);
+    expect((made.updates[1] as { n: number }).n).toBe(2);
+    expect(made.drops).toEqual(["a line from the agent over 16 MiB"]);
+    expect(made.raw).toContain("(a line over 16 MiB was left out)");
+  });
+
+  test("a line over 16 MiB in bytes but within it in characters is dropped too", () => {
+    const made = harness();
+    const within = updateOfSize(maxLineBytes, "é");
+    expect(Buffer.byteLength(within)).toBe(maxLineBytes);
+    made.link.push(`${within}\n`);
+    expect(made.updates).toHaveLength(1);
+    const over = update({ pad: "é".repeat(maxLineBytes / 2 + 1) });
+    expect(over.length).toBeLessThan(maxLineBytes);
+    expect(Buffer.byteLength(over)).toBeGreaterThan(maxLineBytes);
+    made.link.push(`${over}\n`);
+    expect(made.updates).toHaveLength(1);
+    expect(made.drops).toEqual(["a line from the agent over 16 MiB"]);
+  });
+});
+
+describe("what is dropped", () => {
+  const cases: [string, string, string][] = [
+    ["a line that is not JSON", "this is not JSON", "a line from the agent that is not JSON"],
+    [
+      "an array",
+      "[1,2]",
+      "a line from the agent that is not a request, a response or a notification",
+    ],
+    ["a number", "5", "a line from the agent that is not a request, a response or a notification"],
+    [
+      "an object that is not JSON-RPC",
+      JSON.stringify({ method: "session/update", params: {} }),
+      "a line from the agent that is not a request, a response or a notification",
+    ],
+    [
+      "a request with an id of no kind",
+      JSON.stringify({ jsonrpc: "2.0", id: { a: 1 }, method: "x" }),
+      "a line from the agent that is not a request, a response or a notification",
+    ],
+    [
+      "a response with neither result nor error",
+      JSON.stringify({ jsonrpc: "2.0", id: 1 }),
+      "a line from the agent that is not a request, a response or a notification",
+    ],
+    [
+      "a response with both",
+      JSON.stringify({ jsonrpc: "2.0", id: 1, result: {}, error: { code: 1, message: "m" } }),
+      "a line from the agent that is not a request, a response or a notification",
+    ],
+    [
+      "a response with an error that is not one",
+      JSON.stringify({ jsonrpc: "2.0", id: 1, error: "no" }),
+      "a line from the agent that is not a request, a response or a notification",
+    ],
+    [
+      "a notification that is not an update",
+      JSON.stringify({ jsonrpc: "2.0", method: "elicitation/complete", params: {} }),
+      "a notification from the agent that Whaleshark does not use",
+    ],
+    [
+      "a response to a request never sent",
+      JSON.stringify({ jsonrpc: "2.0", id: 99_999, result: {} }),
+      "a response to a request that was not sent or is answered already",
+    ],
+  ];
+
+  test.each(cases)(
+    "%s is dropped, logged raw, and never reaches the library",
+    async (_name, line, reason) => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const made = harness();
+      made.link.push(`${line}\n`);
+      expect(made.drops).toEqual([reason]);
+      expect(made.raw).toContain(line);
+      expect(made.updates).toEqual([]);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(made.written).toEqual([]);
+      expect(error).not.toHaveBeenCalled();
+    },
+  );
+
+  test("a blank line is ignored", () => {
+    const made = harness();
+    made.link.push("\n   \n");
+    expect(made.drops).toEqual([]);
+    expect(made.raw).toEqual([]);
+  });
+
+  test("an update the handler cannot handle is dropped and the next one is read", () => {
+    let count = 0;
+    const made = harness({
+      onUpdate: () => {
+        if (++count === 1) throw new Error("broken");
+      },
+    });
+    made.link.push(`${update()}\n${update()}\n`);
+    expect(count).toBe(2);
+    expect(made.drops).toEqual(["an update from the agent that could not be handled"]);
+  });
+
+  test("an update never reaches the library: it neither answers nor logs an unknown type", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const made = harness();
+    made.link.push(`${update({ update: { sessionUpdate: "no_such_update" } })}\n`);
+    expect(made.updates).toHaveLength(1);
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(made.written).toEqual([]);
+    expect(error).not.toHaveBeenCalled();
+  });
+});
+
+describe("requests from the agent", () => {
+  test("a method the client does not offer is answered with -32601 and logged once, cut and quoted", async () => {
+    const made = harness();
+    const method = `fs/write_text_file${"x".repeat(200)}\u0007`;
+    made.link.push(`${JSON.stringify({ jsonrpc: "2.0", id: "w1", method, params: {} })}\n`);
+    await vi.waitFor(() => expect(made.written.length).toBeGreaterThan(0));
+    const [answer] = made.written.map((text) => JSON.parse(text));
+    expect(answer).toMatchObject({ jsonrpc: "2.0", id: "w1", error: { code: -32601 } });
+    expect(made.logs).toHaveLength(1);
+    expect(made.logs[0]).toContain('"fs/write_text_file');
+    expect(made.logs[0]).toMatch(/"\.\.\.$/u);
+    expect(made.logs[0]).not.toContain("\u0007");
+    expect(made.logs[0]?.length).toBeLessThan(200);
+  });
+
+  test("a permission request is answered with what the handler gives", async () => {
+    const made = harness({
+      onPermission: () => ({ outcome: { outcome: "selected", optionId: "allow" } }),
+    });
+    const params = {
+      sessionId: "s",
+      toolCall: { toolCallId: "c1" },
+      options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+    };
+    made.link.push(
+      `${JSON.stringify({ jsonrpc: "2.0", id: 7, method: "session/request_permission", params })}\n`,
+    );
+    await vi.waitFor(() => expect(made.written.length).toBeGreaterThan(0));
+    expect(JSON.parse(made.written[0] as string)).toEqual({
+      jsonrpc: "2.0",
+      id: 7,
+      result: { outcome: { outcome: "selected", optionId: "allow" } },
+    });
+  });
+});
+
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+describe("requests of the adapter's own", () => {
+  test("an update behind an answer in the same read is mapped after the answer is handled", async () => {
+    const order: string[] = [];
+    const made = harness({ onUpdate: () => order.push("update") });
+    const result = made.link.request("session/prompt", {}).then(() => order.push("answer"));
+    const [request] = await sent(made, 1);
+    made.link.push(`${response(request?.id as number)}${update()}\n`);
+    await result;
+    await vi.waitFor(() => expect(order).toEqual(["answer", "update"]));
+  });
+
+  test("an answer resolves its request, and a second answer to the same id is dropped", async () => {
+    const made = harness();
+    const result = made.link.request("initialize", { protocolVersion: 1 });
+    const [request] = await sent(made, 1);
+    made.link.push(response(request?.id as number, { ok: true }));
+    expect(await result).toEqual({ ok: true });
+    expect(made.link.unanswered).toBe(0);
+    await settle();
+    made.link.push(response(request?.id as number, { ok: false }));
+    expect(made.drops).toEqual([
+      "a response to a request that was not sent or is answered already",
+    ]);
+  });
+
+  test("an error answer rejects with the agent's code and message", async () => {
+    const made = harness();
+    const result = made.link.request("session/new", {});
+    const [request] = await sent(made, 1);
+    made.link.push(
+      `${JSON.stringify({ jsonrpc: "2.0", id: request?.id, error: { code: -32000, message: "Sign in" } })}\n`,
+    );
+    const error = await result.catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(RequestError);
+    expect(error).toMatchObject({ code: -32000, message: "Sign in" });
+  });
+
+  test(`the ${maxOwnRequests + 1}th unanswered request is refused, and an answer makes room`, async () => {
+    expect(maxOwnRequests).toBe(16);
+    const made = harness();
+    const pending = Array.from({ length: maxOwnRequests }, () =>
+      made.link.request("session/set_mode", {}),
+    );
+    const requests = await sent(made, maxOwnRequests);
+    expect(made.link.unanswered).toBe(maxOwnRequests);
+    await expect(made.link.request("session/set_mode", {})).rejects.toBeInstanceOf(TooManyRequests);
+    expect(sentRequests(made.written)).toHaveLength(maxOwnRequests);
+    made.link.push(response(requests[0]?.id as number));
+    await pending[0];
+    const next = made.link.request("session/set_mode", {});
+    await sent(made, maxOwnRequests + 1);
+    next.catch(() => {});
+    pending.forEach((request) => request.catch(() => {}));
+  });
+
+  test("a request that gets no answer within its limit rejects, and the late answer is dropped without a trace", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const made = harness();
+    const result = made.link.request("session/new", {}, 30_000);
+    const [request] = await sent(made, 1);
+    made.clock.advance(29_999);
+    await Promise.resolve();
+    made.clock.advance(1);
+    await expect(result).rejects.toBeInstanceOf(RequestTimedOut);
+    expect(made.clock.pending).toBe(0);
+    expect(made.link.unanswered).toBe(1);
+    made.link.push(response(request?.id as number));
+    expect(made.link.unanswered).toBe(0);
+    expect(made.drops).toEqual([]);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  test("an answer in time clears the limit's timer", async () => {
+    const made = harness();
+    const result = made.link.request("session/new", {}, 30_000);
+    const [request] = await sent(made, 1);
+    expect(made.clock.pending).toBe(1);
+    made.link.push(response(request?.id as number));
+    await result;
+    expect(made.clock.pending).toBe(0);
+  });
+
+  test("closing rejects the pending requests, and what the agent writes after is ignored", async () => {
+    const made = harness();
+    const result = made.link.request("session/prompt", {});
+    const [request] = await sent(made, 1);
+    made.link.close();
+    await expect(result).rejects.toBeInstanceOf(Error);
+    made.link.push(response(request?.id as number));
+    made.link.push(`${update()}\n`);
+    expect(made.updates).toEqual([]);
+    expect(made.drops).toEqual([]);
+    await expect(made.link.request("session/new", {})).rejects.toBeInstanceOf(Error);
+  });
+
+  test("the end of the agent's output rejects the pending requests, after what it wrote before", async () => {
+    const made = harness();
+    const answered = made.link.request("initialize", {});
+    const unanswered = made.link.request("session/new", {});
+    const requests = await sent(made, 2);
+    made.link.push(response(requests[0]?.id as number, { first: true }));
+    made.link.end();
+    expect(await answered).toEqual({ first: true });
+    await expect(unanswered).rejects.toBeInstanceOf(Error);
+  });
+});
+
+describe("replay", () => {
+  test("updates in a replay are counted, not mapped and not raw-logged one by one", () => {
+    const made = harness();
+    made.link.push(`${update({ n: 0 })}\n`);
+    made.link.startReplay();
+    for (let n = 1; n <= 5; n++) made.link.push(`${update({ n })}\n`);
+    made.link.push("not JSON\n");
+    expect(made.updates).toHaveLength(1);
+    expect(made.link.finishReplay()).toBe(5);
+    expect(made.raw.at(-1)).toBe("(5 updates of a replayed conversation were left out)");
+    expect(made.raw.join("\n")).not.toContain('"n":3');
+    made.link.push(`${update({ n: 9 })}\n`);
+    expect(made.updates).toHaveLength(2);
+  });
+});
+
+describe("the raw log", () => {
+  test("every line the agent writes is in it, in order, and the adapter's own requests too", async () => {
+    const made = harness();
+    const result = made.link.request("initialize", { protocolVersion: 1 });
+    const [request] = await sent(made, 1);
+    made.link.push(`${update({ n: 1 })}\n${update({ n: 2 })}\n`);
+    made.link.push(response(request?.id as number));
+    await result;
+    made.link.end();
+    const joined = made.raw.join("\n");
+    expect(made.raw[0]).toMatch(/^to the agent: \{"jsonrpc":"2.0","id":\d+,"method":"initialize"/);
+    expect(joined.indexOf('"n":1')).toBeLessThan(joined.indexOf('"n":2'));
+    expect(joined.indexOf('"n":2')).toBeLessThan(joined.indexOf('"result":{}'));
+  });
+});

@@ -3,6 +3,10 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { systemHostName, type HostNameSetup } from "./machine.ts";
+import { acpAdapter, type AcpProgram } from "./acp.ts";
+import { antigravity } from "./antigravity.ts";
+import { acpTest, acpTestMinimumVersion } from "./test-acp-hooks.ts";
+import { minimumVersions } from "./agent-versions.ts";
 import type { AgentAdapter } from "./adapter.ts";
 import { checkCacheMs } from "./agent-checks.ts";
 import { serverEnvironmentReader } from "./agent-environment.ts";
@@ -67,6 +71,41 @@ export function standIn(version: string, authStatus?: StandInAuthStatus): Claude
     command: process.execPath,
     args: ["--disable-sigusr1", standInPath, version, ...(authStatus ? [authStatus] : [])],
   };
+}
+
+export const acpStandInPath = fileURLToPath(new URL("./acp-stand-in.ts", import.meta.url));
+
+/** The version the ACP stand-in reports: the minimum of Antigravity, and newer than the test hook set's. */
+export const acpStandInVersion = "1.5.29";
+
+/** A version older than the minimum of both ACP hook sets. */
+export const acpOldStandInVersion = "0.9.0";
+
+/**
+ * The ACP stand-in as a program: its version, the exit code of its sign-in check (or `hang`) and
+ * its capabilities, a comma list of `resume`, `load`, `close`, `deaf-close` (advertises close, never
+ * answers it), `modes-only` (no config options, only modes) or `none`.
+ */
+export function acpStandIn(
+  version = acpStandInVersion,
+  signIn = "0",
+  capabilities = "resume,close",
+): AcpProgram {
+  return {
+    command: process.execPath,
+    args: ["--disable-sigusr1", acpStandInPath, version, signIn, capabilities],
+  };
+}
+
+/** The test hook set's minimum, next to the real ones. */
+export const acpVersions = { ...minimumVersions, acptest: acpTestMinimumVersion };
+
+/** The agents an ACP setup offers: Antigravity's hook set and the test hook set, one program for both. */
+export function acpAgents(locate: () => AcpProgram | undefined): readonly AgentAdapter[] {
+  return [
+    acpAdapter(antigravity, { locate }),
+    acpAdapter(acpTest, { locate, versions: acpVersions }),
+  ];
 }
 
 /** The agents the session setups offer. */
@@ -383,6 +422,10 @@ async function untilReleased(file: string): Promise<void> {
   while (!existsSync(file)) await new Promise((resolve) => setTimeout(resolve, 20));
 }
 
+function onlyAcp(program: AcpProgram | undefined): ServerSetup {
+  return withAdapters(acpAgents(() => program));
+}
+
 export const testSetups: Record<string, ServerSetup> = {
   // Only the real migration 1: a database as a server before projects left it.
   one: withMigrations([first]),
@@ -603,6 +646,18 @@ export const testSetups: Record<string, ServerSetup> = {
   "app-enforced-auto": withAdapters([
     modesAdapter("app-auto", [{ mode: "auto", enforcedBy: "app" } satisfies OfferedMode]),
   ]),
+  acp: onlyAcp(acpStandIn()),
+  "acp-load": onlyAcp(acpStandIn(acpStandInVersion, "0", "load,close")),
+  "acp-neither": onlyAcp(acpStandIn(acpStandInVersion, "0", "none")),
+  "acp-modes-only": onlyAcp(acpStandIn(acpStandInVersion, "0", "resume,close,modes-only")),
+  "acp-no-close": onlyAcp(acpStandIn(acpStandInVersion, "0", "resume")),
+  "acp-missing": onlyAcp(undefined),
+  "acp-old": onlyAcp(acpStandIn(acpOldStandInVersion)),
+  "acp-unreadable": onlyAcp(acpStandIn("unreadable")),
+  "acp-hanging-version": onlyAcp(acpStandIn("hang")),
+  "acp-signed-out": onlyAcp(acpStandIn(acpStandInVersion, "1")),
+  "acp-unknown-sign-in": onlyAcp(acpStandIn(acpStandInVersion, "2")),
+  "acp-hanging-sign-in": onlyAcp(acpStandIn(acpStandInVersion, "hang")),
   "claude-code-missing": onlyClaudeCode(() => () => undefined),
   "claude-code-old": onlyClaudeCode(() => () => standIn(oldStandInVersion)),
   "claude-code-unreadable": onlyClaudeCode(() => () => standIn("unreadable")),
