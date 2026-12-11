@@ -37,7 +37,11 @@ describe("item examples", () => {
   test("they cover every item kind and every tool kind", () => {
     const items = itemExamples as KnownItem[];
     expect(new Set(items.map((item) => item.kind))).toEqual(
-      new Set(itemContentSchema.options.map((option) => option.shape.kind.value)),
+      new Set(
+        itemContentSchema.options.map(
+          (option) => ("shape" in option ? option.shape : option.in.shape).kind.value,
+        ),
+      ),
     );
     const tools = items.flatMap((item) => (item.kind === "tool" ? [item.tool.kind] : []));
     expect(new Set(tools)).toEqual(
@@ -390,6 +394,22 @@ describe("request examples", () => {
     );
   });
 
+  test("they cover a secret request open, answered, dismissed and cancelled, with and without a reason", () => {
+    const secrets = requests.filter((item) => item.details.kind === "secret");
+    expect(secrets.map((item) => item.outcome).sort((a, b) => a.localeCompare(b))).toEqual([
+      "answered",
+      "cancelled",
+      "dismissed",
+      "open",
+    ]);
+    expect(
+      secrets.some((item) => item.details.kind === "secret" && item.details.reason === null),
+    ).toBe(true);
+    expect(
+      secrets.some((item) => item.details.kind === "secret" && item.details.reason !== null),
+    ).toBe(true);
+  });
+
   test("they cover each kind with each outcome, and each subject of an approval", () => {
     const seen = (kind: string, outcome: string) =>
       requests.some((item) => item.details.kind === kind && item.outcome === outcome);
@@ -490,6 +510,72 @@ describe("the request item", () => {
       expect(details({ why: "w".repeat(4000) })).toBe(true);
       expect(details({ why: "w".repeat(4001) })).toBe(false);
       expect(details({ why: "" })).toBe(false);
+    });
+  });
+
+  describe("a secret request", () => {
+    const secret = { kind: "secret", label: "Package registry token", reason: null };
+    const item = (fields: Record<string, unknown>) => requestItem({ details: secret, ...fields });
+
+    test("each valid combination is accepted", () => {
+      for (const fields of [
+        {},
+        { outcome: "answered" },
+        { outcome: "dismissed" },
+        { outcome: "cancelled" },
+      ]) {
+        expect(accepts(requestItemSchema, item(fields)), JSON.stringify(fields)).toBe(true);
+      }
+    });
+
+    test("an answered one carries no other field, as an item or in a timeline", () => {
+      for (const extra of [
+        { value: "not-a-real-token-0000" },
+        { foo: 1 },
+        { choice: { label: "Yes", allows: true } },
+        { answers: [] },
+        { trusted: true },
+      ]) {
+        const fields = { outcome: "answered", ...extra };
+        expect(accepts(requestItemSchema, item(fields)), JSON.stringify(extra)).toBe(false);
+        expect(read({ ...envelope, ...item(fields) }).kind, JSON.stringify(extra)).toBe("unknown");
+      }
+      expect(read({ ...envelope, ...item({ outcome: "answered" }) }).kind).toBe("request");
+    });
+
+    test("no other outcome carries a field either", () => {
+      for (const outcome of ["open", "dismissed", "cancelled"]) {
+        expect(accepts(requestItemSchema, item({ outcome, value: "x" })), outcome).toBe(false);
+      }
+    });
+
+    test("another kind of request still ignores an unknown field, and an output drops it", () => {
+      const parsed = requestItemSchema.parse(requestItem({ foo: 1, rev: 9 }));
+      expect(parsed).toEqual(requestItem({}));
+    });
+
+    test("a dismissed approval or trust request still fails", () => {
+      expect(accepts(requestItemSchema, requestItem({ outcome: "dismissed" }))).toBe(false);
+      expect(
+        accepts(
+          requestItemSchema,
+          requestItem({
+            details: { kind: "trust", folder: "/home/ada/code/api", why: null },
+            outcome: "dismissed",
+          }),
+        ),
+      ).toBe(false);
+    });
+
+    test("the label is 1 to 100 characters and the reason is 1 to 1,000 or null", () => {
+      const details = (fields: Record<string, unknown>) =>
+        accepts(requestDetailsSchema, { ...secret, ...fields });
+      expect(details({ label: "l".repeat(100) })).toBe(true);
+      expect(details({ label: "l".repeat(101) })).toBe(false);
+      expect(details({ label: "" })).toBe(false);
+      expect(details({ reason: "r".repeat(1000) })).toBe(true);
+      expect(details({ reason: "r".repeat(1001) })).toBe(false);
+      expect(details({ reason: "" })).toBe(false);
     });
   });
 
@@ -770,6 +856,66 @@ describe("sessions.answer", () => {
     expect(written("w".repeat(10_001))).toBe(false);
     expect(written("")).toBe(false);
     expect(written(undefined)).toBe(false);
+  });
+
+  describe("a secret's value", () => {
+    const value = (text: unknown) => params({ kind: "secret", value: text });
+    const message = (text: string) => {
+      const result = sessionsAnswerParamsSchema.safeParse({
+        session: id,
+        request: requestId,
+        answer: { kind: "secret", value: text },
+      });
+      return result.success ? "" : JSON.stringify(result.error.issues);
+    };
+
+    test("null refuses", () => {
+      expect(value(null)).toBe(true);
+      expect(params({ kind: "secret" })).toBe(false);
+    });
+
+    test("it has at least 4 characters, counted as code points", () => {
+      expect(value("abcd")).toBe(true);
+      expect(value("abc")).toBe(false);
+      expect(value("")).toBe(false);
+      expect(value("🐋🐋🐋🐋")).toBe(true);
+      expect(value("🐋🐋🐋")).toBe(false);
+    });
+
+    test("it has at most 8,192 bytes in UTF-8", () => {
+      expect(value("a".repeat(8192))).toBe(true);
+      expect(value("a".repeat(8193))).toBe(false);
+      expect(value("🐋".repeat(2048))).toBe(true);
+      expect(value("🐋".repeat(2048) + "a")).toBe(false);
+      expect(value("é".repeat(4096))).toBe(true);
+      expect(value("é".repeat(4096) + "a")).toBe(false);
+      expect(value("€".repeat(2730) + "ab")).toBe(true);
+      expect(value("€".repeat(2730) + "abc")).toBe(false);
+      expect(value("€".repeat(2731))).toBe(false);
+      expect(value("a".repeat(1_000_000))).toBe(false);
+    });
+
+    test("it holds no NUL character", () => {
+      expect(value("abc\0def")).toBe(false);
+      expect(value("\0abcd")).toBe(false);
+      expect(value("abcd\u0001")).toBe(true);
+    });
+
+    test("an error never holds the value", () => {
+      for (const text of ["sk-a\0b", "sk-", "sk-" + "x".repeat(9000), "€".repeat(2731)]) {
+        const issues = message(text);
+        expect(issues).not.toBe("");
+        expect(issues).not.toContain("sk-");
+        expect(issues).not.toContain("xxx");
+        expect(issues).not.toContain("€");
+      }
+    });
+
+    test("each limit has its own message", () => {
+      expect(message("abc")).toContain("expected at least 4 characters");
+      expect(message("a".repeat(8193))).toContain("expected at most 8192 bytes in UTF-8");
+      expect(message("abc\0d")).toContain("expected no NUL character");
+    });
   });
 
   test("the session and request ids are checked, and an answer of another kind fails", () => {

@@ -32,6 +32,16 @@ export interface ToolSessions {
   /** Sets the session's hold, or ends it with undefined. */
   setHold(session: string, hold: SessionHold | undefined): void;
   turnRunning(session: string): boolean;
+  /**
+   * Raises a secret request on the session's running turn and waits for a person. The outcome is
+   * the secret as its only text, or a tool error when the person refused or the request cannot
+   * be raised. When the call is cancelled, the request is withdrawn.
+   */
+  askForSecret(
+    session: string,
+    details: { label: string; reason: string | null },
+    signal: AbortSignal,
+  ): Promise<ToolOutcome>;
 }
 
 export interface ToolCall<Input> {

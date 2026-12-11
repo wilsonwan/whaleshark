@@ -16,7 +16,7 @@ export const needsTurnText = "This tool works only during a turn, and no turn is
 export const tooManyRunningText = `Too many tool calls are running: at most ${maxRunningCalls} run at once. Wait for one to end and call again.`;
 export const tooLargeText = `The tool's result was over ${maxResultBytes} bytes, so the call failed.`;
 export const failedText = "The tool failed. Try again later.";
-const cancelledText = "The tool call was cancelled.";
+export const cancelledText = "The tool call was cancelled.";
 
 const maxNamedPaths = 3;
 const maxPathLength = 100;
@@ -151,6 +151,6 @@ export function endCalls(
   for (const call of grant.running) {
     if (!only(call) || call.controller.signal.aborted) continue;
     call.reason = reason;
-    call.controller.abort();
+    call.controller.abort(reason);
   }
 }

@@ -241,10 +241,21 @@ export const trustRequestSchema = z.object({
   why: boundedText(maxRequestReasonLength).nullable(),
 });
 
+export const maxSecretLabelLength = 100;
+export const maxSecretReasonLength = 1000;
+
+/** A person answers with a secret, which is never stored. */
+export const secretRequestSchema = z.object({
+  kind: z.literal("secret"),
+  label: boundedText(maxSecretLabelLength),
+  reason: boundedText(maxSecretReasonLength).nullable(),
+});
+
 export const requestDetailsSchema = z.discriminatedUnion("kind", [
   approvalSchema,
   questionsSchema,
   trustRequestSchema,
+  secretRequestSchema,
 ]);
 
 export type ApprovalSubject = z.output<typeof approvalSubjectSchema>;
@@ -261,28 +272,46 @@ export const questionAnswerSchema = z.object({
 export type QuestionAnswer = z.output<typeof questionAnswerSchema>;
 
 /**
- * `dismissed` is only for a question. `cancelled`: its turn ended before it was answered, or the
- * agent withdrew it.
+ * `dismissed` is only for a question or a secret request. `cancelled`: its turn ended before it
+ * was answered, or the agent withdrew it.
  */
 export const requestOutcomes = ["open", "answered", "dismissed", "cancelled"] as const;
 export type RequestOutcome = (typeof requestOutcomes)[number];
 
+const requestItemFields = {
+  kind: z.literal("request"),
+  request: requestIdSchema,
+  details: requestDetailsSchema,
+  outcome: z.enum(requestOutcomes),
+  choice: z.object({ label: boundedText(maxChoiceLabelLength), allows: z.boolean() }).optional(),
+  answers: z.array(questionAnswerSchema).optional(),
+  trusted: z.boolean().optional(),
+};
+
+const secretItemKeys = new Set(["id", "seq", "rev", "time", ...Object.keys(requestItemFields)]);
+
 /**
  * A request item: added `open`, and changed once, when it closes. An answered approval carries
  * `choice`, an answered question `answers`, one per question, and an answered trust request
- * `trusted`; no other item carries any of them. A trust request is never dismissed.
+ * `trusted`; no other item carries any of them. An approval or a trust request is never dismissed.
+ * A secret request carries no field beyond `kind`, `request`, `details` and `outcome`, and an
+ * envelope's: the value a person gave is not in it.
  */
 export const requestItemSchema = z
-  .object({
-    kind: z.literal("request"),
-    request: requestIdSchema,
-    details: requestDetailsSchema,
-    outcome: z.enum(requestOutcomes),
-    choice: z.object({ label: boundedText(maxChoiceLabelLength), allows: z.boolean() }).optional(),
-    answers: z.array(questionAnswerSchema).optional(),
-    trusted: z.boolean().optional(),
-  })
+  .looseObject(requestItemFields)
   .superRefine((item, context) => {
+    if (item.details.kind === "secret") {
+      for (const key of Object.keys(item)) {
+        if (!secretItemKeys.has(key)) {
+          context.addIssue({
+            code: "custom",
+            path: [key],
+            message:
+              "expected no field on a secret request beyond its request, details and outcome",
+          });
+        }
+      }
+    }
     const answered = item.outcome === "answered";
     const approval = item.details.kind === "approval";
     if ((answered && approval) !== (item.choice !== undefined)) {
@@ -317,7 +346,11 @@ export const requestItemSchema = z
         message: "expected one answer per question",
       });
     }
-    if (item.details.kind !== "question" && item.outcome === "dismissed") {
+    if (
+      item.details.kind !== "question" &&
+      item.details.kind !== "secret" &&
+      item.outcome === "dismissed"
+    ) {
       context.addIssue({
         code: "custom",
         path: ["outcome"],
@@ -325,7 +358,8 @@ export const requestItemSchema = z
           "expected an approval or a trust request to be answered or cancelled, never dismissed",
       });
     }
-  });
+  })
+  .pipe(z.object(requestItemFields));
 
 /**
  * The item kinds: an item's content, without `id`, `seq`, `rev` and `time`. A later version adds
