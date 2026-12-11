@@ -294,8 +294,6 @@ class ClientConnectionTest {
         val cancelled =
             async(start = CoroutineStart.UNDISPATCHED) { server.connection.call("slow") }
         cancelled.cancel()
-        server.send("""{"type":"reply","id":0,"result":{}}""")
-        assertTrue(server.connection.state.value is ConnectionState.Open)
         val calls =
             List(MAX_WAITING_CALLS) {
                 async(start = CoroutineStart.UNDISPATCHED) {
@@ -303,6 +301,9 @@ class ClientConnectionTest {
                 }
             }
         assertEquals(MAX_WAITING_CALLS, server.sent.count { it["method"] == JsonPrimitive("m") })
+        server.send("""{"type":"reply","id":0,"result":{}}""")
+        assertTrue(server.connection.state.value is ConnectionState.Open)
+        assertTrue(calls.none { it.isCompleted })
         server.connection.close()
         calls.forEach { it.await() }
     }

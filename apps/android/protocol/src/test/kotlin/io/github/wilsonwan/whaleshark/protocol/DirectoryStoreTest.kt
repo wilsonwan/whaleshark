@@ -99,6 +99,7 @@ class DirectoryStoreTest {
         val subscribe = subscribing(store)
         server.send(reply(0, 5, true, machine(5)), changed(4, 5, machine(5, "older")))
         subscribe.await().getOrThrow()
+        testScheduler.runCurrent()
         assertEquals(Cursor("e", 5), store.cursor)
         assertEquals("box", machineName(store))
         assertEquals(1, subscribes().size)
@@ -114,6 +115,7 @@ class DirectoryStoreTest {
             changed(6, 8, project(1, 8)),
         )
         subscribe.await().getOrThrow()
+        testScheduler.runCurrent()
         assertEquals(Cursor("e", 8), store.cursor)
         assertEquals("newer", machineName(store))
         assertEquals(2, store.snapshot.value.entities.size)
