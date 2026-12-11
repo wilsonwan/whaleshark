@@ -33,6 +33,26 @@ export const helloTimeoutMs = 30_000;
  */
 export const maxHeldOutputBytes = 32 * 1024 * 1024;
 
+/** Each event's encoded message, by its name, while the event's data is in use. */
+const encodedEvents = new WeakMap<object, Map<string, Uint8Array>>();
+
+/**
+ * Encodes an event's message once, however many connections it goes to, so that the same bytes
+ * are written to each of them and held once.
+ */
+function encodeEvent<N extends EventName>(name: N, data: EventData<N>): Uint8Array {
+  let byName = encodedEvents.get(data);
+  let bytes = byName?.get(name);
+  if (bytes !== undefined) return bytes;
+  bytes = encodeMessage({ type: "event", name, data });
+  if (byName === undefined) {
+    byName = new Map();
+    encodedEvents.set(data, byName);
+  }
+  byName.set(name, bytes);
+  return bytes;
+}
+
 /** Where a connection writes, and how it closes, so that its logic runs without a socket. */
 export interface ConnectionIo {
   write(bytes: Uint8Array): void;
@@ -340,7 +360,14 @@ export class ServerConnection {
 
   #sendEvent<N extends EventName>(name: N, data: EventData<N>): void {
     if (this.#state !== "open") return;
-    this.#send({ type: "event", name, data });
+    let bytes: Uint8Array;
+    try {
+      bytes = encodeEvent(name, data);
+    } catch {
+      this.#fail("a message to the client could not be encoded");
+      return;
+    }
+    this.#write(bytes);
   }
 
   #replyError(id: number, error: ReplyError): void {

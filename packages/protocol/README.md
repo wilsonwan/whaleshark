@@ -371,8 +371,10 @@ A session's state lives in the directory, and its items in its timeline: they ar
 
 - A connection whose unsent output passes 32 MiB is closed at once, without a `bye`, and the server logs one line. The client reconnects and catches up with its cursor.
 - An item is at most 1 MiB, and gets at most one new version a second once it is over 256 KiB, so a streaming item cannot by itself flood a client that reads.
-- The server also bounds the output of all connections together: when their unsent output passes 256 MiB, it closes the connection that holds the most, logs one line, and repeats until the total no longer passes the limit.
-- Messages written to one connection in the same turn of the server's event loop are joined into one write, so the memory held for a stalled connection stays within twice its unsent bytes.
+- The server also bounds the output of all connections together: when the bytes it holds for unsent output pass 256 MiB, it closes the connection with the most unsent output, logs one line, and repeats until the total no longer passes the limit.
+- The total counts the bytes the server holds, not the sum of what each connection waits for. An event that goes to many connections is encoded once, and its bytes are held once however many connections still wait for them, so they count once. Sending one event to many readers never trips the total limit, and never multiplies the server's memory. The 32 MiB rule still counts everything its own connection has not sent.
+- A reading connection can still be cut by the total limit when more than 256 MiB of different events wait at once. The client reconnects and catches up with its cursor.
+- Small messages written to one connection in the same turn of the server's event loop are joined into one write, so the memory held for a stalled connection stays within twice its unsent bytes.
 
 ## Growth
 
