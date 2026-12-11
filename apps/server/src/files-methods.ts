@@ -66,6 +66,11 @@ export class Files {
     return this.#listings.size;
   }
 
+  /** Lets go of the held `files.find` listings of a folder and of every folder in it. */
+  forget(folder: string): void {
+    this.#listings.forget(folder);
+  }
+
   get running(): number {
     return this.#running;
   }

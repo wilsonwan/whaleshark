@@ -4,7 +4,7 @@ import { ServerConnection, type Clock } from "./connection.ts";
 import { Directory } from "./directory.ts";
 import type { FolderReader } from "./folders.ts";
 import { fakeDictation } from "./dictation/test-dictation.ts";
-import { createHandlers, type Handlers } from "./methods.ts";
+import { createHandlers, type HandlerOptions, type Handlers } from "./methods.ts";
 import { migrations } from "./migrations.ts";
 import type { AgentAdapter } from "./adapter.ts";
 import { serverEnvironmentReader } from "./agent-environment.ts";
@@ -33,6 +33,12 @@ export interface HandlerSetupOptions {
   maxProjects?: number;
   adapters?: readonly AgentAdapter[];
   log?: (line: string) => void;
+  /** Throws what it is given unless the test gives its own. */
+  fail?: (error: unknown) => void;
+  maxSessions?: number;
+  sessionClock?: HandlerOptions["sessionClock"];
+  environment?: HandlerOptions["environment"];
+  presenceFiles?: HandlerOptions["presenceFiles"];
 }
 
 /**
@@ -59,9 +65,11 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
         }),
       },
       // A test that meets an error the server would exit for fails with it.
-      fail: (error) => {
-        throw error;
-      },
+      fail:
+        options.fail ??
+        ((error) => {
+          throw error;
+        }),
       machine: new Machine({
         directory: new Directory(),
         readHostName: () => "test",
@@ -70,15 +78,17 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
     },
     {
       maxProjects: options.maxProjects ?? maxProjects,
-      maxSessions,
+      maxSessions: options.maxSessions ?? maxSessions,
       idleCloseMs,
       checkCacheMs,
       adapters: options.adapters ?? [],
-      environment: serverEnvironmentReader,
+      environment: options.environment ?? serverEnvironmentReader,
       dictation: fakeDictation,
       tools: firstTools(),
       ...(options.reader ? { reader: options.reader } : {}),
       ...(options.clock ? { clock: options.clock } : {}),
+      ...(options.sessionClock ? { sessionClock: options.sessionClock } : {}),
+      ...(options.presenceFiles ? { presenceFiles: options.presenceFiles } : {}),
     },
   );
 }

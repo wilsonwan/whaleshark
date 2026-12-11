@@ -24,6 +24,7 @@ import {
   type SessionContext,
   type SessionHold,
   type SessionState,
+  type WorktreeState,
 } from "@whaleshark/protocol";
 import type { AdapterEvent, AdapterSession, AgentAdapter, ModeSwitch } from "./adapter.ts";
 import type { AgentModels } from "./agent-models.ts";
@@ -54,6 +55,7 @@ import {
   type QueuedEntry,
   type QueueKind,
   type SessionRecord,
+  type SessionWorktree,
   type StoredItem,
   type Unread,
 } from "./session-store.ts";
@@ -63,6 +65,7 @@ import { TimelineFeed, type TimelineListener } from "./timeline-feed.ts";
 import type { SessionTools } from "./tools/endpoint.ts";
 import type { ToolSessions } from "./tools/catalogue.ts";
 import { releasing } from "./tools/releasing.ts";
+import { WorktreePresence, worktreeMissing, worktreeRemoved } from "./worktree-presence.ts";
 
 /** The most sessions that are not archived the production server holds. */
 export const maxSessions = 2000;
@@ -171,6 +174,8 @@ export interface SessionsOptions {
   archivedCount?: (count: number) => void;
   /** Closes the terminals of a session. It never rejects. */
   closeTerminals?: (sessionId: string) => Promise<void>;
+  /** Whether a session's worktree is still there. The file system's check unless a test gives one. */
+  presence?: Pick<WorktreePresence, "present">;
 }
 
 type TurnInput = { kind: "message"; text: string } | { kind: "compact" };
@@ -282,12 +287,19 @@ export class Sessions implements ToolSessions {
   });
   /** The errors escalated already. */
   #escalated = new WeakSet<object>();
+  /** Places under the limit held by starts that are making a worktree. */
+  #reserved = 0;
+  /** The running removals of sessions' worktrees, by session. */
+  #removals = new Map<string, Promise<void>>();
+  #presence: Pick<WorktreePresence, "present">;
 
   constructor(options: SessionsOptions) {
     this.#options = options;
     this.#store = new SessionStore(options.db);
     this.#clock = options.clock ?? systemSessionClock;
     this.#adapters = new Map(options.adapters.map((adapter) => [adapter.id, adapter]));
+    this.#presence =
+      options.presence ?? new WorktreePresence({ clock: this.#clock, log: options.log });
   }
 
   /** The number of sessions that are not archived. */
@@ -391,8 +403,15 @@ export class Sessions implements ToolSessions {
     return { adapter, mode };
   }
 
-  /** Starts a session in a project with an agent. It starts no process. */
-  start(params: ParsedParams<"sessions.start">): Result<"sessions.start"> {
+  /**
+   * Starts a session in a project with an agent. It starts no process. With `worktree`, a record
+   * the start made `creating`, the session runs in that worktree, which becomes `ready` in the
+   * transaction that inserts the session.
+   */
+  start(
+    params: ParsedParams<"sessions.start">,
+    worktree?: SessionWorktree,
+  ): Result<"sessions.start"> {
     const { mode } = this.checkStart(params);
     const now = this.#clock.now();
     const record: SessionRecord = {
@@ -415,8 +434,12 @@ export class Sessions implements ToolSessions {
       pinnedAt: null,
       snoozedUntil: null,
       archivedAt: null,
+      worktree: worktree === undefined ? null : { ...worktree, state: "ready" },
     };
-    inTransaction(this.#options.db, () => this.#store.insertSession(record));
+    inTransaction(this.#options.db, () => {
+      this.#store.insertSession(record);
+      if (worktree !== undefined) this.#store.attachWorktree(record.id, worktree.id);
+    });
     const live = this.#live(record);
     this.#sessions.set(record.id, live);
     // The directory changes before the reply, so a subscriber receives the change first.
@@ -497,6 +520,7 @@ export class Sessions implements ToolSessions {
    */
   compact(params: ParsedParams<"sessions.compact">): Result<"sessions.compact"> {
     const live = this.#get(params.session);
+    this.#refuseWorktree(live);
     const adapter = this.adapter(live.record.agent);
     if (!adapter.capabilities.compact) {
       throw new MethodError(
@@ -545,6 +569,7 @@ export class Sessions implements ToolSessions {
    */
   send(params: ParsedParams<"sessions.send">): Result<"sessions.send"> {
     const live = this.#get(params.session);
+    this.#refuseWorktree(live);
     const adapter = this.adapter(live.record.agent);
     const now = this.#clock.now();
     const archived = live.record.archivedAt !== null;
@@ -969,7 +994,7 @@ export class Sessions implements ToolSessions {
 
   #checkCap(): void {
     const { limit } = this.#options;
-    if (this.#sessions.size >= limit) {
+    if (this.#sessions.size + this.#reserved >= limit) {
       throw new MethodError(
         errorCode.tooManySessions,
         `This machine already has ${limit.toLocaleString("en-GB")} sessions that are not archived, its most. Archive some to make room.`,
@@ -1208,7 +1233,7 @@ export class Sessions implements ToolSessions {
         const opening = adapter
           .open({
             sessionId: id,
-            folder: project.path,
+            folder: live.record.worktree?.sessionFolder ?? project.path,
             mode: live.record.mode,
             model: live.record.model,
             thinkingLevel: live.record.thinkingLevel,
@@ -1774,6 +1799,35 @@ export class Sessions implements ToolSessions {
   }
 
   #drain(live: Live): void {
+    if (live.record.worktree === null) return this.#drainNow(live);
+    this.#drainInWorktree(live).catch(this.#escalate);
+  }
+
+  /**
+   * Drains a session in a worktree once its worktree was found present: one found missing is marked
+   * so, and its queue waits.
+   */
+  async #drainInWorktree(live: Live): Promise<void> {
+    const worktree = live.record.worktree;
+    if (worktree?.state !== "ready" || !live.queue.some((queued) => queued.kind === "follow-up")) {
+      return;
+    }
+    const present = await this.#presence.present(worktree);
+    if (this.#closed) return;
+    this.#markPresence(live, present);
+    if (
+      !present ||
+      live.turn !== undefined ||
+      this.#removals.has(live.record.id) ||
+      live.record.archivedAt !== null ||
+      live.record.worktree?.state !== "ready"
+    ) {
+      return;
+    }
+    this.#drainNow(live);
+  }
+
+  #drainNow(live: Live): void {
     const entry = live.queue.find((queued) => queued.kind === "follow-up");
     if (entry === undefined) return;
     const text = this.#text(live, entry);
@@ -1917,6 +1971,150 @@ export class Sessions implements ToolSessions {
     this.#options.directory.put({ kind: "session", id: live.record.id, data: this.#data(live) });
   }
 
+  /**
+   * Holds a place under the limit on sessions that are not archived, for a start that makes a
+   * worktree first, or fails with `too_many_sessions`. The place is let go by the returned function.
+   */
+  reserve(): () => void {
+    this.#checkCap();
+    this.#reserved++;
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      this.#reserved--;
+    };
+  }
+
+  /** Settles once no removal of the session's worktree runs. */
+  async whenRemoved(sessionId: string): Promise<void> {
+    while (this.#removals.has(sessionId)) await this.#removals.get(sessionId);
+  }
+
+  /**
+   * A session's worktree and project, archived or not. It fails with `not_found` for a session
+   * without one, and with `worktree_removed` when it was removed and `removed` is not allowed.
+   */
+  worktreeOf(
+    sessionId: string,
+    removed: "allowed" | "refused",
+  ): { project: string; worktree: SessionWorktree } {
+    const { record } = this.#get(sessionId);
+    if (record.worktree === null) {
+      throw new MethodError(errorCode.notFound, "This session has no worktree");
+    }
+    if (removed === "refused" && record.worktree.state === "removed") throw worktreeRemoved();
+    return { project: record.project, worktree: record.worktree };
+  }
+
+  /**
+   * Removes a session's worktree with `remove`, once the session runs no turn and is not held
+   * working. While it runs, sends, draining and the session's working folder wait for it. The
+   * agent's process closes first, then the session's terminals. When `remove` reports the worktree
+   * removed, it is marked so; when it fails, nothing changes.
+   */
+  async removeWorktree<T extends { removed: boolean }>(
+    sessionId: string,
+    remove: (project: string, worktree: SessionWorktree) => Promise<T>,
+  ): Promise<T> {
+    const live = this.#get(sessionId);
+    const { project, worktree } = this.worktreeOf(sessionId, "refused");
+    if (turnRuns(this.#data(live).state)) {
+      throw new MethodError(
+        errorCode.sessionBusy,
+        "The session is working on a turn, so its worktree cannot be removed until the turn ends",
+      );
+    }
+    if (this.#removals.has(sessionId)) {
+      throw new MethodError(errorCode.sessionBusy, "This session's worktree is being removed");
+    }
+    let finished = () => {};
+    this.#removals.set(sessionId, new Promise<void>((settle) => (finished = settle)));
+    try {
+      this.#closeAgent(live, "its worktree is being removed");
+      await this.#options.closeTerminals?.(sessionId);
+      const result = await remove(project, worktree);
+      if (result.removed) this.#setWorktreeState(this.#get(sessionId), "removed");
+      return result;
+    } finally {
+      this.#removals.delete(sessionId);
+      finished();
+    }
+  }
+
+  /**
+   * Checks every worktree of a session that is `ready` or `missing`, and marks each whose presence
+   * changed. Run at start-up.
+   */
+  async checkWorktrees(): Promise<void> {
+    for (const stored of this.#store.worktreesIn(["ready", "missing"])) {
+      if (stored.session === null || this.#closed) continue;
+      const present = await this.#presence.present(stored);
+      if (this.#closed || this.#removals.has(stored.session)) continue;
+      if (present !== (stored.state === "ready")) {
+        this.#markPresence(this.#get(stored.session), present);
+      }
+    }
+  }
+
+  /**
+   * Runs `work`, a send or a compaction, at once for a session with no worktree. For one with a
+   * worktree, it runs once no removal of the worktree runs and the worktree was found present, in
+   * the same step; one found missing is marked so, and the call fails.
+   */
+  inWorktree<T>(sessionId: string, work: () => T): T | Promise<T> {
+    if (this.#get(sessionId).record.worktree === null) return work();
+    return this.#inWorktree(sessionId, work);
+  }
+
+  async #inWorktree<T>(sessionId: string, work: () => T): Promise<T> {
+    for (;;) {
+      await this.whenRemoved(sessionId);
+      const worktree = this.#get(sessionId).record.worktree;
+      if (worktree === null) return work();
+      if (worktree.state === "removed") throw worktreeRemoved();
+      const present = await this.#presence.present(worktree);
+      if (this.#removals.has(sessionId)) continue;
+      this.#markPresence(this.#get(sessionId), present);
+      if (!present) throw worktreeMissing(worktree.folder);
+      return work();
+    }
+  }
+
+  #refuseWorktree(live: Live): void {
+    const worktree = live.record.worktree;
+    if (worktree?.state === "removed") throw worktreeRemoved();
+    if (worktree !== null && worktree.state !== "ready") throw worktreeMissing(worktree.folder);
+  }
+
+  /** Marks a worktree `missing` when it was found gone, and `ready` when it was found back. */
+  #markPresence(live: Live, present: boolean): void {
+    const state = live.record.worktree?.state;
+    if (state === "ready" && !present) this.#setWorktreeState(live, "missing");
+    if (state === "missing" && present) this.#setWorktreeState(live, "ready");
+  }
+
+  #setWorktreeState(live: Live, state: WorktreeState): void {
+    const worktree = live.record.worktree;
+    if (worktree === null) return;
+    inTransaction(this.#options.db, () =>
+      this.#store.setWorktreeState(
+        worktree.id,
+        state,
+        state === "removed" ? this.#clock.now() : null,
+      ),
+    );
+    live.record = { ...live.record, worktree: { ...worktree, state } };
+    this.#put(live);
+    this.#options.log(
+      state === "ready"
+        ? `The worktree of session ${live.record.id} is back: ${quote(worktree.folder, 200)}`
+        : state === "missing"
+          ? `The worktree of session ${live.record.id} is gone: ${quote(worktree.folder, 200)}`
+          : `Removed the worktree of session ${live.record.id}: ${quote(worktree.folder, 200)}`,
+    );
+  }
+
   /** Ordered after every version still waiting in a running turn. */
   addNotice(sessionId: string, text: string): void {
     const live = this.#get(sessionId);
@@ -2019,6 +2217,10 @@ function session(
       pinnedAt: record.pinnedAt,
       snoozedUntil: record.snoozedUntil,
       archivedAt: record.archivedAt,
+      worktree:
+        record.worktree === null
+          ? null
+          : { branch: record.worktree.branch, state: record.worktree.state },
     },
   };
 }

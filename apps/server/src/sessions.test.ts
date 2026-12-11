@@ -228,6 +228,7 @@ describe("starting and sending", () => {
       pinnedAt: null,
       snoozedUntil: null,
       archivedAt: null,
+      worktree: null,
     });
     expect(directory.get("session", session.id)?.data).toEqual(session.data);
     // No process starts with the session.

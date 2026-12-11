@@ -30,9 +30,11 @@ import { MethodError } from "./method-error.ts";
 import { Projects } from "./projects.ts";
 import { RawLog } from "./raw-log.ts";
 import { maxQueued, Sessions } from "./sessions.ts";
+import { SessionWorktrees } from "./session-worktrees.ts";
 import { Settings } from "./settings.ts";
 import { systemFiles } from "./files-system.ts";
 import { worktreeFolder, Worktrees } from "./worktrees.ts";
+import { WorktreePresence, type PresenceFiles } from "./worktree-presence.ts";
 import { createTerminalHandlers } from "./terminals/handlers.ts";
 import { hostLaunch } from "./terminals/launch.ts";
 import { archivedSessionCount } from "./session-store.ts";
@@ -123,6 +125,8 @@ export interface HandlerOptions {
   serviceManager?: boolean;
   /** Excludes `find_tools`. An entry that breaks a catalogue rule fails the start. */
   tools: readonly ToolEntry[];
+  /** How a session's worktree is found present. The file system unless a test gives a stand-in. */
+  presenceFiles?: PresenceFiles;
 }
 
 /** The handlers of the project methods, with the projects they serve. */
@@ -223,9 +227,18 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     clock: sessionClock,
     archivedCount: (count) => parts.machine.setArchivedSessions(count),
     closeTerminals: (id) => closeSessionTerminals(terminals, id, parts.log),
+    presence: new WorktreePresence({
+      clock: sessionClock,
+      log: parts.log,
+      ...(options.presenceFiles ? { files: options.presenceFiles } : {}),
+    }),
   });
   const runGit = gitRunner({ environment: () => environments.get(), clock: sessionClock });
-  const gitTargets = new GitTargets({ db: parts.db, projects });
+  const gitTargets = new GitTargets({
+    db: parts.db,
+    projects,
+    removal: (session) => sessions.whenRemoved(session),
+  });
   const gitSlots = new GitWriteSlots();
   const git = new GitReader({
     runGit,
@@ -257,6 +270,15 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     clock: sessionClock,
     log: parts.log,
   });
+  const sessionWorktrees = new SessionWorktrees({
+    db: parts.db,
+    sessions,
+    worktrees,
+    files,
+    clock: sessionClock,
+    log: parts.log,
+    fail: parts.fail,
+  });
   const terminals = new Terminals({
     dataDir: parts.dataDir,
     log: parts.log,
@@ -277,6 +299,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
   projects.load();
   sessions.load();
   closeArchivedTerminals(terminals, sessions, parts.log).catch(parts.fail);
+  sessionWorktrees.recover().catch(parts.fail);
   parts.onStop(async () => {
     terminals.stop();
     await sessions.close();
@@ -299,13 +322,16 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
       if (params.model !== undefined) {
         await models.checkChoice(adapter, params.model, params.thinkingLevel ?? null);
       }
+      const { worktree } = params;
+      if (worktree !== undefined) return sessionWorktrees.start({ ...params, worktree });
       return sessions.start(params);
     },
     "sessions.setMode": (params) => sessions.setMode(params),
     "sessions.setModel": (params) => sessions.setModel(params),
-    "sessions.compact": (params) => sessions.compact(params),
+    "sessions.compact": (params) =>
+      sessions.inWorktree(params.session, () => sessions.compact(params)),
     "sessions.commands": (params) => sessions.commands(params),
-    "sessions.send": (params) => sessions.send(params),
+    "sessions.send": (params) => sessions.inWorktree(params.session, () => sessions.send(params)),
     "sessions.stop": (params) => sessions.stop(params),
     "sessions.answer": (params) => sessions.answer(params),
     "sessions.queue": (params) => sessions.queue(params),
@@ -365,6 +391,9 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     "files.read": (params) => files.read(params),
     "files.find": (params) => files.find(params),
     "worktrees.bases": (params) => worktrees.bases(params),
+    "sessions.worktree": (params) => sessionWorktrees.details(params),
+    "worktrees.check": (params) => sessionWorktrees.check(params),
+    "worktrees.remove": (params) => sessionWorktrees.remove(params),
     "projects.setWorktreeSettings": (params) => {
       projects.setWorktreeSettings(params);
       return {};

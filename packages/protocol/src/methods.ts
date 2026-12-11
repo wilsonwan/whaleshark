@@ -111,8 +111,14 @@ import { settingsUpdateParamsSchema, settingsUpdateResultSchema } from "./settin
 import {
   projectsSetWorktreeSettingsParamsSchema,
   projectsSetWorktreeSettingsResultSchema,
+  sessionsWorktreeParamsSchema,
+  sessionsWorktreeResultSchema,
   worktreesBasesParamsSchema,
   worktreesBasesResultSchema,
+  worktreesCheckParamsSchema,
+  worktreesCheckResultSchema,
+  worktreesRemoveParamsSchema,
+  worktreesRemoveResultSchema,
 } from "./worktrees.ts";
 import {
   terminalsAttachParamsSchema,
@@ -332,6 +338,15 @@ export const methods = {
     params: projectsSetWorktreeSettingsParamsSchema,
     result: projectsSetWorktreeSettingsResultSchema,
   },
+  /** Gives the folders, branch, base and state of a session's worktree. */
+  "sessions.worktree": {
+    params: sessionsWorktreeParamsSchema,
+    result: sessionsWorktreeResultSchema,
+  },
+  /** Checks what removing a session's worktree would lose, with a fingerprint for the removal. */
+  "worktrees.check": { params: worktreesCheckParamsSchema, result: worktreesCheckResultSchema },
+  /** Removes a session's worktree when it is as a recent check found it. The session stays. */
+  "worktrees.remove": { params: worktreesRemoveParamsSchema, result: worktreesRemoveResultSchema },
   /** Lists the terminals, and with `watch` starts sending each later change as an event. */
   "terminals.list": { params: terminalsListParamsSchema, result: terminalsListResultSchema },
   /** Starts a terminal for a project or a session. */

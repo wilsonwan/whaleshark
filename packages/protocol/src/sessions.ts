@@ -17,6 +17,7 @@ import {
 } from "./timeline.ts";
 import { boundedText, safeCount } from "./messages.ts";
 import { permissionModeSchema } from "./permissions.ts";
+import { copyResultSchema, sessionWorktreeStartSchema } from "./worktrees.ts";
 
 /** The longest message a user sends a session, in characters. */
 export const maxMessageLength = 100_000;
@@ -53,11 +54,18 @@ export const sessionsStartParamsSchema = z.object({
   model: modelIdSchema.optional(),
   /** One of the model's levels. The model's default when absent. A level without a model fails. */
   thinkingLevel: thinkingLevelIdSchema.optional(),
+  /**
+   * Starts the session in a new worktree on a new branch. The start then takes up to 420 seconds
+   * from its arrival. Without it, the session runs in its project's folder.
+   */
+  worktree: sessionWorktreeStartSchema.optional(),
 });
 
 export const sessionsStartResultSchema = z.object({
   /** The new session. */
   session: sessionSchema,
+  /** With `worktree`: what was copied into the new worktree. */
+  copied: copyResultSchema.optional(),
 });
 
 export const sessionsSetModeParamsSchema = z.object({

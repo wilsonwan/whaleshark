@@ -90,12 +90,24 @@ export interface WorktreeRecord {
   repository: string;
 }
 
+/** What a creation is about to make, once its base commit, branch and folder are chosen. */
+export interface PlannedWorktree extends WorktreeRecord {
+  sessionFolder: string;
+  /** The base commit, which the new branch starts at. */
+  commit: string;
+}
+
 export interface WorktreeCreation {
   project: string;
   base: WorktreeBase;
   /** A given name, used as it is. Without it, the name is formed from `hint`. */
   branch?: string;
   hint?: string;
+  /**
+   * Called in the repository's turn just before `worktree add`. When it throws, the creation fails
+   * with its error and nothing was made.
+   */
+  planned?: (plan: PlannedWorktree) => void | Promise<void>;
 }
 
 export interface CreatedWorktree extends WorktreeRecord {
@@ -180,9 +192,11 @@ interface OwnLimit {
   timedOut: () => MethodError;
 }
 
+const readLimitMessage = "Git did not answer within 30 seconds.";
+
 const readLimit: OwnLimit = {
   ms: readTimeLimitMs,
-  timedOut: () => new MethodError(errorCode.timedOut, "Git did not answer within 30 seconds."),
+  timedOut: () => new MethodError(errorCode.timedOut, readLimitMessage),
 };
 
 class Budget {
@@ -292,6 +306,13 @@ export class Worktrees {
             ? await this.#formBranch(budget, located, params.hint ?? "")
             : await this.#checkBranch(budget, located, params.branch);
         const folder = await this.#chooseFolder(located, place, branch);
+        await params.planned?.({
+          folder,
+          branch,
+          repository: located.common,
+          sessionFolder: join(folder, located.sessionPath),
+          commit,
+        });
         await this.#add(budget, located, folder, branch, commit);
         return { folder, branch, commit };
       });
@@ -302,6 +323,28 @@ export class Worktrees {
         sessionFolder,
         copy: await this.#copy(located, sessionFolder, params.project),
       };
+    });
+  }
+
+  /**
+   * Undoes a creation that `planned` announced, in the repository's turn, as a failed `worktree
+   * add` is undone: Git's record of the worktree goes, the folder goes when it is that worktree or
+   * empty, and the branch is deleted only while its tip is still `commit`. Running it again changes
+   * nothing more. It throws when a step could not run, or the folder is still there.
+   */
+  rollBack(project: string, plan: WorktreeRecord & { commit: string }): Promise<void> {
+    return this.#logged("roll-back", project, async () => {
+      const located = await this.#locate(this.#budget(readTimeLimitMs, readLimitMessage), project);
+      if (located.common !== plan.repository) {
+        throw new MethodError(
+          errorCode.notFound,
+          "This worktree is not of this project's repository.",
+        );
+      }
+      const budget = this.#cleanUpBudget();
+      await this.#turns.take(plan.repository, budget.end, budget.timedOut, () =>
+        this.#undo(budget, located, plan.folder, plan.branch, plan.commit),
+      );
     });
   }
 
@@ -757,11 +800,17 @@ export class Worktrees {
     throw new MethodError(errorCode.gitFailed, gitMessage(output.stderr, [], folders));
   }
 
-  async #cleanUp(located: Located, folder: string, branch: string, commit: string): Promise<void> {
-    const budget = this.#budget(
-      cleanUpTimeLimitMs,
-      "The clean-up did not finish within 60 seconds.",
-    );
+  #cleanUpBudget(): Budget {
+    return this.#budget(cleanUpTimeLimitMs, "The clean-up did not finish within 60 seconds.");
+  }
+
+  async #undo(
+    budget: Budget,
+    located: Located,
+    folder: string,
+    branch: string,
+    commit: string,
+  ): Promise<void> {
     const removeRecord = () =>
       budget.git({
         cwd: located.root,
@@ -769,17 +818,24 @@ export class Worktrees {
         maxStdout: maxSmallOutputBytes,
         overflow: "drop",
       });
+    const first = await removeRecord();
+    const madeHere = await isMadeFolder(folder, located.common);
+    const leftovers = madeHere && (await removeFolderTree(folder));
+    if (leftovers || first.code !== 0) await removeRecord();
+    await budget.git({
+      cwd: located.root,
+      args: ["update-ref", "-d", `refs/heads/${branch}`, commit],
+      maxStdout: maxSmallOutputBytes,
+      overflow: "drop",
+    });
+    if (await isMadeFolder(folder, located.common)) {
+      throw new MethodError(errorCode.gitFailed, "The worktree's folder could not be removed.");
+    }
+  }
+
+  async #cleanUp(located: Located, folder: string, branch: string, commit: string): Promise<void> {
     try {
-      const first = await removeRecord();
-      const madeHere = await isMadeFolder(folder, located.common);
-      const leftovers = madeHere && (await removeFolderTree(folder));
-      if (leftovers || first.code !== 0) await removeRecord();
-      await budget.git({
-        cwd: located.root,
-        args: ["update-ref", "-d", `refs/heads/${branch}`, commit],
-        maxStdout: maxSmallOutputBytes,
-        overflow: "drop",
-      });
+      await this.#undo(this.#cleanUpBudget(), located, folder, branch, commit);
     } catch (error) {
       this.#options.log(
         `The clean-up after a failed worktree add ended with ${error instanceof MethodError ? error.code : errorCode.internal}`,

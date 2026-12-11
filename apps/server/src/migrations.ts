@@ -163,6 +163,34 @@ export const migrations: readonly Migration[] = [
       `);
     },
   },
+  {
+    number: 11,
+    name: "add the worktrees of sessions",
+    run(db) {
+      // A worktree is recorded `creating` before it is made, with no session, so that a start cut
+      // by a crash is rolled back at the next start; it becomes `ready` when its session is
+      // inserted. `base` is the base as `sessions.start` was given it, as JSON, and `base_commit`
+      // the commit it resolved to. `removed` is when the server removed it.
+      db.exec(`
+        CREATE TABLE worktrees (
+          id TEXT NOT NULL PRIMARY KEY,
+          project_id TEXT NOT NULL REFERENCES projects (id),
+          session_id TEXT REFERENCES sessions (id),
+          repository TEXT NOT NULL,
+          folder TEXT NOT NULL,
+          session_folder TEXT NOT NULL,
+          branch TEXT NOT NULL,
+          base TEXT NOT NULL,
+          base_commit TEXT NOT NULL,
+          state TEXT NOT NULL,
+          created INTEGER NOT NULL,
+          removed INTEGER
+        ) STRICT;
+        CREATE INDEX worktrees_state ON worktrees (state);
+        ALTER TABLE sessions ADD COLUMN worktree_id TEXT REFERENCES worktrees (id);
+      `);
+    },
+  },
 ];
 
 /**
