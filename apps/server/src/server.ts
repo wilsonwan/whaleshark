@@ -139,14 +139,12 @@ async function start(
     readHostName: () => hostName.read(realDataDir),
     log,
   });
-  machine.start();
-  const stopWatchingMachine = machine.watch(hostName.checkIntervalMs);
   const stopWork: (() => Promise<void>)[] = [];
   const pool = new ConnectionPool({
     app: serverApp,
     log,
-    // Building the handlers settles the turns a stop or crash cut, and puts every stored project
-    // and then every stored session in the directory, after the machine.
+    // Building the handlers starts the machine, settles the turns a stop or crash cut, and puts
+    // every stored project and then every stored session in the directory, after the machine.
     handlers: handlers({
       directory,
       db,
@@ -166,6 +164,7 @@ async function start(
       if (isDamageError(error) || isStorageError(error)) fail(error);
     },
   });
+  const stopWatchingMachine = machine.watch(hostName.checkIntervalMs);
   const listener = await listen(socketPath, (socket) => pool.accept(socket));
   log(`Listening on ${socketPath}`);
 

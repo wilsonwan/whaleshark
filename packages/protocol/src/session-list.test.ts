@@ -124,7 +124,7 @@ describe("titles", () => {
     for (const character of ["🐋", '"', "\\", "\u0080", "￿"]) {
       const title = character.repeat(maxTitleLength);
       expect(isTitle(title)).toBe(true);
-      expect(Buffer.byteLength(JSON.stringify(title)) - 2).toBeLessThanOrEqual(400);
+      expect(new TextEncoder().encode(JSON.stringify(title)).length - 2).toBeLessThanOrEqual(400);
     }
   });
 

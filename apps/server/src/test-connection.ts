@@ -13,6 +13,7 @@ import { checkCacheMs } from "./agent-checks.ts";
 import { idleCloseMs, maxSessions } from "./sessions.ts";
 import { MemoryProcesses } from "./test-sessions.ts";
 import { clientHello } from "./test-support.ts";
+import { Machine } from "./machine.ts";
 import { firstTools } from "./tools/first-tools.ts";
 
 /** A database in memory, brought to the real migrations' version. */
@@ -61,7 +62,11 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
       fail: (error) => {
         throw error;
       },
-      machine: { setArchivedSessions: () => {} },
+      machine: new Machine({
+        directory: new Directory(),
+        readHostName: () => "test",
+        log: () => {},
+      }),
     },
     {
       maxProjects: options.maxProjects ?? maxProjects,

@@ -199,7 +199,7 @@ export const sessionsAnswerResultSchema = z.object({});
 
 /** The longest title a session has, in characters, counted as code points. */
 export const maxTitleLength = 100;
-/** The longest title a client sends before it is trimmed, in characters. */
+/** The longest title a client sends before it is trimmed, in characters, counted as code points. */
 export const maxTitleInputLength = 1000;
 
 function countUpTo(text: string, max: number): number {
@@ -225,7 +225,7 @@ export function isTitle(text: string): boolean {
   return count >= 1;
 }
 
-/** A title a client gives a session: at most 1,000 characters, and a title once trimmed. */
+/** A title a client gives a session: at most `maxTitleInputLength` characters, and a title once trimmed. */
 export const sessionTitleSchema = z
   .string()
   .refine(

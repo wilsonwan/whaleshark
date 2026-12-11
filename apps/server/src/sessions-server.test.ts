@@ -701,7 +701,7 @@ describe("refusals", () => {
     expect(await refusal(client.client.call("sessions.start", { project, agent: "fake" }))).toEqual(
       {
         code: "too_many_sessions",
-        message: `The server already holds ${fewSessions} sessions, its most, so no session can be started`,
+        message: `This machine already has ${fewSessions} sessions that are not archived, its most. Archive some to make room.`,
       },
     );
   });
@@ -787,7 +787,7 @@ describe("migrations 3 and 4", () => {
 
     const server = await start();
     expect(version(dbPath)).toBe(latestVersion(migrations));
-    expect(latestVersion(migrations)).toBe(8);
+    expect(latestVersion(migrations)).toBe(9);
     const backups = readdirSync(join(dataDir, "backups"));
     expect(backups).toEqual([expect.stringMatching(/^server-v2-\d{8}T\d{6}Z\.db$/)]);
     expect(version(join(dataDir, "backups", backups[0] ?? ""))).toBe(2);

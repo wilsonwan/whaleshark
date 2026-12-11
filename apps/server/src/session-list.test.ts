@@ -11,13 +11,14 @@ import type { AdapterEvent } from "./adapter.ts";
 import { AgentModels } from "./agent-models.ts";
 import { AgentModes } from "./agent-modes.ts";
 import { isStorageError } from "./database.ts";
-import { Directory, maxCatchUpSessions, maxHeldArchived } from "./directory.ts";
+import { Directory, maxCatchUpSessions, maxDirectoryArchived } from "./directory.ts";
 import { Machine } from "./machine.ts";
 import { MethodError } from "./method-error.ts";
 import { maxProjects, Projects } from "./projects.ts";
+import { archivedSessionCount } from "./session-store.ts";
 import {
   idleCloseMs,
-  maxHeldArchived as maxHeldArchivedLives,
+  maxHeldArchived,
   maxQueued,
   maxSessions,
   Sessions,
@@ -68,7 +69,7 @@ function setup(
   const closedTerminals: string[] = [];
   const log = (line: string) => logs.push(line);
   const machine = new Machine({ directory, readHostName: () => "forge", log, id: "machine" });
-  machine.start();
+  machine.start(archivedSessionCount(db));
   const test = testAdapter("test");
   const projects = new Projects({
     db,
@@ -114,8 +115,7 @@ function setup(
     return entity.data;
   };
   const start = () => sessions.start({ project: projectId, agent: "test" }).session.id;
-  /** Starts a session and runs one turn to its end. */
-  const ran = async () => {
+  const startAndRunTurn = async () => {
     const id = start();
     sessions.send({ session: id, text: "go" });
     await tick();
@@ -138,7 +138,7 @@ function setup(
     sessions,
     data,
     start,
-    ran,
+    startAndRunTurn,
     sessionSeq,
     ...test,
   };
@@ -236,9 +236,9 @@ describe("read marks", () => {
   });
 
   test("starting a session does not make it unread, and archiving, pinning, snoozing and renaming leave the mark", async () => {
-    const { sessions, start, ran, data, clock } = setup();
+    const { sessions, start, startAndRunTurn, data, clock } = setup();
     expect(data(start()).unread).toBe(false);
-    const id = await ran();
+    const id = await startAndRunTurn();
     sessions.pin({ session: id, pinned: true });
     sessions.snooze({ session: id, until: clock.now() + minute });
     sessions.rename({ session: id, title: "Fix the build" });
@@ -253,8 +253,8 @@ describe("read marks", () => {
   });
 
   test("markRead without seq clears activity and the user's own mark", async () => {
-    const { sessions, ran, start, data } = setup();
-    const byActivity = await ran();
+    const { sessions, startAndRunTurn, start, data } = setup();
+    const byActivity = await startAndRunTurn();
     sessions.markRead({ session: byActivity });
     expect(data(byActivity).unread).toBe(false);
     const byUser = start();
@@ -265,14 +265,14 @@ describe("read marks", () => {
   });
 
   test("markRead with seq clears activity at or below it, and leaves later activity and the user's mark", async () => {
-    const { sessions, ran, start, data, sessionSeq } = setup();
-    const id = await ran();
+    const { sessions, startAndRunTurn, start, data, sessionSeq } = setup();
+    const id = await startAndRunTurn();
     const seq = sessionSeq(id);
     sessions.markRead({ session: id, seq: seq - 1 });
     expect(data(id).unread).toBe(true);
     sessions.markRead({ session: id, seq });
     expect(data(id).unread).toBe(false);
-    const marked = await ran();
+    const marked = await startAndRunTurn();
     sessions.markUnread({ session: marked });
     sessions.markRead({ session: marked, seq: Number.MAX_SAFE_INTEGER });
     expect(data(marked).unread).toBe(true);
@@ -294,8 +294,8 @@ describe("read marks", () => {
   });
 
   test("a send makes the session read, whether it starts a turn, queues or steers", async () => {
-    const { sessions, ran, start, data } = setup();
-    const id = await ran();
+    const { sessions, startAndRunTurn, start, data } = setup();
+    const id = await startAndRunTurn();
     sessions.send({ session: id, text: "again" });
     expect(data(id).unread).toBe(false);
     for (const delivery of ["queue", "steer"] as const) {
@@ -320,7 +320,7 @@ describe("read marks", () => {
   });
 
   test("a call that changes nothing makes no directory change", async () => {
-    const { sessions, ran, start, changes, sessionSeq } = setup();
+    const { sessions, startAndRunTurn, start, changes, sessionSeq } = setup();
     const read = start();
     let from = changes.length;
     sessions.markRead({ session: read });
@@ -331,7 +331,7 @@ describe("read marks", () => {
     from = changes.length;
     sessions.markUnread({ session: marked });
     expect(changes.length).toBe(from);
-    const id = await ran();
+    const id = await startAndRunTurn();
     sessions.markRead({ session: id, seq: sessionSeq(id) });
     from = changes.length;
     sessions.markRead({ session: id, seq: sessionSeq(id) });
@@ -484,8 +484,8 @@ describe("snoozing", () => {
   });
 
   test("needing the user and starting a turn do not wake it; writing to it and waking it do", async () => {
-    const { sessions, ran, start, report, clock, data } = setup();
-    const id = await ran();
+    const { sessions, startAndRunTurn, start, report, clock, data } = setup();
+    const id = await startAndRunTurn();
     sessions.snooze({ session: id, until: clock.now() + day });
     sessions.compact({ session: id });
     expect(data(id).state).toBe("working");
@@ -652,8 +652,8 @@ describe("archiving", () => {
   });
 
   test("an open agent process is closed with nothing added to the timeline, and the next send resumes it", async () => {
-    const { sessions, ran, opened, data, last } = setup();
-    const id = await ran();
+    const { sessions, startAndRunTurn, opened, data, last } = setup();
+    const id = await startAndRunTurn();
     last().options.report({ type: "reference", reference: "conversation-1" });
     const items = sessions.fetch({ session: id }).items.length;
     await sessions.archive({ session: id, archived: true });
@@ -689,8 +689,8 @@ describe("archiving", () => {
   });
 
   test("an archived session cannot compact its conversation", async () => {
-    const { sessions, ran } = setup();
-    const id = await ran();
+    const { sessions, startAndRunTurn } = setup();
+    const id = await startAndRunTurn();
     await sessions.archive({ session: id, archived: true });
     expect(refusalOf(() => sessions.compact({ session: id }))).toEqual({
       code: "session_archived",
@@ -703,11 +703,11 @@ describe("archiving", () => {
     const ids = Array.from({ length: 150 }, () => first.start());
     for (const id of ids) await first.sessions.archive({ session: id, archived: true });
     expect(first.sessions.size).toBe(0);
-    expect(first.sessions.held).toBe(maxHeldArchivedLives);
+    expect(first.sessions.held).toBe(maxHeldArchived);
     const next = setup({ db: first.db });
     expect(next.sessions.held).toBe(0);
     for (const id of ids) next.sessions.rename({ session: id, title: "Read again" });
-    expect(next.sessions.held).toBe(maxHeldArchivedLives);
+    expect(next.sessions.held).toBe(maxHeldArchived);
     expect(next.data(ids[0] ?? "").title).toBe("Read again");
   });
 
@@ -717,7 +717,7 @@ describe("archiving", () => {
     await sessions.archive({ session: id, archived: true });
     const seen: number[] = [];
     sessions.subscribe({ session: id }, (change) => seen.push(change.items.length));
-    for (let index = 0; index < maxHeldArchivedLives; index++) {
+    for (let index = 0; index < maxHeldArchived; index++) {
       await sessions.archive({ session: start(), archived: true });
     }
     sessions.send({ session: id, text: "go" });
@@ -840,6 +840,7 @@ describe("the directory and archived sessions", () => {
     expect(reset.entities.map((entity) => entity.id)).toContain(kept);
     const next = setup({ db: first.db });
     const { entities } = next.directory.subscribe(undefined, () => {}).result;
+    expect(entities[0]).toMatchObject({ kind: "machine", seq: 1 });
     expect(
       entities.filter((entity) => entity.kind === "session").map((entity) => entity.id),
     ).toEqual([kept]);
@@ -898,16 +899,17 @@ describe("the directory and archived sessions", () => {
     directory.put(archivedSession(0));
     const before = { epoch: directory.epoch, seq: directory.seq - 1 };
     const after = { epoch: directory.epoch, seq: directory.seq };
-    for (let index = 1; index < maxHeldArchived; index++) directory.put(archivedSession(index));
+    for (let index = 1; index < maxDirectoryArchived; index++)
+      directory.put(archivedSession(index));
     expect(directory.get("session", "s0")).toBeDefined();
     expect(directory.subscribe(before, () => {}).result.reset).toBe(false);
-    directory.put(archivedSession(maxHeldArchived));
+    directory.put(archivedSession(maxDirectoryArchived));
     expect(directory.get("session", "s0")).toBeUndefined();
     expect(directory.get("session", "s1")).toBeDefined();
     expect(directory.subscribe(before, () => {}).result.reset).toBe(true);
     const caughtUp = directory.subscribe(after, () => {}).result;
     expect(caughtUp.reset).toBe(false);
-    expect(caughtUp.entities).toHaveLength(maxHeldArchived);
+    expect(caughtUp.entities).toHaveLength(maxDirectoryArchived);
   });
 
   test("a machine counts its archived sessions only once started", () => {
@@ -926,7 +928,8 @@ describe("the directory and archived sessions", () => {
       ...archivedSession(0),
       data: { ...archivedSession(0).data, archivedAt: null },
     });
-    for (let index = 1; index <= maxHeldArchived; index++) directory.put(archivedSession(index));
+    for (let index = 1; index <= maxDirectoryArchived; index++)
+      directory.put(archivedSession(index));
     expect(directory.get("session", "s0")).toBeDefined();
   });
 });
@@ -1090,9 +1093,9 @@ describe("sessions.get", () => {
 
 describe("database errors in the methods", () => {
   test("a rename, pin, snooze, mark or unarchive that cannot be written is thrown, and nothing changes", async () => {
-    const { sessions, start, db, changes, clock, ran } = setup();
+    const { sessions, start, db, changes, clock, startAndRunTurn } = setup();
     const id = start();
-    const marked = await ran();
+    const marked = await startAndRunTurn();
     const archived = start();
     await sessions.archive({ session: archived, archived: true });
     readOnly(db);

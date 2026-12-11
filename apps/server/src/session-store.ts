@@ -29,7 +29,6 @@ export interface SessionRecord {
   /** Null whenever `model` is. */
   thinkingLevel: string | null;
   context: SessionContext | null;
-  /** Whether the user set the title. */
   titleByUser: boolean;
   unread: Unread;
   pinnedAt: number | null;
@@ -45,7 +44,7 @@ export type Unread = { by: "activity"; seq: number } | { by: "user" } | null;
 
 /** An archived session as a page of `sessions.archived` reads it. */
 export interface ArchivedRow {
-  record: SessionRecord;
+  record: SessionRecord & { archivedAt: number };
   projectName: string;
 }
 
@@ -143,6 +142,12 @@ function storedMode(value: unknown): PermissionMode {
 }
 
 /** The SQL of sessions and their timelines. It holds no state of its own. */
+export function archivedSessionCount(db: DatabaseSync): number {
+  return Number(
+    db.prepare("SELECT count(*) AS n FROM sessions WHERE archived_at IS NOT NULL").get()?.n,
+  );
+}
+
 export class SessionStore {
   readonly db: DatabaseSync;
   #insertSession: StatementSync;
@@ -258,12 +263,9 @@ export class SessionStore {
   }
 
   archivedCount(): number {
-    return Number(
-      this.db.prepare("SELECT count(*) AS n FROM sessions WHERE archived_at IS NOT NULL").get()?.n,
-    );
+    return archivedSessionCount(this.db);
   }
 
-  /** The number of queue entries of every session. */
   queuedCount(): number {
     return Number(this.db.prepare("SELECT count(*) AS n FROM queue_entries").get()?.n);
   }
@@ -285,7 +287,11 @@ export class SessionStore {
         ? this.#archived.iterate(limit)
         : this.#archivedFrom.iterate(after.at, after.id, limit);
     for (const row of rows) {
-      yield { record: sessionRecord(row), projectName: String(row.project_name) };
+      const record = sessionRecord(row);
+      yield {
+        record: { ...record, archivedAt: Number(row.archived_at) },
+        projectName: String(row.project_name),
+      };
     }
   }
 

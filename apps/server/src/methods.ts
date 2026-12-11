@@ -33,6 +33,7 @@ import { maxQueued, Sessions } from "./sessions.ts";
 import { Settings } from "./settings.ts";
 import { createTerminalHandlers } from "./terminals/handlers.ts";
 import { hostLaunch } from "./terminals/launch.ts";
+import { archivedSessionCount } from "./session-store.ts";
 import { Terminals } from "./terminals/terminals.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 import type { ToolEntry } from "./tools/catalogue.ts";
@@ -89,7 +90,8 @@ export interface ServerParts {
   processes: AgentProcessRecorder;
   /** Must already be listening. */
   tools: Pick<ToolsEndpoint, "serve">;
-  machine: Pick<Machine, "setArchivedSessions">;
+  /** Not started: the handlers start it before they put anything else in the directory. */
+  machine: Pick<Machine, "start" | "setArchivedSessions">;
 }
 
 /** What the handlers are built with, apart from the running server's parts. */
@@ -161,6 +163,7 @@ export function createProjectHandlers(
 }
 
 export function createHandlers(parts: ServerParts, options: HandlerOptions): Handlers {
+  parts.machine.start(archivedSessionCount(parts.db));
   checkAdapterModes(options.adapters);
   const modes = new AgentModes(options.adapters, parts.log);
   const settings = new Settings({ db: parts.db, directory: parts.directory, log: parts.log });
@@ -357,7 +360,6 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
   };
 }
 
-/** Closes every terminal of a session, as `terminals.close` does. A failure is logged. */
 async function closeSessionTerminals(
   terminals: Terminals,
   session: string,
@@ -373,7 +375,6 @@ async function closeSessionTerminals(
   }
 }
 
-/** Closes the terminals of sessions archived before a stop or crash closed them. */
 async function closeArchivedTerminals(
   terminals: Terminals,
   sessions: Sessions,

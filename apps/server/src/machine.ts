@@ -65,9 +65,13 @@ export class Machine {
     return this.#name;
   }
 
-  /** Puts the machine in the directory. A host name that cannot be read gives `unknown`. */
-  start(): MachineEntity {
+  /**
+   * Puts the machine in the directory, with the number of archived sessions when one is given. A
+   * host name that cannot be read gives `unknown`.
+   */
+  start(archivedSessions?: number): MachineEntity {
     this.#name = machineName(this.#read() ?? "");
+    this.#archivedSessions = archivedSessions;
     return this.#put(this.#name);
   }
 

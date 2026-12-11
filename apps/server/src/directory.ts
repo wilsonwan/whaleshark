@@ -17,12 +17,9 @@ export function newEpoch(): string {
 }
 
 /** The most archived sessions the directory holds. */
-export const maxHeldArchived = 2000;
+export const maxDirectoryArchived = 2000;
 
-/**
- * The most sessions a catch-up holds; past it the reply is a reset. With the cap on sessions that
- * are not archived, it keeps a catch-up inside one frame.
- */
+/** The most sessions a catch-up holds; past it the reply is a reset. */
 export const maxCatchUpSessions = 2000;
 
 function isArchived(entity: Entity): boolean {
@@ -48,9 +45,7 @@ export class Directory {
   #seq = 0;
   /** Each entity by its kind and id, in the order of their last change. */
   #entities = new Map<string, Entity>();
-  /** The archived sessions held, by key, in the order of their last change. */
   #archived = new Set<string>();
-  /** The `seq` of the newest change the directory let go of: a cursor below it gets a reset. */
   #forgotten = 0;
   #listeners = new Set<{ listener: (change: DirectoryChanged) => void }>();
 
@@ -87,7 +82,7 @@ export class Directory {
     this.#archived.delete(name);
     if (isArchived(entity)) {
       this.#archived.add(name);
-      if (this.#archived.size > maxHeldArchived) this.#forgetOldestArchived();
+      if (this.#archived.size > maxDirectoryArchived) this.#forgetOldestArchived();
     }
     const event: DirectoryChanged = {
       epoch: this.epoch,
@@ -113,7 +108,7 @@ export class Directory {
   /**
    * Builds the reply to `directory.subscribe` for a cursor and attaches the listener, in one step.
    * Without a cursor, with one from another epoch, with one ahead of the directory or below a
-   * change it let go of, or when more than 2,000 sessions changed after it, the reply is a reset
+   * change it let go of, or when more than `maxCatchUpSessions` sessions changed after it, the reply is a reset
    * that holds every entity but the archived sessions. Otherwise it holds every entity changed
    * after the cursor, at its latest state, archived sessions among them.
    */

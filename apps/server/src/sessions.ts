@@ -63,17 +63,10 @@ import type { SessionTools } from "./tools/endpoint.ts";
 import type { ToolSessions } from "./tools/catalogue.ts";
 import { releasing } from "./tools/releasing.ts";
 
-/**
- * The most sessions that are not archived the production server holds. With the limit on projects
- * it keeps the directory's snapshot inside one frame. Only a test entry gives the start code
- * another limit.
- */
+/** The most sessions that are not archived the production server holds. */
 export const maxSessions = 2000;
 
-/**
- * The most archived sessions held in memory that no timeline subscriber follows. An archived
- * session is read from the database when a method names it.
- */
+/** The most archived sessions held in memory that no timeline subscriber follows. */
 export const maxHeldArchived = 100;
 
 /** The longest the server waits between two checks of the snoozed sessions. */
@@ -276,10 +269,8 @@ export class Sessions implements ToolSessions {
   #store: SessionStore;
   #clock: SessionClock;
   #adapters: Map<string, AgentAdapter>;
-  /** The sessions that are not archived. */
   #sessions = new Map<string, Live>();
-  /** Archived sessions read since, least recently used first. */
-  #archived = new Map<string, Live>();
+  #heldArchived = new Map<string, Live>();
   #archivedCount = 0;
   #wakeTimer: unknown;
   #closed = false;
@@ -301,7 +292,7 @@ export class Sessions implements ToolSessions {
 
   /** The number of sessions held in memory, archived or not. */
   get held(): number {
-    return this.#sessions.size + this.#archived.size;
+    return this.#sessions.size + this.#heldArchived.size;
   }
 
   /**
@@ -366,7 +357,6 @@ export class Sessions implements ToolSessions {
     }
     this.#queuedEverywhere = this.#store.queuedCount();
     this.#archivedCount = this.#store.archivedCount();
-    this.#options.archivedCount?.(this.#archivedCount);
     const { limit } = this.#options;
     if (this.#sessions.size > limit) {
       this.#options.log(
@@ -704,7 +694,7 @@ export class Sessions implements ToolSessions {
 
   /**
    * A page of the archived sessions, newest archived first, read from the database one row at a
-   * time: at most 50 sessions, from at most 20,000 rows read.
+   * time: at most `maxArchivedPageSessions` sessions, from at most `maxArchivedReads` rows read.
    */
   archivedPage(params: ParsedParams<"sessions.archived">): Result<"sessions.archived"> {
     const words = params.query === undefined ? [] : queryWords(params.query);
@@ -713,7 +703,7 @@ export class Sessions implements ToolSessions {
     let last: ArchivedPlace | undefined;
     for (const row of this.#store.archived(params.before, maxArchivedReads)) {
       read++;
-      last = { at: row.record.archivedAt ?? 0, id: row.record.id };
+      last = { at: row.record.archivedAt, id: row.record.id };
       if (!matches(row, words)) continue;
       found.push(row.record);
       if (found.length === maxArchivedPageSessions) break;
@@ -871,7 +861,7 @@ export class Sessions implements ToolSessions {
     this.#closed = true;
     this.#clock.clearTimeout(this.#wakeTimer);
     const closing: Promise<void>[] = [];
-    for (const live of [...this.#sessions.values(), ...this.#archived.values()]) {
+    for (const live of [...this.#sessions.values(), ...this.#heldArchived.values()]) {
       if (live.turn?.stop) this.#clock.clearTimeout(live.turn.stop.timer);
       this.#guard(() => live.timeline.flushAll());
       this.#guard(() => this.#writeContext(live));
@@ -917,12 +907,11 @@ export class Sessions implements ToolSessions {
   }
 
   #find(id: string): Live | undefined {
-    return this.#sessions.get(id) ?? this.#archived.get(id);
+    return this.#sessions.get(id) ?? this.#heldArchived.get(id);
   }
 
-  /** A session by id, read from the database when it is archived and not held. */
   #get(id: string): Live {
-    const live = this.#sessions.get(id) ?? this.#archived.get(id) ?? this.#read(id);
+    const live = this.#sessions.get(id) ?? this.#heldArchived.get(id) ?? this.#read(id);
     if (live.record.archivedAt !== null) this.#holdArchived(live);
     return live;
   }
@@ -937,25 +926,21 @@ export class Sessions implements ToolSessions {
     return live;
   }
 
-  /**
-   * Holds an archived session as the most recently used, and lets go of the least recently used
-   * ones past 100 that no timeline subscriber follows.
-   */
   #holdArchived(live: Live): void {
     const { id } = live.record;
-    this.#archived.delete(id);
-    this.#archived.set(id, live);
-    for (const [other, held] of this.#archived) {
-      if (this.#archived.size <= maxHeldArchived) return;
+    this.#heldArchived.delete(id);
+    this.#heldArchived.set(id, live);
+    for (const [other, held] of this.#heldArchived) {
+      if (this.#heldArchived.size <= maxHeldArchived) return;
       if (held === live || held.feed.subscribers > 0) continue;
       held.timeline.dispose();
-      this.#archived.delete(other);
+      this.#heldArchived.delete(other);
     }
   }
 
   #unarchived(live: Live): void {
     const { id } = live.record;
-    this.#archived.delete(id);
+    this.#heldArchived.delete(id);
     this.#sessions.set(id, live);
     this.#countArchived(-1);
     this.#options.log(`Unarchived session ${id}`);
@@ -985,7 +970,6 @@ export class Sessions implements ToolSessions {
     }
   }
 
-  /** Stores a change to a session's own fields in one transaction, then changes the directory. */
   #change(live: Live, changed: Partial<SessionRecord>): void {
     const next: SessionRecord = { ...live.record, ...changed };
     inTransaction(this.#options.db, () => this.#store.updateSession(next));
@@ -2020,12 +2004,10 @@ function turnRuns(state: SessionState): boolean {
   return state === "working" || state === "needs-you";
 }
 
-/** The mark of a session that activity made unread at `seq`. The user's own mark stays. */
 function afterActivity(unread: Unread, seq: number): Unread {
   return unread?.by === "user" ? unread : { by: "activity", seq };
 }
 
-/** The words of a query, as `sessions.archived` matches them: at most 10, in lower case. */
 function queryWords(query: string): string[] {
   return query
     .toLowerCase()
