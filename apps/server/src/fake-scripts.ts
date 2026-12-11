@@ -428,11 +428,71 @@ export function settingsText(opened: { mode: string; trusted: boolean }, now: st
   return `Opened in ${opened.mode}, ${opened.trusted ? "trusted" : "not trusted"}. Now in ${now}.`;
 }
 
+export const fakeCommands = [
+  { name: "review", description: "Review the last change", hint: "<path>" },
+  { name: "summary", description: "Summarise the conversation", hint: null },
+  { name: "echo", description: "Repeat the arguments", hint: "<text>" },
+] as const;
+
+export const addedCommand = {
+  name: "added",
+  description: "A command the list gained",
+  hint: null,
+} as const;
+
+/** How many valid commands the `commands-bad` script reports, more than a list may hold. */
+export const validBadCommands = 600;
+
+/** The `commands-bad` script's list: three that break a rule, then 600 valid commands. */
+export function badCommands(): Record<string, unknown>[] {
+  return [
+    { name: "has space", description: null, hint: null },
+    { name: "long", description: "d".repeat(2000), hint: null },
+    { name: "same", description: null, hint: null },
+    { name: "same", description: "A second command with the same name", hint: null },
+    ...Array.from({ length: validBadCommands }, (_, index) => ({
+      name: `valid-${index + 1}`,
+      description: null,
+      hint: null,
+    })),
+  ];
+}
+
+export const reviewReply = "Reviewing the last change.";
+export const summaryReply = "The conversation so far is short.";
+export const echoNothingReply = "There is nothing to repeat.";
+
+/** The script a message plays when its first word is `/echo`, `/review` or `/summary`. */
+export function slashScript(text: string): Script | undefined {
+  const trimmed = text.trim();
+  const [first = ""] = trimmed.split(/\s+/u);
+  const reply =
+    (words: string): Script =>
+    async (player) => {
+      await Item.add(player, agent(words, false));
+      await player.emit(done);
+    };
+  if (first === "/review") return reply(reviewReply);
+  if (first === "/summary") return reply(summaryReply);
+  if (first !== "/echo") return undefined;
+  return reply(trimmed.slice(first.length).trim() || echoNothingReply);
+}
+
 export const floodRequests = maxOpenRequests + 1;
 
 export const withdrawAfterMs = 1000;
 
 export const scripts: Record<string, Script> = {
+  async "commands-change"(player) {
+    await player.emit({ type: "commands", commands: [...fakeCommands, addedCommand] });
+    await Item.add(player, agent("The commands changed.", false));
+    await player.emit(done);
+  },
+  async "commands-bad"(player) {
+    await player.emit({ type: "commands", commands: badCommands() });
+    await Item.add(player, agent("The commands are reported.", false));
+    await player.emit(done);
+  },
   async default(player) {
     const [first = "", ...rest] = defaultThinking;
     const thinking = await Item.add(player, { kind: "thinking", text: first, streaming: true });

@@ -280,6 +280,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     "sessions.setMode": (params) => sessions.setMode(params),
     "sessions.setModel": (params) => sessions.setModel(params),
     "sessions.compact": (params) => sessions.compact(params),
+    "sessions.commands": (params) => sessions.commands(params),
     "sessions.send": (params) => sessions.send(params),
     "sessions.stop": (params) => sessions.stop(params),
     "sessions.answer": (params) => sessions.answer(params),

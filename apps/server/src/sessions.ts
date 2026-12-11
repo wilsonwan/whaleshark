@@ -22,6 +22,7 @@ import {
 } from "@whaleshark/protocol";
 import type { AdapterEvent, AdapterSession, AgentAdapter, ModeSwitch } from "./adapter.ts";
 import type { AgentModels } from "./agent-models.ts";
+import { SessionCommands } from "./agent-commands.ts";
 import { chooseMode, type AgentModes } from "./agent-modes.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { describeExit } from "./agent-process.ts";
@@ -258,6 +259,10 @@ export class Sessions implements ToolSessions {
   #sessions = new Map<string, Live>();
   #closed = false;
   #queuedEverywhere = 0;
+  #commands = new SessionCommands((id) => {
+    const live = this.#sessions.get(id);
+    return live !== undefined && (live.adapter !== undefined || live.opening !== undefined);
+  });
   /** The errors escalated already. */
   #escalated = new WeakSet<object>();
 
@@ -469,6 +474,18 @@ export class Sessions implements ToolSessions {
     }
     this.#startTurn(live, adapter, { kind: "compact" }, { lastActivity: this.#clock.now() });
     return {};
+  }
+
+  /** The latest list of commands the session's agent reported since the server started. */
+  commands(params: ParsedParams<"sessions.commands">): Result<"sessions.commands"> {
+    const live = this.#get(params.session);
+    if (!this.adapter(live.record.agent).capabilities.commands) {
+      throw new MethodError(
+        errorCode.unsupported,
+        `The agent ${quote(live.record.agent, 64)} does not list slash commands`,
+      );
+    }
+    return this.#commands.get(live.record.id);
   }
 
   /**
@@ -1014,6 +1031,13 @@ export class Sessions implements ToolSessions {
         return this.#taken(live, event.key);
       case "context":
         return this.#reportContext(live, event.used, event.limit);
+      case "commands": {
+        if (!this.adapter(live.record.agent).capabilities.commands) {
+          return this.#drop(live, "a list of commands from an agent that lists none");
+        }
+        this.#commands.report(live.record.id, event.commands, (reason) => this.#drop(live, reason));
+        return;
+      }
       case "mode-refused": {
         if (
           !(permissionModes as readonly string[]).includes(event.mode) ||

@@ -28,6 +28,7 @@ const eventTypes = new Set([
   "request-withdrawn",
   "message-taken",
   "context",
+  "commands",
 ]);
 
 export interface FakeOptions {
@@ -47,7 +48,13 @@ export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
     id: "fake",
     name: fakeAuthor,
     permissionModes: fakeModes.map((mode) => ({ mode, enforcedBy: "agent" })),
-    capabilities: { models: true, compact: true, contextUsage: true, steer: true },
+    capabilities: {
+      models: true,
+      compact: true,
+      contextUsage: true,
+      steer: true,
+      commands: true,
+    },
     tools: "http",
     check: async () => ({ state: "ready", version: null }),
     async listModels(listing) {
