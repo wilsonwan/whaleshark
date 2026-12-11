@@ -161,10 +161,7 @@ export class Timeline {
     return version;
   }
 
-  /**
-   * Writes a new version of an item that is not in the turn's batch, such as a request that
-   * closes. The caller runs it through `commit`.
-   */
+  /** Writes a new version of an item that is not in the turn's batch. The caller runs it through `commit`. */
   rewrite(
     item: { id: string; seq: number; time: number },
     content: ItemContent,

@@ -8,6 +8,7 @@
  */
 
 import type { Answer, QuestionAnswer } from "@whaleshark/protocol";
+import { maxOpenRequests } from "./requests.ts";
 
 export const fakeAuthor = "Fake agent";
 export const fakeModel = "scripted";
@@ -241,7 +242,6 @@ function approval(title: string, subject: Record<string, unknown>): Record<strin
   return { kind: "approval", title, reason: null, subject, choices: approvalChoices };
 }
 
-/** Reports a request, and returns its key. */
 async function ask(player: Player, details: Record<string, unknown>): Promise<string> {
   const key = player.key();
   await player.emit({ type: "request", key, details });
@@ -259,7 +259,6 @@ function commandTool(command: string): Record<string, unknown> {
   return { kind: "command", command, output: null, outputTruncated: false, exitCode: null };
 }
 
-/** Runs a command the person allowed, or adds it as declined. */
 async function runIfAllowed(player: Player, command: string, answer: Answer): Promise<void> {
   if (!allows(answer)) {
     await Item.add(player, {
@@ -277,7 +276,6 @@ async function runIfAllowed(player: Player, command: string, answer: Answer): Pr
 
 export const approvalCommand = "pnpm install";
 
-/** The changes the `edit` script asks to make: two files. */
 export const requestedChanges = [
   {
     change: "modified",
@@ -335,7 +333,6 @@ export const questions = [
   },
 ];
 
-/** The message the `question` script ends with, for the answers it was given. */
 export function answeredText(answers: readonly QuestionAnswer[] | null): string {
   if (answers === null) return "You dismissed the questions, so I will go on without them.";
   const lines = answers.map((answer, index) => {
@@ -345,10 +342,8 @@ export function answeredText(answers: readonly QuestionAnswer[] | null): string 
   return `You answered:\n${lines.join("\n")}`;
 }
 
-/** How many approvals the `flood-requests` script asks at once. */
-export const floodRequests = 17;
+export const floodRequests = maxOpenRequests + 1;
 
-/** How long the `withdraw` script waits before it withdraws its request, in milliseconds. */
 export const withdrawAfterMs = 1000;
 
 export const scripts: Record<string, Script> = {

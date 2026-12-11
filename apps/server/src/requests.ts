@@ -1,13 +1,13 @@
 import type { Answer, QuestionAnswer, RequestDetails, RequestKind } from "@whaleshark/protocol";
 
-/** The most requests a session holds open at once. */
 export const maxOpenRequests = 16;
+
+export const maxRequestKeyLength = 1024;
 
 export const tooManyRequestsText = `The agent asked for more than ${maxOpenRequests} answers at once`;
 
 export const unshownRequestText = "The agent asked something the server could not show";
 
-/** What an answer to a request is checked against: its choices or questions, without its text. */
 export type AnswerForm =
   | {
       kind: "approval";
@@ -40,29 +40,22 @@ export function answerForm(details: RequestDetails): AnswerForm {
   };
 }
 
-/** An open request of the running turn, as the server holds it. Its id is its item's id. */
+/** Its id is its item's id. */
 export interface OpenRequest {
   id: string;
-  /** The adapter's key. */
   key: string;
   kind: RequestKind;
-  /** The `seq` of its item. */
   seq: number;
-  /** When it arrived. */
   at: number;
   form: AnswerForm;
 }
 
-/** The fields a request item closes with. */
 export type Closing =
   | { outcome: "cancelled" | "dismissed" }
   | { outcome: "answered"; choice: { label: string; allows: boolean } }
   | { outcome: "answered"; answers: QuestionAnswer[] };
 
-/**
- * The closing a person's answer gives, or why the answer does not fit the request. The reason
- * never quotes the answer.
- */
+/** The reason an answer does not fit never quotes the answer. */
 export function closingOf(form: AnswerForm, answer: Answer): Closing | string {
   if (form.kind === "approval" && answer.kind === "approval") {
     const choice = form.choices.get(answer.choice);

@@ -116,13 +116,8 @@ export type AdapterEvent =
    * reference, fails the running turn and closes the adapter session.
    */
   | { type: "conversation-gone" }
-  /**
-   * The agent asks a person during the turn: `details` is an approval or a question, which the
-   * server checks against the protocol's schema. `key` is the adapter's own, unique within the
-   * session.
-   */
+  /** `details` is checked against the protocol's schema. `key` is unique within the session. */
   | { type: "request"; key: string; details: ReportedContent }
-  /** The agent no longer waits on the request with this key. */
   | { type: "request-withdrawn"; key: string }
   /** The agent's process ended. The adapter session can do nothing more. */
   | { type: "exited"; code: number | null; signal: string | null };

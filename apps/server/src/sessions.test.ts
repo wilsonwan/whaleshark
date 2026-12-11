@@ -1336,7 +1336,6 @@ describe("requests", () => {
   };
   const allow = { kind: "approval", choice: "yes" } as const;
 
-  /** A session whose running turn asked the requests given, by key. */
   async function asking(requests: Record<string, unknown>, options: { db?: DatabaseSync } = {}) {
     const context = setup(options);
     const id = await context.running();
@@ -1642,6 +1641,10 @@ describe("requests", () => {
       ],
       ["no key", [{ type: "request", details: approval() }]],
       [
+        "a key of 1,025 characters",
+        [{ type: "request", key: "k".repeat(1025), details: approval() }],
+      ],
+      [
         "a key already used",
         [
           { type: "request", key: "r", details: approval() },
@@ -1659,6 +1662,7 @@ describe("requests", () => {
       expect(requests.length).toBe(events.length - 1);
       expect(dropped(id)).toHaveLength(1);
       expect(last().interrupts).toBe(1);
+      expect(last().closes).toBe(1);
       expect(state(id)).toBe("error");
       expect(items(id).at(-1)).toMatchObject({
         kind: "turn-end",
@@ -1666,6 +1670,43 @@ describe("requests", () => {
         error: "The agent asked something the server could not show",
       });
       expect(logs.join("\n")).not.toContain("Choice");
+    });
+
+    test("a key of 1,024 characters is taken", async () => {
+      const { requestItems } = await asking({ ["k".repeat(1024)]: approval() });
+      expect(requestItems()).toHaveLength(1);
+    });
+
+    test("the agent of a failed turn is closed, so what it reports late never reaches the next turn", async () => {
+      const { running, report, opened, sessions, state, items } = setup();
+      const id = await running();
+      report({ type: "request", key: "r", details: { kind: "secret" } });
+      expect(state(id)).toBe("error");
+      const failed = opened[0];
+      sessions.send({ session: id, text: "again" });
+      await tick();
+      expect(opened).toHaveLength(2);
+      failed?.options.report({ type: "turn-ended", outcome: "interrupted" });
+      expect(state(id)).toBe("working");
+      expect(items(id).at(-1)).toMatchObject({ kind: "user", text: "again" });
+    });
+
+    test("a request while the turn stops is dropped, and the turn ends stopped", async () => {
+      const { running, report, sessions, items, state, dropped, last } = setup();
+      const id = await running();
+      const stopping = sessions.stop({ session: id });
+      report({ type: "request", key: "r", details: approval() });
+      report({ type: "request", key: "r2", details: { kind: "secret" } });
+      expect(items(id).some((item) => item.kind === "request")).toBe(false);
+      expect(state(id)).toBe("working");
+      expect(dropped(id)).toEqual([
+        `Dropped an event of session ${id}: a request while the turn stops`,
+        `Dropped an event of session ${id}: a request while the turn stops`,
+      ]);
+      report({ type: "turn-ended", outcome: "interrupted" });
+      await stopping;
+      expect(state(id)).toBe("stopped");
+      expect(last().closes).toBe(0);
     });
 
     test("a request while no turn runs is dropped and logged", async () => {

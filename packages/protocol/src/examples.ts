@@ -79,7 +79,6 @@ const directorySubscribe = {
         session(5, otherSessionId, "stopped"),
       ],
     },
-    // A reset while a session waits on a request: its oldest open request is in the entity.
     {
       epoch,
       seq: 6,
@@ -112,14 +111,12 @@ const directoryChanged = [
   { epoch, previous: 8, seq: 9, entities: [session(9, sessionId, "done", 1765451100000)] },
   // A turn failed.
   { epoch, previous: 9, seq: 10, entities: [session(10, otherSessionId, "error")] },
-  // The agent asked for an approval, so the session needs the user.
   {
     epoch,
     previous: 10,
     seq: 11,
     entities: [session(11, sessionId, "needs-you", 1765451100000, sessionRequest)],
   },
-  // The user answered it, so the turn runs on.
   { epoch, previous: 11, seq: 12, entities: [session(12, sessionId, "working", 1765451100000)] },
 ];
 
@@ -266,13 +263,10 @@ const sessionsSend = {
 /** Example params and results of `sessions.stop`. */
 const sessionsStop = { params: [{ session: sessionId }], result: [{}] };
 
-/** Example params and results of `sessions.answer`. */
 const sessionsAnswer = {
   params: [
-    // An approval's choice, by its id.
     { session: sessionId, request: requestId, answer: { kind: "approval", choice: "allow-once" } },
     { session: sessionId, request: requestId, answer: { kind: "approval", choice: "deny" } },
-    // A question's answers, one entry per question: an option and a written answer.
     {
       session: sessionId,
       request: questionRequestId,
@@ -284,7 +278,6 @@ const sessionsAnswer = {
         ],
       },
     },
-    // A written answer alone, and a choice alone.
     {
       session: sessionId,
       request: questionRequestId,
@@ -296,7 +289,6 @@ const sessionsAnswer = {
         ],
       },
     },
-    // The user dismisses the questions.
     { session: sessionId, request: questionRequestId, answer: { kind: "question", answers: null } },
   ],
   result: [{}],
@@ -673,7 +665,6 @@ export const itemExamples: readonly unknown[] = [
     details: questionDetails,
     outcome: "cancelled",
   },
-  // A tool the user refused before it started.
   {
     ...envelope(52, 53),
     kind: "tool",

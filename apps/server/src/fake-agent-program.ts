@@ -19,6 +19,7 @@ let keys = 0;
 let started = false;
 let running: { controller: AbortController; deaf: boolean } | undefined;
 const waiting = new Map<string, (answer: Answer) => void>();
+const answered = new Map<string, Answer>();
 
 process.stdout.on("error", () => process.exit(0));
 
@@ -43,6 +44,10 @@ async function play(text: string): Promise<void> {
     key: () => `${process.pid}-${++keys}`,
     answer: (key) =>
       new Promise((resolve, reject) => {
+        const early = answered.get(key);
+        answered.delete(key);
+        if (early !== undefined) return resolve(early);
+        if (signal?.aborted) return reject(signal.reason);
         signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
         waiting.set(key, resolve);
       }),
@@ -73,6 +78,7 @@ async function play(text: string): Promise<void> {
   } finally {
     running = undefined;
     waiting.clear();
+    answered.clear();
   }
 }
 
@@ -91,7 +97,8 @@ input.on("line", (line) => {
   } else if (command.type === "answer" && typeof command.key === "string") {
     const resolve = waiting.get(command.key);
     waiting.delete(command.key);
-    resolve?.(command.answer as Answer);
+    if (resolve !== undefined) resolve(command.answer as Answer);
+    else if (running !== undefined) answered.set(command.key, command.answer as Answer);
   }
 });
 input.on("close", () => process.exit(0));

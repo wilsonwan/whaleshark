@@ -45,7 +45,6 @@ function requestItems(items: readonly KnownItem[]): RequestItem[] {
   return items.filter((item): item is RequestItem => item.kind === "request");
 }
 
-/** Waits until the session's timeline holds `count` open requests, and returns them. */
 async function waitForOpen(
   client: ProtocolClient,
   session: string,
@@ -62,7 +61,6 @@ async function waitForOpen(
   }
 }
 
-/** Sends a message that plays a script, and waits for its first open request. */
 async function asked(client: ProtocolClient, session: string, script: string, count = 1) {
   await client.client.call("sessions.send", { session, text: script });
   return waitForOpen(client, session, count);
@@ -72,7 +70,6 @@ function answer(client: ProtocolClient, session: string, request: string, given:
   return client.client.call("sessions.answer", { session, request, answer: given });
 }
 
-/** The session's `request` field in each directory change one client saw. */
 function requestFields(client: ProtocolClient, session: string): (SessionRequest | null)[] {
   return client.events.flatMap((event) =>
     event.name === "directory.changed"
@@ -83,7 +80,6 @@ function requestFields(client: ProtocolClient, session: string): (SessionRequest
   );
 }
 
-/** The session's data in a fresh snapshot of the directory. */
 async function snapshotOf(client: ProtocolClient, session: string) {
   const { entities } = await client.client.call("directory.subscribe", {});
   const entity = entities.find((each) => each.kind === "session" && each.id === session);
@@ -91,7 +87,6 @@ async function snapshotOf(client: ProtocolClient, session: string) {
   return entity.data;
 }
 
-/** Waits until the session leaves `needs-you` and `working` after the client's `from`-th event. */
 async function waitForEnd(client: ProtocolClient, session: string, from: number) {
   const started = Date.now();
   for (;;) {

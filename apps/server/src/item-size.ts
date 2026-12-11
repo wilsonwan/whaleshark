@@ -302,11 +302,6 @@ function fitEdit<E extends Edit>(edit: E, bytesOf: (edit: E) => number, budget: 
   return { ...edit, changes, changesOmitted };
 }
 
-/**
- * The last resort, for content whose cut strings alone are too large: cuts each of them to the
- * longest length at which the content fits, so that the longest strings are shortened first. The
- * length is found by halving its range, so the time grows in step with the content's size.
- */
 function shrinkUntil<T extends ItemContent>(content: T, fits: (value: T) => boolean): T {
   if (fits(content)) return content;
   let longest = 0;
@@ -329,7 +324,6 @@ function shrinkUntil<T extends ItemContent>(content: T, fits: (value: T) => bool
   return best;
 }
 
-/** The content with each of its cut strings cut to `max` characters. */
 function capped<T extends ItemContent>(content: T, max: number): T {
   const copy = structuredClone(content);
   for (const { holder, key } of shrinkable(copy)) {
@@ -338,10 +332,6 @@ function capped<T extends ItemContent>(content: T, max: number): T {
   return copy;
 }
 
-/**
- * The strings the last resort may shorten: every cut string but a message's text, a tool's output
- * and the ids and labels a request's answers name.
- */
 function shrinkable(copy: ItemContent): { holder: Record<string, unknown>; key: string }[] {
   const found: { holder: Record<string, unknown>; key: string }[] = [];
   const consider = (holder: object, key: string) => {

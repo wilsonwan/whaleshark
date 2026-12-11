@@ -66,10 +66,7 @@ export const methods = {
   "sessions.start": { params: sessionsStartParamsSchema, result: sessionsStartResultSchema },
   /** Sends a message to a session, which starts a turn. */
   "sessions.send": { params: sessionsSendParamsSchema, result: sessionsSendResultSchema },
-  /**
-   * Answers a session's open request, or dismisses its questions. Only a person answers, through
-   * this method.
-   */
+  /** Answers a session's open request, or dismisses its questions. */
   "sessions.answer": { params: sessionsAnswerParamsSchema, result: sessionsAnswerResultSchema },
   /** Stops a session's running turn. */
   "sessions.stop": { params: sessionsStopParamsSchema, result: sessionsStopResultSchema },

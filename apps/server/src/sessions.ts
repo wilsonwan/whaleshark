@@ -22,6 +22,7 @@ import {
   answerForm,
   closingOf,
   maxOpenRequests,
+  maxRequestKeyLength,
   tooManyRequestsText,
   unshownRequestText,
   type Closing,
@@ -119,9 +120,7 @@ export interface SessionsOptions {
 interface Turn {
   /** Set once the user asked to stop it. */
   stop?: { done: Promise<void>; resolve: () => void; timer: unknown };
-  /** Its open requests, by id, oldest first. */
   requests: Map<string, OpenRequest>;
-  /** The keys of every request the adapter reported in the turn. */
   requestKeys: Set<string>;
 }
 
@@ -137,7 +136,6 @@ interface Live {
   opening?: Promise<AdapterSession | undefined>;
   /** Counts the adapter sessions opened: what an earlier one reports is ignored. */
   generation: number;
-  /** The running turn, while the state is `working` or `needs-you`. */
   turn?: Turn;
   /** The events dropped in the running turn, or since the last turn ended. */
   drops: number;
@@ -177,8 +175,7 @@ export class Sessions {
 
   /**
    * Settles every session stored as `working` or `needs-you`, whose turn a server stop or crash
-   * cut: its open items close, its open requests as `cancelled`, an `interrupted` turn end is added
-   * and the state becomes `stopped`. Each session is one transaction. Nothing resumes on its own.
+   * cut, as interrupted, each in its own transaction. Nothing resumes on its own.
    */
   recover(): void {
     for (const record of this.#store.sessions()) {
@@ -323,11 +320,7 @@ export class Sessions {
     return {};
   }
 
-  /**
-   * Closes an open request with a person's answer, in one transaction with the session's new state,
-   * and hands the answer to the adapter after the reply. Only this method answers or dismisses a
-   * request.
-   */
+  /** The adapter gets the answer after the reply, once the answer is committed. */
   answer(params: ParsedParams<"sessions.answer">): Result<"sessions.answer"> {
     const live = this.#get(params.session);
     const turn = live.turn;
@@ -347,11 +340,11 @@ export class Sessions {
     const closing = closingOf(request.form, params.answer);
     if (typeof closing === "string") throw new MethodError(errorCode.invalidParams, closing);
     this.#closeRequests(live, turn, [request], closing);
-    const { adapter, generation } = live;
+    const { generation } = live;
     queueMicrotask(() => {
       if (this.#closed || generation !== live.generation) return;
       try {
-        adapter?.answer(request.key, params.answer);
+        live.adapter?.answer(request.key, params.answer);
       } catch (error) {
         this.#options.log(
           `Cannot hand the answer to request ${request.id} of session ${live.record.id} to its agent: ${describe(error)}`,
@@ -585,29 +578,26 @@ export class Sessions {
     }
   }
 
-  /**
-   * Shows a request the adapter reported: its item and the state `needs-you` commit together. A
-   * request that cannot be shown, past the limit or whose commit fails, fails the turn, so that no
-   * agent waits on a request nobody can see.
-   */
   #openRequest(live: Live, key: unknown, reported: unknown): void {
     const turn = live.turn;
     if (turn === undefined) return this.#drop(live, "a request while no turn runs");
+    if (turn.stop) return this.#drop(live, "a request while the turn stops");
     const details = requestDetailsSchema.safeParse(reported);
     let reason: string | undefined;
-    if (typeof key !== "string") reason = "a request with no key";
-    else if (turn.requestKeys.has(key)) reason = "a request with a key already used";
+    if (typeof key !== "string" || key.length === 0 || key.length > maxRequestKeyLength) {
+      reason = `a request with no key of 1 to ${maxRequestKeyLength} characters`;
+    } else if (turn.requestKeys.has(key)) reason = "a request with a key already used";
     else if (!details.success) reason = "a request whose details fail their schema";
     if (reason !== undefined || typeof key !== "string" || !details.success) {
       this.#drop(live, reason ?? "a request that cannot be shown");
-      return this.#failTurn(live, unshownRequestText);
+      return this.#failTurn(live, turn, unshownRequestText);
     }
     turn.requestKeys.add(key);
     if (turn.requests.size >= maxOpenRequests) {
       this.#options.log(
         `Refused a request of session ${live.record.id}: ${maxOpenRequests} requests are open already`,
       );
-      return this.#failTurn(live, tooManyRequestsText);
+      return this.#failTurn(live, turn, tooManyRequestsText);
     }
     const id = randomUUID();
     const now = this.#clock.now();
@@ -625,7 +615,7 @@ export class Sessions {
       });
     } catch {
       // The timeline escalated the error of its transaction already.
-      return this.#failTurn(live, unshownRequestText);
+      return this.#failTurn(live, turn, unshownRequestText);
     }
     const kind = details.data.kind;
     turn.requests.set(id, { id, key, kind, seq, at: now, form: answerForm(details.data) });
@@ -649,10 +639,6 @@ export class Sessions {
     this.#closeRequests(live, turn, [request], { outcome: "cancelled" });
   }
 
-  /**
-   * Closes open requests of the turn in one transaction with the session's state: `needs-you` while
-   * another request stays open, else `working`.
-   */
   #closeRequests(live: Live, turn: Turn, requests: readonly OpenRequest[], closing: Closing): void {
     const now = this.#clock.now();
     const open = turn.requests.size - requests.length;
@@ -670,7 +656,6 @@ export class Sessions {
     }
   }
 
-  /** Writes the version of a request's item that closes it. Runs inside a transaction. */
   #writeClosed(live: Live, request: OpenRequest, closing: Closing, now: number): void {
     const stored = this.#store.item(live.record.id, request.id);
     if (stored === undefined) {
@@ -692,26 +677,26 @@ export class Sessions {
   }
 
   #isRequestItem(sessionId: string, id: string): boolean {
-    const stored = this.#store.item(sessionId, id);
-    return (
-      stored !== undefined && (JSON.parse(stored.body) as { kind?: unknown }).kind === "request"
-    );
+    return this.#store.itemKind(sessionId, id) === "request";
   }
 
   #logClosed(sessionId: string, id: string, kind: string, outcome: string): void {
     this.#options.log(`Closed the ${kind} ${id} in session ${sessionId} as ${outcome}`);
   }
 
-  /** Asks the adapter to interrupt the turn, and settles it as failed with the text. */
-  #failTurn(live: Live, error: string): void {
+  #failTurn(live: Live, turn: Turn, error: string): void {
+    const adapter = live.adapter;
     try {
-      live.adapter?.interrupt();
+      adapter?.interrupt();
     } catch (interruptError) {
       this.#options.log(
         `Cannot interrupt the turn of session ${live.record.id}: ${describe(interruptError)}`,
       );
     }
-    this.#settle(live, { kind: "failed", error });
+    live.adapter = undefined;
+    live.generation++;
+    void adapter?.close();
+    this.#settle(live, turn.stop ? { kind: "stopped" } : { kind: "failed", error });
   }
 
   #storeReference(live: Live, reference: unknown): void {

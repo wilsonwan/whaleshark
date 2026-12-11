@@ -93,9 +93,7 @@ export const answerSchema = z.discriminatedUnion("kind", [
 export type Answer = z.output<typeof answerSchema>;
 
 export const sessionsAnswerParamsSchema = z.object({
-  /** The session's id. */
   session: entityIdSchema,
-  /** The request's id. */
   request: requestIdSchema,
   answer: answerSchema,
 });

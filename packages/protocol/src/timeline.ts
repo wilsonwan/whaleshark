@@ -147,7 +147,6 @@ export const requestIdSchema = z
   .string()
   .regex(/^[A-Za-z0-9-]{1,64}$/, "expected 1 to 64 ASCII letters, digits and hyphens");
 
-/** What an approval is for. */
 export const approvalSubjectSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("command"), command: z.string() }),
   z.object({
@@ -158,7 +157,6 @@ export const approvalSubjectSchema = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("tool"),
-    /** The tool's name as the agent gives it. */
     name: boundedText(maxToolNameLength),
     input: z.string().nullable(),
   }),
@@ -174,9 +172,7 @@ export const approvalChoiceSchema = z.object({
 export const approvalSchema = z
   .object({
     kind: z.literal("approval"),
-    /** What the agent wants to do, such as "Run a command". */
     title: boundedText(maxRequestTitleLength),
-    /** Why it asks, as the agent gives it. */
     reason: boundedText(maxRequestReasonLength).nullable(),
     subject: approvalSubjectSchema,
     choices: z.array(approvalChoiceSchema).min(minChoices).max(maxChoices),
@@ -206,9 +202,7 @@ export const questionSchema = z
     text: boundedText(maxQuestionTextLength),
     header: boundedText(maxQuestionHeaderLength).nullable(),
     options: z.array(questionOptionSchema).max(maxOptions),
-    /** Whether more than one option may be chosen. */
     multiple: z.boolean(),
-    /** Whether the user may write their own answer. */
     written: z.boolean(),
   })
   .superRefine((question, context) => {
@@ -230,7 +224,6 @@ export const questionsSchema = z.object({
   questions: z.array(questionSchema).min(1).max(maxQuestions),
 });
 
-/** What an agent asks a person: its kind and the details of that kind. */
 export const requestDetailsSchema = z.discriminatedUnion("kind", [approvalSchema, questionsSchema]);
 
 export type ApprovalSubject = z.output<typeof approvalSubjectSchema>;
@@ -239,7 +232,6 @@ export type Question = z.output<typeof questionSchema>;
 export type RequestDetails = z.output<typeof requestDetailsSchema>;
 export type RequestKind = RequestDetails["kind"];
 
-/** A person's answer to one question: the labels of the options chosen, and a written answer. */
 export const questionAnswerSchema = z.object({
   chosen: z.array(boundedText(maxOptionLabelLength)).max(maxOptions),
   written: boundedText(maxWrittenLength).nullable(),
