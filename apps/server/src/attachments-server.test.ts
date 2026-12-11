@@ -540,15 +540,15 @@ describe("sending with attachments", () => {
 
 describe("the migration", () => {
   test("a database at the version before attachments is backed up and migrated", async () => {
-    await stop(await start("real-nine"));
+    await stop(await start("real-ten"));
     const server = await start();
-    expect(server.stderr()).toContain("Running migration 10: add the attachments table");
+    expect(server.stderr()).toContain("Running migration 11: add the attachments table");
     const backups = readdirSync(join(dataDir, "backups"));
-    expect(backups).toEqual([expect.stringMatching(/^server-v9-\d{8}T\d{6}Z\.db$/)]);
+    expect(backups).toEqual([expect.stringMatching(/^server-v10-\d{8}T\d{6}Z\.db$/)]);
     const backup = new DatabaseSync(join(dataDir, "backups", backups[0] ?? ""), {
       readOnly: true,
     });
-    expect(backup.prepare("PRAGMA user_version").get()?.user_version).toBe(9);
+    expect(backup.prepare("PRAGMA user_version").get()?.user_version).toBe(10);
     backup.close();
     const client = await connect();
     const file = await upload(client, "notes.txt", text(10));

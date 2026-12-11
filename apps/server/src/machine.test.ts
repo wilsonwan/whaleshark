@@ -64,6 +64,16 @@ describe("the machine entity", () => {
     expect(logs).toEqual([]);
   });
 
+  test("starting with a count of archived sessions puts it in the first change, and a changed name keeps it", () => {
+    const { directory, machine, held, setHostName } = setup("workstation");
+    machine.start(3);
+    expect(directory.seq).toBe(1);
+    expect(held()?.data).toEqual({ name: "workstation", archivedSessions: 3 });
+    setHostName("laptop");
+    machine.check();
+    expect(held()?.data).toEqual({ name: "laptop", archivedSessions: 3 });
+  });
+
   test("a changed name gives one change with a new seq, and one log line", () => {
     const { directory, machine, held, logs, setHostName } = setup("workstation");
     machine.start();

@@ -26,6 +26,7 @@ import { GitReader } from "./git.ts";
 import { gitRunner } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
 import { GitWriter, GitWriteSlots } from "./git-write.ts";
+import type { Machine } from "./machine.ts";
 import { MethodError } from "./method-error.ts";
 import { Projects } from "./projects.ts";
 import { RawLog } from "./raw-log.ts";
@@ -35,6 +36,7 @@ import { systemFiles } from "./files-system.ts";
 import { worktreeFolder, Worktrees } from "./worktrees.ts";
 import { createTerminalHandlers } from "./terminals/handlers.ts";
 import { hostLaunch } from "./terminals/launch.ts";
+import { archivedSessionCount } from "./session-store.ts";
 import { Terminals } from "./terminals/terminals.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 import type { ToolEntry } from "./tools/catalogue.ts";
@@ -91,6 +93,8 @@ export interface ServerParts {
   processes: AgentProcessRecorder;
   /** Must already be listening. */
   tools: Pick<ToolsEndpoint, "serve">;
+  /** Not started: the handlers start it before they put anything else in the directory. */
+  machine: Pick<Machine, "start" | "setArchivedSessions">;
 }
 
 /** What the handlers are built with, apart from the running server's parts. */
@@ -165,6 +169,7 @@ export function createProjectHandlers(
 }
 
 export function createHandlers(parts: ServerParts, options: HandlerOptions): Handlers {
+  parts.machine.start(archivedSessionCount(parts.db));
   checkAdapterModes(options.adapters);
   const modes = new AgentModes(options.adapters, parts.log);
   const settings = new Settings({ db: parts.db, directory: parts.directory, log: parts.log });
@@ -228,6 +233,8 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     models,
     clock: sessionClock,
     attachments,
+    archivedCount: (count) => parts.machine.setArchivedSessions(count),
+    closeTerminals: (id) => closeSessionTerminals(terminals, id, parts.log),
   });
   const runGit = gitRunner({ environment: () => environments.get(), clock: sessionClock });
   const gitTargets = new GitTargets({ db: parts.db, projects });
@@ -281,6 +288,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
   sessions.recover();
   projects.load();
   sessions.load();
+  closeArchivedTerminals(terminals, sessions, parts.log).catch(parts.fail);
   attachments.start();
   parts.onStop(async () => {
     attachments.stop();
@@ -316,6 +324,14 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     "sessions.answer": (params) => sessions.answer(params),
     "sessions.queue": (params) => sessions.queue(params),
     "sessions.unqueue": (params) => sessions.unqueue(params),
+    "sessions.rename": (params) => sessions.rename(params),
+    "sessions.pin": (params) => sessions.pin(params),
+    "sessions.snooze": (params) => sessions.snooze(params),
+    "sessions.archive": (params) => sessions.archive(params),
+    "sessions.markRead": (params) => sessions.markRead(params),
+    "sessions.markUnread": (params) => sessions.markUnread(params),
+    "sessions.archived": (params) => sessions.archivedPage(params),
+    "sessions.get": (params) => sessions.read(params),
     "projects.setTrust": (params) => {
       if (projects.setTrust(params.project, params.trust)) sessions.trustChanged(params.project);
       return {};
@@ -380,6 +396,36 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
       }
     },
   };
+}
+
+async function closeSessionTerminals(
+  terminals: Terminals,
+  session: string,
+  log: (line: string) => void,
+): Promise<void> {
+  await terminals.settled();
+  for (const terminal of terminals.list({ session })) {
+    await terminals.close(terminal.id).catch((error: unknown) => {
+      log(
+        `Cannot close terminal ${terminal.id} of archived session ${session}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
+  }
+}
+
+async function closeArchivedTerminals(
+  terminals: Terminals,
+  sessions: Sessions,
+  log: (line: string) => void,
+): Promise<void> {
+  await terminals.settled();
+  const archived = new Set(
+    terminals
+      .list()
+      .flatMap(({ target }) => (target.session === undefined ? [] : [target.session]))
+      .filter((session) => sessions.isArchived(session)),
+  );
+  for (const session of archived) await closeSessionTerminals(terminals, session, log);
 }
 
 const searchStream = "files.search";

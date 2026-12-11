@@ -73,16 +73,32 @@ import {
 import {
   sessionsAnswerParamsSchema,
   sessionsAnswerResultSchema,
+  sessionsArchiveParamsSchema,
+  sessionsArchiveResultSchema,
+  sessionsArchivedParamsSchema,
+  sessionsArchivedResultSchema,
   sessionsCompactParamsSchema,
   sessionsCompactResultSchema,
+  sessionsGetParamsSchema,
+  sessionsGetResultSchema,
+  sessionsMarkReadParamsSchema,
+  sessionsMarkReadResultSchema,
+  sessionsMarkUnreadParamsSchema,
+  sessionsMarkUnreadResultSchema,
+  sessionsPinParamsSchema,
+  sessionsPinResultSchema,
   sessionsQueueParamsSchema,
   sessionsQueueResultSchema,
+  sessionsRenameParamsSchema,
+  sessionsRenameResultSchema,
   sessionsSendParamsSchema,
   sessionsSendResultSchema,
   sessionsSetModeParamsSchema,
   sessionsSetModeResultSchema,
   sessionsSetModelParamsSchema,
   sessionsSetModelResultSchema,
+  sessionsSnoozeParamsSchema,
+  sessionsSnoozeResultSchema,
   sessionsStartParamsSchema,
   sessionsStartResultSchema,
   sessionsStopParamsSchema,
@@ -191,6 +207,31 @@ export const methods = {
   "sessions.queue": { params: sessionsQueueParamsSchema, result: sessionsQueueResultSchema },
   /** Removes a follow-up from a session's queue. */
   "sessions.unqueue": { params: sessionsUnqueueParamsSchema, result: sessionsUnqueueResultSchema },
+  /** Sets a session's title, as the user's own. */
+  "sessions.rename": { params: sessionsRenameParamsSchema, result: sessionsRenameResultSchema },
+  /** Pins or unpins a session. */
+  "sessions.pin": { params: sessionsPinParamsSchema, result: sessionsPinResultSchema },
+  /** Snoozes a session until a time, or wakes it. */
+  "sessions.snooze": { params: sessionsSnoozeParamsSchema, result: sessionsSnoozeResultSchema },
+  /** Archives or unarchives a session. */
+  "sessions.archive": { params: sessionsArchiveParamsSchema, result: sessionsArchiveResultSchema },
+  /** Marks a session read, or read up to the timeline `seq` the client has shown. */
+  "sessions.markRead": {
+    params: sessionsMarkReadParamsSchema,
+    result: sessionsMarkReadResultSchema,
+  },
+  /** Marks a session unread, as the user's own mark. */
+  "sessions.markUnread": {
+    params: sessionsMarkUnreadParamsSchema,
+    result: sessionsMarkUnreadResultSchema,
+  },
+  /** Lists the archived sessions, newest archived first, a page at a time, and finds them by words. */
+  "sessions.archived": {
+    params: sessionsArchivedParamsSchema,
+    result: sessionsArchivedResultSchema,
+  },
+  /** Reads sessions by id, archived or not. */
+  "sessions.get": { params: sessionsGetParamsSchema, result: sessionsGetResultSchema },
   /** Reads a page of a session's timeline. */
   "timeline.fetch": { params: timelineFetchParamsSchema, result: timelineFetchResultSchema },
   /**

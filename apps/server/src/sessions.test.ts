@@ -10,8 +10,12 @@ import {
   maxModeIdLength,
   maxModelIdLength,
   maxThinkingLevelIdLength,
+  maxArchivedPageSessions,
+  maxGetSessions,
   maxPageBytes,
   maxSessionQueue,
+  maxSettingsBytes,
+  maxTitleLength,
   settingsEntityId,
   type AgentCapabilities,
   type Attachment,
@@ -29,7 +33,7 @@ import { AgentModels } from "./agent-models.ts";
 import { AgentModes } from "./agent-modes.ts";
 import type { AttachmentsOptions } from "./attachments/attachments.ts";
 import { AttachmentStore } from "./attachments/store.ts";
-import { Directory } from "./directory.ts";
+import { Directory, maxCatchUpSessions } from "./directory.ts";
 import { MethodError } from "./method-error.ts";
 import { maxProjects, Projects } from "./projects.ts";
 import { isStorageError } from "./database.ts";
@@ -230,6 +234,10 @@ describe("starting and sending", () => {
       request: null,
       queue: { count: 0, version: 0 },
       hold: null,
+      unread: false,
+      pinnedAt: null,
+      snoozedUntil: null,
+      archivedAt: null,
     });
     expect(directory.get("session", session.id)?.data).toEqual(session.data);
     // No process starts with the session.
@@ -844,42 +852,27 @@ describe("the directory's snapshot", () => {
     return path;
   }
 
-  test("1,000 projects and 2,000 sessions at their largest, each waiting on a request with a full queue, fit in one frame", () => {
+  test("1,000 projects, the settings, the machine and 2,000 sessions at their largest fit in one frame, as a reset, a catch-up, a page of archived sessions and a read", () => {
     expect(maxSessions).toBe(2000);
+    expect(maxCatchUpSessions).toBe(maxSessions);
     const max = Number.MAX_SAFE_INTEGER;
     const uuid = (index: number) => `3b9e1f4a-62c8-4d0e-a7b5-${String(index).padStart(12, "0")}`;
+    const settingsData = {
+      defaultPermissionMode: "m".repeat(maxModeIdLength),
+      defaultProjectTrust: "untrusted",
+    };
+    const settingsPadding = maxSettingsBytes - Buffer.byteLength(JSON.stringify(settingsData)) - 20;
     for (const character of ["\\", '"', "🐋"]) {
       const path = longestPath(character);
-      const entities: Entity[] = [
-        { kind: "machine", id: uuid(0), seq: max, data: { name: "🐋".repeat(255) } },
-        {
-          kind: "settings",
-          id: settingsEntityId,
-          seq: max,
-          data: {
-            defaultPermissionMode: "m".repeat(maxModeIdLength),
-            defaultProjectTrust: "untrusted",
-          },
-        },
-      ];
-      for (let index = 0; index < maxProjects; index++) {
-        entities.push({
-          kind: "project",
-          id: uuid(index),
-          seq: max,
-          data: { name: "🐋".repeat(100), path, trust: "untrusted" },
-        });
-      }
-      for (let index = 0; index < maxSessions; index++) {
-        entities.push({
+      for (const titleCharacter of ["🐋", '"']) {
+        const session = (index: number) => ({
           kind: "session",
           id: uuid(index),
           seq: max,
           data: {
             project: uuid(index % maxProjects),
-            // The longest agent id; a title is empty in this version.
             agent: "a".repeat(64),
-            title: "",
+            title: titleCharacter.repeat(maxTitleLength),
             state: "needs-you",
             created: max,
             lastActivity: max,
@@ -890,15 +883,65 @@ describe("the directory's snapshot", () => {
             context: { used: max, limit: max },
             queue: { count: maxSessionQueue, version: max },
             hold: { reason: character.repeat(maxHoldReasonLength), until: max },
+            unread: true,
+            pinnedAt: max,
+            snoozedUntil: max,
+            archivedAt: max,
           },
         });
+        const entities: unknown[] = [
+          {
+            kind: "machine",
+            id: uuid(0),
+            seq: max,
+            data: { name: "🐋".repeat(255), archivedSessions: max },
+          },
+          {
+            kind: "settings",
+            id: settingsEntityId,
+            seq: max,
+            data: { ...settingsData, padding: "s".repeat(settingsPadding) },
+          },
+        ];
+        for (let index = 0; index < maxProjects; index++) {
+          entities.push({
+            kind: "project",
+            id: uuid(index),
+            seq: max,
+            data: { name: "🐋".repeat(100), path, trust: "untrusted" },
+          });
+        }
+        for (let index = 0; index < maxSessions; index++) entities.push(session(index));
+        const label = `${character} ${titleCharacter}`;
+        for (const reset of [true, false]) {
+          const frame = encodeMessage({
+            type: "reply",
+            id: max,
+            result: { epoch: "e".repeat(100), seq: max, reset, entities },
+          });
+          expect(frame.length, label).toBeLessThan(maxFrameLength);
+        }
+        const page = encodeMessage({
+          type: "reply",
+          id: max,
+          result: {
+            epoch: "e".repeat(100),
+            sessions: Array.from({ length: maxArchivedPageSessions }, (_, index) => session(index)),
+            next: { at: max, id: "i".repeat(200) },
+          },
+        });
+        expect(page.length, label).toBeLessThan(maxFrameLength);
+        const read = encodeMessage({
+          type: "reply",
+          id: max,
+          result: {
+            epoch: "e".repeat(100),
+            sessions: Array.from({ length: maxGetSessions }, (_, index) => session(index)),
+            missing: [],
+          },
+        });
+        expect(read.length, label).toBeLessThan(maxFrameLength);
       }
-      const frame = encodeMessage({
-        type: "reply",
-        id: max,
-        result: { epoch: "e".repeat(100), seq: max, reset: true, entities },
-      });
-      expect(frame.length, character).toBeLessThan(maxFrameLength);
     }
   });
 });
@@ -4743,6 +4786,28 @@ describe("attachments on messages", () => {
     expect(context.stateOf(file)).toBeUndefined();
     expect(existsSync(context.path(file))).toBe(false);
     expect(context.items(id)[0]).toMatchObject({ kind: "user", attachments: [file] });
+  });
+
+  test("a queued attachment of an archived session is kept by pruning while its entry waits", async () => {
+    const context = attached();
+    const file = context.pending();
+    const id = await context.running();
+    context.sessions.send({
+      session: id,
+      text: "later",
+      delivery: "queue",
+      attachments: [file.id],
+    });
+    context.report({ type: "turn-ended", outcome: "interrupted" });
+    await tick();
+    await context.sessions.archive({ session: id, archived: true });
+    context.clock.advance(31 * day);
+    context.attachments.prune();
+    expect(context.stateOf(file)).toBe("queued");
+    expect(existsSync(context.path(file))).toBe(true);
+    const [entry] = context.sessions.queue({ session: id }).entries;
+    context.sessions.unqueue({ session: id, entry: entry?.id as string });
+    expect(context.stateOf(file)).toBe("pending");
   });
 
   test("an attachment steered into a running turn is kept after it is taken, until the turn ends", async () => {
