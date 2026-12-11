@@ -13,7 +13,6 @@ export class PcmQueue {
   #written = 0;
   #length = 0;
 
-  /** The samples held. */
   get length(): number {
     return this.#length;
   }

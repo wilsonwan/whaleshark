@@ -5,7 +5,7 @@ import type { DictationHold, ModelOffer } from "./dictation.ts";
 import { TestClock } from "./engine-test-support.ts";
 import { testModelList } from "./test-dictation.ts";
 import { frameSamples } from "./pieces.ts";
-import type { PreviewText } from "./speech-engine.ts";
+import type { PreviewText, TranscribeOptions } from "./speech-engine.ts";
 import {
   finishLimitMs,
   maxHeldSamples,
@@ -30,6 +30,9 @@ class FakeHold implements DictationHold {
   #pieces = 0;
   #fed = 0;
   probabilityCount: ((frames: number) => number) | undefined;
+  transcribed: { samples: number; wordList: readonly string[] }[] = [];
+  text: (piece: number) => string = (piece) => `piece ${piece}`;
+  previewText = (fed: number) => `${fed / 16} ms`;
 
   constructor(liveText = false) {
     this.model = { id: "small", liveText, wordList: false };
@@ -84,9 +87,13 @@ class FakeHold implements DictationHold {
     await this.#enter("resetVoice");
   }
 
-  async transcribe(pcm: Int16Array): Promise<string> {
+  async transcribe(pcm: Int16Array, options: TranscribeOptions): Promise<string> {
     await this.#enter("transcribe");
-    return `piece ${++this.#pieces}: ${pcm.length / 16} ms`;
+    this.transcribed.push({ samples: pcm.length, wordList: options.wordList });
+    const piece = ++this.#pieces;
+    return this.text(piece) === `piece ${piece}`
+      ? `piece ${piece}: ${pcm.length / 16} ms`
+      : this.text(piece);
   }
 
   async startPreview(): Promise<void> {
@@ -97,7 +104,7 @@ class FakeHold implements DictationHold {
   async feedPreview(pcm: Int16Array): Promise<PreviewText> {
     await this.#enter("feedPreview");
     this.#fed += pcm.length;
-    return { committed: `${this.#fed / 16} ms`, tentative: "" };
+    return { committed: this.previewText(this.#fed), tentative: "" };
   }
 
   async endPreview(): Promise<void> {
@@ -260,6 +267,28 @@ describe("every way a dictation ends releases the hold once and holds no audio",
     await settle();
     expect(world.hold.releases).toBe(1);
     expect(world.hold.log).toEqual(["release"]);
+  });
+
+  test("a cancel drops the pieces that wait for the engine and the one it is working on", async () => {
+    const world = make();
+    world.hold.hangOn("transcribe");
+    world.send(join(speech(4000), silence(700), speech(4000), silence(700), speech(4000)));
+    await settle();
+    expect(world.recording.heldSamples).toBeGreaterThan(2 * 4000 * 16);
+    world.recording.cancel();
+    expect(world.recording.heldSamples).toBe(0);
+  });
+
+  test("a cancel during voice detection drops the audio being detected", async () => {
+    const world = make();
+    await settle();
+    world.hold.pause();
+    world.send(speech(1000));
+    await settle();
+    expect(world.hold.count("detectVoice")).toBe(1);
+    expect(world.recording.heldSamples).toBe(1000 * 16);
+    world.recording.cancel();
+    expect(world.recording.heldSamples).toBe(0);
   });
 
   test("a hold that cannot be opened ends the dictation with its message and holds nothing", async () => {
@@ -498,6 +527,16 @@ describe("the limits", () => {
   });
 });
 
+describe("the text of a piece", () => {
+  test("is transcribed with an empty word list", async () => {
+    const world = make();
+    world.send(speech(2000));
+    world.recording.finish();
+    await settle();
+    expect(world.hold.transcribed).toEqual([{ samples: 2000 * 16, wordList: [] }]);
+  });
+});
+
 describe("previews", () => {
   async function previewsBehind(samples: number) {
     const world = make({ liveText: true });
@@ -566,5 +605,41 @@ describe("previews", () => {
     finishing.hold.resume();
     await settle();
     expect(finishing.named("dictation.preview")).toEqual([]);
+  });
+
+  test("a piece that gets no text clears its preview", async () => {
+    const world = make({ liveText: true });
+    world.hold.text = () => "  ";
+    world.send(speech(1000));
+    await settle();
+    expect(world.named("dictation.preview").at(-1)?.committed).not.toBe("");
+    world.recording.finish();
+    await settle();
+    expect(world.named("dictation.text")).toEqual([]);
+    expect(world.named("dictation.preview").at(-1)).toEqual({
+      dictation: "d1",
+      piece: 0,
+      committed: "",
+      tentative: "",
+    });
+  });
+
+  test("a piece dropped for too little speech clears its preview", async () => {
+    const world = make({ liveText: true });
+    world.send(silence(3000), 3200);
+    await settle();
+    world.send(speech(200));
+    await settle();
+    const shown = world.named("dictation.preview").length;
+    expect(world.named("dictation.preview").at(-1)?.committed).not.toBe("");
+    world.send(silence(700));
+    await settle();
+    expect(world.named("dictation.text")).toEqual([]);
+    expect(world.named("dictation.preview")[shown]).toEqual({
+      dictation: "d1",
+      piece: 0,
+      committed: "",
+      tentative: "",
+    });
   });
 });

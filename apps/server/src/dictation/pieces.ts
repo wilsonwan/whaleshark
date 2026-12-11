@@ -57,7 +57,6 @@ export class PieceCutter {
     return this.#start + this.#frames * frameSamples;
   }
 
-  /** The samples of the piece being held. */
   get heldSamples(): number {
     return this.#frames * frameSamples;
   }

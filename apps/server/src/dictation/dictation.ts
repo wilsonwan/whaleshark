@@ -153,7 +153,6 @@ export class Dictation {
     };
   }
 
-  /** Says whether a dictation runs, to every subscriber. */
   setDictating(dictating: boolean): void {
     if (this.#dictating === dictating) return;
     this.#dictating = dictating;

@@ -84,7 +84,6 @@ export class Recording {
   #detecting = 0;
   #cutter = new PieceCutter();
   #ready: Ready[] = [];
-  #readySamples = 0;
   #transcribing = 0;
   #nextPiece = 0;
   #preview: Preview = { mode: "idle", fedTo: 0, shown: false };
@@ -112,7 +111,7 @@ export class Recording {
       this.#queue.length +
       this.#detecting +
       this.#cutter.heldSamples +
-      this.#readySamples +
+      this.#ready.reduce((sum, piece) => sum + piece.pcm.length, 0) +
       this.#transcribing
     );
   }
@@ -190,7 +189,6 @@ export class Recording {
   async #transcribeNext(hold: DictationHold): Promise<boolean> {
     const piece = this.#ready.shift();
     if (piece === undefined) return false;
-    this.#readySamples -= piece.pcm.length;
     this.#transcribing = piece.pcm.length;
     await this.#endPreview(hold);
     if (this.#over()) return true;
@@ -288,7 +286,6 @@ export class Recording {
   #add(piece: Piece): void {
     if (piece !== null) {
       this.#ready.push({ pcm: piece, previewed: this.#preview.shown });
-      this.#readySamples += piece.length;
     } else if (this.#preview.shown) {
       this.#clearPreview();
     }
@@ -321,7 +318,6 @@ export class Recording {
     this.#queue.clear();
     this.#cutter.dispose();
     this.#ready = [];
-    this.#readySamples = 0;
     this.#detecting = 0;
     this.#transcribing = 0;
     const hold = this.#hold;

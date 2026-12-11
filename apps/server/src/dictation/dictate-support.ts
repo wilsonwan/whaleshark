@@ -62,7 +62,6 @@ export function temporaryFolder(): string {
 export interface SetupOptions {
   /** One script for the engine, or one for each engine process started, the last one again. */
   scripts?: FakeScript[];
-  /** Whether the models are downloaded. */
   files?: boolean;
   model?: string;
   device?: "auto" | "gpu" | "cpu";
@@ -128,7 +127,6 @@ export function connect(handlers: Handlers) {
   return { ...connection, call, events };
 }
 
-/** A dictation begun on `client`, with the calls on it. */
 export function begin(client: Client) {
   const reply = client.call("dictation.begin");
   if (reply.result === undefined) throw new Error(`begin failed: ${JSON.stringify(reply.error)}`);

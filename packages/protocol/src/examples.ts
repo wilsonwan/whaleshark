@@ -1253,7 +1253,7 @@ const dictationRefusals = [
     "audio_out_of_order",
     "The chunk has the number 4, and the number 3 was expected, so the dictation is cancelled",
   ),
-  refusal(671, "not_found", "This server has no running dictation with the id 5d2f6a3e"),
+  refusal(671, "not_found", `No dictation of this connection has the id ${dictationId}`),
   refusal(
     672,
     "invalid_params",
