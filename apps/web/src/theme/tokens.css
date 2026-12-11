@@ -18,16 +18,16 @@
 
   --text-primary: light-dark(#111318, #eceff4);
   --text-muted: light-dark(#5a6270, #98a2b3);
-  --text-subtle: light-dark(#858e9d, #677182);
+  --text-subtle: light-dark(#636b79, #848e9f);
 
   --accent: light-dark(#1d5bd6, #5b9bff);
   --accent-hover: light-dark(#174bb4, #78adff);
-  --accent-fg: light-dark(#ffffff, #ffffff);
+  --accent-fg: light-dark(#ffffff, #101216);
   --accent-soft: light-dark(#ebf2ff, #16243d);
   --accent-border: light-dark(#bfd6ff, #25406e);
 
   --btn-primary-bg: light-dark(#1d5bd6, #3b82f6);
-  --btn-primary-fg: light-dark(#ffffff, #ffffff);
+  --btn-primary-fg: light-dark(#ffffff, #101216);
 
   --status-appr-bg: light-dark(#fffaf0, #1f1910);
   --status-appr-border: light-dark(#e9c580, #5c4318);

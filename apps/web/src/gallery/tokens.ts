@@ -34,7 +34,7 @@ export const colourTokenGroups: ReadonlyArray<{
     tokens: [
       ["--accent", "Links, focus rings, selection, checked controls"],
       ["--accent-hover", "Accent on hover"],
-      ["--accent-fg", "Text or icon on a solid accent fill"],
+      ["--accent-fg", "Text or icon on a solid accent or error fill"],
       ["--accent-soft", "Tinted accent fill"],
       ["--accent-border", "Border of tinted accent elements"],
       ["--btn-primary-bg", "Primary button fill"],
