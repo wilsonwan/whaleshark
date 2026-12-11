@@ -167,7 +167,7 @@ export const errorCode = {
   checksumMismatch: "checksum_mismatch",
   /** A download failed: the network, the reply or the file. */
   downloadFailed: "download_failed",
-  /** A dictation runs on the machine, or the model is in use by one. */
+  /** The model is loaded in a running dictation. */
   dictationBusy: "dictation_busy",
   /** The speech engine failed, or its process ended. */
   engineFailed: "engine_failed",
