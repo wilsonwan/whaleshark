@@ -28,7 +28,8 @@ import {
   type Timing,
 } from "./claude-code-check.ts";
 
-export const sleepPrompt = "Run `sleep 3` three times, one after another, then reply done.";
+export const sleepPrompt =
+  "Run `sleep 3` three times, one after another, starting each only after the one before it has ended, then reply done.";
 export const steerText = "Also reply with the word blue.";
 export const countPrompt = "Write the numbers from 1 to 400, one per line, and nothing else.";
 /** Claude Code runs it itself, with no request to a model. */
