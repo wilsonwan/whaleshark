@@ -301,6 +301,22 @@ describe("directory.subscribe on a connection", () => {
     expect(client.connection.state).toBe("open");
   });
 
+  test("a subscribe with invalid params keeps the earlier subscription", () => {
+    const client = subscribed();
+    const { directory, sent } = client;
+    client.request(1, "directory.subscribe");
+    client.request(2, "directory.subscribe", { cursor: { epoch: directory.epoch, seq: -1 } });
+    expect(sent.at(-1)).toMatchObject({ id: 2, error: { code: "invalid_params" } });
+    expect(client.connection.subscriptions).toEqual(["directory"]);
+    directory.put(machine("m1", "renamed"));
+    expect(sent.at(-1)).toMatchObject({
+      type: "event",
+      name: "directory.changed",
+      data: { previous: 1, seq: 2, entities: [{ data: { name: "renamed" } }] },
+    });
+    expect(events(sent)).toHaveLength(1);
+  });
+
   test("a subscription ends when its connection ends", () => {
     const client = subscribed();
     client.request(1, "directory.subscribe");
@@ -371,7 +387,7 @@ describe("a client that does not read", () => {
     expect(client.closes()).toBe(0);
     expect(client.sent.some((message) => message.type === "bye")).toBe(false);
     expect(client.logs).toEqual([
-      'Closed a connection: its unsent output passed 32 MiB; the client is "test-client" version "1.0.0" on protocol 1',
+      'Closed a connection: its unsent output of 33554433 bytes passed 32 MiB; the client is "test-client" version "1.0.0" on protocol 1',
     ]);
     expect(client.directory.subscribers).toBe(0);
     const count = client.sent.length;

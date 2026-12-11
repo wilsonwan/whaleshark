@@ -125,7 +125,7 @@ The directory is the latest state of each entity the server owns. A client subsc
 - **Reset.** With no cursor, with a cursor from another epoch, or with a cursor whose `seq` is above the current `seq`, `reset` is `true` and `entities` holds every entity. The client replaces everything it holds for the directory with it. A cursor ahead of the server can only come from another epoch or a client fault, so it is never trusted.
 - **Catch-up.** Otherwise `reset` is `false`, and `entities` holds every entity whose `seq` is above the cursor's, in its latest state. Applying them brings the client to the result's `seq`. A cursor equal to the current `seq` gets an empty array.
 - After the reply, the connection receives every later change as a `directory.changed` event, in `seq` order, with none missing and none repeated. The reply comes before any event for a change after its `seq`.
-- A second `directory.subscribe` on the same connection replaces the first, with the same rules. A subscription ends when its connection ends. A `directory.subscribe` that fails, for example with `too_large`, leaves the connection with no subscription to the directory.
+- A second `directory.subscribe` on the same connection replaces the first, with the same rules. A subscription ends when its connection ends. A `directory.subscribe` whose params are invalid gets `invalid_params` and changes nothing: an earlier subscription on the connection stays. One whose params were accepted and that then fails, with `too_large` or `internal`, leaves the connection with no subscription to the directory.
 - **Size.** When the reply would not fit in one frame, the server replies with the error `too_large`.
 
 ### Changes
@@ -163,3 +163,13 @@ An event is added the same way: an entry in `events` in `src/methods.ts` with th
 ## The client side
 
 `ClientConnection` in `src/client.ts` is the client side of a connection on any carrier. It is given a function that writes bytes and is fed the bytes that arrive. It sends its preamble and hello, checks the server's hello, sends requests with fresh ids, matches replies to them, checks each result against the method's schema, and reports events and how the connection ended. It holds no timers: a caller that wants a time limit sets one.
+
+### The order a caller sees
+
+On the wire, a reply comes before every event that follows it. A caller of `ClientConnection` does not see quite that order. A reply settles the promise that `call` returned, and the code after `await call(...)` runs later, in a microtask. `onEvent` is called at once, for each event, as its frame is read. So when a reply and later events arrive in the same chunk of bytes, `onEvent` sees those events before the code after `await` runs. Events of an earlier subscription can also arrive while a new `directory.subscribe` is in flight.
+
+A client therefore holds the `directory.changed` events that arrive while a `directory.subscribe` is in flight. Once the reply has been applied, it judges each held event, then each later one, against the `seq` it holds, by `previous` and `seq`:
+
+- An event whose `seq` is not above the held `seq` is already in what the client holds. It is dropped.
+- An event whose `previous` is the held `seq` follows on. It is applied, and the client then holds its `seq`.
+- Any other event, or an event of another epoch, means something was missed. The client subscribes again with its cursor.

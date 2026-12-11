@@ -23,15 +23,16 @@ export const unknownMachineName = "unknown";
 
 /**
  * The machine's name for a host name: trimmed of white space, `unknown` when nothing is left, and
- * cut to 255 characters, counted as code points.
+ * cut to 255 characters, counted as code points. A name cut in the middle is trimmed again, so
+ * that it never ends in white space. It is never empty, because it starts with the first
+ * character of the trimmed name.
  */
 export function machineName(hostName: string): string {
   const trimmed = hostName.trim();
   if (trimmed === "") return unknownMachineName;
   const characters = Array.from(trimmed);
-  return characters.length > maxMachineNameLength
-    ? characters.slice(0, maxMachineNameLength).join("")
-    : trimmed;
+  if (characters.length <= maxMachineNameLength) return trimmed;
+  return characters.slice(0, maxMachineNameLength).join("").trimEnd();
 }
 
 export interface MachineOptions {

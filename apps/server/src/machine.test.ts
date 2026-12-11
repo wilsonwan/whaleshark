@@ -35,6 +35,10 @@ describe("the machine's name", () => {
     expect(machineName("a".repeat(300))).toBe("a".repeat(255));
     expect(machineName("🐋".repeat(300))).toBe("🐋".repeat(255));
     expect(machineName(` ${"b".repeat(255)} `)).toBe("b".repeat(255));
+    // A cut that ends in white space is trimmed again.
+    expect(machineName(`${"c".repeat(254)} d`)).toBe("c".repeat(254));
+    expect(machineName(`${"c".repeat(250)}${" ".repeat(10)}d`)).toBe("c".repeat(250));
+    expect(machineName(`${"🐋".repeat(254)}\u3000🐋`)).toBe("🐋".repeat(254));
   });
 
   test("production reads the operating system's host name, at least once a minute", () => {

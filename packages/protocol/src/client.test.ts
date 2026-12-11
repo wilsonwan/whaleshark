@@ -313,6 +313,37 @@ describe("event table", () => {
     expect(fake.client.end).toBeUndefined();
   });
 
+  test("events that arrive with a reply reach onEvent before the code that awaits the reply runs", async () => {
+    const fake = opened();
+    await fake.client.ready;
+    const seen: string[] = [];
+    const subscribed = fake.client.call("directory.subscribe").then((result) => {
+      seen.push(`reply at seq ${result.seq}, after ${fake.events.length} event(s)`);
+      return result;
+    });
+    const change = (previous: number) => ({
+      type: "event" as const,
+      name: "directory.changed",
+      data: { epoch, previous, seq: previous + 1, entities: [machine(`name ${previous + 1}`)] },
+    });
+    // On the wire: an event of an earlier subscription, the reply at seq 4, then a later event.
+    fake.send(
+      change(3),
+      { type: "reply", id: 1, result: { epoch, seq: 4, reset: false, entities: [] } },
+      change(4),
+    );
+    seen.push(`after the chunk: ${fake.events.length} event(s)`);
+    const result = await subscribed;
+    expect(seen).toEqual(["after the chunk: 2 event(s)", "reply at seq 4, after 2 event(s)"]);
+    // The caller judges the held events against the reply's seq: the first is already in the
+    // reply, and the second follows on from it.
+    const held = fake.events.map((event) => event.data);
+    expect(held.filter((data) => data.seq <= result.seq).map((data) => data.seq)).toEqual([4]);
+    expect(held.filter((data) => data.previous === result.seq).map((data) => data.seq)).toEqual([
+      5,
+    ]);
+  });
+
   test("it ignores an unknown event, whatever its data", async () => {
     const fake = opened();
     const call = fake.client.call("ping");

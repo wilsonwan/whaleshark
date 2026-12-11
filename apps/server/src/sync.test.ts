@@ -1,8 +1,14 @@
 import { writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import type { Cursor, DirectorySubscribeResult, KnownEvent } from "@whaleshark/protocol";
+import {
+  encodeMessage,
+  type Cursor,
+  type DirectorySubscribeResult,
+  type KnownEvent,
+} from "@whaleshark/protocol";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { maxHeldOutputBytes } from "./connection.ts";
 import { machineName } from "./machine.ts";
 import { hostNameFile } from "./test-setups.ts";
 import {
@@ -212,7 +218,7 @@ describe("a client that does not read", () => {
     const startedAt = Date.now();
     // Every change logs a line, so stderr grows fast: it is checked from where the last check
     // ended, rather than with waitForLog, which reads all of it at every chunk.
-    const marker = "Closed a connection: its unsent output passed 32 MiB";
+    const marker = "Closed a connection: its unsent output of ";
     let checkedTo = 0;
     const closed = () => {
       const text = server.stderr();
@@ -228,19 +234,43 @@ describe("a client that does not read", () => {
       peak = Math.max(peak, residentBytes(pid));
       await sleep(100);
     }
-    expect(
-      server
-        .stderr()
-        .split("\n")
-        .filter((line) => line.startsWith("Closed a connection")),
-    ).toEqual([
-      'Closed a connection: its unsent output passed 32 MiB; the client is "test-client" version "1.0.0" on protocol 1',
+    const lines = server
+      .stderr()
+      .split("\n")
+      .filter((line) => line.startsWith("Closed a connection"));
+    expect(lines).toEqual([
+      expect.stringMatching(
+        /^Closed a connection: its unsent output of \d+ bytes passed 32 MiB; the client is "test-client" version "1\.0\.0" on protocol 1$/,
+      ),
     ]);
-    // The server held at most 32 MiB of output for the stalled client, in about 27,000 frames of
-    // 1 KiB, each its own buffer with its own write request. Its memory stays within 160 MiB of
+    // The cut came with the frame that took the unsent output past the limit: above 32 MiB, and
+    // by no more than one event frame. A larger frame than this one cannot come from the setup.
+    const unsent = Number(/output of (\d+) bytes/.exec(lines[0] ?? "")?.[1]);
+    const largestEvent = encodeMessage({
+      type: "event",
+      name: "directory.changed",
+      data: {
+        epoch: stalled.result.epoch,
+        previous: Number.MAX_SAFE_INTEGER - 1,
+        seq: Number.MAX_SAFE_INTEGER,
+        entities: [
+          {
+            kind: "machine",
+            id: stalled.result.entities[0]?.id ?? "",
+            seq: Number.MAX_SAFE_INTEGER,
+            data: { name: "🐋".repeat(255) },
+          },
+        ],
+      },
+    }).length;
+    expect(unsent).toBeGreaterThan(maxHeldOutputBytes);
+    expect(unsent).toBeLessThanOrEqual(maxHeldOutputBytes + largestEvent);
+    expect(maxHeldOutputBytes).toBe(32 * 1024 * 1024);
+    // The server held just over 32 MiB of output for the stalled client, in about 27,000 frames
+    // of 1 KiB, each its own buffer with its own write request. Its memory stays within 128 MiB of
     // where it started, which leaves room for that overhead and for garbage not yet collected.
-    // On a developer machine the growth was about 96 MiB.
-    expect(peak - start).toBeLessThan(160 * 1024 * 1024);
+    // Measured growth was 58 to 98 MiB.
+    expect(peak - start).toBeLessThan(128 * 1024 * 1024);
     expect(slowestPing).toBeLessThan(2000);
 
     // The stalled client's connection is gone: once it reads again, it reaches the end.

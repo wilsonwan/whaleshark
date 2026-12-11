@@ -361,9 +361,10 @@ export class ServerConnection {
       this.#fail("writing to the client failed");
       return false;
     }
-    if (this.#io.unsentBytes() > maxHeldOutputBytes) {
+    const unsent = this.#io.unsentBytes();
+    if (unsent > maxHeldOutputBytes) {
       this.#fail(
-        `its unsent output passed ${maxHeldOutputBytes / (1024 * 1024)} MiB`,
+        `its unsent output of ${unsent} bytes passed ${maxHeldOutputBytes / (1024 * 1024)} MiB`,
         // Cut at once, without a bye: the client does not read what it is sent.
         true,
       );
