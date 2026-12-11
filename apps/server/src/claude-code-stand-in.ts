@@ -9,6 +9,7 @@ import {
   init,
   interruptedResult,
   lingerScripts,
+  modeRefusingScripts,
   standInScriptName,
   standInScripts,
   type StandInAsked,
@@ -77,6 +78,7 @@ const started: Omit<StandInStart, "askWhenAutoModeCannotCheck"> = {
   permissionPrompts: argumentValue("--permission-prompts"),
 };
 let currentMode = started.mode;
+let refusingModes = false;
 let askWhenAutoModeCannotCheck = false;
 
 const resumed = argumentValue("--resume");
@@ -179,7 +181,10 @@ function promptAnswered(
     open.settle(response.response as StandInResponse);
   } else {
     open.state = "error";
-    open.settle({ behavior: "deny", message: String(response.error ?? "The host did not answer") });
+    open.settle({
+      behavior: "deny",
+      message: typeof response.error === "string" ? response.error : "The host did not answer",
+    });
   }
 }
 
@@ -187,6 +192,10 @@ async function play(text: string): Promise<void> {
   const name = standInScriptName(text);
   const controller = new AbortController();
   const deaf = deafScripts.has(name);
+  if (modeRefusingScripts.has(name)) {
+    refusingModes = true;
+    currentMode = "default";
+  }
   lingering = lingerScripts.has(name);
   if (name !== "startup") {
     mkdirSync(recordFolder, { recursive: true });
@@ -268,7 +277,8 @@ function control(requestId: unknown, request: { subtype?: unknown; mode?: unknow
     if (running !== undefined && !running.deaf) running.controller.abort();
   } else if (request.subtype === "set_permission_mode") {
     const mode = request.mode;
-    if (typeof mode !== "string" || !switchableModes.includes(mode)) {
+    if (refusingModes) answer(requestId, { mode: currentMode });
+    else if (typeof mode !== "string" || !switchableModes.includes(mode)) {
       fail(requestId, `The stand-in does not know the mode ${String(mode)}`);
     } else if (mode === "bypassPermissions" && !started.allowDangerouslySkipPermissions) {
       fail(

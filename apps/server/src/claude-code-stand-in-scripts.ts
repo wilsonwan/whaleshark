@@ -958,6 +958,23 @@ export const standInScripts: Record<string, StandInScript> = {
     await closeWith(player, `${askSessionText}\nUpdates: ${JSON.stringify(updates)}`);
   },
 
+  async "ask-duplicate"(player) {
+    const message = new Assistant(player, { partial: true });
+    const id = await message.tool(askCall.name, askCall.input);
+    await message.end();
+    const first = await player.ask({ tool: askCall.name, input: askCall.input, toolUseId: id });
+    const second = await player.ask({ tool: askCall.name, input: askCall.input, toolUseId: id });
+    const refused = await second.answer;
+    const response = await first.answer;
+    if (response.behavior === "allow") await toolResult(player, id, askCall);
+    else await toolResult(player, id, { text: response.message, isError: true });
+    const states = player.prompts().map(({ state }) => state);
+    await closeWith(
+      player,
+      `Second prompt: ${refused.behavior === "deny" ? "refused" : "allowed"}\nStates: ${states.join(", ")}`,
+    );
+  },
+
   async question(player) {
     const message = new Assistant(player, { partial: true });
     const id = await message.tool(questionCall.name, questionCall.input);
@@ -1040,6 +1057,7 @@ export const standInScripts: Record<string, StandInScript> = {
         `sources: ${started.settingSources.join(", ")}`,
         `options: ${options.join(" ")}`,
         `now: ${player.mode()}`,
+        `resumed: ${player.resumed ?? "none"}`,
       ].join("\n"),
     );
   },
