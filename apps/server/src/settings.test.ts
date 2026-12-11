@@ -1,0 +1,178 @@
+import {
+  maxSettingsBytes,
+  settingsEntityId,
+  settingsUpdateParamsSchema,
+  type DirectoryChanged,
+} from "@whaleshark/protocol";
+import { describe, expect, test } from "vite-plus/test";
+import { Directory } from "./directory.ts";
+import { defaultSettings, Settings } from "./settings.ts";
+import { memoryDatabase } from "./test-connection.ts";
+
+function setup(db = memoryDatabase()) {
+  const directory = new Directory();
+  const logs: string[] = [];
+  const changes: DirectoryChanged[] = [];
+  directory.subscribe(undefined, (change) => changes.push(change));
+  const settings = new Settings({ db, directory, log: (line) => logs.push(line) });
+  return { db, directory, logs, changes, settings };
+}
+
+const stored = (db: ReturnType<typeof memoryDatabase>) =>
+  db.prepare("SELECT name, value FROM settings ORDER BY name").all();
+
+describe("the defaults", () => {
+  test("an empty table gives full access and asking about trust, and puts the one entity", () => {
+    const { settings, directory, changes, logs } = setup();
+    settings.load();
+    expect(settings.values).toEqual({
+      defaultPermissionMode: "full-access",
+      defaultProjectTrust: "ask",
+    });
+    expect(defaultSettings).toEqual(settings.values);
+    expect(directory.get("settings", settingsEntityId)?.data).toEqual(settings.values);
+    expect(changes).toHaveLength(1);
+    expect(logs).toEqual([]);
+  });
+
+  test("the values before a load are the defaults", () => {
+    expect(setup().settings.values).toEqual(defaultSettings);
+  });
+
+  test("the entity is the one with the id machine", () => {
+    expect(settingsEntityId).toBe("machine");
+  });
+});
+
+describe("an update", () => {
+  test("it stores each setting given, changes the directory once and logs a line for each", () => {
+    const { settings, db, directory, changes, logs } = setup();
+    settings.load();
+    settings.update({ defaultPermissionMode: "accept-edits", defaultProjectTrust: "trusted" });
+    expect(settings.values).toEqual({
+      defaultPermissionMode: "accept-edits",
+      defaultProjectTrust: "trusted",
+    });
+    expect(stored(db)).toEqual([
+      { name: "defaultPermissionMode", value: '"accept-edits"' },
+      { name: "defaultProjectTrust", value: '"trusted"' },
+    ]);
+    expect(changes).toHaveLength(2);
+    expect(changes.at(-1)?.entities).toEqual([
+      {
+        kind: "settings",
+        id: settingsEntityId,
+        seq: directory.seq,
+        data: { defaultPermissionMode: "accept-edits", defaultProjectTrust: "trusted" },
+      },
+    ]);
+    expect(logs).toEqual([
+      "Set the setting defaultPermissionMode to accept-edits",
+      "Set the setting defaultProjectTrust to trusted",
+    ]);
+  });
+
+  test("a setting not given keeps its value, and a second update replaces the stored row", () => {
+    const { settings, db, logs } = setup();
+    settings.load();
+    settings.update({ defaultProjectTrust: "untrusted" });
+    expect(settings.values).toEqual({
+      defaultPermissionMode: "full-access",
+      defaultProjectTrust: "untrusted",
+    });
+    expect(logs).toEqual(["Set the setting defaultProjectTrust to untrusted"]);
+    settings.update({ defaultProjectTrust: "ask" });
+    expect(stored(db)).toEqual([{ name: "defaultProjectTrust", value: '"ask"' }]);
+  });
+
+  test("all the settings are written in one transaction: a failure keeps none and changes nothing", () => {
+    const { settings, db, directory, logs } = setup();
+    settings.load();
+    db.exec(
+      "CREATE TEMP TRIGGER refuse BEFORE INSERT ON settings WHEN NEW.name = 'defaultProjectTrust' BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+    );
+    const seq = directory.seq;
+    expect(() =>
+      settings.update({ defaultPermissionMode: "ask", defaultProjectTrust: "trusted" }),
+    ).toThrow(/disk full/);
+    expect(stored(db)).toEqual([]);
+    expect(settings.values).toEqual(defaultSettings);
+    expect(directory.seq).toBe(seq);
+    expect(logs).toEqual([]);
+    expect(db.isTransaction).toBe(false);
+  });
+
+  test("a new server reads what an update stored", () => {
+    const first = setup();
+    first.settings.load();
+    first.settings.update({ defaultPermissionMode: "auto", defaultProjectTrust: "untrusted" });
+    const next = setup(first.db);
+    next.settings.load();
+    expect(next.settings.values).toEqual({
+      defaultPermissionMode: "auto",
+      defaultProjectTrust: "untrusted",
+    });
+    expect(next.logs).toEqual([]);
+  });
+});
+
+describe("a call with a bad value", () => {
+  test.each([
+    ["a mode off the ladder", { defaultPermissionMode: "plan" }],
+    ["a trust it does not know", { defaultProjectTrust: "sometimes" }],
+    ["a name it does not know", { defaultPermissionMode: "ask", defaultColour: "blue" }],
+    ["one good and one bad value", { defaultPermissionMode: "ask", defaultProjectTrust: "plan" }],
+    ["nothing", {}],
+  ])("is refused by the schema as a whole: %s", (_, params) => {
+    expect(settingsUpdateParamsSchema.safeParse(params).success).toBe(false);
+  });
+});
+
+describe("a stored value the server does not know", () => {
+  const store = (db: ReturnType<typeof memoryDatabase>, name: string, value: string) =>
+    db.prepare("INSERT INTO settings (name, value) VALUES (?, ?)").run(name, value);
+
+  test.each([
+    ["a mode off the ladder", "defaultPermissionMode", '"plan"'],
+    ["text that is not JSON", "defaultPermissionMode", "full access"],
+    ["a value of another type", "defaultProjectTrust", "3"],
+    ["a trust it does not know", "defaultProjectTrust", '"sometimes"'],
+  ])("%s gets the default, with one line naming the setting", (_, name, value) => {
+    const db = memoryDatabase();
+    store(db, name, value);
+    store(
+      db,
+      name === "defaultPermissionMode" ? "defaultProjectTrust" : "defaultPermissionMode",
+      name === "defaultPermissionMode" ? '"trusted"' : '"ask"',
+    );
+    const { settings, logs } = setup(db);
+    settings.load();
+    expect(settings.values).toEqual({
+      ...defaultSettings,
+      ...(name === "defaultPermissionMode"
+        ? { defaultProjectTrust: "trusted" }
+        : { defaultPermissionMode: "ask" }),
+    });
+    expect(logs).toEqual([
+      `The stored setting ${name} holds a value this server does not know, so it uses the default`,
+    ]);
+  });
+
+  test("a row of a name it does not know is left alone, with no line", () => {
+    const db = memoryDatabase();
+    store(db, "defaultColour", '"blue"');
+    const { settings, logs } = setup(db);
+    settings.load();
+    expect(settings.values).toEqual(defaultSettings);
+    expect(logs).toEqual([]);
+    expect(stored(db)).toEqual([{ name: "defaultColour", value: '"blue"' }]);
+  });
+});
+
+describe("the entity's size", () => {
+  test("its data, with the longest values the entity allows, takes far less than the 64 KiB it may", () => {
+    const data = { defaultPermissionMode: "m".repeat(64), defaultProjectTrust: "untrusted" };
+    expect(maxSettingsBytes).toBe(64 * 1024);
+    expect(Buffer.byteLength(JSON.stringify(data))).toBeLessThan(maxSettingsBytes);
+  });
+});

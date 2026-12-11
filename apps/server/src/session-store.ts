@@ -4,6 +4,8 @@ import {
   maxCatchUpItems,
   maxPageBytes,
   maxPageItems,
+  permissionModeSchema,
+  type PermissionMode,
   type SessionState,
 } from "@whaleshark/protocol";
 
@@ -19,6 +21,7 @@ export interface SessionRecord {
   /** The session's sequence number: the last `seq` or `rev` it gave. It only grows. */
   seq: number;
   reference: string | undefined;
+  mode: PermissionMode;
 }
 
 /** A stored item: its JSON, with what the server reads without parsing it. */
@@ -58,12 +61,18 @@ export function inTransaction<T>(db: DatabaseSync, change: () => T): T {
   }
 }
 
+function storedMode(value: unknown): PermissionMode {
+  const mode = permissionModeSchema.safeParse(value);
+  return mode.success ? mode.data : "ask";
+}
+
 /** The SQL of sessions and their timelines. It holds no state of its own. */
 export class SessionStore {
   readonly db: DatabaseSync;
   #insertSession: StatementSync;
   #updateSession: StatementSync;
   #setReference: StatementSync;
+  #setMode: StatementSync;
   #insertItem: StatementSync;
   #updateItem: StatementSync;
   #page: StatementSync;
@@ -74,12 +83,13 @@ export class SessionStore {
   constructor(db: DatabaseSync) {
     this.db = db;
     this.#insertSession = db.prepare(
-      "INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq, mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
     this.#updateSession = db.prepare(
       "UPDATE sessions SET state = ?, last_activity = ?, seq = ? WHERE id = ?",
     );
     this.#setReference = db.prepare("UPDATE sessions SET agent_reference = ? WHERE id = ?");
+    this.#setMode = db.prepare("UPDATE sessions SET mode = ? WHERE id = ?");
     this.#insertItem = db.prepare(
       "INSERT INTO timeline_items (session_id, seq, id, rev, open, body) VALUES (?, ?, ?, ?, ?, ?)",
     );
@@ -104,7 +114,7 @@ export class SessionStore {
   sessions(): SessionRecord[] {
     return this.db
       .prepare(
-        "SELECT id, project_id, agent, title, state, created, last_activity, seq, agent_reference FROM sessions ORDER BY rowid",
+        "SELECT id, project_id, agent, title, state, created, last_activity, seq, agent_reference, mode FROM sessions ORDER BY rowid",
       )
       .all()
       .map((row) => ({
@@ -117,6 +127,7 @@ export class SessionStore {
         lastActivity: Number(row.last_activity),
         seq: Number(row.seq),
         reference: typeof row.agent_reference === "string" ? row.agent_reference : undefined,
+        mode: storedMode(row.mode),
       }));
   }
 
@@ -130,6 +141,7 @@ export class SessionStore {
       session.created,
       session.lastActivity,
       session.seq,
+      session.mode,
     );
   }
 
@@ -139,6 +151,10 @@ export class SessionStore {
 
   setReference(sessionId: string, reference: string | undefined): void {
     this.#setReference.run(reference ?? null, sessionId);
+  }
+
+  setMode(sessionId: string, mode: PermissionMode): void {
+    this.#setMode.run(mode, sessionId);
   }
 
   insertItem(sessionId: string, item: StoredItem): void {

@@ -3,25 +3,33 @@ import {
   encodeMessage,
   maxFrameLength,
   maxItemBytes,
+  maxModeIdLength,
   maxPageBytes,
+  settingsEntityId,
   type Entity,
   type KnownItem,
+  type OfferedMode,
+  type PermissionMode,
+  type ProjectTrust,
   type SessionState,
   type TimelineItem,
 } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
+import { AgentModes } from "./agent-modes.ts";
 import { Directory } from "./directory.ts";
 import { MethodError } from "./method-error.ts";
-import { maxProjects } from "./projects.ts";
+import { maxProjects, Projects } from "./projects.ts";
 import { isStorageError } from "./database.ts";
 import {
   conversationGoneText,
   idleCloseMs,
   maxSessions,
+  modeSwitchMs,
   noErrorGiven,
   Sessions,
   stopTimeoutMs,
+  trustWhyText,
 } from "./sessions.ts";
 import { manyChanges } from "./test-adapters.ts";
 import { memoryDatabase } from "./test-connection.ts";
@@ -29,20 +37,29 @@ import { batchMs, largeItemIntervalMs } from "./timeline.ts";
 import { MemoryProcesses, TestClock, testAdapter } from "./test-sessions.ts";
 
 const projectId = "3b9e1f4a-62c8-4d0e-a7b5-8c1d2e3f4a5b";
+const otherProjectId = "7c2d9e1b-0a4f-4b8e-9d3a-5f6e7d8c9b0a";
 
 const agentEnvironment = { PATH: "/usr/bin", LANG: "en_GB.UTF-8" };
 
 /** Lets queued work run: the turn starts after the reply to a send. */
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-function setup(options: { db?: DatabaseSync; clock?: TestClock; limit?: number } = {}) {
+function setup(
+  options: {
+    db?: DatabaseSync;
+    clock?: TestClock;
+    limit?: number;
+    trust?: ProjectTrust;
+    offered?: readonly OfferedMode[];
+    defaultMode?: PermissionMode;
+    onEnvironment?: () => void;
+  } = {},
+) {
   const db = options.db ?? memoryDatabase();
   if (!options.db) {
-    db.prepare("INSERT INTO projects (id, name, path) VALUES (?, ?, ?)").run(
-      projectId,
-      "api",
-      "/srv/api",
-    );
+    const insert = db.prepare("INSERT INTO projects (id, name, path, trust) VALUES (?, ?, ?, ?)");
+    insert.run(projectId, "api", "/srv/api", options.trust ?? "trusted");
+    insert.run(otherProjectId, "web", "/srv/web", options.trust ?? "trusted");
   }
   const clock = options.clock ?? new TestClock();
   const directory = new Directory();
@@ -50,22 +67,39 @@ function setup(options: { db?: DatabaseSync; clock?: TestClock; limit?: number }
   const raw: string[] = [];
   /** What the sessions escalated, which would end the server. */
   const failed: unknown[] = [];
-  const test = testAdapter();
+  const environmentReads = { count: 0 };
+  const defaults = { mode: options.defaultMode ?? ("full-access" as PermissionMode) };
+  const test = testAdapter("test", options.offered);
+  const modes = new AgentModes([test.adapter], (line) => logs.push(line));
+  const projects = new Projects({
+    db,
+    directory,
+    log: (line) => logs.push(line),
+    limit: maxProjects,
+    defaultTrust: () => "ask",
+  });
   const sessions = new Sessions({
     db,
     directory,
     adapters: [test.adapter],
     limit: options.limit ?? maxSessions,
-    projectFolder: (id) => (id === projectId ? "/srv/api" : undefined),
+    projects,
+    modes,
+    defaultMode: () => defaults.mode,
     log: (line) => logs.push(line),
     rawLog: { write: (_, text) => raw.push(text) },
-    environment: () => Promise.resolve(agentEnvironment),
+    environment: () => {
+      environmentReads.count++;
+      options.onEnvironment?.();
+      return Promise.resolve(agentEnvironment);
+    },
     fail: (error) => failed.push(error),
     processes: new MemoryProcesses(),
     idleCloseMs,
     clock,
   });
   sessions.recover();
+  projects.load();
   sessions.load();
   const items = (id: string): KnownItem[] => sessions.fetch({ session: id }).items as KnownItem[];
   const state = (id: string): SessionState | undefined => directory.get("session", id)?.data.state;
@@ -85,6 +119,10 @@ function setup(options: { db?: DatabaseSync; clock?: TestClock; limit?: number }
     logs,
     raw,
     failed,
+    environmentReads,
+    defaults,
+    modes,
+    projects,
     sessions,
     items,
     state,
@@ -155,6 +193,7 @@ describe("starting and sending", () => {
       state: "idle",
       created: clock.time,
       lastActivity: clock.time,
+      mode: "full-access",
       request: null,
     });
     expect(directory.get("session", session.id)?.data).toEqual(session.data);
@@ -223,7 +262,9 @@ describe("starting and sending", () => {
       directory,
       adapters: [],
       limit: maxSessions,
-      projectFolder: () => "/srv/api",
+      projects: first.projects,
+      modes: new AgentModes([], () => {}),
+      defaultMode: () => "full-access",
       log: () => {},
       rawLog: { write: () => {} },
       environment: () => Promise.resolve({}),
@@ -773,13 +814,22 @@ describe("the directory's snapshot", () => {
       const path = longestPath(character);
       const entities: Entity[] = [
         { kind: "machine", id: uuid(0), seq: max, data: { name: "🐋".repeat(255) } },
+        {
+          kind: "settings",
+          id: settingsEntityId,
+          seq: max,
+          data: {
+            defaultPermissionMode: "m".repeat(maxModeIdLength),
+            defaultProjectTrust: "untrusted",
+          },
+        },
       ];
       for (let index = 0; index < maxProjects; index++) {
         entities.push({
           kind: "project",
           id: uuid(index),
           seq: max,
-          data: { name: "🐋".repeat(100), path },
+          data: { name: "🐋".repeat(100), path, trust: "untrusted" },
         });
       }
       for (let index = 0; index < maxSessions; index++) {
@@ -796,6 +846,7 @@ describe("the directory's snapshot", () => {
             created: max,
             lastActivity: max,
             request: { id: "r".repeat(64), kind: "question", at: max, seq: max },
+            mode: "m".repeat(maxModeIdLength),
           },
         });
       }
@@ -1833,5 +1884,1019 @@ describe("requests", () => {
       await tick();
       expect(last().answers).toEqual([]);
     });
+  });
+});
+
+async function failureOf(call: Promise<unknown>): Promise<{ code: string; message: string }> {
+  try {
+    await call;
+  } catch (error) {
+    if (error instanceof MethodError) return { code: error.code, message: error.message };
+    throw error;
+  }
+  throw new Error("The call did not fail");
+}
+
+const commandApproval = {
+  kind: "approval",
+  title: "Run a command",
+  reason: null,
+  subject: { kind: "command", command: "make" },
+  choices: [
+    { id: "yes", label: "Allow", allows: true },
+    { id: "no", label: "Deny", allows: false },
+  ],
+};
+
+const everyOffer = (modes: readonly PermissionMode[]): OfferedMode[] =>
+  modes.map((mode) => ({ mode, enforcedBy: "agent" }));
+
+describe("a session's mode at start", () => {
+  const storedMode = (db: DatabaseSync, id: string) =>
+    db.prepare("SELECT mode FROM sessions WHERE id = ?").get(id)?.mode;
+
+  test("a session starts in the default mode, which is stored and shown", () => {
+    const { sessions, db, directory } = setup({ defaultMode: "accept-edits" });
+    const { session } = sessions.start({ project: projectId, agent: "test" });
+    expect(session.data.mode).toBe("accept-edits");
+    expect(directory.get("session", session.id)?.data.mode).toBe("accept-edits");
+    expect(storedMode(db, session.id)).toBe("accept-edits");
+  });
+
+  test("the default is read at each start", () => {
+    const { sessions, defaults } = setup();
+    defaults.mode = "ask";
+    const first = sessions.start({ project: projectId, agent: "test" }).session;
+    defaults.mode = "auto";
+    const second = sessions.start({ project: projectId, agent: "test" }).session;
+    expect([first.data.mode, second.data.mode]).toEqual(["ask", "auto"]);
+  });
+
+  test.each<[PermissionMode, PermissionMode[], PermissionMode]>([
+    ["full-access", ["ask", "accept-edits", "auto", "full-access"], "full-access"],
+    ["auto", ["ask", "accept-edits", "auto", "full-access"], "auto"],
+    ["auto", ["ask", "accept-edits", "full-access"], "accept-edits"],
+    ["auto", ["ask", "full-access"], "ask"],
+    ["full-access", ["ask", "accept-edits"], "accept-edits"],
+    ["ask", ["accept-edits", "full-access"], "accept-edits"],
+    ["accept-edits", ["auto", "full-access"], "auto"],
+    ["ask", ["full-access"], "full-access"],
+    ["full-access", ["ask"], "ask"],
+  ])(
+    "with the default %s and an agent that offers %j a session starts in %s",
+    (preferred, offered, chosen) => {
+      const { sessions } = setup({ defaultMode: preferred, offered: everyOffer(offered) });
+      expect(sessions.start({ project: projectId, agent: "test" }).session.data.mode).toBe(chosen);
+    },
+  );
+
+  test("a mode the client names and the agent offers is used, whatever the default is", () => {
+    const { sessions, directory } = setup({ defaultMode: "full-access" });
+    const { session } = sessions.start({ project: projectId, agent: "test", mode: "ask" });
+    expect(session.data.mode).toBe("ask");
+    expect(directory.get("session", session.id)?.data.mode).toBe("ask");
+  });
+
+  test("a mode the agent does not offer is refused with mode_unavailable, and no session is made", () => {
+    const { sessions, db, directory } = setup({
+      offered: everyOffer(["ask", "accept-edits", "full-access"]),
+    });
+    const seq = directory.seq;
+    expect(
+      refusalOf(() => sessions.start({ project: projectId, agent: "test", mode: "auto" })),
+    ).toEqual({
+      code: "mode_unavailable",
+      message: 'The agent "test" does not offer the mode auto',
+    });
+    expect(sessions.size).toBe(0);
+    expect(db.prepare("SELECT count(*) AS n FROM sessions").get()).toEqual({ n: 0 });
+    expect(directory.seq).toBe(seq);
+  });
+
+  test("a mode the client names is never mapped to another, even when the default would do", () => {
+    const { sessions } = setup({
+      defaultMode: "ask",
+      offered: everyOffer(["ask", "full-access"]),
+    });
+    expect(
+      refusalOf(() => sessions.start({ project: projectId, agent: "test", mode: "accept-edits" }))
+        .code,
+    ).toBe("mode_unavailable");
+  });
+
+  test("the check refuses the mode with the project and the agent, and gives the mode a start would use", () => {
+    const { sessions } = setup({
+      defaultMode: "auto",
+      offered: everyOffer(["ask", "full-access"]),
+    });
+    expect(sessions.checkStart({ project: projectId, agent: "test" }).mode).toBe("ask");
+    expect(
+      refusalOf(() => sessions.checkStart({ project: projectId, agent: "test", mode: "auto" }))
+        .code,
+    ).toBe("mode_unavailable");
+    expect(
+      refusalOf(() => sessions.checkStart({ project: "nope", agent: "test", mode: "auto" })).code,
+    ).toBe("not_found");
+    expect(
+      refusalOf(() => sessions.checkStart({ project: projectId, agent: "other", mode: "auto" }))
+        .code,
+    ).toBe("unknown_agent");
+  });
+
+  test("an agent that has refused every mode offers none, and a start is refused", async () => {
+    const { sessions, modes } = setup({ offered: everyOffer(["full-access"]) });
+    modes.narrow("test", "full-access", "No.");
+    expect(refusalOf(() => sessions.start({ project: projectId, agent: "test" }))).toEqual({
+      code: "mode_unavailable",
+      message: 'The agent "test" offers no permission mode now',
+    });
+    expect(
+      refusalOf(() => sessions.start({ project: projectId, agent: "test", mode: "full-access" }))
+        .code,
+    ).toBe("mode_unavailable");
+  });
+
+  test("a stored session keeps its mode across a restart, and a mode off the ladder is read as ask", () => {
+    const first = setup();
+    const a = first.sessions.start({
+      project: projectId,
+      agent: "test",
+      mode: "accept-edits",
+    }).session;
+    const b = first.sessions.start({ project: projectId, agent: "test" }).session;
+    first.db.prepare("UPDATE sessions SET mode = 'plan' WHERE id = ?").run(b.id);
+    const next = setup({ db: first.db });
+    expect(next.directory.get("session", a.id)?.data.mode).toBe("accept-edits");
+    expect(next.directory.get("session", b.id)?.data.mode).toBe("ask");
+  });
+
+  test("a session opens its adapter with its mode", async () => {
+    const { sessions, last } = setup({ defaultMode: "accept-edits" });
+    const { id } = sessions.start({ project: projectId, agent: "test" }).session;
+    sessions.send({ session: id, text: "go" });
+    await tick();
+    expect(last().options.mode).toBe("accept-edits");
+  });
+});
+
+describe("switching a session's mode", () => {
+  const storedMode = (db: DatabaseSync, id: string) =>
+    db.prepare("SELECT mode FROM sessions WHERE id = ?").get(id)?.mode;
+  const shownMode = (context: ReturnType<typeof setup>, id: string) =>
+    context.directory.get("session", id)?.data.mode;
+
+  test("a switch with an adapter session open waits for the adapter, then stores and shows the mode", async () => {
+    const context = setup();
+    const { sessions, running, last, db, directory, logs } = context;
+    const id = await running();
+    const seq = directory.seq;
+    await expect(sessions.setMode({ session: id, mode: "ask" })).resolves.toEqual({});
+    expect(last().switches).toEqual(["ask"]);
+    expect(storedMode(db, id)).toBe("ask");
+    expect(shownMode(context, id)).toBe("ask");
+    expect(directory.seq).toBe(seq + 1);
+    expect(logs).toContain(`Set the mode of session ${id} to ask`);
+  });
+
+  test("the mode is stored only once the adapter has switched", async () => {
+    const context = setup();
+    const { sessions, running, manual, pending, db, directory, logs } = context;
+    manual.switches = true;
+    const id = await running();
+    const seq = directory.seq;
+    let replied = false;
+    const switching = sessions.setMode({ session: id, mode: "ask" }).then(() => (replied = true));
+    await tick();
+    expect(pending.map((call) => call.mode)).toEqual(["ask"]);
+    expect(replied).toBe(false);
+    expect(storedMode(db, id)).toBe("full-access");
+    expect(directory.seq).toBe(seq);
+    pending[0]?.settle({ outcome: "switched" });
+    await switching;
+    expect(storedMode(db, id)).toBe("ask");
+    expect(logs.filter((line) => line.startsWith("Set the mode"))).toHaveLength(1);
+  });
+
+  test("a switch during a turn leaves the turn and its open requests alone", async () => {
+    const { sessions, running, report, items, state } = setup();
+    const id = await running();
+    report({
+      type: "request",
+      key: "r",
+      details: commandApproval,
+    });
+    await sessions.setMode({ session: id, mode: "accept-edits" });
+    expect(state(id)).toBe("needs-you");
+    expect(items(id).find((item) => item.kind === "request")).toMatchObject({ outcome: "open" });
+  });
+
+  test("a mode the next open uses is the one switched to", async () => {
+    const { sessions, running, report, clock, opened } = setup();
+    const id = await running();
+    await sessions.setMode({ session: id, mode: "ask" });
+    report({ type: "turn-ended", outcome: "done" });
+    clock.advance(idleCloseMs);
+    sessions.send({ session: id, text: "again" });
+    await tick();
+    expect(opened.map((record) => record.options.mode)).toEqual(["full-access", "ask"]);
+  });
+
+  test("a refusal fails with mode_unavailable and the refusal's text, cut, and leaves the stored mode", async () => {
+    const context = setup();
+    const { sessions, running, manual, pending, db, directory, modes, logs } = context;
+    manual.switches = true;
+    const id = await running();
+    const seq = directory.seq;
+    const failure = failureOf(sessions.setMode({ session: id, mode: "ask" }));
+    await tick();
+    pending[0]?.settle({ outcome: "refused", text: "🐋".repeat(2000) });
+    const { code, message } = await failure;
+    expect(code).toBe("mode_unavailable");
+    expect(Array.from(message)).toHaveLength(1024);
+    expect(message.endsWith("…")).toBe(true);
+    expect(storedMode(db, id)).toBe("full-access");
+    expect(shownMode(context, id)).toBe("full-access");
+    expect(directory.seq).toBe(seq);
+    expect(modes.offers("test", "ask")).toBe(false);
+    expect(logs.filter((line) => line.startsWith("Stopped offering"))).toHaveLength(1);
+    expect(logs.some((line) => line.startsWith("Set the mode"))).toBe(false);
+  });
+
+  test("a mode the agent refused leaves the agent's list and the starts, until a new AgentModes", async () => {
+    const { sessions, running, manual, pending, modes } = setup({ defaultMode: "ask" });
+    manual.switches = true;
+    const id = await running();
+    const failure = failureOf(sessions.setMode({ session: id, mode: "ask" }));
+    await tick();
+    pending[0]?.settle({ outcome: "refused", text: "No." });
+    await failure;
+    expect(modes.offered("test").map((offer) => offer.mode)).toEqual([
+      "accept-edits",
+      "auto",
+      "full-access",
+    ]);
+    expect(
+      refusalOf(() => sessions.start({ project: projectId, agent: "test", mode: "ask" })).code,
+    ).toBe("mode_unavailable");
+    expect(sessions.start({ project: projectId, agent: "test" }).session.data.mode).toBe(
+      "accept-edits",
+    );
+    expect((await failureOf(sessions.setMode({ session: id, mode: "ask" }))).code).toBe(
+      "mode_unavailable",
+    );
+    expect(pending).toHaveLength(1);
+  });
+
+  test("an agent that does not switch within 10 seconds fails with timed_out, and the stored mode stays", async () => {
+    const context = setup();
+    const { sessions, running, manual, pending, clock, db, directory, logs } = context;
+    manual.switches = true;
+    const id = await running();
+    const seq = directory.seq;
+    let failed = false;
+    const failure = failureOf(sessions.setMode({ session: id, mode: "ask" })).then((result) => {
+      failed = true;
+      return result;
+    });
+    clock.advance(modeSwitchMs - 1);
+    await tick();
+    expect(failed).toBe(false);
+    clock.advance(1);
+    expect(await failure).toEqual({
+      code: "timed_out",
+      message: "The agent did not switch to the mode ask within 10 seconds",
+    });
+    expect(storedMode(db, id)).toBe("full-access");
+    expect(directory.seq).toBe(seq);
+    pending[0]?.settle({ outcome: "switched" });
+    await tick();
+    expect(storedMode(db, id)).toBe("full-access");
+    expect(directory.seq).toBe(seq);
+    expect(logs.some((line) => line.startsWith("Set the mode"))).toBe(false);
+  });
+
+  test("a timed-out switch does not narrow the agent, and the session can switch again", async () => {
+    const { sessions, running, manual, clock, modes, db } = setup();
+    manual.switches = true;
+    const id = await running();
+    const failure = failureOf(sessions.setMode({ session: id, mode: "ask" }));
+    clock.advance(modeSwitchMs);
+    await failure;
+    expect(modes.offers("test", "ask")).toBe(true);
+    manual.switches = false;
+    await sessions.setMode({ session: id, mode: "ask" });
+    expect(storedMode(db, id)).toBe("ask");
+  });
+
+  test("a switch the adapter answers cancels the time-out", async () => {
+    const { sessions, running, clock, db } = setup();
+    const id = await running();
+    await sessions.setMode({ session: id, mode: "ask" });
+    clock.advance(modeSwitchMs * 2);
+    expect(storedMode(db, id)).toBe("ask");
+  });
+
+  test("a second switch of one session while one runs fails with session_busy, and the first goes on", async () => {
+    const { sessions, running, manual, pending, db } = setup();
+    manual.switches = true;
+    const id = await running();
+    const first = sessions.setMode({ session: id, mode: "ask" });
+    expect(await failureOf(sessions.setMode({ session: id, mode: "accept-edits" }))).toMatchObject({
+      code: "session_busy",
+    });
+    expect(pending).toHaveLength(1);
+    pending[0]?.settle({ outcome: "switched" });
+    await first;
+    expect(storedMode(db, id)).toBe("ask");
+    manual.switches = false;
+    await sessions.setMode({ session: id, mode: "accept-edits" });
+    expect(storedMode(db, id)).toBe("accept-edits");
+  });
+
+  test("the switch that runs is not counted against another session", async () => {
+    const { sessions, running, manual, pending } = setup();
+    manual.switches = true;
+    const a = await running();
+    const b = await running();
+    const first = sessions.setMode({ session: a, mode: "ask" });
+    const second = sessions.setMode({ session: b, mode: "ask" });
+    await tick();
+    expect(pending).toHaveLength(2);
+    for (const call of pending) call.settle({ outcome: "switched" });
+    await Promise.all([first, second]);
+  });
+
+  test("a refused or timed-out switch frees the session for the next", async () => {
+    const { sessions, running, manual, pending, db } = setup();
+    manual.switches = true;
+    const id = await running();
+    const refused = failureOf(sessions.setMode({ session: id, mode: "ask" }));
+    pending[0]?.settle({ outcome: "refused", text: "No." });
+    await refused;
+    manual.switches = false;
+    await sessions.setMode({ session: id, mode: "accept-edits" });
+    expect(storedMode(db, id)).toBe("accept-edits");
+  });
+
+  test("a mode the agent does not offer is refused with mode_unavailable, and the adapter is not asked", async () => {
+    const { sessions, running, last } = setup({ offered: everyOffer(["ask", "full-access"]) });
+    const id = await running();
+    expect(await failureOf(sessions.setMode({ session: id, mode: "auto" }))).toEqual({
+      code: "mode_unavailable",
+      message: 'The agent "test" does not offer the mode auto',
+    });
+    expect(last().switches).toEqual([]);
+  });
+
+  test("a session that does not exist is not_found", async () => {
+    const { sessions } = setup();
+    expect(await failureOf(sessions.setMode({ session: "nope", mode: "ask" }))).toEqual({
+      code: "not_found",
+      message: 'No session has the id "nope"',
+    });
+  });
+
+  test("with no adapter session open the mode is stored at once, and the next open gets it", async () => {
+    const context = setup();
+    const { sessions, db, directory, logs, opened, last } = context;
+    const { id } = sessions.start({ project: projectId, agent: "test" }).session;
+    const seq = directory.seq;
+    await sessions.setMode({ session: id, mode: "ask" });
+    expect(storedMode(db, id)).toBe("ask");
+    expect(shownMode(context, id)).toBe("ask");
+    expect(directory.seq).toBe(seq + 1);
+    expect(logs).toContain(`Set the mode of session ${id} to ask`);
+    expect(opened).toHaveLength(0);
+    sessions.send({ session: id, text: "go" });
+    await tick();
+    expect(last().options.mode).toBe("ask");
+    expect(last().switches).toEqual([]);
+  });
+
+  test("an adapter session still being opened is waited for, and then switched", async () => {
+    const { sessions, failures, db, opened, last } = setup();
+    let release = () => {};
+    failures.hold = new Promise<void>((resolve) => (release = resolve));
+    const { id } = sessions.start({ project: projectId, agent: "test" }).session;
+    sessions.send({ session: id, text: "go" });
+    await tick();
+    let switched = false;
+    const switching = sessions.setMode({ session: id, mode: "ask" }).then(() => (switched = true));
+    await tick();
+    expect(switched).toBe(false);
+    expect(storedMode(db, id)).toBe("full-access");
+    release();
+    await switching;
+    expect(opened).toHaveLength(1);
+    expect(last().options.mode).toBe("full-access");
+    expect(last().switches).toEqual(["ask"]);
+    expect(storedMode(db, id)).toBe("ask");
+  });
+
+  test("an adapter session that failed to open leaves the mode stored at once", async () => {
+    const { sessions, failures, db } = setup();
+    failures.open = new Error("It will not start");
+    const { id } = sessions.start({ project: projectId, agent: "test" }).session;
+    sessions.send({ session: id, text: "go" });
+    await tick();
+    await sessions.setMode({ session: id, mode: "accept-edits" });
+    expect(storedMode(db, id)).toBe("accept-edits");
+  });
+
+  test("a mode that cannot be stored is thrown to the caller, and the next switch can run", async () => {
+    const { sessions, db, directory } = setup();
+    const { id } = sessions.start({ project: projectId, agent: "test" }).session;
+    const seq = directory.seq;
+    db.exec("PRAGMA query_only = ON");
+    await expect(sessions.setMode({ session: id, mode: "ask" })).rejects.toSatisfy(isStorageError);
+    expect(directory.seq).toBe(seq);
+    db.exec("PRAGMA query_only = OFF");
+    expect(storedMode(db, id)).toBe("full-access");
+    await sessions.setMode({ session: id, mode: "ask" });
+    expect(storedMode(db, id)).toBe("ask");
+  });
+
+  test("an adapter that rejects the switch rejects the method, leaves the stored mode, and frees the session", async () => {
+    const { sessions, running, failures, db, modes } = setup();
+    const id = await running();
+    failures.switch = new Error("The adapter broke");
+    await expect(sessions.setMode({ session: id, mode: "ask" })).rejects.toThrow(
+      "The adapter broke",
+    );
+    expect(storedMode(db, id)).toBe("full-access");
+    expect(modes.offers("test", "ask")).toBe(true);
+    failures.switch = undefined;
+    await sessions.setMode({ session: id, mode: "ask" });
+    expect(storedMode(db, id)).toBe("ask");
+  });
+});
+
+describe("an agent's refusal of a mode during a session", () => {
+  test("it narrows the agent, logs one line, and leaves the list and the starts", async () => {
+    const { running, report, modes, logs, sessions } = setup({ defaultMode: "auto" });
+    await running();
+    report({ type: "mode-refused", mode: "auto", text: "Needs a plan the user lacks." });
+    expect(modes.offers("test", "auto")).toBe(false);
+    report({ type: "mode-refused", mode: "auto", text: "Still not." });
+    const narrowed = logs.filter((line) => line.startsWith("Stopped offering"));
+    expect(narrowed).toEqual([
+      'Stopped offering the mode auto of the agent test: the agent refused it with "Needs a plan the user lacks."',
+    ]);
+    expect(
+      refusalOf(() => sessions.start({ project: projectId, agent: "test", mode: "auto" })).code,
+    ).toBe("mode_unavailable");
+    expect(sessions.start({ project: projectId, agent: "test" }).session.data.mode).toBe(
+      "accept-edits",
+    );
+  });
+
+  test("it is applied between turns too, while the adapter session stays open", async () => {
+    const { running, report, modes, last } = setup();
+    await running();
+    report({ type: "turn-ended", outcome: "done" });
+    report({ type: "mode-refused", mode: "ask", text: "No." });
+    expect(modes.offers("test", "ask")).toBe(false);
+    expect(last().closes).toBe(0);
+  });
+
+  test.each([
+    ["a mode off the ladder", { mode: "plan", text: "No." }],
+    ["a text that is not a string", { mode: "ask", text: 42 }],
+    ["no text", { mode: "ask" }],
+  ])("%s is dropped and logged, and narrows nothing", async (_, fields) => {
+    const { running, report, modes, dropped, logs } = setup();
+    const id = await running();
+    report({ type: "mode-refused", ...fields } as unknown as AdapterEvent);
+    expect(dropped(id)).toEqual([
+      `Dropped an event of session ${id}: a refused mode that cannot be read`,
+    ]);
+    expect(modes.offered("test")).toHaveLength(4);
+    expect(logs.some((line) => line.startsWith("Stopped offering"))).toBe(false);
+  });
+
+  test("a mode the agent never offered narrows nothing", async () => {
+    const { running, report, logs } = setup({ offered: everyOffer(["ask", "full-access"]) });
+    await running();
+    report({ type: "mode-refused", mode: "auto", text: "No." });
+    expect(logs.some((line) => line.startsWith("Stopped offering"))).toBe(false);
+  });
+});
+
+describe("the trust request", () => {
+  type RequestItem = Extract<KnownItem, { kind: "request" }>;
+
+  async function undecided(options: Parameters<typeof setup>[0] = {}) {
+    const context = setup({ trust: "ask", ...options });
+    const requestItems = (id: string) =>
+      context.items(id).filter((item) => item.kind === "request") as RequestItem[];
+    const trustOf = () => context.projects.get(projectId)?.trust;
+    const storedTrust = () =>
+      context.db.prepare("SELECT trust FROM projects WHERE id = ?").get(projectId)?.trust;
+    const answer = (session: string, trusted: boolean) => {
+      const [item] = requestItems(session).filter((request) => request.outcome === "open");
+      return context.sessions.answer({
+        session,
+        request: item?.request as string,
+        answer: { kind: "trust", trusted },
+      });
+    };
+    const sending = async (project = projectId) => {
+      const { id } = context.sessions.start({ project, agent: "test" }).session;
+      context.sessions.send({ session: id, text: "go" });
+      await tick();
+      return id;
+    };
+    return { ...context, requestItems, trustOf, storedTrust, answer, sending };
+  }
+
+  test("the first message in an undecided project adds a trust request, before anything is opened", async () => {
+    const { sending, requestItems, state, directory, opened, environmentReads, trustOf, logs } =
+      await undecided();
+    const id = await sending();
+    const [item] = requestItems(id);
+    expect(item).toMatchObject({
+      kind: "request",
+      outcome: "open",
+      details: { kind: "trust", folder: "/srv/api", why: trustWhyText },
+    });
+    expect(item).not.toHaveProperty("trusted");
+    expect(state(id)).toBe("needs-you");
+    expect(directory.get("session", id)?.data.request).toMatchObject({
+      id: item?.request,
+      kind: "trust",
+    });
+    expect(opened).toHaveLength(0);
+    expect(environmentReads.count).toBe(0);
+    expect(trustOf()).toBe("ask");
+    expect(logs).toContain(`Opened the trust ${item?.request} in session ${id}`);
+  });
+
+  test("a project set back to ask while the agent's environment is read is asked again before anything opens", async () => {
+    const reset = { armed: true };
+    const context = await undecided({
+      onEnvironment: () => {
+        if (!reset.armed) return;
+        reset.armed = false;
+        context.projects.setTrust(projectId, "ask");
+      },
+    });
+    const { sending, requestItems, answer, opened, state } = context;
+    const id = await sending();
+    answer(id, true);
+    await tick();
+    expect(opened).toHaveLength(0);
+    expect(state(id)).toBe("needs-you");
+    expect(requestItems(id).map((item) => item.outcome)).toEqual(["answered", "open"]);
+    answer(id, false);
+    await tick();
+    expect(opened).toHaveLength(1);
+    expect(opened[0]?.options.trusted).toBe(false);
+  });
+
+  test("trusting closes the request as answered, trusts the project, and opens the adapter trusted", async () => {
+    const context = await undecided();
+    const { sending, requestItems, answer, state, directory, trustOf, storedTrust, last, logs } =
+      context;
+    const id = await sending();
+    const [item] = requestItems(id);
+    const changes: string[] = [];
+    directory.subscribe(undefined, (change) => {
+      for (const entity of change.entities) changes.push(entity.kind);
+    });
+    expect(answer(id, true)).toEqual({});
+    expect(requestItems(id)[0]).toMatchObject({ outcome: "answered", trusted: true });
+    expect(trustOf()).toBe("trusted");
+    expect(storedTrust()).toBe("trusted");
+    expect(directory.get("project", projectId)?.data.trust).toBe("trusted");
+    expect(state(id)).toBe("working");
+    expect(directory.get("session", id)?.data.request).toBeNull();
+    expect(changes).toEqual(["project", "session"]);
+    expect(logs).toContain(`Set the trust of the project ${projectId} to trusted`);
+    expect(logs).toContain(`Closed the trust ${item?.request} in session ${id} as answered`);
+    await tick();
+    expect(last().options.trusted).toBe(true);
+    expect(last().options.mode).toBe("full-access");
+    expect(last().turns).toEqual(["go"]);
+  });
+
+  test("not trusting sets the project untrusted, records the answer, and opens the adapter untrusted", async () => {
+    const { sending, requestItems, answer, trustOf, storedTrust, last, directory } =
+      await undecided();
+    const id = await sending();
+    answer(id, false);
+    expect(requestItems(id)[0]).toMatchObject({ outcome: "answered", trusted: false });
+    expect(trustOf()).toBe("untrusted");
+    expect(storedTrust()).toBe("untrusted");
+    expect(directory.get("project", projectId)?.data.trust).toBe("untrusted");
+    await tick();
+    expect(last().options.trusted).toBe(false);
+    expect(last().turns).toEqual(["go"]);
+  });
+
+  test("the trust request is the only request, so the turn goes on to settle normally", async () => {
+    const { sending, answer, report, state, items } = await undecided();
+    const id = await sending();
+    answer(id, true);
+    await tick();
+    report({ type: "turn-ended", outcome: "done" });
+    expect(state(id)).toBe("done");
+    expect(items(id).map((item) => item.kind)).toEqual(["user", "request"]);
+  });
+
+  test("a project already trusted or untrusted asks nothing, and opens with that trust", async () => {
+    for (const trust of ["trusted", "untrusted"] as const) {
+      const { running, requestItems, last, opened } = await undecided({ trust });
+      const id = await running();
+      expect(requestItems(id)).toEqual([]);
+      expect(opened).toHaveLength(1);
+      expect(last().options.trusted).toBe(trust === "trusted");
+    }
+  });
+
+  test("two sessions of one project each ask, and one answer closes both in one transaction", async () => {
+    const context = await undecided();
+    const { sending, requestItems, answer, state, directory, trustOf, opened, logs } = context;
+    const a = await sending();
+    const b = await sending();
+    const other = await sending(otherProjectId);
+    for (const id of [a, b, other]) expect(requestItems(id)).toHaveLength(1);
+    expect(opened).toHaveLength(0);
+    const changes: string[] = [];
+    directory.subscribe(undefined, (change) => {
+      for (const entity of change.entities) changes.push(`${entity.kind} ${entity.id}`);
+    });
+    answer(b, true);
+    expect(requestItems(a)[0]).toMatchObject({ outcome: "answered", trusted: true });
+    expect(requestItems(b)[0]).toMatchObject({ outcome: "answered", trusted: true });
+    expect(state(a)).toBe("working");
+    expect(state(b)).toBe("working");
+    expect(trustOf()).toBe("trusted");
+    expect(changes).toEqual([`project ${projectId}`, `session ${a}`, `session ${b}`]);
+    expect(logs.filter((line) => line.startsWith("Set the trust"))).toEqual([
+      `Set the trust of the project ${projectId} to trusted`,
+    ]);
+    await tick();
+    expect(opened.map((record) => [record.options.sessionId, record.options.trusted])).toEqual([
+      [a, true],
+      [b, true],
+    ]);
+    expect(opened.every((record) => record.turns.length === 1)).toBe(true);
+    expect(requestItems(other)[0]).toMatchObject({ outcome: "open" });
+    expect(state(other)).toBe("needs-you");
+    expect(context.projects.get(otherProjectId)?.trust).toBe("ask");
+  });
+
+  test("an answer that cannot be committed is escalated once and thrown, and no request, session or project changes", async () => {
+    const {
+      sending,
+      requestItems,
+      answer,
+      state,
+      trustOf,
+      storedTrust,
+      failed,
+      db,
+      directory,
+      opened,
+    } = await undecided();
+    const a = await sending();
+    const b = await sending();
+    db.exec(
+      "CREATE TEMP TRIGGER refuse BEFORE UPDATE ON projects BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    );
+    const seq = directory.seq;
+    expect(() => answer(a, true)).toThrow("refused");
+    expect(failed).toHaveLength(1);
+    for (const id of [a, b]) {
+      expect(requestItems(id)[0]).toMatchObject({ outcome: "open" });
+      expect(state(id)).toBe("needs-you");
+    }
+    expect(trustOf()).toBe("ask");
+    expect(storedTrust()).toBe("ask");
+    expect(directory.seq).toBe(seq);
+    db.exec("DROP TRIGGER refuse");
+    await tick();
+    expect(opened).toHaveLength(0);
+  });
+
+  test("a stop cancels the request, leaves the project undecided, opens nothing, and the next message asks again", async () => {
+    const {
+      sending,
+      sessions,
+      requestItems,
+      state,
+      items,
+      trustOf,
+      opened,
+      environmentReads,
+      directory,
+    } = await undecided();
+    const id = await sending();
+    await sessions.stop({ session: id });
+    expect(requestItems(id)[0]).toMatchObject({ outcome: "cancelled" });
+    expect(requestItems(id)[0]).not.toHaveProperty("trusted");
+    expect(items(id).at(-1)).toMatchObject({ kind: "turn-end", outcome: "stopped" });
+    expect(state(id)).toBe("stopped");
+    expect(directory.get("session", id)?.data.request).toBeNull();
+    expect(trustOf()).toBe("ask");
+    expect(opened).toHaveLength(0);
+    expect(environmentReads.count).toBe(0);
+    sessions.send({ session: id, text: "again" });
+    await tick();
+    expect(requestItems(id).map((item) => item.outcome)).toEqual(["cancelled", "open"]);
+    expect(state(id)).toBe("needs-you");
+    expect(opened).toHaveLength(0);
+  });
+
+  test("a request a stop cancelled is no longer open to answer", async () => {
+    const { sending, sessions, requestItems } = await undecided();
+    const id = await sending();
+    const [item] = requestItems(id);
+    await sessions.stop({ session: id });
+    expect(
+      refusalOf(() =>
+        sessions.answer({
+          session: id,
+          request: item?.request as string,
+          answer: { kind: "trust", trusted: true },
+        }),
+      ).code,
+    ).toBe("request_closed");
+  });
+
+  test("a request open when the server stops is cancelled at the next start, and the project stays undecided", async () => {
+    const first = await undecided();
+    const id = await first.sending();
+    const [item] = first.requestItems(id);
+    await first.sessions.close();
+    const next = setup({ db: first.db, clock: first.clock });
+    expect(next.state(id)).toBe("stopped");
+    const list = next.items(id);
+    expect(list.find((entry) => entry.kind === "request")).toMatchObject({ outcome: "cancelled" });
+    expect(list.at(-1)).toMatchObject({ kind: "turn-end", outcome: "interrupted" });
+    expect(next.projects.get(projectId)?.trust).toBe("ask");
+    expect(next.logs).toContain(`Closed the trust ${item?.request} in session ${id} as cancelled`);
+  });
+
+  test("the adapter is never given a trust answer", async () => {
+    const { running, report, sessions, last } = setup();
+    const id = await running();
+    report({
+      type: "request",
+      key: "r",
+      details: commandApproval,
+    });
+    const request = sessions
+      .fetch({ session: id })
+      .items.find((entry) => entry.kind === "request") as RequestItem;
+    expect(
+      refusalOf(() =>
+        sessions.answer({
+          session: id,
+          request: request.request,
+          answer: { kind: "trust", trusted: true },
+        }),
+      ),
+    ).toEqual({
+      code: "invalid_params",
+      message: "The answer is for a trust request, and the request is an approval",
+    });
+    await tick();
+    expect(last().answers).toEqual([]);
+  });
+
+  test("an approval's answer to the trust request is refused, and the request stays open", async () => {
+    const { sending, sessions, requestItems, opened } = await undecided();
+    const id = await sending();
+    const [item] = requestItems(id);
+    expect(
+      refusalOf(() =>
+        sessions.answer({
+          session: id,
+          request: item?.request as string,
+          answer: { kind: "approval", choice: "yes" },
+        }),
+      ),
+    ).toEqual({
+      code: "invalid_params",
+      message: "The answer is for an approval, and the request is a trust request",
+    });
+    expect(requestItems(id)[0]).toMatchObject({ outcome: "open" });
+    expect(opened).toHaveLength(0);
+  });
+
+  test("a trust request an adapter reports is dropped, the turn fails, and nothing is asked", async () => {
+    const { running, report, dropped, items, state, last } = setup();
+    const id = await running();
+    report({
+      type: "request",
+      key: "t",
+      details: { kind: "trust", folder: "/srv/api", why: null },
+    });
+    expect(dropped(id)).toEqual([
+      `Dropped an event of session ${id}: a trust request, which only the server asks`,
+    ]);
+    expect(items(id).some((item) => item.kind === "request")).toBe(false);
+    expect(items(id).at(-1)).toMatchObject({
+      outcome: "failed",
+      error: "The agent asked something the server could not show",
+    });
+    expect(state(id)).toBe("error");
+    expect(last().interrupts).toBe(1);
+  });
+
+  test("a project's trust set while a request is open leaves it open, and its answer sets the trust again", async () => {
+    const { sending, sessions, projects, requestItems, answer, state, trustOf, last, opened } =
+      await undecided();
+    const id = await sending();
+    projects.setTrust(projectId, "trusted");
+    sessions.trustChanged(projectId);
+    expect(requestItems(id)[0]).toMatchObject({ outcome: "open" });
+    expect(state(id)).toBe("needs-you");
+    await tick();
+    expect(opened).toHaveLength(0);
+    answer(id, false);
+    expect(trustOf()).toBe("untrusted");
+    await tick();
+    expect(last().options.trusted).toBe(false);
+  });
+
+  test("an answer that changes a trust another session opened with closes that session's adapter session", async () => {
+    const { sending, sessions, projects, answer, report, opened, logs } = await undecided();
+    const a = await sending();
+    projects.setTrust(projectId, "trusted");
+    sessions.trustChanged(projectId);
+    const b = await sending();
+    expect(opened).toHaveLength(1);
+    expect(opened[0]?.options.trusted).toBe(true);
+    report({ type: "turn-ended", outcome: "done" });
+    answer(a, false);
+    expect(opened[0]?.closes).toBe(1);
+    expect(logs).toContain(`Closed the agent of session ${b}: the trust of its project changed`);
+    await tick();
+    expect(opened[1]?.options.trusted).toBe(false);
+  });
+
+  test("an answer that leaves the project's trust as it was changes nothing in the project", async () => {
+    const { sending, projects, answer, directory, logs, last } = await undecided();
+    const id = await sending();
+    projects.setTrust(projectId, "trusted");
+    const seq = directory.seq;
+    answer(id, true);
+    expect(directory.get("project", projectId)?.seq).toBe(seq);
+    expect(directory.seq).toBeGreaterThan(seq);
+    expect(logs.filter((line) => line.startsWith("Set the trust"))).toHaveLength(1);
+    await tick();
+    expect(last().options.trusted).toBe(true);
+  });
+
+  test("a database that cannot be written when the request is added is escalated once", async () => {
+    const { sessions, failed, db, state, opened } = await undecided();
+    const { id } = sessions.start({ project: projectId, agent: "test" }).session;
+    sessions.send({ session: id, text: "go" });
+    db.exec("PRAGMA query_only = ON");
+    await tick();
+    await tick();
+    expect(failed).toHaveLength(1);
+    expect(isStorageError(failed[0])).toBe(true);
+    expect(state(id)).toBe("working");
+    expect(opened).toHaveLength(0);
+  });
+
+  test("a session that has an adapter session open is not asked again", async () => {
+    const { running, requestItems, state } = await undecided({ trust: "trusted" });
+    const id = await running();
+    expect(state(id)).toBe("working");
+    expect(requestItems(id)).toEqual([]);
+  });
+});
+
+describe("a project's trust that changes", () => {
+  const closedLine = (id: string) =>
+    `Closed the agent of session ${id}: the trust of its project changed`;
+
+  function setTrust(context: ReturnType<typeof setup>, project: string, trust: ProjectTrust) {
+    if (context.projects.setTrust(project, trust)) context.sessions.trustChanged(project);
+  }
+
+  test("an idle session's adapter session closes at once, with one line, and the next message opens it untrusted", async () => {
+    const context = setup();
+    const { running, report, opened, logs, clock, sessions } = context;
+    const id = await running();
+    report({ type: "turn-ended", outcome: "done" });
+    expect(opened[0]?.closes).toBe(0);
+    setTrust(context, projectId, "untrusted");
+    expect(opened[0]?.closes).toBe(1);
+    expect(logs.filter((line) => line === closedLine(id))).toHaveLength(1);
+    clock.advance(idleCloseMs * 2);
+    expect(opened[0]?.closes).toBe(1);
+    expect(logs.filter((line) => line.includes("it was idle"))).toEqual([]);
+    sessions.send({ session: id, text: "again" });
+    await tick();
+    expect(opened).toHaveLength(2);
+    expect(opened[0]?.options.trusted).toBe(true);
+    expect(opened[1]?.options.trusted).toBe(false);
+    expect(opened[1]?.turns).toEqual(["again"]);
+  });
+
+  test("a working session's adapter session closes when its turn ends, and no idle timer starts", async () => {
+    const context = setup();
+    const { running, report, opened, logs, clock, state } = context;
+    const id = await running();
+    setTrust(context, projectId, "untrusted");
+    expect(opened[0]?.closes).toBe(0);
+    expect(state(id)).toBe("working");
+    expect(logs.some((line) => line === closedLine(id))).toBe(false);
+    report({ type: "turn-ended", outcome: "done" });
+    expect(opened[0]?.closes).toBe(1);
+    expect(logs.filter((line) => line === closedLine(id))).toHaveLength(1);
+    clock.advance(idleCloseMs * 2);
+    expect(logs.filter((line) => line.includes("it was idle"))).toEqual([]);
+  });
+
+  test("a session waiting on a request closes its adapter session when its turn ends", async () => {
+    const context = setup();
+    const { running, report, opened, sessions } = context;
+    const id = await running();
+    report({
+      type: "request",
+      key: "r",
+      details: commandApproval,
+    });
+    setTrust(context, projectId, "untrusted");
+    expect(opened[0]?.closes).toBe(0);
+    const stopping = sessions.stop({ session: id });
+    report({ type: "turn-ended", outcome: "interrupted" });
+    await stopping;
+    expect(opened[0]?.closes).toBe(1);
+  });
+
+  test("the change applies to one turn only: the next adapter session is closed by the idle timer as usual", async () => {
+    const context = setup();
+    const { running, report, opened, sessions, clock } = context;
+    const id = await running();
+    setTrust(context, projectId, "untrusted");
+    report({ type: "turn-ended", outcome: "done" });
+    sessions.send({ session: id, text: "again" });
+    await tick();
+    expect(opened).toHaveLength(2);
+    context.report({ type: "turn-ended", outcome: "done" });
+    expect(opened[1]?.closes).toBe(0);
+    clock.advance(idleCloseMs);
+    expect(opened[1]?.closes).toBe(1);
+    expect(opened[0]?.closes).toBe(1);
+  });
+
+  test("a session of another project is left alone", async () => {
+    const context = setup();
+    const { sessions, opened, report } = context;
+    const { id } = sessions.start({ project: otherProjectId, agent: "test" }).session;
+    sessions.send({ session: id, text: "go" });
+    await tick();
+    report({ type: "turn-ended", outcome: "done" });
+    setTrust(context, projectId, "untrusted");
+    expect(opened[0]?.closes).toBe(0);
+  });
+
+  test("a session with no adapter session has nothing to close, and logs nothing", async () => {
+    const context = setup();
+    const { sessions, logs } = context;
+    sessions.start({ project: projectId, agent: "test" });
+    const before = logs.length;
+    sessions.trustChanged(projectId);
+    expect(logs).toHaveLength(before);
+  });
+
+  test("a project set to ask is asked about again at the next open", async () => {
+    const context = setup();
+    const { running, report, sessions, opened, state } = context;
+    const id = await running();
+    report({ type: "turn-ended", outcome: "done" });
+    setTrust(context, projectId, "ask");
+    expect(opened[0]?.closes).toBe(1);
+    sessions.send({ session: id, text: "again" });
+    await tick();
+    expect(state(id)).toBe("needs-you");
+    expect(opened).toHaveLength(1);
+  });
+
+  test("an answer that changes the trust closes the working sessions of the project, not the ones it lets go on", async () => {
+    const context = setup({ trust: "ask" });
+    const { sessions, opened, state } = context;
+    const a = context.sessions.start({ project: projectId, agent: "test" }).session.id;
+    sessions.send({ session: a, text: "go" });
+    await tick();
+    const [request] = sessions
+      .fetch({ session: a })
+      .items.filter((item) => item.kind === "request") as Extract<KnownItem, { kind: "request" }>[];
+    sessions.answer({
+      session: a,
+      request: request?.request as string,
+      answer: { kind: "trust", trusted: true },
+    });
+    await tick();
+    expect(opened).toHaveLength(1);
+    expect(opened[0]?.closes).toBe(0);
+    expect(state(a)).toBe("working");
   });
 });

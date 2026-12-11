@@ -1,6 +1,7 @@
 import { maxAgentTextLength, maxAgents, type Agent } from "@whaleshark/protocol";
 import type { AgentAdapter, AgentCheck } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
+import type { AgentModes } from "./agent-modes.ts";
 import { cutString } from "./item-size.ts";
 import { quote } from "./log.ts";
 import type { SessionClock } from "./timeline.ts";
@@ -13,6 +14,7 @@ export const checkTimedOutMessage = `Whaleshark could not check this agent withi
 
 export interface AgentChecksOptions {
   adapters: readonly AgentAdapter[];
+  modes: AgentModes;
   /** Never rejects. */
   environment: () => Promise<AgentEnvironment>;
   cacheMs: number;
@@ -63,6 +65,7 @@ export class AgentChecks {
           state: check.state,
           version: check.version,
           message: "message" in check ? check.message : null,
+          permissionModes: this.#options.modes.offered(adapter.id),
         };
       }),
     );

@@ -6,6 +6,8 @@ import {
   maxProjectNameLength,
   type Project,
   type ProjectEntity,
+  projectTrustSchema,
+  type ProjectTrust,
 } from "@whaleshark/protocol";
 import type { Directory } from "./directory.ts";
 import { quote } from "./log.ts";
@@ -44,7 +46,10 @@ export interface ProjectsOptions {
   log: (line: string) => void;
   /** The most projects this server holds. */
   limit: number;
+  defaultTrust: () => ProjectTrust;
 }
+
+export type StoredProject = Project & { trust: ProjectTrust };
 
 /**
  * The projects: folders on this machine, added by the user, stored in the database and put in the
@@ -53,8 +58,8 @@ export interface ProjectsOptions {
  */
 export class Projects {
   #options: ProjectsOptions;
-  #byId = new Map<string, Project>();
-  #byPath = new Map<string, Project>();
+  #byId = new Map<string, StoredProject>();
+  #byPath = new Map<string, StoredProject>();
 
   constructor(options: ProjectsOptions) {
     this.#options = options;
@@ -68,22 +73,28 @@ export class Projects {
   /** Reads every stored project and puts each in the directory, in the order they were added. */
   load(): void {
     const rows = this.#options.db
-      .prepare("SELECT id, name, path FROM projects ORDER BY rowid")
+      .prepare("SELECT id, name, path, trust FROM projects ORDER BY rowid")
       .all();
     for (const row of rows) {
-      const project = { id: String(row.id), name: String(row.name), path: String(row.path) };
+      const trust = projectTrustSchema.safeParse(row.trust);
+      const project = {
+        id: String(row.id),
+        name: String(row.name),
+        path: String(row.path),
+        trust: trust.success ? trust.data : "ask",
+      } as const;
       this.#remember(project);
       this.#put(project);
     }
   }
 
   /** The project with this id. */
-  get(id: string): Project | undefined {
+  get(id: string): StoredProject | undefined {
     return this.#byId.get(id);
   }
 
   /** The project whose path is this real path. */
-  at(realPath: string): Project | undefined {
+  at(realPath: string): StoredProject | undefined {
     return this.#byPath.get(realPath);
   }
 
@@ -91,7 +102,7 @@ export class Projects {
    * Adds a folder, by its real path, as a project. It is refused when a project has the same path
    * or the server holds its most projects.
    */
-  add(realPath: string): Project {
+  add(realPath: string): StoredProject {
     const existing = this.#byPath.get(realPath);
     if (existing) {
       throw new MethodError(
@@ -106,12 +117,18 @@ export class Projects {
         `The server already holds ${limit} projects, its most, so ${realPath} cannot be added`,
       );
     }
-    const project = { id: randomUUID(), name: projectName(realPath), path: realPath };
+    const project = {
+      id: randomUUID(),
+      name: projectName(realPath),
+      path: realPath,
+      trust: this.#options.defaultTrust(),
+    };
     this.#transaction((db) => {
-      db.prepare("INSERT INTO projects (id, name, path) VALUES (?, ?, ?)").run(
+      db.prepare("INSERT INTO projects (id, name, path, trust) VALUES (?, ?, ?, ?)").run(
         project.id,
         project.name,
         project.path,
+        project.trust,
       );
     });
     this.#remember(project);
@@ -124,7 +141,7 @@ export class Projects {
    * Changes a project's name, which the caller has trimmed and checked. A name equal to the
    * current one changes nothing.
    */
-  rename(id: string, name: string): Project {
+  rename(id: string, name: string): StoredProject {
     const current = this.#byId.get(id);
     if (!current) {
       throw new MethodError(errorCode.notFound, `No project has the id ${quote(id, 200)}`);
@@ -138,6 +155,36 @@ export class Projects {
     this.#put(project);
     this.#options.log(`Renamed the project ${id}`);
     return project;
+  }
+
+  /** Returns whether the trust changed: the trust a project has changes nothing. */
+  setTrust(id: string, trust: ProjectTrust): boolean {
+    const current = this.#byId.get(id);
+    if (!current) {
+      throw new MethodError(errorCode.notFound, `No project has the id ${quote(id, 200)}`);
+    }
+    if (current.trust === trust) return false;
+    this.#transaction(() => this.writeTrust(id, trust));
+    return this.trustStored(id, trust);
+  }
+
+  /** Writes a project's trust. Only the SQL: the caller's transaction commits it. */
+  writeTrust(id: string, trust: ProjectTrust): void {
+    this.#options.db.prepare("UPDATE projects SET trust = ? WHERE id = ?").run(trust, id);
+  }
+
+  /**
+   * Follows a committed `writeTrust` in memory, in the directory and in the log. It returns
+   * whether the trust changed, and does nothing when it did not.
+   */
+  trustStored(id: string, trust: ProjectTrust): boolean {
+    const current = this.#byId.get(id);
+    if (current === undefined || current.trust === trust) return false;
+    const project = { ...current, trust };
+    this.#remember(project);
+    this.#put(project);
+    this.#options.log(`Set the trust of the project ${id} to ${trust}`);
+    return true;
   }
 
   /** Runs a change in one transaction. When it or its commit fails, nothing is kept. */
@@ -157,16 +204,16 @@ export class Projects {
     }
   }
 
-  #remember(project: Project): void {
+  #remember(project: StoredProject): void {
     this.#byId.set(project.id, project);
     this.#byPath.set(project.path, project);
   }
 
-  #put(project: Project): ProjectEntity {
+  #put(project: StoredProject): ProjectEntity {
     return this.#options.directory.put({
       kind: "project",
       id: project.id,
-      data: { name: project.name, path: project.path },
+      data: { name: project.name, path: project.path, trust: project.trust },
     }) as ProjectEntity;
   }
 }

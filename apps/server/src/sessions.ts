@@ -3,14 +3,20 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   errorCode,
   itemContentSchema,
+  maxAgentTextLength,
+  permissionModes,
   requestDetailsSchema,
   type ItemContent,
   type ParsedParams,
+  type PermissionMode,
+  type ProjectTrust,
+  type RequestDetails,
   type Result,
   type Session,
   type SessionState,
 } from "@whaleshark/protocol";
-import type { AdapterEvent, AdapterSession, AgentAdapter } from "./adapter.ts";
+import type { AdapterEvent, AdapterSession, AgentAdapter, ModeSwitch } from "./adapter.ts";
+import { chooseMode, type AgentModes } from "./agent-modes.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { describeExit } from "./agent-process.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
@@ -27,6 +33,7 @@ import {
   unshownRequestText,
   type Closing,
   type OpenRequest,
+  type TrustRequest,
 } from "./requests.ts";
 import {
   inTransaction,
@@ -34,7 +41,7 @@ import {
   type SessionRecord,
   type StoredItem,
 } from "./session-store.ts";
-import { fitContent } from "./item-size.ts";
+import { cutString, fitContent } from "./item-size.ts";
 import { closed, systemSessionClock, Timeline, type SessionClock } from "./timeline.ts";
 import { TimelineFeed, type TimelineListener } from "./timeline-feed.ts";
 
@@ -77,6 +84,11 @@ function settlement(outcome: TurnOutcome): { turnEnd?: ItemContent; state: Sessi
 
 export const idleCloseMs = 15 * 60_000;
 
+export const modeSwitchMs = 10_000;
+
+export const trustWhyText =
+  "Trusting this folder lets an agent that starts here run the folder's own agent settings, hooks and MCP servers.";
+
 const maxReferenceLength = 1024;
 
 export const conversationGoneText =
@@ -93,6 +105,14 @@ export function unexpectedExit(exit: { code: number | null; signal: string | nul
   return `The agent stopped unexpectedly with ${describeExit(exit)}`;
 }
 
+export interface SessionsProjects {
+  get(id: string): { path: string; trust: ProjectTrust } | undefined;
+  /** Only the SQL: the caller's transaction commits it. */
+  writeTrust(id: string, trust: ProjectTrust): void;
+  /** Follows a committed `writeTrust`. It returns whether the trust changed. */
+  trustStored(id: string, trust: ProjectTrust): boolean;
+}
+
 export interface SessionsOptions {
   db: DatabaseSync;
   directory: Directory;
@@ -100,8 +120,9 @@ export interface SessionsOptions {
   adapters: readonly AgentAdapter[];
   /** The most sessions this server holds. */
   limit: number;
-  /** The folder of a project, by its id, or undefined when no project has the id. */
-  projectFolder: (id: string) => string | undefined;
+  projects: SessionsProjects;
+  modes: AgentModes;
+  defaultMode: () => PermissionMode;
   log: (line: string) => void;
   rawLog: RawLogWriter;
   /** The environment an agent's process starts with. It never rejects. */
@@ -124,6 +145,19 @@ interface Turn {
   requestKeys: Set<string>;
 }
 
+const trustChangedReason = "the trust of its project changed";
+
+function modeNotOffered(agent: string, mode: PermissionMode): string {
+  return `The agent ${quote(agent, 64)} does not offer the mode ${mode}`;
+}
+
+interface WrittenRequest {
+  id: string;
+  seq: number;
+  at: number;
+  next: SessionRecord;
+}
+
 /** A session as the server holds it while it runs. */
 interface Live {
   record: SessionRecord;
@@ -141,6 +175,8 @@ interface Live {
   drops: number;
   referenceReported: boolean;
   idleTimer?: unknown;
+  switching: boolean;
+  closeAfterTurn: boolean;
 }
 
 /**
@@ -213,14 +249,18 @@ export class Sessions {
     }
   }
 
-  checkStart(params: ParsedParams<"sessions.start">): AgentAdapter {
-    if (this.#options.projectFolder(params.project) === undefined) {
+  checkStart(params: ParsedParams<"sessions.start">): {
+    adapter: AgentAdapter;
+    mode: PermissionMode;
+  } {
+    if (this.#options.projects.get(params.project) === undefined) {
       throw new MethodError(
         errorCode.notFound,
         `No project has the id ${quote(params.project, 200)}`,
       );
     }
     const adapter = this.#adapter(params.agent);
+    const mode = this.#startMode(params.agent, params.mode);
     const { limit } = this.#options;
     if (this.#sessions.size >= limit) {
       throw new MethodError(
@@ -228,12 +268,12 @@ export class Sessions {
         `The server already holds ${limit} sessions, its most, so no session can be started`,
       );
     }
-    return adapter;
+    return { adapter, mode };
   }
 
   /** Starts a session in a project with an agent. It starts no process. */
   start(params: ParsedParams<"sessions.start">): Result<"sessions.start"> {
-    this.checkStart(params);
+    const { mode } = this.checkStart(params);
     const now = this.#clock.now();
     const record: SessionRecord = {
       id: randomUUID(),
@@ -245,6 +285,7 @@ export class Sessions {
       lastActivity: now,
       seq: 0,
       reference: undefined,
+      mode,
     };
     inTransaction(this.#options.db, () => this.#store.insertSession(record));
     const live = this.#live(record);
@@ -255,6 +296,53 @@ export class Sessions {
       `Started the session ${record.id} in the project ${record.project} with the agent ${record.agent}`,
     );
     return { session: session(record, undefined) };
+  }
+
+  /**
+   * Switches a session's mode to one its agent offers. With an adapter session open, the adapter
+   * switches its agent first, within 10 seconds, and only a switch it reports is stored. With
+   * none open, the mode is stored at once, and the next open uses it. A refusal narrows the
+   * agent's modes. One switch of a session runs at a time.
+   */
+  async setMode(params: ParsedParams<"sessions.setMode">): Promise<Result<"sessions.setMode">> {
+    const live = this.#get(params.session);
+    const { agent } = live.record;
+    if (!this.#options.modes.offers(agent, params.mode)) {
+      throw new MethodError(errorCode.modeUnavailable, modeNotOffered(agent, params.mode));
+    }
+    if (live.switching) {
+      throw new MethodError(
+        errorCode.sessionBusy,
+        "The session is switching its mode, so it cannot switch it again yet",
+      );
+    }
+    live.switching = true;
+    try {
+      if (live.opening) await live.opening;
+      const adapter = live.adapter;
+      if (adapter === undefined) {
+        this.#storeMode(live, params.mode);
+        return {};
+      }
+      const result = await this.#switch(adapter, params.mode);
+      if (result === "timed-out") {
+        throw new MethodError(
+          errorCode.timedOut,
+          `The agent did not switch to the mode ${params.mode} within ${modeSwitchMs / 1000} seconds`,
+        );
+      }
+      if (result.outcome === "refused") {
+        this.#options.modes.narrow(agent, params.mode, result.text);
+        throw new MethodError(
+          errorCode.modeUnavailable,
+          cutString(result.text, maxAgentTextLength),
+        );
+      }
+      this.#storeMode(live, params.mode);
+      return {};
+    } finally {
+      live.switching = false;
+    }
   }
 
   /**
@@ -339,10 +427,16 @@ export class Sessions {
     }
     const closing = closingOf(request.form, params.answer);
     if (typeof closing === "string") throw new MethodError(errorCode.invalidParams, closing);
+    if ("trusted" in closing) {
+      this.#answerTrust(live, closing.trusted);
+      return {};
+    }
     this.#closeRequests(live, turn, [request], closing);
+    const key = request.kind === "trust" ? undefined : request.key;
     queueMicrotask(() => {
+      if (key === undefined) return;
       try {
-        live.adapter?.answer(request.key, params.answer);
+        live.adapter?.answer(key, params.answer);
       } catch (error) {
         this.#options.log(
           `Cannot hand the answer to request ${request.id} of session ${live.record.id} to its agent: ${describe(error)}`,
@@ -362,6 +456,20 @@ export class Sessions {
       ),
       older: page.older,
     };
+  }
+
+  /**
+   * Makes the sessions of a project whose trust changed open their agents again with the new
+   * trust: an adapter session that is open and has no turn closes at once, and one whose turn
+   * runs closes when the turn ends. The next message resumes the conversation.
+   */
+  trustChanged(projectId: string): void {
+    for (const live of this.#sessions.values()) {
+      if (live.record.project !== projectId) continue;
+      if (live.adapter === undefined && live.opening === undefined) continue;
+      if (live.turn === undefined) this.#closeAgent(live, trustChangedReason);
+      else live.closeAfterTurn = true;
+    }
   }
 
   /** Fails with `not_found` when no session has the id. */
@@ -418,13 +526,26 @@ export class Sessions {
       fail: this.#escalate,
       publish: (batch) => feed.publish(batch),
     });
-    return { record, timeline, feed, generation: 0, drops: 0, referenceReported: false };
+    return {
+      record,
+      timeline,
+      feed,
+      generation: 0,
+      drops: 0,
+      referenceReported: false,
+      switching: false,
+      closeAfterTurn: false,
+    };
   }
 
   #get(id: string): Live {
     const live = this.#sessions.get(id);
     if (!live) throw new MethodError(errorCode.notFound, `No session has the id ${quote(id, 200)}`);
     return live;
+  }
+
+  #projectOf(live: Live): { path: string; trust: ProjectTrust } | undefined {
+    return this.#options.projects.get(live.record.project);
   }
 
   #adapter(agent: string): AgentAdapter {
@@ -438,25 +559,74 @@ export class Sessions {
     return adapter;
   }
 
+  #startMode(agent: string, requested: PermissionMode | undefined): PermissionMode {
+    const { modes, defaultMode } = this.#options;
+    if (requested !== undefined) {
+      if (!modes.offers(agent, requested)) {
+        throw new MethodError(errorCode.modeUnavailable, modeNotOffered(agent, requested));
+      }
+      return requested;
+    }
+    const mode = chooseMode(
+      modes.offered(agent).map((offer) => offer.mode),
+      defaultMode(),
+    );
+    if (mode === undefined) {
+      throw new MethodError(
+        errorCode.modeUnavailable,
+        `The agent ${quote(agent, 64)} offers no permission mode now`,
+      );
+    }
+    return mode;
+  }
+
+  #switch(adapter: AdapterSession, mode: PermissionMode): Promise<ModeSwitch | "timed-out"> {
+    return new Promise((resolve, reject) => {
+      const timer = this.#clock.setTimeout(() => resolve("timed-out"), modeSwitchMs);
+      adapter.setMode(mode).then(
+        (result) => {
+          this.#clock.clearTimeout(timer);
+          resolve(result);
+        },
+        (error: unknown) => {
+          this.#clock.clearTimeout(timer);
+          reject(error);
+        },
+      );
+    });
+  }
+
+  #storeMode(live: Live, mode: PermissionMode): void {
+    inTransaction(this.#options.db, () => this.#store.setMode(live.record.id, mode));
+    live.record = { ...live.record, mode };
+    this.#put(live);
+    this.#options.log(`Set the mode of session ${live.record.id} to ${mode}`);
+  }
+
   /**
    * Opens the adapter session if none is open, then starts the turn. What the adapter throws
    * settles the turn as failed; what the settling throws, such as a database error, is escalated.
    */
   async #begin(live: Live, turn: Turn, adapter: AgentAdapter, text: string): Promise<void> {
+    if (live.adapter === undefined && !(await this.#decided(live, turn))) return;
     let outcome: TurnOutcome | undefined;
     try {
       let opened = live.adapter;
       if (opened === undefined) {
         const generation = ++live.generation;
         live.referenceReported = false;
-        const folder = this.#options.projectFolder(live.record.project);
-        if (folder === undefined) throw new Error("The session's project no longer exists");
         const { id } = live.record;
         const env = await this.#options.environment();
         if (this.#closed || generation !== live.generation) return;
+        if (!(await this.#decided(live, turn))) return;
+        if (this.#closed || generation !== live.generation) return;
+        const project = this.#projectOf(live);
+        if (project === undefined) throw new Error("The session's project no longer exists");
         const opening = adapter.open({
           sessionId: id,
-          folder,
+          folder: project.path,
+          mode: live.record.mode,
+          trusted: project.trust === "trusted",
           reference: live.record.reference,
           report: (event) => this.#report(live, generation, event),
           drop: (reason) => {
@@ -538,6 +708,16 @@ export class Sessions {
         return this.#openRequest(live, event.key, event.details);
       case "request-withdrawn":
         return this.#withdraw(live, event.key);
+      case "mode-refused": {
+        if (
+          !(permissionModes as readonly string[]).includes(event.mode) ||
+          typeof event.text !== "string"
+        ) {
+          return this.#drop(live, "a refused mode that cannot be read");
+        }
+        this.#options.modes.narrow(live.record.agent, event.mode, event.text);
+        return;
+      }
       case "conversation-gone": {
         const { adapter } = live;
         this.#cancelIdle(live);
@@ -580,13 +760,15 @@ export class Sessions {
     const turn = live.turn;
     if (turn === undefined) return this.#drop(live, "a request while no turn runs");
     if (turn.stop) return this.#drop(live, "a request while the turn stops");
-    const details = requestDetailsSchema.safeParse(reported);
+    const parsed = requestDetailsSchema.safeParse(reported);
+    const details = parsed.success && parsed.data.kind !== "trust" ? parsed.data : undefined;
     let reason: string | undefined;
     if (typeof key !== "string" || key.length === 0 || key.length > maxRequestKeyLength) {
       reason = `a request with no key of 1 to ${maxRequestKeyLength} characters`;
     } else if (turn.requestKeys.has(key)) reason = "a request with a key already used";
-    else if (!details.success) reason = "a request whose details fail their schema";
-    if (reason !== undefined || typeof key !== "string" || !details.success) {
+    else if (!parsed.success) reason = "a request whose details fail their schema";
+    else if (details === undefined) reason = "a trust request, which only the server asks";
+    if (reason !== undefined || typeof key !== "string" || details === undefined) {
       this.#drop(live, reason ?? "a request that cannot be shown");
       return this.#failTurn(live, turn, unshownRequestText);
     }
@@ -597,34 +779,82 @@ export class Sessions {
       );
       return this.#failTurn(live, turn, tooManyRequestsText);
     }
-    const id = randomUUID();
-    const now = this.#clock.now();
-    const next: SessionRecord = { ...live.record, state: "needs-you" };
-    let seq = 0;
+    let written: WrittenRequest;
     try {
-      live.timeline.commit(() => {
-        seq = live.timeline.addNow(
-          id,
-          { kind: "request", request: id, details: details.data, outcome: "open" },
-          now,
-        ).seq;
-        next.seq = live.timeline.seq;
-        this.#store.updateSession(next);
-      });
+      written = this.#writeRequest(live, details);
     } catch {
       return this.#failTurn(live, turn, unshownRequestText);
     }
-    const kind = details.data.kind;
-    turn.requests.set(id, { id, key, kind, seq, at: now, form: answerForm(details.data) });
+    const { next, ...base } = written;
+    this.#registerRequest(
+      live,
+      turn,
+      { ...base, kind: details.kind, key, form: answerForm(details) },
+      next,
+    );
+  }
+
+  async #decided(live: Live, turn: Turn): Promise<boolean> {
+    while (this.#projectOf(live)?.trust === "ask") {
+      const trusted = await this.#askTrust(live, turn);
+      if (this.#closed || live.turn !== turn) return false;
+      if (trusted === undefined) {
+        this.#guard(() => this.#settle(live, { kind: "stopped" }));
+        return false;
+      }
+    }
+    return true;
+  }
+
+  #askTrust(live: Live, turn: Turn): Promise<boolean | undefined> {
+    const project = this.#projectOf(live);
+    if (project === undefined) return Promise.resolve(undefined);
+    return new Promise((settle) => {
+      const written = this.#writeRequest(live, {
+        kind: "trust",
+        folder: project.path,
+        why: trustWhyText,
+      });
+      const { next, ...base } = written;
+      this.#registerRequest(
+        live,
+        turn,
+        { ...base, kind: "trust", settle, form: { kind: "trust" } },
+        next,
+      );
+    });
+  }
+
+  #writeRequest(live: Live, details: RequestDetails): WrittenRequest {
+    const id = randomUUID();
+    const at = this.#clock.now();
+    const next: SessionRecord = { ...live.record, state: "needs-you" };
+    let seq = 0;
+    live.timeline.commit(() => {
+      seq = live.timeline.addNow(
+        id,
+        { kind: "request", request: id, details, outcome: "open" },
+        at,
+      ).seq;
+      next.seq = live.timeline.seq;
+      this.#store.updateSession(next);
+    });
+    return { id, seq, at, next };
+  }
+
+  #registerRequest(live: Live, turn: Turn, request: OpenRequest, next: SessionRecord): void {
+    turn.requests.set(request.id, request);
     live.record = next;
     this.#put(live);
-    this.#options.log(`Opened the ${kind} ${id} in session ${live.record.id}`);
+    this.#options.log(`Opened the ${request.kind} ${request.id} in session ${live.record.id}`);
   }
 
   #withdraw(live: Live, key: unknown): void {
     const turn = live.turn;
     if (turn === undefined) return this.#drop(live, "a withdrawal while no turn runs");
-    const request = [...turn.requests.values()].find((open) => open.key === key);
+    const request = [...turn.requests.values()].find(
+      (open) => open.kind !== "trust" && open.key === key,
+    );
     if (request === undefined) {
       return this.#drop(
         live,
@@ -650,7 +880,42 @@ export class Sessions {
     this.#put(live);
     for (const request of requests) {
       this.#logClosed(live.record.id, request.id, request.kind, closing.outcome);
+      if (request.kind === "trust") request.settle(undefined);
     }
+  }
+
+  #answerTrust(live: Live, trusted: boolean): void {
+    const projectId = live.record.project;
+    const trust: ProjectTrust = trusted ? "trusted" : "untrusted";
+    const answered: { live: Live; turn: Turn; request: TrustRequest; next: SessionRecord }[] = [];
+    for (const other of this.#sessions.values()) {
+      if (other.record.project !== projectId || other.turn === undefined) continue;
+      const requests = [...other.turn.requests.values()];
+      const request = requests.find((open) => open.kind === "trust");
+      if (request?.kind !== "trust") continue;
+      const state = requests.length > 1 ? "needs-you" : "working";
+      answered.push({ live: other, turn: other.turn, request, next: { ...other.record, state } });
+    }
+    const now = this.#clock.now();
+    Timeline.commitAll(
+      answered.map((entry) => entry.live.timeline),
+      () => {
+        for (const { live: other, request, next } of answered) {
+          this.#writeClosed(other, request, { outcome: "answered", trusted }, now);
+          next.seq = other.timeline.seq;
+          this.#store.updateSession(next);
+        }
+        this.#options.projects.writeTrust(projectId, trust);
+      },
+    );
+    if (this.#options.projects.trustStored(projectId, trust)) this.trustChanged(projectId);
+    for (const { live: other, turn, request, next } of answered) {
+      turn.requests.delete(request.id);
+      other.record = next;
+      this.#put(other);
+      this.#logClosed(other.record.id, request.id, request.kind, "answered");
+    }
+    for (const { request } of answered) request.settle(trusted);
   }
 
   #writeClosed(live: Live, request: OpenRequest, closing: Closing, now: number): void {
@@ -769,7 +1034,7 @@ export class Sessions {
   #startIdle(live: Live): void {
     this.#cancelIdle(live);
     live.idleTimer = this.#clock.setTimeout(
-      () => this.#guard(() => this.#closeIdle(live)),
+      () => this.#guard(() => this.#closeAgent(live, "it was idle after its turn ended")),
       this.#options.idleCloseMs,
     );
   }
@@ -780,13 +1045,11 @@ export class Sessions {
     live.idleTimer = undefined;
   }
 
-  #closeIdle(live: Live): void {
-    live.idleTimer = undefined;
+  #closeAgent(live: Live, reason: string): void {
+    this.#cancelIdle(live);
     const adapter = live.adapter;
     if (this.#closed || adapter === undefined) return;
-    this.#options.log(
-      `Closed the agent of session ${live.record.id}: it was idle after its turn ended`,
-    );
+    this.#options.log(`Closed the agent of session ${live.record.id}: ${reason}`);
     live.adapter = undefined;
     live.generation++;
     void adapter.close();
@@ -837,7 +1100,12 @@ export class Sessions {
     for (const request of requests) {
       this.#logClosed(live.record.id, request.id, request.kind, "cancelled");
     }
-    if (live.adapter !== undefined && !this.#closed) this.#startIdle(live);
+    const closeForTrust = live.closeAfterTurn;
+    live.closeAfterTurn = false;
+    if (live.adapter !== undefined && !this.#closed) {
+      if (closeForTrust) this.#closeAgent(live, trustChangedReason);
+      else this.#startIdle(live);
+    }
     turn.stop?.resolve();
   }
 
@@ -859,6 +1127,7 @@ function session(record: SessionRecord, oldest: OpenRequest | undefined): Sessio
       state: record.state,
       created: record.created,
       lastActivity: record.lastActivity,
+      mode: record.mode,
       request:
         oldest === undefined
           ? null

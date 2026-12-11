@@ -3,17 +3,23 @@ import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Answer } from "@whaleshark/protocol";
-import { deafScripts, scriptName, scripts, type Player } from "./fake-scripts.ts";
+import { deafScripts, fakeModes, scriptName, scripts, type Player } from "./fake-scripts.ts";
 
 /*
   The scripted fake agent: a program its adapter starts as a child process, as a real agent's
   adapter starts its agent. It reads one command per line on stdin, as JSON: `turn`, with the
-  user's text; `interrupt`; and `answer`, with a request's key and a person's answer. It writes
-  one event per line on stdout, as JSON, in the shape of the adapter interface's events. It ends when its input closes, so it never outlives the server.
-  Its arguments are the session's id and, when it was opened with one, the reference.
+  user's text; `interrupt`; `answer`, with a request's key and a person's answer; and `mode`, with
+  the mode to switch to. It writes one event per line on stdout, as JSON, in the shape of the
+  adapter interface's events, and one `mode-reply` line for each `mode` command. It ends when its
+  input closes, so it never outlives the server.
+  Its arguments are the session's id, the mode it opens in, `trusted` or `untrusted`, and, when it
+  was opened with one, the reference.
 */
 
-const [sessionId = "", reference] = process.argv.slice(2);
+const [sessionId = "", openedMode = "full-access", trust = "trusted", reference] =
+  process.argv.slice(2);
+const opened = { mode: openedMode, trusted: trust === "trusted" };
+let mode = openedMode;
 
 let keys = 0;
 let started = false;
@@ -52,6 +58,8 @@ async function play(text: string): Promise<void> {
         waiting.set(key, resolve);
       }),
     reference,
+    opened,
+    mode: () => mode,
   };
   try {
     if (!started) {
@@ -84,7 +92,13 @@ async function play(text: string): Promise<void> {
 
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
 input.on("line", (line) => {
-  let command: { type?: unknown; text?: unknown; key?: unknown; answer?: unknown };
+  let command: {
+    type?: unknown;
+    text?: unknown;
+    key?: unknown;
+    answer?: unknown;
+    mode?: unknown;
+  };
   try {
     command = JSON.parse(line) as typeof command;
   } catch {
@@ -94,6 +108,10 @@ input.on("line", (line) => {
     void play(command.text);
   } else if (command.type === "interrupt" && running !== undefined && !running.deaf) {
     running.controller.abort();
+  } else if (command.type === "mode" && typeof command.mode === "string") {
+    const switched = (fakeModes as readonly string[]).includes(command.mode);
+    if (switched) mode = command.mode;
+    void emit({ type: "mode-reply", mode: command.mode, switched });
   } else if (command.type === "answer" && typeof command.key === "string") {
     const resolve = waiting.get(command.key);
     waiting.delete(command.key);

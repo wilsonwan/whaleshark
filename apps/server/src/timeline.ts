@@ -256,15 +256,29 @@ export class Timeline {
    * thrown.
    */
   commit(change: () => void): void {
+    Timeline.commitAll([this], change);
+  }
+
+  /**
+   * Runs a change that writes to several timelines in one transaction and, once it committed,
+   * publishes what it wrote to each. When it fails, nothing is published, each timeline discards
+   * what it wrote, and the error is escalated once as well as thrown. The timelines share one
+   * database.
+   */
+  static commitAll(timelines: readonly Timeline[], change: () => void): void {
+    const [first] = timelines;
+    if (first === undefined) return;
     try {
-      inTransaction(this.#options.store.db, change);
+      inTransaction(first.#options.store.db, change);
     } catch (error) {
-      this.#unpublished = [];
-      this.#failed = true;
-      this.#options.fail(error);
+      for (const timeline of timelines) {
+        timeline.#unpublished = [];
+        timeline.#failed = true;
+      }
+      first.#options.fail(error);
       throw error;
     }
-    this.#publish();
+    for (const timeline of timelines) timeline.#publish();
   }
 
   /** Commits the waiting versions, but holds back a large item's version within its second. */
