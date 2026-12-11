@@ -2,7 +2,7 @@ import { errorCode, type MethodName, type Result } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
 import type { RequestOutcome } from "../desktop/server";
 import { appFailures } from "../sessions/project-actions";
-import { connectedState, fakeServer, socket } from "../test/server";
+import { connectedState, fakeServer, onLocal } from "../test/server";
 import { createGitServerSource, gitWriteTimeoutsMs, noGitSupport } from "./server-source";
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -203,7 +203,7 @@ describe("failures", () => {
   );
 
   test("a request is sent whatever the connection says, and the bridge answers", async () => {
-    const fake = fakeServer({ state: "not-running", connectedBefore: false, socket });
+    const fake = fakeServer({ state: "not-running", connectedBefore: false, ...onLocal });
     const source = createGitServerSource(fake.server);
     await flush();
     expect(source.connection()).toBeNull();
@@ -219,14 +219,14 @@ describe("failures", () => {
 
 describe("the connection", () => {
   test("is the connection number while connected, whatever the features, and null otherwise", async () => {
-    const fake = fakeServer({ state: "connecting", socket });
+    const fake = fakeServer({ state: "connecting", ...onLocal });
     const source = createGitServerSource(fake.server);
     expect(source.sample).toBe(false);
     await flush();
     expect(source.connection()).toBeNull();
     fake.setState(connectedState(3, "0.0.0", ["dictation"]));
     expect(source.connection()).toBe(3);
-    fake.setState({ state: "not-running", connectedBefore: true, socket });
+    fake.setState({ state: "not-running", connectedBefore: true, ...onLocal });
     expect(source.connection()).toBeNull();
     fake.setState(connectedState(4));
     expect(source.connection()).toBe(4);
@@ -243,7 +243,7 @@ describe("the connection", () => {
     const stop = source.subscribeConnection(listener);
     fake.setState(connectedState(1, "0.0.1"));
     expect(listener).not.toHaveBeenCalled();
-    fake.setState({ state: "connecting", socket });
+    fake.setState({ state: "connecting", ...onLocal });
     expect(listener).toHaveBeenCalledTimes(1);
     fake.setState(connectedState(2));
     expect(listener).toHaveBeenCalledTimes(2);

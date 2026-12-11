@@ -34,10 +34,11 @@ import { appFailures, checkName, checkPath, failed, ok, type Outcome } from "./p
 import { requestDetails, timelineItem } from "./server-items";
 
 /*
-  The source the desktop app uses: the server on this computer, reached through the desktop
-  interface's `server` part. It subscribes to the directory on each connection, keeps it with a
-  cursor across reconnects, and keeps what it holds while the connection is down. It keeps the
-  machine, the projects and the sessions, and reports each change as whole entities.
+  The source the desktop app uses: the server of the chosen machine, reached through the
+  desktop interface's `server` part. It subscribes to the directory on each connection, keeps it
+  with a cursor across reconnects, and keeps what it holds while the connection is down. It
+  keeps the machine, the projects and the sessions, and reports each change as whole entities.
+  When the chosen machine changes it starts over, as after a reload.
 */
 
 /** Why the session row actions fail: the server cannot do them yet. */
@@ -121,7 +122,9 @@ interface Follow {
 }
 
 export function createServerSource(server: DesktopServer): ServerSource {
-  let state: ServerState = { state: "connecting", socket: "" };
+  let state: ServerState = { state: "connecting", socket: "", machine: "local" };
+  /** The machine of the newest state. A state of another machine starts the source over. */
+  let machine: string | undefined;
   /** The connection the source subscribed on, while the state is connected. */
   let connection: number | undefined;
   let cursor: Cursor | undefined;
@@ -274,7 +277,39 @@ export function createServerSource(server: DesktopServer): ServerSource {
     clearTimeout(follow.retryTimer);
   }
 
+  /**
+    Forgets everything the previous machine gave, as after a reload, and reports it removed. The
+    source then holds no data until the new machine's directory arrives.
+  */
+  function startOver() {
+    const before = { projects, sessions, settings };
+    // The new machine's first connection may have the number of the old one's last.
+    connection = undefined;
+    cursor = undefined;
+    machines = new Map();
+    projects = new Map();
+    sessions = new Map();
+    settings = null;
+    details.clear();
+    for (const follow of follows.values()) {
+      stopFollowing(follow);
+      follow.cursor = undefined;
+    }
+    if (data === undefined) return;
+    data = undefined;
+    const change: SourceChange = {
+      projects: [],
+      sessions: [],
+      ...(before.settings !== null && { settings: null }),
+      removedProjects: [...before.projects.keys()],
+      removedSessions: [...before.sessions.keys()],
+    };
+    for (const listener of dataListeners) listener(change);
+  }
+
   function applyState(next: ServerState) {
+    if (machine !== undefined && next.machine !== machine) startOver();
+    machine = next.machine;
     state = next;
     if (next.state === "connected") {
       if (next.connection !== connection) {

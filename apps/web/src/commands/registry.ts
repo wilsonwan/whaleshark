@@ -12,6 +12,8 @@ import {
   showGitFiles,
 } from "../git/commands";
 import { canGoBack, canGoForward, goBack, goForward, showView } from "../history/history";
+import { pickerAvailable } from "../machines/current";
+import { openPicker } from "../machines/picker";
 import { newSessionKey } from "../new-session/memory";
 import { getAppearance, setAppearance } from "../theme/appearance";
 import { toggleBottom, toggleSidebar, toggleTools } from "../layout/layout";
@@ -89,6 +91,14 @@ export const commands: readonly Command[] = [
       focusComposer(newSessionKey);
     },
     focusAfter: () => composerOf(newSessionKey),
+  },
+  {
+    id: "machine.switch",
+    title: "Switch machine…",
+    words: ["machine", "computer", "connection", "server", "ssh", "remote", "choose", "picker"],
+    shortcut: "Ctrl+Shift+M",
+    available: pickerAvailable,
+    run: openPicker,
   },
   {
     id: "layout.sidebar",

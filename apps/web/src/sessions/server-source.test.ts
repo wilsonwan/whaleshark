@@ -2,7 +2,7 @@ import { describe, expect, test, vi } from "vite-plus/test";
 import { itemExamples, timelineItemSchema, type Entity } from "@whaleshark/protocol";
 import { requestClosedText } from "../requests/model";
 import type { RequestOutcome } from "../desktop/server";
-import { connectedState, fakeServer, machine, socket } from "../test/server";
+import { connectedState, fakeServer, machine, onLocal } from "../test/server";
 import { chooseSource } from "./choose";
 import { createMockSource } from "./mock";
 import { appFailures, nameRule, pathRule } from "./project-actions";
@@ -55,7 +55,7 @@ describe("subscribing", () => {
     const { fake, source } = await connected();
     fake.subscribed(1, { epoch: "e1", seq: 1, reset: true, entities: [machine("old", 1, "a")] });
     await flush();
-    fake.setState({ state: "not-running", connectedBefore: true, socket });
+    fake.setState({ state: "not-running", connectedBefore: true, ...onLocal });
     fake.setState(connectedState(2));
     expect(fake.requests[0]).toMatchObject({ params: { cursor: { epoch: "e1", seq: 1 } } });
     fake.subscribed(2, { epoch: "e2", seq: 1, reset: true, entities: [machine("new", 1, "b")] });
@@ -217,7 +217,7 @@ describe("the connection", () => {
     const { fake, source } = await connected();
     fake.subscribed(1, { epoch: "e1", seq: 2, reset: true, entities: [machine("forge", 2)] });
     await flush();
-    fake.setState({ state: "not-running", connectedBefore: true, socket });
+    fake.setState({ state: "not-running", connectedBefore: true, ...onLocal });
     expect(source.getState()).toEqual({ projects: [], sessions: [], settings: null });
     expect(source.cursor).toEqual({ epoch: "e1", seq: 2 });
     expect(source.getConnection()).toMatchObject({ machine: "forge", live: false });
@@ -229,7 +229,7 @@ describe("the connection", () => {
   });
 
   test("a state change reported while the first read is on its way wins", async () => {
-    const fake = fakeServer({ state: "not-running", connectedBefore: false, socket });
+    const fake = fakeServer({ state: "not-running", connectedBefore: false, ...onLocal });
     const source = createServerSource(fake.server);
     fake.setState(connectedState(1));
     await flush();

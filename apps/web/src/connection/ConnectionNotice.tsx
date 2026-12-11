@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
+import { useNoticeMachine } from "../machines/context";
 import { useConnection, useSource } from "../sessions/data";
 import { Button } from "../ui/Button";
-import { sideToUpdate } from "./status";
+import { noticeText, sideToUpdate } from "./status";
 
 function TryAgain() {
   const source = useSource();
@@ -31,21 +32,24 @@ function Notice({ title, children }: { title: string; children?: ReactNode }) {
 */
 export function ConnectionNotice() {
   const status = useConnection();
+  const machine = useNoticeMachine(status.source === "server" ? status.state : undefined);
   if (status.source !== "server") return null;
   const { state } = status;
+  const text = noticeText(state, machine, status.tooOld);
+  if (!text) return null;
+  const { title } = text;
   switch (state.state) {
     case "connecting":
       return null;
     case "connected":
-      if (!status.tooOld) return null;
       return (
-        <Notice title="The server on this computer is too old for this app. Update the server.">
+        <Notice title={title}>
           <p className="text-muted">Server version {state.server.version}</p>
         </Notice>
       );
     case "not-running":
       return (
-        <Notice title="No Whaleshark server is running on this computer.">
+        <Notice title={title}>
           <p className="text-muted">
             The app connects when the server starts. A server that is updating its database also
             refuses connections until it finishes.
@@ -55,14 +59,14 @@ export function ConnectionNotice() {
       );
     case "unavailable":
       return (
-        <Notice title="Cannot reach the server.">
-          <p className="text-muted [overflow-wrap:anywhere]">{state.message}</p>
+        <Notice title={title}>
+          <p className="text-muted [overflow-wrap:anywhere] whitespace-pre-line">{state.message}</p>
           <TryAgain />
         </Notice>
       );
     case "incompatible":
       return (
-        <Notice title="This app and the server cannot work together.">
+        <Notice title={title}>
           <p className="text-primary">
             {sideToUpdate(state.serverProtocol, state.appProtocol) === "server"
               ? "Update the server"
@@ -72,6 +76,21 @@ export function ConnectionNotice() {
             The server speaks protocol {state.serverProtocol}, and this app speaks protocol{" "}
             {state.appProtocol}. Server version {state.server.version}.
           </p>
+          <TryAgain />
+        </Notice>
+      );
+    case "needs-person":
+      return (
+        <Notice title={title}>
+          <p className="text-muted [overflow-wrap:anywhere] whitespace-pre-line">{state.message}</p>
+          <p className="text-muted">{text.advice}</p>
+          <TryAgain />
+        </Notice>
+      );
+    case "not-installed":
+      return (
+        <Notice title={title}>
+          <p className="text-muted">{text.advice}</p>
           <TryAgain />
         </Notice>
       );

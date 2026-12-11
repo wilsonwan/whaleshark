@@ -21,7 +21,13 @@ export interface ServerApp {
   version: string;
 }
 
-/** The main process's connection state. Every state carries the socket's path for people. */
+/** Why a machine needs the person: the sign-in was refused, or its host key is not trusted. */
+export type NeedsPersonReason = "auth" | "host-key-unknown" | "host-key-changed";
+
+/**
+  The main process's connection state. Every state carries the socket's path for people, and
+  the machine it is the state of: "local", or the id of a saved connection.
+*/
 export type ServerState = (
   | { state: "connecting" }
   | {
@@ -34,7 +40,9 @@ export type ServerState = (
   | { state: "not-running"; connectedBefore: boolean }
   | { state: "incompatible"; server: ServerApp; serverProtocol: number; appProtocol: number }
   | { state: "unavailable"; message: string; connectedBefore: boolean }
-) & { socket: string };
+  | { state: "needs-person"; reason: NeedsPersonReason; message: string }
+  | { state: "not-installed"; reason: "missing" | "old" }
+) & { socket: string; machine: string };
 
 /** The outcome of a request. `invalid` is a reply through the bridge that the page cannot read. */
 export type RequestOutcome<M extends MethodName = MethodName> =
@@ -74,12 +82,16 @@ export interface DesktopServer {
   onEvent(listener: (event: ServerEventMessage) => void): () => void;
 }
 
+/** The machine of this computer's server, which a state or message with no machine belongs to. */
+export const localMachine = "local";
+
 /** The state that stands for one the page could not read. */
 export const unreadableState: ServerState = {
   state: "unavailable",
   message: "The desktop app reported a connection state that this page cannot read",
   connectedBefore: false,
   socket: "",
+  machine: localMachine,
 };
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -100,14 +112,29 @@ function readApp(value: unknown): ServerApp | undefined {
     : undefined;
 }
 
+/**
+  The machine a message from the bridge says it comes from: this computer's when it says none,
+  and undefined when the message is not an object or names its machine in a way that is not text.
+*/
+function machineOf(value: unknown): string | undefined {
+  const message = record(value);
+  if (!message) return undefined;
+  if (message.machine === undefined) return localMachine;
+  return isText(message.machine) ? message.machine : undefined;
+}
+
+const needsPersonReasons: readonly unknown[] = ["auth", "host-key-unknown", "host-key-changed"];
+const notInstalledReasons: readonly unknown[] = ["missing", "old"];
+
 /** Reads a state from the bridge. Undefined when it is malformed. */
 export function readState(value: unknown): ServerState | undefined {
   const state = record(value);
-  if (!state || !isText(state.socket)) return undefined;
+  const machine = machineOf(value);
+  if (!state || !isText(state.socket) || machine === undefined) return undefined;
   const { socket } = state;
   switch (state.state) {
     case "connecting":
-      return { state: "connecting", socket };
+      return { state: "connecting", socket, machine };
     case "connected": {
       const server = readApp(state.server);
       const { features } = state;
@@ -127,11 +154,12 @@ export function readState(value: unknown): ServerState | undefined {
         protocol: state.protocol,
         features: [...features],
         socket,
+        machine,
       };
     }
     case "not-running":
       return isBoolean(state.connectedBefore)
-        ? { state: "not-running", connectedBefore: state.connectedBefore, socket }
+        ? { state: "not-running", connectedBefore: state.connectedBefore, socket, machine }
         : undefined;
     case "incompatible": {
       const server = readApp(state.server);
@@ -144,6 +172,7 @@ export function readState(value: unknown): ServerState | undefined {
         serverProtocol: state.serverProtocol,
         appProtocol: state.appProtocol,
         socket,
+        machine,
       };
     }
     case "unavailable":
@@ -153,6 +182,26 @@ export function readState(value: unknown): ServerState | undefined {
             message: state.message,
             connectedBefore: state.connectedBefore,
             socket,
+            machine,
+          }
+        : undefined;
+    case "needs-person":
+      return isText(state.message) && needsPersonReasons.includes(state.reason)
+        ? {
+            state: "needs-person",
+            reason: state.reason as NeedsPersonReason,
+            message: state.message,
+            socket,
+            machine,
+          }
+        : undefined;
+    case "not-installed":
+      return notInstalledReasons.includes(state.reason)
+        ? {
+            state: "not-installed",
+            reason: state.reason as "missing" | "old",
+            socket,
+            machine,
           }
         : undefined;
     default:
@@ -171,7 +220,7 @@ const invalidOutcome = { outcome: "failure", reason: "invalid" } as const;
 /** Reads the outcome of a request for a method, checking a result against the method's schema. */
 export function readOutcome<M extends MethodName>(method: M, value: unknown): RequestOutcome<M> {
   const outcome = record(value);
-  if (!outcome) return invalidOutcome;
+  if (!outcome || machineOf(value) === undefined) return invalidOutcome;
   switch (outcome.outcome) {
     case "result": {
       const spec: MethodSpec = methods[method];
@@ -209,7 +258,14 @@ export function readOutcome<M extends MethodName>(method: M, value: unknown): Re
 */
 export function readEvent(value: unknown): ServerEventMessage | undefined {
   const event = record(value);
-  if (!event || !isCount(event.connection) || !isText(event.name)) return { kind: "invalid" };
+  if (
+    !event ||
+    machineOf(value) === undefined ||
+    !isCount(event.connection) ||
+    !isText(event.name)
+  ) {
+    return { kind: "invalid" };
+  }
   const schema = eventDataSchema(event.name);
   if (!schema) return undefined;
   const data = schema.safeParse(event.data);
@@ -224,7 +280,13 @@ export function readEvent(value: unknown): ServerEventMessage | undefined {
 
 const serverMethods = ["getState", "request", "retry", "onStateChange", "onEvent"] as const;
 
-/** Reads the `server` part the preload exposes. Undefined when it is missing or malformed. */
+/**
+  Reads the `server` part the preload exposes. Undefined when it is missing or malformed.
+
+  The part always speaks to the chosen machine, which is the machine of the newest state. An
+  event from another machine is dropped, and a reply from another machine, at the time it
+  arrives, is a lost connection.
+*/
 export function readServer(value: unknown): DesktopServer | undefined {
   const source = record(value);
   if (!source) return undefined;
@@ -245,18 +307,41 @@ export function readServer(value: unknown): DesktopServer | undefined {
       if (typeof unsubscribe === "function") unsubscribe();
     };
   };
+  /** The machine of the newest state. Unknown until the first state. */
+  let chosen: string | undefined;
+  let streamed = false;
+  const stateListeners = new Set<(state: ServerState) => void>();
+  const stateOf = (value: unknown): ServerState =>
+    readState(value) ?? {
+      ...unreadableState,
+      machine: machineOf(value) ?? chosen ?? localMachine,
+    };
+  subscribe("onStateChange", (value) => {
+    streamed = true;
+    const state = stateOf(value);
+    chosen = state.machine;
+    for (const listener of stateListeners) listener(state);
+  });
+  const fromChosen = (message: unknown) => {
+    const machine = machineOf(message);
+    return machine === undefined || chosen === undefined || machine === chosen;
+  };
   return {
     getState: async () => {
       try {
-        return readState(await raw.getState!()) ?? unreadableState;
+        const state = stateOf(await raw.getState!());
+        if (!streamed) chosen = state.machine;
+        return state;
       } catch {
-        return unreadableState;
+        return { ...unreadableState, machine: chosen ?? localMachine };
       }
     },
     request: async (method, params, options) => {
       if (!isMethodName(method)) return invalidOutcome;
       try {
-        return readOutcome(method, await raw.request!(method, params, options));
+        const reply = await raw.request!(method, params, options);
+        if (!fromChosen(reply)) return { outcome: "failure", reason: "connection_lost" };
+        return readOutcome(method, reply);
       } catch {
         return invalidOutcome;
       }
@@ -264,10 +349,15 @@ export function readServer(value: unknown): DesktopServer | undefined {
     retry: () => {
       raw.retry!();
     },
-    onStateChange: (listener) =>
-      subscribe("onStateChange", (value) => listener(readState(value) ?? unreadableState)),
+    onStateChange: (listener) => {
+      stateListeners.add(listener);
+      return () => {
+        stateListeners.delete(listener);
+      };
+    },
     onEvent: (listener) =>
       subscribe("onEvent", (value) => {
+        if (!fromChosen(value)) return;
         const event = readEvent(value);
         if (event) listener(event);
       }),

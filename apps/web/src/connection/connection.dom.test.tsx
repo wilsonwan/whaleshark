@@ -5,7 +5,8 @@ import type { ConnectionStatus } from "../sessions/data";
 import { createMockSource } from "../sessions/mock";
 import { createServerSource } from "../sessions/server-source";
 import { renderApp } from "../test/app";
-import { connectedState, fakeServer, machine, socket } from "../test/server";
+import { fakeMachines, localSummary, sshState, sshSummary } from "../test/machines";
+import { connectedState, fakeServer, machine, onLocal, socket } from "../test/server";
 import { project, session } from "../test/sessions";
 
 const flush = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
@@ -30,20 +31,20 @@ function listArea() {
 const notRunning = (connectedBefore: boolean): ServerState => ({
   state: "not-running",
   connectedBefore,
-  socket,
+  ...onLocal,
 });
 const unavailable = (connectedBefore: boolean): ServerState => ({
   state: "unavailable",
   message: "Permission denied: this user cannot open ~/.whaleshark/server.sock (EACCES)",
   connectedBefore,
-  socket,
+  ...onLocal,
 });
 const incompatible = (serverProtocol: number, appProtocol: number): ServerState => ({
   state: "incompatible",
   server: { name: "whaleshark-server", version: "3.1.0" },
   serverProtocol,
   appProtocol,
-  socket,
+  ...onLocal,
 });
 
 describe("the Connections button", () => {
@@ -59,7 +60,7 @@ describe("the Connections button", () => {
   });
 
   test.each<[string, ServerState, string]>([
-    ["connecting", { state: "connecting", socket }, "Connecting"],
+    ["connecting", { state: "connecting", ...onLocal }, "Connecting"],
     ["not-running, never connected", notRunning(false), "Server not running"],
     ["not-running, connected before", notRunning(true), "Reconnecting"],
     ["unavailable, connected before", unavailable(true), "Reconnecting"],
@@ -149,7 +150,7 @@ describe("the list area with no data", () => {
   );
 
   test("shows nothing while the first attempt runs", async () => {
-    await renderOnServer({ state: "connecting", socket });
+    await renderOnServer({ state: "connecting", ...onLocal });
     expect(within(listArea()).queryByRole("region", { name: "Connection" })).toBeNull();
     expect(within(listArea()).queryByText("No sessions yet")).toBeNull();
   });
@@ -250,5 +251,154 @@ describe("the Connections page", () => {
       page.getByText("This window shows sample data. It is not connected to a server."),
     ).toBeTruthy();
     expect(page.queryByRole("group", { name: "This computer" })).toBeNull();
+  });
+});
+
+describe("a machine reached over SSH", () => {
+  const forge = "0123456789ab";
+
+  async function renderOnMachine(state: ServerState, name = "Forge") {
+    const fake = fakeServer(state);
+    const machines = fakeMachines([localSummary(), sshSummary(forge, name, state)]);
+    const source = createServerSource(fake.server);
+    const rendered = renderApp({
+      source,
+      desktop: { server: fake.server, machines: machines.part },
+    });
+    await flush();
+    return { ...rendered, fake };
+  }
+
+  const needsPerson = (reason: "auth" | "host-key-unknown" | "host-key-changed") =>
+    sshState(forge, {
+      state: "needs-person",
+      reason,
+      message: "ada@forge: Permission denied (publickey).\nTry another key.",
+    });
+
+  test.each<[string, ServerState, string, string]>([
+    ["needs-person auth", needsPerson("auth"), "Sign-in needed", "failed"],
+    [
+      "needs-person host-key-unknown",
+      needsPerson("host-key-unknown"),
+      "Host key not known",
+      "failed",
+    ],
+    [
+      "needs-person host-key-changed",
+      needsPerson("host-key-changed"),
+      "Host key changed",
+      "failed",
+    ],
+    [
+      "not-installed missing",
+      sshState(forge, { state: "not-installed", reason: "missing" }),
+      "Server not installed",
+      "failed",
+    ],
+    [
+      "not-installed old",
+      sshState(forge, { state: "not-installed", reason: "old" }),
+      "Server needs an update",
+      "failed",
+    ],
+  ])("the button shows %s in words and a dot", async (_name, state, text, tone) => {
+    await renderOnMachine(state);
+    expect(connectionButton().textContent).toBe(text);
+    expect(connectionButton().getAttribute("aria-label")).toBe(`Connections: ${text}`);
+    expect(connectionButton().dataset.connectionTone).toBe(tone);
+  });
+
+  test.each<[string, ServerState, string, RegExp]>([
+    [
+      "needs-person auth",
+      needsPerson("auth"),
+      "Forge refused the sign-in.",
+      /Add your key to the SSH agent/,
+    ],
+    [
+      "needs-person host-key-unknown",
+      needsPerson("host-key-unknown"),
+      "The host key of Forge is not known.",
+      /Connect to it once with ssh in a terminal/,
+    ],
+    [
+      "needs-person host-key-changed",
+      needsPerson("host-key-changed"),
+      "The host key of Forge has changed.",
+      /remove the old key from your known_hosts/,
+    ],
+  ])(
+    "the notice for %s names the machine, quotes the message and tells what to do",
+    async (_n, state, title, advice) => {
+      const { fake, user } = await renderOnMachine(state);
+      const area = within(listArea());
+      expect(area.getByText(title)).toBeTruthy();
+      expect(area.getByText(/Permission denied \(publickey\)\./).textContent).toBe(
+        "ada@forge: Permission denied (publickey).\nTry another key.",
+      );
+      expect(area.getByText(advice)).toBeTruthy();
+      expect(area.queryByText("No sessions yet")).toBeNull();
+      await user.click(area.getByRole("button", { name: "Try again" }));
+      expect(fake.retry).toHaveBeenCalledOnce();
+    },
+  );
+
+  test.each<[string, ServerState, string, string]>([
+    [
+      "missing",
+      sshState(forge, { state: "not-installed", reason: "missing" }),
+      "Whaleshark is not installed on Forge.",
+      "Install the server there. This app checks again every 5 minutes.",
+    ],
+    [
+      "old",
+      sshState(forge, { state: "not-installed", reason: "old" }),
+      "The server on Forge is too old for this app. Update the server.",
+      "This app checks again every 5 minutes.",
+    ],
+  ])("the notice for a server that is %s", async (_name, state, title, advice) => {
+    const { fake, user } = await renderOnMachine(state);
+    const area = within(listArea());
+    expect(area.getByText(title)).toBeTruthy();
+    expect(area.getByText(advice)).toBeTruthy();
+    await user.click(area.getByRole("button", { name: "Try again" }));
+    expect(fake.retry).toHaveBeenCalledOnce();
+  });
+
+  test("the notice for a server that is not running names the machine", async () => {
+    await renderOnMachine(sshState(forge, { state: "not-running", connectedBefore: false }));
+    expect(within(listArea()).getByText("No Whaleshark server is running on Forge.")).toBeTruthy();
+  });
+
+  test("the notice for a machine that cannot be reached names it and keeps the lines of the message", async () => {
+    await renderOnMachine(
+      sshState(forge, {
+        state: "unavailable",
+        message: "Cannot find forge.ts.net\nForge is a Tailscale address.",
+        connectedBefore: false,
+      }),
+    );
+    const area = within(listArea());
+    expect(area.getByText("Cannot reach Forge.")).toBeTruthy();
+    expect(area.getByText(/Cannot find forge\.ts\.net/).textContent).toBe(
+      "Cannot find forge.ts.net\nForge is a Tailscale address.",
+    );
+  });
+
+  test("a machine the list does not have is named by its address", async () => {
+    const fake = fakeServer(sshState(forge, { state: "not-running", connectedBefore: false }));
+    renderApp({ source: createServerSource(fake.server), desktop: { server: fake.server } });
+    await flush();
+    expect(
+      within(listArea()).getByText(`No Whaleshark server is running on ssh://${forge}.`),
+    ).toBeTruthy();
+  });
+
+  test("this computer keeps its own words in the notice", async () => {
+    await renderOnServer(notRunning(false));
+    expect(
+      within(listArea()).getByText("No Whaleshark server is running on this computer."),
+    ).toBeTruthy();
   });
 });

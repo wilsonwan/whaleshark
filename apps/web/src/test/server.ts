@@ -10,10 +10,14 @@ import type {
 
 export const socket = "~/.whaleshark/server.sock";
 
+/** The fields every state carries for this computer's server. */
+export const onLocal = { socket, machine: "local" } as const;
+
 export function connectedState(
   connection: number,
   version = "0.0.0",
   features: string[] = [],
+  machineId = "local",
 ): ServerState {
   return {
     state: "connected",
@@ -22,6 +26,7 @@ export function connectedState(
     protocol: 1,
     features,
     socket,
+    machine: machineId,
   };
 }
 
@@ -37,7 +42,7 @@ interface PendingRequest {
 }
 
 /** A `server` part as the web app sees it once read: the test drives states, events and replies. */
-export function fakeServer(initial: ServerState = { state: "connecting", socket }) {
+export function fakeServer(initial: ServerState = { state: "connecting", ...onLocal }) {
   let state = initial;
   const stateListeners = new Set<(state: ServerState) => void>();
   const eventListeners = new Set<(event: ServerEventMessage) => void>();

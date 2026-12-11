@@ -1,3 +1,4 @@
+import { readMachines, type DesktopMachines } from "../machines/interface";
 import { readServer, type DesktopServer } from "./server";
 
 /*
@@ -20,8 +21,10 @@ export interface DesktopWindow {
 export interface Desktop {
   /** Missing in a plain browser, or when the desktop interface lacks a part. */
   window?: DesktopWindow;
-  /** The connection to the server on this computer, through the main process. */
+  /** The connection to the chosen machine's server, through the main process. */
   server?: DesktopServer;
+  /** The machines the app is linked to, and the choice of the one `server` speaks to. */
+  machines?: DesktopMachines;
 }
 
 const windowMethods = [
@@ -76,7 +79,12 @@ export function readDesktop(source: unknown): Desktop {
   };
   const window = part(readWindow, "window");
   const server = part(readServer, "server");
-  return { ...(window ? { window } : {}), ...(server ? { server } : {}) };
+  const machines = part(readMachines, "machines");
+  return {
+    ...(window ? { window } : {}),
+    ...(server ? { server } : {}),
+    ...(machines ? { machines } : {}),
+  };
 }
 
 /** The desktop interface, read once when the app starts. */

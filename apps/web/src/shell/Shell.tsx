@@ -17,6 +17,7 @@ import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { commandById, runCommand } from "../commands/registry";
 import { ConnectionButton } from "../connection/ConnectionButton";
 import type { DesktopWindow } from "../desktop/desktop";
+import { MachinePicker } from "../machines/MachinePicker";
 import { canGoBack, canGoForward, currentView, useHistory } from "../history/history";
 import {
   bottomHeights,
@@ -212,9 +213,11 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
     <>
       <TopBar desktop={desktop}>
         <RegionToggle region="sidebar" label="Sidebar" icon={<PanelLeft />} shown={shown} />
-        <span className="min-w-0 flex-1 truncate text-ui font-semibold tracking-[0.04em] uppercase">
+        <span className="shrink-0 text-ui font-semibold tracking-[0.04em] uppercase">
           Whaleshark
         </span>
+        <div className="min-w-0 flex-1" />
+        <MachinePicker className="max-w-36" />
         <HistoryButtons />
       </TopBar>
       <div className="flex items-center gap-1.5 px-3 pb-2">

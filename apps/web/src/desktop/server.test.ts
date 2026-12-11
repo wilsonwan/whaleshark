@@ -35,6 +35,7 @@ const connected = {
   protocol: 1,
   features: [],
   socket,
+  machine: "local",
 };
 
 describe("reading the server part", () => {
@@ -71,12 +72,12 @@ describe("reading the server part", () => {
     expect(await server.getState()).toEqual(unreadableState);
     const states: unknown[] = [];
     server.onStateChange((state) => states.push(state));
-    pushState({ state: "not-running", connectedBefore: true, socket });
+    pushState({ state: "not-running", connectedBefore: true, socket, machine: "local" });
     pushState({ state: "not-running", socket });
     pushState({ state: "listening", socket });
     pushState(null);
     expect(states).toEqual([
-      { state: "not-running", connectedBefore: true, socket },
+      { state: "not-running", connectedBefore: true, socket, machine: "local" },
       unreadableState,
       unreadableState,
       unreadableState,
@@ -86,18 +87,31 @@ describe("reading the server part", () => {
   test("reads each kind of state", async () => {
     const { raw } = rawServer();
     const server = readServer(raw)!;
+    const machine = "0123456789ab";
     const states = [
-      { state: "connecting", socket },
+      { state: "connecting", socket, machine },
       connected,
-      { state: "not-running", connectedBefore: false, socket },
+      { state: "not-running", connectedBefore: false, socket, machine },
       {
         state: "incompatible",
         server: { name: "whaleshark-server", version: "3.0.0" },
         serverProtocol: 2,
         appProtocol: 1,
         socket,
+        machine,
       },
-      { state: "unavailable", message: "Permission denied", connectedBefore: false, socket },
+      {
+        state: "unavailable",
+        message: "Permission denied",
+        connectedBefore: false,
+        socket,
+        machine,
+      },
+      { state: "needs-person", reason: "auth", message: "Permission denied", socket, machine },
+      { state: "needs-person", reason: "host-key-unknown", message: "No key", socket, machine },
+      { state: "needs-person", reason: "host-key-changed", message: "Changed", socket, machine },
+      { state: "not-installed", reason: "missing", socket, machine },
+      { state: "not-installed", reason: "old", socket, machine },
     ];
     for (const state of states) {
       raw.getState.mockResolvedValueOnce(state);
@@ -183,5 +197,209 @@ describe("reading the server part", () => {
     const { raw } = rawServer();
     readServer(raw)!.retry();
     expect(raw.retry).toHaveBeenCalledOnce();
+  });
+});
+
+const forge = "0123456789ab";
+const anvil = "ba9876543210";
+const directoryData = { epoch: "e", previous: 1, seq: 2, entities: [] };
+const ping = { outcome: "result", connection: 1, result: {} };
+
+const connecting = (machine?: string) => ({
+  state: "connecting",
+  socket,
+  ...(machine === undefined ? {} : { machine }),
+});
+
+describe("machines in states", () => {
+  test("a state with no machine is this computer's", async () => {
+    const { raw } = rawServer();
+    raw.getState.mockResolvedValueOnce({ state: "connecting", socket });
+    expect(await readServer(raw)!.getState()).toEqual({
+      state: "connecting",
+      socket,
+      machine: "local",
+    });
+  });
+
+  test("a machine that is not text makes the state unreadable", async () => {
+    const { raw } = rawServer();
+    raw.getState.mockResolvedValueOnce({ state: "connecting", socket, machine: 7 });
+    expect(await readServer(raw)!.getState()).toEqual(unreadableState);
+  });
+
+  test.each([
+    [
+      "a needs-person state with an unknown reason",
+      { state: "needs-person", reason: "luck", message: "m" },
+    ],
+    ["a needs-person state with no message", { state: "needs-person", reason: "auth" }],
+    ["a not-installed state with an unknown reason", { state: "not-installed", reason: "gone" }],
+  ])("%s is unreadable, and keeps its machine", (_name, body) => {
+    const { raw, pushState } = rawServer();
+    const states: unknown[] = [];
+    readServer(raw)!.onStateChange((state) => states.push(state));
+    pushState({ ...body, socket, machine: forge });
+    expect(states).toEqual([{ ...unreadableState, machine: forge }]);
+  });
+
+  test("a state that names no machine at all stays on the machine chosen", () => {
+    const { raw, pushState } = rawServer();
+    const states: unknown[] = [];
+    readServer(raw)!.onStateChange((state) => states.push(state));
+    pushState(connecting(forge));
+    pushState(null);
+    expect(states).toEqual([
+      { state: "connecting", socket, machine: forge },
+      { ...unreadableState, machine: forge },
+    ]);
+  });
+
+  test("subscribes to the raw states once, whoever listens", () => {
+    const { raw, pushState } = rawServer();
+    const server = readServer(raw)!;
+    expect(raw.onStateChange).toHaveBeenCalledOnce();
+    const first = vi.fn();
+    const second = vi.fn();
+    const stop = server.onStateChange(first);
+    server.onStateChange(second);
+    pushState(connecting(forge));
+    stop();
+    pushState(connecting(anvil));
+    expect(raw.onStateChange).toHaveBeenCalledOnce();
+    expect(first).toHaveBeenCalledOnce();
+    expect(second).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("the chosen machine", () => {
+  test("is the machine of the newest state, and an event from another machine is dropped", () => {
+    const { raw, pushState, pushEvent } = rawServer();
+    const events: ServerEventMessage[] = [];
+    readServer(raw)!.onEvent((event) => events.push(event));
+    pushState(connecting(forge));
+    pushEvent({ connection: 1, machine: anvil, name: "directory.changed", data: directoryData });
+    expect(events).toEqual([]);
+    pushEvent({ connection: 1, machine: forge, name: "directory.changed", data: directoryData });
+    expect(events).toHaveLength(1);
+    pushState(connecting(anvil));
+    pushEvent({ connection: 1, machine: forge, name: "directory.changed", data: directoryData });
+    pushEvent({ connection: 1, machine: anvil, name: "directory.changed", data: directoryData });
+    expect(events).toHaveLength(2);
+    expect(events[1]).toMatchObject({ kind: "event", name: "directory.changed" });
+  });
+
+  test("an event with no machine comes from this computer", () => {
+    const { raw, pushState, pushEvent } = rawServer();
+    const events: ServerEventMessage[] = [];
+    readServer(raw)!.onEvent((event) => events.push(event));
+    pushState(connecting(forge));
+    pushEvent({ connection: 1, name: "directory.changed", data: directoryData });
+    expect(events).toEqual([]);
+    pushState(connecting());
+    pushEvent({ connection: 1, name: "directory.changed", data: directoryData });
+    expect(events).toHaveLength(1);
+  });
+
+  test("an invalid event is not judged by its machine when it names none", () => {
+    const { raw, pushState, pushEvent } = rawServer();
+    const events: ServerEventMessage[] = [];
+    readServer(raw)!.onEvent((event) => events.push(event));
+    pushState(connecting(forge));
+    pushEvent("event");
+    pushEvent({ connection: 1, machine: 7, name: "directory.changed", data: directoryData });
+    expect(events).toEqual([{ kind: "invalid" }, { kind: "invalid" }]);
+  });
+
+  test("is not known before the first state, and then every event passes", () => {
+    const { raw, pushEvent } = rawServer();
+    const events: ServerEventMessage[] = [];
+    readServer(raw)!.onEvent((event) => events.push(event));
+    pushEvent({ connection: 1, machine: anvil, name: "directory.changed", data: directoryData });
+    expect(events).toHaveLength(1);
+  });
+
+  test("is learned from the state read when none has been pushed, and a pushed one wins", async () => {
+    const { raw, pushState, pushEvent } = rawServer();
+    const server = readServer(raw)!;
+    const events: ServerEventMessage[] = [];
+    server.onEvent((event) => events.push(event));
+    raw.getState.mockResolvedValueOnce(connecting(forge));
+    await server.getState();
+    pushEvent({ connection: 1, machine: anvil, name: "directory.changed", data: directoryData });
+    expect(events).toEqual([]);
+    pushState(connecting(anvil));
+    // A read that was on its way when the state was pushed is older.
+    raw.getState.mockResolvedValueOnce(connecting(forge));
+    await server.getState();
+    pushEvent({ connection: 1, machine: anvil, name: "directory.changed", data: directoryData });
+    expect(events).toHaveLength(1);
+  });
+
+  test("turns a reply from another machine, at the time it arrives, into a lost connection", async () => {
+    const { raw, pushState } = rawServer();
+    const server = readServer(raw)!;
+    pushState(connecting(forge));
+    let reply: (value: unknown) => void = () => {};
+    raw.request.mockReturnValueOnce(new Promise((resolve) => (reply = resolve)));
+    const pending = server.request("ping", {});
+    pushState(connecting(anvil));
+    reply({ ...ping, machine: forge });
+    expect(await pending).toEqual({ outcome: "failure", reason: "connection_lost" });
+  });
+
+  test.each([
+    ["a result", { ...ping, machine: anvil }],
+    ["an error", { outcome: "error", machine: anvil, code: "c", message: "m" }],
+    ["a failure", { outcome: "failure", machine: anvil, reason: "timeout" }],
+    ["a reply that cannot be read", { outcome: "maybe", machine: anvil }],
+  ])("turns %s from another machine into a lost connection", async (_name, outcome) => {
+    const { raw, pushState } = rawServer();
+    const server = readServer(raw)!;
+    pushState(connecting(forge));
+    raw.request.mockResolvedValueOnce(outcome);
+    expect(await server.request("ping", {})).toEqual({
+      outcome: "failure",
+      reason: "connection_lost",
+    });
+  });
+
+  test("passes a reply from the chosen machine, and one with no machine when this computer is chosen", async () => {
+    const { raw, pushState } = rawServer();
+    const server = readServer(raw)!;
+    pushState(connecting(forge));
+    raw.request.mockResolvedValueOnce({
+      outcome: "error",
+      machine: forge,
+      code: "c",
+      message: "m",
+    });
+    expect(await server.request("ping", {})).toEqual({
+      outcome: "error",
+      code: "c",
+      message: "m",
+    });
+    pushState(connecting());
+    raw.request.mockResolvedValueOnce({ outcome: "failure", reason: "timeout" });
+    expect(await server.request("ping", {})).toEqual({ outcome: "failure", reason: "timeout" });
+  });
+
+  test("judges no reply before the first state", async () => {
+    const { raw } = rawServer();
+    raw.request.mockResolvedValueOnce({ outcome: "failure", machine: anvil, reason: "timeout" });
+    expect(await readServer(raw)!.request("ping", {})).toEqual({
+      outcome: "failure",
+      reason: "timeout",
+    });
+  });
+
+  test("reads a reply whose machine is not text as invalid", async () => {
+    const { raw, pushState } = rawServer();
+    pushState(connecting(forge));
+    raw.request.mockResolvedValueOnce({ outcome: "failure", machine: 3, reason: "timeout" });
+    expect(await readServer(raw)!.request("ping", {})).toEqual({
+      outcome: "failure",
+      reason: "invalid",
+    });
   });
 });

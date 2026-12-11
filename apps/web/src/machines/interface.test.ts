@@ -1,0 +1,328 @@
+import { describe, expect, test, vi } from "vite-plus/test";
+import { readDesktop } from "../desktop/desktop";
+import { unreadableState } from "../desktop/server";
+import { maxNoteLength, readMachines, unreadableResultText } from "./interface";
+
+const socket = "ssh://forge";
+const id = "0123456789ab";
+
+const localSummary = {
+  id: "local",
+  name: "This computer",
+  kind: "local",
+  active: true,
+  state: { state: "connecting", socket: "~/.whaleshark/server.sock", machine: "local" },
+};
+
+const sshSummary = {
+  id,
+  name: "Forge",
+  kind: "ssh",
+  active: true,
+  state: { state: "not-installed", reason: "missing", socket, machine: id },
+  host: "forge.example",
+  user: "ada",
+  port: 2222,
+  identityFile: "~/.ssh/forge",
+  connectAtStart: false,
+};
+
+/** A raw `machines` part, as the preload exposes it. */
+function rawMachines() {
+  let changeListener: (value: unknown) => void = () => {};
+  const unsubscribe = vi.fn();
+  const raw = {
+    list: vi.fn(async (): Promise<unknown> => [localSummary, sshSummary]),
+    onChange: vi.fn((listener: (value: unknown) => void) => {
+      changeListener = listener;
+      return unsubscribe;
+    }),
+    save: vi.fn(async (_entry: unknown): Promise<unknown> => ({ ok: true, id })),
+    remove: vi.fn(async (_id: unknown): Promise<unknown> => ({ ok: true, id })),
+    connect: vi.fn(),
+    disconnect: vi.fn(),
+    retry: vi.fn(),
+    choose: vi.fn(),
+    chosen: vi.fn(async (): Promise<unknown> => id),
+    describe: vi.fn(async (_id: unknown): Promise<unknown> => ({
+      user: "ada",
+      hostname: "forge.example",
+      port: 2222,
+    })),
+    storeProblem: vi.fn(async (): Promise<unknown> => null),
+  };
+  return { raw, push: (value: unknown) => changeListener(value), unsubscribe };
+}
+
+describe("reading the machines part", () => {
+  test("is missing in a plain browser, and when it is not an object", () => {
+    expect(readDesktop({}).machines).toBeUndefined();
+    expect(readDesktop({ machines: "machines" }).machines).toBeUndefined();
+    expect(readMachines(null)).toBeUndefined();
+  });
+
+  test.each([
+    "list",
+    "onChange",
+    "save",
+    "remove",
+    "connect",
+    "disconnect",
+    "retry",
+    "choose",
+    "chosen",
+    "describe",
+    "storeProblem",
+  ])("is missing whole when %s is not a function", (name) => {
+    const { raw } = rawMachines();
+    expect(readDesktop({ machines: { ...raw, [name]: 42 } }).machines).toBeUndefined();
+    expect(readDesktop({ machines: raw }).machines).toBeDefined();
+  });
+
+  test("is missing when reading it throws, and is read beside the other parts", () => {
+    const throwing = {
+      get machines() {
+        throw new Error("blocked");
+      },
+    };
+    expect(readDesktop(throwing)).toEqual({});
+    const { raw } = rawMachines();
+    expect(readDesktop({ machines: raw, window: "broken" }).machines).toBeDefined();
+  });
+});
+
+describe("the list", () => {
+  test("holds this computer and the saved connections, with their fields", async () => {
+    const { raw } = rawMachines();
+    expect(await readMachines(raw)!.list()).toEqual([localSummary, sshSummary]);
+  });
+
+  test("leaves out the optional fields that are not set", async () => {
+    const { raw } = rawMachines();
+    const bare = {
+      id,
+      name: "Forge",
+      kind: "ssh",
+      active: false,
+      host: "forge",
+      state: sshSummary.state,
+    };
+    raw.list.mockResolvedValueOnce([bare]);
+    expect(await readMachines(raw)!.list()).toEqual([bare]);
+  });
+
+  test("drops a malformed summary, and keeps the rest", async () => {
+    const { raw } = rawMachines();
+    const { host: _host, ...noHost } = sshSummary;
+    raw.list.mockResolvedValueOnce([
+      null,
+      "machine",
+      { ...localSummary, id: "" },
+      { ...localSummary, id: 7 },
+      { ...localSummary, name: 7 },
+      { ...localSummary, kind: "tailscale" },
+      { ...localSummary, active: "yes" },
+      noHost,
+      { ...sshSummary, host: 7 },
+      sshSummary,
+    ]);
+    expect(await readMachines(raw)!.list()).toEqual([sshSummary]);
+  });
+
+  test("keeps the first of two summaries with one id", async () => {
+    const { raw } = rawMachines();
+    raw.list.mockResolvedValueOnce([localSummary, { ...localSummary, name: "Other" }]);
+    expect(await readMachines(raw)!.list()).toEqual([localSummary]);
+  });
+
+  test("leaves out an optional field of the wrong type", async () => {
+    const { raw } = rawMachines();
+    raw.list.mockResolvedValueOnce([
+      { ...sshSummary, user: 7, port: 0, identityFile: [], connectAtStart: "yes" },
+    ]);
+    const [summary] = await readMachines(raw)!.list();
+    expect(summary).toEqual({
+      id,
+      name: "Forge",
+      kind: "ssh",
+      active: true,
+      state: sshSummary.state,
+      host: "forge.example",
+    });
+  });
+
+  test.each([65536, 1.5, -1, "22"])("leaves out the port %s", async (port) => {
+    const { raw } = rawMachines();
+    raw.list.mockResolvedValueOnce([{ ...sshSummary, port }]);
+    const [summary] = await readMachines(raw)!.list();
+    expect(summary).not.toHaveProperty("port");
+  });
+
+  test("reads a malformed state as unreadable, on the machine it belongs to", async () => {
+    const { raw } = rawMachines();
+    raw.list.mockResolvedValueOnce([{ ...sshSummary, state: { state: "listening", socket } }]);
+    const [summary] = await readMachines(raw)!.list();
+    expect(summary!.state).toEqual({ ...unreadableState, machine: id });
+  });
+
+  test("is empty when the answer is not a list, or the call fails", async () => {
+    const { raw } = rawMachines();
+    raw.list.mockResolvedValueOnce({ machines: [] });
+    expect(await readMachines(raw)!.list()).toEqual([]);
+    raw.list.mockRejectedValueOnce(new Error("bridge"));
+    expect(await readMachines(raw)!.list()).toEqual([]);
+  });
+});
+
+describe("changes", () => {
+  test("are read like the list, and can be stopped", () => {
+    const { raw, push, unsubscribe } = rawMachines();
+    const machines = readMachines(raw)!;
+    const lists: unknown[] = [];
+    const stop = machines.onChange((list) => lists.push(list));
+    push([localSummary, { ...sshSummary, name: 7 }]);
+    push("nothing");
+    expect(lists).toEqual([[localSummary], []]);
+    stop();
+    expect(unsubscribe).toHaveBeenCalledOnce();
+  });
+
+  test("have no listener when the part cannot subscribe", () => {
+    const { raw } = rawMachines();
+    raw.onChange.mockImplementationOnce(() => {
+      throw new Error("bridge");
+    });
+    expect(() => readMachines(raw)!.onChange(() => {})()).not.toThrow();
+  });
+});
+
+describe("saving and removing", () => {
+  test("pass the entry on and read a good result", async () => {
+    const { raw } = rawMachines();
+    const machines = readMachines(raw)!;
+    const entry = { name: "Forge", host: "forge", connectAtStart: true };
+    expect(await machines.save(entry)).toEqual({ ok: true, id });
+    expect(raw.save).toHaveBeenCalledWith(entry);
+    expect(await machines.remove(id)).toEqual({ ok: true, id });
+    expect(raw.remove).toHaveBeenCalledWith(id);
+  });
+
+  test("read a refusal with the field it names", async () => {
+    const { raw } = rawMachines();
+    const machines = readMachines(raw)!;
+    raw.save.mockResolvedValueOnce({ ok: false, field: "host", message: "Enter a host." });
+    expect(await machines.save({ name: "a", host: "", connectAtStart: true })).toEqual({
+      ok: false,
+      field: "host",
+      message: "Enter a host.",
+    });
+    raw.save.mockResolvedValueOnce({ ok: false, message: "At most 32 connections can be saved." });
+    expect(await machines.save({ name: "a", host: "a", connectAtStart: true })).toEqual({
+      ok: false,
+      message: "At most 32 connections can be saved.",
+    });
+    raw.save.mockResolvedValueOnce({ ok: false, field: "colour", message: "No." });
+    expect(await machines.save({ name: "a", host: "a", connectAtStart: true })).toEqual({
+      ok: false,
+      message: "No.",
+    });
+  });
+
+  test.each([
+    undefined,
+    "ok",
+    { ok: true },
+    { ok: true, id: "" },
+    { ok: false },
+    { ok: false, message: 3 },
+    { ok: "maybe", message: "m" },
+  ])("read %j as an answer that cannot be read", async (answer) => {
+    const { raw } = rawMachines();
+    raw.save.mockResolvedValueOnce(answer);
+    raw.remove.mockResolvedValueOnce(answer);
+    const machines = readMachines(raw)!;
+    const failed = { ok: false, message: unreadableResultText };
+    expect(await machines.save({ name: "a", host: "a", connectAtStart: true })).toEqual(failed);
+    expect(await machines.remove(id)).toEqual(failed);
+  });
+
+  test("read a failed call as an answer that cannot be read", async () => {
+    const { raw } = rawMachines();
+    raw.save.mockRejectedValueOnce(new Error("bridge"));
+    raw.remove.mockRejectedValueOnce(new Error("bridge"));
+    const machines = readMachines(raw)!;
+    const failed = { ok: false, message: unreadableResultText };
+    expect(await machines.save({ name: "a", host: "a", connectAtStart: true })).toEqual(failed);
+    expect(await machines.remove(id)).toEqual(failed);
+  });
+});
+
+describe("the actions", () => {
+  test("connect, disconnect, retry and choose pass the id on", () => {
+    const { raw } = rawMachines();
+    const machines = readMachines(raw)!;
+    machines.connect(id);
+    machines.disconnect(id);
+    machines.retry(id);
+    machines.choose("local");
+    expect(raw.connect).toHaveBeenCalledWith(id);
+    expect(raw.disconnect).toHaveBeenCalledWith(id);
+    expect(raw.retry).toHaveBeenCalledWith(id);
+    expect(raw.choose).toHaveBeenCalledWith("local");
+  });
+
+  test("the chosen machine is text, and this computer when the answer is not", async () => {
+    const { raw } = rawMachines();
+    const machines = readMachines(raw)!;
+    expect(await machines.chosen()).toBe(id);
+    raw.chosen.mockResolvedValueOnce(7);
+    expect(await machines.chosen()).toBe("local");
+    raw.chosen.mockRejectedValueOnce(new Error("bridge"));
+    expect(await machines.chosen()).toBe("local");
+  });
+
+  test("the view of a connection is read, or an error", async () => {
+    const { raw } = rawMachines();
+    const machines = readMachines(raw)!;
+    expect(await machines.describe(id)).toEqual({
+      user: "ada",
+      hostname: "forge.example",
+      port: 2222,
+    });
+    expect(raw.describe).toHaveBeenCalledWith(id);
+    raw.describe.mockResolvedValueOnce({ error: "ssh -G failed" });
+    expect(await machines.describe(id)).toEqual({ error: "ssh -G failed" });
+    for (const answer of [
+      undefined,
+      { user: "ada", hostname: "forge", port: 0 },
+      { user: 1, hostname: "forge", port: 22 },
+    ]) {
+      raw.describe.mockResolvedValueOnce(answer);
+      expect(await machines.describe(id)).toEqual({ error: unreadableResultText });
+    }
+    raw.describe.mockRejectedValueOnce(new Error("bridge"));
+    expect(await machines.describe(id)).toEqual({ error: unreadableResultText });
+  });
+
+  test("the error of a view is cut to the limit", async () => {
+    const { raw } = rawMachines();
+    raw.describe.mockResolvedValueOnce({ error: "é".repeat(maxNoteLength + 5) });
+    expect(await readMachines(raw)!.describe(id)).toEqual({ error: "é".repeat(maxNoteLength) });
+  });
+
+  test("the store problem is text or null, and cut to the limit", async () => {
+    const { raw } = rawMachines();
+    const machines = readMachines(raw)!;
+    expect(await machines.storeProblem()).toBeNull();
+    raw.storeProblem.mockResolvedValueOnce("The saved connections could not be read.");
+    expect(await machines.storeProblem()).toBe("The saved connections could not be read.");
+    raw.storeProblem.mockResolvedValueOnce("é".repeat(maxNoteLength + 5));
+    expect(await machines.storeProblem()).toBe("é".repeat(maxNoteLength));
+    raw.storeProblem.mockResolvedValueOnce(7);
+    expect(await machines.storeProblem()).toBeNull();
+    raw.storeProblem.mockResolvedValueOnce("");
+    expect(await machines.storeProblem()).toBeNull();
+    raw.storeProblem.mockRejectedValueOnce(new Error("bridge"));
+    expect(await machines.storeProblem()).toBeNull();
+  });
+});
