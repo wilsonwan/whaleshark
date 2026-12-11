@@ -104,6 +104,15 @@ describe("the notice of a failed row action", () => {
     expect(notice()!.querySelector("bdi")!.textContent).toBe(`${"A".repeat(60)}…`);
   });
 
+  test("a long message is cut where it is shown and where it is announced", async () => {
+    const { user } = start([session("a", { title: "Row" })], failing("m".repeat(301), "pin"));
+    await choose("Row", "Pin", user);
+    await waitFor(() => expect(notice()).toBeTruthy());
+    const cutMessage = `${"m".repeat(300)}…`;
+    expect(within(notice()!).getByText(cutMessage)).toBeTruthy();
+    expect(announced()).toContain(`Could not pin "Row". ${cutMessage}`);
+  });
+
   test("a newer failure replaces it and is announced", async () => {
     const { user } = start(
       [session("a", { title: "One" }), session("b", { title: "Two" })],

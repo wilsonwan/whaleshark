@@ -570,6 +570,14 @@ describe("search", () => {
     expect(fake.requests).toEqual([]);
   });
 
+  test("a text longer than the server takes is cut to 200 characters, never inside a pair", async () => {
+    const { fake, source } = await live();
+    void source.searchArchived("🦈".repeat(201));
+    expect(fake.requests).toEqual([
+      expect.objectContaining({ params: { query: "🦈".repeat(200) } }),
+    ]);
+  });
+
   test("at most one is out; only the newest waiting text is sent after it, and stale ones resolve null", async () => {
     const { fake, source } = await live();
     const first = source.searchArchived("a");
