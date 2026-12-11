@@ -1,10 +1,10 @@
 import { fork, type ChildProcess } from "node:child_process";
 import { basename } from "node:path";
-import { fileURLToPath } from "node:url";
 import { serialize } from "node:v8";
 import { describeExit } from "../agent-process.ts";
 import { osReason } from "../exit.ts";
 import { quote } from "../log.ts";
+import { programBeside } from "../paths.ts";
 import { systemSessionClock, type SessionClock } from "../timeline.ts";
 import {
   maxReplyBytes,
@@ -29,7 +29,7 @@ import {
   type TranscribeOptions,
 } from "./speech-engine.ts";
 
-export const engineProgramPath = fileURLToPath(new URL("./engine-program.ts", import.meta.url));
+export const engineProgramPath = programBeside(import.meta.url, "engine-program");
 
 export const startLimitMs = 30_000;
 export const loadCpuLimitMs = 120_000;

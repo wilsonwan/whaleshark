@@ -159,6 +159,26 @@ export const errorCode = {
   gitBusy: "git_busy",
   /** Git ran and failed for a reason with no code of its own. */
   gitFailed: "git_failed",
+  /** A merge, rebase, cherry-pick, revert or bisect is in progress, or files are conflicted. */
+  operationInProgress: "operation_in_progress",
+  /** The HEAD is detached, for a pull or a push. */
+  noBranch: "no_branch",
+  /** Nothing is staged, for a commit. */
+  nothingToCommit: "nothing_to_commit",
+  /** The branch has no upstream, for a pull. */
+  noUpstream: "no_upstream",
+  /** No remote can be chosen, for a fetch or a push. */
+  noRemote: "no_remote",
+  /** A Git hook stopped a commit or a push. */
+  hookFailed: "hook_failed",
+  /** Git could not sign a commit. */
+  signingFailed: "signing_failed",
+  /** A pull could not fast-forward because the branch and its upstream diverged. */
+  diverged: "diverged",
+  /** The remote refused a push. */
+  rejected: "rejected",
+  /** Git could not sign in to the remote, or the remote's SSH host key is not trusted. */
+  authenticationFailed: "authentication_failed",
   /** A download is already running on the machine. */
   downloadBusy: "download_busy",
   /** The data folder's file system has too little free space for a download. */
@@ -173,6 +193,10 @@ export const errorCode = {
   engineFailed: "engine_failed",
   /** The speech engine did not answer within its time limit, and was ended. */
   engineTimeout: "engine_timeout",
+  /** The chosen dictation model, or the voice detection file, is not downloaded. */
+  modelMissing: "model_missing",
+  /** A `dictation.audio` chunk's `seq` is not the one after the last: the dictation is cancelled. */
+  audioOutOfOrder: "audio_out_of_order",
   /** A `files.read` of a folder, a named pipe, a socket or a device. */
   notAFile: "not_a_file",
   /** The path's real path leads outside the working folder, or into a `.git` folder. */

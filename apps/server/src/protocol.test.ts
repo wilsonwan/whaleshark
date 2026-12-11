@@ -112,7 +112,7 @@ describe("hello and ping", () => {
     };
     const expected = concatBytes(preamble, encodeMessage(hello as Message));
     expect(Buffer.concat(client.bytes).subarray(0, expected.length)).toEqual(expected);
-    expect(version).toBe("0.0.0");
+    expect(version).toBe("0.0.1");
   });
 
   test("after the client's hello, ping gets an empty result", async () => {

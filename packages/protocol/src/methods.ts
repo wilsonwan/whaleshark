@@ -1,8 +1,14 @@
 import { z } from "zod";
 import { agentsListParamsSchema, agentsListResultSchema } from "./agents.ts";
 import {
+  dictationAudioParamsSchema,
+  dictationAudioResultSchema,
+  dictationBeginParamsSchema,
+  dictationBeginResultSchema,
   dictationCancelDownloadParamsSchema,
   dictationCancelDownloadResultSchema,
+  dictationCancelParamsSchema,
+  dictationCancelResultSchema,
   dictationChangedSchema,
   dictationConfigureParamsSchema,
   dictationConfigureResultSchema,
@@ -10,10 +16,15 @@ import {
   dictationDeleteModelResultSchema,
   dictationDownloadParamsSchema,
   dictationDownloadResultSchema,
+  dictationEndedSchema,
+  dictationFinishParamsSchema,
+  dictationFinishResultSchema,
+  dictationPreviewSchema,
   dictationResetGpuParamsSchema,
   dictationResetGpuResultSchema,
   dictationSubscribeParamsSchema,
   dictationSubscribeResultSchema,
+  dictationTextSchema,
 } from "./dictation.ts";
 import {
   directoryChangedSchema,
@@ -28,10 +39,17 @@ import {
 } from "./files.ts";
 import { foldersListParamsSchema, foldersListResultSchema } from "./folders.ts";
 import {
+  gitCommitParamsSchema,
+  gitCommitResultSchema,
   gitDiffParamsSchema,
   gitDiffResultSchema,
+  gitPathsParamsSchema,
+  gitPullResultSchema,
+  gitPushResultSchema,
   gitStatusParamsSchema,
   gitStatusResultSchema,
+  gitTargetParamsSchema,
+  gitWriteResultSchema,
 } from "./git.ts";
 import {
   projectsAddParamsSchema,
@@ -149,6 +167,18 @@ export const methods = {
   "git.status": { params: gitStatusParamsSchema, result: gitStatusResultSchema },
   /** Reads the staged or unstaged diff of one file of a working folder. */
   "git.diff": { params: gitDiffParamsSchema, result: gitDiffResultSchema },
+  /** Stages paths of a working folder's repository, or every change in it. */
+  "git.stage": { params: gitPathsParamsSchema, result: gitWriteResultSchema },
+  /** Returns staged paths, or every staged path, to what the HEAD holds. */
+  "git.unstage": { params: gitPathsParamsSchema, result: gitWriteResultSchema },
+  /** Commits what is staged with the user's message. */
+  "git.commit": { params: gitCommitParamsSchema, result: gitCommitResultSchema },
+  /** Fetches from the current branch's remote. */
+  "git.fetch": { params: gitTargetParamsSchema, result: gitWriteResultSchema },
+  /** Fast-forwards the current branch to its upstream. */
+  "git.pull": { params: gitTargetParamsSchema, result: gitPullResultSchema },
+  /** Pushes the current branch to the branch of the same name on its remote. */
+  "git.push": { params: gitTargetParamsSchema, result: gitPushResultSchema },
   /** Lists one folder of a project's or a session's working folder. */
   "files.list": { params: filesListParamsSchema, result: filesListResultSchema },
   /** Reads a page of one file of a project's or a session's working folder. */
@@ -182,6 +212,29 @@ export const methods = {
   "dictation.resetGpu": {
     params: dictationResetGpuParamsSchema,
     result: dictationResetGpuResultSchema,
+  },
+  /**
+   * Begins a dictation, at most one on the machine, and gives its id at once, before the model
+   * is loaded. Its events go to this connection only.
+   */
+  "dictation.begin": {
+    params: dictationBeginParamsSchema,
+    result: dictationBeginResultSchema,
+  },
+  /** Gives the next chunk of audio, once the server holds it. */
+  "dictation.audio": {
+    params: dictationAudioParamsSchema,
+    result: dictationAudioResultSchema,
+  },
+  /** Takes no more audio. The last text and `dictation.ended` follow as events. */
+  "dictation.finish": {
+    params: dictationFinishParamsSchema,
+    result: dictationFinishResultSchema,
+  },
+  /** Stops the dictation and drops its audio. `dictation.ended` follows as an event. */
+  "dictation.cancel": {
+    params: dictationCancelParamsSchema,
+    result: dictationCancelResultSchema,
   },
   /** Lists the terminals, and with `watch` starts sending each later change as an event. */
   "terminals.list": { params: terminalsListParamsSchema, result: terminalsListResultSchema },
@@ -231,6 +284,12 @@ export const events = {
   "timeline.changed": { data: timelineChangedSchema },
   /** The whole dictation state, sent to a connection that subscribed to it after each change. */
   "dictation.changed": { data: dictationChangedSchema },
+  /** The text of one piece of a dictation, sent to the connection that began it, in piece order. */
+  "dictation.text": { data: dictationTextSchema },
+  /** Live text of the piece being recorded. It is never inserted, and the piece's text replaces it. */
+  "dictation.preview": { data: dictationPreviewSchema },
+  /** The last event of a dictation. */
+  "dictation.ended": { data: dictationEndedSchema },
   /** A terminal's new state, sent to a connection that listed terminals with `watch`. */
   "terminals.changed": { data: terminalsChangedSchema },
   /** A terminal's id after it was closed, sent to a connection that listed with `watch`. */
