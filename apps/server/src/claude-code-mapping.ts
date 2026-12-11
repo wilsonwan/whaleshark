@@ -1,5 +1,6 @@
 import type { AdapterEvent, ReportedTurnEnd } from "./adapter.ts";
-import type { DiffLine, Hunk, Tool, ToolStatus } from "@whaleshark/protocol";
+import type { DiffLine, Hunk, ItemContent, Tool, ToolStatus } from "@whaleshark/protocol";
+import { cutString, fitContent } from "./item-size.ts";
 
 export const claudeCodeAuthor = "Claude Code";
 
@@ -20,6 +21,8 @@ interface MessageState {
   partial: Map<number, { key: string; group: Group }>;
   partialCount: Record<Group, number>;
   completeCount: Record<Group, number>;
+  keys: string[];
+  stopped: boolean;
 }
 
 interface ToolCall {
@@ -29,6 +32,9 @@ interface ToolCall {
 }
 
 const maxIdLength = 256;
+
+/** The most messages whose complete form has not arrived that the mapping keeps state for. */
+export const maxOpenMessages = 64;
 const maxSummaryLength = 200;
 const syntheticModel = "<synthetic>";
 const unknownError = "Claude Code reported an error";
@@ -102,15 +108,48 @@ export class ClaudeCodeMapping {
   #state(id: string): MessageState {
     let state = this.#messages.get(id);
     if (!state) {
+      if (this.#messages.size >= maxOpenMessages) {
+        const [oldest] = this.#messages.keys();
+        if (oldest !== undefined) this.#forget(oldest);
+      }
       state = {
         model: null,
         partial: new Map(),
         partialCount: { text: 0, thinking: 0 },
         completeCount: { text: 0, thinking: 0 },
+        keys: [],
+        stopped: false,
       };
       this.#messages.set(id, state);
     }
     return state;
+  }
+
+  #forget(id: string): void {
+    const state = this.#messages.get(id);
+    if (!state) return;
+    for (const key of state.keys) this.#textItems.delete(key);
+    this.#messages.delete(id);
+    if (this.#streamingMessage === id) this.#streamingMessage = null;
+  }
+
+  #forgetWhenComplete(id: string, state: MessageState): void {
+    const { partialCount, completeCount } = state;
+    if (
+      state.stopped &&
+      completeCount.text >= partialCount.text &&
+      completeCount.thinking >= partialCount.thinking
+    ) {
+      this.#forget(id);
+    }
+  }
+
+  #messageStop(): void {
+    const id = this.#streamingMessage;
+    const state = id === null ? undefined : this.#messages.get(id);
+    if (id === null || state === undefined) return;
+    state.stopped = true;
+    this.#forgetWhenComplete(id, state);
   }
 
   #streamEvent(message: Fields): void {
@@ -123,9 +162,10 @@ export class ClaudeCodeMapping {
         return this.#blockStart(event);
       case "content_block_delta":
         return this.#blockDelta(event);
+      case "message_stop":
+        return this.#messageStop();
       case "content_block_stop":
       case "message_delta":
-      case "message_stop":
       case "ping":
         return;
       default:
@@ -160,6 +200,7 @@ export class ClaudeCodeMapping {
     if (this.#textItems.has(key)) return;
     const streaming = block.type !== "redacted_thinking";
     this.#textItems.set(key, streaming ? "streaming" : "final");
+    state.keys.push(key);
     this.#sink.report({
       type: "item-added",
       key,
@@ -206,6 +247,7 @@ export class ClaudeCodeMapping {
     const state = this.#state(id);
     state.model ??= modelName(inner.model);
     for (const block of inner.content as unknown[]) this.#assistantBlock(id, state, block);
+    this.#forgetWhenComplete(id, state);
   }
 
   #assistantBlock(id: string, state: MessageState, block: unknown): void {
@@ -234,6 +276,7 @@ export class ClaudeCodeMapping {
     const key = nextKey(id, state.completeCount, group);
     const status = this.#textItems.get(key);
     if (status === "final") return;
+    if (status === undefined) state.keys.push(key);
     this.#textItems.set(key, "final");
     this.#sink.report({
       type: status === "streaming" ? "item-changed" : "item-added",
@@ -251,7 +294,7 @@ export class ClaudeCodeMapping {
     const input = isObject(block.input) ? block.input : {};
     const call: ToolCall = {
       name: block.name,
-      tool: startTool(block.name, input),
+      tool: fitTool(startTool(block.name, input)),
       finished: false,
     };
     this.#tools.set(id, call);
@@ -281,7 +324,7 @@ export class ClaudeCodeMapping {
     if (call.finished) return;
     const failed = block.is_error === true;
     const applied = applyResult(call, resultText(block.content), failed ? undefined : structured);
-    call.tool = applied.tool;
+    call.tool = fitTool(applied.tool);
     call.finished = true;
     this.#sink.report({
       type: "item-changed",
@@ -312,7 +355,9 @@ export class ClaudeCodeMapping {
     const call = this.#tools.get(id);
     if (!call) return this.#sink.drop("a permission denial for a tool call never seen");
     if (call.finished) return;
-    call.tool = "output" in call.tool ? { ...call.tool, output: message.message } : call.tool;
+    call.tool = fitTool(
+      "output" in call.tool ? { ...call.tool, output: message.message } : call.tool,
+    );
     call.finished = true;
     this.#sink.report({
       type: "item-changed",
@@ -369,7 +414,9 @@ const messageId = boundedId;
 const toolId = boundedId;
 
 function modelName(value: unknown): string | null {
-  return typeof value === "string" && value !== "" && value !== syntheticModel ? value : null;
+  return typeof value === "string" && value !== "" && value !== syntheticModel
+    ? cutString(value)
+    : null;
 }
 
 function blockGroup(type: string): Group | undefined {
@@ -394,8 +441,13 @@ function textContent(group: Group, model: string | null, text: string, streaming
     : { kind: "thinking", text, streaming };
 }
 
-function toolContent(tool: Tool, status: ToolStatus) {
+function toolContent(tool: Tool, status: ToolStatus): ItemContent {
   return { kind: "tool", tool, status, duration: null };
+}
+
+function fitTool(tool: Tool): Tool {
+  const fitted = fitContent(toolContent(tool, "running")).content;
+  return fitted.kind === "tool" ? fitted.tool : tool;
 }
 
 function text(value: unknown): string {

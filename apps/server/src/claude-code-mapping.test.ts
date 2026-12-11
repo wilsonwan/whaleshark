@@ -1,7 +1,10 @@
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { itemContentSchema } from "@whaleshark/protocol";
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
 import { ClaudeCodeMapping } from "./claude-code-mapping.ts";
+import { cutString, maxOtherStringLength } from "./item-size.ts";
 
 interface Run {
   mapping: ClaudeCodeMapping;
@@ -1148,5 +1151,90 @@ describe("unreadable input", () => {
     run.feed("junk", { type: "nope" }, assistant("m", [textBlock("fine")]), success);
     expect(run.events.map((event) => event.type)).toEqual(["item-added", "turn-ended"]);
     expect(run.drops).toHaveLength(2);
+  });
+});
+
+describe("what the mapping remembers", () => {
+  setFlagsFromString("--expose-gc");
+  const collect = runInNewContext("gc") as () => void;
+  const heapUsed = () => {
+    collect();
+    return process.memoryUsage().heapUsed;
+  };
+
+  test("100 tool calls with inputs of 4 MiB that get no result keep its heap under 12 MiB", () => {
+    const bound = 12 * 1024 * 1024;
+    const ended: AdapterEvent[] = [];
+    const mapping = new ClaudeCodeMapping({
+      report: (event) => {
+        if (event.type === "turn-ended") ended.push(event);
+      },
+      drop: () => {},
+      init: () => {},
+    });
+    const before = heapUsed();
+    for (let call = 0; call < 100; call++) {
+      const large = Buffer.alloc(4 * 1024 * 1024, String(call).padStart(8, "0")).toString();
+      const input = call % 2 === 0 ? { command: large } : { data: large };
+      const name = call % 2 === 0 ? "Bash" : "mcp__notes__store";
+      mapping.message(assistant(`m${call}`, [toolUse(`t${call}`, name, input)]));
+    }
+    expect(heapUsed() - before).toBeLessThan(bound);
+    mapping.message(success);
+    expect(ended).toEqual([{ type: "turn-ended", outcome: "done" }]);
+  });
+
+  test("600,000 message starts with different ids, the last 1,000 with models of 16 KiB, keep its heap under 1.5 MiB, and the turn still ends", () => {
+    const bound = 1.5 * 1024 * 1024;
+    const ended: AdapterEvent[] = [];
+    const sink = {
+      report: (event: AdapterEvent) => {
+        if (event.type === "turn-ended") ended.push(event);
+      },
+      drop: () => {},
+      init: () => {},
+    };
+    const warm = new ClaudeCodeMapping(sink);
+    for (let start = 0; start < 50_000; start++) warm.message(messageStart(`warm_${start}`));
+    const mapping = new ClaudeCodeMapping(sink);
+    const before = heapUsed();
+    for (let start = 0; start < 600_000; start++) {
+      const model = start < 599_000 ? undefined : Buffer.alloc(16 * 1024, String(start)).toString();
+      mapping.message(messageStart(`msg_${start}`, model));
+    }
+    expect(heapUsed() - before).toBeLessThan(bound);
+    mapping.message(success);
+    expect(ended).toEqual([{ type: "turn-ended", outcome: "done" }]);
+  });
+
+  test("a model name is kept cut to the limit of a string in an item", () => {
+    const run = start();
+    const model = "m".repeat(maxOtherStringLength * 2);
+    run.feed(messageStart("m1", model), blockStart(0, textBlock("")));
+    expect(run.events).toEqual([added("m1/text/0", agentContent("", true, cutString(model)))]);
+    expect(cutString(model).length).toBeLessThanOrEqual(maxOtherStringLength);
+  });
+
+  test("a message's state is let go once it has stopped and every block it streamed is complete, and a late complete message is still one item", () => {
+    const run = start();
+    run.feed(
+      messageStart("m1"),
+      blockStart(0, { type: "text", text: "" }),
+      textDelta(0, "Hi"),
+      stream({ type: "message_stop" }),
+      assistant("m1", [textBlock("Hi")]),
+      messageStart("m2"),
+      blockStart(0, { type: "text", text: "" }),
+      assistant("m2", [textBlock("Yo")]),
+      stream({ type: "message_stop" }),
+    );
+    expect(run.events.map((event) => [event.type, "key" in event ? event.key : ""])).toEqual([
+      ["item-added", "m1/text/0"],
+      ["text-appended", "m1/text/0"],
+      ["item-changed", "m1/text/0"],
+      ["item-added", "m2/text/0"],
+      ["item-changed", "m2/text/0"],
+    ]);
+    expect(run.drops).toEqual([]);
   });
 });
