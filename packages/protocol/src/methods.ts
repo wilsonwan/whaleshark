@@ -5,6 +5,7 @@ import {
   agentsModelsParamsSchema,
   agentsModelsResultSchema,
 } from "./agents.ts";
+import { attachmentsUploadParamsSchema, attachmentsUploadResultSchema } from "./attachments.ts";
 import { sessionsCommandsParamsSchema, sessionsCommandsResultSchema } from "./commands.ts";
 import {
   dictationAudioParamsSchema,
@@ -346,6 +347,14 @@ export const methods = {
   "terminals.resize": { params: terminalsResizeParamsSchema, result: terminalsResizeResultSchema },
   /** Hangs up a terminal's shell and removes the terminal. */
   "terminals.close": { params: terminalsCloseParamsSchema, result: terminalsCloseResultSchema },
+  /**
+   * Uploads an attachment: its bytes follow the request in data frames of its transfer, and the
+   * reply comes once they are all stored.
+   */
+  "attachments.upload": {
+    params: attachmentsUploadParamsSchema,
+    result: attachmentsUploadResultSchema,
+  },
 } as const satisfies Record<string, MethodSpec>;
 
 export type MethodName = keyof typeof methods;

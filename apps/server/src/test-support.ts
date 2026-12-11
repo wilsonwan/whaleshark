@@ -382,6 +382,7 @@ export async function connectProtocolClient(path: string): Promise<ProtocolClien
       if (!socket.destroyed) socket.write(bytes);
     },
     close: () => socket.end(),
+    unsentBytes: () => socket.writableLength,
     onEvent: (event) => {
       events.push(event);
       for (const listener of listeners) listener();
@@ -392,6 +393,7 @@ export async function connectProtocolClient(path: string): Promise<ProtocolClien
   });
   socket.on("data", (chunk: Buffer) => client.receive(chunk));
   socket.once("close", () => client.streamClosed());
+  socket.on("drain", () => client.drained());
   client.open();
   await client.ready;
   return {

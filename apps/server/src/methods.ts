@@ -15,6 +15,7 @@ import { AgentChecks } from "./agent-checks.ts";
 import { AgentModels } from "./agent-models.ts";
 import { AgentModes, checkAdapterModes } from "./agent-modes.ts";
 import { AgentEnvironments, userShell, type EnvironmentReader } from "./agent-environment.ts";
+import { Attachments, type AttachmentLimits, type WriteBytes } from "./attachments/attachments.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Clock, Transfers } from "./connection.ts";
 import { createDictationHandlers, type DictationHandlerOptions } from "./dictation/handlers.ts";
@@ -123,6 +124,7 @@ export interface HandlerOptions {
   serviceManager?: boolean;
   /** Excludes `find_tools`. An entry that breaks a catalogue rule fails the start. */
   tools: readonly ToolEntry[];
+  attachments?: { limits?: AttachmentLimits; write?: WriteBytes };
 }
 
 /** The handlers of the project methods, with the projects they serve. */
@@ -198,6 +200,15 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     clock: sessionClock,
     log: parts.log,
   });
+  const attachments = new Attachments({
+    db: parts.db,
+    dataDir: parts.dataDir,
+    uid: parts.uid,
+    log: parts.log,
+    clock: sessionClock,
+    fail: parts.fail,
+    ...options.attachments,
+  });
   const sessionTools = parts.tools.serve({
     catalogue: catalogueOf(options.tools),
     sessions: () => sessions,
@@ -221,6 +232,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     maxQueued: options.maxQueued ?? maxQueued,
     models,
     clock: sessionClock,
+    attachments,
     archivedCount: (count) => parts.machine.setArchivedSessions(count),
     closeTerminals: (id) => closeSessionTerminals(terminals, id, parts.log),
   });
@@ -277,7 +289,9 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
   projects.load();
   sessions.load();
   closeArchivedTerminals(terminals, sessions, parts.log).catch(parts.fail);
+  attachments.start();
   parts.onStop(async () => {
+    attachments.stop();
     terminals.stop();
     await sessions.close();
     rawLog.close();
@@ -369,6 +383,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
       projects.setWorktreeSettings(params);
       return {};
     },
+    "attachments.upload": (params, call) => attachments.upload(params, call.transfers),
     "files.search": async (params, call) => {
       const search = new AbortController();
       call.subscribe(searchStream, () =>

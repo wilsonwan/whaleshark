@@ -17,6 +17,7 @@ import {
   scripts,
   slashScript,
   takeSteered,
+  type FakeAttachment,
   type Player,
   type Script,
 } from "./fake-scripts.ts";
@@ -25,9 +26,9 @@ import { FakeTools, toolScripts, type ToolScript } from "./fake-tool-scripts.ts"
 /*
   The scripted fake agent: a program its adapter starts as a child process, as a real agent's
   adapter starts its agent. It reads one command per line on stdin, as JSON: `turn`, with the
-  user's text; `compact`; `interrupt`; `answer`, with a request's key and a person's answer;
-  `steer`, with a key and a text, which it keeps while a script runs and takes at a step of the
-  script or before the turn ends normally; `mode`, with the mode to switch to; and `model`, with
+  user's text and its attachments; `compact`; `interrupt`; `answer`, with a request's key and a
+  person's answer; `steer`, with a key, a text and attachments, which it keeps while a script
+  runs and takes at a step of the script or before the turn ends normally; `mode`, with the mode to switch to; and `model`, with
   the model and the thinking level to switch to. It writes one event per line on stdout, as JSON,
   in the shape of the adapter interface's events, one `mode-reply` line for each `mode` command and
   one `model-reply` line for each `model` command. Before each turn's end it reports how full its
@@ -59,7 +60,7 @@ let started = false;
 let running: { controller: AbortController; deaf: boolean; name: string } | undefined;
 const waiting = new Map<string, (answer: Answer) => void>();
 const answered = new Map<string, Answer>();
-let kept: { key: string; text: string }[] = [];
+let kept: { key: string; text: string; attachments: readonly FakeAttachment[] }[] = [];
 let tools: Promise<FakeTools> | undefined;
 const settleToolsMs = 1500;
 
@@ -81,6 +82,7 @@ async function play(
   name: string,
   script: Script | undefined,
   toolScript?: ToolScript,
+  attachments: readonly FakeAttachment[] = [],
 ): Promise<void> {
   const controller = new AbortController();
   const deaf = deafScripts.has(name);
@@ -95,7 +97,7 @@ async function play(
     },
     take: async () => {
       for (let next = kept.shift(); next !== undefined; next = kept.shift()) {
-        await takeSteered(player, next.key, next.text);
+        await takeSteered(player, next.key, next.text, next.attachments);
       }
     },
     hasSteered: () => kept.length > 0,
@@ -123,6 +125,7 @@ async function play(
     compacted: () => {
       items = 0;
     },
+    attachments,
   };
   try {
     if (!started) {
@@ -173,6 +176,7 @@ input.on("line", (line) => {
     thinkingLevel?: unknown;
     url?: unknown;
     token?: unknown;
+    attachments?: unknown;
   };
   try {
     command = JSON.parse(line) as typeof command;
@@ -193,7 +197,7 @@ input.on("line", (line) => {
     else {
       const slash = slashScript(command.text);
       const name = slash ? "slash" : scriptName(command.text);
-      void play(name, slash ?? scripts[name]);
+      void play(name, slash ?? scripts[name], undefined, attachmentsOf(command.attachments));
     }
   } else if (command.type === "compact" && running === undefined) {
     void play("compact", compactScript);
@@ -206,7 +210,11 @@ input.on("line", (line) => {
     typeof command.text === "string"
   ) {
     if (running !== undefined && !running.controller.signal.aborted) {
-      kept.push({ key: command.key, text: command.text });
+      kept.push({
+        key: command.key,
+        text: command.text,
+        attachments: attachmentsOf(command.attachments),
+      });
     }
   } else if (command.type === "mode" && typeof command.mode === "string") {
     if (running?.name === exitOnSwitchScript) process.exit(1);
@@ -229,6 +237,10 @@ input.on("line", (line) => {
     else if (running !== undefined) answered.set(command.key, command.answer as Answer);
   }
 });
+function attachmentsOf(value: unknown): FakeAttachment[] {
+  return Array.isArray(value) ? (value as FakeAttachment[]) : [];
+}
+
 function exitAfterToolCalls(): void {
   void (async () => {
     await (await tools)?.settle(settleToolsMs);
