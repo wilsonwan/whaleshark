@@ -1,4 +1,5 @@
 import { unlinkSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { serverApp } from "./app.ts";
@@ -122,7 +123,8 @@ async function start(
   const pool = new ConnectionPool({
     app: serverApp,
     log,
-    handlers: handlers({ directory }),
+    // Building the handlers puts every stored project in the directory, after the machine.
+    handlers: handlers({ directory, db, dataDir: realDataDir, home: homedir(), log }),
     // A damaged database ends the server with code 7, even when a method found it.
     escalate: (error) => {
       if (isDamageError(error)) fail(error);

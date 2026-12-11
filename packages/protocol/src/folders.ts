@@ -1,0 +1,52 @@
+import { z } from "zod";
+import { entityIdSchema } from "./directory.ts";
+import { boundedText } from "./messages.ts";
+import { clientPathSchema, maxPathLength, realPathSchema } from "./paths.ts";
+
+export const foldersListParamsSchema = z.object({
+  /** The folder to list. The server's home folder when absent. */
+  path: clientPathSchema.optional(),
+  /** Whether to list folders whose names start with `.`. */
+  hidden: z.boolean().optional(),
+});
+
+/** One folder inside the folder listed. */
+export const folderEntrySchema = z.object({
+  /** The entry's name in the folder. */
+  name: boundedText(maxPathLength),
+  /** The folder holds an entry named `.git`. */
+  git: z.boolean(),
+  /** The entry is a symbolic link to a folder. */
+  link: z.boolean(),
+  /** False when the user cannot list the folder. It cannot be opened or added. */
+  readable: z.boolean(),
+  /** The id of the project whose path is this folder's real path. */
+  project: entityIdSchema.optional(),
+});
+
+export type FolderEntry = z.output<typeof folderEntrySchema>;
+
+export const foldersListResultSchema = z.object({
+  /** The real path of the folder listed. */
+  path: realPathSchema,
+  /** The real path of its parent folder, or null for `/`. */
+  parent: realPathSchema.nullable(),
+  /** The server's home folder, as a real path. */
+  home: realPathSchema,
+  /** The id of the project whose path is this folder. */
+  project: entityIdSchema.optional(),
+  /** The folders inside it, sorted by name ignoring case, with ties in byte order. */
+  entries: z.array(folderEntrySchema),
+  /** True when some folders were left out because of the limits. */
+  truncated: z.boolean(),
+});
+
+export type FoldersListResult = z.output<typeof foldersListResultSchema>;
+
+/**
+ * The path of an entry in a listing: the listing's `path`, a `/`, and the entry's `name`, with no
+ * doubled `/` after the root.
+ */
+export function entryPath(folder: string, name: string): string {
+  return folder.endsWith("/") ? `${folder}${name}` : `${folder}/${name}`;
+}

@@ -293,7 +293,7 @@ describe("event table", () => {
           later: true,
           entities: [
             { ...machine("renamed"), seq: 6, data: { name: "renamed", os: "linux" } },
-            { kind: "project", id: "p1", seq: 5, data: { path: "/src" } },
+            { kind: "worktree", id: "w1", seq: 5, data: { path: "/src" } },
           ],
         },
       },

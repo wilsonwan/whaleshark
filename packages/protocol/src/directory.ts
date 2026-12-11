@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { boundedText, jsonObject, safeCount } from "./messages.ts";
+import { maxPathLength } from "./paths.ts";
 
 /**
  * The directory: the latest state of each entity the server owns, with a sequence number for
@@ -12,6 +13,11 @@ export const maxEntityIdLength = 200;
 export const maxEpochLength = 100;
 /** The longest machine name, in characters. */
 export const maxMachineNameLength = 255;
+/** The longest project name, in characters. */
+export const maxProjectNameLength = 100;
+
+/** An entity's `id`: 1 to 200 characters, opaque to clients. */
+export const entityIdSchema = boundedText(maxEntityIdLength);
 
 /**
  * The entity kinds: the schema of each kind's `data`. A later version adds a kind by adding an
@@ -20,6 +26,15 @@ export const maxMachineNameLength = 255;
 export const entityKinds = {
   /** The machine the server runs on. There is exactly one, and it is never removed. */
   machine: { data: z.object({ name: boundedText(maxMachineNameLength) }) },
+  /** A folder on the machine, added by the user. None is removed in this version. */
+  project: {
+    data: z.object({
+      /** The project's name, for people. Two projects may have the same name. */
+      name: boundedText(maxProjectNameLength),
+      /** The folder's real path. No two projects have the same path. */
+      path: boundedText(maxPathLength),
+    }),
+  },
 } as const satisfies Record<string, { data: z.ZodType<Record<string, unknown>> }>;
 
 export type EntityKind = keyof typeof entityKinds;
@@ -38,6 +53,7 @@ export type Entity = {
 }[EntityKind];
 
 export type MachineEntity = Extract<Entity, { kind: "machine" }>;
+export type ProjectEntity = Extract<Entity, { kind: "project" }>;
 
 /** The schema of a kind's `data`, or undefined for a kind this version does not know. */
 export function entityDataSchema(kind: string): z.ZodType<Record<string, unknown>> | undefined {
@@ -48,7 +64,7 @@ export function entityDataSchema(kind: string): z.ZodType<Record<string, unknown
 /** The fields every entity has, whatever its kind. A received kind is only checked to be a string. */
 const entityEnvelopeSchema = z.object({
   kind: z.string(),
-  id: boundedText(maxEntityIdLength),
+  id: entityIdSchema,
   seq: safeCount(),
   data: jsonObject,
 });

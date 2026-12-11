@@ -28,6 +28,21 @@ export const migrations: readonly Migration[] = [
       db.exec(`PRAGMA application_id = ${applicationId}`);
     },
   },
+  {
+    number: 2,
+    name: "add the projects table",
+    run(db) {
+      // A project is a folder on this machine, stored by its real path. The rowid keeps the order
+      // in which projects were added.
+      db.exec(`
+        CREATE TABLE projects (
+          id TEXT NOT NULL PRIMARY KEY,
+          name TEXT NOT NULL,
+          path TEXT NOT NULL UNIQUE
+        ) STRICT
+      `);
+    },
+  },
 ];
 
 /**

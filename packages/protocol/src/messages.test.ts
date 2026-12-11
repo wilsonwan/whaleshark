@@ -76,6 +76,13 @@ describe("examples", () => {
       "invalid_params",
       "internal",
       "too_large",
+      "not_found",
+      "not_a_folder",
+      "permission_denied",
+      "not_allowed",
+      "already_added",
+      "too_many_projects",
+      "timed_out",
     ]);
     expect(Object.values(byeReason)).toEqual([
       "incompatible",

@@ -74,8 +74,8 @@ describe("entities", () => {
     ...fields,
   });
 
-  test("the only kind is machine, and kinds are lowercase ASCII words", () => {
-    expect(Object.keys(entityKinds)).toEqual(["machine"]);
+  test("the kinds are machine and project, and kinds are lowercase ASCII words", () => {
+    expect(Object.keys(entityKinds)).toEqual(["machine", "project"]);
     for (const kind of Object.keys(entityKinds)) expect(kind).toMatch(/^[a-z][a-z0-9]*$/);
   });
 
@@ -88,7 +88,7 @@ describe("entities", () => {
   test("an entity of a kind this version does not know is left out, without failing", () => {
     expect(
       entityListSchema.parse([
-        { kind: "project", id: "p1", seq: 2, data: { path: "/src" } },
+        { kind: "worktree", id: "w1", seq: 2, data: { path: "/src" } },
         machine(),
         { kind: "Session", id: "s1", seq: 3, data: {} },
       ]),
@@ -113,10 +113,10 @@ describe("entities", () => {
 
   test("a broken entity of an unknown kind still fails: every entity has kind, id, seq and data", () => {
     for (const entity of [
-      { id: "p1", seq: 1, data: {} },
-      { kind: "project", seq: 1, data: {} },
-      { kind: "project", id: "p1", seq: -1, data: {} },
-      { kind: "project", id: "p1", seq: 1, data: [] },
+      { id: "w1", seq: 1, data: {} },
+      { kind: "worktree", seq: 1, data: {} },
+      { kind: "worktree", id: "w1", seq: -1, data: {} },
+      { kind: "worktree", id: "w1", seq: 1, data: [] },
     ]) {
       expect(entityListSchema.safeParse([entity]).success, JSON.stringify(entity)).toBe(false);
     }

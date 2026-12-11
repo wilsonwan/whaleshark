@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { applicationId } from "./database.ts";
+import { latestVersion, migrations } from "./migrations.ts";
 import { releaseFile } from "./test-setups.ts";
 import {
   killStartedServers,
@@ -61,6 +62,8 @@ const isRoot = process.getuid?.() === 0;
 const mode = (path: string) => statSync(path).mode & 0o777;
 const hash = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
 const backupName = /^server-v1-\d{8}T\d{6}Z\.db$/;
+/** The version the real migrations bring a database to. */
+const latest = latestVersion(migrations);
 
 async function exitOf(server: ServerProcess, ms = 15_000) {
   return withTimeout(server.exited, ms, "the server to exit");
@@ -130,12 +133,12 @@ function connectionError(path: string): Promise<string | undefined> {
 }
 
 describe("a new database", () => {
-  test("is created 0600 at version 1 with WAL and without backups, before the server listens", async () => {
+  test("is created 0600 at the latest version with WAL and without backups, before the server listens", async () => {
     const server = await startListening(dataDir);
     expect(mode(dbPath)).toBe(0o600);
     withDatabase(dbPath, (db) => {
       expect(pragma(db, "application_id")).toBe(applicationId);
-      expect(pragma(db, "user_version")).toBe(1);
+      expect(pragma(db, "user_version")).toBe(latest);
       expect(pragma(db, "journal_mode")).toBe("wal");
     });
     expect(existsSync(backups)).toBe(false);
@@ -149,7 +152,7 @@ describe("a new database", () => {
     mkdirSync(dataDir, { mode: 0o700 });
     writeFileSync(dbPath, "", { mode: 0o600 });
     const server = await startListening(dataDir);
-    expect(versionOf(dbPath)).toBe(1);
+    expect(versionOf(dbPath)).toBe(latest);
     expect(existsSync(backups)).toBe(false);
     await stop(server);
   });
@@ -159,7 +162,7 @@ describe("an up-to-date database", () => {
   test("a second start takes no backup and runs no migration", async () => {
     await stop(await startListening(dataDir));
     const second = await startListening(dataDir);
-    expect(second.stderr()).toContain(`Opened the database ${dbPath}, at version 1`);
+    expect(second.stderr()).toContain(`Opened the database ${dbPath}, at version ${latest}`);
     expect(second.stderr()).not.toMatch(/Running migration|Backing up/);
     expect(existsSync(backups)).toBe(false);
     await stop(second);
@@ -261,7 +264,7 @@ describe("refused databases", () => {
     const server = startServer(["run", "--data-dir", dataDir]);
     expect((await exitOf(server)).code).toBe(5);
     expect(server.stderr()).toMatch(/version 99/);
-    expect(server.stderr()).toMatch(/versions up to 1\b/);
+    expect(server.stderr()).toContain(`versions up to ${latest},`);
     expect(server.stderr()).toContain("Exiting with code 5");
     expect(hash(dbPath)).toBe(before);
     // SQLite's log, made while the server read the database, is removed as it closes it.
@@ -601,12 +604,12 @@ describe("stop", () => {
     );
   });
 
-  test("after a SIGKILL while listening, the next start finds version 1 and takes no backup", async () => {
+  test("after a SIGKILL while listening, the next start finds the latest version and takes no backup", async () => {
     const killed = await startListening(dataDir);
     killed.child.kill("SIGKILL");
     await exitOf(killed);
     const next = await startListening(dataDir);
-    expect(next.stderr()).toContain(`Opened the database ${dbPath}, at version 1`);
+    expect(next.stderr()).toContain(`Opened the database ${dbPath}, at version ${latest}`);
     expect(next.stderr()).not.toMatch(/Backing up|Running migration/);
     expect(existsSync(backups)).toBe(false);
     await stop(next);

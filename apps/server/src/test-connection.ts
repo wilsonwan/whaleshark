@@ -1,8 +1,51 @@
+import { DatabaseSync } from "node:sqlite";
 import { encodeMessage, MessageReader, preamble, type Message } from "@whaleshark/protocol";
 import { ServerConnection, type Clock } from "./connection.ts";
 import { Directory } from "./directory.ts";
-import { createHandlers } from "./methods.ts";
+import type { FolderReader } from "./folders.ts";
+import { createHandlers, type Handlers } from "./methods.ts";
+import { migrations } from "./migrations.ts";
+import { maxProjects } from "./projects.ts";
 import { clientHello } from "./test-support.ts";
+
+/** A database in memory, brought to the real migrations' version. */
+export function memoryDatabase(): DatabaseSync {
+  const db = new DatabaseSync(":memory:", { enableForeignKeyConstraints: true });
+  for (const migration of migrations) migration.run(db);
+  return db;
+}
+
+export interface HandlerSetupOptions {
+  directory?: Directory;
+  db?: DatabaseSync;
+  reader?: FolderReader;
+  clock?: Clock;
+  home?: string;
+  dataDir?: string;
+  maxProjects?: number;
+  log?: (line: string) => void;
+}
+
+/**
+ * The real handlers on a database in memory, with no socket. The home and data folders are
+ * made-up paths unless the test gives its own, so nothing reads the real home folder.
+ */
+export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
+  return createHandlers(
+    {
+      directory: options.directory ?? new Directory(),
+      db: options.db ?? memoryDatabase(),
+      dataDir: options.dataDir ?? "/nonexistent/home/.whaleshark",
+      home: options.home ?? "/nonexistent/home",
+      log: options.log ?? (() => {}),
+    },
+    {
+      maxProjects: options.maxProjects ?? maxProjects,
+      ...(options.reader ? { reader: options.reader } : {}),
+      ...(options.clock ? { clock: options.clock } : {}),
+    },
+  );
+}
 
 /** A clock whose time moves only when a test moves it. */
 export class FakeClock implements Clock {
@@ -41,6 +84,10 @@ export interface ConnectionSetupOptions {
   directory?: Directory;
   /** The unsent output the connection sees after each write. None unless the test says. */
   unsentBytes?: () => number;
+  /** The handlers. The real ones on the directory, with no socket, unless the test gives its own. */
+  handlers?: Handlers;
+  /** The clock. A new fake one unless the test gives its own. */
+  clock?: FakeClock;
 }
 
 /**
@@ -48,7 +95,7 @@ export interface ConnectionSetupOptions {
  * closed. Its handlers are the real ones, on the given directory.
  */
 export function setupConnection(options: ConnectionSetupOptions = {}) {
-  const clock = new FakeClock();
+  const clock = options.clock ?? new FakeClock();
   const reader = new MessageReader();
   reader.helloAccepted();
   const sent: Message[] = [];
@@ -60,7 +107,7 @@ export function setupConnection(options: ConnectionSetupOptions = {}) {
     app: { name: "whaleshark-server", version: "1.2.3" },
     clock,
     log: (line) => logs.push(line),
-    handlers: createHandlers({ directory }),
+    handlers: options.handlers ?? setupHandlers({ directory }),
     io: {
       write(bytes) {
         if (options.failWrites?.()) throw new Error("The socket failed");

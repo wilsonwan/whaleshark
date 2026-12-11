@@ -37,12 +37,21 @@ Every message is a JSON object with a string `type`. Unknown fields are ignored 
 
 `error.code` is an open set. A reader that meets a code it does not know treats it as a failure with no further meaning, and shows its `message`.
 
-| `code`           | When                                                                           |
-| ---------------- | ------------------------------------------------------------------------------ |
-| `unknown_method` | The method is not in the server's method table.                                |
-| `invalid_params` | The params do not match the method's schema. The message names the first path. |
-| `internal`       | The method failed in the server.                                               |
-| `too_large`      | The reply would not fit in one frame.                                          |
+| `code`              | When                                                                                                                                           |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `unknown_method`    | The method is not in the server's method table.                                                                                                |
+| `invalid_params`    | The params do not match the method's schema. The message names the first path.                                                                 |
+| `internal`          | The method failed in the server.                                                                                                               |
+| `too_large`         | The reply would not fit in one frame.                                                                                                          |
+| `not_found`         | The path, or a folder on the way to it, does not exist. For `projects.rename`, no project has the id.                                          |
+| `not_a_folder`      | The path is a file or anything else that is not a folder.                                                                                      |
+| `permission_denied` | The user cannot list the folder, or cannot reach it.                                                                                           |
+| `not_allowed`       | The folder's real path is not valid UTF-8. For `projects.add`, it also holds a control character, or is the server's data folder or inside it. |
+| `already_added`     | A project already has the folder's real path.                                                                                                  |
+| `too_many_projects` | The server already holds its most projects, 1,000.                                                                                             |
+| `timed_out`         | A listing, or the checks of `projects.add`, were not finished 10 seconds after the request arrived.                                            |
+
+Every `message` is written for people, and names the folder where there is one.
 
 ### `bye` reasons
 
@@ -85,10 +94,13 @@ The server also treats any message of a known type other than `hello` before the
 
 ## Methods and events
 
-| Method                | Params                                 | Result                                                                                       |
-| --------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `ping`                | None.                                  | An empty object. It checks that the connection is alive and that the server answers.         |
-| `directory.subscribe` | `cursor`, optional: `epoch` and `seq`. | `epoch` and `seq`: the directory's current cursor. `reset`: a boolean. `entities`: an array. |
+| Method                | Params                                                                        | Result                                                                                             |
+| --------------------- | ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `ping`                | None.                                                                         | An empty object. It checks that the connection is alive and that the server answers.               |
+| `directory.subscribe` | `cursor`, optional: `epoch` and `seq`.                                        | `epoch` and `seq`: the directory's current cursor. `reset`: a boolean. `entities`: an array.       |
+| `folders.list`        | `path`, optional: a path. `hidden`, optional: a boolean, `false` when absent. | `path`, `parent`, `home`, `project`, optional, `entries` and `truncated`. See [Folders](#folders). |
+| `projects.add`        | `path`: a path.                                                               | `project`: the new project's `id`, `name` and `path`. See [Projects](#projects).                   |
+| `projects.rename`     | `id`: a project's id. `name`: the new name.                                   | `project`: the project's `id`, `name` and `path`, after the change.                                |
 
 | Event               | Data                                                                                                                        |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------- |
@@ -107,9 +119,10 @@ The directory is the latest state of each entity the server owns. A client subsc
 - `data` is the entity's whole latest state. A change always carries the whole entity, never a part of it.
 - A reader validates `kind`, `id`, `seq` and `data` on every entity, whatever its kind, and validates `data` against the schema of its kind.
 
-| `kind`    | `data`                                                            | Notes                                                                                                        |
-| --------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `machine` | `name`: the machine's host name, a string of 1 to 255 characters. | Exactly one, the machine the server runs on. Its `id` is random and made at each start. It is never removed. |
+| `kind`    | `data`                                                                                                  | Notes                                                                                                                                                                                                                                                                                                                                                                                 |
+| --------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `machine` | `name`: the machine's host name, a string of 1 to 255 characters.                                       | Exactly one, the machine the server runs on. Its `id` is random and made at each start. It is never removed.                                                                                                                                                                                                                                                                          |
+| `project` | `name`: the project's name, 1 to 100 characters. `path`: the folder's real path, 1 to 4,096 characters. | A folder on the server's machine, added by the user. Its `id` is random, made when it is added, and never changes. No two projects have the same `path`, and a `path` holds no character from U+0000 to U+001F or U+007F; two may have the same `name`. None is removed in this version. At most 1,000 exist, which with the rule on `path` keeps the snapshot below the frame limit. |
 
 ### Epoch, sequence numbers and cursors
 
@@ -144,6 +157,77 @@ The server sends events whether or not a client reads them. When a connection's 
 - A client ignores fields of `data` it does not know, as for every message.
 - A later version adds a kind by adding an entry to `entityKinds` in `src/directory.ts`, and a field to a kind's `data` by growth.
 - Removing an entity is not in the format yet. The first version that can remove an entity adds removal by growth.
+
+## Paths a client sends
+
+`folders.list` and `projects.add` take a `path`, a string with these rules:
+
+- 1 to 4,096 characters, with no NUL character.
+- It is absolute, or it is `~`, or it starts with `~/`. The server replaces that leading `~` with its own home folder, the one the operating system gives the server process. A relative path, or one that starts with `~` followed by anything other than `/`, fails with `invalid_params`.
+- The server resolves the path to its real path, following symbolic links and removing `.`, `..` and repeated slashes, before it does anything else with it.
+- A path whose real path is not valid UTF-8 cannot be listed or added, because it cannot travel in a message. It fails with `not_allowed`.
+
+Every path the server returns is a real path.
+
+## Folders
+
+`folders.list` lists the folders inside one folder of the server's machine, for the app's folder browser. A client lists the machine's folders only through it, so that the same browser works on any machine. With no `path`, it lists the server's home folder.
+
+The result holds:
+
+- `path`: the real path of the folder listed.
+- `parent`: the real path of its parent folder, or `null` for `/`.
+- `home`: the server's home folder, as a real path.
+- `project`: the id of the project whose path is this folder, when there is one.
+- `entries`: the folders inside it. Each has `name`, its name in the folder; `git`, `true` when it holds an entry named `.git`; `link`, `true` when it is a symbolic link to a folder; `readable`, `false` when the user cannot list it, so that it cannot be opened or added; and `project`, the id of the project whose path is its real path, when there is one.
+- `truncated`: `true` when some folders were left out because of the limits below.
+
+**The path of an entry** is the result's `path`, a `/`, and the entry's `name`, with no doubled `/` after the root: `/home/ada` and `code` give `/home/ada/code`, and `/` and `home` give `/home`.
+
+| An entry that is                                                        | Listed?                                                              |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| A folder                                                                | Yes.                                                                 |
+| A symbolic link whose target is a folder                                | Yes, with `link` set. Opening it lists the target, by its real path. |
+| A file, a socket, a device or a pipe                                    | No.                                                                  |
+| A symbolic link to a file, a broken link, or a link that loops          | No.                                                                  |
+| A folder whose name starts with `.`                                     | Only when `hidden` is `true`.                                        |
+| A folder the user cannot list                                           | Yes, with `readable` set to `false`.                                 |
+| An entry whose name is not valid UTF-8                                  | No.                                                                  |
+| An entry that disappears or cannot be examined while the folder is read | No. It is skipped, and the listing goes on.                          |
+
+- Entries are sorted by name ignoring case, with ties in byte order.
+- The server reads at most 20,000 entries of one folder, of every type, and returns at most 2,000 folders, the first in sort order among those it read. `truncated` is `true` when it stopped reading at 20,000 entries, or when it left folders out beyond 2,000. A user who needs a folder that was left out types its path.
+- The server runs at most 8 listings at a time, over all connections, and the checks of `projects.add` count towards them. The rest wait their turn, in the order they arrived. This bounds the memory and the open folders that listings use, however many a client sends.
+- A listing that is not finished 10 seconds after its request arrived gets `timed_out`. The 10 seconds count from when the request arrived, so a listing that waits too long gets `timed_out` without starting. Once a listing has got `timed_out`, the server starts no further file system call for it, and closes the folder it had open.
+- A listing never blocks the server: other requests and connections are served while it runs.
+- The listing is not limited to the home folder: the socket accepts only the user's own processes and the server runs as the user, so it shows nothing the user could not list already.
+- A listing refuses with `not_found`, `not_a_folder`, `permission_denied`, `not_allowed` or `timed_out`.
+
+## Projects
+
+A project is a folder on the server's machine, stored by its real path. The server owns the projects, and a client sees them only through the directory, as entities of the kind `project`. Adding a folder changes nothing inside it.
+
+`projects.add` adds a folder. Its checks run in this order, each on the folder's real path, which is also the path stored. The first that fails decides the error:
+
+| Check                                                                                                                                           | Error               |
+| ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| The path follows the rules above.                                                                                                               | `invalid_params`    |
+| The folder exists.                                                                                                                              | `not_found`         |
+| It is a folder.                                                                                                                                 | `not_a_folder`      |
+| The user can list it and enter it.                                                                                                              | `permission_denied` |
+| Its real path is valid UTF-8 and holds no control character (U+0000 to U+001F, or U+007F), and it is not the server's data folder or inside it. | `not_allowed`       |
+| No project has the same real path.                                                                                                              | `already_added`     |
+| There are fewer than 1,000 projects.                                                                                                            | `too_many_projects` |
+
+- The new project's **name** is the last part of its real path, with control characters replaced by spaces, trimmed, and cut to 100 characters. The root folder's name is `/`. When nothing is left, the name is `Project`.
+- A folder inside another project, or one that holds another project, can be added. Each is a project of its own.
+- When two requests add the same folder at the same moment, one succeeds and the other gets `already_added`.
+- The checks have the same limit as a listing: when they are not finished 10 seconds after the request arrived, the request gets `timed_out` and nothing is added. They count towards the 8 listings that run at a time.
+- A folder whose real path holds a control character is still listed and can be opened. It cannot be a project, because a control character takes six bytes in JSON: with 1,000 projects on long paths made of them, the directory's snapshot would not fit in one frame, and no client could subscribe.
+
+`projects.rename` changes a project's name. The name is trimmed, and must then be 1 to 100 characters with no control character, or the request fails with `invalid_params`. An unknown id fails with `not_found`. A name equal to the current one changes nothing: there is no new `seq`, and the reply is the same as for a change.
+
+Adding a project, and renaming one to a different name, are each one change to the directory. The change is made before the reply is sent, so a subscriber on the same connection receives `directory.changed` before the reply.
 
 ## Growth
 
