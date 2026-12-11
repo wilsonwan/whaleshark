@@ -624,7 +624,7 @@ A client that meets an item whose `kind` it does not know, or whose fields do no
 
 ## Requests
 
-A request is something an agent asks a person during a turn, and waits on. This version has three kinds, `approval`, `question` and `trust`. A later version adds a kind, such as a secret, by growth.
+A request is something an agent asks a person during a turn, and waits on. This version has four kinds, `approval`, `question`, `trust` and `secret`. A later version adds a kind by growth.
 
 Only a person answers a request, and only through `sessions.answer`. The server never answers one itself, never gives one a default answer and never lets one time out: a turn waits for as long as it takes. A request ends without an answer only when its turn ends, or when the agent withdraws it.
 
@@ -637,6 +637,7 @@ Only a person answers a request, and only through `sessions.answer`. The server 
 | `approval` | `title`: what the agent wants to do, such as "Run a command", 1 to 200 characters. `reason`: why it asks, as the agent gives it, 1 to 4,000 characters, or `null`. `subject`: what it is for, below. `choices`: 2 to 8 choices, in order, each with an `id` of 1 to 64 characters, a `label` of 1 to 100 characters and `allows`, a boolean. At least one choice allows and at least one denies. Choice ids are unique within the request.       |
 | `question` | `questions`: 1 to 8 questions. Each has `text`, 1 to 4,000 characters; `header`, 1 to 100 characters, or `null`; `options`, 0 to 16, each with a `label` of 1 to 200 characters, unique within the question, and a `description` of 1 to 4,000 characters or `null`; `multiple`, whether more than one option may be chosen; and `written`, whether the user may write their own answer. A question with no options has `written` set to `true`. |
 | `trust`    | `folder`: the project's folder, 1 to 4,096 characters. `why`: what trusting it allows, 1 to 4,000 characters, or `null`. Only the server asks it, never an agent.                                                                                                                                                                                                                                                                                |
+| `secret`   | `label`: what the secret is, such as "Package registry token", 1 to 100 characters. `reason`: why the agent needs it, 1 to 1,000 characters, or `null`. Only the server raises it, for an agent's tool call, never an agent's adapter. A person answers it with the secret, or refuses.                                                                                                                                                          |
 
 The `subject` of an approval has a `kind`:
 
@@ -653,10 +654,11 @@ The schemas reject a count or a length outside these limits. A request id is 1 t
 A request is a `request` item on the session's timeline, with the fields in the table of [Timeline items](#timeline-items) and these rules:
 
 - The item is added as `open` when the request arrives, and changes once, when it closes. It is never changed again.
-- `outcome` is `open`, `answered`, `dismissed` or `cancelled`. `answered` is a person's answer. `dismissed` is for a question the user dismissed. An approval is never dismissed: the user picks one of its choices, and a choice that denies is the way to refuse. `cancelled` is for a request whose turn ended before it was answered, or that the agent withdrew.
+- `outcome` is `open`, `answered`, `dismissed` or `cancelled`. `answered` is a person's answer. `dismissed` is for a question the user dismissed, or a secret the user refused to give. An approval is never dismissed: the user picks one of its choices, and a choice that denies is the way to refuse. `cancelled` is for a request whose turn ended before it was answered, or that the agent withdrew.
 - `choice` is present only on an answered approval: the chosen choice's `label` and `allows`.
 - `answers` is present only on an answered question: one entry per question, in order, each with `chosen`, the labels of the options chosen, and `written`, the written answer or `null`.
 - `trusted` is present only on an answered trust request: the person's answer. A trust request is never dismissed.
+- An answered secret request carries no field beyond `kind`, `request`, `details` and `outcome`, and the envelope's `id`, `seq`, `rev` and `time`: the schema rejects any other field on it, and the secret is never in the item.
 - The schemas reject an `answered` approval without `choice`, an `answered` question without `answers`, `answers` whose count differs from the questions', `choice`, `answers` or `trusted` on any other outcome or kind, and a `dismissed` approval or trust request.
 - A client that meets an outcome or a kind it does not know shows the item as an unknown item, as [Unknown items](#unknown-items) says.
 - A session may have several open requests at once, at most 16, each its own item in the order they arrived. They may be answered in any order.
@@ -666,12 +668,12 @@ A request is a `request` item on the session's timeline, with the fields in the 
 
 While a session is `needs-you`, its `request` field in the directory names its oldest open request, and is `null` otherwise:
 
-| Field  | Meaning                                                                                                |
-| ------ | ------------------------------------------------------------------------------------------------------ |
-| `id`   | The request's id.                                                                                      |
-| `kind` | The request's kind, a string of 1 to 64 characters: `approval`, `question` or `trust` in this version. |
-| `at`   | When it arrived, in milliseconds since the epoch.                                                      |
-| `seq`  | The `seq` of its `request` item.                                                                       |
+| Field  | Meaning                                                                                                          |
+| ------ | ---------------------------------------------------------------------------------------------------------------- |
+| `id`   | The request's id.                                                                                                |
+| `kind` | The request's kind, a string of 1 to 64 characters: `approval`, `question`, `trust` or `secret` in this version. |
+| `at`   | When it arrived, in milliseconds since the epoch.                                                                |
+| `seq`  | The `seq` of its `request` item.                                                                                 |
 
 - The directory carries only this summary, never a request's details. A client reads the details from the `request` item. `timeline.fetch` with `before` set to one more than `seq` returns a page whose newest item is that item, so a client finds it with one request.
 - A client reads `kind` as an open set: a kind it does not know is a request it cannot show, and the session still needs the user. The field is absent from an older server, which a client reads as `null`.
@@ -686,6 +688,7 @@ While a session is `needs-you`, its `request` field in the directory names its o
 | `approval`    | `choice`: the id of one of the request's choices, 1 to 64 characters.                                                                                                                      |
 | `question`    | `answers`: 1 to 8 entries, one per question, in order, each with `chosen`, 0 to 16 labels of 1 to 200 characters, and `written`, 1 to 10,000 characters, or `null`. Or `null`, to dismiss. |
 | `trust`       | `trusted`: a boolean.                                                                                                                                                                      |
+| `secret`      | `value`: the secret, at least 4 characters, counted as code points, and at most 8,192 bytes in UTF-8, with no NUL character. Or `null`, to refuse.                                         |
 
 The server checks the answer against the request:
 
@@ -701,6 +704,8 @@ When the answer passes, the server closes the item with its outcome and what the
 | `invalid_params` | The params do not match the schema, or the answer does not fit the request, as above. The request stays open. |
 | `internal`       | The commit failed. Nothing changed, and nothing reached the agent.                                            |
 
+- A secret answer closes the request as `answered`, or as `dismissed` when `value` is `null`. A `value` that breaks a limit gets `invalid_params`, and the request stays open. The value is not in the item, the directory, the database or any log, and the server never puts it in an error.
+- A secret travels from a client to the server inside `sessions.answer`, over the connection: the user-only socket, or the stream over SSH. It travels from the server to the agent inside the result of the tool call that asked, over the loopback endpoint, and nowhere else. The timeline, the database and the logs hold only that a secret was given. No client may store the value, and a client drops it once the answer is sent.
 - A trust answer closes the request as `answered` with `trusted`, and does the same for every other open trust request of a session in the same project, in one commit with the project's new trust. See [Project trust](#project-trust).
 - Two clients answer the same request: the first to commit wins, and the other gets `request_closed`. The agent gets one answer.
 - An error's `message` never holds the answer, a label or written text.
@@ -712,7 +717,7 @@ When the answer passes, the server closes the item with its outcome and what the
 | What happens                                                                                         | The request                                                   | The session                                     |
 | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------- |
 | A person answers                                                                                     | `answered`, with the choice or the answers                    | `working`, or `needs-you` while another is open |
-| A person dismisses a question                                                                        | `dismissed`                                                   | as above                                        |
+| A person dismisses a question, or refuses a secret                                                   | `dismissed`                                                   | as above                                        |
 | The agent withdraws it                                                                               | `cancelled`                                                   | as above                                        |
 | The turn ends in any way: normally, failed, stopped, the agent's process exits, or too many requests | `cancelled`                                                   | as the turn's ending says                       |
 | The server stops or crashes while it is open                                                         | `cancelled` at the next start, with an `interrupted` turn end | `stopped`                                       |
