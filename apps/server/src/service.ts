@@ -12,6 +12,7 @@ import {
 import { homedir, userInfo } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { protocolMajor } from "@whaleshark/protocol";
+import { describeProgram } from "./bundle/unit-program.ts";
 import { checkServer } from "./check.ts";
 import { entryPath, socketPathFor } from "./paths.ts";
 import { journalTag, unitName, unitText, unusableExecutable } from "./unit.ts";
@@ -58,6 +59,18 @@ export function unitDir(context: Pick<ServiceContext, "env" | "home">): string {
 
 export function unitPath(context: Pick<ServiceContext, "env" | "home">): string {
   return join(unitDir(context), unitName);
+}
+
+/**
+ * The folder that holds the installed versions of the server and the `current` link to one of
+ * them: `$XDG_DATA_HOME/whaleshark/server`, or `~/.local/share/whaleshark/server` when
+ * `XDG_DATA_HOME` is not an absolute path.
+ */
+export function programDir(context: Pick<ServiceContext, "env" | "home">): string {
+  const configured = context.env.XDG_DATA_HOME;
+  const data =
+    configured && isAbsolute(configured) ? configured : join(context.home, ".local", "share");
+  return join(data, "whaleshark", "server");
 }
 
 export const logCommand = `journalctl --user -u ${journalTag}`;
@@ -149,7 +162,7 @@ function ownedFolder(path: string, uid: number): boolean {
   }
 }
 
-function unreachableMessage(problem: string): string {
+export function unreachableMessage(problem: string): string {
   return `Cannot reach your user service manager (systemctl --user): ${problem}`;
 }
 
@@ -177,36 +190,43 @@ function yesNo(value: boolean | undefined): string {
   return value === undefined ? "unknown" : value ? "yes" : "no";
 }
 
+/** What `applyUnit` did to the service. */
+export type ServiceAction = "started" | "restarted" | "left running";
+
+export interface ApplyOptions {
+  /** Whether the program the unit runs changed, so that a running server must be restarted. */
+  programChanged: boolean;
+  /** Called once the service is started, before the unit's lines are printed. */
+  announce?: (action: ServiceAction) => void;
+}
+
 /**
- * Installs the user unit, enables and starts it, and turns on lingering. Run twice, it ends in the
- * same state: an unchanged unit that is running is left running, and a changed one is restarted.
+ * Reaches the service manager and installs the unit: it is written, enabled and started, and
+ * restarted instead when the server was running and either the unit's text or the program
+ * changed. Lingering is turned on and everything is reported. Run twice, it ends in the same
+ * state: an unchanged unit and program that are running are left running.
  */
-export function install(context: ServiceContext): number {
-  const badNode = unusableExecutable(context.nodePath);
-  if (badNode !== undefined) {
-    context.err(`Cannot install the user service with this Node: ${badNode}`);
-    return 1;
-  }
-  const manager = new ServiceManager(context);
-  const problem = manager.unreachable();
-  if (problem !== undefined) {
-    context.err(unreachableMessage(problem));
-    return 1;
-  }
+export function applyUnit(
+  context: ServiceContext,
+  manager: ServiceManager,
+  text: string,
+  { programChanged, announce }: ApplyOptions,
+): number {
   const path = unitPath(context);
   const wasInstalled = existsSync(path);
   const wasActive = wasInstalled && manager.isActive();
   let changed: boolean;
   try {
-    changed = writeUnit(path, unitText(context));
+    changed = writeUnit(path, text);
   } catch (error) {
     context.err(`Cannot write the unit ${path}: ${(error as Error).message}`);
     return 1;
   }
+  const restart = wasActive && (changed || programChanged);
   const steps: string[][] = [
     ["daemon-reload"],
     ["enable", unitName],
-    [changed && wasActive ? "restart" : "start", unitName],
+    [restart ? "restart" : "start", unitName],
   ];
   for (const step of steps) {
     const result = manager.systemctl(...step);
@@ -215,6 +235,7 @@ export function install(context: ServiceContext): number {
       return 1;
     }
   }
+  announce?.(restart ? "restarted" : wasActive ? "left running" : "started");
 
   let lingering = manager.lingering();
   let lingerProblem: string | undefined;
@@ -236,6 +257,26 @@ export function install(context: ServiceContext): number {
     );
   }
   return 0;
+}
+
+/**
+ * Installs the user unit for the context's Node and entry, enables and starts it, and turns on
+ * lingering. Run twice, it ends in the same state: an unchanged unit that is running is left
+ * running, and a changed one is restarted.
+ */
+export function install(context: ServiceContext): number {
+  const badNode = unusableExecutable(context.nodePath);
+  if (badNode !== undefined) {
+    context.err(`Cannot install the user service with this Node: ${badNode}`);
+    return 1;
+  }
+  const manager = new ServiceManager(context);
+  const problem = manager.unreachable();
+  if (problem !== undefined) {
+    context.err(unreachableMessage(problem));
+    return 1;
+  }
+  return applyUnit(context, manager, unitText(context), { programChanged: false });
 }
 
 /** Stops and removes the user unit. It leaves the data folder and the lingering setting alone. */
@@ -273,7 +314,7 @@ export function uninstall(context: ServiceContext): number {
     return 1;
   }
   context.out(`Stopped the user service and removed ${path}`);
-  context.out("The data folder and the lingering setting are unchanged.");
+  context.out("The program folder, the data folder and the lingering setting are unchanged.");
   return 0;
 }
 
@@ -285,6 +326,7 @@ export function uninstall(context: ServiceContext): number {
 export async function status(context: ServiceContext, dataDir: string): Promise<number> {
   const path = unitPath(context);
   context.out(`Installed: ${existsSync(path) ? `yes, ${path}` : "no"}`);
+  context.out(`Program: ${describeProgram(path, programDir(context))}`);
   const manager = new ServiceManager(context);
   const problem = manager.unreachable();
   if (problem === undefined) {

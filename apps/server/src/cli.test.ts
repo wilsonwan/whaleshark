@@ -1,8 +1,16 @@
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterAll, describe, expect, test, vi } from "vite-plus/test";
-import { parseCommand } from "./cli.ts";
+import { makeBundle, setUpFakeService } from "./bundle/test-bundle.ts";
+import { parseCommand, runInstall, usage } from "./cli.ts";
 import { entryPath, serverArgs } from "./paths.ts";
-import { removeIsolatedEnvironment, startServer, withTimeout } from "./test-support.ts";
+import { programDir, unitPath } from "./service.ts";
+import {
+  removeIsolatedEnvironment,
+  startServer,
+  temporaryFolder,
+  withTimeout,
+} from "./test-support.ts";
 
 // Each test starts real server processes, which can be slow on a busy machine.
 vi.setConfig({ testTimeout: 20_000 });
@@ -50,4 +58,52 @@ test("a command started by a test reaches only the fake service manager", async 
   const { code } = await withTimeout(command.exited, 10_000, "install to exit");
   expect(code).toBe(1);
   expect(command.stderr()).toMatch(/test fake/);
+});
+
+describe("install", () => {
+  async function withFakeService(
+    run: (root: string, fake: ReturnType<typeof setUpFakeService>) => void,
+  ) {
+    const { path: root, remove } = await temporaryFolder();
+    try {
+      run(root, setUpFakeService(root));
+    } finally {
+      await remove();
+    }
+  }
+
+  test("the usage text says that a bundle is copied into the program folder", () => {
+    expect(usage).toMatch(/From a bundle, first\s+copy the bundle into the program folder/);
+  });
+
+  test("from a checkout it installs the unit for the checkout's Node and entry", async () => {
+    await withFakeService((root, { context }) => {
+      const checkout = join(root, "checkout", "apps", "server", "src");
+      mkdirSync(checkout, { recursive: true });
+      expect(runInstall(join(checkout, "main.ts"), context)).toBe(0);
+      expect(readFileSync(unitPath(context), "utf8")).toContain('"/opt/node/bin/node"');
+      expect(existsSync(programDir(context))).toBe(false);
+    });
+  });
+
+  test("from a bundle it copies the bundle and runs the unit through current", async () => {
+    await withFakeService((root, { context }) => {
+      const source = makeBundle(join(root, "bundle"));
+      expect(runInstall(join(source.dir, "lib", "main.js"), context)).toBe(0);
+      expect(readFileSync(unitPath(context), "utf8")).toContain(
+        `"${programDir(context)}/current/node"`,
+      );
+    });
+  });
+
+  test("a bundle with an invalid manifest ends with code 4 and a message, and writes nothing", async () => {
+    await withFakeService((root, { context, err }) => {
+      const source = makeBundle(join(root, "bundle"));
+      writeFileSync(join(source.dir, "bundle.json"), "{}");
+      expect(runInstall(join(source.dir, "lib", "main.js"), context)).toBe(4);
+      expect(err.join("\n")).toContain(join(source.dir, "bundle.json"));
+      expect(existsSync(unitPath(context))).toBe(false);
+      expect(existsSync(programDir(context))).toBe(false);
+    });
+  });
 });
