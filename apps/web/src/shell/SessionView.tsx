@@ -38,13 +38,21 @@ export function SessionView({ session }: { session: Session }) {
   return (
     <div data-view="session" className="flex min-h-0 flex-1 flex-col [container-type:size]">
       <Timeline key={session.id} session={session} handle={timeline} />
-      {session.state === "needs-you" ? (
-        <div className={`${column} flex max-h-[50cqh] min-h-0 flex-col pb-2`}>
-          <ApprovalsPanel session={session} request={session.request} />
+      {/* The timeline keeps room for its scrollbar on both sides; this keeps the same room, so
+          the panel and the composer line up with the timeline's column. */}
+      <div className="flex shrink-0 flex-col overflow-hidden [scrollbar-gutter:stable_both-edges]">
+        {session.state === "needs-you" ? (
+          <div data-column className={`${column} flex max-h-[50cqh] min-h-0 flex-col pb-2`}>
+            <ApprovalsPanel session={session} request={session.request} />
+          </div>
+        ) : null}
+        <div data-column className={`${column} pb-4`}>
+          <Composer
+            key={session.id}
+            session={session}
+            onSent={() => timeline.current?.followEnd()}
+          />
         </div>
-      ) : null}
-      <div className={`${column} pb-4`}>
-        <Composer key={session.id} session={session} onSent={() => timeline.current?.followEnd()} />
       </div>
       <div aria-live="polite" className="sr-only">
         {said.map((entry) => (

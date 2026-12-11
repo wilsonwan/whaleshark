@@ -123,6 +123,19 @@ export function replyFinished(root: ParentNode, title: string, message: string) 
   return sent && (sessionRow(root, title)?.getAttribute("aria-label")?.includes(", Done") ?? false);
 }
 
+/**
+  How far apart, in pixels, the open session's column parts are: the timeline's, the approvals
+  panel's and the composer's, by their left and right edges. Null while fewer than two show.
+*/
+export function columnSpread(root: ParentNode): number | null {
+  const boxes = [...root.querySelectorAll<HTMLElement>('[data-view="session"] [data-column]')].map(
+    (part) => part.getBoundingClientRect(),
+  );
+  if (boxes.length < 2) return null;
+  const spread = (edges: number[]) => Math.max(...edges) - Math.min(...edges);
+  return Math.max(spread(boxes.map((box) => box.left)), spread(boxes.map((box) => box.right)));
+}
+
 /** Types text into a field as a person would, so the page's own handlers see the change. */
 function typeInto(field: HTMLTextAreaElement, text: string) {
   // The prototype's setter, so the value is set as typing sets it, not through any wrapper.
@@ -198,6 +211,26 @@ async function checkPaging() {
   }
 }
 
+/**
+  Opens a session that needs you, with a timeline long enough to scroll, and checks that the
+  timeline, the approvals panel and the composer share one column.
+*/
+async function checkColumns() {
+  await open(toolRowTitle);
+  await until(() => {
+    const region = conversation(document);
+    return (
+      document.querySelectorAll('[data-view="session"] [data-column]').length === 3 &&
+      region !== null &&
+      region.scrollHeight > region.clientHeight
+    );
+  }, "the timeline, long enough to scroll, the approvals panel and the composer to show");
+  const spread = columnSpread(document)!;
+  if (spread > 1) {
+    throw new Error(`The timeline, the panel and the composer are ${spread}px off one column`);
+  }
+}
+
 /** Opens an idle sample session, sends a message, and waits for the mock agent's reply to finish. */
 async function checkConversation() {
   await open(sampleRowTitle);
@@ -238,5 +271,6 @@ export async function checkShell(channel: SmokeChannel) {
   await checkMarkdown();
   await checkTools();
   await checkPaging();
+  await checkColumns();
   await checkConversation();
 }

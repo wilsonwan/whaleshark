@@ -1,5 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import {
+  columnSpread,
   conversation,
   firstOnScreen,
   messageField,
@@ -66,4 +67,23 @@ test("the smoke check finds the composer, and sees when a sent message has its r
   expect(replyFinished(root, sampleRowTitle, smokeMessage)).toBe(true);
   expect(replyFinished(page(working + timeline), sampleRowTitle, smokeMessage)).toBe(false);
   expect(replyFinished(page(done), sampleRowTitle, smokeMessage)).toBe(false);
+});
+
+test("the smoke check measures how far apart the session's column parts are, by their edges", () => {
+  const root = page(
+    '<div data-view="session"><div data-column></div><div data-column></div><div data-column></div></div>',
+  );
+  const boxes = [
+    new DOMRect(100, 0, 600, 10),
+    new DOMRect(104, 0, 600, 10),
+    new DOMRect(90, 0, 620, 10),
+  ];
+  const parts = [...root.querySelectorAll("[data-column]")];
+  for (const [index, part] of parts.entries()) part.getBoundingClientRect = () => boxes[index]!;
+  // Same centres, different widths: still apart.
+  expect(columnSpread(root)).toBe(14);
+  boxes[1] = new DOMRect(100, 0, 600, 10);
+  boxes[2] = new DOMRect(100, 0, 600, 10);
+  expect(columnSpread(root)).toBe(0);
+  expect(columnSpread(page('<div data-view="session"><div data-column></div></div>'))).toBeNull();
 });

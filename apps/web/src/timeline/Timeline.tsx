@@ -332,7 +332,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
         ref={scrollerRef}
         aria-label="Conversation"
         tabIndex={0}
-        className="min-h-0 flex-1 overflow-y-auto outline-offset-[-2px] select-text [overflow-anchor:none]"
+        className="min-h-0 flex-1 overflow-y-auto outline-offset-[-2px] select-text [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]"
       >
         {empty ? (
           <div
@@ -346,6 +346,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
           <div
             key="column"
             ref={content}
+            data-column
             className="mx-auto flex w-full max-w-[calc(780px+32px)] min-w-0 flex-col gap-[16px] px-[16px] pt-4 pb-6"
           >
             {view.loadingOlder ? (
