@@ -304,6 +304,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     "sessions.setMode": (params) => sessions.setMode(params),
     "sessions.setModel": (params) => sessions.setModel(params),
     "sessions.compact": (params) => sessions.compact(params),
+    "sessions.commands": (params) => sessions.commands(params),
     "sessions.send": (params) => sessions.send(params),
     "sessions.stop": (params) => sessions.stop(params),
     "sessions.answer": (params) => sessions.answer(params),
@@ -362,6 +363,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     "git.push": (params) => gitWriter.push(params),
     "files.list": (params) => files.list(params),
     "files.read": (params) => files.read(params),
+    "files.find": (params) => files.find(params),
     "worktrees.bases": (params) => worktrees.bases(params),
     "projects.setWorktreeSettings": (params) => {
       projects.setWorktreeSettings(params);

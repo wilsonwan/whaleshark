@@ -4501,3 +4501,119 @@ describe("the context figure", () => {
     expect(storedContext(db, id)).toEqual({ context_used: 7000, context_limit: 200_000 });
   });
 });
+
+describe("slash commands", () => {
+  const withCommands = { capabilities: { commands: true } };
+  const command = (name: string) => ({ name, description: null, hint: null });
+  const list = (...names: string[]) => ({
+    type: "commands" as const,
+    commands: names.map(command),
+  });
+
+  test("an agent that does not declare commands is unsupported, naming the agent", async () => {
+    const { running, sessions } = setup();
+    const id = await running();
+    expect(refusalOf(() => sessions.commands({ session: id }))).toEqual({
+      code: "unsupported",
+      message: 'The agent "test" does not list slash commands',
+    });
+  });
+
+  test("a session that does not exist is not found", () => {
+    const { sessions } = setup(withCommands);
+    expect(refusalOf(() => sessions.commands({ session: projectId }))).toMatchObject({
+      code: "not_found",
+    });
+  });
+
+  test("a session whose agent has reported nothing has no commands and is not known", () => {
+    const { sessions } = setup(withCommands);
+    const { id } = sessions.start({ project: projectId, agent: "test" }).session;
+    expect(sessions.commands({ session: id })).toEqual({ commands: [], known: false });
+  });
+
+  test("a list reported while a turn runs is returned, and each report replaces the one before", async () => {
+    const { running, report, sessions } = setup(withCommands);
+    const id = await running();
+    report(list("one", "two"));
+    expect(sessions.commands({ session: id })).toEqual({
+      commands: [command("one"), command("two")],
+      known: true,
+    });
+    report(list("three"));
+    expect(sessions.commands({ session: id }).commands).toEqual([command("three")]);
+  });
+
+  test("a list reported with no turn running is kept the same way", async () => {
+    const { running, report, sessions, state } = setup(withCommands);
+    const id = await running();
+    report({ type: "turn-ended", outcome: "done" });
+    expect(state(id)).toBe("done");
+    report(list("between"));
+    expect(sessions.commands({ session: id })).toEqual({
+      commands: [command("between")],
+      known: true,
+    });
+  });
+
+  test("a list is kept when the agent's process ends", async () => {
+    const { running, report, sessions } = setup(withCommands);
+    const id = await running();
+    report(list("kept"));
+    report({ type: "turn-ended", outcome: "done" });
+    report({ type: "exited", code: 0, signal: null });
+    expect(sessions.commands({ session: id })).toEqual({
+      commands: [command("kept")],
+      known: true,
+    });
+  });
+
+  test("a list reported by an agent that does not declare commands is dropped and logged", async () => {
+    const { running, report, dropped, failed } = setup();
+    const id = await running();
+    report(list("one"));
+    expect(dropped(id)).toEqual([
+      `Dropped an event of session ${id}: a list of commands from an agent that lists none`,
+    ]);
+    expect(failed).toEqual([]);
+  });
+
+  test("a bad command is dropped and logged without its text, and the rest are kept", async () => {
+    const { running, report, sessions, dropped } = setup(withCommands);
+    const id = await running();
+    report({
+      type: "commands",
+      commands: [command("good"), { name: "has space", description: "secret", hint: null }],
+    });
+    expect(sessions.commands({ session: id }).commands).toEqual([command("good")]);
+    expect(dropped(id)).toEqual([
+      `Dropped an event of session ${id}: a command that breaks the rules for a command`,
+    ]);
+  });
+
+  test("drops between two turns count in their own window: ten are logged, the rest counted when it ends", async () => {
+    const { running, report, dropped, logs, sessions } = setup(withCommands);
+    const id = await running();
+    report({ type: "turn-ended", outcome: "done" });
+    report({
+      type: "commands",
+      commands: Array.from({ length: loggedDrops + 3 }, () => ({ name: "has space" })),
+    });
+    expect(dropped(id)).toHaveLength(loggedDrops);
+    await sessions.close();
+    expect(logs).toContain(
+      `Dropped 3 more events of session ${id}, past the first ${loggedDrops} it logged`,
+    );
+  });
+
+  test("a value that is not an array is one dropped event and keeps the list before it", async () => {
+    const { running, report, sessions, dropped } = setup(withCommands);
+    const id = await running();
+    report(list("kept"));
+    report({ type: "commands", commands: "none" } as unknown as AdapterEvent);
+    expect(sessions.commands({ session: id }).commands).toEqual([command("kept")]);
+    expect(dropped(id)).toEqual([
+      `Dropped an event of session ${id}: a list of commands that is not an array`,
+    ]);
+  });
+});

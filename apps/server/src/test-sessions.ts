@@ -160,7 +160,14 @@ export function testAdapter(
     id,
     name: "Test agent",
     permissionModes: offered,
-    capabilities: { steer: true, models: true, compact: true, contextUsage: true, ...capabilities },
+    capabilities: {
+      steer: true,
+      models: true,
+      compact: true,
+      contextUsage: true,
+      commands: false,
+      ...capabilities,
+    },
     check: async () => ({ state: "ready", version: null }),
     async listModels(options) {
       listings.push(options);
