@@ -25,6 +25,7 @@ import {
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { GitReader } from "./git.ts";
 import { gitOptions, gitRunner, type RunGit } from "./git-run.ts";
+import { GitTargets } from "./git-target.ts";
 import {
   commitAll,
   git,
@@ -77,13 +78,15 @@ function open(path = repo, options: HarnessOptions = {}) {
   const reader = new GitReader({
     runGit: options.wrap?.(run) ?? run,
     clock: systemSessionClock,
-    db,
-    projects: {
-      get: (id) => {
-        const found = paths.get(id);
-        return found === undefined ? undefined : { id, name: "Project", path: found };
+    targets: new GitTargets({
+      db,
+      projects: {
+        get: (id) => {
+          const found = paths.get(id);
+          return found === undefined ? undefined : { id, name: "Project", path: found };
+        },
       },
-    },
+    }),
     log: (line) => logs.push(line),
   });
   const projectFor = (folder: string): string => {

@@ -21,6 +21,8 @@ export const exitCode = {
   migrationFailed: 6,
   /** The database is damaged, or is not a Whaleshark database. */
   damaged: 7,
+  /** `install` was asked to replace the installed server with an older version. */
+  older: 8,
 } as const;
 
 /** Ends the process with a non-zero code, after logging the code. */
@@ -47,7 +49,8 @@ export function isSystemError(error: unknown): error is NodeJS.ErrnoException & 
 /** The operating system's reason for an error, such as "read-only file system (EROFS)". */
 export function osReason(error: unknown): string {
   if (isSystemError(error) && typeof error.errno === "number") {
-    return `${getSystemErrorMessage(error.errno)} (${error.code})`;
+    // Node's recursive `rmSync` reports a positive errno, where every other call reports a negative one.
+    return `${getSystemErrorMessage(-Math.abs(error.errno))} (${error.code})`;
   }
   return error instanceof Error ? error.message : String(error);
 }
