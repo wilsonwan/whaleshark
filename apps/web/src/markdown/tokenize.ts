@@ -6,7 +6,7 @@ import {
   type ThemeRegistrationRaw,
 } from "shiki/core";
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
-import { bundledLanguages } from "shiki/langs";
+import { bundledLanguages, bundledLanguagesInfo } from "shiki/langs";
 import css from "shiki/langs/css.mjs";
 import diff from "shiki/langs/diff.mjs";
 import go from "shiki/langs/go.mjs";
@@ -185,6 +185,13 @@ async function loadLanguage(core: HighlighterCore, lang: string): Promise<boolea
 const linesPerChunk = 400;
 
 const yieldToWindow = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+/** The display name of every language the highlighter knows, by its id and its aliases. */
+export const languageNames: ReadonlyMap<string, string> = new Map(
+  bundledLanguagesInfo.flatMap((info) =>
+    [info.id, ...(info.aliases ?? [])].map((name) => [name, info.name] as const),
+  ),
+);
 
 /** Highlights code. Resolves null for a language the highlighter does not know. */
 export async function tokenize(lang: string, text: string): Promise<HighlightedCode | null> {

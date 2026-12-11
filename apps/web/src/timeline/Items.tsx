@@ -60,7 +60,9 @@ function AgentMessageView({
   return (
     <article aria-label={item.author} className="flex min-w-0 flex-col gap-1.5">
       {header ? <AgentHeader item={item} now={now} /> : null}
-      <Markdown text={item.text} streaming={item.streaming} />
+      <div data-body>
+        <Markdown text={item.text} streaming={item.streaming} />
+      </div>
     </article>
   );
 }

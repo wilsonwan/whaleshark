@@ -38,6 +38,27 @@ function useFeed(session: string) {
   return { view, said, loadOlder };
 }
 
+/**
+  The time now, taken again when the local day changes, so a time from today reads as the clock
+  and one from yesterday as a date, however long the view stays open.
+*/
+function useNow() {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const date = new Date(now);
+    const midnight = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1).getTime();
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, midnight - Date.now()));
+    return () => clearTimeout(timer);
+  }, [now]);
+  return now;
+}
+
+/**
+  The part of an item that holds its text. An agent message's header can come or go when the
+  item before it loads, so what the user reads is kept in place by its text, not its top.
+*/
+const bodyOf = (entry: HTMLElement) => entry.querySelector<HTMLElement>("[data-body]") ?? entry;
+
 const awayKeys = new Set(["ArrowUp", "PageUp", "Home"]);
 const scrollKeys = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
 
@@ -45,8 +66,9 @@ const scrollKeys = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home"
 export function Timeline({ session }: { session: Session }) {
   const { view, said, loadOlder } = useFeed(session.id);
   const { items, loaded } = view.timeline;
-  const [now] = useState(() => Date.now());
+  const now = useNow();
   const working = session.state === "working";
+  const empty = loaded && items.length === 0 && !view.loadingOlder;
 
   const scroller = useRef<HTMLElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -86,7 +108,7 @@ export function Timeline({ session }: { session: Session }) {
     }
     const first = list[low];
     anchor.current = first
-      ? { seq: Number(first.dataset.seq), offset: first.getBoundingClientRect().top - top }
+      ? { seq: Number(first.dataset.seq), offset: bodyOf(first).getBoundingClientRect().top - top }
       : null;
   }, []);
 
@@ -113,7 +135,7 @@ export function Timeline({ session }: { session: Session }) {
       const entry = content.current?.querySelector<HTMLElement>(`:scope > [data-seq="${seq}"]`);
       if (entry) {
         const moved =
-          entry.getBoundingClientRect().top - element.getBoundingClientRect().top - offset;
+          bodyOf(entry).getBoundingClientRect().top - element.getBoundingClientRect().top - offset;
         if (Math.abs(moved) >= 0.5) element.scrollTop += moved;
       }
     }
@@ -135,7 +157,8 @@ export function Timeline({ session }: { session: Session }) {
     observer.observe(element);
     if (content.current) observer.observe(content.current);
     return () => observer.disconnect();
-  }, [settle]);
+    // The column is a new element whenever the session stops or starts being empty.
+  }, [settle, empty]);
 
   // The user's own scrolling: the wheel, the scrollbar, a touch or a key.
   useEffect(() => {
@@ -226,7 +249,6 @@ export function Timeline({ session }: { session: Session }) {
     }
   };
 
-  const empty = loaded && items.length === 0 && !view.loadingOlder;
   const dot = newestAtStop !== null && newest > newestAtStop;
 
   return (
@@ -238,12 +260,16 @@ export function Timeline({ session }: { session: Session }) {
         className="min-h-0 flex-1 overflow-y-auto outline-offset-[-2px] select-text [overflow-anchor:none]"
       >
         {empty ? (
-          <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center">
+          <div
+            key="empty"
+            className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center"
+          >
             <p className="text-muted">No messages yet</p>
             {working ? <WorkingIndicator /> : null}
           </div>
         ) : (
           <div
+            key="column"
             ref={content}
             className="mx-auto flex w-full max-w-[calc(780px+32px)] min-w-0 flex-col gap-[16px] px-[16px] pt-4 pb-6"
           >

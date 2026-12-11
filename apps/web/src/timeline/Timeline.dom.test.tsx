@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { Profiler } from "react";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { App } from "../App";
 import { resetHistory, showView } from "../history/history";
 import { initLayout } from "../layout/layout";
@@ -440,5 +440,149 @@ describe("older items", () => {
     const region = await open();
     expect(articles(region)).toHaveLength(50);
     expect(fetches.mock.calls).toEqual([["a"], ["a"]]);
+  });
+});
+
+describe("times in headers", () => {
+  test("follow the day when it changes while the view is open", async () => {
+    vi.setSystemTime(new Date(2026, 2, 18, 23, 50));
+    const { source } = setUp({
+      items: [
+        userDraft("u1", "Late", new Date(2026, 2, 18, 23, 30).getTime()),
+        agentDraft("a1", "Before midnight", { time: new Date(2026, 2, 18, 23, 40).getTime() }),
+      ],
+    });
+    const region = await open();
+    const time = () => [...region.querySelectorAll("time")].map((element) => element.textContent);
+    expect(time()).toEqual(["23:40"]);
+    await act(() => vi.advanceTimersByTimeAsync(11 * minute));
+    expect(time()).toEqual(["18 Mar 23:40"]);
+    await act(() => vi.advanceTimersByTimeAsync(9 * minute));
+    source.write(
+      "a",
+      agentDraft("a2", "After midnight", { author: "Codex", model: null, time: Date.now() }),
+    );
+    await nextFrame();
+    expect(time()).toEqual(["18 Mar 23:40", "00:10"]);
+  });
+});
+
+/**
+  A small layout for jsdom, which has none: the column's children stack from the top, an item
+  100px high plus 20px for a header, and any other row 20px. An item's text starts below its
+  header.
+*/
+function fakeLayout(region: HTMLElement, clientHeight: number) {
+  const column = () => region.firstElementChild!;
+  const height = (element: Element) =>
+    element.hasAttribute("data-seq") ? 100 + (element.querySelector("header") ? 20 : 0) : 20;
+  const tops = () => {
+    const found = new Map<Element, number>();
+    let y = 0;
+    for (const child of column().children) {
+      found.set(child, y);
+      y += height(child);
+    }
+    return { found, total: y };
+  };
+  let top = 0;
+  Object.defineProperties(region, {
+    scrollHeight: { configurable: true, get: () => Math.max(tops().total, clientHeight) },
+    clientHeight: { configurable: true, get: () => clientHeight },
+    scrollTop: {
+      configurable: true,
+      get: () => top,
+      set: (value: number) => {
+        top = Math.max(0, Math.min(value, region.scrollHeight - clientHeight));
+      },
+    },
+  });
+  const rect = (y: number, h: number) =>
+    ({ top: y, bottom: y + h, left: 0, right: 0, x: 0, y, width: 0, height: h }) as DOMRect;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    if (this === region) return rect(0, clientHeight);
+    const { found } = tops();
+    if (found.has(this)) return rect(found.get(this)! - top, height(this));
+    if (this.hasAttribute("data-body")) {
+      const entry = this.closest("[data-seq]")!;
+      const header = entry.querySelector("header") ? 20 : 0;
+      return rect(found.get(entry)! - top + header, 100);
+    }
+    return rect(0, 0);
+  });
+}
+
+describe("keeping what the user reads in place", () => {
+  test("an agent message whose header goes when the page before it loads keeps its text in place", async () => {
+    const items = [
+      userDraft("u0"),
+      ...Array.from({ length: 59 }, (_, index) =>
+        agentDraft(`a${index + 1}`, `Reply ${index + 1}`, { author: "Codex", model: null }),
+      ),
+    ];
+    setUp({ items });
+    const region = await open();
+    expect(articles(region)).toHaveLength(50);
+    fakeLayout(region, 500);
+    region.scrollTop = 4000;
+    fireEvent.scroll(region);
+    fireEvent.wheel(region, { deltaY: -100 });
+    region.scrollTop = 0;
+    fireEvent.scroll(region);
+    const oldest = region.querySelector<HTMLElement>('[data-seq="11"]')!;
+    expect(oldest.querySelector("header")).not.toBeNull();
+    expect(screen.getByText("Loading earlier messages")).toBeTruthy();
+    const body = oldest.querySelector<HTMLElement>("[data-body]")!;
+    const before = body.getBoundingClientRect().top;
+
+    await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+    expect(articles(region)).toHaveLength(60);
+    expect(oldest.querySelector("header")).toBeNull();
+    expect(body.getBoundingClientRect().top).toBe(before);
+  });
+});
+
+describe("the resize observer", () => {
+  test("watches the column that appears when an empty session gets its first item", async () => {
+    const observed: Element[] = [];
+    let notify = () => {};
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: () => void) {
+          notify = callback;
+        }
+        observe(element: Element) {
+          observed.push(element);
+        }
+        disconnect() {
+          observed.length = 0;
+        }
+      },
+    );
+    // With a ResizeObserver present, Base UI also reads animations, which jsdom lacks.
+    Object.defineProperty(Element.prototype, "getAnimations", {
+      configurable: true,
+      value: () => [],
+    });
+    onTestFinished(() => {
+      Reflect.deleteProperty(Element.prototype, "getAnimations");
+    });
+    const { source } = setUp();
+    const region = await open();
+    expect(screen.getByText("No messages yet")).toBeTruthy();
+    source.write("a", userDraft("u1"));
+    await nextFrame();
+    const column = region.firstElementChild!;
+    expect(observed).toContain(column);
+
+    // Growth that does not come with a new item, such as code gaining colours, keeps the end in view.
+    const sizes = { scrollHeight: 1000, clientHeight: 400 };
+    fakeScroll(region, sizes);
+    sizes.scrollHeight = 1300;
+    act(() => notify());
+    expect(region.scrollTop).toBe(900);
   });
 });

@@ -26,13 +26,14 @@ const highlighted = (root: ParentNode) =>
   );
 
 describe("code blocks", () => {
-  test("show the language's name, or Text with none", () => {
-    draw(
+  test("show the language's name once the highlighter has loaded, or Text with none", async () => {
+    const { container } = draw(
       <>
         <CodeBlock lang="ts" text="const a = 1;" highlightable />
         <CodeBlock lang={null} text="plain" highlightable />
       </>,
     );
+    await highlighted(container);
     expect(screen.getByText("TypeScript")).toBeTruthy();
     expect(screen.getByText("Text")).toBeTruthy();
     expect(languageName("TS")).toBe("TypeScript");
@@ -137,6 +138,32 @@ describe("code blocks", () => {
     await act(() => vi.advanceTimersByTimeAsync(copiedFor - 1));
     expect(screen.getByRole("button", { name: "Copied" })).toBeTruthy();
     await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(screen.getByRole("button", { name: "Copy code" })).toBeTruthy();
+  });
+
+  test('a refused copy does not reject unhandled, and does not show "Copied"', async () => {
+    const writeText = vi.fn(() => Promise.reject(new Error("Not allowed")));
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    draw(<CodeBlock lang={null} text="secret" highlightable />);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Copy code" })));
+    expect(writeText).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: "Copied" })).toBeNull();
+  });
+
+  test("a write the clipboard refuses at once does not throw", async () => {
+    const writeText = vi.fn(() => {
+      throw new Error("Not allowed");
+    });
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    draw(<CodeBlock lang={null} text="secret" highlightable />);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Copy code" })));
+    expect(screen.queryByRole("button", { name: "Copied" })).toBeNull();
+  });
+
+  test("with no clipboard, copying does nothing and does not throw", async () => {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+    draw(<CodeBlock lang={null} text="secret" highlightable />);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Copy code" })));
     expect(screen.getByRole("button", { name: "Copy code" })).toBeTruthy();
   });
 });

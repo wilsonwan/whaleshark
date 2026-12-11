@@ -1,8 +1,6 @@
-import { bundledLanguagesInfo } from "shiki/langs";
-
 /*
-  Highlighted code, once per language and text. The highlighter itself loads with the first
-  code block that needs it.
+  Highlighted code, once per language and text. The highlighter, with its list of languages,
+  loads with the first code block that needs it. Nothing from shiki is in the main chunk.
 */
 
 /** A run of text and the class that colours it. An empty class keeps the text colour. */
@@ -13,16 +11,16 @@ export interface CodeToken {
 
 export type HighlightedCode = CodeToken[][];
 
-const names = new Map<string, string>();
-for (const info of bundledLanguagesInfo) {
-  names.set(info.id, info.name);
-  for (const alias of info.aliases ?? []) names.set(alias, info.name);
-}
+/** Language display names, once the highlighter has loaded. */
+let names: ReadonlyMap<string, string> | null = null;
 
-/** The language's display name, from the name a fence gives it in any case or as an alias. */
+/**
+  The language's display name, from the name a fence gives it in any case or as an alias. Until
+  the highlighter has loaded, and for a language it does not know, the name as written.
+*/
 export function languageName(lang: string | null): string {
   if (!lang) return "Text";
-  return names.get(lang.toLowerCase()) ?? lang;
+  return names?.get(lang.toLowerCase()) ?? lang;
 }
 
 /*
@@ -47,7 +45,10 @@ export function highlight(lang: string, text: string): Promise<HighlightedCode |
   let pending = running.get(key);
   if (!pending) {
     pending = import("./tokenize")
-      .then(({ tokenize }) => tokenize(lang, text))
+      .then((module) => {
+        names = module.languageNames;
+        return module.tokenize(lang, text);
+      })
       .then(
         (result) => {
           running.delete(key);

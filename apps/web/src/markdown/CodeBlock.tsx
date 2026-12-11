@@ -49,11 +49,17 @@ export const CodeBlock = memo(function CodeBlock({
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   const copy = () => {
-    void navigator.clipboard.writeText(code).then(() => {
+    const done = () => {
       setCopied(true);
       clearTimeout(timer.current);
       timer.current = setTimeout(() => setCopied(false), copiedFor);
-    });
+    };
+    // Without a clipboard, or when the write is refused, nothing is copied and nothing says so.
+    try {
+      navigator.clipboard?.writeText(code).then(done, () => {});
+    } catch {
+      // The clipboard refused the write at once.
+    }
   };
 
   return (
