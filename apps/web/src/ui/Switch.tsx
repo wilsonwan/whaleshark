@@ -18,7 +18,10 @@ export function Switch({ label, className, ...props }: SwitchProps) {
         label === undefined && className,
       )}
     >
-      <BaseSwitch.Thumb className="size-3 rounded-full bg-accent-fg transition-[translate] data-checked:translate-x-3" />
+      <BaseSwitch.Thumb
+        data-thumb
+        className="size-3 rounded-full bg-muted transition-[translate,background-color] data-checked:translate-x-3 data-checked:bg-accent-fg"
+      />
     </BaseSwitch.Root>
   );
   if (label === undefined) return control;

@@ -18,14 +18,14 @@ const colourTokens: Record<string, readonly [light: string, dark: string]> = {
   "--border-strong": ["#cbd2dc", "#343d4c"],
   "--text-primary": ["#111318", "#eceff4"],
   "--text-muted": ["#5a6270", "#98a2b3"],
-  "--text-subtle": ["#858e9d", "#677182"],
+  "--text-subtle": ["#636b79", "#848e9f"],
   "--accent": ["#1d5bd6", "#5b9bff"],
   "--accent-hover": ["#174bb4", "#78adff"],
-  "--accent-fg": ["#ffffff", "#ffffff"],
+  "--accent-fg": ["#ffffff", "#101216"],
   "--accent-soft": ["#ebf2ff", "#16243d"],
   "--accent-border": ["#bfd6ff", "#25406e"],
   "--btn-primary-bg": ["#1d5bd6", "#3b82f6"],
-  "--btn-primary-fg": ["#ffffff", "#ffffff"],
+  "--btn-primary-fg": ["#ffffff", "#101216"],
   "--status-appr-bg": ["#fffaf0", "#1f1910"],
   "--status-appr-border": ["#e9c580", "#5c4318"],
   "--status-appr-badge-bg": ["#fef0d1", "#33250d"],
@@ -128,13 +128,42 @@ describe("tokens", () => {
   });
 });
 
-function luminance(hex: string) {
-  const channels = [1, 3, 5].map((offset) => parseInt(hex.slice(offset, offset + 2), 16) / 255);
-  const [r, g, b] = channels.map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+/** A colour's sRGB channels, each from 0 to 1. */
+type Rgb = readonly [r: number, g: number, b: number];
+
+function hexChannels(hex: string): Rgb {
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) throw new Error(`${hex} is not a six-digit hex colour`);
+  const [r, g, b] = [1, 3, 5].map((offset) => parseInt(hex.slice(offset, offset + 2), 16) / 255);
+  return [r!, g!, b!];
+}
+
+const colourMix = /^color-mix\(in srgb,\s*var\((--[\w-]+)\)\s+([\d.]+)%,\s*var\((--[\w-]+)\)\)$/;
+
+/**
+  A colour token's colour in one mode. A token is either a light-dark() pair of hex colours or,
+  like the primary button's hover fill, a color-mix() in sRGB of two colour tokens, where the
+  second token takes the share the first leaves.
+*/
+function colour(name: string, mode: "light" | "dark"): Rgb {
+  const [value] = declarations(name);
+  if (value?.startsWith("color-mix(")) {
+    const mix = colourMix.exec(value);
+    if (mix === null) throw new Error(`${name} is a color-mix() this test cannot read: ${value}`);
+    const share = Number(mix[2]) / 100;
+    const first = colour(mix[1]!, mode);
+    const second = colour(mix[3]!, mode);
+    const at = (index: 0 | 1 | 2) => first[index] * share + second[index] * (1 - share);
+    return [at(0), at(1), at(2)];
+  }
+  return hexChannels(token(name, mode));
+}
+
+function luminance(colour: Rgb) {
+  const [r, g, b] = colour.map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
   return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
 }
 
-function contrast(foreground: string, background: string) {
+function contrast(foreground: Rgb, background: Rgb) {
   const [lighter, darker] = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
   return (lighter! + 0.05) / (darker! + 0.05);
 }
@@ -171,6 +200,24 @@ const pairs: Array<readonly [foreground: string, background: string]> = [
     // Code blocks sit on --bg-surface, and a diff's context lines on --bg-elevated.
     ["--bg-canvas", "--bg-surface", "--bg-elevated"].map((surface) => [syntax, surface] as const),
   ),
+  // Subtle text: timestamps, key hints, placeholders and group labels, on every fill it can sit on.
+  ...[
+    "--bg-canvas",
+    "--bg-surface",
+    "--bg-surface-2",
+    "--bg-elevated",
+    "--bg-hover",
+    "--bg-active",
+    "--user-msg-bg",
+    "--accent-soft",
+    "--diff-add-bg",
+    "--diff-del-bg",
+    "--diff-hunk-bg",
+  ].map((background) => ["--text-subtle", background] as const),
+  // Text and icons on a solid accent or error fill, such as a checked control or the close button.
+  ...["--accent", "--accent-hover", "--status-error"].map((fill) => ["--accent-fg", fill] as const),
+  ["--btn-primary-fg", "--btn-primary-bg"],
+  ["--btn-primary-fg", "--btn-primary-bg-hover"],
 ];
 
 /** Icons, such as a row's state icon and unread dot, need 3:1 on the surfaces rows sit on. */
@@ -181,21 +228,59 @@ const iconPairs = ["--accent", "--status-working", "--status-done", "--status-er
     ),
 );
 
+/** The switch's thumb against its track, off and on, needs 3:1 like an icon. */
+const thumbPairs = [
+  ["--text-muted", "--border-strong"],
+  ["--accent-fg", "--accent"],
+] as const;
+
 describe("contrast", () => {
   test("WCAG contrast is computed correctly", () => {
-    expect(contrast("#000000", "#ffffff")).toBeCloseTo(21, 5);
-    expect(contrast("#777777", "#ffffff")).toBeCloseTo(4.48, 2);
+    expect(contrast(hexChannels("#000000"), hexChannels("#ffffff"))).toBeCloseTo(21, 5);
+    expect(contrast(hexChannels("#777777"), hexChannels("#ffffff"))).toBeCloseTo(4.48, 2);
+  });
+
+  test("the primary button's hover fill is mixed from its two tokens", () => {
+    // 86% of --btn-primary-bg and 14% of --text-primary, per channel, in bytes.
+    const expected = {
+      light: [0.86 * 0x1d + 0.14 * 0x11, 0.86 * 0x5b + 0.14 * 0x13, 0.86 * 0xd6 + 0.14 * 0x18],
+      dark: [0.86 * 0x3b + 0.14 * 0xec, 0.86 * 0x82 + 0.14 * 0xef, 0.86 * 0xf6 + 0.14 * 0xf4],
+    };
+    for (const mode of ["light", "dark"] as const) {
+      const bytes = colour("--btn-primary-bg-hover", mode).map((channel) => channel * 255);
+      bytes.forEach((byte, index) => expect(byte).toBeCloseTo(expected[mode][index]!, 6));
+    }
+  });
+
+  test("primary, muted and subtle text read as three levels in both modes", () => {
+    const levels = ["--text-primary", "--text-muted", "--text-subtle"];
+    // Each level is further from primary text, so lighter in light and darker in dark.
+    const light = levels.map((name) => luminance(colour(name, "light")));
+    const dark = levels.map((name) => luminance(colour(name, "dark")));
+    expect(light).toEqual([...light].sort((a, b) => a - b));
+    expect(dark).toEqual([...dark].sort((a, b) => b - a));
+    expect(new Set(light).size).toBe(3);
+    expect(new Set(dark).size).toBe(3);
   });
 
   for (const mode of ["light", "dark"] as const) {
     test.each(pairs)(`${mode}: %s on %s is at least 4.5:1`, (foreground, background) => {
-      expect(contrast(token(foreground, mode), token(background, mode))).toBeGreaterThanOrEqual(
+      expect(contrast(colour(foreground, mode), colour(background, mode))).toBeGreaterThanOrEqual(
         4.5,
       );
     });
 
+    test.each(thumbPairs)(
+      `${mode}: switch thumb %s on its track %s is at least 3:1`,
+      (thumb, track) => {
+        expect(contrast(colour(thumb, mode), colour(track, mode))).toBeGreaterThanOrEqual(3);
+      },
+    );
+
     test.each(iconPairs)(`${mode}: icon %s on %s is at least 3:1`, (foreground, background) => {
-      expect(contrast(token(foreground, mode), token(background, mode))).toBeGreaterThanOrEqual(3);
+      expect(contrast(colour(foreground, mode), colour(background, mode))).toBeGreaterThanOrEqual(
+        3,
+      );
     });
   }
 });

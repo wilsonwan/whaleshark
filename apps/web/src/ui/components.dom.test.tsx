@@ -1,5 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { Settings } from "lucide-react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { Badge } from "./Badge";
@@ -205,6 +207,25 @@ describe("Select", () => {
   });
 });
 
+// Read from disk: the test runner does not load CSS imports.
+const stylesheet = readFileSync(join(import.meta.dirname, "..", "style.css"), "utf8");
+
+/** Tailwind's colour names, each with the design token it draws, from the theme in style.css. */
+const themeColours = new Map(
+  [...stylesheet.matchAll(/--color-([\w-]+):\s*var\((--[\w-]+)\)/g)].map(([, name, token]) => [
+    name!,
+    token!,
+  ]),
+);
+
+/** The token an element is filled with in its current state, read from its background classes. */
+function fillToken(element: Element) {
+  const state = element.hasAttribute("data-checked") ? "data-checked:" : "";
+  const classes = [...element.classList].filter((name) => name.startsWith(`${state}bg-`));
+  expect(classes, `fill classes for state "${state || "base"}"`).toHaveLength(1);
+  return themeColours.get(classes[0]!.slice(`${state}bg-`.length));
+}
+
 describe("Checkbox, switch and radio group", () => {
   test("a checkbox changes with Space", async () => {
     const user = setup(<Checkbox label="Stage all" />);
@@ -222,6 +243,20 @@ describe("Checkbox, switch and radio group", () => {
     expect(document.activeElement).toBe(control);
     await user.keyboard(" ");
     expect(control.getAttribute("aria-checked")).toBe("true");
+  });
+
+  test("a switch's thumb is muted text when off and accent foreground when on", async () => {
+    const user = setup(<Switch label="Automatic sweep" />);
+    const control = screen.getByRole("switch", { name: "Automatic sweep" });
+    const thumb = control.querySelector("[data-thumb]")!;
+    expect(thumb.hasAttribute("data-unchecked")).toBe(true);
+    expect(fillToken(thumb)).toBe("--text-muted");
+    await user.click(control);
+    expect(thumb.hasAttribute("data-checked")).toBe(true);
+    expect(fillToken(thumb)).toBe("--accent-fg");
+    await user.click(control);
+    expect(thumb.hasAttribute("data-unchecked")).toBe(true);
+    expect(fillToken(thumb)).toBe("--text-muted");
   });
 
   test("a radio group changes with the arrow keys", async () => {
