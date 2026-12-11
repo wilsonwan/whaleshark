@@ -134,6 +134,17 @@ async function fetchAll(client: ProtocolClient, session: string): Promise<Timeli
   }
 }
 
+/** Waits until the session's stored timeline holds a version with a `rev` above `seq`. */
+async function storedPast(client: ProtocolClient, session: string, seq: number): Promise<void> {
+  const started = Date.now();
+  for (;;) {
+    const page = await client.client.call("timeline.fetch", { session });
+    if (page.items.some((item) => item.rev > seq)) return;
+    if (Date.now() - started > 30_000) throw new Error(`No version came after ${seq}`);
+    await sleep(20);
+  }
+}
+
 /** Merges items by id, keeping the version with the highest `rev`, in `seq` order. */
 function merge(...lists: readonly (readonly TimelineItem[])[]): TimelineItem[] {
   const held = new Map<string, TimelineItem>();
@@ -331,10 +342,11 @@ describe("catch-up", () => {
     };
     const held = merge(...heldEvents.map((event) => event.items));
     away.close();
-    // The message streams a piece every half second while the client is away.
-    await sleep(1600);
 
+    // The message streams on while the client is away: it comes back once a newer version of it
+    // is stored.
     const back = await connect();
+    await storedPast(back, session, cursor.seq);
     const caught = await back.client.call("timeline.subscribe", { session, cursor });
     expect(caught.reset).toBe(false);
     expect(caught.epoch).toBe(cursor.epoch);
@@ -393,13 +405,13 @@ describe("ending a subscription", () => {
       10_000,
     );
     expect(await client.client.call("timeline.unsubscribe", { session })).toEqual({});
-    const count = changes(client, session).length;
-    // Pieces of the message are written meanwhile, a piece every half second.
-    await sleep(1200);
+    const events = changes(client, session);
+    // Pieces of the message are written meanwhile: wait until one is stored past the last event.
+    await storedPast(client, session, events.at(-1)?.seq ?? 0);
     await client.client.call("sessions.stop", { session });
     await settled(client, session, from);
     expect(states(client, session, from)).toEqual(["working", "stopped"]);
-    expect(changes(client, session)).toHaveLength(count);
+    expect(changes(client, session)).toHaveLength(events.length);
     expect((await fetchAll(client, session)).at(-1)).toMatchObject({ kind: "turn-end" });
   });
 
