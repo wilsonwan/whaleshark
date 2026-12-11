@@ -143,7 +143,7 @@ async function ended(run: Opened, since = 0): Promise<AdapterEvent> {
 
 async function turn(run: Opened, text: string): Promise<AdapterEvent> {
   const since = run.events.length;
-  await run.session.startTurn(text);
+  await run.session.startTurn(text, []);
   return ended(run, since);
 }
 
@@ -228,7 +228,7 @@ describe("prompts", () => {
   test("a prompt becomes a request keyed by its tool call, and allowing it runs the tool", async () => {
     const run = await openSession("ask");
     const since = run.events.length;
-    await run.session.startTurn("ask");
+    await run.session.startTurn("ask", []);
     const [first] = await request(run);
     expect(first?.key).toMatch(/^toolu_/);
     expect(first?.details).toMatchObject({
@@ -244,7 +244,7 @@ describe("prompts", () => {
 
   test("denying it declines the tool, with Claude Code's text as its output", async () => {
     const run = await openSession("ask");
-    await run.session.startTurn("ask");
+    await run.session.startTurn("ask", []);
     const [first] = await request(run);
     run.session.answer(first?.key as string, { kind: "approval", choice: "deny" });
     await ended(run);
@@ -256,7 +256,7 @@ describe("prompts", () => {
 
   test("a question answered and dismissed gives the stand-in the answers and the denial", async () => {
     const run = await openSession("ask");
-    await run.session.startTurn("question");
+    await run.session.startTurn("question", []);
     const [first] = await request(run);
     run.session.answer(first?.key as string, {
       kind: "question",
@@ -270,7 +270,7 @@ describe("prompts", () => {
       "Which colour?": "Blue",
       "Which sizes?": "Large, Small, Medium",
     });
-    await run.session.startTurn("question");
+    await run.session.startTurn("question", []);
     const [, second] = await request(run, 2);
     run.session.answer(second?.key as string, { kind: "question", answers: null });
     await vi.waitFor(() => expect(texts(run.events).at(-1)).toMatch(/^Denied: /), wait);
@@ -282,7 +282,7 @@ describe("prompts", () => {
 
   test("a prompt sent twice with the same tool call is reported once, and the second is refused to Claude Code", async () => {
     const run = await openSession("ask");
-    await run.session.startTurn("ask-duplicate");
+    await run.session.startTurn("ask-duplicate", []);
     const [first] = await request(run);
     await vi.waitFor(
       () => expect(run.events.filter((e) => e.type === "request")).toHaveLength(1),
@@ -303,7 +303,7 @@ describe("prompts", () => {
 
   test("a stop with a prompt open ends the turn as interrupted, withdraws nothing, and Claude Code gets no answer", async () => {
     const run = await openSession("ask");
-    await run.session.startTurn("ask");
+    await run.session.startTurn("ask", []);
     await request(run);
     run.session.interrupt();
     expect(await ended(run)).toEqual({ type: "turn-ended", outcome: "interrupted" });
@@ -314,7 +314,7 @@ describe("prompts", () => {
 
   test("a prompt Claude Code cancels is withdrawn, and the turn goes on", async () => {
     const run = await openSession("ask");
-    await run.session.startTurn("withdraw");
+    await run.session.startTurn("withdraw", []);
     const [first] = await request(run);
     await vi.waitFor(
       () =>
@@ -327,7 +327,7 @@ describe("prompts", () => {
 
   test("an answer after the request was withdrawn does nothing, and never throws", async () => {
     const run = await openSession("ask");
-    await run.session.startTurn("withdraw");
+    await run.session.startTurn("withdraw", []);
     const [first] = await request(run);
     await ended(run);
     const key = first?.key as string;
@@ -358,7 +358,7 @@ describe("answer never throws", () => {
 
   test("with a request open, for an answer of another kind or that does not fit, and again after it was answered", async () => {
     const run = await openSession("ask");
-    await run.session.startTurn("ask");
+    await run.session.startTurn("ask", []);
     const [first] = await request(run);
     const key = first?.key as string;
     expect(() => run.session.answer(key, { kind: "trust", trusted: true })).not.toThrow();
@@ -378,7 +378,7 @@ describe("answer never throws", () => {
 
   test("with a request open when the session is closed, nothing is left waiting", async () => {
     const run = await openSession("ask");
-    await run.session.startTurn("ask");
+    await run.session.startTurn("ask", []);
     const [first] = await request(run);
     await run.session.close();
     expect(() =>
@@ -390,7 +390,7 @@ describe("answer never throws", () => {
 describe("switching the mode", () => {
   test("a switch during a turn is taken, the turn goes on, and the next turn runs in the new mode", async () => {
     const run = await openSession("ask");
-    await run.session.startTurn("slow");
+    await run.session.startTurn("slow", []);
     await vi.waitFor(() => expect(texts(run.events)).toHaveLength(1), wait);
     expect(await run.session.setMode("accept-edits")).toEqual({ outcome: "switched" });
     expect(run.events.map((event) => event.type)).not.toContain("turn-ended");

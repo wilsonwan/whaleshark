@@ -134,6 +134,32 @@ export const migrations: readonly Migration[] = [
       `);
     },
   },
+  {
+    number: 9,
+    name: "add the attachments table",
+    run(db) {
+      // `file` is the name of the attachment's file in its own folder, which is named by its id.
+      // `since` is when it entered its state. A queued attachment names its queue entry, and its
+      // place among the entry's attachments; the others name none.
+      db.exec(`
+        CREATE TABLE attachments (
+          id TEXT NOT NULL PRIMARY KEY,
+          kind TEXT NOT NULL,
+          name TEXT NOT NULL,
+          size INTEGER NOT NULL,
+          media_type TEXT,
+          file TEXT NOT NULL,
+          state TEXT NOT NULL,
+          since INTEGER NOT NULL,
+          session_id TEXT,
+          entry_id TEXT,
+          position INTEGER
+        ) STRICT;
+        CREATE INDEX attachments_entry ON attachments (session_id, entry_id) WHERE entry_id IS NOT NULL;
+        CREATE INDEX attachments_since ON attachments (state, since);
+      `);
+    },
+  },
 ];
 
 /**

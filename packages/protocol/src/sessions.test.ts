@@ -113,7 +113,7 @@ describe("queue entries", () => {
 
   test("unknown fields of an entry and of the result are dropped", () => {
     expect(
-      sessionsQueueResultSchema.parse({ entries: [{ ...entry, attachments: [] }], version: 3 }),
+      sessionsQueueResultSchema.parse({ entries: [{ ...entry, tags: [] }], version: 3 }),
     ).toEqual({ entries: [entry] });
   });
 

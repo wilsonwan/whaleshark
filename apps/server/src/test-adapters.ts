@@ -9,7 +9,14 @@ import { fullAccessOnly } from "./test-sessions.ts";
   situation the fake agent's scripts cannot.
 */
 
-const noCapabilities = { models: false, compact: false, contextUsage: false, steer: false };
+const noCapabilities = {
+  models: false,
+  compact: false,
+  contextUsage: false,
+  steer: false,
+  images: false,
+  files: false,
+};
 
 const noModels = async () => [];
 

@@ -100,6 +100,10 @@ const noSessions = () => {
   throw new Error("This test setup has no sessions table");
 };
 
+const noAttachments = () => {
+  throw new Error("This test setup has no attachments table");
+};
+
 const noSettings = () => {
   throw new Error("This test setup has no settings table");
 };
@@ -155,6 +159,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => ({
   "terminals.resize": noProjects,
   "terminals.close": noProjects,
   "files.search": noProjects,
+  "attachments.upload": noAttachments,
 });
 
 const [first] = migrations;

@@ -50,8 +50,8 @@ describe("the fake agent's steering", () => {
   test("it takes a message at the end of the turn, and replies before it ends", async () => {
     const events: AdapterEvent[] = [];
     const adapter = await open((event) => events.push(event));
-    await adapter.startTurn("late-steer");
-    adapter.steer("one", "go left");
+    await adapter.startTurn("late-steer", []);
+    adapter.steer("one", "go left", []);
     await waitFor(events, turnEnded);
     const taken = events.findIndex((event) => event.type === "message-taken");
     const reply = events.findIndex(
@@ -70,11 +70,11 @@ describe("the fake agent's steering", () => {
   test("a message kept when the turn is interrupted is never taken later", async () => {
     const events: AdapterEvent[] = [];
     const adapter = await open((event) => events.push(event));
-    await adapter.startTurn("slow");
-    adapter.steer("one", "too late");
+    await adapter.startTurn("slow", []);
+    adapter.steer("one", "too late", []);
     adapter.interrupt();
     await waitFor(events, turnEnded);
-    await adapter.startTurn("settings");
+    await adapter.startTurn("settings", []);
     await vi.waitFor(() => {
       if (events.filter(turnEnded).length < 2) throw new Error("The turn has not ended yet");
     });
@@ -84,8 +84,8 @@ describe("the fake agent's steering", () => {
   test("a message that arrives while no script runs is ignored", async () => {
     const events: AdapterEvent[] = [];
     const adapter = await open((event) => events.push(event));
-    adapter.steer("one", "nobody listens");
-    await adapter.startTurn("settings");
+    adapter.steer("one", "nobody listens", []);
+    await adapter.startTurn("settings", []);
     await waitFor(events, turnEnded);
     expect(events.some((event) => event.type === "message-taken")).toBe(false);
   });
@@ -95,7 +95,7 @@ describe("the fake agent's mode switch", () => {
   test("a program that exits while the switch is pending gives failed, not refused", async () => {
     const events: AdapterEvent[] = [];
     const adapter = await open((event) => events.push(event));
-    await adapter.startTurn("switch-exit");
+    await adapter.startTurn("switch-exit", []);
     expect(await adapter.setMode("ask")).toEqual({
       outcome: "failed",
       text: "The fake agent ended before it switched",

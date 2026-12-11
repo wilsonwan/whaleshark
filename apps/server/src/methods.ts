@@ -15,6 +15,7 @@ import { AgentChecks } from "./agent-checks.ts";
 import { AgentModels } from "./agent-models.ts";
 import { AgentModes, checkAdapterModes } from "./agent-modes.ts";
 import { AgentEnvironments, userShell, type EnvironmentReader } from "./agent-environment.ts";
+import { Attachments, type AttachmentLimits, type WriteBytes } from "./attachments/attachments.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Clock, Transfers } from "./connection.ts";
 import { createDictationHandlers, type DictationHandlerOptions } from "./dictation/handlers.ts";
@@ -117,6 +118,8 @@ export interface HandlerOptions {
   serviceManager?: boolean;
   /** Excludes `find_tools`. An entry that breaks a catalogue rule fails the start. */
   tools: readonly ToolEntry[];
+  /** The production limits and `writeSync` unless a test gives its own. */
+  attachments?: { limits?: AttachmentLimits; write?: WriteBytes };
 }
 
 /** The handlers of the project methods, with the projects they serve. */
@@ -188,6 +191,15 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     clock: sessionClock,
     log: parts.log,
   });
+  const attachments = new Attachments({
+    db: parts.db,
+    dataDir: parts.dataDir,
+    uid: parts.uid,
+    log: parts.log,
+    clock: sessionClock,
+    fail: parts.fail,
+    ...options.attachments,
+  });
   const sessionTools = parts.tools.serve({
     catalogue: catalogueOf(options.tools),
     sessions: () => sessions,
@@ -211,6 +223,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     maxQueued: options.maxQueued ?? maxQueued,
     models,
     clock: sessionClock,
+    attachments,
   });
   const runGit = gitRunner({ environment: () => environments.get(), clock: sessionClock });
   const gitTargets = new GitTargets({ db: parts.db, projects });
@@ -253,7 +266,9 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
   sessions.recover();
   projects.load();
   sessions.load();
+  attachments.start();
   parts.onStop(async () => {
+    attachments.stop();
     terminals.stop();
     await sessions.close();
     rawLog.close();
@@ -330,6 +345,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     "git.push": (params) => gitWriter.push(params),
     "files.list": (params) => files.list(params),
     "files.read": (params) => files.read(params),
+    "attachments.upload": (params, call) => attachments.upload(params, call.transfers),
     "files.search": async (params, call) => {
       const search = new AbortController();
       call.subscribe(searchStream, () =>
