@@ -120,8 +120,11 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => ({
   "projects.setTrust": noProjects,
   "settings.update": noSettings,
   "agents.list": noAgents,
+  "agents.models": noAgents,
   "sessions.start": noSessions,
   "sessions.setMode": noSessions,
+  "sessions.setModel": noSessions,
+  "sessions.compact": noSessions,
   "sessions.send": noSessions,
   "sessions.stop": noSessions,
   "sessions.answer": noSessions,
@@ -400,6 +403,7 @@ export const testSetups: Record<string, ServerSetup> = {
   "real-four": withMigrations(migrations.slice(0, 4)),
   "real-five": withMigrations(migrations.slice(0, 5)),
   "real-six": withMigrations(migrations.slice(0, 6)),
+  "real-seven": withMigrations(migrations.slice(0, 7)),
   // The same, on a database that can grow by only 64 pages: a disk that fills while a turn runs.
   "full-disk": {
     migrations,

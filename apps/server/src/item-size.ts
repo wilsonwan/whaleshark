@@ -160,6 +160,7 @@ function cutStrings(content: ItemContent): ItemContent {
   switch (content.kind) {
     case "user":
     case "thinking":
+    case "compaction":
       return content;
     case "agent":
       return {

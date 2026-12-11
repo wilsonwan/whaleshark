@@ -1,8 +1,15 @@
 import { fileURLToPath } from "node:url";
 import type { PermissionMode } from "@whaleshark/protocol";
-import type { AdapterEvent, AgentAdapter, ModeSwitch } from "./adapter.ts";
+import type {
+  AdapterEvent,
+  AgentAdapter,
+  CheckOptions,
+  ModeSwitch,
+  ModelSwitch,
+  ReportedModel,
+} from "./adapter.ts";
 import { LineSplitter, startAgentProcess } from "./agent-process.ts";
-import { fakeAuthor, fakeModes } from "./fake-scripts.ts";
+import { fakeAuthor, fakeModels, fakeModes } from "./fake-scripts.ts";
 
 /** The fake agent's program, which its adapter starts as a child process. */
 export const fakeProgramPath = fileURLToPath(new URL("./fake-agent-program.ts", import.meta.url));
@@ -20,96 +27,151 @@ const eventTypes = new Set([
   "request",
   "request-withdrawn",
   "message-taken",
+  "context",
 ]);
+
+export interface FakeOptions {
+  /** The models it lists. The fake's own two when absent. */
+  models?: readonly ReportedModel[];
+  /** Runs before each listing returns, to make it slow or make it fail. */
+  listing?: (options: CheckOptions) => Promise<void>;
+}
 
 /**
  * The adapter of the scripted fake agent: deterministic, spending no model usage, run as a child
  * process like a real agent. Tests choose it through the test entry. It is never offered to users,
  * and the production entry never imports it.
  */
-export const fakeAdapter: AgentAdapter = {
-  id: "fake",
-  name: fakeAuthor,
-  permissionModes: fakeModes.map((mode) => ({ mode, enforcedBy: "agent" })),
-  capabilities: { steer: true },
-  check: async () => ({ state: "ready", version: null }),
-  async open({
-    sessionId,
-    folder,
-    mode,
-    trusted,
-    reference,
-    report,
-    drop,
-    rawLog,
-    log,
-    env,
-    processes,
-  }) {
-    let switching: ((result: ModeSwitch) => void) | undefined;
-    const lines = new LineSplitter(
-      maxLine,
-      (line) => {
-        // Every event the program plays goes to the raw log, for debugging.
-        rawLog(line);
-        const reply = parseModeReply(line);
-        if (reply !== undefined) {
-          const settle = switching;
-          switching = undefined;
-          settle?.(
-            reply.switched
-              ? { outcome: "switched" }
-              : { outcome: "refused", text: `The fake agent has no mode ${reply.mode}` },
-          );
-          return;
-        }
-        const event = parseEvent(line);
-        if (event) report(event);
-        else drop("a line from the fake agent that is not an event");
-      },
-      () => {
-        rawLog("(a line over 8 MiB was left out)");
-        drop("a line from the fake agent over 8 MiB");
-      },
-    );
-    const agent = await startAgentProcess({
-      command: process.execPath,
-      args: [
-        "--disable-sigusr1",
-        fakeProgramPath,
-        sessionId,
-        mode,
-        trusted ? "trusted" : "untrusted",
-        ...(reference === undefined ? [] : [reference]),
-      ],
-      env,
-      folder,
+export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
+  return {
+    id: "fake",
+    name: fakeAuthor,
+    permissionModes: fakeModes.map((mode) => ({ mode, enforcedBy: "agent" })),
+    capabilities: { models: true, compact: true, contextUsage: true, steer: true },
+    check: async () => ({ state: "ready", version: null }),
+    async listModels(listing) {
+      await options.listing?.(listing);
+      return options.models ?? fakeModels;
+    },
+    async open({
       sessionId,
-      log,
+      folder,
+      mode,
+      model,
+      thinkingLevel,
+      trusted,
+      reference,
+      report,
+      drop,
       rawLog,
+      log,
+      env,
       processes,
-      onOutput: (text) => lines.push(text),
-      onExit: (exit) => {
-        lines.end();
-        switching?.({ outcome: "failed", text: "The fake agent ended before it switched" });
-        switching = undefined;
-        report({ type: "exited", ...exit });
-      },
-    });
-    return {
-      startTurn: (text) => agent.write(`${JSON.stringify({ type: "turn", text })}\n`),
-      interrupt: () => agent.write(`${JSON.stringify({ type: "interrupt" })}\n`),
-      steer: (key, text) => agent.write(`${JSON.stringify({ type: "steer", key, text })}\n`),
-      answer: (key, answer) => agent.write(`${JSON.stringify({ type: "answer", key, answer })}\n`),
-      setMode: (next: PermissionMode) =>
-        new Promise<ModeSwitch>((resolve) => {
-          switching = resolve;
-          agent.write(`${JSON.stringify({ type: "mode", mode: next })}\n`);
-        }),
-      close: () => agent.close(),
-    };
-  },
-};
+    }) {
+      let switching: ((result: ModeSwitch) => void) | undefined;
+      let switchingModel: ((result: ModelSwitch) => void) | undefined;
+      const lines = new LineSplitter(
+        maxLine,
+        (line) => {
+          // Every event the program plays goes to the raw log, for debugging.
+          rawLog(line);
+          const modelReply = parseModelReply(line);
+          if (modelReply !== undefined) {
+            const settle = switchingModel;
+            switchingModel = undefined;
+            settle?.(
+              modelReply
+                ? { outcome: "switched" }
+                : { outcome: "refused", text: "The fake agent refuses to run that model" },
+            );
+            return;
+          }
+          const reply = parseModeReply(line);
+          if (reply !== undefined) {
+            const settle = switching;
+            switching = undefined;
+            settle?.(
+              reply.switched
+                ? { outcome: "switched" }
+                : { outcome: "refused", text: `The fake agent has no mode ${reply.mode}` },
+            );
+            return;
+          }
+          const event = parseEvent(line);
+          if (event) report(event);
+          else drop("a line from the fake agent that is not an event");
+        },
+        () => {
+          rawLog("(a line over 8 MiB was left out)");
+          drop("a line from the fake agent over 8 MiB");
+        },
+      );
+      const agent = await startAgentProcess({
+        command: process.execPath,
+        args: [
+          "--disable-sigusr1",
+          fakeProgramPath,
+          sessionId,
+          mode,
+          trusted ? "trusted" : "untrusted",
+          model ?? "",
+          thinkingLevel ?? "",
+          ...(reference === undefined ? [] : [reference]),
+        ],
+        env,
+        folder,
+        sessionId,
+        log,
+        rawLog,
+        processes,
+        onOutput: (text) => lines.push(text),
+        onExit: (exit) => {
+          lines.end();
+          switching?.({ outcome: "failed", text: "The fake agent ended before it switched" });
+          switching = undefined;
+          switchingModel?.({ outcome: "failed", text: "The fake agent ended before it switched" });
+          switchingModel = undefined;
+          report({ type: "exited", ...exit });
+        },
+      });
+      return {
+        startTurn: (text) => agent.write(`${JSON.stringify({ type: "turn", text })}\n`),
+        compact: () => agent.write(`${JSON.stringify({ type: "compact" })}\n`),
+        interrupt: () => agent.write(`${JSON.stringify({ type: "interrupt" })}\n`),
+        steer: (key, text) => agent.write(`${JSON.stringify({ type: "steer", key, text })}\n`),
+        answer: (key, answer) =>
+          agent.write(`${JSON.stringify({ type: "answer", key, answer })}\n`),
+        setMode: (next: PermissionMode) =>
+          new Promise<ModeSwitch>((resolve) => {
+            switching = resolve;
+            agent.write(`${JSON.stringify({ type: "mode", mode: next })}\n`);
+          }),
+        setModel: (next, level) =>
+          new Promise<ModelSwitch>((resolve) => {
+            switchingModel = resolve;
+            agent.write(
+              `${JSON.stringify({ type: "model", model: next, thinkingLevel: level })}\n`,
+            );
+          }),
+        close: () => agent.close(),
+      };
+    },
+  };
+}
+
+export const fakeAdapter = fakeAdapterWith({});
+
+function parseModelReply(line: string): boolean | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+  if (typeof value !== "object" || value === null) return undefined;
+  const { type, switched } = value as { type?: unknown; switched?: unknown };
+  return type === "model-reply" && typeof switched === "boolean" ? switched : undefined;
+}
 
 function parseModeReply(line: string): { mode: string; switched: boolean } | undefined {
   let value: unknown;

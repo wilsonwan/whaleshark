@@ -18,6 +18,7 @@ import {
 } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
+import { AgentModels } from "./agent-models.ts";
 import { AgentModes } from "./agent-modes.ts";
 import { Directory } from "./directory.ts";
 import { MethodError } from "./method-error.ts";
@@ -57,7 +58,7 @@ function setup(
     maxQueued?: number;
     trust?: ProjectTrust;
     offered?: readonly OfferedMode[];
-    capabilities?: AgentCapabilities;
+    capabilities?: Partial<AgentCapabilities>;
     defaultMode?: PermissionMode;
     onEnvironment?: () => void;
   } = {},
@@ -104,6 +105,12 @@ function setup(
     processes: new MemoryProcesses(),
     idleCloseMs,
     maxQueued: options.maxQueued ?? maxQueued,
+    models: new AgentModels({
+      check: async () => ({ state: "ready", version: null }),
+      environment: () => Promise.resolve(agentEnvironment),
+      clock,
+      log: (line) => logs.push(line),
+    }),
     clock,
   });
   sessions.recover();
@@ -202,6 +209,9 @@ describe("starting and sending", () => {
       created: clock.time,
       lastActivity: clock.time,
       mode: "full-access",
+      model: null,
+      thinkingLevel: null,
+      context: null,
       request: null,
       queue: { count: 0, version: 0 },
     });
@@ -283,6 +293,7 @@ describe("starting and sending", () => {
       processes: new MemoryProcesses(),
       idleCloseMs,
       maxQueued,
+      models: { checkChoice: async () => {} },
       clock: first.clock,
     });
     other.recover();

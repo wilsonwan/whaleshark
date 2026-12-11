@@ -33,6 +33,9 @@ function play(
     reference: undefined,
     opened: { mode: options.opened ?? mode, trusted: options.trusted ?? true },
     mode: () => mode,
+    model: () => ({ model: null, thinkingLevel: null }),
+    tokens: () => 0,
+    compacted: () => {},
   };
   const run = scripts[name]?.(player);
   if (run === undefined) throw new Error(`No script ${name}`);

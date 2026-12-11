@@ -15,6 +15,45 @@ export const fakeModel = "scripted";
 
 export const fakeModes: readonly PermissionMode[] = ["ask", "accept-edits", "full-access"];
 
+export const fakeModels = [
+  {
+    id: "fake-small",
+    name: "Fake small",
+    description: null,
+    default: false,
+    thinkingLevels: [],
+    defaultThinkingLevel: null,
+  },
+  {
+    id: "fake-large",
+    name: "Fake large",
+    description: "The larger of the fake agent's two models",
+    default: true,
+    thinkingLevels: [
+      { id: "low", name: "Low" },
+      { id: "medium", name: "Medium" },
+      { id: "high", name: "High" },
+    ],
+    defaultThinkingLevel: "medium",
+  },
+] as const;
+
+/** The fake refuses to switch to a model whose id starts with this. */
+export const refusedModelPrefix = "refuse-";
+
+export const contextLimit = 200_000;
+
+/** The tokens the fake's conversation holds, after this many items. */
+export function contextUsed(items: number): number {
+  return 4000 + 3000 * items;
+}
+
+export function modelText(model: string | null, thinkingLevel: string | null): string {
+  return `Running the model ${model ?? "default"} at the thinking level ${thinkingLevel ?? "default"}.`;
+}
+
+export const compactionError = "The fake agent could not compact the conversation.";
+
 /** How the fake agent plays a script: what it reports, and how it waits. */
 export interface Player {
   /** Reports one event to the adapter. */
@@ -35,6 +74,11 @@ export interface Player {
   reference: string | undefined;
   opened: { mode: string; trusted: boolean };
   mode(): string;
+  model(): { model: string | null; thinkingLevel: string | null };
+  /** The tokens its conversation holds now. */
+  tokens(): number;
+  /** Makes the conversation as small as a compaction leaves it. */
+  compacted(): void;
 }
 
 export type Script = (player: Player) => Promise<void>;
@@ -97,6 +141,23 @@ class Item {
 
 function agent(text: string, streaming: boolean): Content {
   return { kind: "agent", author: fakeAuthor, model: fakeModel, text, streaming };
+}
+
+function compaction(trigger: "manual" | "auto"): Content {
+  return { kind: "compaction", trigger, status: "running", tokensBefore: null, tokensAfter: null };
+}
+
+async function compactFor(player: Player, item: Item, ms: number): Promise<void> {
+  const tokensBefore = player.tokens();
+  await player.sleep(ms);
+  player.compacted();
+  await item.change({ status: "done", tokensBefore, tokensAfter: player.tokens() });
+}
+
+/** What the fake plays when it is asked to compact its conversation. */
+export async function compactScript(player: Player): Promise<void> {
+  await compactFor(player, await Item.add(player, compaction("manual")), 500);
+  await player.emit(done);
 }
 
 function running(tool: Record<string, unknown>): Content {
@@ -734,6 +795,31 @@ export const scripts: Record<string, Script> = {
   },
 
   async silent(player) {
+    await player.emit(done);
+  },
+
+  async model(player) {
+    const { model, thinkingLevel } = player.model();
+    await Item.add(player, agent(modelText(model, thinkingLevel), false));
+    await player.emit(done);
+  },
+
+  async "auto-compact"(player) {
+    await Item.add(player, agent("The conversation is long, so I will compact it.", false));
+    await compactFor(player, await Item.add(player, compaction("auto")), 100);
+    await Item.add(player, agent("The conversation is compacted, and I carry on.", false));
+    await player.emit(done);
+  },
+
+  async "compact-fail"(player) {
+    const item = await Item.add(player, compaction("manual"));
+    await player.sleep(100);
+    await item.change({ status: "failed", error: compactionError });
+    await player.emit(done);
+  },
+
+  async "compact-slow"(player) {
+    await compactFor(player, await Item.add(player, compaction("manual")), 60_000);
     await player.emit(done);
   },
 

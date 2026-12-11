@@ -25,6 +25,13 @@ export interface AgentAdapter {
   readonly permissionModes: readonly OfferedMode[];
   readonly capabilities: AgentCapabilities;
   /**
+   * The models the agent offers now, in its order, each checked by the server against the
+   * protocol's schema. It starts no conversation, leaves none in the agent's own history and spends
+   * no model usage. The server calls it only for an adapter whose capabilities have `models`, and
+   * aborts the signal after 30 seconds.
+   */
+  listModels(options: CheckOptions): Promise<readonly ReportedModel[]>;
+  /**
    * Prepares a session. It may start the agent's process now or at the first turn. It rejects with
    * an error whose message is for people when the agent cannot be started.
    */
@@ -53,6 +60,10 @@ export interface AdapterOpenOptions {
   /** The folder the session runs in: its project's folder. */
   folder: string;
   mode: PermissionMode;
+  /** The model to run, or null for the agent's default. */
+  model: string | null;
+  /** The model's thinking level, or null for the model's default. Null whenever `model` is. */
+  thinkingLevel: string | null;
   /**
    * Whether the project is trusted. When it is not, the adapter starts its agent with none of the
    * agent configuration from inside the project's folder: its settings files, hooks, MCP server
@@ -87,6 +98,12 @@ export interface AdapterSession {
   /** Starts a turn with the user's text. The server calls it only when no turn runs. */
   startTurn(text: string): void | Promise<void>;
   /**
+   * Starts a turn in which the agent compacts its conversation, reported as a `compaction` item.
+   * The server calls it only for an adapter whose capabilities have `compact`, only when no turn
+   * runs.
+   */
+  compact(): void | Promise<void>;
+  /**
    * Asks the running turn to end. The adapter reports the turn's end once the agent ended it. It
    * makes sure that the agent never acts later on a steered message it has not taken.
    */
@@ -115,6 +132,14 @@ export interface AdapterSession {
    */
   setMode(mode: PermissionMode): Promise<ModeSwitch>;
   /**
+   * Switches the agent's model and thinking level together, each an id from its list or null for
+   * the default. The server calls it only for an adapter whose capabilities have `models`, waits at
+   * most 10 seconds, and never calls it again for the session while it runs. A switch during a turn
+   * applies from the agent's next request to its model. It never rejects, and reports as
+   * `setMode` does.
+   */
+  setModel(model: string | null, thinkingLevel: string | null): Promise<ModelSwitch>;
+  /**
    * Ends the agent's process and frees what the session holds. It can be called at any time and
    * more than once, never fails, and resolves once the process has ended.
    */
@@ -125,6 +150,11 @@ export type ModeSwitch =
   | { outcome: "switched" }
   | { outcome: "refused"; text: string }
   | { outcome: "failed"; text: string };
+
+export type ModelSwitch = ModeSwitch;
+
+/** A model as an adapter reports it, checked by the server against the protocol's schema. */
+export type ReportedModel = Readonly<Record<string, unknown>>;
 
 /**
  * An item's content as an adapter reports it: a kind and its fields, without `id`, `seq`, `rev`
@@ -169,6 +199,11 @@ export type AdapterEvent =
    * offering the mode for the agent until it restarts.
    */
   | { type: "mode-refused"; mode: PermissionMode; text: string }
+  /**
+   * How full the agent's context window is: `used` tokens, which may pass `limit`, of a window of
+   * `limit` tokens. Only an adapter whose capabilities have `contextUsage` reports it.
+   */
+  | { type: "context"; used: number; limit: number }
   | { type: "message-taken"; key: string }
   /** The agent's process ended. The adapter session can do nothing more. */
   | { type: "exited"; code: number | null; signal: string | null };
