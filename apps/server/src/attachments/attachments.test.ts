@@ -14,7 +14,6 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import {
   encodeDataFrame,
-  encodeMessage,
   type Attachment,
   type ParsedParams,
   type Result,
@@ -28,7 +27,6 @@ import {
   attachmentLimits,
   attachmentsFolderName,
   type AttachmentLimits,
-  type Attachments,
   type WriteBytes,
 } from "./attachments.ts";
 import { AttachmentStore, type AttachmentState } from "./store.ts";
@@ -499,8 +497,9 @@ describe("pruning", () => {
     const runningPartial = before.find(
       (entry) => entry !== `${serial(3)}.part` && entry !== "readme.part",
     );
-    expect(readdirSync(folder).sort()).toEqual(
-      [kept.id, waiting.id, "notes", "readme.part", runningPartial].sort(),
+    const byName = (a: string, b: string) => a.localeCompare(b);
+    expect(readdirSync(folder).sort(byName)).toEqual(
+      [kept.id, waiting.id, "notes", "readme.part", runningPartial ?? ""].sort(byName),
     );
     client.send(4, Uint8Array.of(2));
     await stored(running.outcome, running.settled);

@@ -17,7 +17,7 @@ const signatures: readonly { mediaType: ImageMediaType; bytes: readonly (number 
 export const signatureLength = Math.max(...signatures.map(({ bytes }) => bytes.length));
 
 function ascii(text: string): number[] {
-  return [...text].map((character) => character.charCodeAt(0));
+  return Array.from(Buffer.from(text, "latin1"));
 }
 
 /** The kind and media type of an attachment, from its first `signatureLength` bytes. */

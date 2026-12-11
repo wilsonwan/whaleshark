@@ -4,7 +4,7 @@ import { kindOf, signatureLength } from "./kinds.ts";
 const bytes = (...parts: (string | number[])[]) =>
   Uint8Array.from(
     parts.flatMap((part) =>
-      typeof part === "string" ? [...part].map((character) => character.charCodeAt(0)) : part,
+      typeof part === "string" ? Array.from(Buffer.from(part, "latin1")) : part,
     ),
   );
 
