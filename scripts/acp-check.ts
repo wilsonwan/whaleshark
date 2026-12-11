@@ -1,0 +1,764 @@
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { constants, homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AcpHooks } from "../apps/server/src/acp-hooks.ts";
+import { antigravity } from "../apps/server/src/antigravity.ts";
+import { socketPathFor } from "../apps/server/src/paths.ts";
+import {
+  logsFolderName,
+  rawLogFileName,
+  rotatedRawLogFileName,
+} from "../apps/server/src/raw-log.ts";
+import type {
+  Agent,
+  ClientConnection,
+  SessionState,
+  TimelineItem,
+} from "../packages/protocol/src/index.ts";
+import {
+  agentTextLength,
+  bump,
+  checkEdit,
+  checkReply,
+  checkStop,
+  CheckView,
+  connectToServer,
+  cut,
+  defaultTiming,
+  describeFailure,
+  isFields,
+  oneLine,
+  readOptional,
+  readRawLog,
+  result,
+  ServerLog,
+  startServer,
+  stopServer,
+  turnTools,
+  waitUntilListening,
+  type CheckResult,
+  type Fields,
+  type RunningServer,
+  type Timing,
+} from "./claude-code-check.ts";
+import { type SignalSource } from "./smoke-server.ts";
+
+export interface CheckedAgent {
+  readonly hooks: AcpHooks;
+  /** The agent's own configuration files, relative to the home folder. */
+  readonly configFiles: readonly string[];
+}
+
+export const checkedAgents: Readonly<Record<string, CheckedAgent>> = {
+  [antigravity.id]: {
+    hooks: antigravity,
+    configFiles: [".gemini/antigravity-cli/settings.json", ".gemini/config/mcp_config.json"],
+  },
+};
+
+export const defaultAgentId = antigravity.id;
+
+export const notesFileName = "notes.txt";
+export const notesText = "one\ntwo\nthree\n";
+export const changedWord = "deux";
+
+export const prompts = {
+  reply: "Reply with the single word ok.",
+  command: `Run the command \`cat ${notesFileName}\`, then reply with the single word read.`,
+  list: "Write the numbers from 1 to 300, one per line, and nothing else.",
+  edit: `Change the word two to ${changedWord} in ${notesFileName}, then reply with the single word done.`,
+  resume: "Reply with the word you changed in the file, and nothing else.",
+} as const;
+
+export const permissionMethod = "session/request_permission";
+const updateMethod = "session/update";
+const handledUpdates = new Set([
+  "agent_message_chunk",
+  "agent_thought_chunk",
+  "tool_call",
+  "tool_call_update",
+  "notice",
+]);
+const mappedToolKinds = new Set(["execute", "edit", "delete", "move", "read", "search", "fetch"]);
+const maxToolCalls = 100_000;
+const maxSessionIds = 20;
+const maxIdLength = 200;
+const maxListed = 50;
+const maxTextLength = 600;
+const maxServerLogLines = 40;
+const sendMethods = new Set(["session/resume", "session/load"]);
+const toAgentPrefix = /^(\S+ \S+ )to the agent: (.*)$/;
+
+export type Direction = "from" | "to";
+
+export interface AcpLogged {
+  session: string;
+  direction: Direction;
+  message: Fields;
+}
+
+export interface AcpRawLog {
+  entries: AcpLogged[];
+  stderrLines: number;
+  cutEntries: number;
+  otherEntries: number;
+}
+
+/**
+ * Reads the raw log's files, the rotated one first. A line the adapter wrote to the agent starts
+ * with `to the agent: `; every other message is what the agent wrote. Entries come in file order.
+ */
+export function readAcpRawLog(files: readonly string[]): AcpRawLog {
+  const log: AcpRawLog = { entries: [], stderrLines: 0, cutEntries: 0, otherEntries: 0 };
+  for (const file of files) {
+    for (const line of file.split("\n")) {
+      if (line === "") continue;
+      const sent = toAgentPrefix.exec(line);
+      const direction: Direction = sent ? "to" : "from";
+      const reading = readRawLog([sent ? `${sent[1]}${sent[2]}` : line]);
+      for (const { session, message } of reading.messages) {
+        log.entries.push({ session, direction, message });
+      }
+      log.stderrLines += reading.stderrLines;
+      log.cutEntries += reading.cutEntries;
+      log.otherEntries += reading.otherEntries;
+    }
+  }
+  return log;
+}
+
+function idOf(message: Fields): string | undefined {
+  return typeof message.id === "string" || typeof message.id === "number"
+    ? String(message.id)
+    : undefined;
+}
+
+function methodOf(message: Fields): string | undefined {
+  return typeof message.method === "string" ? message.method : undefined;
+}
+
+function nameOf(value: unknown, fallback: string): string {
+  return typeof value === "string" && value !== "" ? value : fallback;
+}
+
+function paramsOf(message: Fields): Fields {
+  return isFields(message.params) ? message.params : {};
+}
+
+export interface AcpTally {
+  /** Update types the adapter does not map. */
+  updates: Map<string, number>;
+  /** Tool kinds the adapter maps to `other`, by tool call. */
+  toolKinds: Map<string, number>;
+  /** Methods of requests the adapter declined, apart from permission requests. */
+  requests: Map<string, number>;
+  /** Methods of notifications the adapter dropped, apart from `session/update`. */
+  notifications: Map<string, number>;
+}
+
+/** What the agent wrote that the adapter dropped or declined, with counts. */
+export function tallyAcp(entries: readonly AcpLogged[]): AcpTally {
+  const tally: AcpTally = {
+    updates: new Map(),
+    toolKinds: new Map(),
+    requests: new Map(),
+    notifications: new Map(),
+  };
+  const kinds = new Map<string, string>();
+  for (const { session, direction, message } of entries) {
+    if (direction !== "from") continue;
+    const method = methodOf(message);
+    if (method === undefined) continue;
+    if (method !== updateMethod) {
+      if (idOf(message) === undefined) bump(tally.notifications, method);
+      else if (method !== permissionMethod) bump(tally.requests, method);
+      continue;
+    }
+    const params = paramsOf(message);
+    const update = isFields(params.update) ? params.update : {};
+    const type = nameOf(update.sessionUpdate, "(no type)");
+    if (!handledUpdates.has(type)) bump(tally.updates, type);
+    if (type !== "tool_call" && type !== "tool_call_update") continue;
+    const key = `${session}:${nameOf(update.toolCallId, "(no id)")}`;
+    if (kinds.has(key) || kinds.size < maxToolCalls) {
+      const kind = typeof update.kind === "string" ? update.kind : undefined;
+      if (kind !== undefined || !kinds.has(key)) kinds.set(key, kind ?? "(no kind)");
+    }
+  }
+  for (const kind of kinds.values()) if (!mappedToolKinds.has(kind)) bump(tally.toolKinds, kind);
+  return tally;
+}
+
+export interface PermissionObservation {
+  offered: string[];
+  /** The kind of the option the adapter chose, `cancelled`, or undefined when no answer is logged. */
+  chosen: string | undefined;
+}
+
+/** Each permission request the agent made, and the option kind the adapter answered with. */
+export function permissionObservations(entries: readonly AcpLogged[]): PermissionObservation[] {
+  const pending = new Map<string, { observation: PermissionObservation; optionKinds: Fields }>();
+  const found: PermissionObservation[] = [];
+  for (const { session, direction, message } of entries) {
+    const id = idOf(message);
+    if (id === undefined) continue;
+    const key = `${session}:${id}`;
+    if (direction === "from" && methodOf(message) === permissionMethod) {
+      const options = paramsOf(message).options;
+      const kindById: Record<string, string> = {};
+      const offered: string[] = [];
+      for (const option of Array.isArray(options) ? options.slice(0, maxListed) : []) {
+        if (!isFields(option)) continue;
+        const kind = nameOf(option.kind, "(no kind)");
+        offered.push(cut(kind, 60));
+        if (typeof option.optionId === "string") kindById[option.optionId] = kind;
+      }
+      const observation = { offered, chosen: undefined };
+      pending.set(key, { observation, optionKinds: kindById });
+      if (found.length < maxListed) found.push(observation);
+    } else if (direction === "to" && methodOf(message) === undefined) {
+      const entry = pending.get(key);
+      if (!entry) continue;
+      pending.delete(key);
+      const outcome = isFields(message.result) ? message.result.outcome : undefined;
+      if (isFields(outcome) && outcome.outcome === "selected") {
+        const optionId = typeof outcome.optionId === "string" ? outcome.optionId : "";
+        entry.observation.chosen = cut(
+          nameOf(entry.optionKinds[optionId], "(an unknown option)"),
+          60,
+        );
+      } else if (isFields(outcome)) {
+        entry.observation.chosen = "cancelled";
+      }
+    }
+  }
+  return found;
+}
+
+export function permissionNotes(observations: readonly PermissionObservation[]): string[] {
+  if (observations.length === 0) return ["no permission request came"];
+  return observations.map(
+    (seen, index) =>
+      `permission request ${index + 1} offered ${seen.offered.join(", ") || "no options"}; ` +
+      `the adapter chose ${seen.chosen ?? "nothing that was logged"}`,
+  );
+}
+
+export interface Handshake {
+  protocolVersion: string | undefined;
+  capabilities: string | undefined;
+  authMethods: string[];
+  modes: string[];
+  currentMode: string | undefined;
+  configOptions: string[];
+  /** The agent's own ids of the sessions it was asked for or made, in the order seen. */
+  agentSessions: string[];
+}
+
+function describeMode(mode: unknown): string | undefined {
+  return isFields(mode) && typeof mode.id === "string" ? cut(mode.id, 60) : undefined;
+}
+
+function describeOption(option: unknown): string | undefined {
+  if (!isFields(option) || typeof option.id !== "string") return undefined;
+  const parts = [option.type, option.category].filter((part) => typeof part === "string");
+  return `${cut(option.id, 60)}${parts.length === 0 ? "" : ` (${parts.join(", ")})`}`;
+}
+
+function listOf(value: unknown, describe: (item: unknown) => string | undefined): string[] {
+  const out: string[] = [];
+  for (const item of Array.isArray(value) ? value.slice(0, maxListed) : []) {
+    const text = describe(item);
+    if (text !== undefined) out.push(text);
+  }
+  return out;
+}
+
+/**
+ * What `initialize` and the first `session/new` returned, and the agent's session ids, from the
+ * logged requests and their answers.
+ */
+export function readHandshake(entries: readonly AcpLogged[]): Handshake {
+  const handshake: Handshake = {
+    protocolVersion: undefined,
+    capabilities: undefined,
+    authMethods: [],
+    modes: [],
+    currentMode: undefined,
+    configOptions: [],
+    agentSessions: [],
+  };
+  const asked = new Map<string, string>();
+  let sawInitialize = false;
+  let sawSession = false;
+  const remember = (value: unknown) => {
+    if (
+      typeof value === "string" &&
+      value !== "" &&
+      !handshake.agentSessions.includes(value) &&
+      handshake.agentSessions.length < maxSessionIds
+    ) {
+      handshake.agentSessions.push(cut(value, maxIdLength));
+    }
+  };
+  for (const { session, direction, message } of entries) {
+    const id = idOf(message);
+    const method = methodOf(message);
+    if (direction === "to" && method !== undefined) {
+      if (id !== undefined) asked.set(`${session}:${id}`, method);
+      if (sendMethods.has(method)) remember(paramsOf(message).sessionId);
+      continue;
+    }
+    if (direction !== "from" || method !== undefined || id === undefined) continue;
+    const answered = asked.get(`${session}:${id}`);
+    const body = isFields(message.result) ? message.result : undefined;
+    if (body === undefined) continue;
+    if (answered === "initialize" && !sawInitialize) {
+      sawInitialize = true;
+      handshake.protocolVersion =
+        typeof body.protocolVersion === "number" ? String(body.protocolVersion) : "(none)";
+      handshake.capabilities = cut(JSON.stringify(body.agentCapabilities ?? null), maxTextLength);
+      handshake.authMethods = listOf(body.authMethods, (method) =>
+        isFields(method) && typeof method.id === "string" ? cut(method.id, 60) : undefined,
+      );
+    } else if (answered === "session/new") {
+      remember(body.sessionId);
+      if (sawSession) continue;
+      sawSession = true;
+      const modes = isFields(body.modes) ? body.modes : {};
+      handshake.modes = listOf(modes.availableModes, describeMode);
+      handshake.currentMode =
+        typeof modes.currentModeId === "string" ? cut(modes.currentModeId, 60) : undefined;
+      handshake.configOptions = listOf(body.configOptions, describeOption);
+    }
+  }
+  return handshake;
+}
+
+export type FileHashes = ReadonlyMap<string, string | undefined>;
+
+export function hashBytes(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+/** A SHA-256 for each path, or undefined for one that does not exist. */
+export async function hashFiles(
+  paths: readonly string[],
+  read: (path: string) => Promise<Uint8Array | undefined>,
+): Promise<FileHashes> {
+  const hashes = new Map<string, string | undefined>();
+  for (const path of paths) {
+    const bytes = await read(path);
+    hashes.set(path, bytes === undefined ? undefined : hashBytes(bytes));
+  }
+  return hashes;
+}
+
+/** One line for each file that was added, removed or changed. */
+export function hashChanges(before: FileHashes, after: FileHashes): string[] {
+  const changes: string[] = [];
+  for (const [path, was] of before) {
+    const now = after.get(path);
+    if (was === now) continue;
+    const what = was === undefined ? "was added" : now === undefined ? "was removed" : "changed";
+    changes.push(`${path} ${what}`);
+  }
+  return changes;
+}
+
+export function checkAgentsList(agents: readonly Agent[], hooks: AcpHooks): CheckResult {
+  const name = "agents.list";
+  const agent = agents.find((candidate) => candidate.id === hooks.id);
+  if (!agent) return { name, passed: false, reason: `${hooks.id} is not listed` };
+  const problems: string[] = [];
+  if (agent.state !== "ready") {
+    problems.push(
+      `the state is ${agent.state}${agent.message ? `: ${oneLine(agent.message)}` : ""}`,
+    );
+  }
+  if (agent.version === null) problems.push("no version");
+  const full = agent.permissionModes?.find((offered) => offered.mode === "full-access");
+  if (full?.enforcedBy !== "app") {
+    problems.push(`full-access is ${full ? `enforced by ${full.enforcedBy}` : "not offered"}`);
+  }
+  return result(
+    name,
+    problems,
+    `${agent.name} ${agent.version ?? ""} is ready, with full-access enforced by the app`,
+  );
+}
+
+export function checkCommand(
+  items: readonly TimelineItem[],
+  state: SessionState | undefined,
+): CheckResult {
+  const problems: string[] = [];
+  const commands = items.filter((item) => item.kind === "tool" && item.tool.kind === "command");
+  if (commands.length === 0) problems.push("no command item");
+  else if (!commands.some((item) => item.kind === "tool" && item.status === "done")) {
+    problems.push("no command item is done");
+  }
+  if (state !== "done") problems.push(describeFailure([...items], state));
+  return result("turn 2: a command", problems, "a command item that is done, and the state done");
+}
+
+const textKinds = ["user", "agent"] as const;
+
+function textOf(item: TimelineItem): string | undefined {
+  return (textKinds as readonly string[]).includes(item.kind) && "text" in item
+    ? String(item.text)
+    : undefined;
+}
+
+/**
+ * Passes when a new agent item holds the changed word, the state is done, and no new user or agent
+ * item repeats the text of an earlier one, which a replayed conversation would.
+ */
+export function checkResumeWord(
+  earlier: readonly TimelineItem[],
+  items: readonly TimelineItem[],
+  state: SessionState | undefined,
+): CheckResult {
+  const problems: string[] = [];
+  const word = new RegExp(`\\b${changedWord}\\b`, "i");
+  if (!items.some((item) => item.kind === "agent" && word.test(item.text))) {
+    problems.push(`no agent item holding the word ${changedWord}`);
+  }
+  const held = new Set(earlier.map((item) => `${item.kind}\n${textOf(item)}`));
+  const repeated = items.filter((item) => {
+    const text = textOf(item);
+    return text !== undefined && held.has(`${item.kind}\n${text}`);
+  });
+  if (repeated.length > 0) problems.push(`${repeated.length} item(s) appear twice in the timeline`);
+  if (state !== "done") problems.push(describeFailure([...items], state));
+  return result(
+    "turn 5: resume after a restart",
+    problems,
+    `an agent item holding the word ${changedWord}, no item twice, and the state done`,
+  );
+}
+
+export interface Report {
+  agent: string;
+  version: string | null;
+  results: readonly CheckResult[];
+  handshake: Handshake;
+  notes: readonly string[];
+  tally: AcpTally;
+  configChanges: readonly string[];
+  configFiles: readonly string[];
+  reading: Pick<AcpRawLog, "entries" | "stderrLines" | "cutEntries" | "otherEntries">;
+}
+
+function countLines(title: string, counts: ReadonlyMap<string, number>): string[] {
+  const rows = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  return [title, ...(rows.length === 0 ? ["  none"] : rows.map(([name, n]) => `  ${name}: ${n}`))];
+}
+
+function listLine(title: string, values: readonly string[]): string {
+  return `${title} ${values.length === 0 ? "none" : values.join(", ")}`;
+}
+
+export function formatReport(report: Report): string[] {
+  const { handshake, reading, tally } = report;
+  return [
+    `${report.agent} version: ${report.version ?? "not reported"}`,
+    `Protocol version initialize returned: ${handshake.protocolVersion ?? "not seen"}`,
+    `Capabilities initialize returned: ${handshake.capabilities ?? "not seen"}`,
+    listLine("Authentication methods initialize returned:", handshake.authMethods),
+    listLine("Modes session/new returned:", handshake.modes),
+    `Mode session/new started in: ${handshake.currentMode ?? "none"}`,
+    listLine("Config options session/new returned:", handshake.configOptions),
+    "Checks:",
+    ...report.results.map(
+      (check) => `  ${check.passed ? "pass" : "FAIL"}  ${check.name}: ${check.reason}`,
+    ),
+    "What the permission step showed:",
+    ...report.notes.map((note) => `  ${note}`),
+    ...countLines("Update types the adapter dropped:", tally.updates),
+    ...countLines("Tool kinds the adapter mapped to other:", tally.toolKinds),
+    ...countLines("Request methods the adapter declined:", tally.requests),
+    ...countLines("Notification methods the adapter dropped:", tally.notifications),
+    report.configChanges.length === 0
+      ? `Configuration files unchanged: ${report.configFiles.join(", ")}`
+      : `Configuration files changed: ${report.configChanges.join("; ")}`,
+    listLine("Sessions left in the agent's own history:", handshake.agentSessions),
+    `Raw log: ${reading.entries.length} messages, ${reading.stderrLines} stderr lines, ` +
+      `${reading.cutEntries} cut entries, ${reading.otherEntries} other entries`,
+  ];
+}
+
+export interface CheckOptions {
+  agent?: string;
+  /** The environment the server runs in. The current one when missing. */
+  env?: NodeJS.ProcessEnv;
+  out?: (line: string) => void;
+  signals?: SignalSource;
+  /** The folder the temporary root is made in. The system's when missing. */
+  root?: string;
+  timing?: Timing;
+}
+
+const stopSignals = ["SIGINT", "SIGTERM"] as const;
+
+type Client = Pick<ClientConnection, "call">;
+
+async function readBytes(path: string): Promise<Uint8Array | undefined> {
+  try {
+    return await readFile(path);
+  } catch {
+    return undefined;
+  }
+}
+
+async function stopTurn(
+  client: Client,
+  view: CheckView,
+  sessionId: string,
+  timing: Timing,
+  tools: ReturnType<typeof turnTools>,
+): Promise<CheckResult> {
+  const name = "turn 3: stop";
+  const { since, seq } = await tools.begin(name, prompts.list);
+  const settled = tools.settledAfter(seq);
+  let streamed = false;
+  let elapsedMs: number | undefined;
+  try {
+    await view.waitFor("the reply to start streaming", timing.turnMs, () => {
+      streamed = agentTextLength(view.itemsAfter(since)) > 0;
+      return streamed || settled();
+    });
+    if (streamed && !settled()) {
+      const stoppedAt = Date.now();
+      await client.call("sessions.stop", { session: sessionId });
+      await view.waitFor(
+        "the turn to stop",
+        timing.stopMs,
+        () =>
+          view.state === "stopped" &&
+          view
+            .itemsAfter(since)
+            .some((item) => item.kind === "turn-end" && item.outcome === "stopped"),
+      );
+      elapsedMs = Date.now() - stoppedAt;
+    }
+  } catch (error) {
+    if (view.aborted) throw error;
+    await tools.recover(seq);
+    return tools.failed(name, error);
+  }
+  return checkStop(view.itemsAfter(since), view.state, streamed, elapsedMs);
+}
+
+export interface TurnsRun {
+  results: CheckResult[];
+  notes: string[];
+  session: string;
+  agent: Agent | undefined;
+}
+
+/**
+ * Runs the first four turns in a session started in full access, in a trusted project. A turn that
+ * fails or times out fails its check and the next turn still runs. An error before the first turn,
+ * or an abort of the view, rejects. `readEntries` reads the raw log's entries so far.
+ */
+export async function runTurns(
+  client: Client,
+  view: CheckView,
+  hooks: AcpHooks,
+  projectPath: string,
+  readEntries: () => Promise<readonly AcpLogged[]>,
+  options: { timing?: Timing; announce?: (name: string) => void } = {},
+): Promise<TurnsRun> {
+  const timing = options.timing ?? defaultTiming;
+  const directory = await client.call("directory.subscribe", {});
+  view.applyEntities(directory.entities);
+  const { agents } = await client.call("agents.list", {});
+  const agent = agents.find((candidate) => candidate.id === hooks.id);
+  const results = [checkAgentsList(agents, hooks)];
+  const { project } = await client.call("projects.add", { path: projectPath });
+  await client.call("projects.setTrust", { project: project.id, trust: "trusted" });
+  const { session } = await client.call("sessions.start", {
+    project: project.id,
+    agent: hooks.id,
+    mode: "full-access",
+  });
+  view.watch(session.id);
+  view.applyItems((await client.call("timeline.subscribe", { session: session.id })).items);
+  await view.waitFor(
+    "the new session in the directory",
+    timing.stopMs,
+    () => view.session !== undefined,
+  );
+  const tools = turnTools(client, view, session.id, timing, options.announce);
+  results.push(await tools.plain("turn 1: a reply", prompts.reply, checkReply));
+  const before = (await readEntries()).length;
+  results.push(await tools.plain("turn 2: a command", prompts.command, checkCommand));
+  const notes = permissionNotes(permissionObservations((await readEntries()).slice(before)));
+  results.push(await stopTurn(client, view, session.id, timing, tools));
+  results.push(await tools.plain("turn 4: an edit", prompts.edit, checkEdit));
+  return { results, notes, session: session.id, agent };
+}
+
+/**
+ * Asks the earlier session, through a new connection, for the word it changed. Rejects on an error
+ * before the turn or on an abort of the view.
+ */
+export async function runResumeTurn(
+  client: Client,
+  view: CheckView,
+  sessionId: string,
+  options: { timing?: Timing; announce?: (name: string) => void } = {},
+): Promise<CheckResult> {
+  const timing = options.timing ?? defaultTiming;
+  const directory = await client.call("directory.subscribe", {});
+  view.applyEntities(directory.entities);
+  view.watch(sessionId);
+  view.applyItems((await client.call("timeline.subscribe", { session: sessionId })).items);
+  await view.waitFor(
+    "the session in the directory",
+    timing.stopMs,
+    () => view.session !== undefined,
+  );
+  const earlier = [...view.items.values()];
+  const { plain } = turnTools(client, view, sessionId, timing, options.announce);
+  return plain("turn 5: resume after a restart", prompts.resume, (items, state) =>
+    checkResumeWord(earlier, items, state),
+  );
+}
+
+/**
+ * Runs the real check of one agent and resolves with the exit code: 0 when every check passed, 1
+ * when one failed or the check could not run, 128 plus the signal's number when interrupted. Its
+ * temporary folders are deleted also on failure and on SIGINT or SIGTERM.
+ */
+export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
+  const out = options.out ?? ((line) => console.log(line));
+  const agentId = options.agent ?? defaultAgentId;
+  const checked = Object.hasOwn(checkedAgents, agentId) ? checkedAgents[agentId] : undefined;
+  if (!checked) {
+    out(`No agent called ${cut(agentId, 64)}. Known: ${Object.keys(checkedAgents).join(", ")}`);
+    return 1;
+  }
+  const signals = options.signals ?? process;
+  const env: NodeJS.ProcessEnv = {
+    ...(options.env ?? process.env),
+    WHALESHARK_TERMINAL_HOST: "detached",
+  };
+  const home = env.HOME ?? homedir();
+  const configPaths = checked.configFiles.map((file) => join(home, file));
+  let view = new CheckView();
+  let log = new ServerLog();
+  let interrupted: NodeJS.Signals | undefined;
+  const current: { server?: RunningServer } = {};
+  let tempRoot: string | undefined;
+  const onSignal = (signal: NodeJS.Signals) => {
+    interrupted ??= signal;
+    view.abort(`received ${signal}`);
+    if (current.server?.running) current.server.child.kill("SIGTERM");
+  };
+  for (const signal of stopSignals) signals.on(signal, onSignal);
+  const interruptedCode = () => 128 + (interrupted ? constants.signals[interrupted] : 0);
+  let connection: Awaited<ReturnType<typeof connectToServer>> | undefined;
+  const startListening = async (dataDir: string): Promise<RunningServer | undefined> => {
+    const started = startServer(dataDir, env, log);
+    current.server = started;
+    const listening = await waitUntilListening(started, log, () => interrupted !== undefined);
+    if (listening) return started;
+    if (!interrupted) {
+      out("The server did not start listening. The end of its log:");
+      for (const line of log.tail().slice(-maxServerLogLines)) out(`  ${line}`);
+    }
+    return undefined;
+  };
+  const cannotRun = (error: unknown) => {
+    out(`The check could not run: ${error instanceof Error ? oneLine(error.message) : "unknown"}`);
+    return 1;
+  };
+  try {
+    tempRoot = await mkdtemp(join(options.root ?? tmpdir(), "ws-acp-"));
+    const dataDir = join(tempRoot, "data");
+    const project = join(tempRoot, "project");
+    await mkdir(dataDir);
+    await mkdir(project);
+    await writeFile(join(project, notesFileName), notesText);
+    const rawLogFiles = () =>
+      Promise.all(
+        [rotatedRawLogFileName, rawLogFileName].map((name) =>
+          readOptional(join(dataDir, logsFolderName, name)),
+        ),
+      ).then((texts) => texts.filter((text) => text !== undefined));
+    const readEntries = async () => readAcpRawLog(await rawLogFiles()).entries;
+    const configBefore = await hashFiles(configPaths, readBytes);
+    const announce = (name: string) => out(`Running ${name}`);
+
+    const first = await startListening(dataDir);
+    if (interrupted) return interruptedCode();
+    if (!first) return 1;
+    connection = await connectToServer(socketPathFor(dataDir), view);
+    const results: CheckResult[] = [];
+    let notes: string[];
+    let session: string;
+    let version: string | null = null;
+    try {
+      const run = await runTurns(connection.client, view, checked.hooks, project, readEntries, {
+        timing: options.timing,
+        announce,
+      });
+      results.push(...run.results);
+      notes = run.notes;
+      session = run.session;
+      version = run.agent?.version ?? null;
+    } catch (error) {
+      return interrupted ? interruptedCode() : cannotRun(error);
+    }
+    connection.close();
+    connection = undefined;
+    results.push(await stopServer(first, "the server stops on SIGTERM"));
+    if (interrupted) return interruptedCode();
+
+    view = new CheckView();
+    log = new ServerLog();
+    const second = await startListening(dataDir);
+    if (interrupted) return interruptedCode();
+    if (!second) return 1;
+    connection = await connectToServer(socketPathFor(dataDir), view);
+    try {
+      results.push(
+        await runResumeTurn(connection.client, view, session, { timing: options.timing, announce }),
+      );
+    } catch (error) {
+      return interrupted ? interruptedCode() : cannotRun(error);
+    }
+    connection.close();
+    connection = undefined;
+    results.push(await stopServer(second, "the server stops on SIGTERM after the restart"));
+    if (interrupted) return interruptedCode();
+
+    const reading = readAcpRawLog(await rawLogFiles());
+    const configAfter = await hashFiles(configPaths, readBytes);
+    for (const line of formatReport({
+      agent: checked.hooks.name,
+      version,
+      results,
+      handshake: readHandshake(reading.entries),
+      notes,
+      tally: tallyAcp(reading.entries),
+      configChanges: hashChanges(configBefore, configAfter),
+      configFiles: configPaths.filter((path) => configBefore.get(path) !== undefined),
+      reading,
+    })) {
+      out(line);
+    }
+    return results.every((check) => check.passed) ? 0 : 1;
+  } finally {
+    connection?.close();
+    if (current.server?.running) {
+      current.server.child.kill("SIGKILL");
+      await current.server.exited;
+    }
+    if (tempRoot !== undefined) await rm(tempRoot, { recursive: true, force: true });
+    for (const signal of stopSignals) signals.off(signal, onSignal);
+  }
+}

@@ -63,17 +63,17 @@ const serverStopMs = 30_000;
 const controlTypes = new Set(["control_response", "control_request", "keep_alive"]);
 const mappedBlockTypes = new Set(["text", "thinking", "redacted_thinking", "tool_use"]);
 
-type Fields = Readonly<Record<string, unknown>>;
+export type Fields = Readonly<Record<string, unknown>>;
 
-function isFields(value: unknown): value is Fields {
+export function isFields(value: unknown): value is Fields {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function cut(text: string, limit: number): string {
+export function cut(text: string, limit: number): string {
   return text.length <= limit ? text : `${text.slice(0, limit - 1)}…`;
 }
 
-function oneLine(text: string, limit = maxReasonLength): string {
+export function oneLine(text: string, limit = maxReasonLength): string {
   return cut(text.split("\n")[0]?.trim() ?? "", limit);
 }
 
@@ -142,7 +142,7 @@ export interface DroppedTally {
   unreadable: Map<string, number>;
 }
 
-function bump(counts: Map<string, number>, name: string, by = 1): void {
+export function bump(counts: Map<string, number>, name: string, by = 1): void {
   const key = counts.has(name) || counts.size < maxKinds ? cut(name, maxKindLength) : "(other)";
   counts.set(key, (counts.get(key) ?? 0) + by);
 }
@@ -375,7 +375,10 @@ export interface CheckResult {
   reason: string;
 }
 
-function describeFailure(items: readonly TimelineItem[], state: SessionState | undefined): string {
+export function describeFailure(
+  items: readonly TimelineItem[],
+  state: SessionState | undefined,
+): string {
   const failure = items.find((item) => item.kind === "turn-end" && item.outcome === "failed");
   const base = `the state was ${state ?? "unknown"}`;
   return failure?.kind === "turn-end" && failure.error !== undefined
@@ -383,13 +386,13 @@ function describeFailure(items: readonly TimelineItem[], state: SessionState | u
     : base;
 }
 
-function result(name: string, problems: readonly string[], success: string): CheckResult {
+export function result(name: string, problems: readonly string[], success: string): CheckResult {
   return problems.length === 0
     ? { name, passed: true, reason: success }
     : { name, passed: false, reason: problems.join("; ") };
 }
 
-function agentTextLength(items: readonly TimelineItem[]): number {
+export function agentTextLength(items: readonly TimelineItem[]): number {
   return Math.max(0, ...items.map((item) => (item.kind === "agent" ? item.text.length : 0)));
 }
 
@@ -819,7 +822,7 @@ export interface RunOptions {
 
 const settledStates: readonly SessionState[] = ["done", "stopped", "error"];
 
-function turnTools(
+export function turnTools(
   client: Pick<ClientConnection, "call">,
   view: CheckView,
   sessionId: string,
@@ -1187,7 +1190,7 @@ const sdkPackagePath = new URL(
   import.meta.url,
 );
 
-async function readOptional(path: string | URL): Promise<string | undefined> {
+export async function readOptional(path: string | URL): Promise<string | undefined> {
   try {
     return await readFile(path, "utf8");
   } catch {
@@ -1195,7 +1198,7 @@ async function readOptional(path: string | URL): Promise<string | undefined> {
   }
 }
 
-async function fileExists(path: string): Promise<boolean> {
+export async function fileExists(path: string): Promise<boolean> {
   try {
     await access(path);
     return true;
@@ -1234,13 +1237,17 @@ interface ServerExit {
   signal: NodeJS.Signals | null;
 }
 
-interface RunningServer {
+export interface RunningServer {
   child: ChildProcess;
   exited: Promise<ServerExit>;
   readonly running: boolean;
 }
 
-function startServer(dataDir: string, env: NodeJS.ProcessEnv, log: ServerLog): RunningServer {
+export function startServer(
+  dataDir: string,
+  env: NodeJS.ProcessEnv,
+  log: ServerLog,
+): RunningServer {
   const child = spawn(process.execPath, serverArgs(["run", "--data-dir", dataDir]), {
     env,
     stdio: ["ignore", "pipe", "pipe"],
@@ -1269,7 +1276,7 @@ function startServer(dataDir: string, env: NodeJS.ProcessEnv, log: ServerLog): R
   };
 }
 
-function waitUntilListening(
+export function waitUntilListening(
   server: RunningServer,
   log: ServerLog,
   interrupted: () => boolean,
@@ -1291,7 +1298,7 @@ function waitUntilListening(
   });
 }
 
-async function stopServer(server: RunningServer, name: string): Promise<CheckResult> {
+export async function stopServer(server: RunningServer, name: string): Promise<CheckResult> {
   server.child.kill("SIGTERM");
   const timer = setTimeout(() => server.child.kill("SIGKILL"), serverStopMs);
   const { code, signal } = await server.exited;
@@ -1465,7 +1472,7 @@ export async function runClaudeCodeCheck(options: CheckOptions = {}): Promise<nu
   }
 }
 
-async function connectToServer(
+export async function connectToServer(
   socketPath: string,
   view: CheckView,
 ): Promise<{ client: ClientConnection; close: () => void }> {
