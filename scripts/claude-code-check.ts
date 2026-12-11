@@ -1198,7 +1198,7 @@ export async function readOptional(path: string | URL): Promise<string | undefin
   }
 }
 
-export async function fileExists(path: string): Promise<boolean> {
+async function fileExists(path: string): Promise<boolean> {
   try {
     await access(path);
     return true;
