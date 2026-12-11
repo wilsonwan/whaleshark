@@ -14,6 +14,7 @@ import { quote } from "../log.ts";
 import { parseVersion } from "./version.ts";
 
 export const manifestFileName = "bundle.json";
+export const nodeFileName = "node";
 
 /** A bundle holds a few hundred files. More means that a whole dependency tree was copied. */
 export const maxBundleFiles = 20_000;
@@ -245,6 +246,9 @@ export function verifyBundle(dir: string, manifest: BundleManifest): string | un
       return `${shown} cannot be read: ${osReason(error)}`;
     }
     if (sha256 !== file.sha256) return `${shown} does not match its SHA-256`;
+    if (file.path === nodeFileName && (lstatSync(join(dir, file.path)).mode & 0o100) === 0) {
+      return `${shown} is not executable`;
+    }
     tree.delete(file.path);
   }
   tree.delete(manifestFileName);

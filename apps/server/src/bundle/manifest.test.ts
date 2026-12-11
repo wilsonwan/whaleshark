@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
 import { temporaryFolder } from "../test-support.ts";
@@ -51,7 +51,7 @@ const sample = { node: "#!/bin/sh\n", "lib/main.js": "main\n", "lib/chunk.js": "
 function writeBundle(dir: string, files: Record<string, string>): BundleManifest {
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
-    writeFileSync(join(dir, path), text);
+    writeFileSync(join(dir, path), text, { mode: path === "node" ? 0o755 : 0o644 });
   }
   const manifest = manifestOf(files);
   writeFileSync(join(dir, manifestFileName), JSON.stringify(manifest));
@@ -205,6 +205,12 @@ describe("verifyBundle", () => {
     writeFileSync(join(root, "lib/chunk.js"), "");
     writeFileSync(join(root, "lib/main.js"), "");
     expect(verifyBundle(root, manifest)).toBe('"lib/main.js" has 0 bytes, not 5');
+  });
+
+  test("names a node that is not executable", () => {
+    const manifest = writeBundle(root, sample);
+    chmodSync(join(root, "node"), 0o644);
+    expect(verifyBundle(root, manifest)).toBe('"node" is not executable');
   });
 
   test("names a file the manifest does not list", () => {
