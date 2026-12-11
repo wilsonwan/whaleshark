@@ -117,6 +117,11 @@ export function fileLists(repository: GitRepository): FileLists {
   return { conflicts, staged, changes: [...changes, ...untracked] };
 }
 
+/** The paths to send to stage or unstage a row: a staged rename is unstaged with both its paths. */
+export function pathsOf(row: FileRow): readonly string[] {
+  return row.list === "staged" && row.oldPath !== undefined ? [row.path, row.oldPath] : [row.path];
+}
+
 /** The row's name for people who do not see it: "src/app.ts, modified". */
 export function rowName(row: FileRow): string {
   const from = row.oldPath === undefined ? "" : ` from ${plainText(row.oldPath)}`;
