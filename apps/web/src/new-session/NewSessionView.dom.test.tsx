@@ -108,6 +108,7 @@ describe("opening the New session view", () => {
   test("the command palette's New session command shows it and leaves the composer focused", async () => {
     const { user } = start({ sessions: [session("s1")] });
     await show({ kind: "session", id: "s1" });
+    sidebarButton("Settings").focus();
     await user.keyboard("{Control>}k{/Control}");
     const dialog = await screen.findByRole("dialog", { name: "Command palette" });
     await user.type(within(dialog).getByRole("combobox"), "new session");
@@ -347,6 +348,7 @@ describe("sending", () => {
     await user.type(field(), "Slow one");
     await user.click(send());
     expect(field().value).toBe("Slow one");
+    expect(field().readOnly).toBe(true);
     expect(send().disabled).toBe(true);
     expect(screen.getByRole("status").textContent).toBe("Starting the session");
     await user.keyboard("{Enter}{Enter}");

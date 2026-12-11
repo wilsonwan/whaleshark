@@ -28,7 +28,7 @@ function StartContent() {
       <span className="flex size-14 items-center justify-center rounded-xl bg-btn-primary text-btn-primary-fg">
         <Fish aria-hidden className="size-7" strokeWidth={1.5} />
       </span>
-      <p className="text-lg font-semibold tracking-[0.08em] uppercase">Whaleshark</p>
+      <p className="text-title tracking-[0.08em] uppercase">Whaleshark</p>
       <div className="flex w-56 flex-col gap-2">
         <Shortcut commandId="session.new" />
         <Shortcut commandId="palette.open" />
@@ -102,7 +102,7 @@ export function NewSessionView() {
     if (!canStart) return;
     clearFailure(newSessionKey);
     void startNewSession(source, { project, agent, text: message }).then((outcome) => {
-      if (outcome?.outcome === "not-started") reload();
+      if (outcome.outcome === "not-started") reload();
     });
   };
 

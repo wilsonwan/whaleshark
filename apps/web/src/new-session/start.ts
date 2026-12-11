@@ -4,7 +4,7 @@ import { focusComposer } from "../composer/focus";
 import { currentView, getHistory } from "../history/history";
 import type { SessionSource, StartOutcome, StartRequest } from "../sessions/data";
 import { openSession } from "../sessions/open";
-import { getMemory, newSessionKey, remember } from "./memory";
+import { newSessionKey, remember } from "./memory";
 
 /** Calls `then` once the source lists the session, at once when it already does. */
 function whenListed(source: SessionSource, id: string, then: () => void) {
@@ -18,15 +18,14 @@ function whenListed(source: SessionSource, id: string, then: () => void) {
 }
 
 /**
-  Starts a session from the New session view and says how it ended, or undefined when a start is
-  already on its way. The new session is shown, with its composer focused, once the source lists
-  it, and only while the New session view is still the one shown.
+  Starts a session from the New session view and says how it ended. The new session is shown,
+  with its composer focused, once the source lists it, and only while the New session view is
+  still the one shown.
 */
 export async function startNewSession(
   source: SessionSource,
   request: StartRequest,
-): Promise<StartOutcome | undefined> {
-  if (getMemory().starting) return undefined;
+): Promise<StartOutcome> {
   remember({ starting: true });
   let outcome: StartOutcome;
   try {
