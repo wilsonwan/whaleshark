@@ -34,7 +34,6 @@ useSessionServers();
 const allowOnce: Answer = { kind: "approval", choice: "once" };
 const noAnswers: Answer = { kind: "question", answers: null };
 
-/** A call whose params the types would refuse, to see the server refuse them. */
 function callUnchecked(client: ProtocolClient, method: string, params: object): Promise<unknown> {
   return (
     client.client as unknown as { call(method: string, params: object): Promise<unknown> }
@@ -49,7 +48,6 @@ async function lastAgentText(client: ProtocolClient, session: string): Promise<s
   return reply.text;
 }
 
-/** Plays a script, answers every request it opens, and returns whether it asked and its end. */
 async function play(
   client: ProtocolClient,
   session: string,

@@ -49,9 +49,7 @@ export const sessionsStartResultSchema = z.object({
 });
 
 export const sessionsSetModeParamsSchema = z.object({
-  /** The session's id. */
   session: entityIdSchema,
-  /** The mode to switch to. */
   mode: permissionModeSchema,
 });
 

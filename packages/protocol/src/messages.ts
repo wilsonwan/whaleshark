@@ -146,7 +146,6 @@ export const errorCode = {
   sessionBusy: "session_busy",
   /** The request was answered, dismissed or cancelled already. */
   requestClosed: "request_closed",
-  /** The agent does not offer the mode, or refused the switch. */
   modeUnavailable: "mode_unavailable",
   /** The server already holds its most sessions. */
   tooManySessions: "too_many_sessions",

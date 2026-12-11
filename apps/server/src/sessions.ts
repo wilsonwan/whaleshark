@@ -107,9 +107,7 @@ export function unexpectedExit(exit: { code: number | null; signal: string | nul
 
 export interface SessionsProjects {
   get(id: string): { path: string; trust: ProjectTrust } | undefined;
-  /** Only the SQL: the caller's transaction commits it. */
   writeTrust(id: string, trust: ProjectTrust): void;
-  /** Follows a committed `writeTrust`. It returns whether the trust changed. */
   trustStored(id: string, trust: ProjectTrust): boolean;
 }
 

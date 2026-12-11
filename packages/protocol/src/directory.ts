@@ -21,9 +21,7 @@ export const maxProjectNameLength = 100;
 /** An entity's `id`: 1 to 200 characters, opaque to clients. */
 export const entityIdSchema = boundedText(maxEntityIdLength);
 
-/** The id of the one `settings` entity. */
 export const settingsEntityId = "machine";
-/** The most bytes the `data` of the `settings` entity takes, encoded as JSON. Later settings keep it. */
 export const maxSettingsBytes = 64 * 1024;
 
 /** The longest agent id, in characters. */
@@ -83,7 +81,7 @@ export const entityKinds = {
       name: boundedText(maxProjectNameLength),
       /** The folder's real path. No two projects have the same path. */
       path: boundedText(maxPathLength),
-      /** Whether its folder may run its own agent settings. Absent from older servers. */
+      /** Absent from older servers. */
       trust: projectTrustReadSchema.optional(),
     }),
   },
@@ -113,7 +111,6 @@ export const entityKinds = {
     data: z.object({
       /** The mode a new session starts in when its agent offers it. */
       defaultPermissionMode: boundedText(maxModeIdLength),
-      /** The trust a new project starts with. */
       defaultProjectTrust: projectTrustReadSchema,
     }),
   },

@@ -31,10 +31,6 @@ export interface SettingsOptions {
   log: (line: string) => void;
 }
 
-/**
- * The machine's settings: stored in the database, one row for each setting that was changed, with
- * its value as JSON, and put in the directory as the one `settings` entity.
- */
 export class Settings {
   #options: SettingsOptions;
   #values: SettingsValues = { ...defaultSettings };
@@ -75,7 +71,6 @@ export class Settings {
     this.#put();
   }
 
-  /** Stores every setting given in one transaction, then changes the directory once. */
   update(params: ParsedParams<"settings.update">): void {
     const given = names.flatMap((name) => {
       const value = params[name];

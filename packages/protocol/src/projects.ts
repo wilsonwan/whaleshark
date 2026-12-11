@@ -49,9 +49,7 @@ export const projectsRenameResultSchema = z.object({
 });
 
 export const projectsSetTrustParamsSchema = z.object({
-  /** The project's id. */
   project: entityIdSchema,
-  /** The new trust. */
   trust: projectTrustSchema,
 });
 

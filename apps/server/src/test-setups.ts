@@ -329,7 +329,6 @@ export const testSetups: Record<string, ServerSetup> = {
       }),
     hostName: systemHostName,
   },
-  // The real migrations 1 and 2: a database as a server before sessions left it.
   two: withMigrations(migrations.slice(0, 2)),
   // The real migrations and handlers, offering the fake agent and the test adapters.
   sessions: {

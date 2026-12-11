@@ -106,7 +106,6 @@ export async function refusal(
   return { code: failure.code, message: failure.message };
 }
 
-/** Adds the test's project folder, sets its trust, and returns the project's id. */
 export async function addProject(
   client: ProtocolClient,
   trust: ProjectTrust = "trusted",
@@ -232,7 +231,6 @@ export async function waitForAgentItem(client: ProtocolClient, session: string):
 
 export type RequestItem = Extract<KnownItem, { kind: "request" }>;
 
-/** The request items of a session that are still open, once there are `count` of them. */
 export async function waitForOpenRequests(
   client: ProtocolClient,
   session: string,
@@ -258,7 +256,6 @@ interface EntityData {
   settings: SettingsEntity["data"];
 }
 
-/** The current data of an entity, from a new snapshot of the directory. */
 export async function entityData<K extends keyof EntityData>(
   client: ProtocolClient,
   kind: K,

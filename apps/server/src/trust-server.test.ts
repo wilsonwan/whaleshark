@@ -50,7 +50,6 @@ async function waitForEnd(client: ProtocolClient, session: string, from: number)
   return states(client, session, from).at(-1);
 }
 
-/** Sends a message to a session of an undecided project and waits for its trust request. */
 async function sendUntilAsked(client: ProtocolClient, session: string, text: string) {
   await client.client.call("sessions.send", { session, text });
   const [request] = await waitForOpenRequests(client, session);

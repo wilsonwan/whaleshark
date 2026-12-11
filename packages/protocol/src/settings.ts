@@ -2,7 +2,6 @@ import { z } from "zod";
 import { permissionModeSchema, projectTrustSchema } from "./permissions.ts";
 import type { PermissionMode, ProjectTrust } from "./permissions.ts";
 
-/** The machine's default settings, as the server holds them. */
 export type SettingsValues = {
   defaultPermissionMode: PermissionMode;
   defaultProjectTrust: ProjectTrust;

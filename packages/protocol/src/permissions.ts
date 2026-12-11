@@ -5,10 +5,8 @@ import { boundedText } from "./messages.ts";
 export const permissionModes = ["ask", "accept-edits", "auto", "full-access"] as const;
 export type PermissionMode = (typeof permissionModes)[number];
 
-/** A mode a client sends: one of the ladder. */
 export const permissionModeSchema = z.enum(permissionModes);
 
-/** The longest mode id, in characters. */
 export const maxModeIdLength = 64;
 
 /** Who holds a mode to its rules: the agent itself, or the app that runs it. */
@@ -17,7 +15,6 @@ export type ModeEnforcer = (typeof modeEnforcers)[number];
 
 export type OfferedMode = { mode: PermissionMode; enforcedBy: ModeEnforcer };
 
-/** The most modes an agent offers. */
 export const maxOfferedModes = 64;
 
 /**
@@ -47,7 +44,6 @@ export const offeredModesSchema = z
 export const projectTrusts = ["ask", "trusted", "untrusted"] as const;
 export type ProjectTrust = (typeof projectTrusts)[number];
 
-/** A trust a client sends: one of the three. */
 export const projectTrustSchema = z.enum(projectTrusts);
 
 /** A trust as a client reads it. A value this version does not know is read as `ask`. */

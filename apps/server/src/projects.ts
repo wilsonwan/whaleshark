@@ -157,7 +157,6 @@ export class Projects {
     return project;
   }
 
-  /** Returns whether the trust changed: the trust a project has changes nothing. */
   setTrust(id: string, trust: ProjectTrust): boolean {
     const current = this.#byId.get(id);
     if (!current) {
@@ -168,15 +167,10 @@ export class Projects {
     return this.trustStored(id, trust);
   }
 
-  /** Writes a project's trust. Only the SQL: the caller's transaction commits it. */
   writeTrust(id: string, trust: ProjectTrust): void {
     this.#options.db.prepare("UPDATE projects SET trust = ? WHERE id = ?").run(trust, id);
   }
 
-  /**
-   * Follows a committed `writeTrust` in memory, in the directory and in the log. It returns
-   * whether the trust changed, and does nothing when it did not.
-   */
   trustStored(id: string, trust: ProjectTrust): boolean {
     const current = this.#byId.get(id);
     if (current === undefined || current.trust === trust) return false;

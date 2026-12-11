@@ -34,10 +34,6 @@ export function checkAdapterModes(adapters: readonly AgentAdapter[]): void {
   }
 }
 
-/**
- * The modes each agent offers: the modes its adapter declares, less the ones its agent refused
- * since the server started. A refused mode is offered again only after a restart.
- */
 export class AgentModes {
   #declared = new Map<string, readonly OfferedMode[]>();
   #refused = new Map<string, Set<PermissionMode>>();

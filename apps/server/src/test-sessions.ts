@@ -81,11 +81,6 @@ export interface PendingSwitch {
   settle: (result: ModeSwitch) => void;
 }
 
-/**
- * An adapter whose events the test reports by hand. It offers the modes it is given. A switch of
- * mode succeeds at once, unless the test sets `manual.switches`, and then each stays in `pending`
- * until the test settles it.
- */
 export function testAdapter(id = "test", offered: readonly OfferedMode[] = everyMode) {
   const opened: Opened[] = [];
   const pending: PendingSwitch[] = [];

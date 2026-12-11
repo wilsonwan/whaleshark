@@ -128,11 +128,6 @@ export function createProjectHandlers(
   };
 }
 
-/**
- * Builds the method handlers on the parts of a running server. It refuses adapters whose modes
- * break the rules, settles every session a server stop or crash cut, then puts the settings, every
- * stored project and then every stored session in the directory.
- */
 export function createHandlers(parts: ServerParts, options: HandlerOptions): Handlers {
   checkAdapterModes(options.adapters);
   const modes = new AgentModes(options.adapters, parts.log);
