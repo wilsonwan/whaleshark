@@ -6,7 +6,6 @@ import { isSystemError } from "./exit.ts";
 import { MethodError } from "./method-error.ts";
 import type { SessionClock } from "./timeline.ts";
 
-/** How long a presence check may take before the worktree counts as present. */
 export const presenceLimitMs = 2000;
 
 const maxLinkFileBytes = 8192;
@@ -25,7 +24,6 @@ export function worktreeRemoved(): MethodError {
   );
 }
 
-/** The file system calls of a presence check. A test gives slow or failing ones. */
 export interface PresenceFiles {
   isFolder(path: string): Promise<boolean>;
   /** The start of a file, read without following a link; it rejects for a link. */

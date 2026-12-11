@@ -374,28 +374,24 @@ const directoryChanged = [
       { ...machine(26, "workstation"), data: { name: "workstation", archivedSessions: 1 } },
     ],
   },
-  // A session started in a new worktree.
   {
     epoch,
     previous: 26,
     seq: 27,
     entities: [worktreeSession(27, "idle", { branch: "ws/fix-login", state: "ready" })],
   },
-  // Its worktree's folder was deleted by hand, and the next send found it gone.
   {
     epoch,
     previous: 27,
     seq: 28,
     entities: [worktreeSession(28, "done", { branch: "ws/fix-login", state: "missing" })],
   },
-  // Its worktree was removed: the session stays, and runs no more turns.
   {
     epoch,
     previous: 28,
     seq: 29,
     entities: [worktreeSession(29, "done", { branch: "ws/fix-login", state: "removed" })],
   },
-  // A session in its project's folder.
   {
     epoch,
     previous: 29,

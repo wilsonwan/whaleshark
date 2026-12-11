@@ -315,7 +315,6 @@ export class FileListings {
     }
   }
 
-  /** Lets go of the listings of a folder and of every folder in it, by their real paths. */
   forget(folder: string): void {
     const key = Buffer.from(folder).toString("latin1");
     for (const [held, listing] of this.#held) {

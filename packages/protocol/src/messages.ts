@@ -238,9 +238,7 @@ export const errorCode = {
    * disk is full.
    */
   storageFull: "storage_full",
-  /** The session's worktree is gone, or is no longer a linked worktree of its repository. */
   worktreeMissing: "worktree_missing",
-  /** The session's worktree was removed, so the session runs no more turns. */
   worktreeRemoved: "worktree_removed",
 } as const;
 

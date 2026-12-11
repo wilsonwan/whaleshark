@@ -190,8 +190,6 @@ export const migrations: readonly Migration[] = [
     number: 12,
     name: "add the worktrees of sessions",
     run(db) {
-      // `session_id` is null while the worktree is `creating`. `base` is the base as
-      // `sessions.start` was given it, as JSON, and `base_commit` the commit it resolved to.
       db.exec(`
         CREATE TABLE worktrees (
           id TEXT NOT NULL PRIMARY KEY,

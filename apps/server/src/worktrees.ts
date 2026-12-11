@@ -90,10 +90,8 @@ export interface WorktreeRecord {
   repository: string;
 }
 
-/** What a creation is about to make, once its base commit, branch and folder are chosen. */
 export interface PlannedWorktree extends WorktreeRecord {
   sessionFolder: string;
-  /** The base commit, which the new branch starts at. */
   commit: string;
 }
 
@@ -821,7 +819,6 @@ export class Worktrees {
       });
     const first = await removeRecord();
     const madeHere = await isMadeFolder(folder, located.common);
-    // The check at the end decides whether a folder that could not be removed is a failure.
     const leftovers = madeHere && (await removeFolderTree(folder).catch(() => true));
     if (leftovers || first.code !== 0) await removeRecord();
     await budget.git({

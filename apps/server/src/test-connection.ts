@@ -33,7 +33,6 @@ export interface HandlerSetupOptions {
   maxProjects?: number;
   adapters?: readonly AgentAdapter[];
   log?: (line: string) => void;
-  /** Throws what it is given unless the test gives its own. */
   fail?: (error: unknown) => void;
   maxSessions?: number;
   sessionClock?: HandlerOptions["sessionClock"];

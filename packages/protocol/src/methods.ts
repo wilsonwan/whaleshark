@@ -339,7 +339,6 @@ export const methods = {
     params: projectsSetWorktreeSettingsParamsSchema,
     result: projectsSetWorktreeSettingsResultSchema,
   },
-  /** Gives the folders, branch, base and state of a session's worktree. */
   "sessions.worktree": {
     params: sessionsWorktreeParamsSchema,
     result: sessionsWorktreeResultSchema,

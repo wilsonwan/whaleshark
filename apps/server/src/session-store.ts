@@ -37,11 +37,9 @@ export interface SessionRecord {
   pinnedAt: number | null;
   snoozedUntil: number | null;
   archivedAt: number | null;
-  /** The worktree it runs in, or null when it runs in its project's folder. */
   worktree: SessionWorktree | null;
 }
 
-/** A session's worktree, as its session reads it. */
 export interface SessionWorktree {
   id: string;
   branch: string;
@@ -54,7 +52,6 @@ export interface SessionWorktree {
   repository: string;
 }
 
-/** A worktree record, in any of its states. */
 export interface StoredWorktree {
   id: string;
   project: string;
@@ -130,7 +127,6 @@ export function inTransaction<T>(db: DatabaseSync, change: () => T): T {
 const sessionColumns =
   "id, project_id, agent, title, state, created, last_activity, seq, agent_reference, mode, queue_version, model, thinking_level, context_used, context_limit, title_by_user, unread_by, unread_seq, pinned_at, snoozed_until, archived_at";
 
-/** A session's columns and its worktree's, which are null when it has none. */
 const sessionAndWorktreeColumns = `${sessionColumns
   .split(", ")
   .map((column) => `s.${column}`)
@@ -429,7 +425,6 @@ export class SessionStore {
     );
   }
 
-  /** Records a worktree about to be made, as `creating`, with no session. */
   insertWorktree(worktree: StoredWorktree): void {
     this.db
       .prepare(
@@ -455,7 +450,6 @@ export class SessionStore {
     this.db.prepare("DELETE FROM worktrees WHERE id = ?").run(id);
   }
 
-  /** Gives a session its worktree, which becomes `ready`. */
   attachWorktree(sessionId: string, worktreeId: string): void {
     this.db.prepare("UPDATE sessions SET worktree_id = ? WHERE id = ?").run(worktreeId, sessionId);
     this.db

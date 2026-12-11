@@ -87,7 +87,6 @@ export const sessionsStartParamsSchema = z.object({
 export const sessionsStartResultSchema = z.object({
   /** The new session. */
   session: sessionSchema,
-  /** With `worktree`: what was copied into the new worktree. */
   copied: copyResultSchema.optional(),
 });
 

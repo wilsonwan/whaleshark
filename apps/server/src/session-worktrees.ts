@@ -26,7 +26,6 @@ export interface SessionWorktreesOptions {
   files: Pick<Files, "forget">;
   clock: SessionClock;
   log: (line: string) => void;
-  /** Escalates a database error, as the server does every one. */
   fail: (error: unknown) => void;
 }
 
@@ -34,12 +33,9 @@ type StartParams = ParsedParams<"sessions.start">;
 type WantedWorktree = NonNullable<StartParams["worktree"]>;
 
 /**
- * Sessions in worktrees of their own: a start in a new worktree, the roll-back at start-up of the
- * worktrees a crash left `creating`, and the check and removal of a session's worktree. At most 4
- * starts with a worktree run at once, waiting for their repository's turn included, and each holds
- * a place under the limit on sessions until its session is inserted. A removal takes a fingerprint
- * that `worktrees.check` gave for the same session within the last 10 minutes, among the latest 100
- * it gave.
+ * At most 4 starts with a worktree run at once, waiting for their repository's turn included. A
+ * removal takes a fingerprint that `worktrees.check` gave for the same session within the last 10
+ * minutes, among the latest 100 it gave.
  */
 export class SessionWorktrees {
   #options: SessionWorktreesOptions;
@@ -73,10 +69,6 @@ export class SessionWorktrees {
     }
   }
 
-  /**
-   * Rolls back every worktree a start left `creating`, then checks the worktree of every session
-   * whose worktree is `ready` or `missing`.
-   */
   async recover(): Promise<void> {
     for (const stored of this.#store.worktreesIn(["creating"])) {
       const plan = { ...stored, commit: stored.baseCommit };
@@ -193,10 +185,6 @@ export class SessionWorktrees {
     }
   }
 
-  /**
-   * Rolls back a worktree and deletes its record, or leaves the record `creating` for the next
-   * start-up when the roll-back fails. It reports whether the record went.
-   */
   async #rollBack(
     id: string,
     project: string,

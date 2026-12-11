@@ -22,7 +22,6 @@ export interface Repository {
 export interface GitTargetsOptions {
   db: DatabaseSync;
   projects: { get(id: string): { path: string } | undefined };
-  /** Settles once no removal of the session's worktree runs. */
   removal?: (session: string) => Promise<void>;
 }
 

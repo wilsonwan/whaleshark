@@ -7,10 +7,6 @@ import { TestClock } from "./test-sessions.ts";
 import type { SessionClock } from "./timeline.ts";
 import { createTimeLimitMs } from "./worktrees.ts";
 
-/**
- * A Git whose commands that hold one of `words` wait until the test opens that word's gate. Each
- * waiting command writes its pid to a file in `pids`, for the test to count and to kill at the end.
- */
 export function steppedGit(
   scene: { root: string; env: GitEnvironment; pids: string },
   words: readonly string[],
@@ -48,7 +44,6 @@ export function waitForStep(steps: { started: (word: string) => number }, word: 
   return vi.waitFor(() => expect(steps.started(word)).toBe(count), { timeout: 60_000 });
 }
 
-/** A test clock that counts the creations waiting for their repository's turn. */
 export function watchedClock() {
   const clock = new TestClock();
   const waiting = new Set<unknown>();
@@ -70,7 +65,6 @@ export function watchedClock() {
   return { clock, watched, waiting: () => waiting.size };
 }
 
-/** Kills every process whose pid a file in `pids` holds, with its process group. */
 export function killListed(pids: string): void {
   for (const name of readdirSync(pids)) {
     const pid = Number(readFileSync(join(pids, name), "utf8"));

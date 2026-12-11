@@ -127,7 +127,6 @@ export interface HandlerOptions {
   /** Excludes `find_tools`. An entry that breaks a catalogue rule fails the start. */
   tools: readonly ToolEntry[];
   attachments?: { limits?: AttachmentLimits; write?: WriteBytes };
-  /** How a session's worktree is found present. The file system unless a test gives a stand-in. */
   presenceFiles?: PresenceFiles;
 }
 

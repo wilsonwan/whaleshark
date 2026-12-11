@@ -189,7 +189,6 @@ export interface SessionsOptions {
   archivedCount?: (count: number) => void;
   /** Closes the terminals of a session. It never rejects. */
   closeTerminals?: (sessionId: string) => Promise<void>;
-  /** Whether a session's worktree is still there. The file system's check unless a test gives one. */
   presence?: Pick<WorktreePresence, "present">;
 }
 
@@ -304,9 +303,7 @@ export class Sessions implements ToolSessions {
   });
   /** The errors escalated already. */
   #escalated = new WeakSet<object>();
-  /** Places under the limit held by starts that are making a worktree. */
   #reserved = 0;
-  /** The running removals of sessions' worktrees, by session. */
   #removals = new Map<string, Promise<void>>();
   #presence: Pick<WorktreePresence, "present">;
 
@@ -1844,10 +1841,6 @@ export class Sessions implements ToolSessions {
     this.#drainInWorktree(live).catch(this.#escalate);
   }
 
-  /**
-   * Drains a session in a worktree once its worktree was found present: one found missing is marked
-   * so, and its queue waits.
-   */
   async #drainInWorktree(live: Live): Promise<void> {
     for (;;) {
       await this.whenRemoved(live.record.id);
@@ -2035,8 +2028,8 @@ export class Sessions implements ToolSessions {
   }
 
   /**
-   * Holds a place under the limit on sessions that are not archived, for a start that makes a
-   * worktree first, or fails with `too_many_sessions`. The place is let go by the returned function.
+   * Holds a place under the limit on sessions that are not archived, or fails with
+   * `too_many_sessions`. The returned function lets the place go.
    */
   reserve(): () => void {
     this.#checkCap();
@@ -2049,7 +2042,6 @@ export class Sessions implements ToolSessions {
     };
   }
 
-  /** Settles once no removal of the session's worktree runs. */
   async whenRemoved(sessionId: string): Promise<void> {
     while (this.#removals.has(sessionId)) await this.#removals.get(sessionId);
   }
@@ -2108,10 +2100,6 @@ export class Sessions implements ToolSessions {
     }
   }
 
-  /**
-   * Checks every worktree of a session that is `ready` or `missing`, and marks each whose presence
-   * changed, except one whose removal began during its check. Run at start-up.
-   */
   async checkWorktrees(): Promise<void> {
     for (const stored of this.#store.worktreesIn(["ready", "missing"])) {
       if (stored.session === null || this.#closed) continue;
@@ -2151,7 +2139,6 @@ export class Sessions implements ToolSessions {
     if (worktree !== null && worktree.state !== "ready") throw worktreeMissing(worktree.folder);
   }
 
-  /** Marks a worktree `missing` when it was found gone, and `ready` when it was found back. */
   #markPresence(live: Live, present: boolean): void {
     const state = live.record.worktree?.state;
     if (state === "ready" && !present) this.#setWorktreeState(live, "missing");
