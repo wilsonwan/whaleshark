@@ -18,6 +18,7 @@ import {
   readAcpRawLog,
   readHandshake,
   tallyAcp,
+  toolCallShapes,
   type AcpLogged,
 } from "./acp-check.ts";
 
@@ -52,7 +53,7 @@ describe("the checked agents", () => {
   test("the prompts ask for nothing beyond the one file", () => {
     expect(prompts.command).toContain("cat notes.txt");
     expect(prompts.edit).toContain(changedWord);
-    expect(prompts.resume).toBe("Reply with the word you changed in the file, and nothing else.");
+    expect(prompts.resume).toBe("Reply with the new word you put in the file, and nothing else.");
   });
 });
 
@@ -367,6 +368,49 @@ describe("checkResumeWord", () => {
   });
 });
 
+describe("toolCallShapes", () => {
+  test("shows each tool call's field names, types and kinds, and none of its text", () => {
+    const shapes = toolCallShapes([
+      update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "private" } }),
+      update({
+        sessionUpdate: "tool_call",
+        toolCallId: "t1",
+        kind: "edit",
+        title: "private",
+        content: [{ type: "diff", path: "private", oldText: null, newText: "private" }],
+      }),
+      logged("from", {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "session/request_permission",
+        params: { sessionId: "a1", toolCall: { toolCallId: "t1", rawInput: { Path: "private" } } },
+      }),
+      update({ sessionUpdate: "tool_call_update", toolCallId: "t2", status: "completed" }),
+    ]);
+    expect(shapes).toEqual([
+      "call 1: {sessionUpdate: tool_call, toolCallId: string, kind: edit, title: string, " +
+        "content: [{type: diff, path: string, oldText: null, newText: string}]}",
+      "call 1, permission asked: {toolCallId: string, rawInput: {Path: string}}",
+      "call 2: {sessionUpdate: tool_call_update, toolCallId: string, status: completed}",
+    ]);
+  });
+
+  test("is bounded in calls, list items, fields and depth", () => {
+    const call = (value: Record<string, unknown>) =>
+      update({ sessionUpdate: "tool_call", toolCallId: "t", ...value });
+    const many = (count: number) => Array.from({ length: count }, (_, n) => n);
+    expect(toolCallShapes(many(60).map(() => call({})))).toHaveLength(50);
+    const [list = "", wide = "", deep = ""] = toolCallShapes([
+      call({ content: many(9) }),
+      call({ rawInput: Object.fromEntries(many(25).map((n) => [`f${n}`, n])) }),
+      call({ rawInput: { a: { b: { c: { d: { e: 1 } } } } } }),
+    ]);
+    expect(list.match(/number/g)).toHaveLength(8);
+    expect(wide.match(/number/g)).toHaveLength(24);
+    expect(deep).toContain("{a: {b: {c: {d: {…}}}}}");
+  });
+});
+
 describe("formatReport", () => {
   const handshake = readHandshake([]);
   const base = {
@@ -376,6 +420,7 @@ describe("formatReport", () => {
     handshake,
     notes: ["no permission request came"],
     tally: tallyAcp([update({ sessionUpdate: "plan" })]),
+    toolShapes: ["call 1: {kind: edit}"],
     configChanges: [],
     configFiles: ["/h/a.json"],
     reading: { entries: [], stderrLines: 2, cutEntries: 0, otherEntries: 1 },
@@ -386,6 +431,7 @@ describe("formatReport", () => {
     expect(text).toContain("Antigravity version: 1.5.29");
     expect(text).toContain("FAIL  turn 1: a reply: no agent item");
     expect(text).toContain("Update types the adapter dropped:\n  plan: 1");
+    expect(text).toContain("Shapes of the tool calls the agent sent:\n  call 1: {kind: edit}");
     expect(text).toContain("Request methods the adapter declined:\n  none");
     expect(text).toContain("Configuration files unchanged: /h/a.json");
     expect(text).toContain("Sessions left in the agent's own history: none");

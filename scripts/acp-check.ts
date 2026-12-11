@@ -68,7 +68,7 @@ export const prompts = {
   command: `Run the command \`cat ${notesFileName}\`, then reply with the single word read.`,
   list: "Write the numbers from 1 to 300, one per line, and nothing else.",
   edit: `Change the word two to ${changedWord} in ${notesFileName}, then reply with the single word done.`,
-  resume: "Reply with the word you changed in the file, and nothing else.",
+  resume: "Reply with the new word you put in the file, and nothing else.",
 } as const;
 
 export const permissionMethod = "session/request_permission";
@@ -180,6 +180,47 @@ export function tallyAcp(entries: readonly AcpLogged[]): AcpTally {
   }
   for (const kind of kinds.values()) if (!mappedToolKinds.has(kind)) bump(tally.toolKinds, kind);
   return tally;
+}
+
+const namedFields = new Set(["type", "kind", "status", "sessionUpdate"]);
+const maxShapeDepth = 5;
+const maxShapeItems = 8;
+const maxShapeFields = 24;
+
+function shapeOf(value: unknown, depth = 0): string {
+  if (Array.isArray(value)) {
+    if (depth >= maxShapeDepth) return "[…]";
+    const items = value.slice(0, maxShapeItems).map((item) => shapeOf(item, depth + 1));
+    return `[${[...items, ...(value.length > maxShapeItems ? ["…"] : [])].join(", ")}]`;
+  }
+  if (!isFields(value)) return value === null ? "null" : typeof value;
+  if (depth >= maxShapeDepth) return "{…}";
+  const fields = Object.entries(value);
+  const shown = fields.slice(0, maxShapeFields).map(([name, field]) => {
+    const named = namedFields.has(name) && typeof field === "string";
+    return `${cut(name, 40)}: ${named ? cut(field, 40) : shapeOf(field, depth + 1)}`;
+  });
+  return `{${[...shown, ...(fields.length > maxShapeFields ? ["…"] : [])].join(", ")}}`;
+}
+
+/** Field names and types, with the value of none but the fields that name a type, kind or status. */
+export function toolCallShapes(entries: readonly AcpLogged[]): string[] {
+  const numbers = new Map<string, number>();
+  const shapes: string[] = [];
+  for (const { session, direction, message } of entries) {
+    if (direction !== "from" || shapes.length >= maxListed) continue;
+    const params = paramsOf(message);
+    const asked = methodOf(message) === permissionMethod;
+    const call = asked ? params.toolCall : params.update;
+    if (!isFields(call)) continue;
+    const type = call.sessionUpdate;
+    if (!asked && type !== "tool_call" && type !== "tool_call_update") continue;
+    const key = `${session}:${nameOf(call.toolCallId, "(no id)")}`;
+    const number = numbers.get(key) ?? numbers.size + 1;
+    numbers.set(key, number);
+    shapes.push(`call ${number}${asked ? ", permission asked" : ""}: ${shapeOf(call)}`);
+  }
+  return shapes;
 }
 
 export interface PermissionObservation {
@@ -429,6 +470,7 @@ export interface Report {
   handshake: Handshake;
   notes: readonly string[];
   tally: AcpTally;
+  toolShapes: readonly string[];
   configChanges: readonly string[];
   configFiles: readonly string[];
   reading: Pick<AcpRawLog, "entries" | "stderrLines" | "cutEntries" | "otherEntries">;
@@ -459,6 +501,8 @@ export function formatReport(report: Report): string[] {
     ),
     "What the permission step showed:",
     ...report.notes.map((note) => `  ${note}`),
+    "Shapes of the tool calls the agent sent:",
+    ...(report.toolShapes.length === 0 ? ["  none"] : report.toolShapes.map((row) => `  ${row}`)),
     ...countLines("Update types the adapter dropped:", tally.updates),
     ...countLines("Tool kinds the adapter mapped to other:", tally.toolKinds),
     ...countLines("Request methods the adapter declined:", tally.requests),
@@ -724,6 +768,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
       handshake: readHandshake(reading.entries),
       notes,
       tally: tallyAcp(reading.entries),
+      toolShapes: toolCallShapes(reading.entries),
       configChanges: hashChanges(configBefore, configAfter),
       configFiles: configPaths.filter((path) => configBefore.get(path) !== undefined),
       reading,
