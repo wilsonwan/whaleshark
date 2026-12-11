@@ -3,7 +3,14 @@ import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Answer } from "@whaleshark/protocol";
-import { deafScripts, fakeModes, scriptName, scripts, type Player } from "./fake-scripts.ts";
+import {
+  deafScripts,
+  exitOnSwitchScript,
+  fakeModes,
+  scriptName,
+  scripts,
+  type Player,
+} from "./fake-scripts.ts";
 
 /*
   The scripted fake agent: a program its adapter starts as a child process, as a real agent's
@@ -23,7 +30,7 @@ let mode = openedMode;
 
 let keys = 0;
 let started = false;
-let running: { controller: AbortController; deaf: boolean } | undefined;
+let running: { controller: AbortController; deaf: boolean; name: string } | undefined;
 const waiting = new Map<string, (answer: Answer) => void>();
 const answered = new Map<string, Answer>();
 
@@ -37,7 +44,7 @@ async function play(text: string): Promise<void> {
   const name = scriptName(text);
   const controller = new AbortController();
   const deaf = deafScripts.has(name);
-  running = { controller, deaf };
+  running = { controller, deaf, name };
   const signal = deaf ? undefined : controller.signal;
   const player: Player = {
     emit,
@@ -109,6 +116,7 @@ input.on("line", (line) => {
   } else if (command.type === "interrupt" && running !== undefined && !running.deaf) {
     running.controller.abort();
   } else if (command.type === "mode" && typeof command.mode === "string") {
+    if (running?.name === exitOnSwitchScript) process.exit(1);
     const switched = (fakeModes as readonly string[]).includes(command.mode);
     if (switched) mode = command.mode;
     void emit({ type: "mode-reply", mode: command.mode, switched });

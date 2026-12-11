@@ -144,6 +144,11 @@ interface Turn {
 }
 
 const trustChangedReason = "the trust of its project changed";
+const lateSwitchReason = "its mode switch finished after the server gave up on it";
+
+/** The error of a turn cut by a mode switch that finished after the server gave up on it. */
+export const lateSwitchText =
+  "The agent switched its mode after the server gave up waiting for it, so the agent was closed. Send the message again.";
 
 function modeNotOffered(agent: string, mode: PermissionMode): string {
   return `The agent ${quote(agent, 64)} does not offer the mode ${mode}`;
@@ -298,9 +303,13 @@ export class Sessions {
 
   /**
    * Switches a session's mode to one its agent offers. With an adapter session open, the adapter
-   * switches its agent first, within 10 seconds, and only a switch it reports is stored. With
-   * none open, the mode is stored at once, and the next open uses it. A refusal narrows the
-   * agent's modes. One switch of a session runs at a time.
+   * switches its agent first, within 10 seconds of the call arriving, which include any wait for
+   * the adapter session to open, and only a switch it reports is stored. With none open, the mode
+   * is stored at once, and the next open uses it. A refusal narrows the agent's modes. A switch
+   * that failed, or that resolves after its adapter session closed, stores and narrows nothing and
+   * fails with `agent_unavailable`. A switch that outlasts the 10 seconds and then succeeds closes
+   * its adapter session, so that the agent never runs in a mode the server did not store. One
+   * switch of a session runs at a time.
    */
   async setMode(params: ParsedParams<"sessions.setMode">): Promise<Result<"sessions.setMode">> {
     const live = this.#get(params.session);
@@ -315,19 +324,28 @@ export class Sessions {
       );
     }
     live.switching = true;
+    const deadline = this.#deadline();
     try {
-      if (live.opening) await live.opening;
+      if (live.opening) {
+        const outcome = await Promise.race([live.opening, deadline.expired]);
+        if (outcome === "timed-out") throw this.#switchTimedOut(params.mode);
+      }
       const adapter = live.adapter;
       if (adapter === undefined) {
         this.#storeMode(live, params.mode);
         return {};
       }
-      const result = await this.#switch(adapter, params.mode);
+      const switching = adapter.setMode(params.mode);
+      const result = await Promise.race([switching, deadline.expired]);
       if (result === "timed-out") {
-        throw new MethodError(
-          errorCode.timedOut,
-          `The agent did not switch to the mode ${params.mode} within ${modeSwitchMs / 1000} seconds`,
-        );
+        this.#closeOnLateSwitch(live, adapter, switching, params.mode);
+        throw this.#switchTimedOut(params.mode);
+      }
+      if (live.adapter !== adapter) {
+        throw this.#switchFailed(live, params.mode, "The agent ended before it switched");
+      }
+      if (result.outcome === "failed") {
+        throw this.#switchFailed(live, params.mode, result.text);
       }
       if (result.outcome === "refused") {
         this.#options.modes.narrow(agent, params.mode, result.text);
@@ -339,6 +357,7 @@ export class Sessions {
       this.#storeMode(live, params.mode);
       return {};
     } finally {
+      deadline.cancel();
       live.switching = false;
     }
   }
@@ -578,20 +597,55 @@ export class Sessions {
     return mode;
   }
 
-  #switch(adapter: AdapterSession, mode: PermissionMode): Promise<ModeSwitch | "timed-out"> {
-    return new Promise((resolve, reject) => {
-      const timer = this.#clock.setTimeout(() => resolve("timed-out"), modeSwitchMs);
-      adapter.setMode(mode).then(
-        (result) => {
-          this.#clock.clearTimeout(timer);
-          resolve(result);
-        },
-        (error: unknown) => {
-          this.#clock.clearTimeout(timer);
-          reject(error);
-        },
-      );
+  #deadline(): { expired: Promise<"timed-out">; cancel: () => void } {
+    let timer: unknown;
+    const expired = new Promise<"timed-out">((resolve) => {
+      timer = this.#clock.setTimeout(() => resolve("timed-out"), modeSwitchMs);
     });
+    return { expired, cancel: () => this.#clock.clearTimeout(timer) };
+  }
+
+  #switchTimedOut(mode: PermissionMode): MethodError {
+    return new MethodError(
+      errorCode.timedOut,
+      `The agent did not switch to the mode ${mode} within ${modeSwitchMs / 1000} seconds`,
+    );
+  }
+
+  /**
+   * A switch the call gave up on may still take effect in the agent. When it does, the stored mode
+   * no longer says what the agent runs in, so the adapter session is closed and the next send
+   * opens the agent in the stored mode. A late refusal or failure changes nothing.
+   */
+  #closeOnLateSwitch(
+    live: Live,
+    adapter: AdapterSession,
+    switching: Promise<ModeSwitch>,
+    mode: PermissionMode,
+  ): void {
+    switching.then(
+      (late) => {
+        if (late.outcome === "switched") this.#guard(() => this.#closeSwitched(live, adapter));
+      },
+      (error: unknown) =>
+        this.#options.log(
+          `The late mode switch of session ${live.record.id} to ${mode} failed: ${quote(describe(error), 256)}`,
+        ),
+    );
+  }
+
+  #closeSwitched(live: Live, adapter: AdapterSession): void {
+    if (this.#closed || live.adapter !== adapter) return;
+    this.#closeAgent(live, lateSwitchReason);
+    this.#settle(live, { kind: "failed", error: lateSwitchText });
+  }
+
+  #switchFailed(live: Live, mode: PermissionMode, text: string): MethodError {
+    const cut = cutString(text, maxAgentTextLength);
+    this.#options.log(
+      `Could not switch session ${live.record.id} to the mode ${mode}: ${quote(cut, 256)}`,
+    );
+    return new MethodError(errorCode.agentUnavailable, cut);
   }
 
   #storeMode(live: Live, mode: PermissionMode): void {

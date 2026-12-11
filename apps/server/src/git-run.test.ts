@@ -437,6 +437,14 @@ describe("the output limit", () => {
     expect(existsSync(join(programs, "finished"))).toBe(false);
   });
 
+  test("drop keeps no more than the limit of 100 MiB and lets Git finish with its own code", async () => {
+    fakeGit(`head -c 104857600 /dev/zero; : > "$dir/finished"; exit 3`);
+    const output = await call(["x"], { maxStdout: limit, overflow: "drop" });
+    expect(output).toMatchObject({ code: 3, cut: false });
+    expect(output.stdout.length).toBe(limit);
+    expect(existsSync(join(programs, "finished"))).toBe(true);
+  });
+
   test("output of exactly the limit is not cut, and one byte more is", async () => {
     fakeGit(`head -c 1000 /dev/zero`);
     const exact = await call(["x"], { maxStdout: 1000, overflow: "cut" });

@@ -5,20 +5,25 @@ import type { EngineDevice, EngineSystem, LoadedModel, PreviewText } from "./spe
 export type FakeScript =
   | { name: "echo" }
   | { name: "stream" }
-  /** Every call waits for one byte from the Unix socket at `steps`, after writing one byte to it. */
-  | { name: "slow"; steps: string; noGpu?: boolean }
+  /**
+   * Every call waits for one byte from the Unix socket at `steps`, after writing the call's name
+   * to it. The model loads with live text when `stream` is true.
+   */
+  | { name: "slow"; steps: string; noGpu?: boolean; stream?: boolean }
+  /** Transcribe writes `transcribe hangs` to stderr and never answers. */
   | { name: "hang" }
   /** Answers like echo, and keeps its event loop busy with a timer. */
   | { name: "timer" }
   | { name: "hang-on-start" }
   | { name: "ignore-close" }
   | { name: "crash-on-load" }
-  | { name: "crash-on-transcribe" }
+  /** Transcribe answers like echo `after` times, then ends the process. */
+  | { name: "crash-on-transcribe"; after?: number }
   | { name: "gpu-fails" }
   | { name: "gpu-crashes" }
   | { name: "no-gpu" }
   | { name: "flood" }
-  /** Transcribe returns `length` characters. */
+  /** Transcribe, and each preview's committed and tentative text, return `length` characters. */
   | { name: "text"; length: number }
   /** Transcribe writes `count` lines of `length` characters to `to`, then answers like echo. */
   | { name: "lines"; count: number; length: number; to: "stdout" | "stderr" }
@@ -33,11 +38,11 @@ const floodLines = 10_000;
 const floodLineLength = 5000;
 const floodTextLength = 20_000;
 
-function waitForStep(path: string): Promise<void> {
+function waitForStep(path: string, call: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const socket = connect(path);
     socket.once("error", reject);
-    socket.once("connect", () => socket.write("w"));
+    socket.once("connect", () => socket.write(call));
     socket.once("data", () => {
       socket.end();
       resolve();
@@ -67,23 +72,26 @@ class FakeBackend implements EngineBackend {
     this.system = { library: fakeLibraryVersion, gpu: noGpu ? null : { ...fakeGpu } };
   }
 
-  async #step(): Promise<void> {
-    if (this.#script.name === "slow") await waitForStep(this.#script.steps);
+  async #step(call: string): Promise<void> {
+    if (this.#script.name === "slow") await waitForStep(this.#script.steps, call);
   }
 
   async load(_model: unknown, device: EngineDevice): Promise<LoadedModel> {
-    await this.#step();
+    await this.#step("load");
     const { name } = this.#script;
     if (name === "crash-on-load") process.exit(9);
     const gpu = device === "gpu" && this.system.gpu !== null;
     if (gpu && name === "gpu-crashes") process.exit(9);
     if (gpu && name === "gpu-fails") throw new Error("The fake GPU cannot load the model");
-    const streams = name === "stream";
+    const streams =
+      name === "stream" ||
+      name === "text" ||
+      (this.#script.name === "slow" && this.#script.stream === true);
     return { device: gpu ? "gpu" : "cpu", liveText: streams, wordList: streams };
   }
 
   async detectVoice(pcm: Int16Array): Promise<Float32Array> {
-    await this.#step();
+    await this.#step("detectVoice");
     if (this.#script.name === "probabilities") return new Float32Array(this.#script.count);
     const probabilities: number[] = [];
     for (const sample of pcm) {
@@ -98,16 +106,21 @@ class FakeBackend implements EngineBackend {
   }
 
   async resetVoice(): Promise<void> {
-    await this.#step();
+    await this.#step("resetVoice");
     this.#fillSamples = 0;
     this.#peak = 0;
   }
 
   async transcribe(pcm: Int16Array): Promise<string> {
-    await this.#step();
+    await this.#step("transcribe");
     const script = this.#script;
-    if (script.name === "hang") return new Promise<string>(() => {});
-    if (script.name === "crash-on-transcribe") process.exit(9);
+    if (script.name === "hang") {
+      process.stderr.write("transcribe hangs\n");
+      return new Promise<string>(() => {});
+    }
+    if (script.name === "crash-on-transcribe" && this.#pieces >= (script.after ?? 0)) {
+      process.exit(9);
+    }
     if (script.name === "text") return "a".repeat(script.length);
     if (script.name === "lines") {
       const stream = script.to === "stdout" ? process.stdout : process.stderr;
@@ -121,18 +134,24 @@ class FakeBackend implements EngineBackend {
   }
 
   async startPreview(): Promise<void> {
-    await this.#step();
+    await this.#step("startPreview");
     this.#previewSamples = 0;
   }
 
   async feedPreview(pcm: Int16Array): Promise<PreviewText> {
-    await this.#step();
+    await this.#step("feedPreview");
     this.#previewSamples = (this.#previewSamples ?? 0) + pcm.length;
+    if (this.#script.name === "text") {
+      return {
+        committed: "a".repeat(this.#script.length),
+        tentative: "b".repeat(this.#script.length),
+      };
+    }
     return { committed: `${this.#previewSamples / 16} ms`, tentative: "…" };
   }
 
   async endPreview(): Promise<void> {
-    await this.#step();
+    await this.#step("endPreview");
     this.#previewSamples = undefined;
   }
 

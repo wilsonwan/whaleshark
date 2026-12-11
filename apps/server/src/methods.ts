@@ -17,9 +17,12 @@ import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Clock } from "./connection.ts";
 import { createDictationHandlers, type DictationHandlerOptions } from "./dictation/handlers.ts";
 import type { Directory } from "./directory.ts";
+import { Files } from "./files-methods.ts";
 import { Folders, type FolderReader } from "./folders.ts";
 import { GitReader } from "./git.ts";
 import { gitRunner } from "./git-run.ts";
+import { GitTargets } from "./git-target.ts";
+import { GitWriter, GitWriteSlots } from "./git-write.ts";
 import { MethodError } from "./method-error.ts";
 import { Projects } from "./projects.ts";
 import { RawLog } from "./raw-log.ts";
@@ -172,11 +175,26 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     clock: sessionClock,
     log: parts.log,
   });
+  const runGit = gitRunner({ environment: () => environments.get(), clock: sessionClock });
+  const gitTargets = new GitTargets({ db: parts.db, projects });
+  const gitSlots = new GitWriteSlots();
   const git = new GitReader({
-    runGit: gitRunner({ environment: () => environments.get(), clock: sessionClock }),
+    runGit,
     clock: sessionClock,
-    db: parts.db,
-    projects,
+    targets: gitTargets,
+    log: parts.log,
+  });
+  const gitWriter = new GitWriter({
+    runGit,
+    clock: sessionClock,
+    targets: gitTargets,
+    slots: gitSlots,
+    log: parts.log,
+  });
+  const files = new Files({
+    folder: (target) => gitTargets.folder(target),
+    runGit,
+    clock: sessionClock,
     log: parts.log,
   });
   settings.load();
@@ -240,6 +258,14 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     },
     "git.status": (params) => git.status(params),
     "git.diff": (params) => git.diff(params),
+    "git.stage": (params) => gitWriter.stage(params),
+    "git.unstage": (params) => gitWriter.unstage(params),
+    "git.commit": (params) => gitWriter.commit(params),
+    "git.fetch": (params) => gitWriter.fetch(params),
+    "git.pull": (params) => gitWriter.pull(params),
+    "git.push": (params) => gitWriter.push(params),
+    "files.list": (params) => files.list(params),
+    "files.read": (params) => files.read(params),
   };
 }
 

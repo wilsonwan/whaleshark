@@ -1087,6 +1087,85 @@ const gitRefusals = [
     "fatal: detected dubious ownership in repository at '/home/ada/code/whaleshark'",
   ),
   refusal(505, "timed_out", "Git did not answer within 30 seconds."),
+  refusal(
+    506,
+    "operation_in_progress",
+    "A merge is in progress, so this is not done here. Finish or abort it in a terminal, or ask the agent to.",
+  ),
+  refusal(
+    507,
+    "operation_in_progress",
+    "Some files are in conflict. Resolve and stage them first.",
+  ),
+  refusal(508, "no_branch", "HEAD is not on a branch, so there is nothing to pull or push."),
+  refusal(509, "nothing_to_commit", "Nothing is staged. Stage files first."),
+  refusal(
+    510,
+    "no_upstream",
+    "This branch has no upstream, so there is nothing to pull. Push it first.",
+  ),
+  refusal(511, "no_remote", "This repository has no remote."),
+  refusal(
+    512,
+    "no_remote",
+    "This repository has several remotes and none is chosen for this branch. Set the branch's upstream in a terminal.",
+  ),
+  refusal(513, "hook_failed", "A Git hook stopped the commit: lint found 2 errors in src/app.ts"),
+  refusal(514, "hook_failed", "A Git hook stopped the push: tests failed"),
+  refusal(
+    515,
+    "signing_failed",
+    "Git could not sign the commit. Unlock the signing key on this machine, or sign from a terminal, then try again.",
+  ),
+  refusal(
+    516,
+    "diverged",
+    "feature/login and origin/feature/login have each gained commits, so the pull cannot fast-forward. Merge or rebase in a terminal, or ask the agent to.",
+  ),
+  refusal(
+    517,
+    "rejected",
+    "The remote has commits this branch does not, so it refused the push. Pull first, then push again.",
+  ),
+  refusal(
+    518,
+    "rejected",
+    "The remote refused the push:\nmain is protected\nOpen a pull request instead",
+  ),
+  refusal(
+    519,
+    "authentication_failed",
+    "Git could not sign in to origin. Set up a credential helper or an SSH key that works without a prompt on this machine, then try again.",
+  ),
+  refusal(
+    530,
+    "authentication_failed",
+    "The SSH host key of origin is not trusted on this machine. Connect once with ssh in a terminal to check it.",
+  ),
+  refusal(531, "git_busy", "Another Git action is running in this folder. Try again when it ends."),
+  refusal(
+    532,
+    "timed_out",
+    "The commit did not finish within 5 minutes and was stopped. It may or may not have been made: the status shows where the branch is.",
+  ),
+  refusal(
+    533,
+    "invalid_params",
+    "Invalid params for git.commit at params.message: Write a commit message first.",
+  ),
+  refusal(534, "not_found", "A path names a folder. Name each file in it instead."),
+];
+
+const filesRefusals = [
+  refusal(701, "not_a_file", "This is a folder, not a file."),
+  refusal(702, "not_a_file", "This is not a regular file, so it cannot be shown."),
+  refusal(703, "outside_folder", "This path leads outside the working folder."),
+  refusal(
+    704,
+    "files_busy",
+    "The server is reading too many files at once. Try again in a moment.",
+  ),
+  refusal(705, "timed_out", "The folder took longer than 10 seconds to list."),
 ];
 
 const dictationModel = (
@@ -1133,6 +1212,7 @@ const dictationStates = [
     engine: { state: "stopped" },
     using: null,
     gpu: { state: "available" },
+    dictating: false,
   },
   {
     models: dictationModels({ state: "downloading", received: 104857600, total: 529038336 }),
@@ -1141,6 +1221,7 @@ const dictationStates = [
     engine: { state: "stopped" },
     using: null,
     gpu: { state: "available" },
+    dictating: false,
   },
   {
     models: dictationModels(
@@ -1156,6 +1237,7 @@ const dictationStates = [
     engine: { state: "ready" },
     using: "cpu",
     gpu: { state: "failed", message: "Loading on the GPU failed: out of device memory" },
+    dictating: false,
   },
   {
     models: dictationModels({ state: "ready" }),
@@ -1164,6 +1246,7 @@ const dictationStates = [
     engine: { state: "failed", message: "The speech engine ended with exit code 9" },
     using: null,
     gpu: { state: "none" },
+    dictating: false,
   },
   {
     models: dictationModels({ state: "ready" }, { state: "ready" }),
@@ -1172,6 +1255,7 @@ const dictationStates = [
     engine: { state: "loading" },
     using: null,
     gpu: { state: "available" },
+    dictating: true,
   },
   {
     models: dictationModels({ state: "ready" }),
@@ -1180,6 +1264,7 @@ const dictationStates = [
     engine: { state: "starting" },
     using: null,
     gpu: { state: "available" },
+    dictating: false,
   },
 ];
 
@@ -1196,6 +1281,48 @@ const dictationDownload = { params: [{ model: "cohere-2-nano" }], result: [{}] }
 const dictationCancelDownload = { params: [{ model: "cohere-2-nano" }], result: [{}] };
 const dictationDeleteModel = { params: [{ model: "qwen3-asr-1.7b" }], result: [{}] };
 const dictationResetGpu = { params: [{}], result: [{}] };
+
+const dictationId = "5d2f6a3e-8c1b-4e7a-9b04-1f3c2a6d7e90";
+const dictationBegin = {
+  params: [{}],
+  result: [
+    { dictation: dictationId, model: "cohere-2-nano", liveText: false },
+    { dictation: dictationId, model: "parakeet-unified-en", liveText: true },
+  ],
+};
+const dictationAudio = {
+  params: [
+    { dictation: dictationId, seq: 0, pcm: "AAA=" },
+    { dictation: dictationId, seq: 1, pcm: "AQD//wIA/f8=" },
+  ],
+  result: [{}],
+};
+const dictationFinish = { params: [{ dictation: dictationId }], result: [{}] };
+const dictationCancel = { params: [{ dictation: dictationId }], result: [{}] };
+const dictationText = [
+  { dictation: dictationId, piece: 0, text: "Open the settings and turn on dark mode." },
+  { dictation: dictationId, piece: 1, text: "Then restart." },
+];
+const dictationPreview = [
+  { dictation: dictationId, piece: 0, committed: "Open the settings", tentative: " and turn" },
+  { dictation: dictationId, piece: 1, committed: "", tentative: "" },
+];
+const dictationEnded = [
+  { dictation: dictationId, reason: "finished", message: null },
+  { dictation: dictationId, reason: "cancelled", message: null },
+  { dictation: dictationId, reason: "limit", message: "Dictation stops after 10 minutes" },
+  {
+    dictation: dictationId,
+    reason: "too_slow",
+    message:
+      "The model Cohere Transcribe 2 is too slow for this machine. Choose a smaller model, such as Cohere Transcribe 2 Nano",
+  },
+  {
+    dictation: dictationId,
+    reason: "failed",
+    message: "The speech engine ended with signal SIGSEGV",
+  },
+];
 
 const dictationRefusals = [
   refusal(600, "invalid_params", "This server has no dictation model with the id whisper-large"),
@@ -1214,6 +1341,19 @@ const dictationRefusals = [
     "The file cohere-transcribe-2.0-nano-Q8_0.gguf is larger than its pinned 527797280 bytes",
   ),
   refusal(607, "download_failed", "The model folder cannot be made: permission denied"),
+  refusal(608, "dictation_busy", "A dictation is already running on this machine"),
+  refusal(609, "model_missing", "The model Cohere Transcribe 2 Nano is not downloaded"),
+  refusal(
+    670,
+    "audio_out_of_order",
+    "The chunk has the number 4, and the number 3 was expected, so the dictation is cancelled",
+  ),
+  refusal(671, "not_found", `No dictation of this connection has the id ${dictationId}`),
+  refusal(
+    672,
+    "invalid_params",
+    "Invalid params for dictation.audio at params.pcm: expected 1 to 16000 samples of 16-bit PCM in base64",
+  ),
 ];
 
 function requests(method: MethodName, firstId: number, params: readonly unknown[]) {
@@ -1278,6 +1418,10 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("dictation.cancelDownload", 640, dictationCancelDownload.params),
     ...requests("dictation.deleteModel", 650, dictationDeleteModel.params),
     ...requests("dictation.resetGpu", 660, dictationResetGpu.params),
+    ...requests("dictation.begin", 680, dictationBegin.params),
+    ...requests("dictation.audio", 690, dictationAudio.params),
+    ...requests("dictation.finish", 700, dictationFinish.params),
+    ...requests("dictation.cancel", 710, dictationCancel.params),
   ],
   reply: [
     { type: "reply", id: 0, result: {} },
@@ -1306,10 +1450,15 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(640, dictationCancelDownload.result),
     ...replies(650, dictationDeleteModel.result),
     ...replies(660, dictationResetGpu.result),
+    ...replies(680, dictationBegin.result),
+    ...replies(690, dictationAudio.result),
+    ...replies(700, dictationFinish.result),
+    ...replies(710, dictationCancel.result),
     ...dictationRefusals,
     ...projectRefusals,
     ...sessionRefusals,
     ...gitRefusals,
+    ...filesRefusals,
     {
       type: "reply",
       id: 42,
@@ -1341,6 +1490,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...directoryChanged.map((data) => ({ type: "event", name: "directory.changed", data })),
     ...timelineChanged.map((data) => ({ type: "event", name: "timeline.changed", data })),
     ...dictationStates.map((data) => ({ type: "event", name: "dictation.changed", data })),
+    ...dictationText.map((data) => ({ type: "event", name: "dictation.text", data })),
+    ...dictationPreview.map((data) => ({ type: "event", name: "dictation.preview", data })),
+    ...dictationEnded.map((data) => ({ type: "event", name: "dictation.ended", data })),
   ],
   bye: [
     {
@@ -1658,6 +1810,207 @@ const gitDiff = {
   ],
 };
 
+const pushedCommit = "9f2c4e6a8b0d1f3a5c7e9b1d3f5a7c9e1b3d5f70";
+const statusAfterWrite = gitStatus.result[0];
+const noRepositoryStatus = gitStatus.result[gitStatus.result.length - 1];
+const gitTarget = { project: apiId };
+const gitSessionTarget = { session: sessionId };
+
+const gitStage = {
+  params: [
+    { target: gitTarget, paths: ["src/app.ts", "docs/release notes.md", "-draft.txt"] },
+    { target: gitSessionTarget, paths: ["README.md"] },
+    { target: gitTarget, all: true },
+    { target: gitSessionTarget, all: true },
+  ],
+  result: [{ status: statusAfterWrite }, { status: null }],
+};
+
+const gitUnstage = {
+  params: [
+    { target: gitTarget, paths: ["src/old name.ts", "src/new-name.ts"] },
+    { target: gitSessionTarget, paths: ["-draft.txt"] },
+    { target: gitTarget, all: true },
+    { target: gitSessionTarget, all: true },
+  ],
+  result: [{ status: statusAfterWrite }, { status: noRepositoryStatus }, { status: null }],
+};
+
+const gitCommit = {
+  params: [
+    { target: gitTarget, message: "Add the login form" },
+    {
+      target: gitSessionTarget,
+      message:
+        "Fix the login redirect\n\nThe redirect dropped the query string.\n# kept as written",
+    },
+  ],
+  result: [
+    { commit: pushedCommit, status: statusAfterWrite },
+    { commit: pushedCommit, status: null },
+  ],
+};
+
+const gitFetch = {
+  params: [{ target: gitTarget }, { target: gitSessionTarget }],
+  result: [{ status: statusAfterWrite }, { status: null }],
+};
+
+const gitPull = {
+  params: [{ target: gitTarget }, { target: gitSessionTarget }],
+  result: [
+    { updated: true, status: statusAfterWrite },
+    { updated: false, status: statusAfterWrite },
+    { updated: true, status: null },
+  ],
+};
+
+const gitPush = {
+  params: [{ target: gitTarget }, { target: gitSessionTarget }],
+  result: [
+    { remote: "origin", branch: "main", status: statusAfterWrite },
+    { remote: "origin", branch: "feature/login", status: null },
+  ],
+};
+
+const fileVersion = "2049-1835521-4182-1765451100123456789";
+const runLine = '{"run": 1, "status": "passed"}\n';
+const runPage = runLine.repeat(Math.floor((1024 * 1024) / runLine.length));
+const runFileSize = runPage.length + runLine.length;
+const runVersion = `2049-1835600-${runFileSize}-1765451100987654321`;
+const cutListingEntries = [
+  { name: "fixtures", kind: "folder" },
+  ...Array.from({ length: 4999 }, (_, index) => ({
+    name: `run-${String(index).padStart(5, "0")}.json`,
+    kind: "file",
+    size: 2048 + index,
+  })),
+];
+
+const filesList = {
+  params: [
+    { target: { project: apiId } },
+    { target: { project: apiId }, path: "src" },
+    { target: { session: sessionId }, path: "fixtures/recordings" },
+  ],
+  result: [
+    {
+      path: "",
+      entries: [
+        { name: "build", kind: "folder", ignored: true },
+        { name: "src", kind: "folder" },
+        { name: ".env", kind: "file", size: 120, ignored: true },
+        { name: "app.log", kind: "file", size: 52_340, ignored: true },
+        { name: "docs", kind: "link", link: { to: "folder", target: "packages/docs" } },
+        { name: "events.sock", kind: "other", ignored: true },
+        { name: "hosts", kind: "link", link: { to: "outside", target: null } },
+        { name: "latest", kind: "link", link: { to: "broken", target: null } },
+        { name: "logs.fifo", kind: "other" },
+        { name: "main.ts", kind: "link", link: { to: "file", target: "src/main.ts" } },
+        { name: "package.json", kind: "file", size: 1204 },
+        { name: "printer", kind: "link", link: { to: "other", target: "printer.fifo" } },
+        { name: "README.md", kind: "file", size: 4182 },
+      ],
+      truncated: false,
+      total: 15,
+      complete: true,
+      unlisted: 1,
+      ignored: "marked",
+    },
+    {
+      path: "src",
+      entries: [
+        { name: "server", kind: "folder" },
+        { name: "app.ts", kind: "file", size: 3310 },
+        { name: "main.ts", kind: "file", size: 0 },
+      ],
+      truncated: false,
+      total: 3,
+      complete: true,
+      unlisted: 0,
+      ignored: "none",
+    },
+    {
+      path: "src",
+      entries: [
+        { name: "server", kind: "folder" },
+        { name: "app.ts", kind: "file", size: 3310 },
+      ],
+      truncated: false,
+      total: 2,
+      complete: true,
+      unlisted: 0,
+      ignored: "unknown",
+    },
+    {
+      path: "fixtures/recordings",
+      entries: cutListingEntries,
+      truncated: true,
+      total: 20_000,
+      complete: false,
+      unlisted: 0,
+      ignored: "marked",
+    },
+  ],
+};
+
+const filesRead = {
+  params: [
+    { target: { project: apiId }, path: "README.md" },
+    {
+      target: { session: sessionId },
+      path: "fixtures/recordings/run-00001.json",
+      offset: runPage.length,
+    },
+    { target: { project: apiId }, path: "README.md", known: fileVersion },
+  ],
+  result: [
+    {
+      version: fileVersion,
+      size: 4182,
+      start: 0,
+      next: null,
+      content: { kind: "text", text: "\ufeff# API\r\n\r\nThe server of the shop.\r\n" },
+    },
+    {
+      version: runVersion,
+      size: runFileSize,
+      start: 0,
+      next: runPage.length,
+      content: { kind: "text", text: runPage },
+    },
+    {
+      version: runVersion,
+      size: runFileSize,
+      start: runPage.length,
+      next: null,
+      content: { kind: "text", text: runLine },
+    },
+    { version: fileVersion, size: 4182, start: 0, next: null, content: { kind: "unchanged" } },
+    {
+      version: "2049-1835700-20480-1765451100000000000",
+      size: 20_480,
+      start: 0,
+      next: null,
+      content: { kind: "binary" },
+    },
+    {
+      version: "2049-1835701-2400000-1765451100000000000",
+      size: 2_400_000,
+      start: 0,
+      next: 1_048_576,
+      content: { kind: "not-utf8" },
+    },
+    {
+      version: "2049-1835702-0-1765451100000000000",
+      size: 0,
+      start: 0,
+      next: null,
+      content: { kind: "text", text: "" },
+    },
+  ],
+};
+
 /** Example params and results of each method in the method table. */
 export const methodExamples: Record<
   MethodName,
@@ -1681,12 +2034,24 @@ export const methodExamples: Record<
   "timeline.unsubscribe": timelineUnsubscribe,
   "git.status": gitStatus,
   "git.diff": gitDiff,
+  "git.stage": gitStage,
+  "git.unstage": gitUnstage,
+  "git.commit": gitCommit,
+  "git.fetch": gitFetch,
+  "git.pull": gitPull,
+  "git.push": gitPush,
+  "files.list": filesList,
+  "files.read": filesRead,
   "dictation.subscribe": dictationSubscribe,
   "dictation.configure": dictationConfigure,
   "dictation.download": dictationDownload,
   "dictation.cancelDownload": dictationCancelDownload,
   "dictation.deleteModel": dictationDeleteModel,
   "dictation.resetGpu": dictationResetGpu,
+  "dictation.begin": dictationBegin,
+  "dictation.audio": dictationAudio,
+  "dictation.finish": dictationFinish,
+  "dictation.cancel": dictationCancel,
 };
 
 /** Example data of each event in the event table. */
@@ -1694,4 +2059,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "directory.changed": directoryChanged,
   "timeline.changed": timelineChanged,
   "dictation.changed": dictationStates,
+  "dictation.text": dictationText,
+  "dictation.preview": dictationPreview,
+  "dictation.ended": dictationEnded,
 };

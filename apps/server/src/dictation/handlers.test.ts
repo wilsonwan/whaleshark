@@ -73,10 +73,13 @@ describe("the engine's library", () => {
     const root = join(import.meta.dirname, "..", "..", "..", "..");
     const importers = ["apps", "packages", "scripts"]
       .flatMap((top) => sourceFiles(join(root, top)))
-      .filter((path) => /["']transcribe-cpp["']/.test(readFileSync(path, "utf8")))
+      .filter((path) =>
+        /(?:\bfrom|\bimport\()\s*["']transcribe-cpp["']/.test(readFileSync(path, "utf8")),
+      )
       .map((path) => relative(root, path));
     expect(importers.filter((path) => !path.endsWith(".test.ts"))).toEqual([
       "apps/server/src/dictation/real-backend.ts",
+      "scripts/server-bundle-check.ts",
     ]);
   });
 });

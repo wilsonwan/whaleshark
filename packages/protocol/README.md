@@ -62,6 +62,8 @@ Every message is a JSON object with a string `type`. Unknown fields are ignored 
 | `checksum_mismatch`      | A download whose file has more bytes than pinned, or another SHA-256. It is the `code` of a failed download in the dictation state.                                                                                                                                                                                  |
 | `download_failed`        | A download that failed on the network, its reply or its file. It is the `code` of a failed download in the dictation state.                                                                                                                                                                                          |
 | `dictation_busy`         | A `dictation.deleteModel` of the model a running dictation holds.                                                                                                                                                                                                                                                    |
+| `model_missing`          | A `dictation.begin` when the chosen model, or the voice detection file, is not downloaded.                                                                                                                                                                                                                           |
+| `audio_out_of_order`     | A `dictation.audio` whose `seq` is not the one after the last chunk's. It cancels the dictation.                                                                                                                                                                                                                     |
 | `engine_failed`          | The speech engine failed, or its process ended.                                                                                                                                                                                                                                                                      |
 | `engine_timeout`         | The speech engine passed its time limit for a call, and was ended.                                                                                                                                                                                                                                                   |
 
@@ -567,7 +569,7 @@ A session's state lives in the directory, and its items in its timeline: they ar
 
 ## Git
 
-`git.status` and `git.diff` read where a working folder stands in Git. Neither changes anything in the folder or in the repository.
+`git.status` and `git.diff` read where a working folder stands in Git, and change nothing in the folder or in the repository. `git.stage`, `git.unstage`, `git.commit`, `git.fetch`, `git.pull` and `git.push` change it, one write at a time per repository, and each returns the status after it.
 
 ### The target
 
@@ -660,27 +662,86 @@ The result has:
 - The schema rejects a diff whose hunks hold more than 20,000 lines in all, or a line longer than 10,000 characters, counted as code points. The largest result is under 8 MiB encoded, and fits one frame.
 - A submodule gives Git's one-line summary of its commit change, as text. A conflicted file has no staged hunks; its unstaged diff is Git's combined diff, where a line added or removed against either side counts as added or removed.
 
+### Writes
+
+| Method        | Params                                                                                                                | Result                                                                             |
+| ------------- | --------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `git.stage`   | `target`, and either `paths` (1 to 1,000 paths by the rules in [Paths](#paths), none twice) or `all: true`. Not both. | `status`                                                                           |
+| `git.unstage` | The same as `git.stage`.                                                                                              | `status`                                                                           |
+| `git.commit`  | `target`, and `message`: 1 to 20,000 characters, counted as code points, once trimmed at both ends.                   | `commit`, the new commit's id, 40 or 64 lowercase hex characters, and `status`.    |
+| `git.fetch`   | `target`                                                                                                              | `status`                                                                           |
+| `git.pull`    | `target`                                                                                                              | `updated`, `true` when the branch moved, and `status`.                             |
+| `git.push`    | `target`                                                                                                              | `remote` and `branch`, where it pushed, each at most 200 characters, and `status`. |
+
+- **One write at a time per repository.** The repository is its own Git folder, as `git rev-parse --absolute-git-dir` gives it. Two sessions in one folder share it, and two worktrees of one repository do not. A write that finds another write running in the same repository fails at once with `git_busy`. It is refused, not queued. Reads (`git.status` and `git.diff`) never wait for a write. An agent's own Git commands are not stopped or waited for: when an agent holds Git's index lock, Git fails and the method gives `git_failed` with Git's reason.
+- **`status`.** Every write returns the repository's status after it, as `git.status` gives it. The server reads it after the write ends, within the write's own time limit. When the write succeeded but the status could not be read in time, the result still succeeds with `status` `null`, and the client asks again. A write that fails gives only its error, and the client asks for the status.
+- **Hooks run.** `pre-commit`, `prepare-commit-msg`, `commit-msg`, `post-commit`, `post-merge` and `pre-push` run as the user configured them. A commit's hooks get empty input.
+- **Signing** follows the user's configuration. The server adds and removes nothing.
+- **No prompt.** Git and `ssh` never ask for a credential, a passphrase or a host key. A sign-in that needs one fails with `authentication_failed`. Whaleshark never stores a password or a passphrase.
+
+Before it runs Git, a write checks what it needs from a status read in the same call. A check that fails gives its own code, and nothing is run:
+
+| Check                                               | `code`                  | Message                                                                                                                              |
+| --------------------------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| The folder is in a repository                       | `not_a_repository`      | "This folder is not in a Git repository."                                                                                            |
+| No operation is in progress, for commit, pull, push | `operation_in_progress` | "A merge is in progress, so this is not done here. Finish or abort it in a terminal, or ask the agent to." with the operation's name |
+| The HEAD is on a branch, for pull and push          | `no_branch`             | "HEAD is not on a branch, so there is nothing to pull or push."                                                                      |
+| Something is staged, for commit                     | `nothing_to_commit`     | "Nothing is staged. Stage files first."                                                                                              |
+| No file is conflicted, for commit                   | `operation_in_progress` | "Some files are in conflict. Resolve and stage them first."                                                                          |
+| The branch has an upstream, for pull                | `no_upstream`           | "This branch has no upstream, so there is nothing to pull. Push it first."                                                           |
+| The repository has a remote, for fetch and push     | `no_remote`             | "This repository has no remote."                                                                                                     |
+
+Stage and unstage are allowed during an operation: staging a conflicted file is how Git marks it resolved.
+
+| Method                     | Git                                                                                                                                                                                                                                                  | Time limit  |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| `git.stage` with `paths`   | `git add --all --pathspec-from-file=- --pathspec-file-nul`, the paths NUL-separated on its input. A deleted file's deletion is staged, and an untracked file is added.                                                                               | 60 seconds  |
+| `git.stage` with `all`     | `git add --all`, run from the repository's top-level folder, so it takes every change in the repository, untracked files included.                                                                                                                   | 60 seconds  |
+| `git.unstage` with `paths` | `git reset -q --pathspec-from-file=- --pathspec-file-nul`, the paths NUL-separated on its input. The paths go back to what the HEAD holds, and the files in the working folder are left alone. On a branch with no commit yet, they leave the index. | 60 seconds  |
+| `git.unstage` with `all`   | `git reset -q -- .`, run from the repository's top-level folder: the same for every staged path. A merge or another operation in progress stays in progress.                                                                                         | 60 seconds  |
+| `git.commit`               | `git commit --cleanup=whitespace --file=-`, the message on its input, so a line that starts with `#` is kept and no editor opens. The id is read with `git rev-parse HEAD` after Git ends.                                                           | 300 seconds |
+| `git.fetch`                | `git fetch --no-write-fetch-head <remote>`, with the remote's own configured refspecs.                                                                                                                                                               | 120 seconds |
+| `git.pull`                 | `git pull --ff-only --no-rebase --no-autostash`.                                                                                                                                                                                                     | 120 seconds |
+| `git.push`                 | `git -c remote.<remote>.mirror=false push --porcelain <remote> refs/heads/<branch>:refs/heads/<branch>`, with `--set-upstream` when the branch has no upstream yet.                                                                                  | 120 seconds |
+
+- **Paths** travel on Git's input, never on its command line, so 1,000 long paths fit. A path that Git does not know and that matches nothing fails with `git_failed` with Git's reason, and nothing is staged. A path that names a folder holding a change fails with `not_found`, because Git would take every change in the folder. A staged rename is unstaged by naming both its paths. A path Git ignores is never staged, and `all` never stages an ignored file.
+- **The message** is trimmed at both ends; an empty one fails with `invalid_params`, "Write a commit message first." The server never generates, changes or adds to it: no trailer, no footer, no co-author line. What is committed is what is staged. There is no "commit all".
+- **Remote for fetch and push.** The current branch's remote (`branch.<name>.remote`); else `origin` when it exists; else the only remote; else `no_remote`. Push looks at `branch.<name>.pushRemote` and `remote.pushDefault` first when they are set. A remote whose name starts with `-` or holds `=` is never chosen, as Git could read it as an option or split a setting at it.
+- **Push** sends the current branch to the branch of the same name, even when its upstream has another name. It is never forced, with no `--force`, no `+` and no `--force-with-lease`, and it sets a missing upstream. Tags follow the user's configuration.
+- **Pull** is fast-forward only. It never makes a merge commit, never rebases and never stashes, whatever `pull.rebase`, `pull.ff` or `rebase.autoStash` say, and a pull that cannot fast-forward changes nothing. When it fails and the branch is both ahead and behind its upstream, it gives `diverged`. `updated` compares the HEAD before and after.
+- **A failing hook** makes no commit, and the staged files stay staged. The message ends with the hook's last output line.
+
 ### Errors
 
-| `code`             | When                                                                                                                                                                              |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `git_unavailable`  | Git cannot be started, is older than 2.34.0, or its version cannot be read. The message says which, and names the version found.                                                  |
-| `not_a_repository` | A method other than `git.status` was called on a folder that is not in a Git working tree.                                                                                        |
-| `git_busy`         | The server already holds 64 Git commands waiting to run. The client tries again in a moment.                                                                                      |
-| `git_failed`       | Git ran and failed for a reason with no code of its own, such as a repository owned by another user. The message is Git's reason, with any credential in a URL replaced by `***`. |
+| `code`                  | When                                                                                                                                                                                                                                                                                                      |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `git_unavailable`       | Git cannot be started, is older than 2.34.0, or its version cannot be read. The message says which, and names the version found.                                                                                                                                                                          |
+| `not_a_repository`      | A method other than `git.status` was called on a folder that is not in a Git working tree.                                                                                                                                                                                                                |
+| `git_busy`              | The server already holds 64 Git commands waiting to run, so the client tries again in a moment. Or another write is running in the same repository: "Another Git action is running in this folder. Try again when it ends."                                                                               |
+| `git_failed`            | Git ran and failed for a reason with no code of its own, such as a repository owned by another user. The message is Git's reason, with any credential in a URL replaced by `***`. For a write, every URL, and every URL or path of the remote at least four characters long, is replaced by "the remote". |
+| `operation_in_progress` | A merge, rebase, cherry-pick, revert or bisect is in progress, or files are conflicted, for a write that cannot run then.                                                                                                                                                                                 |
+| `no_branch`             | The HEAD is detached, for pull and push.                                                                                                                                                                                                                                                                  |
+| `nothing_to_commit`     | Nothing is staged, before Git's commit runs or when it ends with nothing to commit.                                                                                                                                                                                                                       |
+| `no_upstream`           | The branch has no upstream, for pull.                                                                                                                                                                                                                                                                     |
+| `no_remote`             | No remote can be chosen, for fetch and push. With several remotes and none chosen, the message says to set the branch's upstream in a terminal.                                                                                                                                                           |
+| `hook_failed`           | A hook stopped the commit or the push: Git ended with 1 while a hook of that action (`pre-commit`, `prepare-commit-msg` or `commit-msg`; `pre-push`) was executable where Git looks for it. The message ends with the hook's last output line.                                                            |
+| `signing_failed`        | The commit could not be signed.                                                                                                                                                                                                                                                                           |
+| `diverged`              | The pull could not fast-forward because the branch and its upstream each gained commits. The message names both.                                                                                                                                                                                          |
+| `rejected`              | The remote refused the push, because it has commits the branch lacks, or by its own rule. The message holds up to 10 of the remote's `remote:` lines, each cut to 200 characters with control characters removed, 2,000 characters in all.                                                                |
+| `authentication_failed` | Git could not sign in to the remote, or the remote's SSH host key is not trusted on this machine.                                                                                                                                                                                                         |
 
 The existing codes apply to these methods too:
 
-| `code`              | When                                                                                                                                             |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `invalid_params`    | The params do not match the schema: a target with both or neither of its ids, a path that breaks the rules, or `oldPath` on the `unstaged` side. |
-| `not_found`         | The project, the session or the folder does not exist, or an untracked file is not one Git lists.                                                |
-| `permission_denied` | The server cannot enter the folder.                                                                                                              |
-| `timed_out`         | Git did not answer within 30 seconds of the request's arrival.                                                                                   |
-| `too_large`         | The reply would not fit in one frame.                                                                                                            |
-| `internal`          | The method failed in the server.                                                                                                                 |
+| `code`              | When                                                                                                                                                                    |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `invalid_params`    | The params do not match the schema: a target with both or neither of its ids, a path that breaks the rules, or `oldPath` on the `unstaged` side.                        |
+| `not_found`         | The project, the session or the folder does not exist, or an untracked file is not one Git lists. For a stage or an unstage, a path names a folder that holds a change. |
+| `permission_denied` | The server cannot enter the folder.                                                                                                                                     |
+| `timed_out`         | Git did not answer within 30 seconds of the request's arrival, or a write did not end within its time limit, above.                                                     |
+| `too_large`         | The reply would not fit in one frame. For a stage or an unstage of `paths`, the status passed 32 MiB, so the paths cannot be checked.                                   |
+| `internal`          | The method failed in the server.                                                                                                                                        |
 
-No message holds a path or anything else the client sent.
+No message holds a path, a URL or anything the client sent beyond the names stated: a branch, an upstream and a remote, each cut to 200 characters. The `timed_out` message of a write says how long its limit was and, for a commit and a push, that the action may have happened.
 
 ### Newer values
 
@@ -688,9 +749,101 @@ No message holds a path or anything else the client sent.
 
 A client that calls a Git method on a server that does not have it gets `unknown_method`.
 
+## Files
+
+`files.list` and `files.read` browse a working folder and read its files. Neither writes, creates, renames, deletes or locks anything.
+
+### The root and the paths
+
+Both methods take `target`, as the [Git methods](#the-target) do, with the same refusals: `invalid_params`, `not_found` and `permission_denied`.
+
+- **The root** is the working folder's real path. Every path in these methods' params and results is relative to the root, with `/` between parts. This differs from the Git methods, whose paths are relative to the repository's top-level folder; the two differ when a project's folder is a subfolder of a repository.
+- A `path` a client sends follows the rules in [Paths](#paths): 1 to 4,096 characters, no NUL, relative, no empty part, no part `.` or `..`, no part named `.git` in any case, no `/` at the end. `files.list` also takes no `path`, for the root. Anything else fails with `invalid_params`, with a message that does not hold the path.
+- **Staying inside.** Before anything is read, the server takes the real path of the asked path, following every link, and checks that it is the root or inside it. A real path outside the root, or with a part named `.git` in any case below the root, fails with `outside_folder`. It then opens that real path, without following a link as its last part, and checks the open handle's own real path the same way, so that a folder on the way that became a link after the first check is refused too. A listing reads its entries, their sizes and their links through that handle, not through the path again. This is checked on every call; nothing is remembered between calls.
+
+### `files.list`
+
+It takes `target` and `path`, the folder to list, or no `path` for the root. It lists only that folder's own entries, never below it.
+
+| Field       | Meaning                                                                                                                                                                                |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `path`      | The folder listed, as the client named it, `""` for the root.                                                                                                                          |
+| `entries`   | The entries, below, at most 5,000.                                                                                                                                                     |
+| `truncated` | `true` when some entries of the folder are not in `entries`.                                                                                                                           |
+| `total`     | How many entries were read, at most 20,000.                                                                                                                                            |
+| `complete`  | `false` when the folder held more than 20,000 entries, so that the folder holds at least `total`.                                                                                      |
+| `unlisted`  | How many entries were left out because their names are not valid UTF-8, which no method can name.                                                                                      |
+| `ignored`   | `marked`: the folder is in a Git working tree and the marks are Git's. `none`: it is not, so nothing is marked. `unknown`: it is in one, or could be, but the marks could not be read. |
+
+An entry:
+
+| Field     | Meaning                                                                                                                                                                                                                                                                                                       |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`    | The entry's name, 1 to 4,096 characters, never `.git`.                                                                                                                                                                                                                                                        |
+| `kind`    | `folder`, `file`, `link`, or `other`: a named pipe, a socket or a device.                                                                                                                                                                                                                                     |
+| `size`    | For a `file` only: its size in bytes.                                                                                                                                                                                                                                                                         |
+| `ignored` | `true` when Git ignores the entry. Absent otherwise.                                                                                                                                                                                                                                                          |
+| `link`    | For a `link` only. `to`: what its real path is, `file`, `folder` or `other` inside the root; `outside`, outside the root or inside a `.git` folder; or `broken`, no real path or a loop. `target`: that real path relative to the root, for `file`, `folder` and `other` when it is valid UTF-8; else `null`. |
+
+- **What is listed.** Every entry, hidden names included, except one named `.git` in any case, in a repository or not.
+- **Links are shown as links.** A listing never follows one. A client opens a link to a file by the link's own path, and lists a link to a folder by its `target`.
+- **Order.** Folders first, then every other kind, each sorted by name ignoring case, with ties in byte order.
+- **Limits.** At most 20,000 entries are read and sorted. At most 5,000 are returned, fewer when one more would bring the encoded `entries` past 8 MiB; `truncated` is then `true`. The largest result fits one frame. A folder with more entries is searched rather than browsed.
+- **Ignored files.** In a Git working tree, the server runs `git ls-files --others --ignored --exclude-standard --directory -z` in the listed folder, once per listing, with an output limit of 4 MiB. Entries Git ignores are listed and marked, not hidden, and every entry is marked when the listed folder itself is ignored. A folder that holds only ignored files is marked. When Git is missing or too old, is busy, fails, or passes its output limit, the entries are still listed, with no marks, and `ignored` is `unknown`. A listing never fails because Git did.
+- **Time.** A listing has 10 seconds from its request's arrival, or it fails with `timed_out`.
+
+### `files.read`
+
+| Param    | Meaning                                                                                                    |
+| -------- | ---------------------------------------------------------------------------------------------------------- |
+| `target` | The working folder.                                                                                        |
+| `path`   | The file.                                                                                                  |
+| `offset` | The byte to start at, an integer from 0. 0 when absent.                                                    |
+| `known`  | A `version` from an earlier read, 1 to 200 characters. When it is the file's version now, nothing is read. |
+
+| Field     | Meaning                                                                                                                                                           |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `version` | At most 200 characters that change when the file changes, made from the file's device, inode, size and modification time in nanoseconds. Clients only compare it. |
+| `size`    | The file's size in bytes when it was read.                                                                                                                        |
+| `start`   | The byte the page starts at: `offset`, moved forward past at most 3 bytes when `offset` falls inside a UTF-8 character. For `unchanged`, `offset`.                |
+| `next`    | The byte the next page starts at, or `null` when this page reaches the end of the file, and for `unchanged`.                                                      |
+| `content` | `{ "kind": "text", "text": ... }`, `{ "kind": "binary" }`, `{ "kind": "not-utf8" }` or `{ "kind": "unchanged" }`.                                                 |
+
+- **Opening.** The server opens the checked real path read-only with `O_NONBLOCK` and `O_NOFOLLOW`, checks the handle's own real path as above, then reads the open file's type, size, device and inode from the handle. Anything that is not a regular file is closed unread and fails with `not_a_file`. So a read never waits on a named pipe, a device or a socket. A link whose real path is a regular file inside the root is read like that file.
+- **Pages.** A page is at most 1 MiB of the file, from `start`. A text page ends after its last line end (`\n`), so that lines are never split between pages, unless it reaches the end of the file. A line longer than 1 MiB is split after its last whole UTF-8 character. A client asks for the pages it wants, at `next`; the file may be any size.
+- **Content.** A page with a NUL byte is `binary`, the test Git uses. A page that is not valid UTF-8, apart from a character cut at its end, is `not-utf8`. Neither has text. Otherwise the page is `text`, as it is: line ends, a byte order mark, tabs and control characters are kept. An image is not decoded: it is `binary` when it holds a NUL byte, and text otherwise.
+- **Unchanged.** When `known` is the file's `version` now, the content is `unchanged`, and nothing past the file's type and version is read.
+- **Changes.** The `version`, `size` and every byte of a page come from one open handle. A file replaced between two pages gives the second page another `version`. A file cut below `offset` gives an empty text page with `next` `null`. A read that comes short of `size` ends the page where the bytes ended.
+- **Time.** A read has 10 seconds from its request's arrival, or it fails with `timed_out`. The largest page, 1 MiB of control characters, is about 6 MiB of JSON and fits one frame.
+
+### How many run at once
+
+At most 8 `files.list` and `files.read` calls run at once over all connections, and at most 64 wait, within their own time limits. One more fails at once with `files_busy`. The server sends no file event and runs no watcher; a client asks again when it needs to, and `known` makes that cheap for an open file.
+
+### Errors
+
+| `code`              | When                                                                          |
+| ------------------- | ----------------------------------------------------------------------------- |
+| `not_a_file`        | `files.read` of a folder, a named pipe, a socket or a device.                 |
+| `outside_folder`    | The path's real path leads outside the root, or into a `.git` folder.         |
+| `files_busy`        | 64 files calls are already waiting. The client tries again in a moment.       |
+| `invalid_params`    | The params do not match the schema.                                           |
+| `not_found`         | The project, the session, the working folder or the path does not exist.      |
+| `not_a_folder`      | `files.list` of anything that is not a folder.                                |
+| `permission_denied` | The server cannot enter the working folder, list the folder or read the file. |
+| `timed_out`         | The call was not finished 10 seconds after its request arrived.               |
+| `too_large`         | The reply would not fit in one frame.                                         |
+| `internal`          | The method failed in the server.                                              |
+
+No message holds a path or anything else the client sent.
+
+### Newer values
+
+`filesListResultSchema` rejects an entry `kind`, a `link.to` or an `ignored` value it does not know, and `filesReadResultSchema` rejects a `content.kind` it does not know. So a server adds such a value only together with a feature flag the client announced, and sends it only on a connection where the flag is in use. Until then, a client that meets one treats the reply as failed. A client that calls a files method on a server that does not have it gets `unknown_method`.
+
 ## Dictation
 
-A server that announces the `dictation` feature transcribes speech on its machine, with models it downloads on a person's request. This version has the methods that read and change the dictation state; dictating comes in a later version.
+A server that announces the `dictation` feature transcribes speech on its machine, with models it downloads on a person's request. The methods below read and change the dictation state, and run a dictation.
 
 | Method                     | Params                                                                      | Result                                                                                |
 | -------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
@@ -712,6 +865,36 @@ The dictation state has these fields:
 - `engine`: its `state` is `stopped`, `starting`, `loading`, `ready`, or `failed` with a `message` of at most 500 characters.
 - `using`: `gpu` or `cpu`, the device the loaded model runs on, or `null`.
 - `gpu`: its `state` is `available`; `none` when the library reports no GPU; or `failed` with the remembered `message`, when a GPU failure is remembered and the CPU is used instead.
+- `dictating`: true while a dictation runs on the machine, whichever connection began it. It is sent to every subscriber.
+
+### Dictating
+
+| Method             | Params                                                                                          | Result                                                                                                                            |
+| ------------------ | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `dictation.begin`  | None.                                                                                           | `dictation`: the new dictation's id. `model`: the id of the model used. `liveText`: whether `dictation.preview` events will come. |
+| `dictation.audio`  | `dictation`. `seq`: the chunk's number, from 0, one more each time. `pcm`: the samples, base64. | An empty object, once the server holds the chunk.                                                                                 |
+| `dictation.finish` | `dictation`.                                                                                    | An empty object, at once. The end comes as `dictation.ended`.                                                                     |
+| `dictation.cancel` | `dictation`.                                                                                    | An empty object, at once. The end comes as `dictation.ended`.                                                                     |
+
+| Event               | Data                                                                                                                                                                     |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `dictation.text`    | `dictation`. `piece`: its number, from 0. `text`: the piece's text, 1 to 4,000 characters.                                                                               |
+| `dictation.preview` | `dictation`. `piece`. `committed`: the stable part, 0 to 4,000 characters. `tentative`: the rest, 0 to 1,000 characters.                                                 |
+| `dictation.ended`   | `dictation`. `reason`: `finished`, `cancelled`, `limit`, `too_slow` or `failed`. `message`: for `limit`, `too_slow` and `failed`, 1 to 300 characters; otherwise `null`. |
+
+A dictation is one recording that belongs to the connection that began it. The machine runs at most one: a `dictation.begin` while another runs, from any connection, is `dictation_busy`. The dictation's events go to that connection only, and a call that names a dictation that does not exist, has ended or belongs to another connection is `not_found`. When the connection ends, the dictation is cancelled, and there is no resume.
+
+- `dictation.begin` replies at once, before the model is loaded, and the client may send audio at once: the server holds it until the engine is ready. A model that cannot be loaded ends the dictation as `failed`.
+- `pcm` is signed 16-bit little-endian samples at 16 kHz, mono, in padded base64. A chunk holds 1 to 16,000 samples, and a client normally sends 3,200 (200 ms). A chunk outside that, or with an odd byte count, is `invalid_params`.
+- `seq` starts at 0 and goes up by one. Any other `seq` is `audio_out_of_order`, and cancels the dictation.
+- The reply to a chunk comes once the server holds it. A client keeps at most 10 chunks without a reply.
+- A dictation takes 10 minutes of audio (9,600,000 samples). The chunk that reaches it is held, and the dictation then finishes and ends with `limit`. Audio after that is `not_found`.
+- The server holds at most 2 minutes of audio that is not yet transcribed. When the engine falls that far behind, the dictation ends with `too_slow`.
+- The server cuts the audio at pauses and sends a `dictation.text` for each piece, numbered from 0, in order. Text already sent stays with the client when the dictation ends in any way.
+- When `liveText` is true, a `dictation.preview` follows each chunk of the piece being recorded. A preview is never inserted: the piece's `dictation.text` replaces it. A preview with empty `committed` and `tentative` clears the piece's preview when it gets no text.
+- `dictation.finish` takes no more audio, transcribes the rest, and ends with `finished`. A finish that is not done 60 seconds after it was asked ends with `failed`.
+- `dictation.cancel` and a dropped connection stop at once. Pieces not yet transcribed are dropped. A connection that is still open gets `dictation.ended` with `cancelled`.
+- `dictation.ended` is the last event of a dictation. Audio is held in memory only, and is never written to disk.
 
 A model id that is not in the list is `invalid_params`. A model id is at most 64 lowercase letters, digits, dots and hyphens, starting with a letter.
 

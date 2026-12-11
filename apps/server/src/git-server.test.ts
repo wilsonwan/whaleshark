@@ -1,8 +1,17 @@
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { missingGitMessage } from "./git-run.ts";
+import { writeBusyMessage } from "./git-write.ts";
 import {
   commitAll,
   git,
@@ -303,5 +312,125 @@ exit $code`,
       .filter((line) => line !== "")
       .map(Number);
     expect(Math.max(...started)).toBe(8);
+  });
+});
+
+const call = <M extends "git.stage" | "git.commit" | "git.fetch" | "git.pull" | "git.push">(
+  client: ProtocolClient,
+  method: M,
+  params: Record<string, unknown>,
+) => client.client.call(method, params as never);
+
+describe("Git writes on the server", () => {
+  test("a session stages, commits and pushes, then fetches and pulls a commit pushed from a clone", async () => {
+    const env = testGitEnvironment(root);
+    const remote = join(root, "remote.git");
+    git(env, root, "init", "-q", "--bare", remote);
+    initRepository(env, folder);
+    git(env, folder, "remote", "add", "origin", remote);
+    write(folder, "a.txt", "one\n");
+    await start("sessions", serverEnvironment);
+    const client = await connect();
+    const target = { session: await startSession(client) };
+
+    const staged = await call(client, "git.stage", { target, paths: ["a.txt"] });
+    expect(staged.status?.repository?.counts).toEqual({
+      conflicted: 0,
+      staged: 1,
+      unstaged: 0,
+      untracked: 0,
+    });
+    const committed = await call(client, "git.commit", { target, message: "First" });
+    expect(committed.commit).toBe(git(env, folder, "rev-parse", "HEAD").trim());
+    expect(committed.status?.repository).toMatchObject({
+      head: committed.commit,
+      upstream: null,
+      counts: { conflicted: 0, staged: 0, unstaged: 0, untracked: 0 },
+    });
+    const pushed = await call(client, "git.push", { target });
+    expect(pushed).toMatchObject({ remote: "origin", branch: "main" });
+    expect(pushed.status?.repository?.upstream).toEqual({
+      name: "origin/main",
+      gone: false,
+      ahead: 0,
+      behind: 0,
+    });
+
+    const clone = join(root, "clone");
+    git(env, root, "clone", "-q", remote, clone);
+    write(clone, "b.txt", "two\n");
+    commitAll(env, clone, "Second");
+    git(env, clone, "push", "-q", "origin", "main");
+    const second = git(env, clone, "rev-parse", "HEAD").trim();
+
+    const fetched = await call(client, "git.fetch", { target });
+    expect(fetched.status?.repository).toMatchObject({
+      head: committed.commit,
+      upstream: { name: "origin/main", gone: false, ahead: 0, behind: 1 },
+    });
+    const pulled = await call(client, "git.pull", { target });
+    expect(pulled.updated).toBe(true);
+    expect(pulled.status?.repository).toMatchObject({
+      head: second,
+      upstream: { name: "origin/main", gone: false, ahead: 0, behind: 0 },
+    });
+  });
+
+  test("two connections commit at once: one commits, the other gets git_busy", async () => {
+    const env = testGitEnvironment(root);
+    initRepository(env, folder);
+    write(folder, "a.txt", "one\n");
+    git(env, folder, "add", "a.txt");
+    const started = join(root, "hook-started");
+    const gate = join(root, "gate");
+    const hook = join(folder, ".git", "hooks", "pre-commit");
+    writeFileSync(
+      hook,
+      `#!/bin/sh\n: > '${started}'\nwhile [ ! -e '${gate}' ] && kill -0 $PPID 2>/dev/null; do sleep 0.01; done\n`,
+    );
+    chmodSync(hook, 0o755);
+    await start("sessions", serverEnvironment);
+    const first = await connect();
+    const second = await connect();
+    const project = await addProject(first);
+    const outcomes: { code?: string; message?: string; commit?: string }[] = [];
+    const calls = [first, second].map((client) =>
+      call(client, "git.commit", { target: { project }, message: "Both at once" }).then(
+        (result) => outcomes.push({ commit: result.commit }),
+        (error: { failure?: { code: string; message: string } }) =>
+          outcomes.push({ code: error.failure?.code, message: error.failure?.message }),
+      ),
+    );
+    try {
+      await vi.waitFor(
+        () => {
+          expect(outcomes).toHaveLength(1);
+          expect(existsSync(started)).toBe(true);
+        },
+        { timeout: 30_000 },
+      );
+    } finally {
+      writeFileSync(gate, "");
+    }
+    await withTimeout(Promise.all(calls), 60_000, "the two commits");
+    expect(outcomes).toEqual([
+      { code: errorCode.gitBusy, message: writeBusyMessage },
+      { commit: git(env, folder, "rev-parse", "HEAD").trim() },
+    ]);
+    expect(git(env, folder, "rev-list", "--count", "HEAD").trim()).toBe("1");
+  });
+
+  test("a commit message of only white space is invalid_params", async () => {
+    const env = testGitEnvironment(root);
+    initRepository(env, folder);
+    await start("sessions", serverEnvironment);
+    const client = await connect();
+    const project = await addProject(client);
+    expect(
+      await refusal(call(client, "git.commit", { target: { project }, message: "  \n " })),
+    ).toEqual({
+      code: errorCode.invalidParams,
+      message: "Invalid params for git.commit at params.message: Write a commit message first.",
+    });
   });
 });

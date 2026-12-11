@@ -2,21 +2,33 @@ import { expect, test } from "vite-plus/test";
 import { jobsForPaths } from "./change-jobs.ts";
 import { changedPaths } from "./changed-paths.ts";
 
-const all = { lint: true, test: true, build: true, android: false };
-const none = { lint: false, test: false, build: false, android: false };
+const all = { lint: true, test: true, build: true, bundle: true, android: false };
+const none = { lint: false, test: false, build: false, bundle: false, android: false };
 test("prose-only and empty diffs skip workspace jobs", () => {
   expect(jobsForPaths(["README.md", "apps/web/README.md", "LICENSE"])).toEqual(none);
   expect(jobsForPaths([])).toEqual(none);
 });
 test("web styling runs lint and build", () => {
-  expect(jobsForPaths(["apps/web/src/style.css"])).toEqual({ ...all, test: false });
+  expect(jobsForPaths(["apps/web/src/style.css"])).toEqual({ ...all, test: false, bundle: false });
 });
-test.each(["apps/desktop/src/main.ts", "apps/web/src/App.tsx", "package.json"])(
-  "%s requires all workspace jobs",
+test("the server and the shared packages run the bundle job", () => {
+  expect(jobsForPaths(["apps/server/src/main.ts"]).bundle).toBe(true);
+  expect(jobsForPaths(["apps/server/node-runtime.json"]).bundle).toBe(true);
+  expect(jobsForPaths(["packages/protocol/src/index.ts"]).bundle).toBe(true);
+  expect(jobsForPaths(["scripts/bundle-server.ts"]).bundle).toBe(true);
+});
+test("server prose runs no job", () => {
+  expect(jobsForPaths(["apps/server/README.md"])).toEqual(none);
+});
+test.each(["apps/desktop/src/main.ts", "apps/web/src/App.tsx"])(
+  "%s requires every workspace job but the bundle",
   (path) => {
-    expect(jobsForPaths([path])).toEqual(all);
+    expect(jobsForPaths([path])).toEqual({ ...all, bundle: false });
   },
 );
+test.each(["apps/server/src/main.ts", "package.json"])("%s requires all workspace jobs", (path) => {
+  expect(jobsForPaths([path])).toEqual(all);
+});
 test("the workflow requires every job", () => {
   expect(jobsForPaths([".github/workflows/check.yml"])).toEqual({ ...all, android: true });
 });
@@ -35,17 +47,13 @@ test.each([
   expect(jobsForPaths([path])).toEqual({ ...none, android: true });
 });
 test("the protocol package's source sets android and test", () => {
-  expect(jobsForPaths(["packages/protocol/src/examples.ts"])).toEqual({
-    lint: true,
-    test: true,
-    build: true,
-    android: true,
-  });
+  expect(jobsForPaths(["packages/protocol/src/examples.ts"])).toEqual({ ...all, android: true });
 });
 test("the tokens set android and the web jobs", () => {
   expect(jobsForPaths(["apps/web/src/theme/tokens.css"])).toEqual({
     ...all,
     test: false,
+    bundle: false,
     android: true,
   });
 });
@@ -63,6 +71,7 @@ test.each([
 test("an Android path next to a web path sets both", () => {
   expect(jobsForPaths(["apps/android/README.md", "apps/web/src/App.tsx"])).toEqual({
     ...all,
+    bundle: false,
     android: true,
   });
 });

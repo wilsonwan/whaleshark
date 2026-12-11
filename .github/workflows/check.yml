@@ -16,6 +16,7 @@ jobs:
       lint: ${{ steps.paths.outputs.lint }}
       test: ${{ steps.paths.outputs.test }}
       build: ${{ steps.paths.outputs.build }}
+      bundle: ${{ steps.paths.outputs.bundle }}
       android: ${{ steps.paths.outputs.android }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -78,6 +79,24 @@ jobs:
           }
           EOF
       - run: pnpm smoke
+  bundle:
+    needs: changes
+    if: needs.changes.outputs.bundle == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/whaleshark-build/node
+          key: node-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/server/node-runtime.json') }}
+      - env:
+          BUILD_ID: ${{ github.sha }}
+        run: pnpm bundle:server --build "${BUILD_ID:0:12}"
+      - run: pnpm check:bundle
   android:
     needs: changes
     if: needs.changes.outputs.android == 'true'
@@ -103,7 +122,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
   gate:
-    needs: [changes, lint, test, build, android]
+    needs: [changes, lint, test, build, bundle, android]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2

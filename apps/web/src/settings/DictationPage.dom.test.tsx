@@ -411,7 +411,7 @@ describe("on the server", () => {
     const dictation = createDictationServerSource(fake.server);
     const { user } = renderApp({ dictation });
     await waitFor(() => expect(fake.waiting()).toContain("dictation.subscribe"));
-    const { dictating: _dictating, ...state } = sampleDictation();
+    const state = sampleDictation();
     fake.replyTo("dictation.subscribe", { outcome: "result", connection: 1, result: state });
     act(() => openSettings("dictation"));
     const button = await screen.findByRole("button", { name: `Download ${cohere}` });
@@ -433,7 +433,7 @@ describe("on the server", () => {
     const dictation = createDictationServerSource(fake.server);
     const { user } = renderApp({ dictation });
     await waitFor(() => expect(fake.waiting()).toContain("dictation.subscribe"));
-    const { dictating: _dictating, ...state } = sampleDictation();
+    const state = sampleDictation();
     fake.replyTo("dictation.subscribe", { outcome: "result", connection: 1, result: state });
     act(() => openSettings("dictation"));
     const button = await screen.findByRole("button", { name: `Download ${cohere}` });

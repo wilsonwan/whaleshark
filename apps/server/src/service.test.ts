@@ -2,91 +2,40 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
+import { setUpFakeService, uid, type FakeService } from "./bundle/test-bundle.ts";
 import { install, status, uninstall, unitPath, type ServiceContext } from "./service.ts";
 import { listenFakeServer, temporaryFolder } from "./test-support.ts";
 import { unitText } from "./unit.ts";
 
-/**
- * A fake `systemctl` and `loginctl`. Each records its environment's XDG_RUNTIME_DIR and its
- * arguments, and answers from a file named after the program and its subcommand: the first line
- * is the exit code and the rest is printed. With no such file it prints nothing and exits with 0.
- */
-const fakeProgram = `#!/bin/sh
-name=$(basename "$0")
-printf '%s|%s\\n' "\${XDG_RUNTIME_DIR-unset}" "$name $*" >> "$FAKE_DIR/calls"
-sub=
-for arg in "$@"; do case "$arg" in -*) ;; *) sub=$arg; break ;; esac; done
-answer="$FAKE_DIR/answers/$name-$sub"
-if [ -f "$answer" ]; then
-  tail -n +2 "$answer"
-  exit "$(head -n 1 "$answer")"
-fi
-exit 0
-`;
-
-const uid = process.getuid?.() ?? 1000;
 let root: string;
 let removeRoot: () => Promise<void>;
-let fakeDir: string;
+let fake: FakeService;
 let out: string[];
 let err: string[];
 let context: ServiceContext;
 
+function answer(...args: Parameters<FakeService["answer"]>) {
+  fake.answer(...args);
+}
+
+function takeCalls(): string[] {
+  return fake.takeCalls();
+}
+
+function runtimeDirs(): string[] {
+  return fake.runtimeDirs();
+}
+
 beforeEach(async () => {
   ({ path: root, remove: removeRoot } = await temporaryFolder());
-  fakeDir = join(root, "fake");
-  mkdirSync(join(fakeDir, "bin"), { recursive: true });
-  mkdirSync(join(fakeDir, "answers"));
-  for (const name of ["systemctl", "loginctl"]) {
-    writeFileSync(join(fakeDir, "bin", name), fakeProgram, { mode: 0o755 });
-  }
-  const runtimeBase = join(root, "run-user");
-  mkdirSync(join(runtimeBase, String(uid)), { recursive: true, mode: 0o700 });
-  out = [];
-  err = [];
-  context = {
-    env: {
-      PATH: `${join(fakeDir, "bin")}:${process.env.PATH}`,
-      FAKE_DIR: fakeDir,
-      XDG_RUNTIME_DIR: `/run/user/${uid}`,
-      XDG_CONFIG_HOME: join(root, "config"),
-    },
-    uid,
-    username: "tester",
-    home: join(root, "home"),
-    runtimeBase,
-    nodePath: "/opt/node/bin/node",
-    entryPath: "/checkout/apps/server/src/main.ts",
-    out: (line) => out.push(line),
-    err: (line) => err.push(line),
-  };
+  fake = setUpFakeService(root);
+  ({ context, out, err } = fake);
   answer("loginctl", "show-user", 0, "no");
 });
 
 afterEach(async () => {
   await removeRoot();
 });
-
-function answer(program: string, subcommand: string, code: number, output = "") {
-  writeFileSync(join(fakeDir, "answers", `${program}-${subcommand}`), `${code}\n${output}`);
-}
-
-/** The calls made so far, as "program arguments", and then forgotten. */
-function takeCalls(): string[] {
-  const path = join(fakeDir, "calls");
-  if (!existsSync(path)) return [];
-  const calls = readFileSync(path, "utf8").trim().split("\n");
-  writeFileSync(path, "");
-  return calls.filter(Boolean).map((call) => call.slice(call.indexOf("|") + 1));
-}
-
-function runtimeDirs(): string[] {
-  const path = join(fakeDir, "calls");
-  return readFileSync(path, "utf8")
-    .trim()
-    .split("\n")
-    .map((call) => call.slice(0, call.indexOf("|")));
-}
 
 const unit = "whaleshark-server.service";
 
@@ -206,6 +155,9 @@ describe("uninstall", () => {
     expect(uninstall(context)).toBe(0);
     expect(existsSync(unitPath(context))).toBe(false);
     expect(existsSync(dataDir)).toBe(true);
+    expect(out.at(-1)).toBe(
+      "The program folder, the data folder and the lingering setting are unchanged.",
+    );
     expect(takeCalls()).toEqual([
       "systemctl --user show --property=Version",
       `systemctl --user stop ${unit}`,
@@ -249,10 +201,11 @@ describe("status", () => {
     answer("systemctl", "is-active", 0, "active");
     answer("loginctl", "show-user", 0, "yes");
     await listen();
-    out = [];
+    out.length = 0;
     expect(await status(context, dataDir())).toBe(0);
     expect(out).toEqual([
       `Installed: yes, ${unitPath(context)}`,
+      'Program: checkout at "/checkout"',
       "Enabled: yes",
       "Running: yes",
       "Starts with the machine: yes",
@@ -291,6 +244,7 @@ describe("status", () => {
     expect(await status(context, dataDir())).toBe(1);
     expect(out).toEqual([
       "Installed: no",
+      "Program: none",
       "Enabled: no",
       "Running: no",
       "Starts with the machine: no, lingering is off",
@@ -298,6 +252,13 @@ describe("status", () => {
       "Server answers: no",
     ]);
     expect(existsSync(dataDir())).toBe(false);
+  });
+
+  test("reports a unit that is too large to read as unknown", async () => {
+    mkdirSync(join(root, "config", "systemd", "user"), { recursive: true });
+    writeFileSync(unitPath(context), `ExecStart=/bin/true\n${"#".repeat(70_000)}\n`);
+    await status(context, dataDir());
+    expect(out[1]).toBe("Program: unknown, the unit is larger than 65536 bytes");
   });
 
   test("says when the service is not enabled although lingering is on", async () => {
@@ -310,10 +271,10 @@ describe("status", () => {
     answer("systemctl", "show", 1, "Failed to connect to bus");
     await listen();
     expect(await status(context, dataDir())).toBe(0);
-    expect(out[1]).toMatch(/^Enabled: unknown, the user service manager cannot be reached/);
-    expect(out[2]).toMatch(/^Running: unknown/);
-    expect(out[3]).toMatch(/^Starts with the machine: unknown/);
-    expect(out.slice(4)).toEqual([
+    expect(out[2]).toMatch(/^Enabled: unknown, the user service manager cannot be reached/);
+    expect(out[3]).toMatch(/^Running: unknown/);
+    expect(out[4]).toMatch(/^Starts with the machine: unknown/);
+    expect(out.slice(5)).toEqual([
       `Socket: ${join(dataDir(), "server.sock")}`,
       "Server answers: yes",
       "Server version: 9.9.9",
