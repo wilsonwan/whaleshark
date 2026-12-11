@@ -28,8 +28,10 @@ const otherSessionId = "f1e2d3c4-b5a6-4978-8a9b-0c1d2e3f4a5b";
 const requestId = "7c1e5b3a-4d2f-4e8a-9b6c-0a1b2c3d4e5f";
 const questionRequestId = "2a9d6e4c-8b1f-4c3a-a5d7-9e0f1a2b3c4d";
 const trustRequestId = "9b3c5d7e-1a2f-4b4c-8d6e-0f1a2b3c4d5e";
+const secretRequestId = "5e7a9c1b-3d4f-4a6b-8c0d-2e4f6a8b0c1d";
 const sessionHold = { reason: "pnpm build in the background", until: 1765451400000 };
 const sessionRequest = { id: requestId, kind: "approval", at: 1765451100500, seq: 32 };
+const secretSessionRequest = { id: secretRequestId, kind: "secret", at: 1765451100600, seq: 93 };
 const sessionData = (
   state: string,
   lastActivity = 1765450800000,
@@ -374,29 +376,36 @@ const directoryChanged = [
       { ...machine(26, "workstation"), data: { name: "workstation", archivedSessions: 1 } },
     ],
   },
+  // A session waits for a secret.
   {
     epoch,
     previous: 26,
     seq: 27,
-    entities: [worktreeSession(27, "idle", { branch: "ws/fix-login", state: "ready" })],
+    entities: [session(27, sessionId, "needs-you", 1765451100000, secretSessionRequest)],
   },
   {
     epoch,
     previous: 27,
     seq: 28,
-    entities: [worktreeSession(28, "done", { branch: "ws/fix-login", state: "missing" })],
+    entities: [worktreeSession(28, "idle", { branch: "ws/fix-login", state: "ready" })],
   },
   {
     epoch,
     previous: 28,
     seq: 29,
-    entities: [worktreeSession(29, "done", { branch: "ws/fix-login", state: "removed" })],
+    entities: [worktreeSession(29, "done", { branch: "ws/fix-login", state: "missing" })],
   },
   {
     epoch,
     previous: 29,
     seq: 30,
-    entities: [listedSession(30, otherSessionId, "idle", { worktree: null })],
+    entities: [worktreeSession(30, "done", { branch: "ws/fix-login", state: "removed" })],
+  },
+  {
+    epoch,
+    previous: 30,
+    seq: 31,
+    entities: [listedSession(31, otherSessionId, "idle", { worktree: null })],
   },
 ];
 
@@ -1004,6 +1013,12 @@ const sessionsAnswer = {
     { session: sessionId, request: questionRequestId, answer: { kind: "question", answers: null } },
     { session: sessionId, request: trustRequestId, answer: { kind: "trust", trusted: true } },
     { session: sessionId, request: trustRequestId, answer: { kind: "trust", trusted: false } },
+    {
+      session: sessionId,
+      request: secretRequestId,
+      answer: { kind: "secret", value: "not-a-real-token-0000" },
+    },
+    { session: sessionId, request: secretRequestId, answer: { kind: "secret", value: null } },
   ],
   result: [{}],
 };
@@ -1102,6 +1117,14 @@ const trustDetails = {
   folder: "/home/ada/code/api",
   why: "Trusting this folder lets an agent that starts here run the folder's own agent settings, hooks and MCP servers.",
 };
+
+const secretDetails = {
+  kind: "secret",
+  label: "Package registry token",
+  reason: "The install needs to sign in to the private registry.",
+};
+
+const secretDetailsWithoutReason = { kind: "secret", label: "Deploy key passphrase", reason: null };
 
 /**
  * Example items, one or more of every kind and tool kind, as `timeline.fetch` returns them. Each
@@ -1420,6 +1443,34 @@ export const itemExamples: readonly unknown[] = [
     kind: "request",
     request: "c3d4e5f6-a7b8-4c9d-8e1f-2a3b4c5d6e7f",
     details: trustDetails,
+    outcome: "cancelled",
+  },
+  {
+    ...envelope(90),
+    kind: "request",
+    request: secretRequestId,
+    details: secretDetails,
+    outcome: "open",
+  },
+  {
+    ...envelope(91, 92),
+    kind: "request",
+    request: "6f8b0d2c-4e5a-4b7c-9d1e-3f5a7b9c1d2e",
+    details: secretDetails,
+    outcome: "answered",
+  },
+  {
+    ...envelope(93, 94),
+    kind: "request",
+    request: "7a9c1e3d-5f6b-4c8d-8e2f-4a6b8c0d2e3f",
+    details: secretDetailsWithoutReason,
+    outcome: "dismissed",
+  },
+  {
+    ...envelope(95, 96),
+    kind: "request",
+    request: "8b0d2f4e-6a7c-4d9e-9f3a-5b7c9d1e3f4a",
+    details: secretDetailsWithoutReason,
     outcome: "cancelled",
   },
   {
@@ -1742,6 +1793,16 @@ const sessionRefusals = [
     412,
     "invalid_params",
     "Invalid params for sessions.answer at params.answer.answers[1].written: expected 1 to 10000 characters",
+  ),
+  refusal(
+    419,
+    "invalid_params",
+    "Invalid params for sessions.answer at params.answer.value: expected at least 4 characters",
+  ),
+  refusal(
+    420,
+    "invalid_params",
+    "Invalid params for sessions.answer at params.answer.value: expected at most 8192 bytes in UTF-8",
   ),
   refusal(413, "mode_unavailable", "The agent Fake agent does not offer the mode auto"),
   refusal(414, "mode_unavailable", "The agent refused the mode auto: it is not allowed here"),

@@ -6,6 +6,7 @@ import {
   maxAgentTextLength,
   maxArchivedPageSessions,
   maxArchivedReads,
+  maxHoldReasonLength,
   maxQueryWords,
   maxSessionQueue,
   maxSnoozeMs,
@@ -42,6 +43,7 @@ import type { AgentEnvironment } from "./agent-environment.ts";
 import { describeExit } from "./agent-process.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Directory } from "./directory.ts";
+import { GivenSecrets, maxGivenSecrets } from "./given-secrets.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
 import type { RawLogWriter } from "./raw-log.ts";
@@ -54,6 +56,7 @@ import {
   unshownRequestText,
   type Closing,
   type OpenRequest,
+  type SecretRequest,
   type TrustRequest,
 } from "./requests.ts";
 import {
@@ -77,7 +80,14 @@ import {
 } from "./timeline.ts";
 import { TimelineFeed, type TimelineListener } from "./timeline-feed.ts";
 import type { SessionTools } from "./tools/endpoint.ts";
-import type { ToolSessions } from "./tools/catalogue.ts";
+import {
+  secretOpenText,
+  secretRefusedText,
+  tooManyOpenRequestsText,
+  tooManySecretsText,
+} from "./tools/ask-for-secret.ts";
+import type { ToolOutcome, ToolSessions } from "./tools/catalogue.ts";
+import { cancelledText, needsTurnText, stoppingText, turnStoppedText } from "./tools/calls.ts";
 import { releasing } from "./tools/releasing.ts";
 import { WorktreePresence, worktreeMissing, worktreeRemoved } from "./worktree-presence.ts";
 
@@ -276,6 +286,7 @@ interface Live {
   queue: QueuedEntry[];
   unwrittenContext?: { figure: SessionContext; timer: unknown };
   hold?: SessionHold & { timer: unknown; adapterGeneration: number };
+  secrets: GivenSecrets;
 }
 
 /**
@@ -862,6 +873,13 @@ export class Sessions implements ToolSessions {
       this.#answerTrust(live, closing.trusted);
       return {};
     }
+    if (request.kind === "secret") {
+      this.#closeRequests(live, turn, [request], closing);
+      const value = params.answer.kind === "secret" ? params.answer.value : null;
+      if (value !== null) live.secrets.add(live.generation, value);
+      request.settle(value);
+      return {};
+    }
     this.#closeRequests(live, turn, [request], closing);
     const key = request.kind === "trust" ? undefined : request.key;
     queueMicrotask(() => {
@@ -948,6 +966,7 @@ export class Sessions implements ToolSessions {
 
   #live(record: SessionRecord): Live {
     const feed = new TimelineFeed(record.id, this.#options.directory.epoch);
+    const secrets = new GivenSecrets();
     const timeline = new Timeline({
       sessionId: record.id,
       store: this.#store,
@@ -960,6 +979,8 @@ export class Sessions implements ToolSessions {
       },
       fail: this.#escalate,
       publish: (batch) => feed.publish(batch),
+      scrub: (content) => secrets.scrubContent(content),
+      withhold: (content) => secrets.withheld(content),
     });
     return {
       record,
@@ -971,6 +992,7 @@ export class Sessions implements ToolSessions {
       switching: new Set(),
       closeAfterTurn: false,
       queue: [],
+      secrets,
     };
   }
 
@@ -1270,19 +1292,24 @@ export class Sessions implements ToolSessions {
             report: (event) => {
               if (event.type === "exited") release();
               this.#report(live, generation, event);
+              if (event.type === "exited") live.secrets.forget(generation);
             },
             drop: (reason) => {
               if (!this.#closed && generation === live.generation) this.#drop(live, reason);
             },
-            rawLog: (line) => this.#options.rawLog.write(id, line),
-            log: this.#options.log,
+            rawLog: (line) => this.#options.rawLog.write(id, live.secrets.scrub(line)),
+            log: (line) => this.#options.log(live.secrets.scrub(line)),
             env,
             processes: this.#options.processes,
           })
           .then(
-            (session) => (granted ? releasing(session, release) : session),
+            (session) =>
+              granted
+                ? releasing(session, release, () => live.secrets.forget(generation))
+                : session,
             (error: unknown) => {
               release();
+              live.secrets.forget(generation);
               throw error;
             },
           );
@@ -1437,13 +1464,17 @@ export class Sessions implements ToolSessions {
     if (turn === undefined) return this.#drop(live, "a request while no turn runs");
     if (turn.stop) return this.#drop(live, "a request while the turn stops");
     const parsed = requestDetailsSchema.safeParse(reported);
-    const details = parsed.success && parsed.data.kind !== "trust" ? parsed.data : undefined;
+    const details =
+      parsed.success && parsed.data.kind !== "trust" && parsed.data.kind !== "secret"
+        ? parsed.data
+        : undefined;
     let reason: string | undefined;
     if (typeof key !== "string" || key.length === 0 || key.length > maxRequestKeyLength) {
       reason = `a request with no key of 1 to ${maxRequestKeyLength} characters`;
     } else if (turn.requestKeys.has(key)) reason = "a request with a key already used";
     else if (!parsed.success) reason = "a request whose details fail their schema";
-    else if (details === undefined) reason = "a trust request, which only the server asks";
+    else if (details === undefined)
+      reason = `a ${parsed.data.kind} request, which only the server asks`;
     if (reason !== undefined || typeof key !== "string" || details === undefined) {
       this.#drop(live, reason ?? "a request that cannot be shown");
       return this.#failTurn(live, turn, unshownRequestText);
@@ -1531,7 +1562,7 @@ export class Sessions implements ToolSessions {
     const turn = live.turn;
     if (turn === undefined) return this.#drop(live, "a withdrawal while no turn runs");
     const request = [...turn.requests.values()].find(
-      (open) => open.kind !== "trust" && open.key === key,
+      (open) => open.kind !== "trust" && open.kind !== "secret" && open.key === key,
     );
     if (request === undefined) {
       return this.#drop(
@@ -2191,7 +2222,8 @@ export class Sessions implements ToolSessions {
       () => this.#guard(() => this.#endHold(live)),
       hold.until - this.#clock.now(),
     );
-    live.hold = { ...hold, timer, adapterGeneration: live.generation };
+    const reason = cutString(live.secrets.scrub(hold.reason), maxHoldReasonLength);
+    live.hold = { ...hold, reason, timer, adapterGeneration: live.generation };
     this.#cancelIdle(live);
     this.#put(live);
     this.#options.log(`Held session ${sessionId} working until ${hold.until}`);
@@ -2199,6 +2231,53 @@ export class Sessions implements ToolSessions {
 
   turnRunning(sessionId: string): boolean {
     return this.#sessions.get(sessionId)?.turn !== undefined;
+  }
+
+  /**
+   * As `ToolSessions.askForSecret`, except that a signal fired because the server is stopping
+   * leaves the request open for the next start to cancel.
+   */
+  askForSecret(
+    sessionId: string,
+    asked: { label: string; reason: string | null },
+    signal: AbortSignal,
+  ): Promise<ToolOutcome> {
+    const live = this.#get(sessionId);
+    const turn = live.turn;
+    if (signal.aborted) return Promise.resolve({ error: cancelledText });
+    if (turn === undefined) return Promise.resolve({ error: needsTurnText });
+    if (turn.stop) return Promise.resolve({ error: turnStoppedText });
+    if ([...turn.requests.values()].some((open) => open.kind === "secret")) {
+      return Promise.resolve({ error: secretOpenText });
+    }
+    if (live.secrets.count(live.generation) >= maxGivenSecrets) {
+      return Promise.resolve({ error: tooManySecretsText });
+    }
+    if (turn.requests.size >= maxOpenRequests) {
+      this.#options.log(
+        `Refused a secret request of session ${sessionId}: ${maxOpenRequests} requests are open already`,
+      );
+      return Promise.resolve({ error: tooManyOpenRequestsText });
+    }
+    const { next, ...base } = this.#writeRequest(live, { kind: "secret", ...asked });
+    return new Promise((resolve) => {
+      const withdraw = () => {
+        if (this.#closed || signal.reason === stoppingText) return;
+        if (live.turn !== turn || turn.requests.get(request.id) !== request) return;
+        this.#guard(() => this.#closeRequests(live, turn, [request], { outcome: "cancelled" }));
+      };
+      const request: SecretRequest = {
+        ...base,
+        kind: "secret",
+        form: { kind: "secret" },
+        settle: (value) => {
+          signal.removeEventListener("abort", withdraw);
+          resolve(value === null ? { error: secretRefusedText } : { text: value });
+        },
+      };
+      this.#registerRequest(live, turn, request, next);
+      signal.addEventListener("abort", withdraw, { once: true });
+    });
   }
 
   /** With `generation` given, ends only a hold that adapter session set. */

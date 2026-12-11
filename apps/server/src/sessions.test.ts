@@ -3017,6 +3017,26 @@ describe("the trust request", () => {
     expect(last().interrupts).toBe(1);
   });
 
+  test("a secret request an adapter reports is dropped, the turn fails, and nothing is asked", async () => {
+    const { running, report, dropped, items, state, last } = setup();
+    const id = await running();
+    report({
+      type: "request",
+      key: "s",
+      details: { kind: "secret", label: "Package registry token", reason: null },
+    });
+    expect(dropped(id)).toEqual([
+      `Dropped an event of session ${id}: a secret request, which only the server asks`,
+    ]);
+    expect(items(id).some((item) => item.kind === "request")).toBe(false);
+    expect(items(id).at(-1)).toMatchObject({
+      outcome: "failed",
+      error: "The agent asked something the server could not show",
+    });
+    expect(state(id)).toBe("error");
+    expect(last().interrupts).toBe(1);
+  });
+
   test("a project's trust set while a request is open leaves it open, and its answer sets the trust again", async () => {
     const { sending, sessions, projects, requestItems, answer, state, trustOf, last, opened } =
       await undecided();
