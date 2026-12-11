@@ -6,7 +6,6 @@ import { openSettings } from "../shell/overlays";
 import { cx } from "../ui/classes";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
 import { useMachines, useMachinesStore } from "./context";
-import { enterMachine, leaveMachine } from "./memory";
 import { setPickerOpen, usePickerOpen } from "./picker";
 import { requestAddConnection } from "./request";
 import { StateDot } from "./StateDot";
@@ -26,13 +25,6 @@ export function MachinePicker({ className }: { className?: string }) {
   const chosen = machines.find((machine) => machine.id === chosenId);
   if (!chosen) return null;
   const { text, tone } = machineSummary(chosen);
-  const choose = (id: string) => {
-    if (id !== chosenId) {
-      leaveMachine(chosenId);
-      enterMachine(id);
-    }
-    store.desktop.choose(id);
-  };
   return (
     <Menu
       open={open}
@@ -62,7 +54,7 @@ export function MachinePicker({ className }: { className?: string }) {
             aria-label={`Machine: ${machine.name}, ${summary.text}`}
             aria-current={current ? "true" : undefined}
             icon={<StateDot tone={summary.tone} />}
-            onClick={() => choose(machine.id)}
+            onClick={() => store.desktop.choose(machine.id)}
           >
             <span className={cx(current && "font-medium")}>{machine.name}</span>
             <span className="text-muted"> · {summary.text}</span>

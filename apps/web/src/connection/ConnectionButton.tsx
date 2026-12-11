@@ -1,17 +1,23 @@
 import { Button } from "@base-ui/react/button";
 import { Server } from "lucide-react";
+import { useMachines } from "../machines/context";
 import { useConnection } from "../sessions/data";
 import { openSettings } from "../shell/overlays";
 import { cx } from "../ui/classes";
 import { Tooltip } from "../ui/Tooltip";
-import { connectionSummary, toneDot } from "./status";
+import { connectionSummary, machineSummary, toneDot } from "./status";
 
 /**
   The sidebar footer's Connections button. Its icon carries a dot in the colour of the state,
   and its label and tooltip give the state in words. It opens the Connections page.
 */
 export function ConnectionButton() {
-  const { text, tone } = connectionSummary(useConnection());
+  const status = useConnection();
+  const { machines } = useMachines();
+  const off = machines.find(
+    ({ id, active }) => !active && status.source === "server" && id === status.state.machine,
+  );
+  const { text, tone } = off ? machineSummary(off) : connectionSummary(status);
   return (
     <Tooltip content={text} side="top">
       <Button

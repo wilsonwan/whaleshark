@@ -296,7 +296,12 @@ describe("a link over the stand-in ssh to a real server", () => {
 describe("ending ssh", () => {
   const openStuck = async () => {
     setStandIn(bin, { hang: true, ignoreTerm: true });
-    const links = sshLinks({ app: { name: "t", version: "0" }, env, spawn: processes.spawn, log: () => {} });
+    const links = sshLinks({
+      app: { name: "t", version: "0" },
+      env,
+      spawn: processes.spawn,
+      log: () => {},
+    });
     const open = sshCarrier({
       entry: () => entry,
       openssh: () => links.gate.current(),
@@ -327,7 +332,12 @@ describe("ending ssh", () => {
 
   test("an ssh that obeys SIGTERM ends at once, and is not killed after", async () => {
     setStandIn(bin, { hang: true });
-    const links = sshLinks({ app: { name: "t", version: "0" }, env, spawn: processes.spawn, log: () => {} });
+    const links = sshLinks({
+      app: { name: "t", version: "0" },
+      env,
+      spawn: processes.spawn,
+      log: () => {},
+    });
     const open = sshCarrier({
       entry: () => entry,
       openssh: () => links.gate.current(),
@@ -357,7 +367,9 @@ describe("ending ssh", () => {
       ssh.stdout.on("data", (chunk) => { if (String(chunk).includes("WHALESHARK-ATTACH 1 ok")) console.log("ready"); });
       ssh.stderr.on("data", () => {});
     `;
-    const app = nodeSpawn(process.execPath, ["-e", program], { stdio: ["ignore", "pipe", "inherit"] });
+    const app = nodeSpawn(process.execPath, ["-e", program], {
+      stdio: ["ignore", "pipe", "inherit"],
+    });
     await new Promise<void>((resolve, reject) => {
       app.stdout.on("data", (chunk: Buffer) => String(chunk).includes("ready") && resolve());
       app.once("exit", () => reject(new Error("The stand-in app ended early")));

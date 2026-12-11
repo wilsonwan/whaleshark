@@ -12,9 +12,12 @@
   show and Send now runs `default`. It opens the context meter, presses Compact and rejects
   unless a "Compacted the conversation" line shows. It opens the Add project dialog from the
   sidebar, types the path of the smoke run's `smoke-project` folder, adds it, and rejects unless
-  the Projects page then shows a row named `smoke-project`. Last, it opens the Dictation page of
-  the settings window and rejects unless it lists the server's models. The preload fails the run
-  on any content security policy violation, which is the check that none of this caused one.
+  the Projects page then shows a row named `smoke-project`. It opens the Dictation page of the
+  settings window and rejects unless it lists the server's models. Last, it saves a connection,
+  which the run's stand-in `ssh` answers, and rejects unless the machine picker then shows that
+  machine connected, the sidebar shows its directory, and the picker's menu goes back to this
+  computer. The preload fails the run on any content security policy violation, which is the
+  check that none of this caused one.
 */
 
 export interface SmokeChannel {
@@ -396,6 +399,95 @@ export async function checkDictation() {
   );
 }
 
+/** The name and the state the machine picker's button gives, or null while it is missing. */
+export function chosenMachine(root: ParentNode): string | null {
+  const label = root
+    .querySelector('aside[aria-label="Sidebar"] button[aria-label^="Machine: "]')
+    ?.getAttribute("aria-label");
+  return label ? label.slice("Machine: ".length) : null;
+}
+
+/** The names and states the open machine menu lists. */
+export function listedMachines(root: ParentNode): string[] {
+  const items = root.querySelectorAll('[role="menu"] [role="menuitem"][aria-label^="Machine: "]');
+  return [...items].map((item) => item.getAttribute("aria-label")!.slice("Machine: ".length));
+}
+
+export function machineItem(root: ParentNode, name: string): HTMLElement | null {
+  return root.querySelector<HTMLElement>(
+    `[role="menu"] [role="menuitem"][aria-label^="Machine: ${name}, "]`,
+  );
+}
+
+export function buttonWithText(root: ParentNode, text: string): HTMLButtonElement | null {
+  const buttons = root.querySelectorAll<HTMLButtonElement>("button");
+  return [...buttons].find((button) => button.textContent === text) ?? null;
+}
+
+export function fieldLabelled(root: ParentNode, label: string): HTMLInputElement | null {
+  const fields = root.querySelectorAll<HTMLInputElement>("input");
+  return (
+    [...fields].find((field) =>
+      [...(field.labels ?? [])].some((element) => element.textContent === label),
+    ) ?? null
+  );
+}
+
+const smokeMachineName = "Smoke machine";
+
+/** Saves a connection, checks that machine's directory shows, and goes back to this computer. */
+async function checkMachines() {
+  settingsPageButton(document, "Connections")!.click();
+  const addButton = () => {
+    const page = dialogTitled(document, "Connections");
+    return page && buttonWithText(page, "Add a connection…");
+  };
+  await until(() => addButton() !== null, "the Connections page's Add a connection button");
+  addButton()!.click();
+  const dialog = () => dialogTitled(document, "Add a connection");
+  await until(() => dialog() !== null, "the connection dialog");
+  for (const [label, text] of [
+    ["Name", smokeMachineName],
+    ["Host", "127.0.0.1"],
+  ] as const) {
+    const field = fieldLabelled(dialog()!, label);
+    if (!field) throw new Error(`The connection dialog has no ${label} field`);
+    typeInto(field, text);
+  }
+  await until(
+    () => buttonWithText(dialog()!, "Save")?.disabled === false,
+    "the Save button to take the typed connection",
+  );
+  buttonWithText(dialog()!, "Save")!.click();
+  await until(() => dialog() === null, "the connection dialog to close");
+  await until(
+    () => chosenMachine(document) === `${smokeMachineName}, Connected`,
+    () => `the picker to show ${smokeMachineName} connected, not "${chosenMachine(document)}"`,
+    turnTimeoutMs,
+  );
+  await until(
+    () => onlySmokeSessionShown(document) && connectedToMachine(document),
+    "the directory of the machine reached over SSH",
+  );
+  dialogTitled(document, "Connections")!
+    .querySelector<HTMLButtonElement>('button[aria-label="Close"]')!
+    .click();
+  await until(() => dialogTitled(document, "Connections") === null, "the settings window to close");
+  document.body.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "M", ctrlKey: true, shiftKey: true, bubbles: true }),
+  );
+  const both = ["This computer, Connected", `${smokeMachineName}, Connected`];
+  await until(
+    () => listedMachines(document).join() === both.join(),
+    () => `the picker to list both machines, not "${listedMachines(document).join()}"`,
+  );
+  machineItem(document, "This computer")!.click();
+  await until(
+    () => chosenMachine(document) === both[0] && onlySmokeSessionShown(document),
+    () => `this computer's directory again, not that of "${chosenMachine(document)}"`,
+  );
+}
+
 /**
   Types text into a field of the page. The check runs in the preload's isolated world, so the
   page's own handlers see the change as they see typing: an input event on a new value.
@@ -702,4 +794,5 @@ export async function checkShell(channel: SmokeChannel) {
   await checkSession();
   await checkAddProject(channel);
   await checkDictation();
+  await checkMachines();
 }

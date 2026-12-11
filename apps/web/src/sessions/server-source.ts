@@ -304,7 +304,6 @@ export function createServerSource(server: DesktopServer): ServerSource {
   */
   function startOver() {
     const before = { projects, sessions, settings };
-    // The new machine's first connection may have the number of the old one's last.
     connection = undefined;
     cursor = undefined;
     machines = new Map();

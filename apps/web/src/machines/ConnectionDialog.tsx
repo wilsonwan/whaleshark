@@ -1,5 +1,4 @@
 import { useId, useState, type ReactNode } from "react";
-import { useConnection } from "../sessions/data";
 import { Button } from "../ui/Button";
 import { Dialog, DialogClose } from "../ui/Dialog";
 import { Input } from "../ui/Input";
@@ -7,7 +6,6 @@ import { Switch } from "../ui/Switch";
 import { checkDraft, type EntryDraft, type FieldErrors } from "./fields";
 import { useMachinesStore } from "./context";
 import type { EntryField, MachineSummary } from "./interface";
-import { leaveMachine } from "./memory";
 
 const fromConfiguration = "From your SSH configuration";
 
@@ -73,7 +71,6 @@ export function ConnectionDialog({
   onClose: () => void;
 }) {
   const store = useMachinesStore();
-  const status = useConnection();
   const [draft, setDraft] = useState(() => draftOf(machine));
   const [touched, setTouched] = useState<ReadonlySet<EntryField>>(new Set());
   const [refused, setRefused] = useState<FieldErrors & { form?: string }>({});
@@ -97,9 +94,6 @@ export function ConnectionDialog({
   const save = async () => {
     if (!store || !entry || saving) return;
     setSaving(true);
-    const from = status.source === "server" ? status.state.machine : undefined;
-    // A new connection becomes the chosen machine, which closes the open conversation.
-    if (!machine && from) leaveMachine(from);
     const result = await store.desktop.save(entry);
     setSaving(false);
     if (result.ok) {

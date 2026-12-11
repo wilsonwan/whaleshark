@@ -191,7 +191,7 @@ export function ConnectionsPage() {
           name: machine.name,
           ...(machine.kind === "ssh" ? { entry: machine } : {}),
           active: machine.active,
-          ...(machine.id === chosen
+          ...(machine.id === chosen && machine.active
             ? chosenRow
             : { state: machine.state, summary: machineSummary(machine), serverName: null }),
         }))

@@ -2,7 +2,12 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { FakeSocket } from "../fake-socket";
-import { ServerConnection, connectionNumbers, sshBackoff, type ServerEvent } from "../server-connection";
+import {
+  ServerConnection,
+  connectionNumbers,
+  sshBackoff,
+  type ServerEvent,
+} from "../server-connection";
 import type { ConnectionState } from "../server-state";
 import type { MachineEntry } from "./entry";
 import { MachineRegistry, saveFailedMessage } from "./machines";

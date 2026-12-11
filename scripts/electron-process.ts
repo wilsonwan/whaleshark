@@ -4,13 +4,13 @@ import { fileURLToPath } from "node:url";
 
 export async function runElectron(
   args: string[],
-  options: { headless?: boolean; timeoutMs?: number } = {},
+  options: { headless?: boolean; timeoutMs?: number; env?: NodeJS.ProcessEnv } = {},
 ): Promise<number> {
   const desktop = new URL("../apps/desktop/", import.meta.url);
   const electron: string = createRequire(new URL("package.json", desktop))("electron");
   const electronArgs = [fileURLToPath(desktop), ...args];
   const group = options.timeoutMs !== undefined && process.platform !== "win32";
-  const env = { ...process.env };
+  const env = { ...(options.env ?? process.env) };
   delete env.ELECTRON_RUN_AS_NODE;
   const child = spawn(
     options.headless ? "xvfb-run" : electron,

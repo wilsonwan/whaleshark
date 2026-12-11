@@ -96,7 +96,9 @@ async function startSshServer(options: {
     });
   });
   const port = await new Promise<number>((resolve) => {
-    server.listen(0, options.address ?? "127.0.0.1", () => resolve((server.address() as { port: number }).port));
+    server.listen(0, options.address ?? "127.0.0.1", () =>
+      resolve((server.address() as { port: number }).port),
+    );
   });
   return {
     port,

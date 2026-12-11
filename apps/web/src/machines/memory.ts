@@ -1,47 +1,47 @@
-import { currentView, getHistory, showView } from "../history/history";
+import { currentView, getHistory, showView, subscribeHistory } from "../history/history";
 import type { SessionSource } from "../sessions/data";
 
-/*
-  The conversation last open on each machine, kept in memory for the life of the app. A
-  conversation is closed when the machine changes, since the new machine has none of its
-  sessions, and comes back when that machine is chosen again.
-*/
-
 const lastOpen = new Map<string, string>();
-let pending: { machine: string; session: string } | null = null;
-
-/** Remembers the conversation open now as the machine's last, or that there is none. */
-export function leaveMachine(machine: string) {
-  const view = currentView(getHistory());
-  if (view.kind === "session") lastOpen.set(machine, view.id);
-  else lastOpen.delete(machine);
-}
-
-/** Notes that the machine's last conversation is to come back once its directory arrives. */
-export function enterMachine(machine: string) {
-  const session = lastOpen.get(machine);
-  pending = session === undefined ? null : { machine, session };
-}
 
 /**
-  Opens the conversation noted by `enterMachine`, once the source holds its machine's directory.
-  It opens only where the person has not gone on to something else, and only if the session
-  is still there.
+  Remembers the conversation open on each machine for the life of the app, and opens it again
+  when the source comes back to that machine, unless the person has gone on to another view or
+  the session is gone. Returns what ends this.
 */
-export function reopenRemembered(source: SessionSource) {
-  const status = source.getConnection();
-  if (!pending || status.source !== "server" || !status.live) return;
-  if (status.state.machine !== pending.machine) return;
-  const { session } = pending;
-  pending = null;
-  if (currentView(getHistory()).kind !== "new") return;
-  if (source.getState()?.sessions.some((candidate) => candidate.id === session)) {
-    showView({ kind: "session", id: session });
-  }
+export function keepConversations(source: SessionSource): () => void {
+  let machine: string | undefined;
+  let reopen: string | undefined;
+  const machineOf = () => {
+    const status = source.getConnection();
+    return status.source === "server" ? status.state.machine : undefined;
+  };
+  const record = () => {
+    const current = machineOf();
+    if (current === undefined || !source.getState()) return;
+    const view = currentView(getHistory());
+    if (view.kind === "session") lastOpen.set(current, view.id);
+    else lastOpen.delete(current);
+  };
+  const follow = () => {
+    const current = machineOf();
+    if (current !== machine) {
+      reopen = machine !== undefined && current !== undefined ? lastOpen.get(current) : undefined;
+      machine = current;
+    }
+    const sessions = source.getState()?.sessions;
+    if (reopen === undefined || !sessions) return;
+    const id = reopen;
+    reopen = undefined;
+    if (currentView(getHistory()).kind !== "new") return;
+    if (sessions.some((session) => session.id === id)) showView({ kind: "session", id });
+  };
+  follow();
+  const ends = [subscribeHistory(record), source.subscribeConnection(follow)];
+  return () => {
+    for (const end of ends) end();
+  };
 }
 
-/** For tests: forgets every machine's conversation. */
 export function resetMachineMemory() {
   lastOpen.clear();
-  pending = null;
 }

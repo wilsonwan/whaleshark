@@ -193,6 +193,23 @@ describe("a connection's actions", () => {
     expect(machines.mocks.connect).toHaveBeenCalledExactlyOnceWith(forgeId);
   });
 
+  test("says the chosen machine is not connected once it is disconnected", async () => {
+    const notConnected = sshState(forgeId, {
+      state: "unavailable",
+      message: "Not connected.",
+      connectedBefore: false,
+    });
+    const { user, fake } = await renderDesktop([
+      localSummary(),
+      sshSummary(forgeId, "Forge", notConnected, { active: false }),
+    ]);
+    act(() => fake.setState(notConnected));
+    expect(screen.getByRole("button", { name: "Connections: Not connected" })).toBeTruthy();
+    const forge = row(await openPage(user), "Forge");
+    expect(forge.getByText("Not connected")).toBeTruthy();
+    expect(forge.queryByText("Cannot reach the server")).toBeNull();
+  });
+
   test("Disconnect, for a connection the app keeps a link to", async () => {
     const { user, machines } = await renderDesktop();
     const forge = row(await openPage(user), "Forge");

@@ -1,7 +1,6 @@
 import type { ChildProcess } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { ClientConnection } from "@whaleshark/protocol";
 import { afterAll, afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { connectionNumbers, ServerConnection } from "../apps/desktop/src/server-connection";
 import { socketCarrier } from "../apps/desktop/src/socket-carrier";
@@ -21,6 +20,7 @@ import {
   serverMain,
   trackedSpawn,
 } from "../apps/desktop/src/ssh/test-support";
+import { terminalsSocketName } from "../apps/server/src/terminals/host-protocol";
 import { startHost } from "../apps/server/src/terminals/test-terminals";
 import {
   connectProtocolClient,
@@ -31,6 +31,7 @@ import {
   type ProtocolClient,
 } from "../apps/server/src/test-support";
 import type { TimelineItem } from "../apps/web/src/timeline/model";
+import { ClientConnection } from "../packages/protocol/src/index";
 import { connectPage, live, status, until } from "./desktop-support";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 });
@@ -103,7 +104,12 @@ function startApp(local: Machine, remote: Machine) {
   const nextConnection = connectionNumbers();
   const socket = join(local.dataDir, "server.sock");
   registry = new MachineRegistry({
-    local: new ServerConnection({ app, socket, openCarrier: socketCarrier(socket), nextConnection }),
+    local: new ServerConnection({
+      app,
+      socket,
+      openCarrier: socketCarrier(socket),
+      nextConnection,
+    }),
     store,
     ...sshLinks({ app, env, spawn: processes.spawn, log: () => {}, nextConnection }),
   });
@@ -156,10 +162,12 @@ test("with a conversation open, the page holds what happened while the link was 
   });
   await until(() => reloads === 1, "the conversation's first page");
 
+  setStandIn(bin, { stderr: "connect: Connection refused\n", exit: 255 });
   processes.childOf(standInLinks(bin).at(-1)!.pid).kill("SIGKILL");
-  await until(() => machines.list()[1]!.state.state !== "connected" || !status(page).live, "a drop");
+  await until(() => status(page).state.state === "unavailable", "the link to be down");
   await there.client.call("sessions.send", { session: session.id, text: "said while away" });
   await there.client.call("projects.rename", { id: there.project, name: "renamed while away" });
+  reachOverSsh(there);
 
   await live(page, first);
   await until(() => JSON.stringify(items).includes("said while away"), "the missed message");
@@ -171,6 +179,7 @@ test("a terminal's data frames pass the link unchanged in both directions", asyn
   const there = await startMachine("there");
   reachOverSsh(there);
   host = startHost(there.dataDir, { PATH: process.env.PATH, HOME: there.home });
+  await until(() => existsSync(join(there.dataDir, terminalsSocketName)), "the terminal host");
   const output: Buffer[] = [];
   let client!: ClientConnection;
   const carrier = sshCarrier({

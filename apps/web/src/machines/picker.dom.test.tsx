@@ -2,8 +2,10 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
 import type { Entity } from "@whaleshark/protocol";
 import { commands } from "../commands/registry";
+import { getDraft, resetDrafts, setDraft } from "../composer/drafts";
 import type { Desktop } from "../desktop/desktop";
 import type { ServerState } from "../desktop/server";
+import { getCommitDraft, resetCommitDrafts, setCommitDraft } from "../git/drafts";
 import { currentView, getHistory, showView } from "../history/history";
 import { getLayout, toggleSidebar } from "../layout/layout";
 import { createMockSource } from "../sessions/mock";
@@ -51,6 +53,8 @@ const hostKeyChanged = sshState(forgeId, {
 beforeEach(() => {
   resetMachineMemory();
   resetOverlays();
+  resetDrafts();
+  resetCommitDrafts();
   setPickerOpen(false);
 });
 
@@ -304,6 +308,64 @@ describe("choosing a machine", () => {
     });
     await flush();
     expect(currentView(getHistory())).toEqual({ kind: "session", id: "s2" });
+  });
+
+  test("opens the conversation again when the app itself goes back to the machine", async () => {
+    const { fake } = await renderDesktop({ sessions: ["s1", "s2"] });
+    act(() => showView({ kind: "session", id: "s2" }));
+    act(() => fake.setState(hostKeyChanged));
+    expect(currentView(getHistory())).toEqual({ kind: "new" });
+    act(() => fake.setState(connectedState(2)));
+    await act(async () => {
+      fake.subscribed(2, {
+        epoch: "e2",
+        seq: 1,
+        reset: true,
+        entities: [machineEntity("this", 1), project, sessionOf("s2")] as Entity[],
+      });
+    });
+    await flush();
+    expect(currentView(getHistory())).toEqual({ kind: "session", id: "s2" });
+  });
+
+  test("keeps what was typed in a machine's sessions, until that machine has the session no more", async () => {
+    const harness = await renderDesktop({ sessions: ["s1", "s2"] });
+    setDraft("s1", "half a message");
+    setCommitDraft("s1", "half a commit");
+    setDraft("s2", "another");
+    setCommitDraft("s2", "another commit");
+    const { fake } = harness;
+    const forgeConnected = sshState(forgeId, {
+      state: "connected",
+      connection: 2,
+      server: { name: "whaleshark-server", version: "0.0.0" },
+      protocol: 1,
+      features: [],
+    });
+    act(() => fake.setState(forgeConnected));
+    await act(async () => {
+      fake.subscribed(2, {
+        epoch: "f1",
+        seq: 1,
+        reset: true,
+        entities: [machineEntity("forge", 1)] as Entity[],
+      });
+    });
+    await flush();
+    expect([getDraft("s1"), getCommitDraft("s1")]).toEqual(["half a message", "half a commit"]);
+    expect([getDraft("s2"), getCommitDraft("s2")]).toEqual(["another", "another commit"]);
+    act(() => fake.setState(connectedState(3)));
+    await act(async () => {
+      fake.subscribed(3, {
+        epoch: "e2",
+        seq: 1,
+        reset: true,
+        entities: [machineEntity("this", 1), project, sessionOf("s1")] as Entity[],
+      });
+    });
+    await flush();
+    expect([getDraft("s1"), getCommitDraft("s1")]).toEqual(["half a message", "half a commit"]);
+    expect([getDraft("s2"), getCommitDraft("s2")]).toEqual(["", ""]);
   });
 
   test("opens no conversation when the machine was left with none open", async () => {
