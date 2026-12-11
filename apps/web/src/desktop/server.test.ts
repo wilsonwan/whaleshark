@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from "vite-plus/test";
 import { readDesktop } from "./desktop";
-import { readServer, unreadableState, type ServerEventMessage } from "./server";
+import { maxErrorTextLength, readServer, unreadableState, type ServerEventMessage } from "./server";
 
 const socket = "~/.whaleshark/server.sock";
 
@@ -140,6 +140,21 @@ describe("reading the server part", () => {
       raw.request.mockResolvedValueOnce({ outcome: "failure", reason });
       expect(await server.request("ping", {})).toEqual({ outcome: "failure", reason });
     }
+  });
+
+  test("cuts a server error's message and code to the limit", async () => {
+    const { raw } = rawServer();
+    const server = readServer(raw)!;
+    const long = "é".repeat(maxErrorTextLength + 50);
+    raw.request.mockResolvedValueOnce({ outcome: "error", code: long, message: long });
+    expect(await server.request("ping", {})).toEqual({
+      outcome: "error",
+      code: "é".repeat(maxErrorTextLength),
+      message: "é".repeat(maxErrorTextLength),
+    });
+    const exact = "x".repeat(maxErrorTextLength);
+    raw.request.mockResolvedValueOnce({ outcome: "error", code: "e", message: exact });
+    expect(await server.request("ping", {})).toMatchObject({ message: exact });
   });
 
   test("checks events against the event table, ignores an unknown name, and reports a malformed one", () => {

@@ -8,10 +8,13 @@ import {
 } from "../timeline/model";
 import { closeRecord, type Answer, type ClosedRecord, type Request } from "../requests/model";
 import type {
+  Agent,
   ConnectionStatus,
   SessionSource,
   SourceChange,
   SourceState,
+  StartOutcome,
+  StartRequest,
   TimelineListener,
 } from "./data";
 import { mockAgent, type MockAgent, type ReplyContext } from "./mock-agent";
@@ -99,7 +102,42 @@ export interface MockSource extends SessionSource {
 export interface MockOptions {
   /** The agent that answers messages. The scripted mock agent unless a test gives its own. */
   agent?: MockAgent;
+  /** The agents a session can be started with. The sample agents unless a test gives its own. */
+  agents?: readonly Agent[];
 }
+
+/** One agent that can run and one in each other state, each not ready with its message. */
+export const sampleAgents: readonly Agent[] = [
+  { id: "sample-ready", name: "Sample agent", state: "ready", version: "1.0.0", message: null },
+  {
+    id: "sample-missing",
+    name: "Sample agent, not installed",
+    state: "missing",
+    version: null,
+    message: "The sample agent is not installed. Install it, then try again.",
+  },
+  {
+    id: "sample-outdated",
+    name: "Sample agent, out of date",
+    state: "outdated",
+    version: "0.1.0",
+    message: "The sample agent is too old. Update it, then try again.",
+  },
+  {
+    id: "sample-signed-out",
+    name: "Sample agent, signed out",
+    state: "signed-out",
+    version: "1.0.0",
+    message: "No one is signed in to the sample agent. Sign in, then try again.",
+  },
+  {
+    id: "sample-unknown",
+    name: "Sample agent, state unknown",
+    state: "unknown",
+    version: null,
+    message: "The sample agent's state could not be checked. Try again in a moment.",
+  },
+];
 
 /** The folder tree of a sample set that gives none: an empty home folder. */
 export function emptyFolderTree(): FolderTree {
@@ -155,6 +193,7 @@ interface Player {
 
 export function createMockSource(sample: SampleSet, options: MockOptions = {}): MockSource {
   const agent = options.agent ?? mockAgent;
+  const agents = options.agents ?? sampleAgents;
   let state: SourceState = { projects: [...sample.projects], sessions: [...sample.sessions] };
   const listeners = new Set<(change: SourceChange) => void>();
   const timelines = new Map<string, StoredTimeline>();
@@ -164,6 +203,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   let sent = 0;
   /** The number of projects added so far, which keeps their ids apart. */
   let added = 0;
+  /** The number of sessions started so far, which keeps their ids apart. */
+  let started = 0;
   const folders = mockFolders(
     sample.folders ?? emptyFolderTree(),
     (realPath) => state.projects.find((project) => project.path === realPath)?.id,
@@ -371,6 +412,41 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return done;
   }
 
+  function startSession({ project, agent: agentId, text }: StartRequest): Promise<StartOutcome> {
+    const notStarted = (message: string, code: string): Promise<StartOutcome> =>
+      Promise.resolve({ outcome: "not-started", failure: { message, code } });
+    if (!state.projects.some((candidate) => candidate.id === project)) {
+      return notStarted(`No project has the id ${JSON.stringify(project)}`, errorCode.notFound);
+    }
+    const chosen = agents.find((candidate) => candidate.id === agentId);
+    if (chosen?.state !== "ready") {
+      return notStarted(
+        chosen?.message ?? `No agent has the id ${JSON.stringify(agentId)}`,
+        errorCode.agentUnavailable,
+      );
+    }
+    let id: string;
+    do id = `started-${++started}`;
+    while (find(id));
+    publish({
+      sessions: [
+        {
+          id,
+          project,
+          title: "",
+          state: "idle",
+          unread: false,
+          pinnedAt: null,
+          snoozedUntil: null,
+          archivedAt: null,
+          lastActivity: Date.now(),
+        },
+      ],
+    });
+    void send(id, text);
+    return Promise.resolve({ outcome: "started", session: id });
+  }
+
   function stop(session: string): Promise<Outcome<void>> {
     const entry = find(session);
     if (!entry || (entry.state !== "working" && entry.state !== "needs-you")) return done;
@@ -513,6 +589,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         publish({ projects: [{ ...project, name: checked.name }] });
       return Promise.resolve(ok(undefined));
     },
+    listAgents: () => Promise.resolve(ok(agents)),
+    startSession,
     put: ({ projects = [], sessions = [] }) => publish({ projects, sessions }),
     remove: ({ projects = [], sessions = [] }) => {
       for (const session of sessions) players.get(session)?.stop();

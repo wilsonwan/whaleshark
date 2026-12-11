@@ -9,7 +9,7 @@ import type { ServerState } from "../desktop/server";
 import type { Answer } from "../requests/model";
 import type { TimelineItem, TimelinePage } from "../timeline/model";
 import type { Project, Session } from "./model";
-import type { FolderListing, ListFolderParams, Outcome } from "./project-actions";
+import type { Failure, FolderListing, ListFolderParams, Outcome } from "./project-actions";
 
 /*
   The one data interface the UI reads projects, sessions and timelines through. A source fills
@@ -54,6 +54,35 @@ export interface TimelineListener {
   /** Everything held before is stale: start over from this page, the newest. */
   reload: (page: TimelinePage) => void;
 }
+
+/** `unknown` stands for any state this app does not know. Only `ready` can run. */
+export type AgentState = "ready" | "missing" | "outdated" | "signed-out" | "unknown";
+
+/** An agent a session can be started with, as `agents.list` gives it. */
+export interface Agent {
+  id: string;
+  name: string;
+  state: AgentState;
+  version: string | null;
+  /** For any state but `ready`, what is wrong and what the user can do. */
+  message: string | null;
+}
+
+export interface StartRequest {
+  project: string;
+  agent: string;
+  /** The first message, already trimmed. */
+  text: string;
+}
+
+/**
+  How a start ended. `not-started` created no session. `not-sent` created the session but its
+  first message was not sent.
+*/
+export type StartOutcome =
+  | { outcome: "started"; session: string }
+  | { outcome: "not-started"; failure: Failure }
+  | { outcome: "not-sent"; session: string; failure: Failure };
 
 export interface SessionSource {
   /** The current projects and sessions, or undefined while the source has delivered nothing. */
@@ -114,6 +143,15 @@ export interface SessionSource {
   addProject: (path: string) => Promise<Outcome<Project>>;
   /** Changes a project's name. */
   renameProject: (id: string, name: string) => Promise<Outcome<void>>;
+
+  /*
+    The session start actions. Neither changes the source's sessions itself: the new session
+    reaches the UI through a change, as every change does.
+  */
+  /** The agents a session can be started with, in the source's order. */
+  listAgents: () => Promise<Outcome<readonly Agent[]>>;
+  /** Starts a session in a project with an agent, and sends the first message. */
+  startSession: (request: StartRequest) => Promise<StartOutcome>;
 }
 
 const SourceContext = createContext<SessionSource | null>(null);
