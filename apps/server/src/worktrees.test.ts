@@ -676,17 +676,17 @@ describe("creating a worktree", () => {
   });
 
   test("a base without the project's folder, or with a link there, is refused and nothing is left", async () => {
-    write(repo, "elsewhere/keep.txt", "keep\n");
+    write(repo, "elsewhere/web/keep.txt", "keep\n");
     symlinkSync("elsewhere", join(repo, "app"));
     commitAll(env, repo, "a link in the folder's place");
     git(env, repo, "branch", "linked");
     git(env, repo, "branch", "without", "HEAD~1");
     rmSync(join(repo, "app"));
-    write(repo, "app/main.ts", "export {};\n");
+    write(repo, "app/web/main.ts", "export {};\n");
     commitAll(env, repo, "app");
     const before = branches();
     const scene = open();
-    const project = scene.add(join(repo, "app"));
+    const project = scene.add(join(repo, "app", "web"));
     for (const branch of ["without", "linked"]) {
       expect(await failure(create(scene, { project, base: { kind: "local", branch } }))).toEqual({
         code: errorCode.notFound,
@@ -1477,6 +1477,28 @@ describe("rolling back a planned worktree", () => {
       commit: head(repo),
     });
     expect(branches()).toEqual(["main"]);
+  });
+
+  test("a worktree whose .git file is damaged loses Git's record and its branch, and its files stay", async () => {
+    const scene = open();
+    const made = await create(scene, { hint: "damaged" });
+    writeFileSync(join(made.folder, ".git"), "garbage\n");
+    await scene.worktrees.rollBack(scene.project, planOf(made));
+    expect(worktreeList()).toEqual([repo]);
+    expect(branches()).toEqual(["main"]);
+    expect(readFileSync(join(made.folder, "a.txt"), "utf8")).toBe("one\n");
+  });
+
+  test("a branch checked out in another worktree is kept", async () => {
+    const scene = open();
+    const made = await create(scene, { hint: "shared" });
+    const other = join(root, "other-worktree");
+    git(env, made.folder, "checkout", "-q", "--detach");
+    git(env, repo, "worktree", "add", "-q", other, made.branch);
+    await scene.worktrees.rollBack(scene.project, planOf(made));
+    expect(existsSync(made.folder)).toBe(false);
+    expect(head(other)).toBe(made.commit);
+    expect(branches()).toEqual(["main", made.branch]);
   });
 
   test("a branch that moved on is kept, and the folder still goes", async () => {

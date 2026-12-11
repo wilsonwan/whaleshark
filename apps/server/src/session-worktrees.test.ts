@@ -1462,10 +1462,9 @@ describe("messages sent one after the other", () => {
       scene.call("sessions.send", { session: id, text, delivery: "queue" }),
     );
     const refused = failure(scene.call("sessions.send", { session: id, text: "refused" }));
-    await Promise.all(sending);
-    expect((await refused).code).toBe(errorCode.sessionBusy);
     const last = scene.call("sessions.send", { session: id, text: "last", delivery: "queue" });
-    await last;
+    await Promise.all([...sending, last]);
+    expect((await refused).code).toBe(errorCode.sessionBusy);
     const { entries } = await scene.call("sessions.queue", { session: id });
     expect(entries.map((entry) => entry.text)).toEqual([...texts, "last"]);
   });
