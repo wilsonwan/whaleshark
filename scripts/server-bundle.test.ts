@@ -94,6 +94,7 @@ describe("the modules only tests use", () => {
   const entries: BuiltFile[] = [
     { fileName: "main.js", type: "chunk", isEntry: true, moduleIds: [`${src}/main.ts`] },
     { fileName: "engine-program.js", type: "chunk", isEntry: true, moduleIds: [] },
+    { fileName: "host-main.js", type: "chunk", isEntry: true, moduleIds: [] },
   ];
 
   test("the build fails when an output holds one", () => {
@@ -127,6 +128,7 @@ describe("the built server", () => {
     const names = readdirSync(lib);
     expect(names).toContain("main.js");
     expect(names).toContain("engine-program.js");
+    expect(names).toContain("host-main.js");
     expect(names.every((name) => name.endsWith(".js"))).toBe(true);
     const code = names.map((name) => readFileSync(join(lib, name), "utf8")).join("\n");
     expect(code).toContain("The fake speech backend is not part of the server bundle");
@@ -357,8 +359,13 @@ describe("building the whole bundle", () => {
     expect(readdirSync(join(outDir, "node_modules")).sort()).toEqual([
       "@koromix",
       "@transcribe-cpp",
+      "@xterm",
       "koffi",
+      "node-pty",
       "transcribe-cpp",
+    ]);
+    expect(readdirSync(join(outDir, "node_modules", "node-pty", "prebuilds"))).toEqual([
+      "linux-x64",
     ]);
   }, 60_000);
 

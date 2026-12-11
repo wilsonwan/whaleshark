@@ -32,6 +32,7 @@ export const fakeAdapter: AgentAdapter = {
   name: fakeAuthor,
   permissionModes: fakeModes.map((mode) => ({ mode, enforcedBy: "agent" })),
   capabilities: { steer: true },
+  tools: "http",
   check: async () => ({ state: "ready", version: null }),
   async open({
     sessionId,
@@ -39,6 +40,7 @@ export const fakeAdapter: AgentAdapter = {
     mode,
     trusted,
     reference,
+    tools,
     report,
     drop,
     rawLog,
@@ -96,6 +98,9 @@ export const fakeAdapter: AgentAdapter = {
         report({ type: "exited", ...exit });
       },
     });
+    if (tools !== undefined) {
+      agent.write(`${JSON.stringify({ type: "tools", url: tools.url, token: tools.token })}\n`);
+    }
     return {
       startTurn: (text) => agent.write(`${JSON.stringify({ type: "turn", text })}\n`),
       interrupt: () => agent.write(`${JSON.stringify({ type: "interrupt" })}\n`),

@@ -131,3 +131,93 @@ export const filesReadResultSchema = z
   });
 
 export type FilesReadResult = z.output<typeof filesReadResultSchema>;
+
+/** In characters. */
+export const maxSearchQueryLength = 1000;
+export const maxSearchLines = 2000;
+export const maxSearchLinesPerFile = 100;
+export const maxSearchFiles = 500;
+/** Measured on the `files` of a result encoded as JSON. */
+export const maxSearchBytes = 8 * 1024 * 1024;
+/** The most characters of a line's text a result holds, counted as code points. */
+export const maxSearchLineLength = 400;
+/** How many characters before the first match a cut line keeps, when the match is that far in. */
+export const searchContextBefore = 100;
+
+export const searchCuts = ["none", "start", "end", "both"] as const;
+
+export const filesSearchParamsSchema = z.object({
+  target: gitTargetSchema,
+  query: boundedText(maxSearchQueryLength).refine(
+    (query) => !["\u0000", "\n", "\r"].some((forbidden) => query.includes(forbidden)),
+    "expected a query with no NUL and no line end",
+  ),
+  /** True for a regular expression in Git's extended syntax. A literal search when absent. */
+  regex: z.boolean().optional(),
+  /** Case is ignored when absent. */
+  caseSensitive: z.boolean().optional(),
+  /** The folder to search in. The working folder itself when absent. */
+  path: gitPathSchema.optional(),
+});
+
+const maxSearchLineUnits = maxSearchLineLength * 2;
+
+const searchTextSchema = z
+  .string()
+  .max(maxSearchLineUnits)
+  .refine((text) => Array.from(text).length <= maxSearchLineLength, {
+    message: `expected at most ${maxSearchLineLength} characters`,
+  });
+
+export const searchLineSchema = z
+  .object({
+    line: safeCount().min(1),
+    /** The line, or the part of it that holds its first match. */
+    text: searchTextSchema,
+    /** Which ends of the full line `text` leaves out. */
+    cut: z.enum(searchCuts),
+    /** Where the first match starts in `text`, in UTF-16 code units from 0. */
+    column: safeCount(),
+    /**
+     * The first match's length in UTF-16 code units, clipped at the end of `text`. Null for a
+     * regular expression.
+     */
+    length: safeCount().nullable(),
+  })
+  .refine((line) => line.column <= line.text.length, {
+    path: ["column"],
+    message: "expected a column inside the text",
+  })
+  .refine((line) => line.length === null || line.column + line.length <= line.text.length, {
+    path: ["length"],
+    message: "expected a match inside the text",
+  });
+
+export type SearchLine = z.output<typeof searchLineSchema>;
+
+export const searchFileSchema = z.object({
+  path: gitPathSchema,
+  /** In line order. */
+  lines: z.array(searchLineSchema).min(1).max(maxSearchLinesPerFile),
+  /** How many more matching lines Git reported in the file, beyond `lines`. */
+  more: safeCount(),
+});
+
+export type SearchFile = z.output<typeof searchFileSchema>;
+
+export const filesSearchResultSchema = z
+  .object({
+    /** In byte order of their paths, as Git gives them. */
+    files: z.array(searchFileSchema).max(maxSearchFiles),
+    /** False when the search stopped at a limit, so that more matches may exist. */
+    complete: z.boolean(),
+    /** Matching lines left out because their file's name or the line is not valid UTF-8. */
+    skipped: safeCount(),
+  })
+  .refine(
+    (result) =>
+      result.files.reduce((total, file) => total + file.lines.length, 0) <= maxSearchLines,
+    { path: ["files"], message: `expected at most ${maxSearchLines} lines in all` },
+  );
+
+export type FilesSearchResult = z.output<typeof filesSearchResultSchema>;

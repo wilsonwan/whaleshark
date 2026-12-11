@@ -2,6 +2,7 @@ import {
   byeReason,
   compatible,
   describeIssue,
+  encodeDataFrame,
   encodeMessage,
   errorCode,
   featuresInUse,
@@ -53,6 +54,24 @@ function encodeEvent<N extends EventName>(name: N, data: EventData<N>): Uint8Arr
   return bytes;
 }
 
+/** The data transfers of one connection, by the numbers its client chose. */
+export interface Transfers {
+  /**
+   * Opens a transfer. Returns false when the connection has one open by this number, or is
+   * closed. `ended` runs if the connection closes while the transfer is open.
+   */
+  open(transfer: number, ended: () => void): boolean;
+  /** Closes a transfer without running its `ended`. */
+  close(transfer: number): void;
+  /** Writes one data frame of an open transfer, while the connection is open. */
+  write(transfer: number, data: Uint8Array): void;
+  /** The bytes written to the connection and not yet sent. */
+  unsentBytes(): number;
+}
+
+/** The most data frames from a client on an open transfer that are logged one by one. */
+export const loggedStrayFrames = 10;
+
 /** Where a connection writes, and how it closes, so that its logic runs without a socket. */
 export interface ConnectionIo {
   write(bytes: Uint8Array): void;
@@ -100,7 +119,7 @@ export class ServerConnection {
   #log: (line: string) => void;
   #clock: Clock;
   #hello: Hello;
-  #reader = new MessageReader();
+  #reader = new MessageReader({ onData: (transfer) => this.#strayData(transfer) });
   #state: "new" | "hello" | "open" | "closed" = "new";
   #peer: Hello | undefined;
   #features: string[] = [];
@@ -110,6 +129,23 @@ export class ServerConnection {
   #escalate: (error: unknown) => void;
   /** The connection's subscription to each stream. */
   #subscriptions = new Map<string, { unsubscribe: () => void }>();
+  #transfers = new Map<number, () => void>();
+  #strayFrames = 0;
+  readonly #transferPort: Transfers = {
+    open: (transfer, ended) => {
+      if (this.#state === "closed" || this.#transfers.has(transfer)) return false;
+      this.#transfers.set(transfer, ended);
+      return true;
+    },
+    close: (transfer) => {
+      this.#transfers.delete(transfer);
+    },
+    write: (transfer, data) => {
+      if (this.#state !== "open" || !this.#transfers.has(transfer)) return;
+      this.#write(encodeDataFrame(transfer, data));
+    },
+    unsentBytes: () => (this.#state === "closed" ? 0 : this.#io.unsentBytes()),
+  };
 
   constructor(options: ConnectionOptions) {
     this.#io = options.io;
@@ -275,6 +311,7 @@ export class ServerConnection {
     }
     // The subscriptions this call starts. They are ended if its reply cannot be sent.
     const started: { stream: string; entry: { unsubscribe: () => void } }[] = [];
+    const afterReply: (() => void)[] = [];
     const abandon = () => {
       for (const { stream, entry } of started) this.#unsubscribe(stream, entry);
     };
@@ -290,6 +327,8 @@ export class ServerConnection {
         if (entry) this.#unsubscribe(stream, entry);
       },
       subscriptions: () => this.subscriptions,
+      transfers: this.#transferPort,
+      afterReply: (callback) => afterReply.push(callback),
     };
     const failed = (error?: unknown) => {
       abandon();
@@ -322,13 +361,22 @@ export class ServerConnection {
       return failed(error);
     }
     if (result instanceof Promise) {
-      result.then((value: unknown) => this.#replyResult(id, value, failed, tooLarge), failed);
+      result.then(
+        (value: unknown) => this.#replyResult(id, value, failed, tooLarge, afterReply),
+        failed,
+      );
     } else {
-      this.#replyResult(id, result, failed, tooLarge);
+      this.#replyResult(id, result, failed, tooLarge, afterReply);
     }
   }
 
-  #replyResult(id: number, result: unknown, failed: () => void, tooLarge: () => void): void {
+  #replyResult(
+    id: number,
+    result: unknown,
+    failed: () => void,
+    tooLarge: () => void,
+    afterReply: readonly (() => void)[],
+  ): void {
     if (this.#state !== "open") return;
     let bytes: Uint8Array;
     try {
@@ -338,7 +386,17 @@ export class ServerConnection {
       // failed method.
       return error instanceof RangeError ? tooLarge() : failed();
     }
-    this.#write(bytes);
+    if (!this.#write(bytes)) return;
+    for (const callback of afterReply) callback();
+  }
+
+  #strayData(transfer: number): void {
+    if (!this.#transfers.has(transfer)) return;
+    if (++this.#strayFrames <= loggedStrayFrames) {
+      this.#log(
+        `Skipped a data frame from the client on its transfer ${transfer}${this.#peerText()}`,
+      );
+    }
   }
 
   #subscribe(stream: string, entry: { unsubscribe: () => void }): void {
@@ -451,8 +509,16 @@ export class ServerConnection {
   }
 
   #closed(): void {
+    if (this.#state !== "closed" && this.#strayFrames > loggedStrayFrames) {
+      this.#log(
+        `Skipped ${this.#strayFrames - loggedStrayFrames} more data frames from the client on its transfers${this.#peerText()}`,
+      );
+    }
     this.#state = "closed";
     this.#clock.clearTimeout(this.#helloTimer);
+    const transfers = [...this.#transfers.values()];
+    this.#transfers.clear();
+    for (const ended of transfers) ended();
     const subscriptions = [...this.#subscriptions.values()];
     this.#subscriptions.clear();
     for (const subscription of subscriptions) subscription.unsubscribe();

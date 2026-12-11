@@ -6,6 +6,7 @@ import {
   directorySubscribeResultSchema,
   entityKinds,
   entityListSchema,
+  maxHoldReasonLength,
   maxRequestKindLength,
 } from "./directory.ts";
 import { eventExamples, methodExamples } from "./examples.ts";
@@ -209,5 +210,55 @@ describe("directory.subscribe result and directory.changed", () => {
       delete result[field];
       expect(directorySubscribeResultSchema.safeParse(result).success, field).toBe(false);
     }
+  });
+});
+
+describe("a session's hold", () => {
+  const data = {
+    project: "p",
+    agent: "fake",
+    title: "",
+    state: "working",
+    created: 1,
+    lastActivity: 2,
+  };
+  const hold = { reason: "pnpm build", until: 3 };
+  const parse = (fields: Record<string, unknown>) =>
+    entityKinds.session.data.safeParse({ ...data, ...fields });
+
+  test("a held session carries its hold, and a session without one has null or nothing", () => {
+    expect(parse({ hold })).toEqual({ success: true, data: { ...data, hold } });
+    expect(parse({ hold: null })).toMatchObject({ success: true });
+    expect(parse({})).toMatchObject({ success: true });
+  });
+
+  test("the reason has 1 to 80 characters, counted as code points", () => {
+    expect(maxHoldReasonLength).toBe(80);
+    expect(parse({ hold: { ...hold, reason: "🐋".repeat(80) } }).success).toBe(true);
+    expect(parse({ hold: { ...hold, reason: "🐋".repeat(81) } }).success).toBe(false);
+    expect(parse({ hold: { ...hold, reason: "" } }).success).toBe(false);
+  });
+
+  test("until is a whole number of milliseconds, and both fields are needed", () => {
+    expect(parse({ hold: { ...hold, until: -1 } }).success).toBe(false);
+    expect(parse({ hold: { ...hold, until: 1.5 } }).success).toBe(false);
+    expect(parse({ hold: { reason: "pnpm build" } }).success).toBe(false);
+    expect(parse({ hold: { until: 3 } }).success).toBe(false);
+  });
+
+  test("the examples include a held session and one whose hold ended", () => {
+    const entities = [
+      ...eventExamples["directory.changed"].flatMap(
+        (event) => directoryChangedSchema.parse(event).entities,
+      ),
+      ...methodExamples["directory.subscribe"].result.flatMap(
+        (result) => directorySubscribeResultSchema.parse(result).entities,
+      ),
+    ];
+    const holds = entities.flatMap((entity) =>
+      entity.kind === "session" && entity.data.hold !== undefined ? [entity.data.hold] : [],
+    );
+    expect(holds).toContainEqual(expect.objectContaining({ reason: expect.any(String) }));
+    expect(holds).toContain(null);
   });
 });

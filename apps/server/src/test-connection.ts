@@ -13,6 +13,7 @@ import { checkCacheMs } from "./agent-checks.ts";
 import { idleCloseMs, maxSessions } from "./sessions.ts";
 import { MemoryProcesses } from "./test-sessions.ts";
 import { clientHello } from "./test-support.ts";
+import { firstTools } from "./tools/first-tools.ts";
 
 /** A database in memory, brought to the real migrations' version. */
 export function memoryDatabase(): DatabaseSync {
@@ -48,6 +49,14 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
       log: options.log ?? (() => {}),
       onStop: () => {},
       processes: new MemoryProcesses(),
+      tools: {
+        serve: () => ({
+          grant: () => {
+            throw new Error("The handlers without a socket serve no tools");
+          },
+          turnEnded: () => {},
+        }),
+      },
       // A test that meets an error the server would exit for fails with it.
       fail: (error) => {
         throw error;
@@ -61,6 +70,7 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
       adapters: options.adapters ?? [],
       environment: serverEnvironmentReader,
       dictation: fakeDictation,
+      tools: firstTools(),
       ...(options.reader ? { reader: options.reader } : {}),
       ...(options.clock ? { clock: options.clock } : {}),
     },
@@ -116,9 +126,12 @@ export interface ConnectionSetupOptions {
  */
 export function setupConnection(options: ConnectionSetupOptions = {}) {
   const clock = options.clock ?? new FakeClock();
-  const reader = new MessageReader();
-  reader.helloAccepted();
+  const data: { transfer: number; bytes: Uint8Array; after: number }[] = [];
   const sent: Message[] = [];
+  const reader = new MessageReader({
+    onData: (transfer, bytes) => data.push({ transfer, bytes, after: sent.length }),
+  });
+  reader.helloAccepted();
   const logs: string[] = [];
   let closes = 0;
   let destroys = 0;
@@ -148,6 +161,7 @@ export function setupConnection(options: ConnectionSetupOptions = {}) {
     connection,
     directory,
     sent,
+    data,
     logs,
     closes: () => closes,
     destroys: () => destroys,

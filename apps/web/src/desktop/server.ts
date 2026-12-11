@@ -50,10 +50,22 @@ export type ServerEventMessage =
   | ({ kind: "event"; connection: number } & KnownEvent)
   | { kind: "invalid" };
 
+export interface RequestOptions {
+  /**
+    How long the main process waits for the reply before it answers `timeout`, in milliseconds,
+    from 30 seconds to 10 minutes. 30 seconds when missing or out of that range.
+  */
+  timeoutMs?: number;
+}
+
 export interface DesktopServer {
   /** The current state. A state the page cannot read comes back as `unavailable`. */
   getState(): Promise<ServerState>;
-  request<M extends MethodName>(method: M, params: Params<M>): Promise<RequestOutcome<M>>;
+  request<M extends MethodName>(
+    method: M,
+    params: Params<M>,
+    options?: RequestOptions,
+  ): Promise<RequestOutcome<M>>;
   /** Asks for an attempt now. */
   retry(): void;
   /** Calls the listener with each change of state. Returns an unsubscribe. */
@@ -241,10 +253,10 @@ export function readServer(value: unknown): DesktopServer | undefined {
         return unreadableState;
       }
     },
-    request: async (method, params) => {
+    request: async (method, params, options) => {
       if (!isMethodName(method)) return invalidOutcome;
       try {
-        return readOutcome(method, await raw.request!(method, params));
+        return readOutcome(method, await raw.request!(method, params, options));
       } catch {
         return invalidOutcome;
       }

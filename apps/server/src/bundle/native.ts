@@ -32,4 +32,30 @@ export const keptPackages: readonly KeptPackage[] = [
     dependent: "transcribe-cpp",
     reason: "The speech engine's shared libraries for Linux x64.",
   },
+  {
+    name: "node-pty",
+    reason:
+      "The terminal host's pseudo-terminals. It loads its prebuilt Node add-on from its prebuilds folder, by a path relative to itself.",
+    skip: [
+      "prebuilds/darwin-arm64",
+      "prebuilds/darwin-x64",
+      "prebuilds/linux-arm64",
+      "prebuilds/win32-arm64",
+      "prebuilds/win32-x64",
+      "third_party",
+      "src",
+      "scripts",
+    ],
+  },
+  {
+    name: "@xterm/headless",
+    reason:
+      "The terminal host's headless terminal. Its `module` field names a file the package does not ship, so Node loads it from its `main`.",
+  },
+  {
+    name: "@xterm/addon-serialize",
+    reason:
+      "The terminal host's snapshots. Its `module` build has no default export, so Node loads it from its `main`, as the host imports it.",
+    skip: ["src"],
+  },
 ];

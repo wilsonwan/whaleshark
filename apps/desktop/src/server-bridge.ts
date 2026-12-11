@@ -38,8 +38,8 @@ export function installServerBridge(
   const own = (event: Pick<IpcMainEvent, "sender" | "senderFrame">) =>
     !window.isDestroyed() && fromOwnPage(window, event);
   ipc.handle(serverChannels.getState, (event) => (own(event) ? connection.state : undefined));
-  ipc.handle(serverChannels.request, (event, method, params) =>
-    own(event) ? connection.request(method, params) : undefined,
+  ipc.handle(serverChannels.request, (event, method, params, options) =>
+    own(event) ? connection.request(method, params, options) : undefined,
   );
   ipc.on(serverChannels.retry, (event) => {
     if (own(event)) connection.retry();

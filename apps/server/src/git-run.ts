@@ -142,6 +142,11 @@ export interface GitCommand {
   overflow: "cut" | "fail" | "drop";
   /** Standard input. Without it, standard input is empty and closed at once. */
   input?: Uint8Array;
+  /**
+   * Ends the call early: a waiting call leaves the queue and starts nothing, and a running Git's
+   * process group gets `SIGKILL`.
+   */
+  signal?: AbortSignal;
 }
 
 export interface GitOutput {
@@ -157,7 +162,8 @@ export interface GitOutput {
  * Runs Git and gives what it wrote. A non-zero exit is returned in `code`. It rejects with a
  * `MethodError` when Git is missing or too old (`git_unavailable`), 64 calls already wait
  * (`git_busy`), the time limit passes (`timed_out`) or the output passes a limit that fails
- * (`too_large`). No Git process of the call is left once it settles.
+ * (`too_large`). It rejects with the reason of the command's signal when that ends the call. No
+ * Git process of the call is left once it settles.
  */
 export type RunGit = (command: GitCommand) => Promise<GitOutput>;
 
@@ -195,33 +201,43 @@ class GitRunner {
         errorCode.timedOut,
         `Git did not answer within ${command.timeLimitMs / 1000} seconds.`,
       );
+    if (command.signal?.aborted) throw command.signal.reason;
     const controller = new AbortController();
     const { signal } = controller;
+    let outside: { reason: unknown } | undefined;
+    const ended = () => (outside === undefined ? timedOut() : outside.reason);
+    const endFromOutside = () => {
+      if (signal.aborted) return;
+      outside = { reason: command.signal?.reason };
+      controller.abort();
+    };
+    command.signal?.addEventListener("abort", endFromOutside, { once: true });
     const remaining = command.startedAt + command.timeLimitMs - clock.now();
     if (remaining <= 0) controller.abort();
     const timer = remaining > 0 ? clock.setTimeout(() => controller.abort(), remaining) : undefined;
     try {
-      if (signal.aborted) throw timedOut();
-      await this.#acquire(signal, timedOut);
+      if (signal.aborted) throw ended();
+      await this.#acquire(signal, ended);
       try {
-        const environment = await untilAborted(this.#options.environment(), signal, timedOut);
+        const environment = await untilAborted(this.#options.environment(), signal, ended);
         const env = gitEnvironment(environment);
-        const version = await this.#version(env, signal, timedOut);
+        const version = await this.#version(env, signal, ended);
         if (version === undefined) throw unavailable(missingGitMessage);
         if (compareVersions(version, minimumGitVersion) < 0) {
           throw unavailable(oldGitMessage(version));
         }
         if (clock.now() >= command.startedAt + command.timeLimitMs) throw timedOut();
-        return await runGit(command, env, signal, timedOut);
+        return await runGit(command, env, signal, ended);
       } finally {
         this.#release();
       }
     } finally {
+      command.signal?.removeEventListener("abort", endFromOutside);
       clock.clearTimeout(timer);
     }
   }
 
-  async #acquire(signal: AbortSignal, timedOut: () => Error): Promise<void> {
+  async #acquire(signal: AbortSignal, ended: () => unknown): Promise<void> {
     if (this.#running < maxRunningGit) {
       this.#running++;
       return;
@@ -236,7 +252,7 @@ class GitRunner {
       };
       const leave = () => {
         this.#waiting.delete(wake);
-        reject(timedOut());
+        reject(ended());
       };
       this.#waiting.add(wake);
       signal.addEventListener("abort", leave, { once: true });
@@ -256,15 +272,15 @@ class GitRunner {
   async #version(
     env: AgentEnvironment,
     signal: AbortSignal,
-    timedOut: () => Error,
+    ended: () => unknown,
   ): Promise<Version | undefined> {
     const { clock } = this.#options;
     for (;;) {
-      if (signal.aborted) throw timedOut();
+      if (signal.aborted) throw ended();
       const last = this.#last;
       if (last !== undefined && clock.now() - last.at <= versionKeptMs) return last.version;
       this.#reading ??= this.#startReading(env, signal);
-      const reading = await untilAborted(this.#reading, signal, timedOut);
+      const reading = await untilAborted(this.#reading, signal, ended);
       if (!reading.callerTimedOut) return reading.version;
     }
   }
@@ -296,10 +312,10 @@ function unavailable(message: string): MethodError {
 function untilAborted<T>(
   promise: Promise<T>,
   signal: AbortSignal,
-  timedOut: () => Error,
+  ended: () => unknown,
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const abort = () => reject(timedOut());
+    const abort = () => reject(ended());
     if (signal.aborted) {
       abort();
       return;
@@ -351,7 +367,7 @@ function runGit(
   command: GitCommand,
   env: AgentEnvironment,
   signal: AbortSignal,
-  timedOut: () => Error,
+  ended: () => unknown,
 ): Promise<GitOutput> {
   return new Promise<GitOutput>((resolve, reject) => {
     const child = spawn("git", [...gitOptions, ...command.args], {
@@ -409,7 +425,7 @@ function runGit(
     child.once("exit", () => killProcessGroup(pid));
     child.once("close", (code) => {
       finish(() => {
-        if (ending === "timeout") reject(timedOut());
+        if (ending === "timeout") reject(ended());
         else if (ending === "overflow")
           reject(new MethodError(errorCode.tooLarge, tooLargeMessage));
         else
