@@ -25,7 +25,6 @@ export const searchTimeLimitMs = 15_000;
 export const searchTimedOutMessage =
   "The search took longer than 15 seconds. Search in a folder, or make the query longer.";
 
-/** The most bytes of Git's output a search reads. */
 export const maxSearchOutputBytes = 16 * 1024 * 1024;
 
 const maxScopeOutputBytes = 64 * 1024;
@@ -45,10 +44,7 @@ function gitFailed(): MethodError {
   return new MethodError(errorCode.gitFailed, gitFailedMessage);
 }
 
-/**
- * Searches the text of the files below a folder of the working folder with Git's grep. `release`
- * is called once the folder is open and checked, before Git runs.
- */
+/** `release` is called once the folder is open and checked, before Git runs. */
 export async function searchFolder(
   call: FileCall,
   params: ParsedParams<"files.search">,
@@ -64,9 +60,9 @@ export async function searchFolder(
     throw pathRefusal(error, "folder");
   }
   try {
-    const base = await call.checkOpened(opened);
+    const folder = await call.checkOpened(opened);
     release();
-    return await grepFolder(call, opened.path.toString(), base, params, signal);
+    return await grepFolder(call, opened.path.toString(), folder, params, signal);
   } finally {
     await opened.close().catch(() => {});
   }
@@ -75,15 +71,15 @@ export async function searchFolder(
 async function grepFolder(
   call: FileCall,
   cwd: string,
-  base: Buffer,
+  folder: Buffer,
   params: ParsedParams<"files.search">,
   signal: AbortSignal,
 ): Promise<FilesSearchResult> {
-  const prefix = await workTreePrefix(call, cwd, signal);
+  const gitPrefix = await workTreePrefix(call, cwd, signal);
   const output = await runGit(
     call,
     cwd,
-    grepArguments(params, prefix !== undefined),
+    grepArguments(params, gitPrefix !== undefined),
     maxSearchOutputBytes,
     "cut",
     signal,
@@ -100,8 +96,8 @@ async function grepFolder(
     throw gitFailed();
   }
   const found = parseSearchOutput(output.stdout, {
-    prefix: prefix ?? Buffer.alloc(0),
-    base,
+    gitPrefix: gitPrefix ?? Buffer.alloc(0),
+    folder,
     query: params.query,
     regex: params.regex === true,
     caseSensitive: params.caseSensitive === true,
@@ -131,10 +127,6 @@ async function runGit(
   }
 }
 
-/**
- * Where the folder is in its Git working tree, as bytes with a `/` at the end, empty at the top.
- * Undefined when the folder is in no working tree, a bare repository included.
- */
 async function workTreePrefix(
   call: FileCall,
   cwd: string,
@@ -157,8 +149,11 @@ async function workTreePrefix(
   const outside = Buffer.from("false\n");
   if (output.stdout.subarray(0, outside.length).equals(outside)) return undefined;
   if (!output.stdout.subarray(0, inside.length).equals(inside)) throw gitFailed();
-  // A folder's name may hold a line end, so the prefix is everything before the last one.
-  return output.stdout.subarray(inside.length, output.stdout.length - 1);
+  return withoutFinalLineEnd(output.stdout.subarray(inside.length));
+}
+
+function withoutFinalLineEnd(output: Buffer): Buffer {
+  return output.subarray(0, output.length - 1);
 }
 
 function grepArguments(params: ParsedParams<"files.search">, inWorkTree: boolean): string[] {
@@ -181,21 +176,11 @@ function grepArguments(params: ParsedParams<"files.search">, inWorkTree: boolean
 }
 
 export interface SearchOutputOptions {
-  /** What Git's `--full-name` puts before the paths of the searched folder, as bytes. */
-  prefix: Buffer;
-  /** The searched folder's path from the root, as bytes, empty for the root. */
-  base: Buffer;
+  gitPrefix: Buffer;
+  folder: Buffer;
   query: string;
   regex: boolean;
   caseSensitive: boolean;
-}
-
-export interface SearchOutput {
-  files: SearchFile[];
-  /** Matching lines left out because their file's name or the line is not valid UTF-8. */
-  skipped: number;
-  /** False when reading stopped at a limit of the result. */
-  complete: boolean;
 }
 
 type Place =
@@ -206,11 +191,9 @@ type Place =
 /**
  * Reads the output of `git grep -z -n --column`, one record of path, line number, column and
  * text for each matching line, with the records of a file together. An incomplete last record is
- * dropped. Reading stops, with `complete` false, when one more line would be the 2,001st, one
- * more file the 501st, or would bring the encoded files past 8 MiB. Lines of a file past its 100th
- * are counted in `more` without being read.
+ * dropped.
  */
-export function parseSearchOutput(output: Buffer, options: SearchOutputOptions): SearchOutput {
+export function parseSearchOutput(output: Buffer, options: SearchOutputOptions): FilesSearchResult {
   const files: SearchFile[] = [];
   const measure = lengthMeasure(options);
   let skipped = 0;
@@ -248,17 +231,17 @@ export function parseSearchOutput(output: Buffer, options: SearchOutputOptions):
       continue;
     }
     const column = Number(output.toString("latin1", numberEnd + 1, columnEnd));
-    const line = lineOf(number, decoded, unitIndex(text, byteOffset(text, column)), measure);
+    const line = lineOf(
+      number,
+      decoded,
+      utf16IndexOfUtf8Offset(text, zeroBasedByteOffset(text, column)),
+      measure,
+    );
     const lineSize = Buffer.byteLength(JSON.stringify(line));
     const starts = place.entry === undefined;
     if (starts && files.length === maxSearchFiles) return { files, skipped, complete: false };
-    // `more` is counted at its largest, so that it growing later cannot pass the limit.
     const size = starts
-      ? Buffer.byteLength(
-          JSON.stringify({ path: place.path, lines: [], more: Number.MAX_SAFE_INTEGER }),
-        ) +
-        lineSize +
-        (files.length === 0 ? 0 : 1)
+      ? sizeWithLargestMore(place.path) + lineSize + (files.length === 0 ? 0 : 1)
       : lineSize + 1;
     if (lines === maxSearchLines || bytes + size > maxSearchBytes) {
       return { files, skipped, complete: false };
@@ -274,13 +257,17 @@ export function parseSearchOutput(output: Buffer, options: SearchOutputOptions):
   return { files, skipped, complete: true };
 }
 
+function sizeWithLargestMore(path: string): number {
+  return Buffer.byteLength(JSON.stringify({ path, lines: [], more: Number.MAX_SAFE_INTEGER }));
+}
+
 function placeOf(raw: Buffer, options: SearchOutputOptions): Place {
-  const { prefix, base } = options;
-  if (raw.length <= prefix.length || !raw.subarray(0, prefix.length).equals(prefix)) {
+  const { gitPrefix, folder } = options;
+  if (raw.length <= gitPrefix.length || !raw.subarray(0, gitPrefix.length).equals(gitPrefix)) {
     return { kind: "left-out" };
   }
-  const relative = raw.subarray(prefix.length);
-  const path = decode(base.length === 0 ? relative : Buffer.concat([base, slash, relative]));
+  const relative = raw.subarray(gitPrefix.length);
+  const path = decode(folder.length === 0 ? relative : Buffer.concat([folder, slash, relative]));
   if (path === undefined) return { kind: "skipped" };
   if (!isGitPath(path) || !withinCharacters(path, maxPathLength)) return { kind: "left-out" };
   return { kind: "file", path, entry: undefined };
@@ -295,14 +282,12 @@ function withinCharacters(text: string, max: number): boolean {
   return true;
 }
 
-/** Git's column counts bytes from 1. This clamps it into the line, and counts from 0. */
-function byteOffset(text: Buffer, column: number): number {
-  if (!Number.isSafeInteger(column)) return 0;
-  return Math.min(Math.max(column - 1, 0), text.length);
+function zeroBasedByteOffset(text: Buffer, oneBasedByteColumn: number): number {
+  if (!Number.isSafeInteger(oneBasedByteColumn)) return 0;
+  return Math.min(Math.max(oneBasedByteColumn - 1, 0), text.length);
 }
 
-/** The UTF-16 index of a byte offset that falls on a character's start in valid UTF-8. */
-function unitIndex(text: Buffer, offset: number): number {
+function utf16IndexOfUtf8Offset(text: Buffer, offset: number): number {
   let units = 0;
   for (let at = 0; at < offset; at++) {
     const byte = text[at]!;
@@ -340,7 +325,6 @@ function previousCharacterUnits(text: string, at: number): number {
   return low >= 0xdc00 && low <= 0xdfff && high >= 0xd800 && high <= 0xdbff ? 2 : 1;
 }
 
-/** At most 400 characters of the line that hold the match's start, from 100 before it. */
 function windowOf(
   line: string,
   matchUnit: number,
@@ -364,11 +348,6 @@ function fold(text: string): string {
   return Array.from(text, (character) => character.toUpperCase().toLowerCase()).join("");
 }
 
-/**
- * The first match's length in the text that is sent: null for a regular expression, the query's
- * for a case-sensitive search, and for one that ignores case the length of the text from the
- * match that folds to the folded query, else the query's. Never past the end of the text.
- */
 function lengthMeasure(options: SearchOutputOptions): LengthMeasure {
   const { query } = options;
   if (options.regex) return () => null;

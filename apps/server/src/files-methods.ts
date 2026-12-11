@@ -33,9 +33,7 @@ type FilesMethod = "files.list" | "files.read" | "files.search";
 interface CallSettings {
   timeLimitMs: number;
   timedOutMessage: string;
-  /** The code of a failure that is the call's ordinary answer, so that it is not logged. */
-  quietCode: string;
-  /** Ends the call early: it leaves the queue, and fails with the signal's reason. */
+  unloggedCode: string;
   signal?: AbortSignal;
 }
 
@@ -74,7 +72,7 @@ export class Files {
       {
         timeLimitMs: filesTimeLimitMs,
         timedOutMessage: "The folder took longer than 10 seconds to list.",
-        quietCode: errorCode.notFound,
+        unloggedCode: errorCode.notFound,
       },
       async (call, subject) => {
         const listing = await listFolder(call, params.path);
@@ -93,7 +91,7 @@ export class Files {
       {
         timeLimitMs: filesTimeLimitMs,
         timedOutMessage: "The file took longer than 10 seconds to read.",
-        quietCode: errorCode.notFound,
+        unloggedCode: errorCode.notFound,
       },
       (call) => readFile(call, params),
     );
@@ -106,7 +104,7 @@ export class Files {
       {
         timeLimitMs: searchTimeLimitMs,
         timedOutMessage: searchTimedOutMessage,
-        quietCode: errorCode.superseded,
+        unloggedCode: errorCode.superseded,
         signal,
       },
       (call, _subject, release) => searchFolder(call, params, signal, release),
@@ -130,7 +128,7 @@ export class Files {
         if (settled) return;
         settled = true;
         const code = error instanceof MethodError ? error.code : errorCode.internal;
-        if (code !== settings.quietCode) {
+        if (code !== settings.unloggedCode) {
           log(`${subject} failed with ${code} after ${clock.now() - startedAt} ms`);
         }
         reject(error);

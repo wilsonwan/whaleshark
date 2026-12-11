@@ -22,8 +22,7 @@ type Found = Awaited<ReturnType<Harness["search"]>>;
 
 const paths = (found: Found) => found.files.map((file) => file.path);
 
-/** A path in the project whose name is given as latin1 bytes, so that it need not be UTF-8. */
-const inProject = (h: Harness, name: string) =>
+const latin1PathInProject = (h: Harness, name: string) =>
   Buffer.concat([Buffer.from(`${h.project}/`), Buffer.from(name, "latin1")]);
 
 describe("what a search finds", () => {
@@ -308,7 +307,7 @@ describe("what a search never reads", () => {
       "mixed.txt",
       Buffer.concat([Buffer.from("needle bad \xff\xfe\n", "latin1"), Buffer.from("needle fine\n")]),
     );
-    writeFileSync(inProject(h, "bad-\xff-name.txt"), "needle named\nneedle twice\n");
+    writeFileSync(latin1PathInProject(h, "bad-\xff-name.txt"), "needle named\nneedle twice\n");
     const found = await h.search("needle");
     expect(paths(found)).toEqual(["good.txt", "mixed.txt"]);
     expect(found.files[1]!.lines.map((line) => line.line)).toEqual([2]);
@@ -318,7 +317,7 @@ describe("what a search never reads", () => {
 
   test("a folder whose own name is not valid UTF-8 skips what is below it", async () => {
     const h = harness();
-    const odd = inProject(h, "odd-\xff");
+    const odd = latin1PathInProject(h, "odd-\xff");
     mkdirSync(odd);
     writeFileSync(Buffer.concat([odd, Buffer.from("/inner.txt")]), "needle\n");
     h.write("kept.txt", "needle\n");

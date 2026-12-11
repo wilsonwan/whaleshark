@@ -39,7 +39,6 @@ afterEach(() => {
   }
 });
 
-/** A Git that holds the commands of `holds` until it is killed, and runs the others as Git does. */
 function holding(...holds: ("grep" | "rev-parse")[]): HarnessOptions {
   return {
     environment: (base, root) => {

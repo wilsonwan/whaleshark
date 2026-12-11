@@ -144,7 +144,7 @@ export interface GitCommand {
   input?: Uint8Array;
   /**
    * Ends the call early: a waiting call leaves the queue and starts nothing, and a running Git's
-   * process group gets `SIGKILL`. The call then rejects with the signal's reason.
+   * process group gets `SIGKILL`.
    */
   signal?: AbortSignal;
 }

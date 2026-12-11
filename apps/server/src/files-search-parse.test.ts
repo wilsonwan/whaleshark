@@ -3,8 +3,8 @@ import { describe, expect, test } from "vite-plus/test";
 import { parseSearchOutput, type SearchOutputOptions } from "./files-search.ts";
 
 const options = (fields: Partial<SearchOutputOptions> = {}): SearchOutputOptions => ({
-  prefix: Buffer.alloc(0),
-  base: Buffer.alloc(0),
+  gitPrefix: Buffer.alloc(0),
+  folder: Buffer.alloc(0),
   query: "needle",
   regex: false,
   caseSensitive: true,
@@ -32,8 +32,8 @@ const parse = (records: Buffer[], fields: Partial<SearchOutputOptions> = {}) =>
 describe("the records of Git's output", () => {
   test("a path loses the folder's prefix and gains the folder's own path", () => {
     const found = parse([record("pkg/src/a.ts", 3, 3, "x needle")], {
-      prefix: Buffer.from("pkg/"),
-      base: Buffer.from("pkg"),
+      gitPrefix: Buffer.from("pkg/"),
+      folder: Buffer.from("pkg"),
     });
     expect(found.files).toEqual([
       {
@@ -43,8 +43,8 @@ describe("the records of Git's output", () => {
       },
     ]);
     const below = parse([record("pkg/sub/src/a.ts", 1, 1)], {
-      prefix: Buffer.from("pkg/sub/"),
-      base: Buffer.from("sub"),
+      gitPrefix: Buffer.from("pkg/sub/"),
+      folder: Buffer.from("sub"),
     });
     expect(below.files[0]!.path).toBe("sub/src/a.ts");
   });
@@ -53,7 +53,7 @@ describe("the records of Git's output", () => {
     const found = parse(
       [record("other/a.ts", 1, 1), record("pkg/b.ts", 1, 1), record("pkg", 1, 1)],
       {
-        prefix: Buffer.from("pkg/"),
+        gitPrefix: Buffer.from("pkg/"),
       },
     );
     expect(found.files.map((file) => file.path)).toEqual(["b.ts"]);
@@ -82,8 +82,8 @@ describe("the records of Git's output", () => {
     expect(found.skipped).toBe(2);
     expect(found.files.map((file) => file.path)).toEqual(["ok.txt"]);
     const folder = parse([record(Buffer.from("odd-\xff/in.txt", "latin1"), 1, 1)], {
-      base: Buffer.from("odd-\xff", "latin1"),
-      prefix: Buffer.from("odd-\xff/", "latin1"),
+      folder: Buffer.from("odd-\xff", "latin1"),
+      gitPrefix: Buffer.from("odd-\xff/", "latin1"),
     });
     expect(folder).toEqual({ files: [], skipped: 1, complete: true });
   });
@@ -286,10 +286,6 @@ describe("the limits of a result", () => {
   const fillerPath = (control: number, index: number) =>
     `${"\u0001".repeat(control)}${String(index).padStart(3, "0")}`;
 
-  /**
-   * Files of control characters, then one more file of `finalLines` lines whose path is as long as
-   * the 8 MiB limit allows, `longest` characters, when each file's `more` is at its largest.
-   */
   function atTheLimit(finalLines: number): { fillers: Buffer[]; longest: number } {
     const base = Buffer.byteLength(wholeFile("", finalLines));
     for (let control = 3900; control > 0; control--) {

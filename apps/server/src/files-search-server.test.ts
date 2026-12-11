@@ -67,10 +67,6 @@ const found = {
   skipped: 0,
 };
 
-/**
- * A Git that, while the file `hold` exists, adds its process id to the folder `held` and waits for
- * the file `release` at its `grep`, and otherwise is Git.
- */
 function slowGrep(env: GitEnvironment) {
   const bin = join(root, "bin");
   const hold = join(root, "hold");
@@ -93,7 +89,6 @@ esac`,
     environment: { ...serverEnvironment, PATH: pathWith(env, bin) },
     release: () => writeFileSync(release, ""),
     stopHolding: () => rmSync(hold),
-    /** The process ids of the greps held so far, once there are `count` of them. */
     held: async (count = 1) => {
       await vi.waitFor(() => expect(pids()).toHaveLength(count), { timeout: 20_000 });
       return pids();

@@ -19,12 +19,11 @@ const harness = useHarness();
 
 const mib = 1024 * 1024;
 
-/** The characters that JSON writes as six bytes: control characters with no short escape. */
-const plainControls = [1, 2, 3, 4, 5, 6, 7, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25];
+const sixByteJsonControls = [1, 2, 3, 4, 5, 6, 7, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25];
 
 function controls(length: number): string {
   return Array.from({ length }, (_, index) =>
-    String.fromCharCode(plainControls[index % plainControls.length]!),
+    String.fromCharCode(sixByteJsonControls[index % sixByteJsonControls.length]!),
   ).join("");
 }
 
@@ -32,27 +31,18 @@ function reply(result: unknown): Uint8Array {
   return encodeMessage({ type: "reply", id: 1, result } as Parameters<typeof encodeMessage>[0]);
 }
 
-/**
- * Runs a shell script in the folder, which it reads on standard input so that it may be longer than
- * one argument can be.
- */
-function shell(folder: string, script: string): void {
+function runScriptOnStdin(folder: string, script: string): void {
   const run = spawnSync("sh", ["-e"], { cwd: folder, input: script, encoding: "utf8" });
   if (run.status !== 0) throw new Error(`The script failed: ${run.stderr}`);
 }
 
 const partLength = 255;
 const folderDepth = 15;
-/** The longest path made of 15 parts of 255 characters, which Git can open. */
 const longestPathLength = folderDepth * (partLength + 1) + partLength;
 
-/**
- * Makes 15 nested folders with names of 255 control characters, so that a file's path is 4,095
- * characters, and then runs `inside` in the deepest. A path that long cannot be given to one file
- * system call, so the script walks down.
- */
+// Linux refuses a path of 4,096 bytes or more in one call, so the script walks down.
 function deep(h: Harness, inside: string): void {
-  shell(
+  runScriptOnStdin(
     h.project,
     `part='${controls(partLength)}'
 for level in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do mkdir "$part"; cd "$part"; done

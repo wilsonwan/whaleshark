@@ -134,7 +134,6 @@ export type FilesReadResult = z.output<typeof filesReadResultSchema>;
 
 /** In characters. */
 export const maxSearchQueryLength = 1000;
-/** The most matching lines of a result, over all its files. */
 export const maxSearchLines = 2000;
 export const maxSearchLinesPerFile = 100;
 export const maxSearchFiles = 500;
@@ -161,11 +160,11 @@ export const filesSearchParamsSchema = z.object({
   path: gitPathSchema.optional(),
 });
 
-/** At most 400 characters, and none at all for an empty line. */
+const maxSearchLineUnits = maxSearchLineLength * 2;
+
 const searchTextSchema = z
   .string()
-  // 400 characters are at most 800 UTF-16 units, so the count below never runs on a long text.
-  .max(maxSearchLineLength * 2)
+  .max(maxSearchLineUnits)
   .refine((text) => Array.from(text).length <= maxSearchLineLength, {
     message: `expected at most ${maxSearchLineLength} characters`,
   });
