@@ -170,6 +170,17 @@ const signs: Record<DiffLineKind, { sign: string; className: string }> = {
 const gutterWidths = ["w-[3ch]", "w-[3ch]", "w-[3ch]", "w-[3ch]", "w-[4ch]", "w-[5ch]", "w-[6ch]"];
 const gutterWidth = (widest: number) => gutterWidths[String(widest).length] ?? "w-[7ch]";
 
+/**
+  A row's tokens, only when they join back to exactly the row's text. Otherwise, such as when
+  a row's text held a line break, the row is drawn plain, so no row shows another's text.
+*/
+function drawnTokens(tokens: CodeToken[] | undefined, text: string): CodeToken[] | undefined {
+  if (!tokens) return undefined;
+  let joined = "";
+  for (const token of tokens) joined += token.content;
+  return joined === text ? tokens : undefined;
+}
+
 function Tokens({ tokens }: { tokens: CodeToken[] }) {
   return tokens.map((token, index) =>
     token.className ? (
@@ -203,7 +214,7 @@ const DiffBlock = memo(function DiffBlock({
         </div>
       ) : null}
       {block.rows.map((row, index) => {
-        const line = tokens?.[index];
+        const line = drawnTokens(tokens?.[index], row.text);
         return (
           <div key={index} data-line={row.kind} className={cx("flex", rowBackground[row.kind])}>
             <span
@@ -243,6 +254,12 @@ export const DiffView = memo(function DiffView({
 }) {
   const keepInPlace = useKeepInPlace();
   const [expanded, setExpanded] = useState(false);
+  const scroller = useRef<HTMLDivElement>(null);
+  const showMore = () => {
+    keepInPlace(() => setExpanded(true));
+    // The button goes, so focus stays in the diff, without scrolling it into view.
+    scroller.current?.focus({ preventScroll: true });
+  };
   const total = useMemo(() => diffLength(hunks), [hunks]);
   const limit = expanded ? diffLineLimit : initialLines;
   const { blocks, widest } = useMemo(() => diffBlocks(hunks, limit), [hunks, limit]);
@@ -253,7 +270,13 @@ export const DiffView = memo(function DiffView({
 
   return (
     <div className="min-w-0">
-      <div className="overflow-x-auto font-code text-code text-primary">
+      <div
+        ref={scroller}
+        role="region"
+        aria-label={`Diff of ${path}`}
+        tabIndex={0}
+        className="overflow-x-auto font-code text-code text-primary outline-offset-[-2px]"
+      >
         <div className="w-max min-w-full">
           {blocks.map((block) => (
             <DiffBlock key={block.key} block={block} lang={lang} gutter={gutter} />
@@ -263,7 +286,7 @@ export const DiffView = memo(function DiffView({
       {!expanded && more > 0 ? (
         <button
           type="button"
-          onClick={() => keepInPlace(() => setExpanded(true))}
+          onClick={showMore}
           className="flex h-7 w-full items-center border-t border-line px-3 text-small text-accent hover:bg-hover"
         >
           Show {count(more)} more {lines(more)}

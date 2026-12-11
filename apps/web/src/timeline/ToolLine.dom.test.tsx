@@ -122,17 +122,39 @@ describe("tool lines", () => {
 });
 
 describe("accessible names", () => {
-  test("hold the verb, the subject and the status in words", () => {
+  test("hold the verb, the subject, the status in words and what the right end shows", () => {
     const { unmount } = draw(toolItem(1, { ...tools.command, output: "ok" } as Tool, "running"));
     expect(screen.getByRole("button", { name: "Running pnpm test, running" })).toBeTruthy();
     unmount();
     for (const status of ["done", "failed", "declined", "cancelled"] as const) {
-      const { unmount: next } = draw(toolItem(1, { ...tools.search, output: "a" } as Tool, status));
+      const { unmount: next } = draw(
+        toolItem(1, { ...tools.search, results: 12, output: "a" } as Tool, status),
+      );
       expect(
-        screen.getByRole("button", { name: `Searched keepalive in packages/ssh, ${status}` }),
+        screen.getByRole("button", {
+          name: `Searched keepalive in packages/ssh, ${status}, 12 results, 0.4s`,
+        }),
       ).toBeTruthy();
       next();
     }
+    draw(toolItem(1, { ...tools.command, output: "x", exitCode: 2 } as Tool, "failed"));
+    expect(
+      screen.getByRole("button", { name: "Ran pnpm test, failed, Exit 2, 0.4s" }),
+    ).toBeTruthy();
+  });
+
+  test("a line is named once: its article has no name of its own", () => {
+    const { unmount } = draw(toolItem(1, { ...tools.command, output: "ok" } as Tool));
+    expect(line().hasAttribute("aria-label")).toBe(false);
+    expect(line().querySelector(".sr-only")).toBeNull();
+    unmount();
+    // A line that is not a button is named by words only a screen reader reads.
+    draw(toolItem(1, tools.read, "declined", { duration: null }));
+    expect(line().hasAttribute("aria-label")).toBe(false);
+    expect(line().querySelector(".sr-only")!.textContent).toBe(
+      "Read src/tunnel.ts lines 10–40, declined",
+    );
+    expect(line().querySelector("[data-subject]")!.closest('[aria-hidden="true"]')).toBeTruthy();
   });
 });
 
@@ -143,7 +165,7 @@ describe("details", () => {
   test("a line with output opens and closes on click, Enter and Space, starting closed", async () => {
     const user = userEvent.setup();
     draw(withOutput("all passed"));
-    const button = screen.getByRole("button", { name: "Ran pnpm test, done" });
+    const button = screen.getByRole("button", { name: "Ran pnpm test, done, 0.4s" });
     const details = document.getElementById(button.getAttribute("aria-controls")!)!;
     expect(button.getAttribute("aria-expanded")).toBe("false");
     expect(details.hidden).toBe(true);
@@ -181,7 +203,7 @@ describe("details", () => {
   test("a line with nothing to show is not a button", () => {
     draw(toolItem(1, { kind: "command", command: "true", output: null, exitCode: 0 }));
     expect(screen.queryByRole("button")).toBeNull();
-    expect(line().textContent).toBe("Rantrue0.4s");
+    expect(line().querySelector('[aria-hidden="true"].contents')!.textContent).toBe("Rantrue0.4s");
   });
 
   test("a search, a fetch or another tool shows its input, then its output", async () => {

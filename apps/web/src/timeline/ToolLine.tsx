@@ -6,10 +6,9 @@ import { distanceFromEnd, nextFollowing } from "./follow";
 import type { Tool, ToolCall, ToolStatus } from "./model";
 import {
   endedWords,
-  formatDuration,
   lastLines,
-  resultCount,
   toolDetails,
+  toolLineEnd,
   toolLineName,
   toolSubject,
   toolVerb,
@@ -151,26 +150,21 @@ function DetailsBox({ details, follow }: { details: ToolDetails; follow: boolean
 
 /** What a tool line shows at its right end. */
 function LineEnd({ call }: { call: LineCall }) {
-  const { tool, status, duration } = call;
-  const parts: React.ReactNode[] = [];
-  if (tool.kind === "command" && tool.exitCode !== null && tool.exitCode !== 0) {
-    parts.push(
-      <span key="exit" className="text-error">
-        Exit {tool.exitCode}
-      </span>,
-    );
-  }
-  if (tool.kind === "search" && tool.results !== null) {
-    parts.push(<span key="results">{resultCount(tool.results)}</span>);
-  }
-  if (endedWords[status]) parts.push(<EndedWord key="ended" status={status} />);
-  if (duration !== null && status !== "running") {
-    parts.push(<span key="duration">{formatDuration(duration)}</span>);
-  }
+  const parts = toolLineEnd(call);
   if (parts.length === 0) return null;
   return (
     <span data-end className="flex shrink-0 items-center gap-2 text-small text-muted">
-      {parts}
+      {parts.map((part) =>
+        part.kind === "exit" ? (
+          <span key={part.kind} className="text-error">
+            {part.text}
+          </span>
+        ) : part.kind === "ended" ? (
+          <EndedWord key={part.kind} status={call.status} />
+        ) : (
+          <span key={part.kind}>{part.text}</span>
+        ),
+      )}
     </span>
   );
 }
@@ -212,7 +206,8 @@ export function ToolLine({ call }: { call: LineCall }) {
 
   return (
     // Wider than the column by the row's padding, so the icon lines up with messages.
-    <article aria-label={name} className="-mx-1.5 min-w-0">
+    // The line is named once: by its button, or by words only a screen reader reads.
+    <article className="-mx-1.5 min-w-0">
       {details ? (
         <>
           <button
@@ -230,7 +225,12 @@ export function ToolLine({ call }: { call: LineCall }) {
           </div>
         </>
       ) : (
-        <div className={rowClass}>{row}</div>
+        <div className={rowClass}>
+          <span className="sr-only">{name}</span>
+          <span aria-hidden className="contents">
+            {row}
+          </span>
+        </div>
       )}
     </article>
   );

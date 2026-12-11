@@ -1,6 +1,7 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vite-plus/test";
+import { highlight } from "../markdown/highlight";
 import { DiffView } from "./DiffView";
 import type { Hunk } from "./model";
 
@@ -100,12 +101,38 @@ describe("the diff view", () => {
 
   test("a file the highlighter does not know is drawn as plain text", async () => {
     const { container } = render(<DiffView path="fixtures/a.zorb" hunks={sample} />);
-    // Let the highlighter answer that it does not know the language.
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    // The highlighter answers, in its own time, that it does not know the language.
+    const sides = [
+      ' async reconnect() {\n  const delay = "x";\n }\n getStatus() {\n  return 2;',
+      " async reconnect() {\n  await sleep(2000);\n }\n getStatus() {\n  return 1;",
+    ];
+    for (const side of sides) await expect(highlight("zorb", side)).resolves.toBeNull();
+    await act(async () => {});
     expect(container.querySelector("[data-highlighted]")).toBeNull();
     expect(container.querySelector("[class*='text-syn-']")).toBeNull();
     expect(container.querySelector(".text-primary")).toBeTruthy();
     expect(text(rows(container)[2]!)).toBe('  const delay = "x";');
+  });
+
+  test("a row whose tokens do not join back to its text is drawn plain, and no row shows another's", async () => {
+    const texts = ["const a = 1;", "const b = 2;\nconst c = 3;", "const d = 4;", "const e = 5;"];
+    const { container } = render(
+      <DiffView
+        path="a.ts"
+        hunks={[
+          hunk(
+            1,
+            1,
+            texts.map((line) => `+${line}`),
+          ),
+        ]}
+      />,
+    );
+    await highlighted(container);
+    const drawn = rows(container);
+    expect(drawn.map(text)).toEqual(texts);
+    expect(drawn[0]!.querySelector(".text-syn-kw")).toBeTruthy();
+    expect(drawn[1]!.querySelector("[class*='text-syn-']")).toBeNull();
   });
 
   test("a tab keeps its width, and lines do not wrap", () => {
@@ -120,7 +147,10 @@ describe("the diff view", () => {
     const { container } = render(<DiffView path="a.zorb" hunks={many(152)} />);
     expect(rows(container)).toHaveLength(20);
     const more = screen.getByRole("button", { name: "Show 132 more lines" });
-    await userEvent.click(more);
+    more.focus();
+    await userEvent.keyboard("{Enter}");
+    // The button goes, and focus stays in the diff.
+    expect(document.activeElement).toBe(screen.getByRole("region", { name: "Diff of a.zorb" }));
     expect(rows(container)).toHaveLength(152);
     expect(screen.queryByRole("button", { name: /more line/ })).toBeNull();
     expect(screen.queryByText(/not shown/)).toBeNull();

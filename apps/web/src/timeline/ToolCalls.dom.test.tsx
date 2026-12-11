@@ -123,8 +123,17 @@ function fakeScroll(region: HTMLElement, sizes: { scrollHeight: number; clientHe
 }
 
 const articles = (region: HTMLElement) => within(region).queryAllByRole("article");
-const entry = (region: HTMLElement, name: string | RegExp) =>
-  within(region).getByRole("article", { name }).closest<HTMLElement>("[data-seq]")!;
+/** The name of an item as a screen reader meets it: its label, its button's or its own words. */
+const itemName = (item: HTMLElement) =>
+  item.getAttribute("aria-label") ??
+  item.querySelector("button[aria-label]")?.getAttribute("aria-label") ??
+  item.querySelector(".sr-only")?.textContent ??
+  null;
+/** The tool line with a name, by its button or by the words only a screen reader reads. */
+const toolLine = (region: HTMLElement, name: string) =>
+  articles(region).find((item) => itemName(item) === name)!;
+const entry = (region: HTMLElement, name: string) =>
+  toolLine(region, name).closest<HTMLElement>("[data-seq]")!;
 
 describe("tool calls in the timeline", () => {
   test("show as tool lines and edit cards at their place", async () => {
@@ -137,9 +146,9 @@ describe("tool calls in the timeline", () => {
       ],
     });
     const region = await open();
-    expect(articles(region).map((item) => item.getAttribute("aria-label"))).toEqual([
+    expect(articles(region).map(itemName)).toEqual([
       "You",
-      "Read src/a.ts, done",
+      "Read src/a.ts, done, 0.4s",
       "Edited 1 file",
       "Claude Code",
     ]);
@@ -157,10 +166,10 @@ describe("tool calls in the timeline", () => {
     });
     const region = await open();
     const tight = (name: string) => entry(region, name).className.includes("-mt-[12px]");
-    expect(tight("Read a.ts, done")).toBe(false);
-    expect(tight("Read b.ts, done")).toBe(true);
+    expect(tight("Read a.ts, done, 0.4s")).toBe(false);
+    expect(tight("Read b.ts, done, 0.4s")).toBe(true);
     expect(tight("Edited 1 file")).toBe(false);
-    expect(tight("Read c.ts, done")).toBe(false);
+    expect(tight("Read c.ts, done, 0.4s")).toBe(false);
   });
 
   test("an agent message after tool calls has a header only when it would without them", async () => {
@@ -206,9 +215,8 @@ describe("tool calls in the timeline", () => {
     const region = await open();
     await act(() => vi.advanceTimersByTimeAsync(116));
     // With no output yet, there is nothing to open.
-    expect(
-      within(region).getByRole("article", { name: "Running pnpm test, running" }),
-    ).toBeTruthy();
+    expect(toolLine(region, "Running pnpm test, running")).toBeTruthy();
+    expect(within(region).queryByRole("button", { name: /pnpm test/ })).toBeNull();
     await act(() => vi.advanceTimersByTimeAsync(100));
     const button = within(region).getByRole("button", { name: "Running pnpm test, running" });
     act(() => button.click());
@@ -217,7 +225,7 @@ describe("tool calls in the timeline", () => {
     await act(() => vi.advanceTimersByTimeAsync(100));
     expect(output()).toBe("one\ntwo");
     await act(() => vi.advanceTimersByTimeAsync(100));
-    const done = within(region).getByRole("button", { name: "Ran pnpm test, done" });
+    const done = within(region).getByRole("button", { name: "Ran pnpm test, done, 0.3s" });
     expect(done.getAttribute("aria-expanded")).toBe("true");
     expect(done.querySelector("[data-end]")!.textContent).toBe("0.3s");
     expect(done.querySelector("svg")!.getAttribute("data-status")).toBe("done");
@@ -240,7 +248,7 @@ describe("tool calls in the timeline", () => {
     });
     await nextFrame();
     expect(commits).toHaveBeenCalledTimes(1);
-    expect(within(region).getByRole("article", { name: "Ran make, done" })).toBeTruthy();
+    expect(toolLine(region, "Ran make, done, 1.2s")).toBeTruthy();
   });
 
   test("a command cancelled while running stops its spinner and says Cancelled", async () => {
@@ -252,7 +260,7 @@ describe("tool calls in the timeline", () => {
         void source.write("a", toolDraft("c1", command("make", "a", null), "cancelled", 41_000)),
     );
     await nextFrame();
-    const line = within(region).getByRole("article", { name: "Ran make, cancelled" });
+    const line = toolLine(region, "Ran make, cancelled, 41s");
     expect(line.querySelector(".animate-spin")).toBeNull();
     expect(line.querySelector("[data-end]")!.textContent).toBe("Cancelled41s");
   });

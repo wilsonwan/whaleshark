@@ -87,6 +87,36 @@ describe("output", () => {
     );
   });
 
+  test("8-bit strings are skipped whole, up to their terminator", () => {
+    expect(cleanOutput("a\u0090q$q\u009cb")).toBe("ab");
+    expect(cleanOutput("a\u009d0;title\u0007b\u009d8;;x\u001b\\c")).toBe("abc");
+    expect(cleanOutput("a\u0098sos\u009cb\u009eprivate\u009cc\u009fapp\u009cd")).toBe("abcd");
+    expect(cleanOutput("a\u009dunterminated")).toBe("a");
+  });
+
+  test("a backspace removes one character as drawn, even after an emoji", () => {
+    expect(cleanOutput("ok 👍🏽\b!")).toBe("ok !");
+    expect(cleanOutput("café\b\be")).toBe("cae");
+    expect(cleanOutput("\b\bstart")).toBe("start");
+  });
+
+  test.each([
+    ["a long line, then backspaces", () => "A".repeat(500_000) + "B\b".repeat(250_000)],
+    ["a backspace after every two characters", () => "AB\b".repeat(350_000)],
+    [
+      "a long line erased one character at a time",
+      () => "A".repeat(500_000) + "\b".repeat(500_000),
+    ],
+    ["a non-ASCII line erased", () => "é".repeat(500_000) + "\b".repeat(500_000)],
+    ["a progress bar redrawn on one line", () => "\r[####] 40%".repeat(100_000)],
+  ])("a megabyte of %s is cleaned in time proportional to its length", (_name, make) => {
+    const text = make();
+    expect(text.length).toBeGreaterThanOrEqual(1_000_000);
+    const started = performance.now();
+    cleanOutput(text);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
   test("other control characters are removed, tabs are kept, and a final line break is dropped", () => {
     expect(cleanOutput("a\tb\u0007c\u0000\n")).toBe("a\tbc");
     expect(cleanOutput("")).toBe("");

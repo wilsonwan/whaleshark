@@ -72,7 +72,12 @@ function EditCard({ change, status }: { change: FileChange; status: ToolStatus }
           {header}
         </button>
       ) : (
-        <div className={headerClass}>{header}</div>
+        <div className={headerClass}>
+          <span className="sr-only">{name}</span>
+          <span aria-hidden className="contents">
+            {header}
+          </span>
+        </div>
       )}
       {hasBody ? (
         <div id={id} hidden={!open}>
