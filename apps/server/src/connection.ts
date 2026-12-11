@@ -16,6 +16,7 @@ import {
   type ReplyError,
   type Request,
 } from "@whaleshark/protocol";
+import { quote } from "./log.ts";
 import { handlers } from "./methods.ts";
 
 /** How long a client has, from the moment it connects, to send its preamble and a valid hello. */
@@ -61,6 +62,7 @@ export class ServerConnection {
   #peer: Hello | undefined;
   #features: string[] = [];
   #helloTimer: unknown;
+  #failed = false;
 
   constructor(options: ConnectionOptions) {
     this.#io = options.io;
@@ -111,17 +113,24 @@ export class ServerConnection {
     this.#closeWithBye(byeReason.busy, `The server already has ${maxConnections} connections`);
   }
 
-  /** Feeds bytes that arrived from the client. */
+  /**
+   * Feeds bytes that arrived from the client. Whatever goes wrong while they are handled ends this
+   * connection only: no exception leaves it.
+   */
   receive(bytes: Uint8Array): void {
     if (this.#state === "closed" || this.#state === "new") return;
-    this.#reader.push(bytes);
-    for (;;) {
-      if (this.#isClosed()) return;
-      const result = this.#reader.next();
-      if (result === undefined) return;
-      if (result.kind === "no_preamble") return this.#close();
-      if (result.kind === "protocol_error") return this.#protocolError(result.problem);
-      this.#handle(result.message);
+    try {
+      this.#reader.push(bytes);
+      for (;;) {
+        if (this.#isClosed()) return;
+        const result = this.#reader.next();
+        if (result === undefined) return;
+        if (result.kind === "no_preamble") return this.#close();
+        if (result.kind === "protocol_error") return this.#protocolError(result.problem);
+        this.#handle(result.message);
+      }
+    } catch {
+      this.#fail("handling what the client sent failed");
     }
   }
 
@@ -147,8 +156,7 @@ export class ServerConnection {
   }
 
   #sendHello(): void {
-    this.#io.write(preamble);
-    this.#send(this.#hello);
+    if (this.#write(preamble)) this.#send(this.#hello);
   }
 
   #handle(message: Message): void {
@@ -191,7 +199,7 @@ export class ServerConnection {
     if (!isMethodName(method)) {
       return this.#replyError(id, {
         code: errorCode.unknownMethod,
-        message: `The server has no method called ${JSON.stringify(method)}`,
+        message: `The server has no method called ${quote(method, 64)}`,
       });
     }
     const params = methods[method].params.safeParse(request.params ?? {});
@@ -224,12 +232,14 @@ export class ServerConnection {
 
   #replyResult(id: number, result: unknown, failed: () => void): void {
     if (this.#state !== "open") return;
+    let bytes: Uint8Array;
     try {
-      this.#send({ type: "reply", id, result: result as Record<string, unknown> });
+      bytes = encodeMessage({ type: "reply", id, result: result as Record<string, unknown> });
     } catch {
-      // A result over the frame limit cannot be sent.
-      failed();
+      // A result that cannot be encoded, such as one over the frame limit, is a failed method.
+      return failed();
     }
+    this.#write(bytes);
   }
 
   #replyError(id: number, error: ReplyError): void {
@@ -246,11 +256,43 @@ export class ServerConnection {
   #peerText(): string {
     const peer = this.#peer;
     if (!peer) return "";
-    return `; the client is ${JSON.stringify(peer.app.name)} version ${JSON.stringify(peer.app.version)} on protocol ${peer.protocol}`;
+    return `; the client is ${quote(peer.app.name)} version ${quote(peer.app.version)} on protocol ${peer.protocol}`;
   }
 
-  #send(message: Message): void {
-    this.#io.write(encodeMessage(message));
+  /** Encodes and writes a message. A message that cannot be sent ends this connection only. */
+  #send(message: Message): boolean {
+    let bytes: Uint8Array;
+    try {
+      bytes = encodeMessage(message);
+    } catch {
+      this.#fail("a message to the client could not be encoded");
+      return false;
+    }
+    return this.#write(bytes);
+  }
+
+  #write(bytes: Uint8Array): boolean {
+    if (this.#failed) return false;
+    try {
+      this.#io.write(bytes);
+      return true;
+    } catch {
+      this.#fail("writing to the client failed");
+      return false;
+    }
+  }
+
+  /** Ends the connection after a failure of its own, and logs one line. */
+  #fail(problem: string): void {
+    if (this.#failed) return;
+    this.#failed = true;
+    this.#log(`Closed a connection: ${problem}${this.#peerText()}`);
+    this.#closed();
+    try {
+      this.#io.close();
+    } catch {
+      // The connection is gone either way.
+    }
   }
 
   #closeWithBye(reason: string, message: string): void {
@@ -261,7 +303,11 @@ export class ServerConnection {
   #close(): void {
     if (this.#state === "closed") return;
     this.#closed();
-    this.#io.close();
+    try {
+      this.#io.close();
+    } catch {
+      // The connection is gone either way.
+    }
   }
 
   #closed(): void {

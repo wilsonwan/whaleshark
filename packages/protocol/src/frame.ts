@@ -64,7 +64,9 @@ export class FrameDecoder {
   /** The longest frame accepted, checked as each length is read. */
   limit: number;
 
+  /** Pieces pushed and not yet read, from `#pieceIndex` on. */
   #pieces: Uint8Array[] = [];
+  #pieceIndex = 0;
   #pieceOffset = 0;
   #preambleRead = 0;
   #header = new Uint8Array(frameHeaderLength);
@@ -85,8 +87,15 @@ export class FrameDecoder {
   /** Bytes received and not yet decoded: those of the frame being read and those after it. */
   get bufferedBytes(): number {
     let unread = -this.#pieceOffset;
-    for (const piece of this.#pieces) unread += piece.length;
+    for (let i = this.#pieceIndex; i < this.#pieces.length; i++) unread += this.#pieces[i]!.length;
     return unread + this.#bodyRead + this.#headerRead;
+  }
+
+  /** The bytes allocated for the body of the frame being read. */
+  get allocatedBytes(): number {
+    let allocated = this.#block?.length ?? 0;
+    for (const block of this.#body) allocated += block.length;
+    return allocated;
   }
 
   push(bytes: Uint8Array): void {
@@ -96,12 +105,17 @@ export class FrameDecoder {
 
   next(): DecodeResult {
     if (this.#error) return { error: this.#error };
-    while (this.#pieces.length > 0) {
-      const piece = this.#pieces[0]!;
+    while (this.#pieceIndex < this.#pieces.length) {
+      const piece = this.#pieces[this.#pieceIndex]!;
       const available = piece.length - this.#pieceOffset;
       if (available === 0) {
-        this.#pieces.shift();
+        // Moving an index keeps reading linear however many pieces wait.
+        this.#pieceIndex++;
         this.#pieceOffset = 0;
+        if (this.#pieceIndex === this.#pieces.length) {
+          this.#pieces = [];
+          this.#pieceIndex = 0;
+        }
         continue;
       }
       if (this.#preambleRead < preamble.length) {
@@ -161,6 +175,7 @@ export class FrameDecoder {
   #fail(error: StreamError): DecodeResult {
     this.#error = error;
     this.#pieces = [];
+    this.#pieceIndex = 0;
     this.#pieceOffset = 0;
     this.#headerRead = 0;
     this.#body = [];

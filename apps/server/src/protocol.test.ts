@@ -237,6 +237,21 @@ describe("rejections", () => {
   });
 });
 
+describe("oversized replies", () => {
+  test("a request whose method name is about 16 MiB ends at most its own connection", async () => {
+    const other = await openClient();
+    const client = await openClient();
+    const overhead = JSON.stringify({ type: "request", id: 2, method: "" }).length;
+    const method = "m".repeat(16 * 1024 * 1024 - 1 - overhead);
+    client.write(encodeMessage({ type: "request", id: 2, method }));
+    await Promise.race([client.reply(2, 10_000), client.closed]);
+    other.write(ping(2));
+    expect(await other.reply(2)).toEqual({ type: "reply", id: 2, result: {} });
+    expect(server.child.exitCode).toBeNull();
+    await stillServes();
+  });
+});
+
 describe("kept open", () => {
   test("an unknown message type is ignored", async () => {
     const client = await openClient();

@@ -235,9 +235,32 @@ describe("limits", () => {
   });
 
   test("memory grows with the bytes that arrived, not with the length a header declares", () => {
+    const block = 64 * 1024;
     const decoder = new FrameDecoder(maxFrameLength);
-    decoder.push(concat(preamble, header(maxFrameLength), new Uint8Array(10)));
+    decoder.push(concat(preamble, header(maxFrameLength)));
     expect(decoder.next()).toBeUndefined();
-    expect(decoder.bufferedBytes).toBe(14);
+    expect(decoder.allocatedBytes).toBe(0);
+    let received = 0;
+    for (const size of [10, 1000, 100_000, 300_000]) {
+      decoder.push(new Uint8Array(size));
+      received += size;
+      expect(decoder.next()).toBeUndefined();
+      expect(decoder.bufferedBytes).toBe(received + 4);
+      expect(decoder.allocatedBytes).toBeGreaterThanOrEqual(received);
+      expect(decoder.allocatedBytes).toBeLessThanOrEqual(received + block);
+    }
+  });
+
+  test("many pieces pushed before reading are read in linear time", () => {
+    const frame = encodeFrame(frameKind.message, new Uint8Array(200_000).fill(0x20));
+    const stream = concat(preamble, frame);
+    const decoder = new FrameDecoder(maxFrameLength);
+    const started = performance.now();
+    for (let i = 0; i < stream.length; i++) decoder.push(stream.subarray(i, i + 1));
+    expect(decoder.bufferedBytes).toBe(stream.length);
+    expect(decoder.next()).toMatchObject({ frame: { kind: frameKind.message } });
+    expect(decoder.next()).toBeUndefined();
+    // Taking pieces off the front of an array one by one takes many seconds for 200,000 pieces.
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 });

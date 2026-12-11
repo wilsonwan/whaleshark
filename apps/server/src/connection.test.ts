@@ -1,4 +1,10 @@
-import { encodeMessage, MessageReader, preamble, type Message } from "@whaleshark/protocol";
+import {
+  encodeFrame,
+  encodeMessage,
+  MessageReader,
+  preamble,
+  type Message,
+} from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
 import { helloTimeoutMs, ServerConnection, type Clock } from "./connection.ts";
 import { clientHello, ping } from "./test-support.ts";
@@ -34,7 +40,7 @@ class FakeClock implements Clock {
   }
 }
 
-function setup() {
+function setup(options: { failWrites?: () => boolean } = {}) {
   const clock = new FakeClock();
   const reader = new MessageReader();
   reader.helloAccepted();
@@ -47,6 +53,7 @@ function setup() {
     log: (line) => logs.push(line),
     io: {
       write(bytes) {
+        if (options.failWrites?.()) throw new Error("The socket failed");
         reader.push(bytes);
         for (let result = reader.next(); result; result = reader.next()) {
           if (result.kind !== "message") throw new Error(result.kind);
@@ -123,13 +130,64 @@ describe("messages", () => {
     ]);
   });
 
-  test("log lines quote the peer's app so that it cannot start a new line", () => {
+  test("log lines escape every character of the peer's app outside printable ASCII", () => {
     const { connection, logs } = setup();
-    const hello = { ...clientHello(), app: { name: "evil\nForged line", version: "1" } };
+    const name = 'evil\nForged\u2028line\u2029\u007f\u0085\u009f\u0000"q"';
+    const hello = { ...clientHello(), app: { name, version: "1\r2" } };
     connection.receive(Buffer.concat([preamble, encodeMessage(hello), encodeMessage(hello)]));
     expect(logs).toHaveLength(1);
-    expect(logs[0]).not.toContain("\n");
-    expect(logs[0]).toContain('"evil\\nForged line"');
+    expect(logs[0]).toMatch(/^[\x20-\x7e]*$/);
+    expect(logs[0]).toContain(
+      '"evil\\u000aForged\\u2028line\\u2029\\u007f\\u0085\\u009f\\u0000\\"q\\"" version "1\\u000d2"',
+    );
+  });
+
+  test("an unknown method's reply quotes at most 64 characters of its name", () => {
+    const { connection, sent } = setup();
+    const method = `${"x".repeat(1000)}\n`;
+    connection.receive(
+      Buffer.concat([
+        preamble,
+        encodeMessage(clientHello()),
+        encodeMessage({ type: "request", id: 1, method }),
+      ]),
+    );
+    expect(sent.at(-1)).toEqual({
+      type: "reply",
+      id: 1,
+      error: {
+        code: "unknown_method",
+        message: `The server has no method called "${"x".repeat(64)}"...`,
+      },
+    });
+  });
+
+  test("a failure to write ends only this connection, with one log line and no exception", () => {
+    let fail = false;
+    const { connection, logs, closes } = setup({ failWrites: () => fail });
+    connection.receive(Buffer.concat([preamble, encodeMessage(clientHello())]));
+    fail = true;
+    expect(() => connection.receive(ping(1))).not.toThrow();
+    expect(connection.state).toBe("closed");
+    expect(closes()).toBe(1);
+    expect(logs).toEqual([
+      'Closed a connection: writing to the client failed; the client is "test-client" version "1.0.0" on protocol 1',
+    ]);
+    expect(() => connection.receive(ping(2))).not.toThrow();
+  });
+
+  test("a message of an unknown type before the hello is ignored", () => {
+    const { connection, sent } = setup();
+    connection.receive(
+      Buffer.concat([
+        preamble,
+        encodeFrame(0x01, new TextEncoder().encode('{"type":"something-new"}')),
+        encodeMessage(clientHello()),
+        ping(1),
+      ]),
+    );
+    expect(connection.state).toBe("open");
+    expect(sent.at(-1)).toEqual({ type: "reply", id: 1, result: {} });
   });
 
   test("a bye from the client closes the connection without an answer", () => {

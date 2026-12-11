@@ -46,7 +46,7 @@ export const helloSchema = z.object({
   type: z.literal("hello"),
   /** The protocol major version. */
   protocol: z.int(),
-  features: z.array(z.string().min(1).max(maxFeatureNameLength)).max(maxFeatures),
+  features: z.array(text(maxFeatureNameLength)).max(maxFeatures),
   app: z.object({ name: text(maxAppTextLength), version: text(maxAppTextLength) }),
 });
 

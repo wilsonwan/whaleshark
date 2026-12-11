@@ -134,6 +134,8 @@ describe("fields", () => {
     expect(parse(hello([...many, "x"])).kind).toBe("invalid");
     expect(parse(hello(["a".repeat(64)])).kind).toBe("message");
     expect(parse(hello(["a".repeat(65)])).kind).toBe("invalid");
+    expect(parse(hello(["🐋".repeat(64)])).kind).toBe("message");
+    expect(parse(hello(["🐋".repeat(65)])).kind).toBe("invalid");
     expect(parse(hello([""])).kind).toBe("invalid");
     expect(parse(hello([], "a".repeat(100))).kind).toBe("message");
     expect(parse(hello([], "🐋".repeat(100))).kind).toBe("message");
@@ -176,6 +178,18 @@ describe("validation and unknown things", () => {
         frame('{"type":"request","id":2,"method":"ping"}'),
       ),
     ).toEqual([{ kind: "message", message: { type: "request", id: 2, method: "ping" } }]);
+  });
+
+  test("a message of a type it does not know before the hello is ignored too", () => {
+    const reader = new MessageReader();
+    reader.push(
+      concat(
+        preamble,
+        frame('{"type":"something-new"}'),
+        frame(JSON.stringify(messageExamples.hello[0])),
+      ),
+    );
+    expect(reader.next()).toMatchObject({ kind: "message", message: { type: "hello" } });
   });
 
   test("a frame of a kind it does not know: skipped, and reading goes on", () => {

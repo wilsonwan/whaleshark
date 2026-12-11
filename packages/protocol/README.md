@@ -28,7 +28,7 @@ Every message is a JSON object with a string `type`. Unknown fields are ignored 
 | `bye`     | Both sides, as their last message  | `reason`: a string code. `message`: a string for people.                                                                                                          |
 
 - `params`, `result`, `data` and `error` are always JSON objects, never a bare value or an array.
-- Characters in `app.name` and `app.version` are counted as Unicode code points.
+- Every character count in this file, for feature names as well as for `app.name` and `app.version`, is in Unicode code points, not in UTF-16 code units or bytes.
 - Method, event and feature names are lowercase ASCII words joined by dots, such as `ping` or `directory.subscribe`. A received name is only checked to be a string: a name that is not in a table is unknown, not invalid.
 - Replies come in any order. A client matches each reply to its request by `id`. A server may send events between replies.
 - A side sends nothing before its preamble and hello, and nothing after a `bye`.
@@ -73,7 +73,7 @@ Each side validates every message it receives before anything else reads it.
 | A frame length out of bounds                                                        | Sends `bye` with `protocol_error` and closes.           |
 | A stream that does not start with the preamble                                      | Closes, without a `bye`.                                |
 
-The server also treats any message other than `hello` before the client's hello, and a second `hello`, as `protocol_error`. It ignores a `reply` or an `event` from a client, and a client ignores a `request` from the server, because a later version may define requests in that direction. A field such as `__proto__` or `constructor` is an ordinary unknown field.
+The server also treats any message of a known type other than `hello` before the client's hello, and a second `hello`, as `protocol_error`. A message of an unknown type is ignored before the hello as well as after it, as the row above says. It ignores a `reply` or an `event` from a client, and a client ignores a `request` from the server, because a later version may define requests in that direction. A field such as `__proto__` or `constructor` is an ordinary unknown field.
 
 ## The hello and compatibility
 
