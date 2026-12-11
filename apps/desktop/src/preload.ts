@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import { serverChannels } from "./server-channels";
+import { machinesChannels, serverChannels } from "./server-channels";
 import { checkShell } from "./smoke-page";
 import { windowChannels } from "./window-channels";
 
@@ -49,6 +49,19 @@ contextBridge.exposeInMainWorld("whaleshark", {
         ipcRenderer.off(windowChannels.maximisedChanged, forward);
       };
     },
+  },
+  machines: {
+    list: () => ipcRenderer.invoke(machinesChannels.list),
+    onChange: (listener: unknown) => listen(machinesChannels.changed, listener),
+    save: (entry: unknown) => ipcRenderer.invoke(machinesChannels.save, entry),
+    remove: (id: unknown) => ipcRenderer.invoke(machinesChannels.remove, id),
+    connect: (id: unknown) => ipcRenderer.send(machinesChannels.connect, id),
+    disconnect: (id: unknown) => ipcRenderer.send(machinesChannels.disconnect, id),
+    retry: (id: unknown) => ipcRenderer.send(machinesChannels.retry, id),
+    choose: (id: unknown) => ipcRenderer.send(machinesChannels.choose, id),
+    chosen: () => ipcRenderer.invoke(machinesChannels.chosen),
+    describe: (id: unknown) => ipcRenderer.invoke(machinesChannels.describe, id),
+    storeProblem: () => ipcRenderer.invoke(machinesChannels.storeProblem),
   },
   server: {
     getState: () => ipcRenderer.invoke(serverChannels.getState),

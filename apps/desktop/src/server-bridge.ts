@@ -1,6 +1,7 @@
 import type { IpcMainEvent, IpcMainInvokeEvent } from "electron";
-import { serverChannels } from "./server-channels";
+import { machinesChannels, serverChannels } from "./server-channels";
 import type { ServerConnection } from "./server-connection";
+import type { Machines } from "./ssh/machines";
 import { fromOwnPage, type ControlledWindow } from "./window-controls";
 
 /** The parts of ipcMain the server bridge uses. */
@@ -58,4 +59,38 @@ export function installServerBridge(
   });
   // A reloaded page holds none of the events sent to the page before it.
   window.webContents.on("did-navigate", () => connection.pageReset());
+}
+
+/**
+  The `machines` part of the desktop interface, for the window's own page only. An invoke from
+  anywhere else gets an empty answer.
+*/
+export function installMachinesBridge(
+  ipc: ServerIpc,
+  window: BridgedWindow,
+  machines: Machines,
+): void {
+  const own = (event: Pick<IpcMainEvent, "sender" | "senderFrame">) =>
+    !window.isDestroyed() && fromOwnPage(window, event);
+  const answer = (channel: string, run: (...args: unknown[]) => unknown) =>
+    ipc.handle(channel, (event, ...args) => (own(event) ? run(...args) : undefined));
+  const tell = (channel: string, run: (...args: unknown[]) => unknown) =>
+    ipc.on(channel, (event, ...args) => {
+      if (own(event)) void run(...args);
+    });
+  answer(machinesChannels.list, () => machines.list());
+  answer(machinesChannels.save, (entry) => machines.save(entry));
+  answer(machinesChannels.remove, (id) => machines.remove(id));
+  answer(machinesChannels.chosen, () => machines.chosen());
+  answer(machinesChannels.describe, (id) => machines.describe(id));
+  answer(machinesChannels.storeProblem, () => machines.storeProblem());
+  tell(machinesChannels.connect, (id) => machines.connect(id));
+  tell(machinesChannels.disconnect, (id) => machines.disconnect(id));
+  tell(machinesChannels.retry, (id) => machines.retry(id));
+  tell(machinesChannels.choose, (id) => machines.choose(id));
+  machines.onChange((list) => {
+    if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+      window.webContents.send(machinesChannels.changed, list);
+    }
+  });
 }

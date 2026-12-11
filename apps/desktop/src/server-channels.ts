@@ -13,3 +13,29 @@ export const serverChannels = {
   /** To the page: an event from the server. */
   event: "server:event",
 } as const;
+
+/** The IPC channels of the desktop interface's machines part. */
+export const machinesChannels = {
+  /** Invoke: the page reads the list of machines. */
+  list: "machines:list",
+  /** To the page: the list or a state changed. */
+  changed: "machines:changed",
+  /** Invoke: add a connection, or edit one when it has an id. */
+  save: "machines:save",
+  /** Invoke: remove a connection. */
+  remove: "machines:remove",
+  /** Message: connect an inactive machine. */
+  connect: "machines:connect",
+  /** Message: end a machine's link. */
+  disconnect: "machines:disconnect",
+  /** Message: "Try again" on a machine. */
+  retry: "machines:retry",
+  /** Message: choose the machine the page shows. */
+  choose: "machines:choose",
+  /** Invoke: the chosen machine's id. */
+  chosen: "machines:chosen",
+  /** Invoke: the `ssh -G` view of a machine. */
+  describe: "machines:describe",
+  /** Invoke: whether the saved connections were set aside at start. */
+  storeProblem: "machines:store-problem",
+} as const;

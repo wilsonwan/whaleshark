@@ -16,6 +16,7 @@ import {
   connectFailureState,
   describeState,
   endBeforeHelloState,
+  localMachine,
   type ConnectFailure,
   type ConnectionState,
   type StateBody,
@@ -63,6 +64,10 @@ export const stableMs = 10_000;
   reconnects.
 */
 export const maxTimedOutRequests = 100;
+/** A machine with no server installed is looked at again this often. */
+export const notInstalledRecheckMs = 300_000;
+/** The state of a machine the person disconnected, or has not connected yet. */
+export const notConnectedMessage = "Not connected.";
 /** The page may hold at most this many events, or this many bytes of them, unacknowledged. */
 export const maxUnackedEvents = 1000;
 export const maxUnackedBytes = 8 * 1024 * 1024;
@@ -84,8 +89,22 @@ export interface CarrierEvents {
 
 export type OpenCarrier = (events: CarrierEvents) => Carrier;
 
+/** The waits between attempts, and how long a connection must last to reset them. */
+export interface Backoff {
+  firstWaitMs: number;
+  longestWaitMs: number;
+  stableMs: number;
+}
+
+/** What this computer's connection uses. */
+export const localBackoff: Backoff = { firstWaitMs, longestWaitMs, stableMs };
+/** What an SSH machine's connection uses: each attempt starts a sign-in. */
+export const sshBackoff: Backoff = { firstWaitMs: 1_000, longestWaitMs: 30_000, stableMs: 60_000 };
+
 /** An event from the server, as the page receives it. */
 export interface ServerEvent {
+  /** The machine it came from. */
+  machine: string;
   /** The connection it arrived on. */
   connection: number;
   name: string;
@@ -94,9 +113,13 @@ export interface ServerEvent {
 
 /** The outcome of a request from the page. */
 export type RequestOutcome =
-  | { outcome: "result"; connection: number; result: Record<string, unknown> }
-  | { outcome: "error"; code: string; message: string }
-  | { outcome: "failure"; reason: "not_connected" | "connection_lost" | "timeout" };
+  | { outcome: "result"; connection: number; machine: string; result: Record<string, unknown> }
+  | { outcome: "error"; machine: string; code: string; message: string }
+  | {
+      outcome: "failure";
+      machine: string;
+      reason: "not_connected" | "connection_lost" | "timeout";
+    };
 
 /** Where states and events go: the window's page, once there is one. */
 export interface PageSink {
@@ -115,6 +138,10 @@ export interface ServerConnectionOptions {
   log?: (line: string) => void;
   /** A number in [0, 1), for the spread of waits. */
   random?: () => number;
+  /** `local` (the default) or the saved connection's id. */
+  machine?: string;
+  /** The waits. This computer's by default. */
+  backoff?: Backoff;
 }
 
 type Timer = ReturnType<typeof setTimeout>;
@@ -132,30 +159,45 @@ interface Attempt {
 }
 
 /** The wait before the next attempt after this many failures in a row, at least 1. */
-export function backoffWait(failures: number, random: number): number {
-  const full = Math.min(firstWaitMs * 2 ** Math.max(0, failures - 1), longestWaitMs);
+export function backoffWait(
+  failures: number,
+  random: number,
+  backoff: Backoff = localBackoff,
+): number {
+  const full = Math.min(
+    backoff.firstWaitMs * 2 ** Math.max(0, failures - 1),
+    backoff.longestWaitMs,
+  );
   return full * (1 - waitSpread * random);
 }
 
 const encoder = new TextEncoder();
 
-function callOutcome(error: unknown): RequestOutcome {
+function callOutcome(error: unknown, machine: string): RequestOutcome {
   if (!(error instanceof CallError)) {
-    return { outcome: "error", code: "internal", message: "The request could not be sent" };
+    return {
+      outcome: "error",
+      machine,
+      code: "internal",
+      message: "The request could not be sent",
+    };
   }
   const { failure } = error;
   switch (failure.kind) {
     case "error":
-      return { outcome: "error", code: failure.code, message: failure.message };
+      return { outcome: "error", machine, code: failure.code, message: failure.message };
     case "invalid_result":
-      return { outcome: "error", code: "invalid_result", message: error.message };
+      return { outcome: "error", machine, code: "invalid_result", message: error.message };
     case "ended":
-      return { outcome: "failure", reason: "connection_lost" };
+      return { outcome: "failure", machine, reason: "connection_lost" };
   }
 }
 
 export class ServerConnection {
   #options: ServerConnectionOptions;
+  #machine: string;
+  #socket: string;
+  #backoff: Backoff;
   #state: ConnectionState;
   #listeners = new Set<(state: ConnectionState) => void>();
   #page: PageSink | undefined;
@@ -172,7 +214,19 @@ export class ServerConnection {
 
   constructor(options: ServerConnectionOptions) {
     this.#options = options;
-    this.#state = { state: "connecting", socket: options.socket };
+    this.#machine = options.machine ?? localMachine;
+    this.#socket = options.socket;
+    this.#backoff = options.backoff ?? localBackoff;
+    this.#state = { state: "connecting", socket: this.#socket, machine: this.#machine };
+  }
+
+  get machine(): string {
+    return this.#machine;
+  }
+
+  /** True while the connection waits for its next attempt. */
+  get waiting(): boolean {
+    return this.#wait !== undefined;
   }
 
   get state(): ConnectionState {
@@ -184,11 +238,43 @@ export class ServerConnection {
     return { events: this.#unacked.length, bytes: this.#unackedBytes };
   }
 
-  /** Makes the first attempt. */
+  /** Makes the first attempt. After `stop`, starts again as if new. */
   start(): void {
     if (this.#started || this.#closed) return;
     this.#started = true;
-    this.#log(describeState(this.#state));
+    if (this.#state.state === "connecting") this.#log(describeState(this.#state));
+    else this.#setState({ state: "connecting" });
+    this.#connect();
+  }
+
+  /**
+    Ends the attempt or the connection and makes no further attempt, until `start`. The state
+    becomes "Not connected." Waiting requests are dropped. The page and the listeners stay.
+  */
+  stop(): void {
+    if (this.#closed) return;
+    this.#end();
+    this.#started = false;
+    this.#failures = 0;
+    this.#connectedBefore = false;
+    this.#setState({ state: "unavailable", message: notConnectedMessage, connectedBefore: false });
+  }
+
+  /**
+    Ends the attempt or the connection and starts a new one now, for the machine's new address.
+    A connection that was never started, or was stopped, only takes the new address.
+  */
+  restart(socket: string): void {
+    if (this.#closed) return;
+    this.#socket = socket;
+    if (!this.#started) {
+      this.#setState(this.#state, true);
+      return;
+    }
+    this.#end();
+    this.#failures = 0;
+    this.#connectedBefore = false;
+    this.#setState({ state: "connecting" });
     this.#connect();
   }
 
@@ -212,11 +298,13 @@ export class ServerConnection {
     this.#unackedBytes = 0;
   }
 
-  /** Tries now: cancels the wait and resets the back-off. */
+  /**
+    Resets the back-off, and starts an attempt now unless one is running: from a wait, or from the
+    stop after a failure only a person can fix.
+  */
   retry(): void {
     if (!this.#started || this.#closed) return;
     this.#failures = 0;
-    if (this.#wait === undefined) return;
     clearTimeout(this.#wait);
     this.#wait = undefined;
     this.#connect();
@@ -235,27 +323,34 @@ export class ServerConnection {
   */
   async request(method: unknown, params: unknown, options?: unknown): Promise<RequestOutcome> {
     if (typeof method !== "string" || !isMethodName(method)) {
-      return { outcome: "error", code: "unknown_method", message: "This app has no such method" };
+      return {
+        outcome: "error",
+        machine: this.#machine,
+        code: "unknown_method",
+        message: "This app has no such method",
+      };
     }
     const spec: MethodSpec = methods[method];
     const parsed = spec.params.safeParse(params === undefined ? {} : params);
     if (!parsed.success) {
       return {
         outcome: "error",
+        machine: this.#machine,
         code: "invalid_params",
         message: describeIssue(parsed.error, "params"),
       };
     }
     const attempt = this.#attempt;
     const connection = attempt?.connection;
+    const machine = this.#machine;
     if (!attempt || connection === undefined || attempt.client.end) {
-      return { outcome: "failure", reason: "not_connected" };
+      return { outcome: "failure", machine, reason: "not_connected" };
     }
     return new Promise<RequestOutcome>((resolve) => {
       let timedOut = false;
       const timer = setTimeout(() => {
         timedOut = true;
-        resolve({ outcome: "failure", reason: "timeout" });
+        resolve({ outcome: "failure", machine, reason: "timeout" });
         attempt.timedOutRequests++;
         if (attempt.timedOutRequests > maxTimedOutRequests && this.#attempt === attempt) {
           this.#log(
@@ -271,8 +366,8 @@ export class ServerConnection {
         else resolve(outcome);
       };
       attempt.client.call(method as MethodName, parsed.data as Params<MethodName>).then(
-        (result) => settle({ outcome: "result", connection, result }),
-        (error: unknown) => settle(callOutcome(error)),
+        (result) => settle({ outcome: "result", connection, machine, result }),
+        (error: unknown) => settle(callOutcome(error, machine)),
       );
     });
   }
@@ -281,17 +376,22 @@ export class ServerConnection {
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
+    this.#end();
+    this.#listeners.clear();
+    this.#page = undefined;
+  }
+
+  /** Cancels the wait and closes the attempt, if any. */
+  #end(): void {
     clearTimeout(this.#wait);
     this.#wait = undefined;
     const attempt = this.#attempt;
     this.#attempt = undefined;
     attempt?.client.close();
-    this.#listeners.clear();
-    this.#page = undefined;
   }
 
   #connect(): void {
-    if (this.#closed) return;
+    if (this.#closed || this.#attempt) return;
     const attempt: Attempt = {
       timedOut: false,
       timedOutRequests: 0,
@@ -320,7 +420,7 @@ export class ServerConnection {
       failed: (failure) => {
         if (this.#attempt !== attempt) return;
         this.#attempt = undefined;
-        this.#failed(connectFailureState(failure, this.#options.socket, this.#connectedBefore));
+        this.#failed(connectFailureState(failure, this.#socket, this.#connectedBefore));
       },
       data: (bytes) => attempt.client.receive(bytes),
       closed: () => attempt.client.streamClosed(),
@@ -336,7 +436,7 @@ export class ServerConnection {
     this.#connectedBefore = true;
     attempt.stableTimer = setTimeout(() => {
       this.#failures = 0;
-    }, stableMs);
+    }, this.#backoff.stableMs);
     this.#setState({
       state: "connected",
       connection,
@@ -366,17 +466,27 @@ export class ServerConnection {
 
   #failed(next: StateBody): void {
     this.#setState(next);
-    if (next.state === "incompatible") {
-      // Only the longest wait: the user updates one side, and the app then connects.
-      this.#schedule(longestWaitMs);
-    } else {
-      this.#scheduleBackoff();
+    switch (next.state) {
+      case "incompatible":
+        // Only the longest wait: the user updates one side, and the app then connects.
+        this.#schedule(this.#backoff.longestWaitMs);
+        break;
+      case "needs-person":
+        // Retrying cannot fix it: the person acts, and `retry` starts the next attempt.
+        break;
+      case "not-installed":
+        this.#schedule(notInstalledRecheckMs);
+        break;
+      default:
+        this.#scheduleBackoff();
     }
   }
 
   #scheduleBackoff(): void {
     this.#failures++;
-    this.#schedule(backoffWait(this.#failures, (this.#options.random ?? Math.random)()));
+    this.#schedule(
+      backoffWait(this.#failures, (this.#options.random ?? Math.random)(), this.#backoff),
+    );
   }
 
   #schedule(ms: number): void {
@@ -392,7 +502,12 @@ export class ServerConnection {
     const connection = attempt.connection;
     const page = this.#page;
     if (this.#attempt !== attempt || connection === undefined || !page) return;
-    const forwarded: ServerEvent = { connection, name: event.name, data: event.data };
+    const forwarded: ServerEvent = {
+      machine: this.#machine,
+      connection,
+      name: event.name,
+      data: event.data,
+    };
     const size = encoder.encode(JSON.stringify(forwarded)).length;
     // One event always fits when the page holds none, so a large one cannot block forever.
     if (
@@ -410,9 +525,9 @@ export class ServerConnection {
     page.event(forwarded);
   }
 
-  #setState(body: StateBody): void {
-    const next: ConnectionState = { ...body, socket: this.#options.socket };
-    if (JSON.stringify(next) === JSON.stringify(this.#state)) return;
+  #setState(body: StateBody | ConnectionState, force = false): void {
+    const next: ConnectionState = { ...body, socket: this.#socket, machine: this.#machine };
+    if (!force && JSON.stringify(next) === JSON.stringify(this.#state)) return;
     this.#state = next;
     this.#log(describeState(next));
     this.#page?.state(next);
@@ -420,6 +535,7 @@ export class ServerConnection {
   }
 
   #log(line: string): void {
-    this.#options.log?.(`Server connection: ${line}`);
+    const who = this.#machine === localMachine ? "" : ` ${this.#machine}`;
+    this.#options.log?.(`Server connection${who}: ${line}`);
   }
 }
