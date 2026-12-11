@@ -534,16 +534,40 @@ async function checkModelStart() {
 }
 
 /** Steers `steps` with "left", and checks the row, the message, the reply and the row going. */
+function seenOnAnyChange(condition: () => boolean, what: string, timeoutMs: number) {
+  return new Promise<void>((resolve, reject) => {
+    const observer = new MutationObserver(() => {
+      if (condition()) finish();
+    });
+    const timer = setTimeout(() => {
+      observer.disconnect();
+      reject(new Error(`Timed out: ${what}`));
+    }, timeoutMs);
+    const finish = () => {
+      observer.disconnect();
+      clearTimeout(timer);
+      resolve();
+    };
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    if (condition()) finish();
+  });
+}
+
 async function checkSteering() {
   await sendFromComposer("steps");
-  await until(
+  await seenOnAnyChange(
     () => ranCount(document, "pnpm run step-1") === 1,
     "the first step to run",
     turnTimeoutMs,
   );
+  const steeringRow = seenOnAnyChange(
+    () => queueRow(document, "Steering:") !== null,
+    'a "Steering:" row',
+    turnTimeoutMs,
+  );
   typeInto(messageField(document)!, "left");
   pressEnter(messageField(document)!, false);
-  await until(() => queueRow(document, "Steering:") !== null, 'a "Steering:" row', turnTimeoutMs);
+  await steeringRow;
   await until(
     () =>
       userMessageCount(document, "left") === 1 &&
