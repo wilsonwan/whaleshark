@@ -108,7 +108,6 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
   const holds = (action: GitAction) => (typeof hold === "boolean" ? hold : hold.includes(action));
   const written = (repository: MockRepository): GitStatus | null =>
     omitStatus ? null : statusOf(repository);
-  const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
   function failureFor(call: GitCall): Outcome<never> | undefined {
     const index = failures.findIndex(
@@ -132,8 +131,7 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
     if (!repositories.has(call.session)) return notFound();
     const repository = repositories.get(call.session);
     if (!repository) return outside ? outside() : notARepository();
-    const outcome = act(repository);
-    return outcome.ok ? ok(copy(outcome.value)) : outcome;
+    return act(repository);
   }
 
   function run<T>(

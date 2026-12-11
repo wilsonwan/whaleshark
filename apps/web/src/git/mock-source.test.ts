@@ -646,10 +646,19 @@ describe("held calls", () => {
     status!.release();
     expect(value(await third).repository).not.toBeNull();
     expect(source.pending()).toEqual([]);
-    stage!.release();
-    expect(source.pending()).toEqual([]);
     await Promise.resolve();
     expect(settled).toHaveBeenCalled();
+  });
+
+  test("releasing a call twice does not release another", async () => {
+    const source = make({}, { hold: true });
+    void source.stage("s1", { all: true });
+    const [stage] = source.pending();
+    stage!.release();
+    void source.status("s1");
+    void source.fetch("s1");
+    stage!.release();
+    expect(source.pending().map((call) => call.action)).toEqual(["status", "fetch"]);
   });
 
   test("hold only the actions named", async () => {

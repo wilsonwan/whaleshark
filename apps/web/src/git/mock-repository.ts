@@ -209,7 +209,7 @@ export function statusOf(repository: MockRepository): GitStatus {
     ...repository.report.counts,
   };
   const { upstream } = repository;
-  const status: GitStatus = {
+  return {
     folder: repository.folder,
     repository: {
       root: repository.root,
@@ -229,7 +229,6 @@ export function statusOf(repository: MockRepository): GitStatus {
       unlisted: repository.report.unlisted ?? 0,
     },
   };
-  return copy(status);
 }
 
 function noChange(path: string): GitDiff {
