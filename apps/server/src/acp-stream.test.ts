@@ -64,7 +64,6 @@ const update = (extra: Record<string, unknown> = {}) =>
     params: { sessionId: "s", ...extra },
   });
 
-/** A `session/update` line that is exactly `bytes` bytes long, of the character given. */
 function updateOfSize(bytes: number, character = "x"): string {
   const empty = Buffer.byteLength(update({ pad: "" }));
   const unit = Buffer.byteLength(character);

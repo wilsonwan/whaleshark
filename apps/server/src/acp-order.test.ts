@@ -24,10 +24,6 @@ afterEach(() => {
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
 });
 
-/**
- * A process that answers `initialize` with an error and ends in the same turn of the event loop,
- * so its exit is seen before the open has finished failing.
- */
 function failingProcess(options: AgentProcessOptions) {
   return {
     pid: 1,

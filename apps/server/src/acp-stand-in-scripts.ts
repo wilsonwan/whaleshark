@@ -5,34 +5,22 @@ export const standInSessionId = (number: number) => `stand-in-session-${number}`
 export type StandInOutcome = { stopReason: string } | { error: { code: number; message: string } };
 
 export interface StandInPlayer {
-  /** The id of the session the prompt is for. */
   readonly sessionId: string;
-  /** How many turns of the session ended before this one. */
   readonly turns: number;
-  /** The words of the user's message after the first. */
   readonly words: readonly string[];
   readonly folder: string;
-  /** The arguments after the stand-in's own: the hook set's. */
   readonly args: readonly string[];
   readonly environmentNames: readonly string[];
-  /** The params the client's `initialize` carried. */
   readonly initialize: unknown;
-  /** The mode the client set, or undefined when it set none. */
   mode(): string | undefined;
-  /** Writes one JSON-RPC message, as one line. */
   write(message: unknown): Promise<void>;
   writeLine(line: string): Promise<void>;
-  /** Writes a `session/update`, for the session of the prompt unless another is given. */
   update(update: Record<string, unknown>, sessionId?: string): Promise<void>;
-  /** Waits. It rejects when the turn is cancelled, unless the script ignores cancels. */
+  /** Rejects when the turn is cancelled, unless the script ignores cancels. */
   sleep(ms: number): Promise<void>;
-  /** Sends a request to the client, and gives the result it answers with. */
   request(method: string, params: unknown): Promise<unknown>;
-  /** An id for a tool call that no other of the prompt has: `call_1`, `call_2` and on. */
   callId(): string;
-  /** Runs after the answer to the prompt is written. */
   after(run: () => Promise<void>): void;
-  /** Ends the program with an exit code, once what was written is out. */
   exit(code: number): Promise<never>;
 }
 
@@ -93,7 +81,6 @@ export const modeRefusedPromptText = "The mode was never changed.";
 export const crashText = "Starting the build";
 export const exitText = "Done for now.";
 export const lateText = ["Late chunk one. ", "Late chunk two."];
-/** Written after the late updates by `late marked`, so a test can wait until they were read. */
 export const lateMarker = "late updates are done";
 export const malformedText = "Only this message is valid.";
 export const malformedWriteText = (code: string | number) =>
@@ -158,7 +145,6 @@ interface ToolFields extends Record<string, unknown> {
   kind: string;
 }
 
-/** A tool call that runs, then ends with the fields of `done`. */
 async function runTool(
   player: StandInPlayer,
   start: ToolFields,
@@ -530,7 +516,6 @@ standInScripts.deaf = standInScripts.slow as StandInScript;
 
 export const deafScripts: ReadonlySet<string> = new Set(["deaf"]);
 
-/** The scripts a file named `stand-in-script` in the session's folder chooses: they act before the prompt. */
 export const startScripts: ReadonlySet<string> = new Set([
   "startup",
   "version2",
@@ -540,7 +525,6 @@ export const startScripts: ReadonlySet<string> = new Set([
   "held-open",
 ]);
 
-/** The name of the script a message plays: its first word, or `default`. */
 export function standInScriptName(message: string): string {
   const [first = ""] = message.trim().split(/\s+/u);
   return Object.hasOwn(standInScripts, first) ? first : "default";

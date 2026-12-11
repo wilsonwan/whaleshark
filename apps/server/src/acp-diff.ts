@@ -1,19 +1,17 @@
 import type { DiffLine, FileChange, Hunk } from "@whaleshark/protocol";
 import { cutString } from "./item-size.ts";
 
-/** The most UTF-8 bytes either text of a diff may take: 1 MiB, the protocol's largest item. */
 export const maxDiffTextBytes = 1024 * 1024;
 
-/** The most changed lines, added and removed together, that a diff may have. */
 export const maxChangedLines = 10_000;
 
 /**
- * The most comparison steps one diff may take, counting each diagonal visited and each pair of
- * lines compared. A diff of 10,000 changed lines that shares nothing with its other side takes
- * about 25 million, so this lets every diff within the limits above finish, and ends one whose
- * long runs of matching lines would take far longer, in well under a second.
+ * Counts each diagonal visited and each pair of lines compared. Measured: edits of up to 10,000
+ * changed lines spread over source files of about 1 MiB take 25 to 57 million steps, about half a
+ * second. 9,000 lines removed from a 1 MiB file of two alternating lines take 2,300 million, 3.6
+ * seconds.
  */
-export const maxDiffSteps = 30_000_000;
+export const maxDiffSteps = 100_000_000;
 
 const contextLines = 3;
 
@@ -38,11 +36,7 @@ export function ownString(text: string): string {
   return Buffer.from(text, encoding).toString(encoding);
 }
 
-/**
- * The change one ACP `diff` makes to a file, with its lines as hunks of three lines of context.
- * `added` when there is no old text, `deleted` for a `delete` that leaves no text, else `modified`.
- * A diff that is too large to compare has no hunks, and one line is logged without any text of it.
- */
+/** A diff that is too large to compare gives no hunks, and logs one line without any text of it. */
 export function fileChange(
   path: string,
   oldText: string | null | undefined,
@@ -67,7 +61,6 @@ export function fileChange(
   };
 }
 
-/** Line hunks that turn `oldText` into `newText`, or why none are given. */
 export function diffHunks(oldText: string, newText: string): HunksOutcome {
   if (
     Buffer.byteLength(oldText) > maxDiffTextBytes ||
@@ -166,11 +159,6 @@ class Stopped extends Error {
   }
 }
 
-/**
- * Myers' O(ND) difference in linear space: it finds the middle snake of the shortest edit script
- * from both ends, and solves the two halves on their own. It marks the lines of each side that are
- * not in the common part.
- */
 class Comparison {
   readonly #old: Int32Array;
   readonly #new: Int32Array;
@@ -214,7 +202,6 @@ class Comparison {
     if (this.#steps > maxDiffSteps) throw new Stopped("steps");
   }
 
-  /** A point on the shortest path that splits it into two halves, relative to the low ends. */
   #split(
     oldLow: number,
     oldHigh: number,

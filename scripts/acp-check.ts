@@ -46,7 +46,7 @@ import { type SignalSource } from "./smoke-server.ts";
 
 export interface CheckedAgent {
   readonly hooks: AcpHooks;
-  /** The agent's own configuration files, relative to the home folder. */
+  /** Relative to the home folder. */
   readonly configFiles: readonly string[];
 }
 
@@ -105,10 +105,7 @@ export interface AcpRawLog {
   otherEntries: number;
 }
 
-/**
- * Reads the raw log's files, the rotated one first. A line the adapter wrote to the agent starts
- * with `to the agent: `; every other message is what the agent wrote. Entries come in file order.
- */
+/** Takes the files in the order they were written, the rotated one first. */
 export function readAcpRawLog(files: readonly string[]): AcpRawLog {
   const log: AcpRawLog = { entries: [], stderrLines: 0, cutEntries: 0, otherEntries: 0 };
   for (const file of files) {
@@ -147,17 +144,12 @@ function paramsOf(message: Fields): Fields {
 }
 
 export interface AcpTally {
-  /** Update types the adapter does not map. */
   updates: Map<string, number>;
-  /** Tool kinds the adapter maps to `other`, by tool call. */
   toolKinds: Map<string, number>;
-  /** Methods of requests the adapter declined, apart from permission requests. */
   requests: Map<string, number>;
-  /** Methods of notifications the adapter dropped, apart from `session/update`. */
   notifications: Map<string, number>;
 }
 
-/** What the agent wrote that the adapter dropped or declined, with counts. */
 export function tallyAcp(entries: readonly AcpLogged[]): AcpTally {
   const tally: AcpTally = {
     updates: new Map(),
@@ -192,11 +184,9 @@ export function tallyAcp(entries: readonly AcpLogged[]): AcpTally {
 
 export interface PermissionObservation {
   offered: string[];
-  /** The kind of the option the adapter chose, `cancelled`, or undefined when no answer is logged. */
   chosen: string | undefined;
 }
 
-/** Each permission request the agent made, and the option kind the adapter answered with. */
 export function permissionObservations(entries: readonly AcpLogged[]): PermissionObservation[] {
   const pending = new Map<string, { observation: PermissionObservation; optionKinds: Fields }>();
   const found: PermissionObservation[] = [];
@@ -252,7 +242,6 @@ export interface Handshake {
   modes: string[];
   currentMode: string | undefined;
   configOptions: string[];
-  /** The agent's own ids of the sessions it was asked for or made, in the order seen. */
   agentSessions: string[];
 }
 
@@ -275,10 +264,6 @@ function listOf(value: unknown, describe: (item: unknown) => string | undefined)
   return out;
 }
 
-/**
- * What `initialize` and the first `session/new` returned, and the agent's session ids, from the
- * logged requests and their answers.
- */
 export function readHandshake(entries: readonly AcpLogged[]): Handshake {
   const handshake: Handshake = {
     protocolVersion: undefined,
@@ -342,7 +327,6 @@ export function hashBytes(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-/** A SHA-256 for each path, or undefined for one that does not exist. */
 export async function hashFiles(
   paths: readonly string[],
   read: (path: string) => Promise<Uint8Array | undefined>,
@@ -355,7 +339,6 @@ export async function hashFiles(
   return hashes;
 }
 
-/** One line for each file that was added, removed or changed. */
 export function hashChanges(before: FileHashes, after: FileHashes): string[] {
   const changes: string[] = [];
   for (const [path, was] of before) {
@@ -412,8 +395,8 @@ function textOf(item: TimelineItem): string | undefined {
 }
 
 /**
- * Passes when a new agent item holds the changed word, the state is done, and no new user or agent
- * item repeats the text of an earlier one, which a replayed conversation would.
+ * A new user or agent item that repeats the text of an earlier one fails: a replayed conversation
+ * would do that.
  */
 export function checkResumeWord(
   earlier: readonly TimelineItem[],
@@ -559,9 +542,8 @@ export interface TurnsRun {
 }
 
 /**
- * Runs the first four turns in a session started in full access, in a trusted project. A turn that
- * fails or times out fails its check and the next turn still runs. An error before the first turn,
- * or an abort of the view, rejects. `readEntries` reads the raw log's entries so far.
+ * A turn that fails or times out fails its check and the next turn still runs. An error before the
+ * first turn, or an abort of the view, rejects.
  */
 export async function runTurns(
   client: Client,
@@ -601,10 +583,7 @@ export async function runTurns(
   return { results, notes, session: session.id, agent };
 }
 
-/**
- * Asks the earlier session, through a new connection, for the word it changed. Rejects on an error
- * before the turn or on an abort of the view.
- */
+/** Rejects on an error before the turn or on an abort of the view. */
 export async function runResumeTurn(
   client: Client,
   view: CheckView,
@@ -629,9 +608,9 @@ export async function runResumeTurn(
 }
 
 /**
- * Runs the real check of one agent and resolves with the exit code: 0 when every check passed, 1
- * when one failed or the check could not run, 128 plus the signal's number when interrupted. Its
- * temporary folders are deleted also on failure and on SIGINT or SIGTERM.
+ * Resolves with the exit code: 0 when every check passed, 1 when one failed or the check could not
+ * run, 128 plus the signal's number when interrupted. Its temporary folders are deleted also on
+ * failure and on SIGINT or SIGTERM.
  */
 export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
   const out = options.out ?? ((line) => console.log(line));

@@ -10,7 +10,13 @@ import { antigravity } from "./antigravity.ts";
 import { formatVersion, type Version } from "./agent-versions.ts";
 import { acpTest } from "./test-acp-hooks.ts";
 import { TestClock } from "./test-sessions.ts";
-import { acpOldStandInVersion, acpStandIn, acpStandInVersion, acpVersions } from "./test-setups.ts";
+import {
+  acpOldStandInVersion,
+  acpStandIn,
+  acpStandInVersion,
+  acpVersions,
+  type AcpStandInCapability,
+} from "./test-setups.ts";
 
 let root: string;
 let onPath: string;
@@ -161,16 +167,16 @@ describe.each(hookSets)("the check of $name", (hooks) => {
   });
 
   test("the minimum version is ready, and a newer one too", async () => {
-    const found = await checker(acpStandIn(acpStandInVersion)).check();
+    const found = await checker(acpStandIn()).check();
     expect(found).toEqual({ state: "ready", version: acpStandInVersion });
-    expect(await checker(acpStandIn("9.0.1")).check()).toEqual({
+    expect(await checker(acpStandIn({ version: "9.0.1" })).check()).toEqual({
       state: "ready",
       version: "9.0.1",
     });
   });
 
   test("an older version is outdated, naming both", async () => {
-    const result = await checker(acpStandIn(acpOldStandInVersion)).check();
+    const result = await checker(acpStandIn({ version: acpOldStandInVersion })).check();
     const minimum = minimumOf(hooks);
     expect(result).toEqual({
       state: "outdated",
@@ -183,7 +189,7 @@ describe.each(hookSets)("the check of $name", (hooks) => {
   });
 
   test("a version that cannot be read is unknown", async () => {
-    expect(await checker(acpStandIn("unreadable")).check()).toEqual({
+    expect(await checker(acpStandIn({ version: "unreadable" })).check()).toEqual({
       state: "unknown",
       version: null,
       message: acpTexts.unknownVersion(name),
@@ -191,7 +197,7 @@ describe.each(hookSets)("the check of $name", (hooks) => {
   });
 
   test("a version that does not come in 10 seconds is unknown, and its program is ended", async () => {
-    const made = checker(acpStandIn("hang"));
+    const made = checker(acpStandIn({ version: "hang" }));
     const result = made.check();
     made.clock.advance(10_000);
     expect(await result).toEqual({
@@ -203,7 +209,7 @@ describe.each(hookSets)("the check of $name", (hooks) => {
 
   test("an aborted check gives unknown at once", async () => {
     const controller = new AbortController();
-    const made = checker(acpStandIn("hang"));
+    const made = checker(acpStandIn({ version: "hang" }));
     const result = made.check(controller.signal);
     controller.abort();
     expect(await result).toMatchObject({ state: "unknown", version: null });
@@ -212,14 +218,14 @@ describe.each(hookSets)("the check of $name", (hooks) => {
   test.runIf(hasSignIn)(
     "exit code 0 of the sign-in check is ready, and what it printed shows nowhere",
     async () => {
-      const result = await checker(acpStandIn(acpStandInVersion, "0")).check();
+      const result = await checker(acpStandIn()).check();
       expect(result).toEqual({ state: "ready", version: acpStandInVersion });
       expect(JSON.stringify(result)).not.toContain("secret");
     },
   );
 
   test.runIf(hasSignIn)("exit code 1 is signed out", async () => {
-    const result = await checker(acpStandIn(acpStandInVersion, "1")).check();
+    const result = await checker(acpStandIn({ signInExit: 1 })).check();
     expect(result).toEqual({
       state: "signed-out",
       version: acpStandInVersion,
@@ -231,14 +237,14 @@ describe.each(hookSets)("the check of $name", (hooks) => {
   test.runIf(hasSignIn)(
     "any other code, a program that cannot run and a hang are unknown",
     async () => {
-      const result = await checker(acpStandIn(acpStandInVersion, "2")).check();
+      const result = await checker(acpStandIn({ signInExit: 2 })).check();
       expect(result).toEqual({
         state: "unknown",
         version: acpStandInVersion,
         message: `Whaleshark could not tell whether you are signed in to ${name}. Check that \`${[hooks.program.file, ...(hooks.signedIn?.args ?? [])].join(" ")}\` runs, then check again.`,
       });
       const clock = new CountingClock();
-      const made = checker(acpStandIn(acpStandInVersion, "hang"), clock);
+      const made = checker(acpStandIn({ signInExit: "hang" }), clock);
       const hung = made.check();
       await vi.waitFor(() => expect(clock.started).toBe(2));
       expect(clock.pending).toBe(1);
@@ -250,7 +256,7 @@ describe.each(hookSets)("the check of $name", (hooks) => {
   test.runIf(!hasSignIn)(
     "with no sign-in check, ready once the version is good, whatever the program says",
     async () => {
-      expect(await checker(acpStandIn(acpStandInVersion, "1")).check()).toEqual({
+      expect(await checker(acpStandIn({ signInExit: 1 })).check()).toEqual({
         state: "ready",
         version: acpStandInVersion,
       });
@@ -378,25 +384,27 @@ describe.each(hookSets)("opening a session of $name", (hooks) => {
 
   test("an older version fails the open naming both versions, a newer one does not", async () => {
     const minimum = minimumOf(hooks);
-    await expect(openWith(hooks, { program: acpStandIn(acpOldStandInVersion) })).rejects.toThrow(
-      acpTexts.tooOld(name, acpOldStandInVersion, minimum),
-    );
-    await expect(openWith(hooks, { program: acpStandIn("9.9.9") })).resolves.toBeDefined();
+    await expect(
+      openWith(hooks, { program: acpStandIn({ version: acpOldStandInVersion }) }),
+    ).rejects.toThrow(acpTexts.tooOld(name, acpOldStandInVersion, minimum));
+    await expect(
+      openWith(hooks, { program: acpStandIn({ version: "9.9.9" }) }),
+    ).resolves.toBeDefined();
   });
 
   test("a version that cannot be read, or that does not come in 10 seconds, fails the open", async () => {
-    await expect(openWith(hooks, { program: acpStandIn("unreadable") })).rejects.toThrow(
-      acpTexts.unreadableVersion(name),
-    );
+    await expect(
+      openWith(hooks, { program: acpStandIn({ version: "unreadable" }) }),
+    ).rejects.toThrow(acpTexts.unreadableVersion(name));
     const clock = new TestClock();
-    const opening = openWith(hooks, { program: acpStandIn("hang"), clock });
+    const opening = openWith(hooks, { program: acpStandIn({ version: "hang" }), clock });
     await vi.waitFor(() => expect(clock.pending).toBe(1));
     clock.advance(10_000);
     await expect(opening).rejects.toThrow(acpTexts.unreadableVersion(name));
   });
 
   test("it logs one line with the id, the version and the path, and no command line", async () => {
-    const program = acpStandIn("3.2.1");
+    const program = acpStandIn({ version: "3.2.1" });
     const run = await openWith(hooks, { program });
     expect(run.logs).toEqual([
       `Starting ${hooks.id} 3.2.1 at ${program.command} for session s${sessions.length - 1}`,
@@ -455,7 +463,7 @@ describe.each(hookSets)("the client's offer to $name", (hooks) => {
 
   test("the agent's mode is set through its modes when it reports no config option", async () => {
     const run = await openWith(hooks, {
-      program: acpStandIn(acpStandInVersion, "0", "resume,modes-only"),
+      program: acpStandIn({ capabilities: ["resume", "modes-only"] }),
     });
     await run.session.startTurn("env", []);
     await turnEnd(run);
@@ -845,8 +853,8 @@ describe.each(hookSets)("setting the mode of $name", (hooks) => {
 describe.each(hookSets)("the conversation of $name", (hooks) => {
   const name = hooks.name;
 
-  async function earlier(capabilities: string) {
-    const program = acpStandIn(acpStandInVersion, "0", capabilities);
+  async function earlier(capabilities: readonly AcpStandInCapability[]) {
+    const program = acpStandIn({ capabilities });
     const first = await openWith(hooks, { program });
     await first.session.startTurn("default", []);
     await turnEnd(first);
@@ -856,7 +864,7 @@ describe.each(hookSets)("the conversation of $name", (hooks) => {
   }
 
   test("a conversation is resumed, and the reference is not reported again", async () => {
-    const { program, reference } = await earlier("resume,close");
+    const { program, reference } = await earlier(["resume", "close"]);
     const run = await openWith(hooks, { program, reference });
     await run.session.startTurn("history", []);
     await turnEnd(run);
@@ -867,7 +875,7 @@ describe.each(hookSets)("the conversation of $name", (hooks) => {
   });
 
   test("a conversation is loaded when the agent cannot resume, and its replay is counted, not shown", async () => {
-    const { program, reference } = await earlier("load,close");
+    const { program, reference } = await earlier(["load", "close"]);
     const run = await openWith(hooks, { program, reference });
     await run.session.startTurn("history", []);
     await turnEnd(run);
@@ -879,9 +887,9 @@ describe.each(hookSets)("the conversation of $name", (hooks) => {
   });
 
   test("an agent that cannot resume or load fails the turn with one log line", async () => {
-    const { reference } = await earlier("resume,close");
+    const { reference } = await earlier(["resume", "close"]);
     const run = await openWith(hooks, {
-      program: acpStandIn(acpStandInVersion, "0", "none"),
+      program: acpStandIn({ capabilities: [] }),
       reference,
     });
     expect(await failure(run, "history")).toBe(acpTexts.noResume(name));
@@ -903,7 +911,7 @@ describe.each(hookSets)("the conversation of $name", (hooks) => {
     await withClose.session.close();
     expect(sent(withClose, "session/close")).toHaveLength(1);
     const without = await openWith(hooks, {
-      program: acpStandIn(acpStandInVersion, "0", "resume"),
+      program: acpStandIn({ capabilities: ["resume"] }),
     });
     await without.session.startTurn("default", []);
     await turnEnd(without);
@@ -914,7 +922,7 @@ describe.each(hookSets)("the conversation of $name", (hooks) => {
   test("a close waits at most 2 seconds for the answer to session/close", async () => {
     const clock = new TestClock();
     const run = await openWith(hooks, {
-      program: acpStandIn(acpStandInVersion, "0", "resume,deaf-close"),
+      program: acpStandIn({ capabilities: ["resume", "deaf-close"] }),
       clock,
     });
     await run.session.startTurn("default", []);

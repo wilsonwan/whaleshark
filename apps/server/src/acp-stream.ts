@@ -13,15 +13,12 @@ import { StreamBatch } from "./claude-code.ts";
 import { quote } from "./log.ts";
 import type { SessionClock } from "./timeline.ts";
 
-/** The longest line the adapter reads: twice the largest item the server stores. */
 export const maxLineBytes = 16 * 1024 * 1024;
 
-/** The most requests of the adapter's own that the agent has not answered. */
 export const maxOwnRequests = 16;
 
 const updateMethod = "session/update";
 
-/** A request got no answer within its limit. */
 export class RequestTimedOut extends Error {
   readonly method: string;
 
@@ -31,7 +28,6 @@ export class RequestTimedOut extends Error {
   }
 }
 
-/** A request was refused because the agent already holds the most unanswered requests. */
 export class TooManyRequests extends Error {
   constructor() {
     super(`The agent holds ${maxOwnRequests} unanswered requests already`);
@@ -39,16 +35,13 @@ export class TooManyRequests extends Error {
 }
 
 export interface AcpLinkOptions {
-  /** Writes text to the agent's input. */
   write: (text: string) => void;
   rawLog: (text: string) => void;
-  /** Reports something unreadable that the agent wrote, with a reason that holds none of it. */
+  /** The reason holds none of the agent's text. */
   drop: (reason: string) => void;
   log: (line: string) => void;
   clock: SessionClock;
-  /** Gets the params of each `session/update` notification, as the agent wrote them. */
   onUpdate: (params: unknown) => void;
-  /** Answers a permission request at once. */
   onPermission: (params: RequestPermissionRequest) => RequestPermissionResponse;
 }
 
@@ -88,13 +81,7 @@ function classify(value: unknown): Classified | undefined {
   return { kind: "response", id: value.id };
 }
 
-/**
- * The adapter's side of one connection to an agent, with no process in it. It reads the agent's
- * output as text, drops what the library would fail on or log, and passes the rest to the
- * library's client: requests from the agent, and the responses to requests the library sent and
- * has not seen answered. `session/update` notifications never reach the library: they go to
- * `onUpdate`, apart from those that arrive while a replay is counted.
- */
+/** Drops the lines that the library would fail on or print to the console. */
 export class AcpLink {
   #options: AcpLinkOptions;
   #lines: LineSplitter;
@@ -146,17 +133,15 @@ export class AcpLink {
     );
   }
 
-  /** The requests of the adapter's own that the agent has not answered. */
   get unanswered(): number {
     return this.#sent.size;
   }
 
-  /** Reads text the agent wrote to its output. */
   push(text: string): void {
     if (!this.#closed && !this.#ended) this.#lines.push(text);
   }
 
-  /** The agent's output ended. What it wrote before is still read. */
+  /** What was pushed before is still read. */
   end(): void {
     if (this.#closed || this.#ended) return;
     this.#ended = true;
@@ -164,7 +149,7 @@ export class AcpLink {
     this.#drain();
   }
 
-  /** Closes the connection: its pending requests are rejected, and nothing more is read. */
+  /** Rejects the pending requests. Nothing more is read. */
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
@@ -178,19 +163,17 @@ export class AcpLink {
     }
   }
 
-  /** Writes to the raw log, after what the batch holds. */
   writeRaw(text: string): void {
     this.#batch.flush();
     this.#options.rawLog(text);
   }
 
-  /** From now on `session/update` notifications are counted, not mapped and not raw-logged. */
+  /** Until `finishReplay`, `session/update` notifications are counted, not mapped or raw-logged. */
   startReplay(): void {
     this.#replaying = true;
     this.#replayed = 0;
   }
 
-  /** Mapping starts again. Writes the count to the raw log, and gives it. */
   finishReplay(): number {
     this.#replaying = false;
     this.writeRaw(`(${this.#replayed} updates of a replayed conversation were left out)`);
@@ -198,10 +181,9 @@ export class AcpLink {
   }
 
   /**
-   * Sends a request and gives its result. It rejects with the library's `RequestError` for an
-   * error answer, with `RequestTimedOut` after `limitMs` (no limit when undefined), with
-   * `TooManyRequests` when the agent holds the most unanswered requests, and with an `Error` when
-   * the connection closes.
+   * Rejects with the library's `RequestError` for an error answer, with `RequestTimedOut` after
+   * `limitMs` (no limit when undefined), with `TooManyRequests` when the agent holds
+   * `maxOwnRequests` unanswered requests, and with an `Error` when the connection closes.
    */
   async request(method: string, params: unknown, limitMs?: number): Promise<unknown> {
     if (this.#inFlight >= maxOwnRequests || this.#sent.size >= maxOwnRequests) {
@@ -285,11 +267,9 @@ export class AcpLink {
   }
 
   /**
-   * Handles the waiting lines in order. The answer to a request of the adapter's own reaches the
-   * adapter after the library has handled it, so the lines behind it wait until the library asks
-   * for the message after the answer: the library asks only once the answer has been handled and
-   * the code that awaited it has run. An update that comes after the answer is not taken for one
-   * before it, however many messages the library has ahead of the answer.
+   * The library reads its next message only once it has handled an answer and the code that awaited
+   * it has run. The lines behind an answer wait for that read, or an update after the answer would
+   * be mapped before it.
    */
   #drain(): void {
     while (!this.#holding && !this.#closed) {
@@ -311,7 +291,6 @@ export class AcpLink {
     }
   }
 
-  /** Handles one line, and tells whether it was an answer to a request of the adapter's own. */
   #handle(line: string): boolean {
     if (line.trim() === "") return false;
     if (Buffer.byteLength(line) > maxLineBytes) {

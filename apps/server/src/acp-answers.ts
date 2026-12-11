@@ -1,18 +1,15 @@
-/** Reads what an agent answered. Nothing is trusted: each value is checked before it is used. */
-
 const maxIdLength = 1024;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** An id from the agent that is kept or handed back: a string of 1 to 1,024 characters. */
+/** Gives undefined for anything but a string of 1 to 1,024 characters. */
 export function readId(value: unknown): string | undefined {
   return typeof value === "string" && value.length >= 1 && value.length <= maxIdLength
     ? value
     : undefined;
 }
 
-/** What the agent's `initialize` answer says it can do, as far as the adapter uses it. */
 export interface AgentFacts {
   resume: boolean;
   load: boolean;
@@ -40,19 +37,16 @@ export function readInitialize(result: unknown): Initialized | undefined {
   };
 }
 
-/** The session id of a `session/new` answer. */
 export function readSessionId(result: unknown): string | undefined {
   return isRecord(result) ? readId(result.sessionId) : undefined;
 }
 
-/** How the adapter selects the agent's mode for full access. */
 export type ModeTarget =
   | { type: "config"; configId: string; value: string }
   | { type: "mode"; modeId: string };
 
 export interface ModeChoice {
   target: ModeTarget;
-  /** The agent is in the mode already. */
   current: boolean;
 }
 

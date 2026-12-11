@@ -50,19 +50,16 @@ import { systemSessionClock, type SessionClock } from "./timeline.ts";
 
 export interface AcpProgram {
   command: string;
-  /** Arguments that come before the hook set's own. */
   args: readonly string[];
 }
 
 export interface AcpOptions {
-  /** Finds the program, each time a process is about to start and each time the agent is checked. */
+  /** Called each time a process is about to start and each time the agent is checked. */
   locate?: (env: AgentEnvironment) => AcpProgram | undefined;
   clock?: SessionClock;
-  /** The minimum versions, by the hook sets' `minimumVersion` key. */
   versions?: Readonly<Record<string, Version>>;
 }
 
-/** What the client offers the agent at `initialize`: no file system, no terminal, no sign-in. */
 export const clientCapabilities = {
   fs: { readTextFile: false, writeTextFile: false },
   terminal: false,
@@ -81,7 +78,6 @@ const resourceNotFound = -32002;
 const homeOf = (env: AgentEnvironment): string =>
   env.HOME !== undefined && isAbsolute(env.HOME) ? env.HOME : homedir();
 
-/** The hook set's program in the folders of the environment's `PATH`, in `~/.local/bin`, then its own folders. */
 export function locateProgram(hooks: AcpHooks, env: AgentEnvironment): AcpProgram | undefined {
   const command = findProgram(hooks.program.file, [
     ...pathFolders(env.PATH),
@@ -92,10 +88,8 @@ export function locateProgram(hooks: AcpHooks, env: AgentEnvironment): AcpProgra
 }
 
 /**
- * The adapter of every agent that speaks the Agent Client Protocol, with what is particular to one
- * agent in its hooks. Each adapter session is one process, started at the first turn, which serves
- * every turn of the session. The agent runs in full access, enforced by the app: each permission
- * request is answered with its allow-once option.
+ * Each adapter session is one process, started at the first turn, which serves every turn of the
+ * session. Each permission request is answered with its allow-once option.
  */
 export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdapter {
   const clock = options.clock ?? systemSessionClock;
@@ -173,7 +167,6 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
   };
 }
 
-/** A failure that ends the open, or the turn, with a text for people. */
 class AcpFailure extends Error {}
 
 type Phase =
@@ -300,9 +293,7 @@ class AcpSession implements AdapterSession {
     if (sendClose) {
       try {
         await link.request("session/close", { sessionId }, closeMs);
-      } catch {
-        // The process is ended next, whatever the agent answered.
-      }
+      } catch {}
     }
     this.#mapping.close();
     link?.close();
@@ -405,7 +396,6 @@ class AcpSession implements AdapterSession {
     this.#facts = initialized.facts;
   }
 
-  /** Starts or continues the agent's conversation, and gives the answer that holds its modes. */
   async #startConversation(link: AcpLink): Promise<unknown> {
     const { name } = this.#hooks;
     const { reference, folder, sessionId: id } = this.#open;
@@ -471,7 +461,6 @@ class AcpSession implements AdapterSession {
     throw new AcpFailure(refusal);
   }
 
-  /** The agent's text when it refuses the mode, or undefined once it is selected. */
   async #selectMode(target: ModeTarget): Promise<string | undefined> {
     const sessionId = this.#sessionId;
     const answered =
@@ -553,7 +542,6 @@ class AcpSession implements AdapterSession {
     this.#link?.end();
     if (this.#phase.type !== "closed" && this.#phase.type !== "idle")
       this.#phase = { type: "exited" };
-    // The open's failure reaches the server first: it holds the agent's text.
     void (this.#opening ?? Promise.resolve()).then(() => setImmediate(() => this.#reportExited()));
   }
 
@@ -568,7 +556,6 @@ class AcpSession implements AdapterSession {
     this.#resolveExited();
   }
 
-  /** Sends a request, with its answer or the agent's error as the result. */
   async #ask(
     method: string,
     params: unknown,

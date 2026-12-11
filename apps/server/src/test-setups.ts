@@ -6,7 +6,7 @@ import { systemHostName, type HostNameSetup } from "./machine.ts";
 import { acpAdapter, type AcpProgram } from "./acp.ts";
 import { antigravity } from "./antigravity.ts";
 import { acpTest, acpTestMinimumVersion } from "./test-acp-hooks.ts";
-import { minimumVersions } from "./agent-versions.ts";
+import { formatVersion, minimumVersions } from "./agent-versions.ts";
 import type { AgentAdapter } from "./adapter.ts";
 import { checkCacheMs } from "./agent-checks.ts";
 import { serverEnvironmentReader } from "./agent-environment.ts";
@@ -75,32 +75,35 @@ export function standIn(version: string, authStatus?: StandInAuthStatus): Claude
 
 export const acpStandInPath = fileURLToPath(new URL("./acp-stand-in.ts", import.meta.url));
 
-/** The version the ACP stand-in reports: the minimum of Antigravity, and newer than the test hook set's. */
-export const acpStandInVersion = "1.5.29";
+export const acpStandInVersion = formatVersion(minimumVersions.antigravity);
 
-/** A version older than the minimum of both ACP hook sets. */
 export const acpOldStandInVersion = "0.9.0";
 
-/**
- * The ACP stand-in as a program: its version, the exit code of its sign-in check (or `hang`) and
- * its capabilities, a comma list of `resume`, `load`, `close`, `deaf-close` (advertises close, never
- * answers it), `modes-only` (no config options, only modes) or `none`.
- */
-export function acpStandIn(
+export type AcpStandInCapability = "resume" | "load" | "close" | "deaf-close" | "modes-only";
+
+export function acpStandIn({
   version = acpStandInVersion,
-  signIn = "0",
-  capabilities = "resume,close",
-): AcpProgram {
+  signInExit = 0,
+  capabilities = ["resume", "close"],
+}: {
+  version?: string;
+  signInExit?: number | "hang";
+  capabilities?: readonly AcpStandInCapability[];
+} = {}): AcpProgram {
   return {
     command: process.execPath,
-    args: ["--disable-sigusr1", acpStandInPath, version, signIn, capabilities],
+    args: [
+      "--disable-sigusr1",
+      acpStandInPath,
+      version,
+      String(signInExit),
+      capabilities.join(",") || "none",
+    ],
   };
 }
 
-/** The test hook set's minimum, next to the real ones. */
 export const acpVersions = { ...minimumVersions, acptest: acpTestMinimumVersion };
 
-/** The agents an ACP setup offers: Antigravity's hook set and the test hook set, one program for both. */
 export function acpAgents(locate: () => AcpProgram | undefined): readonly AgentAdapter[] {
   return [
     acpAdapter(antigravity, { locate }),
@@ -670,22 +673,22 @@ export const testSetups: Record<string, ServerSetup> = {
     modesAdapter("app-auto", [{ mode: "auto", enforcedBy: "app" } satisfies OfferedMode]),
   ]),
   acp: onlyAcp(acpStandIn()),
-  "acp-load": onlyAcp(acpStandIn(acpStandInVersion, "0", "load,close")),
-  "acp-neither": onlyAcp(acpStandIn(acpStandInVersion, "0", "none")),
-  "acp-modes-only": onlyAcp(acpStandIn(acpStandInVersion, "0", "resume,close,modes-only")),
-  "acp-no-close": onlyAcp(acpStandIn(acpStandInVersion, "0", "resume")),
+  "acp-load": onlyAcp(acpStandIn({ capabilities: ["load", "close"] })),
+  "acp-neither": onlyAcp(acpStandIn({ capabilities: [] })),
+  "acp-modes-only": onlyAcp(acpStandIn({ capabilities: ["resume", "close", "modes-only"] })),
+  "acp-no-close": onlyAcp(acpStandIn({ capabilities: ["resume"] })),
   "acp-missing": onlyAcp(undefined),
-  "acp-old": onlyAcp(acpStandIn(acpOldStandInVersion)),
-  "acp-unreadable": onlyAcp(acpStandIn("unreadable")),
-  "acp-hanging-version": onlyAcp(acpStandIn("hang")),
-  "acp-signed-out": onlyAcp(acpStandIn(acpStandInVersion, "1")),
-  "acp-unknown-sign-in": onlyAcp(acpStandIn(acpStandInVersion, "2")),
-  "acp-hanging-sign-in": onlyAcp(acpStandIn(acpStandInVersion, "hang")),
+  "acp-old": onlyAcp(acpStandIn({ version: acpOldStandInVersion })),
+  "acp-unreadable": onlyAcp(acpStandIn({ version: "unreadable" })),
+  "acp-hanging-version": onlyAcp(acpStandIn({ version: "hang" })),
+  "acp-signed-out": onlyAcp(acpStandIn({ signInExit: 1 })),
+  "acp-unknown-sign-in": onlyAcp(acpStandIn({ signInExit: 2 })),
+  "acp-hanging-sign-in": onlyAcp(acpStandIn({ signInExit: "hang" })),
   "acp-missing-later": onlyAcpChanging(() => undefined),
   "acp-missing-later-short-cache": onlyAcpChanging(() => undefined, shortCheckCacheMs),
-  "acp-old-later": onlyAcpChanging(() => acpStandIn(acpOldStandInVersion)),
-  "acp-unreadable-later": onlyAcpChanging(() => acpStandIn("unreadable")),
-  "acp-hanging-version-later": onlyAcpChanging(() => acpStandIn("hang")),
+  "acp-old-later": onlyAcpChanging(() => acpStandIn({ version: acpOldStandInVersion })),
+  "acp-unreadable-later": onlyAcpChanging(() => acpStandIn({ version: "unreadable" })),
+  "acp-hanging-version-later": onlyAcpChanging(() => acpStandIn({ version: "hang" })),
   "claude-code-missing": onlyClaudeCode(() => () => undefined),
   "claude-code-old": onlyClaudeCode(() => () => standIn(oldStandInVersion)),
   "claude-code-unreadable": onlyClaudeCode(() => () => standIn("unreadable")),

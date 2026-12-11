@@ -2,14 +2,7 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { fileChangeSchema, type DiffLine, type Hunk } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
-import {
-  diffHunks,
-  fileChange,
-  maxChangedLines,
-  maxDiffSteps,
-  maxDiffTextBytes,
-  ownString,
-} from "./acp-diff.ts";
+import { diffHunks, fileChange, maxChangedLines, maxDiffTextBytes, ownString } from "./acp-diff.ts";
 import { maxOtherStringLength } from "./item-size.ts";
 
 const numbered = (count: number, prefix = "line ") =>
@@ -273,8 +266,7 @@ describe("what a diff may hold", () => {
     });
   });
 
-  test("a difference whose comparison would run long is left out after at most the step limit", () => {
-    expect(maxDiffSteps).toBe(30_000_000);
+  test("9,800 changed lines spread over a 1 MiB file are shown", () => {
     const count = 400_000;
     const every = Math.floor(count / 4900);
     const before: string[] = [];
@@ -285,14 +277,22 @@ describe("what a diff may hold", () => {
       before.push("x");
       after.push("x");
     }
-    const [oldText, newText] = [text(before), text(after)];
-    expect(Buffer.byteLength(oldText)).toBeLessThan(maxDiffTextBytes);
-    expect(Buffer.byteLength(newText)).toBeLessThan(maxDiffTextBytes);
+    const changed = shown(text(before), text(after))
+      .flatMap((hunk) => hunk.lines)
+      .filter((line) => line.kind !== "context");
+    const marked = (lines: string[], mark: string) => lines.filter((line) => line === mark).length;
+    expect(changed).toHaveLength(marked(before, "y") + marked(after, "z"));
+  });
+
+  test("a repetitive file whose comparison would run for seconds is left out", () => {
+    const before = Array.from({ length: 500_000 }, (_, at) => (at % 2 === 0 ? "a" : "b"));
+    const after = before.filter((_, at) => at % 55 !== 0 || at % 110 === 0);
+    expect(before.length - after.length).toBeLessThan(maxChangedLines);
     logs.length = 0;
-    const change = fileChange("a", oldText, newText, "edit", record);
+    const change = fileChange("a", text(before), text(after), "edit", record);
     expect(change.hunks).toEqual([]);
     expect(logs).toHaveLength(1);
-    expect(diffHunks(oldText, newText)).toEqual({ shown: false, reason: "steps" });
+    expect(diffHunks(text(before), text(after))).toEqual({ shown: false, reason: "steps" });
   });
 });
 

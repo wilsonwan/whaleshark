@@ -15,26 +15,22 @@ import { quote } from "./log.ts";
 
 export interface AcpMappingSink {
   report(event: AdapterEvent): void;
-  /** Something unreadable: counted and logged by the server as a dropped event. */
+  /** The reason holds none of the agent's text. */
   drop(reason: string): void;
-  /** One line for the server's log, never holding the agent's text. */
+  /** The line holds none of the agent's text. */
   log(line: string): void;
 }
 
 /**
- * The most code units of the open message or thought that the mapping keeps, so that it can give
- * the whole text when the item is finished. Past it the text is let go and the item is left
- * streaming for the server to finish at the turn's end.
+ * Past this many code units the open text is let go, and its item is left streaming for the server
+ * to finish at the turn's end.
  */
 export const maxOpenTextUnits = maxItemBytes;
 
-/** The most tool calls the mapping holds at once in a turn. A tool call past it is dropped. */
 export const maxToolCalls = 1000;
 
-/** The most ids of finished tool calls kept in a turn, to ignore their late updates. The oldest go first. */
 export const maxFinishedToolCalls = 2048;
 
-/** The most file changes kept for one tool call. The rest are counted in `changesOmitted`. */
 export const maxChangesPerToolCall = 100;
 
 const maxIdLength = 256;
@@ -46,18 +42,15 @@ interface OpenText {
   key: string;
   group: Group;
   messageId: string | null;
-  /** Null once it passed `maxOpenTextUnits`. */
   text: string | null;
 }
 
-/** A tool call as the mapping holds it: what the hooks see, and what only the mapping needs. */
 interface StoredCall {
   call: AcpToolCall;
   textCut: boolean;
   changesOmitted: number;
 }
 
-/** The fields one `tool_call` or `tool_call_update` carries, already cut. */
 interface ToolFields {
   id: string;
   title?: string;
@@ -89,10 +82,6 @@ const silentTypes = new Set([
 
 const statuses = new Set<string>(["pending", "in_progress", "completed", "failed"]);
 
-/**
- * Turns the `session/update` notifications of one ACP session into the adapter's events. It holds
- * the state of the running turn, runs no process and never throws.
- */
 export class AcpMapping {
   readonly #hooks: Pick<AcpHooks, "name" | "tool">;
   readonly #sink: AcpMappingSink;
@@ -112,12 +101,12 @@ export class AcpMapping {
     this.#sink = sink;
   }
 
-  /** The ACP session whose updates are shown. Updates of any other session are ignored. */
+  /** Updates of any other session are ignored. */
   setSession(sessionId: string): void {
     this.#session = sessionId;
   }
 
-  /** Starts the next turn. Call it just before each `session/prompt` is sent. */
+  /** Call it just before each `session/prompt` is sent. */
   beginTurn(): void {
     this.#logLate();
     this.#turn++;
@@ -134,7 +123,6 @@ export class AcpMapping {
     }
   }
 
-  /** Adds a notice item to the running turn, which ends the current message. */
   notice(text: string): void {
     if (!this.#running) return;
     try {
@@ -145,8 +133,7 @@ export class AcpMapping {
   }
 
   /**
-   * Reports how the turn ended and forgets its state. The server finishes the turn's items itself,
-   * so none is reported again. Does nothing when no turn runs.
+   * Does nothing when no turn runs. The server finishes the turn's items itself, so none is reported.
    */
   endTurn(end: ReportedTurnEnd): void {
     if (!this.#running) return;
@@ -155,7 +142,6 @@ export class AcpMapping {
     this.#sink.report({ type: "turn-ended", ...end });
   }
 
-  /** Logs the count of updates that came after the last turn's end, if any. */
   close(): void {
     this.#logLate();
   }
@@ -233,7 +219,6 @@ export class AcpMapping {
       : { kind: "thinking", text, streaming };
   }
 
-  /** Ends the open message or thought, so that the next chunk starts a new item. */
   #finishText(): void {
     const open = this.#open;
     this.#open = null;
@@ -415,12 +400,10 @@ function isListOrAbsent(value: unknown): boolean {
   return value === undefined || value === null || Array.isArray(value);
 }
 
-/** A copy of a string cut to the limit of a string in an item, holding no larger string alive. */
 function own(text: string): string {
   return ownString(cutString(text, maxOtherStringLength));
 }
 
-/** The text a content block gives, or undefined when it is not one the mapping can read. */
 function blockText(block: Fields): string | undefined {
   switch (block.type) {
     case "text":
@@ -540,10 +523,6 @@ function otherTool(call: AcpToolCall, textCut: boolean): Tool {
   };
 }
 
-/**
- * How a turn ended, from the answer to its `session/prompt`: the stop reason, or the agent's
- * error. A stop reason that is not one of ACP's is logged, cut to 64 characters.
- */
 export function promptAnswerEnd(
   name: string,
   answer: { stopReason: unknown } | { error: { code: number; message: string } },
