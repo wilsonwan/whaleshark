@@ -22,11 +22,8 @@ export interface MappingSink {
    */
   init(version: string, permissionMode: unknown, details: InitDetails): string | undefined;
   startupFailed(reason: string, text: string): void;
-  /** The UUIDs of the user messages a main-thread message says the turn has consumed so far. */
   consumed(uuids: readonly unknown[]): void;
-  /** Claude Code's whole new list of commands. */
   commands(list: readonly unknown[]): void;
-  /** A compaction ended, done or failed. */
   compactionEnded(): void;
 }
 
@@ -130,7 +127,6 @@ export class ClaudeCodeMapping {
     this.#interrupted = false;
   }
 
-  /** The session asked for a compaction: the next one is `manual`. */
   compactionAsked(): void {
     this.#compactionAsked = true;
   }
@@ -180,6 +176,11 @@ export class ClaudeCodeMapping {
     this.#compaction = undefined;
   }
 
+  /**
+   * Claude Code stamps a turn's UUIDs on its `init`, on the `status` before each model request, on
+   * its result, and on the first assistant message and the first stream event only. The Agent SDK
+   * declares the list on the last three alone.
+   */
   #echoed(message: Fields): void {
     const { user_message_uuids: list, user_message_uuid: single } = message;
     if (Array.isArray(list)) this.#sink.consumed(list as unknown[]);
@@ -427,7 +428,7 @@ export class ClaudeCodeMapping {
         capabilities: message.capabilities,
         terminalCommands: message.terminal_slash_commands,
       });
-      if (failure === undefined) return;
+      if (failure === undefined) return this.#echoed(message);
       this.#reset();
       this.#discarding = true;
       this.#sink.report({ type: "turn-ended", outcome: "failed", error: failure });
@@ -451,6 +452,7 @@ export class ClaudeCodeMapping {
   }
 
   #status(message: Fields): void {
+    this.#echoed(message);
     if (message.compact_result === "failed") {
       const error =
         typeof message.compact_error === "string" && /\S/u.test(message.compact_error)
@@ -481,7 +483,6 @@ export class ClaudeCodeMapping {
     );
   }
 
-  /** The trigger of the running compaction, or of one starting now. */
   #openTrigger(): CompactionTrigger {
     if (this.#compaction !== undefined) return this.#compaction.trigger;
     const trigger = this.#compactionAsked ? "manual" : "auto";

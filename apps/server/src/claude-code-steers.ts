@@ -3,7 +3,6 @@ import { maxSessionQueue } from "@whaleshark/protocol";
 /** Claude Code lists at most this many consumed messages on one message. */
 export const maxEchoedUuids = 64;
 
-/** The steered messages of a turn that were handed to Claude Code and not yet seen taken. */
 export class HandedSteers {
   #steers = new Map<string, { key: string; written: boolean }>();
 
@@ -11,14 +10,14 @@ export class HandedSteers {
     return this.#steers.size;
   }
 
-  /** Records a steer by the UUID it is written with. It returns false when the turn holds too many. */
+  /** Returns false when the turn holds `maxSessionQueue` steers. */
   add(uuid: string, key: string): boolean {
     if (this.#steers.size >= maxSessionQueue) return false;
     this.#steers.set(uuid, { key, written: false });
     return true;
   }
 
-  /** Marks a steer as written to Claude Code. It returns false when the steer was let go before. */
+  /** Returns false when the steer was let go before. */
   write(uuid: string): boolean {
     const steer = this.#steers.get(uuid);
     if (steer === undefined) return false;
@@ -30,7 +29,7 @@ export class HandedSteers {
     for (const [uuid, steer] of this.#steers) if (!steer.written) this.#steers.delete(uuid);
   }
 
-  /** The keys of the steers among the UUIDs Claude Code echoed, each once. */
+  /** Ignores UUIDs that are not of a steer, and gives each steer once. */
   taken(uuids: readonly unknown[]): string[] {
     const keys: string[] = [];
     for (const uuid of uuids.slice(0, maxEchoedUuids)) {

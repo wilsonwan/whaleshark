@@ -14,12 +14,12 @@ import {
   autoCompactText,
   compactErrorText,
   compactedText,
-  contextAfter,
-  contextBefore,
+  contextTokensAfterCompaction,
+  contextTokensBeforeCompaction,
   contextWindow,
   localOutputText,
   refusedModelText,
-  startsFile,
+  startFoldersFile,
   steerClosingText,
   steerLateText,
   steerReply,
@@ -99,8 +99,7 @@ const waitForTool = (client: ProtocolClient, session: string) =>
     "a tool item",
   );
 
-/** The timeline as kinds, with the text of each user and agent item. */
-const shape = (list: KnownItem[]) =>
+const kindsAndTexts = (list: KnownItem[]) =>
   list.map((item) =>
     item.kind === "user" || item.kind === "agent"
       ? `${item.kind}: ${item.text}`
@@ -109,8 +108,7 @@ const shape = (list: KnownItem[]) =>
         : item.kind,
   );
 
-/** Every message the stand-in wrote for a session, from the raw log. */
-function streamed(session: string): Record<string, unknown>[] {
+function rawMessages(session: string): Record<string, unknown>[] {
   const text = readFileSync(join(dataDir, "logs", "agents.log"), "utf8");
   return text.split("\n").flatMap((line) => {
     const at = line.indexOf(` ${session} `);
@@ -125,7 +123,7 @@ function streamed(session: string): Record<string, unknown>[] {
 }
 
 const ofStreamType = (session: string, type: string, subtype?: string) =>
-  streamed(session).filter(
+  rawMessages(session).filter(
     (message) => message.type === type && (subtype === undefined || message.subtype === subtype),
   );
 
@@ -197,7 +195,7 @@ describe("steering", () => {
     expect(list[steered - 1]).toMatchObject({ kind: "tool" });
     expect(list[steered + 1]).toMatchObject({ kind: "agent", text: steerReply("Also reply blue") });
     expect(list.filter((item) => item.kind === "user")).toHaveLength(2);
-    expect(shape(list).at(-1)).toBe(`agent: ${steerClosingText}`);
+    expect(kindsAndTexts(list).at(-1)).toBe(`agent: ${steerClosingText}`);
     expect(states(client, session, from).filter((state) => state !== "working")).toEqual(["done"]);
     expect(turnEnds(list)).toEqual([]);
   });
@@ -211,7 +209,7 @@ describe("steering", () => {
     await send(client, session, "first", "steer");
     await send(client, session, "second", "steer");
     await settled(client, session);
-    const texts = shape(await items(client, session)).filter(
+    const texts = kindsAndTexts(await items(client, session)).filter(
       (line) => line.startsWith("user") || line.startsWith("agent: Taking"),
     );
     expect(texts).toEqual([
@@ -236,7 +234,7 @@ describe("steering", () => {
     );
     await send(client, session, "One more thing", "steer");
     await settled(client, session);
-    expect(shape(await items(client, session))).toEqual([
+    expect(kindsAndTexts(await items(client, session))).toEqual([
       "user: steer-late",
       `agent: ${steerLateText}`,
       "user: One more thing",
@@ -259,7 +257,7 @@ describe("steering", () => {
     expect((await queueOf(client, session)).map(({ kind, text }) => ({ kind, text }))).toEqual([
       { kind: "follow-up", text: "Also reply blue" },
     ]);
-    const interrupts = streamed(session).filter(
+    const interrupts = rawMessages(session).filter(
       (message) =>
         message.type === "control_response" &&
         "still_queued" in ((message.response as { response?: object }).response ?? {}),
@@ -271,11 +269,9 @@ describe("steering", () => {
 
     expect(await turn(client, session, "models")).toBe("done");
     await settled(client, session);
-    expect(shape(await items(client, session)).filter((line) => line.startsWith("user"))).toEqual([
-      "user: steer",
-      "user: models",
-      "user: Also reply blue",
-    ]);
+    expect(
+      kindsAndTexts(await items(client, session)).filter((line) => line.startsWith("user")),
+    ).toEqual(["user: steer", "user: models", "user: Also reply blue"]);
     expect(ofStreamType(session, "system", "init")).toHaveLength(3);
     expect(ofStreamType(session, "result")).toHaveLength(3);
     expect(agentPids(server, session)).toHaveLength(1);
@@ -294,7 +290,7 @@ describe("models and effort", () => {
       thinkingLevel: "high",
     });
     expect(await turn(client, session.id, "models")).toBe("done");
-    const reply = async () => shape(await items(client, session.id)).at(-1);
+    const reply = async () => kindsAndTexts(await items(client, session.id)).at(-1);
     expect(await reply()).toBe("agent: model: stand-in-refused\neffort: high");
     expect(
       await client.client.call("sessions.setModel", {
@@ -379,7 +375,7 @@ describe("models and effort", () => {
         defaultThinkingLevel: null,
       },
     ]);
-    const starts = readFileSync(join(home, startsFile), "utf8").trim().split("\n");
+    const starts = readFileSync(join(home, startFoldersFile), "utf8").trim().split("\n");
     expect(starts).toHaveLength(1);
     expect(starts[0]).toMatch(/whaleshark-models-/u);
     expect(existsSync(starts[0] as string)).toBe(false);
@@ -404,7 +400,7 @@ describe("compaction and the context figure", () => {
       "the context figure",
     );
     expect((await sessionData(client, session)).context).toEqual({
-      used: contextBefore,
+      used: contextTokensBeforeCompaction,
       limit: contextWindow,
     });
     expect(await client.client.call("sessions.compact", { session })).toEqual({});
@@ -413,15 +409,15 @@ describe("compaction and the context figure", () => {
     expect(compaction).toMatchObject({
       trigger: "manual",
       status: "done",
-      tokensBefore: contextBefore,
-      tokensAfter: contextAfter,
+      tokensBefore: contextTokensBeforeCompaction,
+      tokensAfter: contextTokensAfterCompaction,
     });
     await until(
       () => sessionData(client, session),
-      (data) => data.context?.used === contextAfter,
+      (data) => data.context?.used === contextTokensAfterCompaction,
       "the context figure after the compaction",
     );
-    expect(shape(await items(client, session))).not.toContain(`agent: ${compactedText}`);
+    expect(kindsAndTexts(await items(client, session))).not.toContain(`agent: ${compactedText}`);
   });
 
   test("compact-auto: an auto compaction inside a turn the user started", async () => {
@@ -429,14 +425,18 @@ describe("compaction and the context figure", () => {
     const client = await connect();
     const session = await claude(client);
     expect(await turn(client, session, "compact-auto")).toBe("done");
-    expect(shape(await items(client, session))).toEqual([
+    expect(kindsAndTexts(await items(client, session))).toEqual([
       "user: compact-auto",
       `agent: ${autoCompactText[0]}`,
       "compaction",
       `agent: ${autoCompactText[1]}`,
     ]);
     expect(await compactions(client, session)).toEqual([
-      expect.objectContaining({ trigger: "auto", status: "done", tokensAfter: contextAfter }),
+      expect.objectContaining({
+        trigger: "auto",
+        status: "done",
+        tokensAfter: contextTokensAfterCompaction,
+      }),
     ]);
   });
 

@@ -16,10 +16,7 @@ type Block =
   | { type: "text"; text: string }
   | { type: "image"; source: { type: "base64"; media_type: ImageMediaType; data: string } };
 
-/**
- * A message's content: its text, then a line for each file, then a block for each image, in the
- * order attached. Without an image it is a string. `read` gives the bytes of a file by its path.
- */
+/** Text, then a line for each file, then a block for each image, in the order attached. A string when there is no image. */
 export async function userContent(
   text: string,
   attachments: readonly AdapterAttachment[],
@@ -42,10 +39,7 @@ export async function userContent(
   return blocks;
 }
 
-/**
- * The query's input: the messages written and not yet pulled by the Agent SDK. A message is let go
- * once pulled.
- */
+/** A message is let go once the Agent SDK pulls it. */
 export class UserMessages implements AsyncIterable<SDKUserMessage> {
   #pending: SDKUserMessage[] = [];
   #waiting: ((result: IteratorResult<SDKUserMessage, undefined>) => void) | undefined;

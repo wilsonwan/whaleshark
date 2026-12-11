@@ -9,7 +9,7 @@ export interface ContextUsage {
 }
 
 export interface ContextReaderOptions {
-  /** Asks Claude Code. Called only while `alive` holds. */
+  /** Called only while `alive` holds. */
   read: () => Promise<ContextUsage>;
   alive: () => boolean;
   report: (used: number, limit: number) => void;

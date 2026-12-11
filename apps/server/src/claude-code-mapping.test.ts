@@ -1674,6 +1674,33 @@ describe("consumed messages", () => {
     ]);
   });
 
+  test("the status before a model request hands its list before the request's items", () => {
+    const run = start();
+    run.feed({ type: "system", subtype: "status", status: "requesting", ...echoed(["a", "b"]) });
+    expect(run.consumed).toEqual([["a", "b"]]);
+  });
+
+  test("an init hands its list once the session accepted it, and a refused one hands nothing", () => {
+    const order: string[] = [];
+    let refusal: string | undefined;
+    const mapping = new ClaudeCodeMapping({
+      ...quiet,
+      report: (event) => order.push(event.type),
+      drop: () => {},
+      init: () => {
+        order.push("init");
+        return refusal;
+      },
+      startupFailed: () => {},
+      consumed: (uuids) => order.push(`consumed:${uuids.join(",")}`),
+    });
+    const initMessage = { type: "system", subtype: "init", claude_code_version: "2.1.345" };
+    mapping.message({ ...initMessage, ...echoed(["a"]) });
+    refusal = "The mode was refused";
+    mapping.message({ ...initMessage, ...echoed(["b"]) });
+    expect(order).toEqual(["init", "consumed:a", "init", "turn-ended"]);
+  });
+
   test("without a list, the single UUID is the list, and a message with neither hands nothing", () => {
     const run = start();
     run.feed(

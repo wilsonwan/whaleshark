@@ -28,7 +28,7 @@ import {
   bashStderr,
   bashStdout,
   cancelQueuedCapabilities,
-  contextBefore,
+  contextTokensBeforeCompaction,
   closingText,
   crashText,
   defaultText,
@@ -157,11 +157,13 @@ async function recorded(
     prompts: () => [],
     consumed: () => consumed,
     takeSteers: () => [],
+    startSteeredTurn: () => [],
+    stamped: new Set(),
     waitForSteer: async () => {},
     content: name,
     model: () => "default",
     effort: () => undefined,
-    contextTokens: () => contextBefore,
+    contextTokens: () => contextTokensBeforeCompaction,
     compacted: () => {},
   };
   await player.write(init(player, name));

@@ -6,7 +6,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   cancelQueuedCapabilities,
-  contextBefore,
+  contextTokensBeforeCompaction,
   contextWindow,
   deafScripts,
   init,
@@ -22,8 +22,8 @@ import {
   modeRefusingScripts,
   standInScriptName,
   standInScripts,
-  startsFile,
-  unstartedScripts,
+  startFoldersFile,
+  scriptsWithoutInit,
   type StandInAsked,
   type StandInMessage,
   type StandInPlayer,
@@ -33,9 +33,6 @@ import {
 } from "./claude-code-stand-in-scripts.ts";
 
 const authStatuses = ["signed-in", "signed-out", "unreadable", "hang"];
-/** `no-cancel`: its `init` does not advertise the interrupt that cancels queued messages.
- * `no-context`: it answers the context usage request with an error. `mute`: it never answers the
- * SDK's first request. */
 const behaviours = ["no-cancel", "no-context", "mute"];
 const [version = "0.0.0", ...afterVersion] = process.argv.slice(2);
 const flags: string[] = [];
@@ -105,9 +102,9 @@ let erroringModes = false;
 let askWhenAutoModeCannotCheck = false;
 let currentModel = argumentValue("--model") ?? "default";
 let currentEffort = argumentValue("--effort");
-let contextTokens = contextBefore;
+let contextTokens = contextTokensBeforeCompaction;
 
-appendFileSync(join(process.env.HOME ?? homedir(), startsFile), `${process.cwd()}\n`);
+appendFileSync(join(process.env.HOME ?? homedir(), startFoldersFile), `${process.cwd()}\n`);
 
 const resumed = argumentValue("--resume");
 const conversation = resumed ?? argumentValue("--session-id") ?? "stand-in-session";
@@ -244,7 +241,7 @@ async function play(message: Incoming): Promise<void> {
   }
   if (modeErroringScripts.has(name)) erroringModes = true;
   lingering = lingerScripts.has(name);
-  if (!unstartedScripts.has(name)) {
+  if (!scriptsWithoutInit.has(name)) {
     mkdirSync(recordFolder, { recursive: true });
     writeFileSync(recordPath, "");
   }
@@ -257,6 +254,12 @@ async function play(message: Incoming): Promise<void> {
   running = turn;
   const signal = deaf ? undefined : controller.signal;
   const pause = (ms: number) => sleep(ms, undefined, signal ? { signal } : {});
+  const takeSteers = () => {
+    const taken = turn.steered.splice(0);
+    for (const steered of taken) if (steered.uuid !== undefined) turn.consumed.push(steered.uuid);
+    return taken;
+  };
+  const stamped = new Set<string>();
   const player: StandInPlayer = {
     write,
     writeLine,
@@ -278,11 +281,13 @@ async function play(message: Incoming): Promise<void> {
     cancel,
     prompts: () => [...prompts.values()].map(({ tool, state }) => ({ tool, state })),
     consumed: () => turn.consumed,
-    takeSteers: () => {
-      const taken = turn.steered.splice(0);
-      for (const steered of taken) if (steered.uuid !== undefined) turn.consumed.push(steered.uuid);
-      return taken;
+    takeSteers,
+    startSteeredTurn: () => {
+      turn.consumed.length = 0;
+      stamped.clear();
+      return takeSteers();
     },
+    stamped,
     waitForSteer: async () => {
       while (turn.steered.length === 0) await pause(20);
     },
@@ -295,7 +300,7 @@ async function play(message: Incoming): Promise<void> {
     },
   };
   try {
-    if (!unstartedScripts.has(name)) await write(init(player, name));
+    if (!scriptsWithoutInit.has(name)) await write(init(player, name));
     await standInScripts[name]?.(player);
   } catch (error) {
     if (!controller.signal.aborted) throw error;
@@ -333,7 +338,6 @@ const knownEfforts = ["low", "medium", "high", "xhigh", "max"];
 
 const switchableModes = ["default", "acceptEdits", "auto", "bypassPermissions"];
 
-/** Ends the running turn. With `cancel_queued`, every message waiting with a UUID is dropped. */
 function interrupt(requestId: unknown, cancelQueued: boolean): void {
   const queued = [...(running?.steered ?? []), ...waiting].flatMap((message) =>
     message.uuid === undefined ? [] : [message.uuid],

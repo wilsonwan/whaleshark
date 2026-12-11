@@ -29,7 +29,6 @@ export const thinkingLevelNames: Readonly<Record<string, string>> = {
   max: "Max",
 };
 
-/** The first models of Claude Code's list, as many as the protocol allows. */
 export function claudeCodeModels(list: readonly ModelInfo[]): ReportedModel[] {
   return list.slice(0, maxModels).map(claudeCodeModel);
 }
@@ -62,14 +61,13 @@ export interface ListingOptions {
   env: AgentEnvironment;
   signal: AbortSignal;
   processes: AgentProcessRecorder;
-  /** Where the empty folder Claude Code runs in is made. */
   parent?: string;
 }
 
 /**
- * The models Claude Code offers, read from its answer to the Agent SDK's first request. It runs
- * in a new empty folder with the user's settings only and no session persistence, and sends no
- * message. Whatever happens, the process group ends and the folder is removed before it settles.
+ * Read from Claude Code's answer to the Agent SDK's first request, without sending a message or
+ * keeping a session. However it ends, the process group ends and the folder it ran in is removed
+ * before it settles.
  */
 export async function listClaudeCodeModels(options: ListingOptions): Promise<ReportedModel[]> {
   const { program, env, signal } = options;

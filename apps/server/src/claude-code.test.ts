@@ -20,8 +20,8 @@ import {
 import {
   autoCompactText,
   compactErrorText,
-  contextAfter,
-  contextBefore,
+  contextTokensAfterCompaction,
+  contextTokensBeforeCompaction,
   contextWindow,
   localOutputText,
   modeErrorText,
@@ -578,7 +578,6 @@ async function firstTool(run: Opened, since = 0): Promise<void> {
   await vi.waitFor(() => expect(tools(run.events.slice(since)).size).toBeGreaterThan(0), wait);
 }
 
-/** The control responses the stand-in wrote, from the raw log. */
 function controlResponses(run: Opened): Record<string, unknown>[] {
   return run.raw.flatMap((entry) => {
     let parsed: unknown;
@@ -1015,7 +1014,7 @@ describe("compaction and the context figure", () => {
     await turn(run, "models");
     await vi.waitFor(() => expect(ofType(run, "context")).toHaveLength(1), wait);
     expect(ofType(run, "context")).toEqual([
-      { type: "context", used: contextBefore, limit: contextWindow },
+      { type: "context", used: contextTokensBeforeCompaction, limit: contextWindow },
     ]);
     const since = run.events.length;
     await run.session.compact();
@@ -1032,15 +1031,15 @@ describe("compaction and the context figure", () => {
         kind: "compaction",
         trigger: "manual",
         status: "done",
-        tokensBefore: contextBefore,
-        tokensAfter: contextAfter,
+        tokensBefore: contextTokensBeforeCompaction,
+        tokensAfter: contextTokensAfterCompaction,
       },
     ]);
     await vi.waitFor(
       () =>
         expect(ofType(run, "context").at(-1)).toEqual({
           type: "context",
-          used: contextAfter,
+          used: contextTokensAfterCompaction,
           limit: contextWindow,
         }),
       wait,

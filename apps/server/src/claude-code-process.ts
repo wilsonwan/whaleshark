@@ -3,12 +3,10 @@ import { PassThrough, type Writable } from "node:stream";
 import type { SpawnedProcess } from "@anthropic-ai/claude-agent-sdk";
 import type { ProcessExit } from "./agent-process.ts";
 
-/** The longest line of its output that is read. */
 export const maxLine = 8 * 1024 * 1024;
 
 const outputBufferBytes = 1024 * 1024;
 
-/** An agent process as the Agent SDK drives it: it writes what it is given to `stdout`. */
 export class SdkProcess implements SpawnedProcess {
   readonly stdin: Writable;
   readonly stdout = new PassThrough({ highWaterMark: outputBufferBytes });

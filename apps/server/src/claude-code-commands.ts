@@ -31,7 +31,6 @@ function filled(value: unknown): value is string {
   return typeof value === "string" && value !== "";
 }
 
-/** The commands of Claude Code's list, without the ones bound to a terminal. */
 export function claudeCodeCommands(
   list: readonly unknown[],
   terminal: ReadonlySet<string>,
@@ -42,7 +41,6 @@ export function claudeCodeCommands(
     .filter((command) => !terminal.has(command.name));
 }
 
-/** The names of the commands an `init` message marks as bound to a terminal. */
 export function terminalCommands(names: unknown): Set<string> {
   if (!Array.isArray(names)) return new Set();
   return new Set(

@@ -123,10 +123,8 @@ const maxErrorLength = 2000;
 /** The `startup_failure_reason` of a Claude Code that will not bypass permissions as root. */
 const bypassRootReason = "bypass_root";
 
-/** The capability by which Claude Code's `init` says an interrupt can cancel queued messages. */
 export const cancelQueuedCapability = "interrupt_cancel_queued_v1";
 
-/** The option Whaleshark interrupts a turn with, so that no steered message runs after a stop. */
 export const interruptOptions = { cancelQueued: true } as const;
 
 // The SDK's declaration of `interrupt` omits the option its runtime takes.
@@ -324,16 +322,12 @@ class ClaudeCodeSession implements AdapterSession {
   #exitReported = false;
   #draining = false;
   #finished: Promise<void>;
-  /** Whether the last `init` advertised the interrupt that cancels queued messages; unknown before it. */
   #cancelsQueued: boolean | undefined;
-  /** Steers handed before the process's first `init`, written once it says they can be. */
-  #early: (() => void)[] = [];
+  #steersAwaitingInit: (() => void)[] = [];
   #steers = new HandedSteers();
-  /** The turn's end Claude Code reported while a steer was untaken. */
-  #heldEnd: Extract<AdapterEvent, { type: "turn-ended" }> | undefined;
+  #turnEndHeldForSteer: Extract<AdapterEvent, { type: "turn-ended" }> | undefined;
   #commandList: readonly unknown[] | undefined;
-  /** The commands the last `init` marked as bound to a terminal; unknown before the first. */
-  #terminal: Set<string> | undefined;
+  #terminalCommandNames: Set<string> | undefined;
 
   constructor(
     open: AdapterOpenOptions,
@@ -356,7 +350,7 @@ class ClaudeCodeSession implements AdapterSession {
       },
     );
     this.#mapping = new ClaudeCodeMapping({
-      report: (event) => this.#mapped(event),
+      report: (event) => this.#reportOrHoldTurnEnd(event),
       drop: (reason) => this.#drop(reason),
       init: (version, reported, details) => this.#init(version, reported, details),
       startupFailed: (reason, text) => this.#startupFailed(reason, text),
@@ -427,7 +421,7 @@ class ClaudeCodeSession implements AdapterSession {
       const uuid = randomUUID();
       if (!this.#steers.add(uuid, key)) return;
       const write = () => this.#writeSteer(uuid, text, attachments);
-      if (this.#cancelsQueued === undefined) this.#early.push(write);
+      if (this.#cancelsQueued === undefined) this.#steersAwaitingInit.push(write);
       else write();
     } catch (error) {
       this.#log("Cannot hand a steered message to Claude Code", error);
@@ -504,17 +498,16 @@ class ClaudeCodeSession implements AdapterSession {
   interrupt(): void {
     if (!this.#turnRunning || this.#closed) return;
     this.#interruptAsked = true;
-    this.#early = [];
+    this.#steersAwaitingInit = [];
     this.#steers.dropUnwritten();
     this.#mapping.interruptRequested();
-    this.#interruptQuery().then((cancelled) => {
+    this.#interruptForCancelledUuids().then((cancelled) => {
       for (const uuid of cancelled) this.#steers.delete(uuid);
       this.#releaseHeldEnd();
     }, this.#interruptFailed);
   }
 
-  /** The UUIDs of the queued messages Claude Code says it cancelled, which it will never run. */
-  async #interruptQuery(): Promise<string[]> {
+  async #interruptForCancelledUuids(): Promise<string[]> {
     const interrupt: InterruptWith = this.#query.interrupt.bind(this.#query);
     return (await interrupt(interruptOptions))?.cancelled ?? [];
   }
@@ -529,7 +522,7 @@ class ClaudeCodeSession implements AdapterSession {
   }
 
   #dropSteers(): void {
-    this.#early = [];
+    this.#steersAwaitingInit = [];
     this.#steers.clear();
   }
 
@@ -619,26 +612,29 @@ class ClaudeCodeSession implements AdapterSession {
     this.#open.log(
       `Claude Code in session ${this.#open.sessionId} reports version ${quote(version, 40)}`,
     );
-    this.#heldEnd = undefined;
+    this.#turnEndHeldForSteer = undefined;
     const capabilities = details.capabilities;
     this.#cancelsQueued =
       Array.isArray(capabilities) && capabilities.includes(cancelQueuedCapability);
     this.#learnCancels(this.#cancelsQueued);
     const terminal = terminalCommands(details.terminalCommands);
-    if (this.#terminal === undefined || !sameSet(terminal, this.#terminal)) {
-      this.#terminal = terminal;
+    if (
+      this.#terminalCommandNames === undefined ||
+      !sameSet(terminal, this.#terminalCommandNames)
+    ) {
+      this.#terminalCommandNames = terminal;
       this.#reportCommands();
     }
     const text = modeMismatch(this.#mode, reported);
     if (text === undefined) {
       if (!this.#cancelsQueued) this.#dropSteers();
-      for (const write of this.#early.splice(0)) write();
+      for (const write of this.#steersAwaitingInit.splice(0)) write();
       return undefined;
     }
     this.#report({ type: "mode-refused", mode: this.#mode, text });
     this.#endPending();
     this.#dropSteers();
-    this.#interruptQuery().catch(this.#interruptFailed);
+    this.#interruptForCancelledUuids().catch(this.#interruptFailed);
     return text;
   }
 
@@ -652,19 +648,18 @@ class ClaudeCodeSession implements AdapterSession {
   }
 
   #reportCommands(): void {
-    if (this.#commandList === undefined || this.#terminal === undefined) return;
+    if (this.#commandList === undefined || this.#terminalCommandNames === undefined) return;
     this.#report({
       type: "commands",
-      commands: claudeCodeCommands(this.#commandList, this.#terminal),
+      commands: claudeCodeCommands(this.#commandList, this.#terminalCommandNames),
     });
   }
 
-  /** An event of the mapping: a turn's end waits while a steer Claude Code can still take is untaken. */
-  #mapped(event: AdapterEvent): void {
+  #reportOrHoldTurnEnd(event: AdapterEvent): void {
     if (event.type !== "turn-ended") return this.#report(event);
     this.#context.ask();
     if (this.#cancelsQueued === true && this.#steers.untaken > 0) {
-      this.#heldEnd = event;
+      this.#turnEndHeldForSteer = event;
       if (this.#interruptAsked) this.#mapping.interruptRequested();
       return;
     }
@@ -672,7 +667,7 @@ class ClaudeCodeSession implements AdapterSession {
   }
 
   #releaseHeldEnd(): void {
-    const held = this.#heldEnd;
+    const held = this.#turnEndHeldForSteer;
     if (held === undefined || this.#steers.untaken > 0) return;
     if (this.#interruptAsked) this.#endInterrupted();
     else this.#report(held);
@@ -786,7 +781,7 @@ class ClaudeCodeSession implements AdapterSession {
     if (event.type === "turn-ended") {
       this.#turnRunning = false;
       this.#interruptAsked = false;
-      this.#heldEnd = undefined;
+      this.#turnEndHeldForSteer = undefined;
       this.#dropSteers();
       this.#endPending();
     }
