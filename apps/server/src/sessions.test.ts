@@ -567,6 +567,24 @@ describe("dropped events", () => {
         "an item of the kind turn-end, which only the server adds",
       ],
       [
+        {
+          type: "item-added",
+          key: "x",
+          content: {
+            kind: "request",
+            request: "r1",
+            details: {
+              kind: "question",
+              questions: [
+                { text: "Go?", header: null, options: [], multiple: false, written: true },
+              ],
+            },
+            outcome: "open",
+          },
+        },
+        "an item of the kind request, which only the server adds",
+      ],
+      [
         { type: "item-added", key: "done", content: message("Again") },
         "an item added with a key already in use",
       ],
@@ -1614,6 +1632,19 @@ describe("requests", () => {
       expect(requestItems()[0]).toMatchObject({ choice: { label: "Allow", allows: true } });
       await tick();
       expect(last().answers).toEqual([{ key: "r", answer: allow }]);
+    });
+
+    test("an answer is not handed to the agent when its process ended before the hand-off, nor to the next one", async () => {
+      const { id, requestId, answer, report, opened, sessions } = await asking({ r: approval() });
+      const asked = opened[0];
+      answer(requestId(), allow);
+      report({ type: "exited", code: 1, signal: null });
+      await tick();
+      expect(asked?.answers).toEqual([]);
+      sessions.send({ session: id, text: "again" });
+      await tick();
+      expect(opened).toHaveLength(2);
+      expect(opened.map((session) => session.answers)).toEqual([[], []]);
     });
   });
 

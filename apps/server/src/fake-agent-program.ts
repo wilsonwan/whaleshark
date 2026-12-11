@@ -8,8 +8,8 @@ import { deafScripts, scriptName, scripts, type Player } from "./fake-scripts.ts
 /*
   The scripted fake agent: a program its adapter starts as a child process, as a real agent's
   adapter starts its agent. It reads one command per line on stdin, as JSON: `turn`, with the
-  user's text; `interrupt`; and `answer`, with a request's key and a person's answer. It writes one event per line on stdout, as JSON, in the shape of
-  the adapter interface's events. It ends when its input closes, so it never outlives the server.
+  user's text; `interrupt`; and `answer`, with a request's key and a person's answer. It writes
+  one event per line on stdout, as JSON, in the shape of the adapter interface's events. It ends when its input closes, so it never outlives the server.
   Its arguments are the session's id and, when it was opened with one, the reference.
 */
 

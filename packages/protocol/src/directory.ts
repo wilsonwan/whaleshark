@@ -22,6 +22,8 @@ export const entityIdSchema = boundedText(maxEntityIdLength);
 
 /** The longest agent id, in characters. */
 export const maxAgentIdLength = 64;
+/** The longest request kind in a session's `request` field, in characters. */
+export const maxRequestKindLength = 64;
 
 /** An agent's id: a lowercase ASCII word of 1 to 64 characters, such as `fake`. */
 export const agentIdSchema = z
@@ -52,7 +54,7 @@ export const sessionStateSchema = z
  */
 export const sessionRequestSchema = z.object({
   id: requestIdSchema,
-  kind: z.string(),
+  kind: boundedText(maxRequestKindLength),
   /** When it arrived, in milliseconds since the epoch. */
   at: safeCount(),
   /** The `seq` of its `request` item. */

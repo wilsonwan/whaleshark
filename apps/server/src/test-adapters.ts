@@ -126,7 +126,6 @@ export const editorAdapter = inProcess("editor", ({ report }) => {
   report({ type: "turn-ended", outcome: "done" });
 });
 
-/** Asks to edit 70,000 files, far past the item limit, and ends the turn once it is answered. */
 export const approverAdapter: AgentAdapter = {
   id: "approver",
   name: "Test agent approver",

@@ -261,11 +261,12 @@ describe("several requests", () => {
     const client = await connect();
     const session = await startSession(client);
     const from = client.events.length;
-    const [request] = await asked(client, session, "withdraw");
+    await client.client.call("sessions.send", { session, text: "withdraw" });
     expect(await waitForEnd(client, session, from)).toBe("done");
     expect(states(client, session, from)).toEqual(["working", "needs-you", "working", "done"]);
     const items = known(await timeline(client, session));
-    expect(requestItems(items)[0]).toMatchObject({ outcome: "cancelled" });
+    const [request] = requestItems(items);
+    expect(request).toMatchObject({ outcome: "cancelled" });
     expect(server.stderr()).toContain(
       `Closed the approval ${request?.request} in session ${session} as cancelled`,
     );

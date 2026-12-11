@@ -388,12 +388,12 @@ A request is a `request` item on the session's timeline, with the fields in the 
 
 While a session is `needs-you`, its `request` field in the directory names its oldest open request, and is `null` otherwise:
 
-| Field  | Meaning                                                                 |
-| ------ | ----------------------------------------------------------------------- |
-| `id`   | The request's id.                                                       |
-| `kind` | The request's kind, a string: `approval` or `question` in this version. |
-| `at`   | When it arrived, in milliseconds since the epoch.                       |
-| `seq`  | The `seq` of its `request` item.                                        |
+| Field  | Meaning                                                                                       |
+| ------ | --------------------------------------------------------------------------------------------- |
+| `id`   | The request's id.                                                                             |
+| `kind` | The request's kind, a string of 1 to 64 characters: `approval` or `question` in this version. |
+| `at`   | When it arrived, in milliseconds since the epoch.                                             |
+| `seq`  | The `seq` of its `request` item.                                                              |
 
 - The directory carries only this summary, never a request's details. A client reads the details from the `request` item. `timeline.fetch` with `before` set to one more than `seq` returns a page whose newest item is that item, so a client finds it with one request.
 - A client reads `kind` as an open set: a kind it does not know is a request it cannot show, and the session still needs the user. The field is absent from an older server, which a client reads as `null`.

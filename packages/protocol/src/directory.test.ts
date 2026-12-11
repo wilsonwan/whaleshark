@@ -6,6 +6,7 @@ import {
   directorySubscribeResultSchema,
   entityKinds,
   entityListSchema,
+  maxRequestKindLength,
 } from "./directory.ts";
 import { eventExamples, methodExamples } from "./examples.ts";
 import { methods } from "./methods.ts";
@@ -149,6 +150,14 @@ describe("a session's request", () => {
     expect(parse({ request: { ...request, at: -1 } }).success).toBe(false);
     expect(parse({ request: { ...request, seq: 1.5 } }).success).toBe(false);
     expect(parse({ request: { id: request.id, kind: "approval", at: 3 } }).success).toBe(false);
+  });
+
+  test("the request's kind has 1 to 64 characters", () => {
+    expect(maxRequestKindLength).toBe(64);
+    expect(parse({ request: { ...request, kind: "k".repeat(64) } }).success).toBe(true);
+    expect(parse({ request: { ...request, kind: "🐋".repeat(64) } }).success).toBe(true);
+    expect(parse({ request: { ...request, kind: "k".repeat(65) } }).success).toBe(false);
+    expect(parse({ request: { ...request, kind: "" } }).success).toBe(false);
   });
 
   test("the examples include a needs-you session with its request", () => {

@@ -125,7 +125,6 @@ export type ToolStatus = (typeof toolStatuses)[number];
 export const turnOutcomes = ["stopped", "interrupted", "failed"] as const;
 export type TurnOutcome = (typeof turnOutcomes)[number];
 
-/** The longest request id, in characters. */
 export const maxRequestIdLength = 64;
 export const maxRequestTitleLength = 200;
 export const maxRequestReasonLength = 4000;
@@ -145,7 +144,10 @@ export const maxWrittenLength = 10_000;
 /** A request's id: 1 to 64 ASCII letters, digits and hyphens, made by the server. */
 export const requestIdSchema = z
   .string()
-  .regex(/^[A-Za-z0-9-]{1,64}$/, "expected 1 to 64 ASCII letters, digits and hyphens");
+  .regex(
+    new RegExp(`^[A-Za-z0-9-]{1,${maxRequestIdLength}}$`),
+    `expected 1 to ${maxRequestIdLength} ASCII letters, digits and hyphens`,
+  );
 
 export const approvalSubjectSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("command"), command: z.string() }),

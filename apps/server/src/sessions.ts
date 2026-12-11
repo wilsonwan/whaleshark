@@ -340,9 +340,7 @@ export class Sessions {
     const closing = closingOf(request.form, params.answer);
     if (typeof closing === "string") throw new MethodError(errorCode.invalidParams, closing);
     this.#closeRequests(live, turn, [request], closing);
-    const { generation } = live;
     queueMicrotask(() => {
-      if (this.#closed || generation !== live.generation) return;
       try {
         live.adapter?.answer(request.key, params.answer);
       } catch (error) {
@@ -614,7 +612,6 @@ export class Sessions {
         this.#store.updateSession(next);
       });
     } catch {
-      // The timeline escalated the error of its transaction already.
       return this.#failTurn(live, turn, unshownRequestText);
     }
     const kind = details.data.kind;
@@ -812,9 +809,8 @@ export class Sessions {
   }
 
   /**
-   * Settles the running turn in one transaction: its open requests are cancelled, its open items
-   * close, every waiting version is written, the turn end for the outcome is added, and the state
-   * changes. The turn counts as
+   * Settles the running turn in one transaction: its open items close, every waiting version is
+   * written, the turn end for the outcome is added, and the state changes. The turn counts as
    * ended, and the directory changes, only after the commit: when the transaction throws, the
    * error goes to the caller and the session is left as it was.
    */
@@ -871,10 +867,7 @@ function session(record: SessionRecord, oldest: OpenRequest | undefined): Sessio
   };
 }
 
-/**
- * A stored item that was open when its turn was cut, closed with a new `rev`, and the request it
- * cancelled, if it is one.
- */
+/** A stored item that was open when its turn was cut, closed with a new `rev`. */
 function closeStored(
   item: StoredItem,
   rev: number,

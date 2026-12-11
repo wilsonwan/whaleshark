@@ -364,6 +364,76 @@ describe("requests", () => {
       fitted.details.questions.map((question) => question.options.map((o) => o.label)),
     ).toEqual(questions.map((_, question) => labels(question)));
     expect(fitted.answers?.map((answer) => answer.chosen)).toEqual(answers.map((a) => a.chosen));
+    // 152 strings are cut, and one more character in each adds at most 6 bytes: 912 in all.
+    expect(jsonBytes(fitted)).toBeGreaterThan(maxContentBytes - 1024);
+  });
+
+  test("a cap below the length of the labels still keeps the labels and the choices whole", () => {
+    const labels = (question: number) =>
+      Array.from({ length: 16 }, (_, option) => `${question}-${option}-${text("l", 190)}`);
+    const questions = Array.from({ length: 8 }, (_, question) => ({
+      text: text("t", 4000),
+      header: text("h", 100),
+      options: labels(question).map((label) => ({ label, description: text("d", 4000) })),
+      multiple: true,
+      written: true,
+    }));
+    const answers = questions.map((_, question) => ({
+      chosen: labels(question),
+      written: text("w", 10_000),
+    }));
+    const question = itemContentSchema.parse({
+      kind: "request",
+      request: "r1",
+      details: { kind: "question", questions },
+      outcome: "answered",
+      answers,
+    });
+    const fittedQuestion = fitContent(question, 80_000).content;
+    expect(jsonBytes(fittedQuestion)).toBeLessThanOrEqual(80_000);
+    expect(itemContentSchema.parse(fittedQuestion)).toEqual(fittedQuestion);
+    if (fittedQuestion.kind !== "request" || fittedQuestion.details.kind !== "question") {
+      throw new Error("expected a question");
+    }
+    const cut = fittedQuestion.details.questions.flatMap((q) => [
+      q.text,
+      ...q.options.map((option) => option.description ?? ""),
+    ]);
+    expect(Math.max(...cut.map((value) => value.length))).toBeLessThan(labels(0)[0]?.length ?? 0);
+    expect(
+      fittedQuestion.details.questions.map((q) => q.options.map((option) => option.label)),
+    ).toEqual(questions.map((_, index) => labels(index)));
+    expect(fittedQuestion.answers?.map((answer) => answer.chosen)).toEqual(
+      answers.map((answer) => answer.chosen),
+    );
+
+    const choices = Array.from({ length: 8 }, (_, index) => ({
+      id: `${index}${text("i", 63)}`,
+      label: `${index}${text("c", 99)}`,
+      allows: index % 2 === 0,
+    }));
+    const approval = itemContentSchema.parse({
+      kind: "request",
+      request: "r1",
+      details: {
+        kind: "approval",
+        title: text("t", 200),
+        reason: text("r", 4000),
+        subject: { kind: "command", command: text("x", 10_000) },
+        choices,
+      },
+      outcome: "open",
+    });
+    const fittedApproval = fitContent(approval, 1_900).content;
+    expect(jsonBytes(fittedApproval)).toBeLessThanOrEqual(1_900);
+    if (fittedApproval.kind !== "request" || fittedApproval.details.kind !== "approval") {
+      throw new Error("expected an approval");
+    }
+    const { title, reason, subject } = fittedApproval.details;
+    expect(title.length).toBeLessThan(64);
+    expect(reason?.length).toBeLessThan(64);
+    expect(subject).toMatchObject({ command: expect.stringMatching(/^x{0,62}…$/) });
+    expect(fittedApproval.details.choices).toEqual(choices);
   });
 });
 
