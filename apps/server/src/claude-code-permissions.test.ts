@@ -747,20 +747,54 @@ describe("switchOutcome", () => {
     });
   });
 
-  test("a rejection while the process lives is refused with Claude Code's text, cut", () => {
+  const answered = (message: string) =>
+    Object.assign(new Error(message), { errorClass: "control_request_failed" });
+
+  test("an error answer from Claude Code is refused with its text, cut", () => {
     expect(
-      switchOutcome("full-access", { ok: false, error: new Error("Bypass is off") }, true),
+      switchOutcome("full-access", { ok: false, error: answered("Bypass is off") }, true),
     ).toEqual({ outcome: "refused", text: "Bypass is off" });
-    expect(switchOutcome("auto", { ok: false, error: "plain text" }, true)).toEqual({
-      outcome: "refused",
-      text: "plain text",
-    });
-    expect(switchOutcome("auto", { ok: false, error: new Error("") }, true)).toEqual({
+    expect(switchOutcome("auto", { ok: false, error: answered("") }, true)).toEqual({
       outcome: "refused",
       text: "Claude Code would not switch to the mode auto.",
     });
-    const cut = switchOutcome("auto", { ok: false, error: new Error("e".repeat(5000)) }, true);
+    const cut = switchOutcome("auto", { ok: false, error: answered("e".repeat(5000)) }, true);
     expect(cut.outcome === "refused" && Array.from(cut.text)).toHaveLength(500);
+  });
+
+  test("an error answer from Claude Code is a refusal whether or not the process is seen alive", () => {
+    expect(
+      switchOutcome("full-access", { ok: false, error: answered("Bypass is off") }, false),
+    ).toEqual({ outcome: "refused", text: "Bypass is off" });
+  });
+
+  test("an SDK failure while the process lives is failed, with a text that names the mode and quotes the SDK's message, cut", () => {
+    expect(
+      switchOutcome(
+        "full-access",
+        { ok: false, error: new Error("Query closed before response received") },
+        true,
+      ),
+    ).toEqual({
+      outcome: "failed",
+      text: 'Claude Code could not switch to the mode full-access: "Query closed before response received".',
+    });
+    expect(switchOutcome("auto", { ok: false, error: "plain text" }, true)).toEqual({
+      outcome: "failed",
+      text: 'Claude Code could not switch to the mode auto: "plain text".',
+    });
+    expect(switchOutcome("auto", { ok: false, error: new Error("") }, true)).toEqual({
+      outcome: "failed",
+      text: "Claude Code could not switch to the mode auto.",
+    });
+    const cut = switchOutcome("auto", { ok: false, error: new Error("e".repeat(5000)) }, true);
+    expect(cut.outcome === "failed" && Array.from(cut.text).length).toBeLessThan(600);
+    expect(cut.outcome === "failed" && cut.text).toContain("e".repeat(499) + "…");
+  });
+
+  test("an error of another class is no refusal", () => {
+    const other = Object.assign(new Error("Write failed"), { errorClass: "transport" });
+    expect(switchOutcome("auto", { ok: false, error: other }, true).outcome).toBe("failed");
   });
 
   test("a rejection after the process ended is failed, never a refusal", () => {

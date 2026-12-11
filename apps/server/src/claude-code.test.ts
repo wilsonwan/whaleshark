@@ -10,7 +10,7 @@ import {
   readSignedIn,
   StreamBatch,
 } from "./claude-code.ts";
-import { startupError } from "./claude-code-stand-in-scripts.ts";
+import { modeErrorText, startupError } from "./claude-code-stand-in-scripts.ts";
 import { entryText, maxEntryTextBytes } from "./raw-log.ts";
 import { standIn, standInVersion } from "./test-setups.ts";
 
@@ -411,6 +411,15 @@ describe("switching the mode", () => {
     expect(await run.session.setMode("ask")).toEqual({ outcome: "switched" });
     expect(await turn(run, "mode-refused")).toEqual({ type: "turn-ended", outcome: "done" });
     expect(texts(run.events).at(-1)).toBe("This turn runs in a mode nobody chose.");
+  });
+
+  test("an error response from Claude Code is a refusal with its text", async () => {
+    const run = await openSession("ask");
+    await turn(run, "mode-error");
+    expect(await run.session.setMode("full-access")).toEqual({
+      outcome: "refused",
+      text: modeErrorText,
+    });
   });
 
   test("a switch after the session was closed, and one after the process exited, are failed", async () => {

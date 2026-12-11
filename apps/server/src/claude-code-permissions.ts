@@ -455,8 +455,22 @@ export type SwitchResult =
   | { ok: false; error: unknown };
 
 /**
- * Turns what `setPermissionMode` gave into the adapter's result. `alive` is whether Claude Code's
- * process still lives: a call that failed after it ended, or fails while it ends, is no refusal.
+ * The SDK marks the error it rejects a control request with when Claude Code answered it with an
+ * error response, as `errorClass`. Its own failures, such as a closed query or a failed write, carry
+ * no such mark.
+ */
+function answeredByClaudeCode(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { errorClass?: unknown }).errorClass === "control_request_failed"
+  );
+}
+
+/**
+ * Turns what `setPermissionMode` gave into the adapter's result. Only an error answer from Claude
+ * Code is a refusal. `alive` is whether Claude Code's process still lives, which only changes the
+ * text of a failure.
  */
 export function switchOutcome(
   asked: PermissionMode,
@@ -464,18 +478,26 @@ export function switchOutcome(
   alive: boolean,
 ): ModeSwitch {
   if (!result.ok) {
+    const reason = result.error instanceof Error ? result.error.message : String(result.error);
+    if (answeredByClaudeCode(result.error)) {
+      return {
+        outcome: "refused",
+        text: filled(reason)
+          ? cutString(reason, maxSwitchTextLength)
+          : `Claude Code would not switch to the mode ${asked}.`,
+      };
+    }
     if (!alive) {
       return {
         outcome: "failed",
         text: `Claude Code ended before it could switch to the mode ${asked}.`,
       };
     }
-    const reason = result.error instanceof Error ? result.error.message : String(result.error);
     return {
-      outcome: "refused",
+      outcome: "failed",
       text: filled(reason)
-        ? cutString(reason, maxSwitchTextLength)
-        : `Claude Code would not switch to the mode ${asked}.`,
+        ? `Claude Code could not switch to the mode ${asked}: "${cutString(reason, maxSwitchTextLength)}".`
+        : `Claude Code could not switch to the mode ${asked}.`,
     };
   }
   const named = reportedName(result.response?.mode);

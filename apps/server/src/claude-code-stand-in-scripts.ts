@@ -103,6 +103,8 @@ export const ruleDeniedClosingText = "The rule refused the command.";
 export const autoRefusedText = "Auto mode could not check this action, and nobody was asked.";
 export const withdrawnResultText = "The permission request was cancelled.";
 export const modeRefusedText = "This turn runs in a mode nobody chose.";
+export const modeErrorText = "Claude Code cannot change its permission mode now.";
+export const modeErrorClosingText = "Every mode switch from now on is answered with an error.";
 export const mcpTitle = "Claude wants to use lookup from notes";
 export const mcpDescription = "Looks a note up";
 export const mcpReason = "The notes server asks every time";
@@ -315,6 +317,8 @@ function subagentEnvelope(player: StandInPlayer, parent: string | null) {
 }
 
 export const modeRefusingScripts: ReadonlySet<string> = new Set(["mode-refused"]);
+
+export const modeErroringScripts: ReadonlySet<string> = new Set(["mode-error"]);
 
 /** The `system` `init` message that starts every turn. */
 export function init(player: StandInPlayer, script = "default") {
@@ -1061,6 +1065,10 @@ export const standInScripts: Record<string, StandInScript> = {
 
   async "mode-refused"(player) {
     await closeWith(player, modeRefusedText);
+  },
+
+  async "mode-error"(player) {
+    await closeWith(player, modeErrorClosingText);
   },
 
   async history(player) {

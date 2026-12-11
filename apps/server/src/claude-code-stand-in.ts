@@ -9,6 +9,8 @@ import {
   init,
   interruptedResult,
   lingerScripts,
+  modeErrorText,
+  modeErroringScripts,
   modeRefusingScripts,
   standInScriptName,
   standInScripts,
@@ -79,6 +81,7 @@ const started: Omit<StandInStart, "askWhenAutoModeCannotCheck"> = {
 };
 let currentMode = started.mode;
 let refusingModes = false;
+let erroringModes = false;
 let askWhenAutoModeCannotCheck = false;
 
 const resumed = argumentValue("--resume");
@@ -208,6 +211,7 @@ async function play(text: string): Promise<void> {
     refusingModes = true;
     currentMode = "default";
   }
+  if (modeErroringScripts.has(name)) erroringModes = true;
   lingering = lingerScripts.has(name);
   if (name !== "startup") {
     mkdirSync(recordFolder, { recursive: true });
@@ -289,7 +293,8 @@ function control(requestId: unknown, request: { subtype?: unknown; mode?: unknow
     if (running !== undefined && !running.deaf) running.controller.abort();
   } else if (request.subtype === "set_permission_mode") {
     const mode = request.mode;
-    if (refusingModes) answer(requestId, { mode: currentMode });
+    if (erroringModes) fail(requestId, modeErrorText);
+    else if (refusingModes) answer(requestId, { mode: currentMode });
     else if (typeof mode !== "string" || !switchableModes.includes(mode)) {
       fail(requestId, `The stand-in does not know the mode ${String(mode)}`);
     } else if (mode === "bypassPermissions" && !started.allowDangerouslySkipPermissions) {
