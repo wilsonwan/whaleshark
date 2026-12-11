@@ -1,0 +1,227 @@
+import { mkdirSync, realpathSync } from "node:fs";
+import { join } from "node:path";
+import {
+  maxItemBytes,
+  type KnownItem,
+  type SessionState,
+  type TimelineItem,
+} from "@whaleshark/protocol";
+import { afterAll, afterEach, beforeEach, expect } from "vite-plus/test";
+import {
+  connectProtocolClient,
+  killStartedServers,
+  removeIsolatedEnvironment,
+  startServer,
+  startTestServer,
+  temporaryFolder,
+  withTimeout,
+  type ProtocolClient,
+  type ServerProcess,
+} from "./test-support.ts";
+
+/** The temporary folders of the running test. The bindings change at every test. */
+export let root: string;
+export let home: string;
+export let dataDir: string;
+export let socketPath: string;
+/** The folder of the project each test starts its sessions in. */
+export let folder: string;
+
+let removeRoot: () => Promise<void>;
+const clients: ProtocolClient[] = [];
+
+/**
+ * Registers the hooks of a test file that starts servers: a fresh set of temporary folders before
+ * each test, and after it every client closed, every server killed and the folders removed.
+ */
+export function useSessionServers(): void {
+  afterAll(removeIsolatedEnvironment);
+
+  beforeEach(async () => {
+    ({ path: root, remove: removeRoot } = await temporaryFolder());
+    root = realpathSync(root);
+    home = join(root, "home");
+    mkdirSync(home, { mode: 0o700 });
+    dataDir = join(root, "data");
+    socketPath = join(dataDir, "server.sock");
+    folder = join(root, "project");
+    mkdirSync(folder);
+  });
+
+  afterEach(async () => {
+    for (const client of clients.splice(0)) client.close();
+    killStartedServers();
+    await removeRoot();
+  });
+}
+
+export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Starts a server through the test entry with a setup, or through the production entry, and waits
+ * until it listens. `env` is added to the server's environment.
+ */
+export async function start(
+  setup = "sessions",
+  env: Record<string, string> = {},
+): Promise<ServerProcess> {
+  const args = ["run", "--data-dir", dataDir];
+  const options = { env: { HOME: home, ...env } };
+  const server =
+    setup === "production" ? startServer(args, options) : startTestServer(setup, args, options);
+  await server.waitForLog(/^Listening on /m);
+  return server;
+}
+
+export async function stop(server: ServerProcess): Promise<void> {
+  server.child.kill("SIGTERM");
+  const { code } = await withTimeout(server.exited, 10_000, "the server to exit");
+  expect(code).toBe(0);
+}
+
+/** A client subscribed to the directory, so that it sees every change to a session. */
+export async function connect(): Promise<ProtocolClient> {
+  const client = await connectProtocolClient(socketPath);
+  clients.push(client);
+  await client.client.call("directory.subscribe", {});
+  return client;
+}
+
+/** The error a call failed with, as its code and message. */
+export async function refusal(
+  promise: Promise<unknown>,
+): Promise<{ code: string; message: string }> {
+  const error = await promise.then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  const failure = (error as { failure?: { kind: string; code: string; message: string } })?.failure;
+  if (failure?.kind !== "error")
+    throw new Error(`The call did not fail with an error: ${String(error)}`);
+  return { code: failure.code, message: failure.message };
+}
+
+/** Adds the test's project folder, and returns the project's id. */
+export async function addProject(client: ProtocolClient): Promise<string> {
+  return (await client.client.call("projects.add", { path: folder })).project.id;
+}
+
+/** Starts a session in a new project, or in the given one. */
+export async function startSession(
+  client: ProtocolClient,
+  agent = "fake",
+  project?: string,
+): Promise<string> {
+  const id = project ?? (await addProject(client));
+  return (await client.client.call("sessions.start", { project: id, agent })).session.id;
+}
+
+/** The states a session went through in the directory, as one client saw them. */
+export function states(client: ProtocolClient, session: string, from = 0): SessionState[] {
+  return client.events
+    .slice(from)
+    .flatMap((event) =>
+      event.name === "directory.changed"
+        ? event.data.entities.flatMap((entity) =>
+            entity.kind === "session" && entity.id === session ? [entity.data.state] : [],
+          )
+        : [],
+    );
+}
+
+/** Waits until a session reaches a state, in a change after the client's `from`-th event. */
+export async function waitForState(
+  client: ProtocolClient,
+  session: string,
+  state: SessionState,
+  from = 0,
+  timeoutMs = 30_000,
+): Promise<void> {
+  const start = Date.now();
+  while (!states(client, session, from).includes(state)) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error(
+        `Timed out waiting for ${state}: ${states(client, session, from).join(", ")}`,
+      );
+    }
+    await sleep(20);
+  }
+}
+
+/** Sends a message and waits until the turn has ended, in any state but `working`. */
+export async function turn(
+  client: ProtocolClient,
+  session: string,
+  text: string,
+): Promise<SessionState> {
+  const from = client.events.length;
+  await client.client.call("sessions.send", { session, text });
+  const start = Date.now();
+  for (;;) {
+    const seen = states(client, session, from);
+    const last = seen.at(-1);
+    if (seen.length >= 2 && last !== "working") return last as SessionState;
+    if (Date.now() - start > 30_000) throw new Error(`The turn did not end: ${seen.join(", ")}`);
+    await sleep(20);
+  }
+}
+
+/** Every item of a session's timeline, read page by page. */
+export async function timeline(client: ProtocolClient, session: string): Promise<TimelineItem[]> {
+  const items: TimelineItem[] = [];
+  let before: number | undefined;
+  for (;;) {
+    const page = await client.client.call(
+      "timeline.fetch",
+      before === undefined ? { session } : { session, before },
+    );
+    items.unshift(...page.items);
+    if (!page.older) return items;
+    before = page.items[0]?.seq;
+  }
+}
+
+export const known = (items: TimelineItem[]) => items as KnownItem[];
+export const kinds = (items: TimelineItem[]) =>
+  known(items).map((item) => (item.kind === "tool" ? `tool:${item.tool.kind}` : item.kind));
+
+/** The pids of the agent processes started for a session, from the server's log. */
+export function agentPids(server: ServerProcess, session: string): number[] {
+  const pattern = new RegExp(`^Started the agent process (\\d+) for session ${session}$`, "gm");
+  return [...server.stderr().matchAll(pattern)].map((match) => Number(match[1]));
+}
+
+export function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function waitUntilGone(pid: number, timeoutMs = 5000): Promise<void> {
+  const start = Date.now();
+  while (isRunning(pid)) {
+    if (Date.now() - start > timeoutMs) throw new Error(`The process ${pid} is still running`);
+    await sleep(20);
+  }
+}
+
+export async function waitForAgentItem(client: ProtocolClient, session: string): Promise<void> {
+  const start = Date.now();
+  while (
+    !kinds((await client.client.call("timeline.fetch", { session })).items).includes("agent")
+  ) {
+    if (Date.now() - start > 10_000) throw new Error("No agent message arrived");
+    await sleep(50);
+  }
+}
+
+export function checkOrder(items: TimelineItem[]): void {
+  items.forEach((item, index) => {
+    expect(item.rev).toBeGreaterThanOrEqual(item.seq);
+    if (index > 0) expect(item.seq).toBeGreaterThan((items[index - 1] as TimelineItem).seq);
+    expect(Buffer.byteLength(JSON.stringify(item))).toBeLessThanOrEqual(maxItemBytes);
+  });
+}

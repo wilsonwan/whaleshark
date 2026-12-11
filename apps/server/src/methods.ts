@@ -9,6 +9,7 @@ import {
 } from "@whaleshark/protocol";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAdapter } from "./adapter.ts";
+import { AgentEnvironments, type EnvironmentReader } from "./agent-environment.ts";
 import type { Clock } from "./connection.ts";
 import type { Directory } from "./directory.ts";
 import { Folders, type FolderReader } from "./folders.ts";
@@ -16,7 +17,7 @@ import { MethodError } from "./method-error.ts";
 import { Projects } from "./projects.ts";
 import { RawLog } from "./raw-log.ts";
 import { Sessions } from "./sessions.ts";
-import type { SessionClock } from "./timeline.ts";
+import { systemSessionClock, type SessionClock } from "./timeline.ts";
 
 /** What a handler can do on the connection its request came from. */
 export interface Call {
@@ -77,6 +78,7 @@ export interface HandlerOptions {
   maxSessions: number;
   /** The clock of the sessions. The system's unless a test gives a fake. */
   sessionClock?: SessionClock;
+  environment: EnvironmentReader;
 }
 
 /** The handlers of the project methods, with the projects they serve. */
@@ -123,6 +125,13 @@ export function createProjectHandlers(
 export function createHandlers(parts: ServerParts, options: HandlerOptions): Handlers {
   const { projects, handlers } = createProjectHandlers(parts, options);
   const rawLog = new RawLog({ dataDir: parts.dataDir, uid: parts.uid, log: parts.log });
+  const sessionClock = options.sessionClock ?? systemSessionClock;
+  const environments = new AgentEnvironments({
+    read: options.environment,
+    fallback: () => process.env,
+    clock: sessionClock,
+    log: parts.log,
+  });
   const sessions = new Sessions({
     db: parts.db,
     directory: parts.directory,
@@ -131,8 +140,9 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     projectFolder: (id) => projects.get(id)?.path,
     log: parts.log,
     rawLog,
+    environment: () => environments.get(),
     fail: parts.fail,
-    ...(options.sessionClock ? { clock: options.sessionClock } : {}),
+    clock: sessionClock,
   });
   sessions.recover();
   projects.load();

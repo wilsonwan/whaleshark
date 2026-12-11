@@ -1,0 +1,665 @@
+import type { AdapterEvent, ReportedTurnEnd } from "./adapter.ts";
+import type { DiffLine, Hunk, ItemContent, Tool, ToolStatus } from "@whaleshark/protocol";
+import { cutString, fitContent } from "./item-size.ts";
+
+export const claudeCodeAuthor = "Claude Code";
+
+export interface MappingSink {
+  report(event: AdapterEvent): void;
+  /** Something unreadable: counted and logged by the server as a dropped event. */
+  drop(reason: string): void;
+  /** The version Claude Code named in its `system` `init` message. */
+  init(version: string): void;
+}
+
+type Fields = Readonly<Record<string, unknown>>;
+type Group = "text" | "thinking";
+type TextStatus = "streaming" | "final";
+
+interface MessageState {
+  model: string | null;
+  partial: Map<number, { key: string; group: Group }>;
+  partialCount: Record<Group, number>;
+  completeCount: Record<Group, number>;
+  keys: string[];
+  stopped: boolean;
+}
+
+interface ToolCall {
+  name: string;
+  tool: Tool;
+  finished: boolean;
+}
+
+const maxIdLength = 256;
+
+/** The most messages whose complete form has not arrived that the mapping keeps state for. */
+export const maxOpenMessages = 64;
+const maxSummaryLength = 200;
+const syntheticModel = "<synthetic>";
+const unknownError = "Claude Code reported an error";
+const summaryFields = [
+  "description",
+  "subject",
+  "skill",
+  "url",
+  "file_path",
+  "notebook_path",
+  "path",
+  "pattern",
+  "query",
+  "command",
+  "prompt",
+];
+const silentTypes = new Set([
+  "tool_progress",
+  "auth_status",
+  "tool_use_summary",
+  "rate_limit_event",
+  "prompt_suggestion",
+  "conversation_reset",
+  "keep_alive",
+]);
+
+/**
+ * Turns the messages the Claude Agent SDK yields into the adapter's events. It holds the state of
+ * one session's stream, runs no process and never throws. It reports no change to an item it
+ * reported as finished.
+ */
+export class ClaudeCodeMapping {
+  #sink: MappingSink;
+  #messages = new Map<string, MessageState>();
+  #streamingMessage: string | null = null;
+  #textItems = new Map<string, TextStatus>();
+  #tools = new Map<string, ToolCall>();
+  #interrupted = false;
+
+  constructor(sink: MappingSink) {
+    this.#sink = sink;
+  }
+
+  /** Maps one message the SDK yielded. Never throws. */
+  message(message: unknown): void {
+    try {
+      this.#map(message);
+    } catch {
+      this.#sink.drop("a message that could not be mapped");
+    }
+  }
+
+  /** The running turn was asked to interrupt: its `result` ends it as interrupted. */
+  interruptRequested(): void {
+    this.#interrupted = true;
+  }
+
+  #map(message: unknown): void {
+    if (!isObject(message)) return this.#sink.drop("a message that is not an object");
+    if (message.parent_tool_use_id !== undefined && message.parent_tool_use_id !== null) return;
+    const type = message.type;
+    if (type === "stream_event") return this.#streamEvent(message);
+    if (type === "assistant") return this.#assistant(message);
+    if (type === "user") return this.#user(message);
+    if (type === "system") return this.#system(message);
+    if (type === "result") return this.#result(message);
+    if (typeof type === "string" && silentTypes.has(type)) return;
+    this.#sink.drop("a message of an unknown type");
+  }
+
+  #state(id: string): MessageState {
+    let state = this.#messages.get(id);
+    if (!state) {
+      if (this.#messages.size >= maxOpenMessages) {
+        const [oldest] = this.#messages.keys();
+        if (oldest !== undefined) this.#forget(oldest);
+      }
+      state = {
+        model: null,
+        partial: new Map(),
+        partialCount: { text: 0, thinking: 0 },
+        completeCount: { text: 0, thinking: 0 },
+        keys: [],
+        stopped: false,
+      };
+      this.#messages.set(id, state);
+    }
+    return state;
+  }
+
+  #forget(id: string): void {
+    const state = this.#messages.get(id);
+    if (!state) return;
+    for (const key of state.keys) this.#textItems.delete(key);
+    this.#messages.delete(id);
+    if (this.#streamingMessage === id) this.#streamingMessage = null;
+  }
+
+  #forgetWhenComplete(id: string, state: MessageState): void {
+    const { partialCount, completeCount } = state;
+    if (
+      state.stopped &&
+      completeCount.text >= partialCount.text &&
+      completeCount.thinking >= partialCount.thinking
+    ) {
+      this.#forget(id);
+    }
+  }
+
+  #messageStop(): void {
+    const id = this.#streamingMessage;
+    const state = id === null ? undefined : this.#messages.get(id);
+    if (id === null || state === undefined) return;
+    state.stopped = true;
+    this.#forgetWhenComplete(id, state);
+  }
+
+  #streamEvent(message: Fields): void {
+    const event = message.event;
+    if (!isObject(event)) return this.#sink.drop("a partial message without an event");
+    switch (event.type) {
+      case "message_start":
+        return this.#messageStart(event);
+      case "content_block_start":
+        return this.#blockStart(event);
+      case "content_block_delta":
+        return this.#blockDelta(event);
+      case "message_stop":
+        return this.#messageStop();
+      case "content_block_stop":
+      case "message_delta":
+      case "ping":
+        return;
+      default:
+        return this.#sink.drop("a partial message event of an unknown type");
+    }
+  }
+
+  #messageStart(event: Fields): void {
+    const started = event.message;
+    const id = isObject(started) ? messageId(started.id) : undefined;
+    if (!isObject(started) || id === undefined) {
+      return this.#sink.drop("a message start without a usable message");
+    }
+    const state = this.#state(id);
+    state.model = modelName(started.model) ?? state.model;
+    this.#streamingMessage = id;
+  }
+
+  #blockStart(event: Fields): void {
+    const block = event.content_block;
+    const index = count(event.index);
+    if (index === undefined || !isObject(block) || typeof block.type !== "string") {
+      return this.#sink.drop("a block start that does not match its schema");
+    }
+    const group = blockGroup(block.type);
+    if (group === undefined) return;
+    const id = this.#streamingMessage;
+    if (id === null) return this.#sink.drop("a block start before its message start");
+    const state = this.#state(id);
+    const key = nextKey(id, state.partialCount, group);
+    state.partial.set(index, { key, group });
+    if (this.#textItems.has(key)) return;
+    const streaming = block.type !== "redacted_thinking";
+    this.#textItems.set(key, streaming ? "streaming" : "final");
+    state.keys.push(key);
+    this.#sink.report({
+      type: "item-added",
+      key,
+      content: textContent(group, state.model, "", streaming),
+    });
+  }
+
+  #blockDelta(event: Fields): void {
+    const delta = event.delta;
+    const index = count(event.index);
+    if (index === undefined || !isObject(delta) || typeof delta.type !== "string") {
+      return this.#sink.drop("a block delta that does not match its schema");
+    }
+    switch (delta.type) {
+      case "signature_delta":
+      case "input_json_delta":
+      case "citations_delta":
+        return;
+      case "text_delta":
+        return this.#appendDelta(index, "text", delta.text);
+      case "thinking_delta":
+        return this.#appendDelta(index, "thinking", delta.thinking);
+      default:
+        return this.#sink.drop("a block delta of an unknown type");
+    }
+  }
+
+  #appendDelta(index: number, group: Group, text: unknown): void {
+    const id = this.#streamingMessage;
+    const block = id === null ? undefined : this.#messages.get(id)?.partial.get(index);
+    if (typeof text !== "string" || block === undefined || block.group !== group) {
+      return this.#sink.drop("a block delta that does not match its schema");
+    }
+    if (this.#textItems.get(block.key) !== "streaming" || text === "") return;
+    this.#sink.report({ type: "text-appended", key: block.key, text });
+  }
+
+  #assistant(message: Fields): void {
+    const inner = message.message;
+    const id = isObject(inner) ? messageId(inner.id) : undefined;
+    if (!isObject(inner) || id === undefined || !Array.isArray(inner.content)) {
+      return this.#sink.drop("an assistant message that does not match its schema");
+    }
+    const state = this.#state(id);
+    state.model ??= modelName(inner.model);
+    for (const block of inner.content as unknown[]) this.#assistantBlock(id, state, block);
+    this.#forgetWhenComplete(id, state);
+  }
+
+  #assistantBlock(id: string, state: MessageState, block: unknown): void {
+    if (!isObject(block))
+      return this.#sink.drop("an assistant message block that is not an object");
+    switch (block.type) {
+      case "text":
+        if (typeof block.text !== "string") break;
+        return this.#completeText(id, state, "text", block.text);
+      case "thinking":
+        if (block.thinking !== undefined && typeof block.thinking !== "string") break;
+        return this.#completeText(id, state, "thinking", block.thinking ?? "");
+      case "redacted_thinking":
+        return this.#completeText(id, state, "thinking", "");
+      case "tool_use":
+        return this.#toolUse(block);
+      case "server_tool_use":
+        return;
+      default:
+        return this.#sink.drop("an assistant message block of an unknown type");
+    }
+    this.#sink.drop("an assistant message block that does not match its schema");
+  }
+
+  #completeText(id: string, state: MessageState, group: Group, text: string): void {
+    const key = nextKey(id, state.completeCount, group);
+    const status = this.#textItems.get(key);
+    if (status === "final") return;
+    if (status === undefined) state.keys.push(key);
+    this.#textItems.set(key, "final");
+    this.#sink.report({
+      type: status === "streaming" ? "item-changed" : "item-added",
+      key,
+      content: textContent(group, state.model, text, false),
+    });
+  }
+
+  #toolUse(block: Fields): void {
+    const id = toolId(block.id);
+    if (id === undefined || typeof block.name !== "string") {
+      return this.#sink.drop("a tool call that does not match its schema");
+    }
+    if (this.#tools.has(id)) return;
+    const input = isObject(block.input) ? block.input : {};
+    const call: ToolCall = {
+      name: block.name,
+      tool: fitTool(startTool(block.name, input)),
+      finished: false,
+    };
+    this.#tools.set(id, call);
+    this.#sink.report({
+      type: "item-added",
+      key: toolKey(id),
+      content: toolContent(call.tool, "running"),
+    });
+  }
+
+  #user(message: Fields): void {
+    const inner = message.message;
+    if (!isObject(inner)) return this.#sink.drop("a user message that does not match its schema");
+    if (!Array.isArray(inner.content)) return;
+    const results = (inner.content as unknown[]).filter(
+      (block): block is Fields => isObject(block) && block.type === "tool_result",
+    );
+    const structured = results.length === 1 ? message.tool_use_result : undefined;
+    for (const result of results) this.#toolResult(result, structured);
+  }
+
+  #toolResult(block: Fields, structured: unknown): void {
+    const id = toolId(block.tool_use_id);
+    if (id === undefined) return this.#sink.drop("a tool result that does not match its schema");
+    const call = this.#tools.get(id);
+    if (!call) return this.#sink.drop("a tool result for a tool call never seen");
+    if (call.finished) return;
+    const failed = block.is_error === true;
+    const applied = applyResult(call, resultText(block.content), failed ? undefined : structured);
+    call.tool = fitTool(applied.tool);
+    call.finished = true;
+    this.#sink.report({
+      type: "item-changed",
+      key: toolKey(id),
+      content: toolContent(call.tool, failed ? "failed" : "done"),
+    });
+    if (applied.mismatch) {
+      this.#sink.drop(`a structured result of ${call.name} that does not match its schema`);
+    }
+  }
+
+  #system(message: Fields): void {
+    if (message.subtype === "init") {
+      if (typeof message.claude_code_version !== "string") {
+        return this.#sink.drop("an init message that does not match its schema");
+      }
+      return this.#sink.init(message.claude_code_version);
+    }
+    if (message.subtype === "permission_denied") return this.#permissionDenied(message);
+  }
+
+  #permissionDenied(message: Fields): void {
+    if (message.agent_id !== undefined && message.agent_id !== null) return;
+    const id = toolId(message.tool_use_id);
+    if (id === undefined || typeof message.message !== "string") {
+      return this.#sink.drop("a permission denial that does not match its schema");
+    }
+    const call = this.#tools.get(id);
+    if (!call) return this.#sink.drop("a permission denial for a tool call never seen");
+    if (call.finished) return;
+    call.tool = fitTool(
+      "output" in call.tool ? { ...call.tool, output: message.message } : call.tool,
+    );
+    call.finished = true;
+    this.#sink.report({
+      type: "item-changed",
+      key: toolKey(id),
+      content: toolContent(call.tool, "failed"),
+    });
+  }
+
+  #result(message: Fields): void {
+    this.#sink.report({ type: "turn-ended", ...this.#turnEnd(message) });
+    this.#messages.clear();
+    this.#streamingMessage = null;
+    this.#textItems.clear();
+    this.#tools.clear();
+    this.#interrupted = false;
+  }
+
+  #turnEnd(message: Fields): ReportedTurnEnd {
+    if (this.#interrupted) return { outcome: "interrupted" };
+    if (message.subtype === "success" && message.is_error !== true) return { outcome: "done" };
+    if (typeof message.result === "string" && /\S/u.test(message.result)) {
+      return { outcome: "failed", error: message.result };
+    }
+    const errors = Array.isArray(message.errors)
+      ? (message.errors as unknown[]).filter((error): error is string => typeof error === "string")
+      : [];
+    return { outcome: "failed", error: errors.length > 0 ? errors.join("\n") : unknownError };
+  }
+}
+
+function isObject(value: unknown): value is Fields {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isStrings(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+function count(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+function absent(value: unknown): boolean {
+  return value === undefined || value === null;
+}
+
+function boundedId(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 && value.length <= maxIdLength
+    ? value
+    : undefined;
+}
+
+const messageId = boundedId;
+const toolId = boundedId;
+
+function modelName(value: unknown): string | null {
+  return typeof value === "string" && value !== "" && value !== syntheticModel
+    ? cutString(value)
+    : null;
+}
+
+function blockGroup(type: string): Group | undefined {
+  if (type === "text") return "text";
+  if (type === "thinking" || type === "redacted_thinking") return "thinking";
+  return undefined;
+}
+
+function nextKey(id: string, counts: Record<Group, number>, group: Group): string {
+  const ordinal = counts[group];
+  counts[group] = ordinal + 1;
+  return `${id}/${group}/${ordinal}`;
+}
+
+function toolKey(id: string): string {
+  return `tool/${id}`;
+}
+
+function textContent(group: Group, model: string | null, text: string, streaming: boolean) {
+  return group === "text"
+    ? { kind: "agent", author: claudeCodeAuthor, model, text, streaming }
+    : { kind: "thinking", text, streaming };
+}
+
+function toolContent(tool: Tool, status: ToolStatus): ItemContent {
+  return { kind: "tool", tool, status, duration: null };
+}
+
+function fitTool(tool: Tool): Tool {
+  const fitted = fitContent(toolContent(tool, "running")).content;
+  return fitted.kind === "tool" ? fitted.tool : tool;
+}
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function resultText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  const parts: string[] = [];
+  for (const block of content as unknown[]) {
+    if (!isObject(block)) continue;
+    if (block.type === "text" && typeof block.text === "string") parts.push(block.text);
+    else if (block.type === "image") parts.push("[image]");
+  }
+  return parts.join("\n");
+}
+
+function startTool(name: string, input: Fields): Tool {
+  const output = { output: null, outputTruncated: false };
+  switch (name) {
+    case "Bash":
+      return { kind: "command", command: text(input.command), ...output, exitCode: null };
+    case "Edit":
+    case "Write":
+      return {
+        kind: "edit",
+        changes: [
+          {
+            change: "modified",
+            path: text(input.file_path),
+            binary: false,
+            hunks: [],
+            linesOmitted: 0,
+          },
+        ],
+        changesOmitted: 0,
+      };
+    case "Read":
+      return { kind: "read", path: text(input.file_path), lines: inputLines(input) };
+    case "Grep":
+    case "Glob":
+      return {
+        kind: "search",
+        query: text(input.pattern),
+        path: typeof input.path === "string" ? input.path : null,
+        results: null,
+        ...output,
+      };
+    case "WebFetch":
+      return { kind: "fetch", url: text(input.url), ...output };
+    case "WebSearch":
+      return { kind: "search", query: text(input.query), path: null, results: null, ...output };
+    default:
+      return {
+        kind: "other",
+        name,
+        summary: summarise(input),
+        input: JSON.stringify(input),
+        ...output,
+      };
+  }
+}
+
+function inputLines(input: Fields): { first: number; last: number } | null {
+  const { offset, limit } = input;
+  if (count(offset) === undefined || count(limit) === undefined) return null;
+  if ((offset as number) < 1 || (limit as number) < 1) return null;
+  return { first: offset as number, last: (offset as number) + (limit as number) - 1 };
+}
+
+function summarise(input: Fields): string | null {
+  for (const field of summaryFields) {
+    const value = input[field];
+    if (typeof value !== "string" || !/\S/u.test(value)) continue;
+    const trimmed = value.trimStart();
+    const newline = trimmed.search(/[\r\n]/u);
+    const line = newline === -1 ? trimmed : trimmed.slice(0, newline);
+    return Array.from(line.slice(0, maxSummaryLength * 2))
+      .slice(0, maxSummaryLength)
+      .join("")
+      .trimEnd();
+  }
+  return null;
+}
+
+interface Applied {
+  tool: Tool;
+  mismatch: boolean;
+}
+
+function applyResult(call: ToolCall, resultTextValue: string, structured: unknown): Applied {
+  const tool = call.tool;
+  const given = !absent(structured);
+  const plain = (changed: Tool): Applied => ({ tool: changed, mismatch: false });
+  switch (tool.kind) {
+    case "command": {
+      const parsed = given ? parseBash(structured) : undefined;
+      return {
+        tool: { ...tool, output: parsed ?? resultTextValue },
+        mismatch: given && parsed === undefined,
+      };
+    }
+    case "edit": {
+      const parsed = given ? parseEdit(structured) : undefined;
+      if (!parsed) return { tool, mismatch: given };
+      const [change] = tool.changes;
+      return plain({
+        ...tool,
+        changes: [
+          { ...change!, change: parsed.created ? "added" : "modified", hunks: parsed.hunks },
+        ],
+      });
+    }
+    case "read": {
+      const parsed = given ? parseRead(structured) : undefined;
+      return { tool: parsed ? { ...tool, lines: parsed.lines } : tool, mismatch: given && !parsed };
+    }
+    case "search":
+      return applySearch(call.name, tool, resultTextValue, given ? structured : undefined, given);
+    default:
+      return plain({ ...tool, output: resultTextValue });
+  }
+}
+
+function applySearch(
+  name: string,
+  tool: Extract<Tool, { kind: "search" }>,
+  resultTextValue: string,
+  structured: unknown,
+  given: boolean,
+): Applied {
+  const parse = name === "Grep" ? parseGrep : name === "Glob" ? parseGlob : undefined;
+  if (!parse) return { tool: { ...tool, output: resultTextValue }, mismatch: false };
+  const parsed = given ? parse(structured) : undefined;
+  return {
+    tool: parsed
+      ? { ...tool, results: parsed.results, output: parsed.output }
+      : { ...tool, output: resultTextValue },
+    mismatch: given && parsed === undefined,
+  };
+}
+
+function parseBash(value: unknown): string | undefined {
+  if (!isObject(value) || typeof value.stdout !== "string" || typeof value.stderr !== "string") {
+    return undefined;
+  }
+  return [value.stdout, value.stderr].filter((part) => part !== "").join("\n");
+}
+
+function parseEdit(value: unknown): { created: boolean; hunks: Hunk[] } | undefined {
+  if (!isObject(value) || !Array.isArray(value.structuredPatch)) return undefined;
+  if (!absent(value.type) && typeof value.type !== "string") return undefined;
+  const hunks: Hunk[] = [];
+  for (const raw of value.structuredPatch as unknown[]) {
+    if (!isObject(raw) || !isStrings(raw.lines)) return undefined;
+    const oldStart = count(raw.oldStart);
+    const newStart = count(raw.newStart);
+    if (oldStart === undefined || newStart === undefined) return undefined;
+    hunks.push({ oldStart, newStart, lines: raw.lines.map(diffLine) });
+  }
+  return { created: value.type === "create", hunks };
+}
+
+function diffLine(line: string): DiffLine {
+  const text = line.slice(1);
+  if (line.startsWith("+")) return { kind: "added", text };
+  if (line.startsWith("-")) return { kind: "removed", text };
+  return { kind: "context", text };
+}
+
+function parseRead(value: unknown): { lines: { first: number; last: number } | null } | undefined {
+  if (!isObject(value) || typeof value.type !== "string") return undefined;
+  if (value.type !== "text") return { lines: null };
+  const file = value.file;
+  if (!isObject(file)) return undefined;
+  const startLine = count(file.startLine);
+  const numLines = count(file.numLines);
+  const totalLines = count(file.totalLines);
+  if (startLine === undefined || numLines === undefined || totalLines === undefined) {
+    return undefined;
+  }
+  if (startLine === 1 && numLines === totalLines) return { lines: null };
+  return { lines: { first: startLine, last: Math.max(startLine, startLine + numLines - 1) } };
+}
+
+interface SearchResult {
+  results: number | null;
+  output: string | null;
+}
+
+function parseGrep(value: unknown): SearchResult | undefined {
+  if (!isObject(value)) return undefined;
+  const { numMatches, numFiles, content, filenames } = value;
+  if (!absent(numMatches) && count(numMatches) === undefined) return undefined;
+  if (!absent(numFiles) && count(numFiles) === undefined) return undefined;
+  if (!absent(content) && typeof content !== "string") return undefined;
+  if (!absent(filenames) && !isStrings(filenames)) return undefined;
+  return {
+    results: count(numMatches) ?? count(numFiles) ?? null,
+    output:
+      typeof content === "string" ? content : isStrings(filenames) ? filenames.join("\n") : null,
+  };
+}
+
+function parseGlob(value: unknown): SearchResult | undefined {
+  if (!isObject(value)) return undefined;
+  const { numFiles, filenames } = value;
+  if (!absent(numFiles) && count(numFiles) === undefined) return undefined;
+  if (!absent(filenames) && !isStrings(filenames)) return undefined;
+  return {
+    results: count(numFiles) ?? null,
+    output: isStrings(filenames) ? filenames.join("\n") : null,
+  };
+}

@@ -23,6 +23,8 @@ import { TestClock, testAdapter } from "./test-sessions.ts";
 
 const projectId = "3b9e1f4a-62c8-4d0e-a7b5-8c1d2e3f4a5b";
 
+const agentEnvironment = { PATH: "/usr/bin", LANG: "en_GB.UTF-8" };
+
 /** Lets queued work run: the turn starts after the reply to a send. */
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -50,6 +52,7 @@ function setup(options: { db?: DatabaseSync; clock?: TestClock; limit?: number }
     projectFolder: (id) => (id === projectId ? "/srv/api" : undefined),
     log: (line) => logs.push(line),
     rawLog: { write: (_, text) => raw.push(text) },
+    environment: () => Promise.resolve(agentEnvironment),
     fail: (error) => failed.push(error),
     clock,
   });
@@ -186,6 +189,12 @@ describe("starting and sending", () => {
     expect(sessions.size).toBe(2);
   });
 
+  test("the adapter opens with the server's agent environment", async () => {
+    const { running, last } = setup();
+    await running();
+    expect(last().options.env).toEqual(agentEnvironment);
+  });
+
   test("a send while working is refused with session_busy, and adds nothing", async () => {
     const { sessions, running, items } = setup();
     const id = await running();
@@ -207,6 +216,7 @@ describe("starting and sending", () => {
       projectFolder: () => "/srv/api",
       log: () => {},
       rawLog: { write: () => {} },
+      environment: () => Promise.resolve({}),
       fail: (error) => {
         throw error;
       },

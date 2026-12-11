@@ -21,6 +21,11 @@ export const rotatedRawLogFileName = "agents.log.1";
 export const maxRawLogBytes = 16 * 1024 * 1024;
 /** The most bytes of an entry's text: 64 KiB. */
 export const maxEntryTextBytes = 64 * 1024;
+/**
+ * The most bytes, as `entryText` counts them, of a text it keeps whole. It counts each UTF-16 code
+ * unit as 3 bytes at most, apart from a control character it escapes.
+ */
+export const maxUncutEntryBytes = maxEntryTextBytes - 3;
 
 /** How long the raw log waits after it failed to open before it tries again. */
 const retryMs = 60_000;
@@ -183,7 +188,7 @@ export function entryText(text: string): string {
     } else {
       size = unit < 0x80 ? 1 : unit < 0x800 ? 2 : 3;
     }
-    if (bytes + size > maxEntryTextBytes - 3) {
+    if (bytes + size > maxUncutEntryBytes) {
       flush();
       return `${trimSurrogate(pieces.join(""))}…`;
     }

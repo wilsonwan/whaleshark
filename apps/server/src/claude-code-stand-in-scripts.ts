@@ -1,0 +1,700 @@
+import { maxItemBytes } from "@whaleshark/protocol";
+
+export interface StandInPlayer {
+  /** Writes one stream message, as one JSON line. */
+  write(message: unknown): Promise<void>;
+  writeLine(line: string): Promise<void>;
+  /** Waits. It throws when the turn is interrupted, unless the script ignores interrupts. */
+  sleep(ms: number): Promise<void>;
+  /** Ends the program with an exit code, once what was written is out. */
+  exit(code: number): Promise<never>;
+  /** An id no other of the program has, such as `msg_3` for the prefix `msg`. */
+  next(prefix: string): string;
+  /** A UUID no other of the program has. */
+  uuid(): string;
+  readonly version: string;
+  readonly folder: string;
+  readonly environmentNames: readonly string[];
+}
+
+export type StandInScript = (player: StandInPlayer) => Promise<void>;
+
+export const standInModel = "claude-stand-in";
+const sessionId = "stand-in-session";
+const usage = { input_tokens: 1, output_tokens: 1 };
+
+export const defaultThinking = [
+  "Reading the request. ",
+  "The user asked for the default script, ",
+  "so I will show every kind of tool.",
+];
+
+export const defaultText = [
+  "Here is the plan:\n\n",
+  "1. Run the tests.\n",
+  "2. Read the names module.\n\n",
+  "```ts\n",
+  "export const answer = 42;\n",
+  "```\n",
+];
+
+export const closingText = "All done: every kind of tool is in the timeline.";
+
+export const failedText = "I started on it, but something went wrong.";
+export const failureError = "The stand-in failed on purpose";
+export const loginText = "Not logged in · Please run /login";
+export const startupError =
+  "--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons";
+export const crashText = "Starting the build";
+export const exitText = "Done for now.";
+export const subagentIntroText = "I will ask a subagent to look around.";
+export const subagentReportText = "The subagent found nothing odd.";
+export const subagentClosingText = "The subagent finished.";
+export const subagentSecretText = "Text only the subagent should say.";
+export const malformedText = "Only this message is valid.";
+
+/** The text `slow` and `deaf` start with, and the piece they add every 100 ms. */
+export const slowStart = "Working";
+export const slowPiece = " and working";
+export const slowPieces = 600;
+
+export const floodBytes = 64 * 1024 * 1024;
+const floodDeltaChars = 16 * 1024;
+
+export function floodOutput(): string {
+  const lines: string[] = [];
+  let total = 0;
+  for (let number = 1; total < 2 * maxItemBytes; number++) {
+    const line = `Line ${String(number).padStart(6, "0")}: the output goes on.\n`;
+    lines.push(line);
+    total += line.length;
+  }
+  return lines.join("");
+}
+
+export const bashStdout = "✓ 10 tests passed\n";
+export const bashStderr = "warning: one test was slow\n";
+
+export const grepContent =
+  "src/a.ts:3:// TODO one\nsrc/a.ts:9:// TODO two\nsrc/b.ts:8:// TODO three";
+export const globFiles = ["src/a.ts", "src/b.ts", "src/names.ts"];
+export const webFetchText = "Example Domain. This domain is for use in examples.";
+export const webSearchText = 'Links: "Whaleshark" (https://example.com/whaleshark)';
+export const editPatchLines = [
+  " export function names(listing) {",
+  "-  return listing;",
+  "+  return listing.map(trim);",
+  " }",
+];
+export const mcpText = "Found one note about the stand-in.";
+export const todoText = "Todos have been modified successfully.";
+
+interface ToolCall {
+  name: string;
+  input: Record<string, unknown>;
+  text: string;
+  structured?: unknown;
+  isError?: boolean;
+}
+
+const bashCall: ToolCall = {
+  name: "Bash",
+  input: { command: "pnpm test", description: "Run the tests" },
+  text: `${bashStdout}${bashStderr}`,
+  structured: { stdout: bashStdout, stderr: bashStderr, interrupted: false },
+};
+
+const toolCalls: ToolCall[] = [
+  {
+    name: "Read",
+    input: { file_path: "src/names.ts", offset: 10, limit: 33 },
+    text: "10\texport function names() {}",
+    structured: {
+      type: "text",
+      file: {
+        filePath: "src/names.ts",
+        content: "export function names() {}",
+        numLines: 33,
+        startLine: 10,
+        totalLines: 120,
+      },
+    },
+  },
+  {
+    name: "Grep",
+    input: { pattern: "TODO", path: "src", output_mode: "content" },
+    text: grepContent,
+    structured: {
+      mode: "content",
+      numFiles: 2,
+      filenames: ["src/a.ts", "src/b.ts"],
+      content: grepContent,
+      numLines: 3,
+      numMatches: 3,
+    },
+  },
+  {
+    name: "Glob",
+    input: { pattern: "src/**/*.ts" },
+    text: globFiles.join("\n"),
+    structured: { durationMs: 5, numFiles: 3, filenames: globFiles, truncated: false },
+  },
+  {
+    name: "WebFetch",
+    input: { url: "https://example.com/docs", prompt: "Summarise the page" },
+    text: webFetchText,
+    structured: {
+      bytes: 1256,
+      code: 200,
+      codeText: "OK",
+      result: webFetchText,
+      durationMs: 40,
+      url: "https://example.com/docs",
+    },
+  },
+  {
+    name: "WebSearch",
+    input: { query: "whaleshark" },
+    text: webSearchText,
+    structured: {
+      query: "whaleshark",
+      results: [webSearchText],
+      durationSeconds: 0.5,
+    },
+  },
+  {
+    name: "Edit",
+    input: {
+      file_path: "src/names.ts",
+      old_string: "return listing;",
+      new_string: "return listing.map(trim);",
+    },
+    text: "The file src/names.ts has been updated.",
+    structured: {
+      filePath: "src/names.ts",
+      oldString: "return listing;",
+      newString: "return listing.map(trim);",
+      originalFile: null,
+      structuredPatch: [
+        { oldStart: 3, oldLines: 3, newStart: 3, newLines: 3, lines: editPatchLines },
+      ],
+      userModified: false,
+      replaceAll: false,
+    },
+  },
+  {
+    name: "Write",
+    input: { file_path: "src/new.ts", content: "export const created = true;\n" },
+    text: "File created successfully at: src/new.ts",
+    structured: {
+      type: "create",
+      filePath: "src/new.ts",
+      content: "export const created = true;\n",
+      structuredPatch: [],
+      originalFile: null,
+    },
+  },
+  {
+    name: "mcp__notes__lookup",
+    input: { query: "stand-in" },
+    text: mcpText,
+    structured: [{ type: "text", text: mcpText }],
+  },
+  {
+    name: "TodoWrite",
+    input: { todos: [{ content: "Read", status: "completed", activeForm: "Reading" }] },
+    text: todoText,
+    structured: {
+      oldTodos: [],
+      newTodos: [{ content: "Read", status: "completed", activeForm: "Reading" }],
+    },
+  },
+];
+
+function envelope(player: StandInPlayer) {
+  return { uuid: player.uuid(), session_id: sessionId };
+}
+
+function subagentEnvelope(player: StandInPlayer, parent: string | null) {
+  return { parent_tool_use_id: parent, ...envelope(player) };
+}
+
+/** The `system` `init` message that starts every turn. */
+export function init(player: StandInPlayer) {
+  return {
+    type: "system",
+    subtype: "init",
+    apiKeySource: "none",
+    claude_code_version: player.version,
+    cwd: player.folder,
+    tools: ["Bash", "Read", "Edit", "Write", "Grep", "Glob", "WebFetch", "WebSearch", "TodoWrite"],
+    mcp_servers: [],
+    model: standInModel,
+    permissionMode: "bypassPermissions",
+    slash_commands: [],
+    output_style: "default",
+    skills: [],
+    plugins: [],
+    uuid: player.uuid(),
+    session_id: sessionId,
+  };
+}
+
+interface AssistantOptions {
+  partial: boolean;
+  parent?: string | null;
+  model?: string;
+  error?: string;
+}
+
+/** Claude Code 2.1.345 sends a text block's complete message before the block's stop. */
+class Assistant {
+  readonly id: string;
+  #player: StandInPlayer;
+  #options: AssistantOptions;
+  #started = false;
+  #index = 0;
+
+  constructor(player: StandInPlayer, options: AssistantOptions) {
+    this.#player = player;
+    this.#options = options;
+    this.id = player.next("msg");
+  }
+
+  async #stream(event: Record<string, unknown>): Promise<void> {
+    if (!this.#options.partial) return;
+    if (!this.#started) {
+      this.#started = true;
+      await this.#event({
+        type: "message_start",
+        message: {
+          id: this.id,
+          type: "message",
+          role: "assistant",
+          model: this.#model(),
+          content: [],
+          stop_reason: null,
+          stop_sequence: null,
+          usage,
+        },
+      });
+    }
+    await this.#event(event);
+  }
+
+  #model(): string {
+    return this.#options.model ?? standInModel;
+  }
+
+  #event(event: Record<string, unknown>): Promise<void> {
+    return this.#player.write({
+      type: "stream_event",
+      event,
+      ...subagentEnvelope(this.#player, this.#options.parent ?? null),
+    });
+  }
+
+  async #complete(block: Record<string, unknown>): Promise<void> {
+    await this.#player.write({
+      type: "assistant",
+      message: {
+        id: this.id,
+        type: "message",
+        role: "assistant",
+        model: this.#model(),
+        content: [block],
+        stop_reason: null,
+        stop_sequence: null,
+        usage,
+      },
+      ...(this.#options.error === undefined ? {} : { error: this.#options.error }),
+      ...subagentEnvelope(this.#player, this.#options.parent ?? null),
+    });
+  }
+
+  async beginText(): Promise<number> {
+    const index = this.#index++;
+    await this.#stream({
+      type: "content_block_start",
+      index,
+      content_block: { type: "text", text: "" },
+    });
+    return index;
+  }
+
+  async textDelta(index: number, text: string): Promise<void> {
+    await this.#stream({
+      type: "content_block_delta",
+      index,
+      delta: { type: "text_delta", text },
+    });
+  }
+
+  async endText(index: number): Promise<void> {
+    await this.#stream({ type: "content_block_stop", index });
+  }
+
+  async text(pieces: readonly string[], final = true): Promise<void> {
+    const index = await this.beginText();
+    for (const piece of pieces) await this.textDelta(index, piece);
+    if (final) await this.complete(pieces.join(""));
+    await this.endText(index);
+  }
+
+  complete(text: string): Promise<void> {
+    return this.#complete({ type: "text", text });
+  }
+
+  async thinking(pieces: readonly string[]): Promise<void> {
+    const index = this.#index++;
+    await this.#stream({
+      type: "content_block_start",
+      index,
+      content_block: { type: "thinking", thinking: "", signature: "" },
+    });
+    for (const piece of pieces) {
+      await this.#stream({
+        type: "content_block_delta",
+        index,
+        delta: { type: "thinking_delta", thinking: piece },
+      });
+    }
+    await this.#stream({
+      type: "content_block_delta",
+      index,
+      delta: { type: "signature_delta", signature: "stand-in-signature" },
+    });
+    await this.#complete({
+      type: "thinking",
+      thinking: pieces.join(""),
+      signature: "stand-in-signature",
+    });
+    await this.#stream({ type: "content_block_stop", index });
+  }
+
+  async tool(name: string, input: Record<string, unknown>): Promise<string> {
+    const id = this.#player.next("toolu");
+    const index = this.#index++;
+    await this.#stream({
+      type: "content_block_start",
+      index,
+      content_block: { type: "tool_use", id, name, input: {} },
+    });
+    await this.#stream({
+      type: "content_block_delta",
+      index,
+      delta: { type: "input_json_delta", partial_json: JSON.stringify(input) },
+    });
+    await this.#complete({ type: "tool_use", id, name, input });
+    await this.#stream({ type: "content_block_stop", index });
+    return id;
+  }
+
+  block(block: Record<string, unknown>): Promise<void> {
+    return this.#complete(block);
+  }
+
+  async end(): Promise<void> {
+    if (!this.#started) return;
+    await this.#event({
+      type: "message_delta",
+      delta: { stop_reason: "end_turn", stop_sequence: null },
+      usage: { output_tokens: 1 },
+    });
+    await this.#event({ type: "message_stop" });
+  }
+}
+
+async function toolResult(
+  player: StandInPlayer,
+  id: string,
+  call: Pick<ToolCall, "text" | "structured" | "isError">,
+  parent: string | null = null,
+): Promise<void> {
+  await player.write({
+    type: "user",
+    message: {
+      role: "user",
+      content: [
+        {
+          type: "tool_result",
+          tool_use_id: id,
+          content: call.text,
+          ...(call.isError === undefined ? {} : { is_error: call.isError }),
+        },
+      ],
+    },
+    ...(call.structured === undefined ? {} : { tool_use_result: call.structured }),
+    ...subagentEnvelope(player, parent),
+  });
+}
+
+async function runTool(
+  player: StandInPlayer,
+  options: AssistantOptions,
+  call: ToolCall,
+  within?: Assistant,
+): Promise<string> {
+  const message = within ?? new Assistant(player, options);
+  const id = await message.tool(call.name, call.input);
+  await message.end();
+  await toolResult(player, id, call, options.parent ?? null);
+  return id;
+}
+
+async function success(player: StandInPlayer, text: string, isError = false): Promise<void> {
+  await player.write({
+    type: "result",
+    subtype: "success",
+    is_error: isError,
+    result: text,
+    duration_ms: 1,
+    duration_api_ms: 1,
+    num_turns: 1,
+    stop_reason: "end_turn",
+    total_cost_usd: 0,
+    usage,
+    modelUsage: {},
+    permission_denials: [],
+    ...envelope(player),
+  });
+}
+
+async function failure(
+  player: StandInPlayer,
+  errors: string[],
+  startupFailureReason?: string,
+): Promise<void> {
+  await player.write({
+    type: "result",
+    subtype: "error_during_execution",
+    is_error: true,
+    errors,
+    duration_ms: 1,
+    duration_api_ms: 1,
+    num_turns: 1,
+    stop_reason: null,
+    total_cost_usd: 0,
+    usage,
+    modelUsage: {},
+    permission_denials: [],
+    ...(startupFailureReason === undefined ? {} : { startup_failure_reason: startupFailureReason }),
+    ...envelope(player),
+  });
+}
+
+/** What Claude Code writes when its turn was interrupted. */
+export function interruptedResult(player: StandInPlayer): Promise<void> {
+  return failure(player, ["The turn was interrupted"]);
+}
+
+async function playDefault(player: StandInPlayer, partial: boolean): Promise<void> {
+  const first = new Assistant(player, { partial });
+  await first.thinking(defaultThinking);
+  await first.text(defaultText);
+  await runTool(player, { partial }, bashCall, first);
+  for (const call of toolCalls) await runTool(player, { partial }, call);
+  const last = new Assistant(player, { partial });
+  await last.text([closingText]);
+  await last.end();
+  await success(player, closingText);
+}
+
+async function playSlow(player: StandInPlayer): Promise<void> {
+  const message = new Assistant(player, { partial: true });
+  const index = await message.beginText();
+  await message.textDelta(index, slowStart);
+  let text = slowStart;
+  try {
+    for (let piece = 0; piece < slowPieces; piece++) {
+      await player.sleep(100);
+      await message.textDelta(index, slowPiece);
+      text += slowPiece;
+    }
+  } catch (error) {
+    await message.complete(text);
+    await message.endText(index);
+    await message.end();
+    throw error;
+  }
+  await message.complete(text);
+  await message.endText(index);
+  await message.end();
+  await success(player, text);
+}
+
+export const standInScripts: Record<string, StandInScript> = {
+  default: (player) => playDefault(player, true),
+
+  nopartial: (player) => playDefault(player, false),
+
+  async errors(player) {
+    const first = new Assistant(player, { partial: true });
+    await runTool(
+      player,
+      { partial: true },
+      {
+        name: "Bash",
+        input: { command: "make" },
+        text: "Exit code 2\nmake: *** No rule to make target 'all'.  Stop.",
+        isError: true,
+      },
+      first,
+    );
+    await runTool(
+      player,
+      { partial: true },
+      {
+        name: "Edit",
+        input: { file_path: "src/names.ts", old_string: "missing", new_string: "found" },
+        text: "String to replace not found in file.",
+        isError: true,
+      },
+    );
+    const refused = new Assistant(player, { partial: true });
+    const id = await refused.tool("Bash", { command: "sudo systemctl stop sshd" });
+    await refused.end();
+    await player.write({
+      type: "system",
+      subtype: "permission_denied",
+      tool_name: "Bash",
+      tool_use_id: id,
+      message: "Permission to use Bash has been denied: nobody can approve it.",
+      ...envelope(player),
+    });
+    await toolResult(player, id, {
+      text: "Permission to use Bash has been denied.",
+      isError: true,
+    });
+    await success(player, "Three tools failed.");
+  },
+
+  async subagent(player) {
+    const main = new Assistant(player, { partial: true });
+    await main.text([subagentIntroText]);
+    const parent = await main.tool("Agent", {
+      description: "Look around",
+      prompt: "Look around the folder",
+      subagent_type: "general-purpose",
+    });
+    await main.end();
+    const inner: AssistantOptions = { partial: true, parent };
+    const speaking = new Assistant(player, inner);
+    await speaking.thinking(["The subagent thinks."]);
+    await speaking.text([subagentSecretText]);
+    await runTool(
+      player,
+      inner,
+      {
+        name: "Bash",
+        input: { command: "ls" },
+        text: "subagent-only-output",
+        structured: { stdout: "subagent-only-output", stderr: "", interrupted: false },
+      },
+      speaking,
+    );
+    await toolResult(player, parent, {
+      text: subagentReportText,
+      structured: { status: "completed", content: [{ type: "text", text: subagentReportText }] },
+    });
+    const closing = new Assistant(player, { partial: true });
+    await closing.text([subagentClosingText]);
+    await closing.end();
+    await success(player, subagentClosingText);
+  },
+
+  async fail(player) {
+    const message = new Assistant(player, { partial: true });
+    await message.text([failedText], false);
+    await failure(player, [failureError]);
+  },
+
+  async auth(player) {
+    const message = new Assistant(player, {
+      partial: false,
+      model: "<synthetic>",
+      error: "authentication_failed",
+    });
+    await message.complete(loginText);
+    await success(player, loginText, true);
+  },
+
+  async startup(player) {
+    await failure(player, [startupError], "bypass_root");
+    await player.exit(1);
+  },
+
+  slow: playSlow,
+
+  deaf: playSlow,
+
+  async crash(player) {
+    const message = new Assistant(player, { partial: true });
+    await message.text([crashText], false);
+    await message.tool("Bash", { command: "make build" });
+    await player.exit(1);
+  },
+
+  async exit(player) {
+    const message = new Assistant(player, { partial: true });
+    await message.text([exitText]);
+    await message.end();
+    await success(player, exitText);
+    await player.exit(0);
+  },
+
+  async malformed(player) {
+    await player.writeLine("this line is not JSON {");
+    await player.write({ type: "banana", uuid: player.uuid() });
+    await player.write({
+      type: "assistant",
+      message: { id: 7, content: "not a list" },
+      ...subagentEnvelope(player, null),
+    });
+    await toolResult(player, "toolu_unknown", { text: "A result for a call never made." });
+    const message = new Assistant(player, { partial: false });
+    await message.block({ type: "hologram", data: "?" });
+    await message.complete(malformedText);
+    await success(player, malformedText);
+  },
+
+  async flood(player) {
+    const message = new Assistant(player, { partial: true });
+    const index = await message.beginText();
+    const piece = "y".repeat(floodDeltaChars);
+    for (let written = 0; written < floodBytes; written += piece.length) {
+      if (written % (64 * piece.length) === 0) await player.sleep(0);
+      await message.textDelta(index, piece);
+    }
+    await message.endText(index);
+    const output = floodOutput();
+    await runTool(
+      player,
+      { partial: true },
+      {
+        name: "Bash",
+        input: { command: "yes" },
+        text: output,
+        structured: { stdout: output, stderr: "", interrupted: false },
+      },
+      message,
+    );
+    await success(player, "Flooded.");
+  },
+
+  async env(player) {
+    const message = new Assistant(player, { partial: true });
+    const text = `${player.environmentNames.join("\n")}\ncwd: ${player.folder}`;
+    await message.text([text]);
+    await message.end();
+    await success(player, text);
+  },
+};
+
+export const deafScripts: ReadonlySet<string> = new Set(["deaf"]);
+
+/** The name of the script a message plays: its first word, or `default`. */
+export function standInScriptName(text: string): string {
+  const [first = ""] = text.trim().split(/\s+/u);
+  return Object.hasOwn(standInScripts, first) ? first : "default";
+}

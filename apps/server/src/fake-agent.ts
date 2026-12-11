@@ -19,7 +19,7 @@ const eventTypes = new Set(["item-added", "item-changed", "text-appended", "turn
 export const fakeAdapter: AgentAdapter = {
   id: "fake",
   name: fakeAuthor,
-  async open({ sessionId, folder, report, drop, rawLog, log }) {
+  async open({ sessionId, folder, report, drop, rawLog, log, env }) {
     const lines = new LineSplitter(
       maxLine,
       (line) => {
@@ -37,6 +37,7 @@ export const fakeAdapter: AgentAdapter = {
     const agent = await startAgentProcess({
       command: process.execPath,
       args: ["--disable-sigusr1", fakeProgramPath],
+      env,
       folder,
       sessionId,
       log,

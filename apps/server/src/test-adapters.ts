@@ -61,10 +61,11 @@ export const missingCommand = "/nonexistent/whaleshark-test-agent";
 export const missingAdapter: AgentAdapter = {
   id: "missing",
   name: "Test agent missing",
-  async open({ sessionId, folder, report, rawLog, log }) {
+  async open({ sessionId, folder, report, rawLog, log, env }) {
     const agent = await startAgentProcess({
       command: missingCommand,
       args: [],
+      env,
       folder,
       sessionId,
       log,
@@ -145,10 +146,11 @@ process.stdin.setEncoding("utf8").on("data", (text) => {
 export const strayAdapter: AgentAdapter = {
   id: "stray",
   name: "Test agent stray",
-  async open({ sessionId, folder, report, rawLog, log }) {
+  async open({ sessionId, folder, report, rawLog, log, env }) {
     const agent = await startAgentProcess({
       command: process.execPath,
       args: ["-e", strayProgram],
+      env,
       folder,
       sessionId,
       log,

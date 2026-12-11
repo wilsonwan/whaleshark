@@ -1,7 +1,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { statSync } from "node:fs";
 import { basename } from "node:path";
+import type { Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
+import type { AgentEnvironment } from "./agent-environment.ts";
 import { isSystemError, osReason } from "./exit.ts";
 
 /** How long a closed agent has after `SIGTERM` before its process group gets `SIGKILL`. */
@@ -22,10 +24,20 @@ export function describeExit(exit: ProcessExit): string {
   return exit.signal === null ? "no exit code" : `signal ${exit.signal}`;
 }
 
+/** Sends `SIGKILL` to the process group of a detached child. It does nothing when none is left. */
+export function killProcessGroup(pid: number): void {
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    return;
+  }
+}
+
 export interface AgentProcessOptions {
   /** The program, run without a shell. */
   command: string;
   args: readonly string[];
+  env: AgentEnvironment;
   /** The session's folder, where the process runs. */
   folder: string;
   sessionId: string;
@@ -37,43 +49,48 @@ export interface AgentProcessOptions {
   onExit: (exit: ProcessExit) => void;
 }
 
-/**
- * Starts an agent's process the way the server runs every agent: without a shell, in the
- * session's folder, in a process group of its own, with the server's environment and pipes for
- * its input and output. What it writes to stderr goes to the raw log. It rejects with a message
- * for people when the process cannot be started.
- */
-export async function startAgentProcess(options: AgentProcessOptions): Promise<AgentProcess> {
-  const { folder, command } = options;
+/** Throws an error with a message for people when the folder is not one that can be worked in. */
+export function checkFolder(folder: string): void {
   try {
     if (!statSync(folder).isDirectory()) throw new Error("it is not a folder");
   } catch (error) {
     throw new Error(`Cannot start the agent in ${folder}: ${osReason(error)}`, { cause: error });
   }
-  const child = spawn(command, options.args, {
-    cwd: folder,
+}
+
+/**
+ * Starts an agent's process the way the server runs every agent: without a shell, in the
+ * session's folder, in a process group of its own, with the environment it is given and pipes for
+ * its input and output. What it writes to stderr goes to the raw log. It rejects with a message
+ * for people when the process cannot be started.
+ */
+export async function startAgentProcess(options: AgentProcessOptions): Promise<AgentProcess> {
+  checkFolder(options.folder);
+  const agent = spawnAgentProcess(options);
+  await agent.started;
+  return agent;
+}
+
+/**
+ * Starts the process without waiting, and without checking the folder, which `checkFolder`
+ * does. A process that cannot be started only rejects `started`: `onExit` is not called.
+ */
+export function spawnAgentProcess(options: AgentProcessOptions): AgentProcess {
+  const child = spawn(options.command, options.args, {
+    cwd: options.folder,
     detached: true,
+    env: options.env,
     shell: false,
     stdio: ["pipe", "pipe", "pipe"],
-  });
-  await new Promise<void>((resolve, reject) => {
-    const failed = (error: Error) => {
-      child.off("spawn", started);
-      reject(new Error(`Cannot start the agent ${basename(command)}: ${osReason(error)}`));
-    };
-    const started = () => {
-      child.off("error", failed);
-      resolve();
-    };
-    child.once("error", failed);
-    child.once("spawn", started);
   });
   return new AgentProcess(child, options);
 }
 
-/** A running agent's process, from the moment it started. */
 export class AgentProcess {
-  readonly pid: number;
+  /** The process's id, or undefined when it could not be started. */
+  readonly pid: number | undefined;
+  /** Resolves once the process runs, and rejects with a message for people when it cannot start. */
+  readonly started: Promise<void>;
   #child: ChildProcess;
   #options: AgentProcessOptions;
   #ended: Promise<void>;
@@ -83,13 +100,27 @@ export class AgentProcess {
   constructor(child: ChildProcess, options: AgentProcessOptions) {
     this.#child = child;
     this.#options = options;
-    this.pid = child.pid as number;
+    this.pid = child.pid;
     const { log, sessionId } = options;
-    log(`Started the agent process ${this.pid} for session ${sessionId}`);
-    // An error after the start, such as a failed signal, ends nothing.
-    child.on("error", (error) => {
-      log(`The agent process ${this.pid} of session ${sessionId} reported: ${osReason(error)}`);
+    let spawned = false;
+    this.started = new Promise<void>((resolve, reject) => {
+      child.once("spawn", () => {
+        spawned = true;
+        log(`Started the agent process ${this.pid} for session ${sessionId}`);
+        resolve();
+      });
+      // After `spawn`, Node reports a failed kill as `error`, and the process keeps running.
+      child.on("error", (error) => {
+        if (spawned) {
+          log(`The agent process ${this.pid} of session ${sessionId} reported: ${osReason(error)}`);
+        } else {
+          reject(
+            new Error(`Cannot start the agent ${basename(options.command)}: ${osReason(error)}`),
+          );
+        }
+      });
     });
+    this.started.catch(() => {});
     child.stdin?.on("error", () => {});
     child.stdout?.setEncoding("utf8").on("data", (text: string) => options.onOutput(text));
     const stderr = new LineSplitter(
@@ -112,14 +143,33 @@ export class AgentProcess {
       child.once("close", (code: number | null, signal: NodeJS.Signals | null) => {
         stderr.end();
         this.#hasEnded = true;
-        const exit = { code, signal };
-        log(
-          `The agent process ${this.pid} of session ${sessionId} ended with ${describeExit(exit)}`,
-        );
-        options.onExit(exit);
+        if (spawned) {
+          const exit = { code, signal };
+          log(
+            `The agent process ${this.pid} of session ${sessionId} ended with ${describeExit(exit)}`,
+          );
+          options.onExit(exit);
+        }
         resolve();
       });
     });
+  }
+
+  /** The process's input. The caller that writes to it directly also ends it. */
+  get stdin(): Writable {
+    return this.#child.stdin as Writable;
+  }
+
+  /**
+   * Holds back what the process writes until `resumeOutput`, so that a slow reader sets the pace.
+   * Once the process has ended, Node reads what it left in its pipes whatever is held back.
+   */
+  pauseOutput(): void {
+    this.#child.stdout?.pause();
+  }
+
+  resumeOutput(): void {
+    this.#child.stdout?.resume();
   }
 
   /** Writes text to the process's input. Nothing happens once it has ended. */
@@ -139,6 +189,7 @@ export class AgentProcess {
   }
 
   async #close(): Promise<void> {
+    if (this.pid === undefined) return;
     this.#signalGroup("SIGTERM");
     this.#child.stdin?.end();
     const deadline = Date.now() + killGraceMs;
@@ -154,6 +205,7 @@ export class AgentProcess {
   }
 
   #signalGroup(signal: NodeJS.Signals): void {
+    if (this.pid === undefined) return;
     try {
       process.kill(-this.pid, signal);
     } catch (error) {
@@ -165,6 +217,7 @@ export class AgentProcess {
   }
 
   #groupAlive(): boolean {
+    if (this.pid === undefined) return false;
     try {
       process.kill(-this.pid, 0);
       return true;

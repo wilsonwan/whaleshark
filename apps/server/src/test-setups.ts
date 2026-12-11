@@ -1,8 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 import { systemHostName, type HostNameSetup } from "./machine.ts";
 import type { AgentAdapter } from "./adapter.ts";
+import { serverEnvironmentReader } from "./agent-environment.ts";
+import { claudeCodeAdapter, type ClaudeCodeProgram } from "./claude-code.ts";
 import { fakeAdapter } from "./fake-agent.ts";
 import {
   createHandlers,
@@ -29,17 +32,34 @@ import {
  * Only the setups named for the host name read it from anywhere but the operating system, only
  * the `few-projects` setup holds fewer than the real number of projects, and only the
  * `few-sessions` setup fewer than the real number of sessions. Only the `full-disk` setup
- * limits how far its database can grow. Only the session setups offer
- * agents: the scripted fake agent and the test adapters.
+ * limits how far its database can grow.
  */
 
-/** The real handlers, with the real limits and the production list of agents, which is empty. */
 const realHandlers = (parts: ServerParts): Handlers =>
-  createHandlers(parts, { maxProjects, maxSessions, adapters: [] });
+  createHandlers(parts, {
+    maxProjects,
+    maxSessions,
+    adapters: [],
+    environment: serverEnvironmentReader,
+  });
+
+export const standInPath = fileURLToPath(new URL("./claude-code-stand-in.ts", import.meta.url));
+
+/** The version the stand-in reports in the `sessions` setup. */
+export const standInVersion = "2.1.345";
+
+/** A version older than the minimum, which the `claude-code-old` setup's stand-in reports. */
+export const oldStandInVersion = "2.1.300";
+
+/** The stand-in, as a program for the Claude Code adapter, reporting the given version. */
+export function standIn(version: string): ClaudeCodeProgram {
+  return { command: process.execPath, args: ["--disable-sigusr1", standInPath, version] };
+}
 
 /** The agents the session setups offer. */
 export const testAgents: readonly AgentAdapter[] = [
   fakeAdapter,
+  claudeCodeAdapter({ locate: () => standIn(standInVersion) }),
   pagerAdapter,
   loudAdapter,
   missingAdapter,
@@ -203,6 +223,20 @@ function rapidHostName(): HostNameSetup {
   };
 }
 
+function onlyClaudeCode(locate: () => ClaudeCodeProgram | undefined): ServerSetup {
+  return {
+    migrations,
+    handlers: (parts) =>
+      createHandlers(parts, {
+        maxProjects,
+        maxSessions,
+        adapters: [claudeCodeAdapter({ locate })],
+        environment: serverEnvironmentReader,
+      }),
+    hostName: systemHostName,
+  };
+}
+
 export const testSetups: Record<string, ServerSetup> = {
   // Only the real migration 1: a database as a server before projects left it.
   one: withMigrations([first]),
@@ -246,7 +280,12 @@ export const testSetups: Record<string, ServerSetup> = {
   "few-projects": {
     migrations,
     handlers: (parts) =>
-      createHandlers(parts, { maxProjects: fewProjects, maxSessions, adapters: [] }),
+      createHandlers(parts, {
+        maxProjects: fewProjects,
+        maxSessions,
+        adapters: [],
+        environment: serverEnvironmentReader,
+      }),
     hostName: systemHostName,
   },
   // The real migrations 1 and 2 with their handlers: a database as a server before sessions left it.
@@ -258,14 +297,25 @@ export const testSetups: Record<string, ServerSetup> = {
   // The real migrations and handlers, offering the fake agent and the test adapters.
   sessions: {
     migrations,
-    handlers: (parts) => createHandlers(parts, { maxProjects, maxSessions, adapters: testAgents }),
+    handlers: (parts) =>
+      createHandlers(parts, {
+        maxProjects,
+        maxSessions,
+        adapters: testAgents,
+        environment: serverEnvironmentReader,
+      }),
     hostName: systemHostName,
   },
   // The same, on a database that can grow by only 64 pages: a disk that fills while a turn runs.
   "full-disk": {
     migrations,
     handlers: (parts) => {
-      const handlers = createHandlers(parts, { maxProjects, maxSessions, adapters: testAgents });
+      const handlers = createHandlers(parts, {
+        maxProjects,
+        maxSessions,
+        adapters: testAgents,
+        environment: serverEnvironmentReader,
+      });
       const { page_count: pages } = parts.db.prepare("PRAGMA page_count").get() as {
         page_count: number;
       };
@@ -278,7 +328,15 @@ export const testSetups: Record<string, ServerSetup> = {
   "few-sessions": {
     migrations,
     handlers: (parts) =>
-      createHandlers(parts, { maxProjects, maxSessions: fewSessions, adapters: testAgents }),
+      createHandlers(parts, {
+        maxProjects,
+        maxSessions: fewSessions,
+        adapters: testAgents,
+        environment: serverEnvironmentReader,
+      }),
     hostName: systemHostName,
   },
+  "claude-code-missing": onlyClaudeCode(() => undefined),
+  "claude-code-old": onlyClaudeCode(() => standIn(oldStandInVersion)),
+  "claude-code-unreadable": onlyClaudeCode(() => standIn("unreadable")),
 };
