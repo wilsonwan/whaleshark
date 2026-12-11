@@ -128,7 +128,7 @@ internal fun readText(value: JsonElement, path: String, max: Int): String {
 /** An integer from 0 to 2^53 - 1, however it is written (`3`, `3.0`, `3e0`). */
 internal fun readCount(value: JsonElement, path: String): Long {
     val number = readWholeNumber(value, path, "expected an integer from 0 to 2^53 - 1")
-    if (number !in 0..MAX_SAFE_INTEGER) invalid(path, "expected an integer from 0 to 2^53 - 1")
+    if (number < 0) invalid(path, "expected an integer from 0 to 2^53 - 1")
     return number
 }
 

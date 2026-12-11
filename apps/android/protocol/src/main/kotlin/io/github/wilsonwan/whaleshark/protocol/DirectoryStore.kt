@@ -27,7 +27,6 @@ data class DirectorySnapshot(val cursor: Cursor?, val entities: Map<EntityKey, E
 class DirectoryStore(private val connection: ClientConnection, private val scope: CoroutineScope) {
     private val lock = Any()
     private val mutableSnapshot = MutableStateFlow(DirectorySnapshot(null, emptyMap()))
-    private var subscribed = false
     private var inFlight = 0
     private var issued = 0L
     private var applied = 0L
@@ -52,7 +51,6 @@ class DirectoryStore(private val connection: ClientConnection, private val scope
     }
 
     private fun start(): Long {
-        subscribed = true
         inFlight++
         return ++issued
     }
@@ -81,7 +79,6 @@ class DirectoryStore(private val connection: ClientConnection, private val scope
         val effect =
             synchronized(lock) {
                 when {
-                    !subscribed -> null
                     inFlight > 0 -> {
                         hold(change)
                         null
