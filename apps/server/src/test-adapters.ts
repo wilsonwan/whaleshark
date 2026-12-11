@@ -126,6 +126,33 @@ export const editorAdapter = inProcess("editor", ({ report }) => {
   report({ type: "turn-ended", outcome: "done" });
 });
 
+/** Asks to edit 70,000 files, far past the item limit, and ends the turn once it is answered. */
+export const approverAdapter: AgentAdapter = {
+  id: "approver",
+  name: "Test agent approver",
+  check: async () => ({ state: "ready", version: null }),
+  open: async ({ report }) => ({
+    startTurn: () =>
+      report({
+        type: "request",
+        key: "edit",
+        details: {
+          kind: "approval",
+          title: "Edit files",
+          reason: null,
+          subject: { kind: "edit", changes: manyChanges(editorChanges), changesOmitted: 0 },
+          choices: [
+            { id: "yes", label: "Allow", allows: true },
+            { id: "no", label: "Deny", allows: false },
+          ],
+        },
+      }),
+    interrupt: () => report({ type: "turn-ended", outcome: "interrupted" }),
+    answer: () => report({ type: "turn-ended", outcome: "done" }),
+    close: async () => {},
+  }),
+};
+
 /** The file in the session's folder where the `stray` agent writes the pid of what it started. */
 export const strayPidFile = "stray.pid";
 

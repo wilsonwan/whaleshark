@@ -21,6 +21,7 @@ import type { ServerSetup } from "./server.ts";
 import { idleCloseMs, maxSessions } from "./sessions.ts";
 import {
   editorAdapter,
+  approverAdapter,
   loudAdapter,
   missingAdapter,
   pagerAdapter,
@@ -71,6 +72,7 @@ export const testAgents: readonly AgentAdapter[] = [
   loudAdapter,
   missingAdapter,
   editorAdapter,
+  approverAdapter,
   strayAdapter,
 ];
 
