@@ -1,0 +1,172 @@
+import { methodExamples, methods } from "@whaleshark/protocol";
+import { expect, test, vi } from "vite-plus/test";
+import { Forges, type Forge } from "./forge.ts";
+import { ForgeCache } from "./forge-cache.ts";
+import { forgeReads } from "./forge-read.ts";
+import { gitRunner } from "./git-run.ts";
+import { GitTargets } from "./git-target.ts";
+import { git, initRepository, testGitEnvironment } from "./git-test-support.ts";
+import { memoryDatabase } from "./test-connection.ts";
+import { folder, root, useSessionServers } from "./test-session-server.ts";
+import { TestClock } from "./test-sessions.ts";
+
+useSessionServers();
+vi.setConfig({ testTimeout: 30000 });
+const target = { project: "project" };
+
+function fixture() {
+  const clock = new TestClock();
+  const cache = new ForgeCache(clock);
+  const login = "river";
+  cache.signedInAs(login);
+  const unused = async (): Promise<never> => {
+    throw Error("unexpected call");
+  };
+  const issue = methods["forge.issue"].result.parse(methodExamples["forge.issue"].result[0]).issue;
+  const pull = methods["forge.pullRequest"].result.parse(
+    methodExamples["forge.pullRequest"].result[0],
+  ).pullRequest;
+  const choices = methods["forge.choices"].result.parse(methodExamples["forge.choices"].result[0]);
+  const listIssues = vi.fn<Forge["listIssues"]>(async (_repo, _filter, cursor, limit, request) => {
+    expect(request.folders).toContain(folder);
+    const start = Number(cursor);
+    return {
+      items: Array.from({ length: limit }, (_, i) => ({ ...issue, number: start + i + 1 })),
+      next: String(start + limit),
+      total: 1200,
+      unreadable: 0,
+    };
+  });
+  const forge: Forge = {
+    id: "github",
+    cache,
+    repositoryOf: (name) => ({ host: "test", owner: "bay", name }),
+    account: async () => ({ state: "signed-in", login }),
+    findPullRequest: unused,
+    readPullRequest: unused,
+    createPullRequest: unused,
+    defaultBranch: unused,
+    listIssues,
+    readIssue: async () => issue,
+    listPullRequests: async () => ({ items: [pull], next: null, total: 1, unreadable: 0 }),
+    readPullRequestFull: async () => pull,
+    listChoices: async () => choices,
+    listComments: async (_repo, _n, cursor) => ({
+      items: Array(50).fill(issue.commentPage.items[0]),
+      next: String(Number(cursor) + 50),
+    }),
+    readComment: async () => issue.commentPage.items[0]!,
+  };
+  const env = testGitEnvironment(root);
+  initRepository(env, folder);
+  git(env, folder, "remote", "add", "origin", "local");
+  const db = memoryDatabase();
+  const forges = new Forges({
+    clock,
+    forges: [forge],
+    notOnForge: "unsupported",
+    runGit: gitRunner({ clock, environment: async () => env }),
+    targets: new GitTargets({ db, projects: { get: () => ({ path: folder }) } }),
+  });
+  return { db, forges, env, cache, read: forgeReads(forges, db), listIssues };
+}
+
+test("callers sharing an invalidated page get the same fresh read", async () => {
+  const { db, cache, read, listIssues } = fixture();
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const reads = vi.spyOn(cache, "read");
+  listIssues.mockImplementationOnce(async () => {
+    await held;
+    return { items: [], next: null, total: 0, unreadable: 0 };
+  });
+  try {
+    const list = () => read["forge.issues"]({ target, limit: 1 });
+    const pending = Promise.all([list(), list()]);
+    await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(2), { timeout: 10000 });
+    expect(listIssues).toHaveBeenCalledTimes(1);
+    cache.invalidate();
+    release();
+    const [first, second] = await pending;
+    expect(first.items).toHaveLength(1);
+    expect(second).toEqual(first);
+    expect(listIssues).toHaveBeenCalledTimes(2);
+  } finally {
+    release();
+    db.close();
+  }
+});
+
+test("a forge without gh serves every method, caps searches at 1,000 and keeps paging comments", async () => {
+  const { db, read, listIssues } = fixture();
+  try {
+    const item = { target, number: 41 };
+    const issue = await read["forge.issue"](item);
+    expect(issue.issue.number).toBe(41);
+    expect((await read["forge.choices"]({ target })).labels.items).toHaveLength(1);
+    expect((await read["forge.pullRequests"]({ target })).items[0]!.number).toBe(42);
+    expect((await read["forge.pullRequest"]({ target, number: 42 })).pullRequest.number).toBe(42);
+    const comment = issue.issue.commentPage.items[0]!;
+    expect(await read["forge.comment"]({ target, id: comment.id })).toEqual({ comment });
+    let cursor: string | undefined;
+    for (let i = 0; i < 21; i++) {
+      const page = await read["forge.comments"]({ ...item, cursor });
+      expect(page.items).toHaveLength(50);
+      expect(page.next).toBeTruthy();
+      cursor = page.next!;
+    }
+    cursor = undefined;
+    for (let i = 0; i < 21; i++) {
+      const page = await read["forge.issues"]({ target, limit: 49, cursor });
+      expect(page.items[0]!.number).toBe(i * 49 + 1);
+      expect(page.capped).toBe(i === 20);
+      expect(page.total).toBe(1200);
+      if (i === 20) {
+        expect(page.next).toBeNull();
+        expect(page.items.at(-1)!.number).toBe(1000);
+      }
+      cursor = page.next!;
+    }
+    expect(listIssues.mock.calls.at(-1)![3]).toBe(20);
+  } finally {
+    db.close();
+  }
+});
+
+test("only the same list, repository, filter, page size and server accept the cursor", async () => {
+  const { db, read, env, forges, listIssues } = fixture();
+  try {
+    const cursor = (await read["forge.issues"]({ target })).next!;
+    expect(
+      (
+        await read["forge.issues"]({
+          target,
+          filter: { state: "open", sort: "updated" },
+          limit: 30,
+          cursor,
+        })
+      ).items[0]!.number,
+    ).toBe(31);
+    const comments = await read["forge.comments"]({ target, number: 2 });
+    for (const call of [
+      () => read["forge.pullRequests"]({ target, cursor }),
+      () => read["forge.issues"]({ target, cursor, limit: 29 }),
+      () => read["forge.issues"]({ target, cursor, filter: { state: "closed" } }),
+      () => read["forge.comments"]({ target, number: 1, cursor: comments.next! }),
+      () => forgeReads(forges, db)["forge.issues"]({ target, cursor }),
+    ])
+      await expect(call()).rejects.toMatchObject({
+        code: "invalid_params",
+        message: "This list changed. Load it again from the start.",
+      });
+    git(env, folder, "remote", "set-url", "origin", "different");
+    await expect(read["forge.issues"]({ target, cursor })).rejects.toMatchObject({
+      code: "invalid_params",
+    });
+    expect(listIssues).toHaveBeenCalledTimes(2);
+  } finally {
+    db.close();
+  }
+});
