@@ -1,0 +1,133 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { SessionClock } from "../timeline.ts";
+import type { Limits, Session, SettingsValues } from "@whaleshark/protocol";
+import type { SessionRecord } from "../session-store.ts";
+
+export const continueText =
+  "Continue where you stopped. The usage limit that stopped your last turn has reset.";
+const minute = 60_000;
+
+export function resolveReset(reported: number | null, now: number, reading?: Limits | null) {
+  function usable(time: number | null): time is number {
+    return (
+      time !== null && Number.isSafeInteger(time) && time > now && time - now <= 8 * 86_400_000
+    );
+  }
+  if (usable(reported)) return reported;
+  let best = 95;
+  let reset = null;
+  for (const window of reading?.windows ?? []) {
+    if (window.percentUsed !== null && window.percentUsed > best && usable(window.resetsAt)) {
+      best = window.percentUsed;
+      reset = window.resetsAt;
+    }
+  }
+  return reset;
+}
+
+export function limitWait(record: SessionRecord): Session["data"]["limitWait"] {
+  if (!record.limit) return null;
+  const { resetsAt } = record.limit;
+  const action =
+    resetsAt !== null && record.continueAt === resetsAt + minute
+      ? "continue"
+      : resetsAt !== null && resetsAt === record.snoozedUntil
+        ? "snooze"
+        : "none";
+  return { resetsAt, action };
+}
+
+export type LimitSettings = Pick<SettingsValues, "continueAfterLimit" | "snoozeUntilLimit">;
+
+export function planContinue(record: SessionRecord, settings: LimitSettings) {
+  const reset = record.limit?.resetsAt;
+  if (reset === null) return "Whaleshark does not know when the usage limit will reset.";
+  if (reset === undefined || !settings.continueAfterLimit) return;
+  if (record.continueCount >= 3)
+    return "Whaleshark has continued this session three times in a row. Send a message to continue again.";
+  record.continueAt = reset + minute;
+}
+
+export function dropReason(record: SessionRecord, now: number) {
+  if (record.archivedAt !== null) return "the session was archived";
+  if (record.state === "working" || record.state === "needs-you") return "a turn was running";
+  if (
+    record.state !== "error" ||
+    record.continueAt === null ||
+    record.limit?.resetsAt !== record.continueAt - minute
+  )
+    return "another turn has ended since the limit was reached";
+  if (now - record.continueAt > 12 * 60 * minute) return "the reset was more than 12 hours ago";
+  if (record.worktree && record.worktree.state !== "ready") return "its worktree is gone";
+  return undefined;
+}
+
+export class ContinueTimer {
+  #db: DatabaseSync;
+  #clock: SessionClock;
+  #start: (id: string, at: number) => void | Promise<void>;
+  #fail: (error: unknown) => void;
+  #timer: unknown;
+  #busy = new Set<string>();
+  #closed = false;
+
+  constructor(
+    db: DatabaseSync,
+    clock: SessionClock,
+    start: (id: string, at: number) => void | Promise<void>,
+    fail: (error: unknown) => void,
+  ) {
+    this.#db = db;
+    this.#clock = clock;
+    this.#start = start;
+    this.#fail = fail;
+  }
+
+  close() {
+    this.#closed = true;
+    this.#clock.clearTimeout(this.#timer);
+  }
+
+  schedule() {
+    if (this.#closed) return;
+    this.#clock.clearTimeout(this.#timer);
+    const rows = this.#db
+      .prepare(
+        "SELECT id, continue_at FROM sessions WHERE continue_at IS NOT NULL ORDER BY continue_at",
+      )
+      .iterate();
+    for (const row of rows) {
+      if (this.#busy.has(String(row.id))) continue;
+      const delay = Math.max(0, Math.min(Number(row.continue_at) - this.#clock.now(), minute));
+      this.#timer = this.#clock.setTimeout(() => this.#wake(), delay);
+      break;
+    }
+  }
+
+  #wake() {
+    try {
+      const due = this.#db
+        .prepare("SELECT id, continue_at FROM sessions WHERE continue_at <= ? ORDER BY continue_at")
+        .all(this.#clock.now());
+      for (const row of due) {
+        const id = String(row.id);
+        if (this.#busy.has(id)) continue;
+        const work = this.#start(id, Number(row.continue_at));
+        if (work) {
+          this.#busy.add(id);
+          work
+            .then(() => {
+              this.#busy.delete(id);
+              this.schedule();
+            })
+            .catch((error) => {
+              if (!this.#closed) this.#fail(error);
+            });
+        }
+      }
+      this.schedule();
+    } catch (error) {
+      this.#fail(error);
+    }
+  }
+}

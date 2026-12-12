@@ -30,6 +30,8 @@ describe("the defaults", () => {
       defaultProjectTrust: "ask",
       worktreeFolder: null,
       branchPrefix: "ws/",
+      continueAfterLimit: false,
+      snoozeUntilLimit: false,
     });
     expect(defaultSettings).toEqual(settings.values);
     expect(directory.get("settings", settingsEntityId)?.data).toEqual(settings.values);
@@ -56,6 +58,8 @@ describe("an update", () => {
       defaultProjectTrust: "trusted",
       worktreeFolder: null,
       branchPrefix: "ws/",
+      continueAfterLimit: false,
+      snoozeUntilLimit: false,
     });
     expect(stored(db)).toEqual([
       { name: "defaultPermissionMode", value: '"accept-edits"' },
@@ -72,6 +76,8 @@ describe("an update", () => {
           defaultProjectTrust: "trusted",
           worktreeFolder: null,
           branchPrefix: "ws/",
+          continueAfterLimit: false,
+          snoozeUntilLimit: false,
         },
       },
     ]);
@@ -90,6 +96,8 @@ describe("an update", () => {
       defaultProjectTrust: "untrusted",
       worktreeFolder: null,
       branchPrefix: "ws/",
+      continueAfterLimit: false,
+      snoozeUntilLimit: false,
     });
     expect(logs).toEqual(["Set the setting defaultProjectTrust to untrusted"]);
     settings.update({ defaultProjectTrust: "ask" });
@@ -124,6 +132,8 @@ describe("an update", () => {
       defaultProjectTrust: "untrusted",
       worktreeFolder: null,
       branchPrefix: "ws/",
+      continueAfterLimit: false,
+      snoozeUntilLimit: false,
     });
     expect(next.logs).toEqual([]);
   });
