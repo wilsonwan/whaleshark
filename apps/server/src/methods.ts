@@ -237,6 +237,11 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     models,
     clock: sessionClock,
     attachments,
+    pages: {
+      dataDir: parts.dataDir,
+      uid: parts.uid,
+      readPage: (id, path, signal) => files.readPage(id, path, signal),
+    },
     archivedCount: (count) => parts.machine.setArchivedSessions(count),
     closeTerminals: (id) => closeSessionTerminals(terminals, id, parts.log),
     presence: new WorktreePresence({
@@ -313,9 +318,11 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
   sessions.load();
   closeArchivedTerminals(terminals, sessions, parts.log).catch(parts.fail);
   attachments.start();
+  sessions.pages.start();
   sessionWorktrees.recover().catch(parts.fail);
   parts.onStop(async () => {
     attachments.stop();
+    sessions.pages.stop();
     terminals.stop();
     await sessions.close();
     rawLog.close();
@@ -413,6 +420,8 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
       projects.setWorktreeSettings(params);
       return {};
     },
+    "pages.list": (params) => sessions.pages.list(params),
+    "pages.read": (params) => sessions.pages.read(params),
     "attachments.upload": (params, call) => attachments.upload(params, call.transfers),
     "files.search": async (params, call) => {
       const search = new AbortController();

@@ -43,6 +43,8 @@ import type { AgentEnvironment } from "./agent-environment.ts";
 import { describeExit } from "./agent-process.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Directory } from "./directory.ts";
+import { Pages, type PageStorage } from "./pages/pages.ts";
+import type { PageInput } from "./tools/show-page.ts";
 import { GivenSecrets, maxGivenSecrets } from "./given-secrets.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
@@ -195,6 +197,7 @@ export interface SessionsOptions {
   clock?: SessionClock;
   tools?: SessionTools;
   attachments: SessionAttachments;
+  pages: PageStorage;
   /** Told the number of archived sessions at load and at each change of it. */
   archivedCount?: (count: number) => void;
   /** Closes the terminals of a session. It never rejects. */
@@ -298,6 +301,7 @@ interface Live {
  * state that ends it.
  */
 export class Sessions implements ToolSessions {
+  readonly pages: Pages;
   #options: SessionsOptions;
   #store: SessionStore;
   #clock: SessionClock;
@@ -323,6 +327,14 @@ export class Sessions implements ToolSessions {
     this.#options = options;
     this.#store = new SessionStore(options.db);
     this.#clock = options.clock ?? systemSessionClock;
+    this.pages = new Pages({
+      ...options.pages,
+      store: this.#store,
+      timeline: (id) => this.#get(id).timeline,
+      clock: this.#clock,
+      log: options.log,
+      fail: options.fail,
+    });
     this.#adapters = new Map(options.adapters.map((adapter) => [adapter.id, adapter]));
     this.#presence =
       options.presence ?? new WorktreePresence({ clock: this.#clock, log: options.log });
@@ -2221,6 +2233,10 @@ export class Sessions implements ToolSessions {
           ? `The worktree of session ${live.record.id} is gone`
           : `Removed the worktree of session ${live.record.id}`,
     );
+  }
+
+  showPage(session: string, input: PageInput, signal: AbortSignal): Promise<ToolOutcome> {
+    return this.pages.show(session, input, this.#get(session).secrets, signal);
   }
 
   /** Ordered after every version still waiting in a running turn. */

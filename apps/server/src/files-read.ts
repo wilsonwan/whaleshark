@@ -1,13 +1,15 @@
 import {
   errorCode,
+  isGitPath,
   maxFilePageBytes,
+  maxPageHtmlBytes,
   type FileContent,
   type FilesReadResult,
   type ParsedParams,
 } from "@whaleshark/protocol";
 import { isSystemError } from "./exit.ts";
-import { pathRefusal, type FileCall } from "./files-call.ts";
-import type { OpenFile } from "./files-system.ts";
+import { outsideFolder, pathRefusal, type FileCall } from "./files-call.ts";
+import type { OpenFile, OpenFileStat } from "./files-system.ts";
 import { MethodError } from "./method-error.ts";
 
 const maxCharacterBytes = 4;
@@ -45,11 +47,46 @@ function wholeCharactersEnd(bytes: Buffer): number {
  * its last part and without waiting on a special file: at most 1 MiB, ending after its last line
  * end unless it reaches the end of the file.
  */
-export async function readFile(
+export function readFile(
   call: FileCall,
   params: ParsedParams<"files.read">,
 ): Promise<FilesReadResult> {
-  const real = await call.resolve(params.path, "file");
+  return withFile<FilesReadResult>(call, params.path, async (file, stat) => {
+    const version = `${stat.dev}-${stat.ino}-${stat.size}-${stat.mtimeNs}`;
+    const size = Number(stat.size);
+    const offset = params.offset ?? 0;
+    if (params.known === version) {
+      return { version, size, start: offset, next: null, content: { kind: "unchanged" } };
+    }
+    return { version, size, ...(await readPage(call, file, offset, size)) };
+  });
+}
+
+export async function readHtmlFile(call: FileCall, path: string): Promise<string> {
+  if (!isGitPath(path)) throw outsideFolder();
+  return withFile(call, path, async (file, stat, opened) => {
+    const html = /\.html?$/;
+    if (!html.test(path) || !html.test(opened.toString("latin1"))) {
+      throw new MethodError(errorCode.invalidParams, "A page file must end in .html or .htm.");
+    }
+    const tooLarge = () => new MethodError(errorCode.invalidParams, "A page is at most 4 MiB.");
+    if (stat.size > maxPageHtmlBytes) throw tooLarge();
+    const bytes = await readBytes(call, file, 0, maxPageHtmlBytes + 1);
+    if (bytes.length > maxPageHtmlBytes) throw tooLarge();
+    try {
+      return strictUtf8.decode(bytes);
+    } catch {
+      throw new MethodError(errorCode.invalidParams, "The page must be valid UTF-8.");
+    }
+  });
+}
+
+async function withFile<T>(
+  call: FileCall,
+  path: string,
+  read: (file: OpenFile, stat: OpenFileStat, opened: Buffer) => Promise<T>,
+): Promise<T> {
+  const real = await call.resolve(path, "file");
   let file: OpenFile;
   try {
     file = await call.fs((system) => system.open(real));
@@ -61,22 +98,32 @@ export async function readFile(
     throw pathRefusal(error, "file");
   }
   try {
-    await call.checkOpened(file);
+    const opened = await call.checkOpened(file);
     const stat = await call.fs(() => file.stat());
     if (stat.kind === "folder") {
       throw new MethodError(errorCode.notAFile, "This is a folder, not a file.");
     }
     if (stat.kind !== "file") throw notRegular();
-    const version = `${stat.dev}-${stat.ino}-${stat.size}-${stat.mtimeNs}`;
-    const size = Number(stat.size);
-    const offset = params.offset ?? 0;
-    if (params.known === version) {
-      return { version, size, start: offset, next: null, content: { kind: "unchanged" } };
-    }
-    return { version, size, ...(await readPage(call, file, offset, size)) };
+    return await read(file, stat, opened);
   } finally {
     await file.close().catch(() => {});
   }
+}
+
+async function readBytes(
+  call: FileCall,
+  file: OpenFile,
+  offset: number,
+  wanted: number,
+): Promise<Buffer> {
+  const bytes = Buffer.alloc(wanted);
+  let length = 0;
+  while (length < wanted) {
+    const read = await call.fs(() => file.read(bytes, length, wanted - length, offset + length));
+    if (read === 0) break;
+    length += read;
+  }
+  return bytes.subarray(0, length);
 }
 
 async function readPage(
@@ -88,13 +135,8 @@ async function readPage(
   const empty = { start: offset, next: null, content: { kind: "text" as const, text: "" } };
   if (offset >= size) return empty;
   const wanted = Math.min(maxFilePageBytes + maxCharacterBytes - 1, size - offset);
-  const bytes = Buffer.alloc(wanted);
-  let length = 0;
-  while (length < wanted) {
-    const read = await call.fs(() => file.read(bytes, length, wanted - length, offset + length));
-    if (read === 0) break;
-    length += read;
-  }
+  const bytes = await readBytes(call, file, offset, wanted);
+  const { length } = bytes;
   let skipped = 0;
   while (
     offset > 0 &&

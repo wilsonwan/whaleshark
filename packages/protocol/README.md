@@ -84,6 +84,7 @@ Every message is a JSON object with a string `type`. Unknown fields are ignored 
 | `worktree_removed`       | The same, and a `worktrees.check` or `worktrees.remove`, on a session whose worktree was removed.                                                                                                                                                                                                                                                                                                                                                              |
 | `too_many_uploads`       | An `attachments.upload` when the connection already has 4 uploads open or the server has 16.                                                                                                                                                                                                                                                                                                                                                                   |
 | `storage_full`           | An `attachments.upload` when the attachments would take more than 2 GiB on the machine and none can be removed to make room, or when the disk is full.                                                                                                                                                                                                                                                                                                         |
+| `page_removed`           | The server removed the page requested by `pages.read` to make room.                                                                                                                                                                                                                                                                                                                                                                                            |
 
 Every `message` is written for people, and names the folder where there is one.
 
@@ -588,6 +589,7 @@ An item is never removed, and its `seq` never changes. A newer version of it has
 | `tool`       | `tool`: an object described below. `status`: `running`, `done`, `failed`, `declined` or `cancelled`. `duration`: how long it ran, in milliseconds, once it is no longer running, or `null`.                                                                                                                                                                           |
 | `turn-end`   | `outcome`: `stopped`, `interrupted` or `failed`. `error`: a string, present only when `outcome` is `failed`.                                                                                                                                                                                                                                                          |
 | `compaction` | `trigger`: `manual`, when the user asked for it, or `auto`, when the agent did it on its own. `status`: `running`, `done`, `failed` or `cancelled`. `tokensBefore` and `tokensAfter`: how many tokens the conversation held before and after, each an integer or `null`. `error`: a text for people of 1 to 4,000 characters, present only when `status` is `failed`. |
+| `page`       | `page` is the page id. The item also holds the page's `title`, `size` and `removed` flag. See [Pages](#pages).                                                                                                                                                                                                                                                        |
 | `notice`     | `text`: a message an agent shows the user, Markdown, 1 to 4,000 characters, counted as Unicode code points.                                                                                                                                                                                                                                                           |
 | `request`    | `request`: the request's id. `details`: the request, see [Requests](#requests). `outcome`: `open`, `answered`, `dismissed` or `cancelled`. `choice` and `answers`, below.                                                                                                                                                                                             |
 
@@ -732,7 +734,7 @@ A session holds at most 16 open requests. When the agent asks for a 17th, or ask
 
 ## Agent tools
 
-An agent whose adapter takes tools is given Whaleshark's tools by the server, over MCP, on a loopback endpoint. A client never talks to that endpoint. It sees two things: the `notice` item, and the session's `hold`. `agents.list` says which agents are given tools, in `tools`.
+An agent whose adapter takes tools is given Whaleshark's tools by the server, over MCP, on a loopback endpoint. A client never talks to that endpoint. It sees `notice`, `request` and `page` items on the timeline and the session's `hold` in the directory. `agents.list` says which agents are given tools, in `tools`.
 
 - While a session is held, its `state` is `working`, also between turns. `hold.reason` is 1 to 80 characters, with control characters replaced by spaces, and `hold.until` is when the hold ends, in milliseconds since the epoch. A client shows `reason` with the visible-mark rule for bidirectional and zero-width characters, as it does a tool name.
 - A hold lasts at most 60 minutes per call and lives in the server's memory only. It ends when its time passes, when the agent ends it, when the user stops the session, when the agent's process ends, or when the server stops. A stop with no turn running closes the agent's process, and the session becomes `stopped`.
@@ -743,6 +745,21 @@ An agent whose adapter takes tools is given Whaleshark's tools by the server, ov
 ### Adding a tool
 
 A later version adds a tool by adding one entry to the server's catalogue, with its schema, its handler, `core`, `askFirst` and `needsTurn`, and its tests. It never adds a listener, a path, a token or a way of loading.
+
+## Pages
+
+An agent calls `show_page` with a title and either inline HTML or a path to an HTML file in its working folder. The server stores a snapshot with the session and adds a `page` item to its timeline. It replaces given secrets in the title and HTML with `[secret]` at that point. A later change to the source file or a secret given later leaves the snapshot alone.
+
+| Method       | Params            | Result                                                            |
+| ------------ | ----------------- | ----------------------------------------------------------------- |
+| `pages.list` | `session`         | `pages`, up to 50 records, newest first, including removed pages. |
+| `pages.read` | `session`, `page` | `page`, the record, and `html`, the page's content.               |
+
+Each record has an `id` of 1 to 64 ASCII letters, digits and hyphens, a single-line `title` of 1 to 120 Unicode code points, the `size` in UTF-8 bytes, `createdAt` and `updatedAt` in milliseconds since the epoch, and a boolean `removed`. A missing session or a page outside that session gives `not_found`.
+
+Replacing a page keeps its id and gives its item a new `rev`. A client showing that page reads it again. To stay within 512 MiB the server may remove pages of archived sessions, oldest change first. It updates each item's `removed` to `true` and gives it a new `rev`. Reading that page gives `page_removed`. Older clients keep a page item as an unknown item.
+
+A page holds at most 4 MiB of UTF-8. The only control characters allowed are tab, line feed and carriage return. Even if every byte needs escaping, the HTML takes at most 8 MiB inside the JSON string, so the reply fits in one 16 MiB frame. Clients treat the HTML as untrusted and show it in a sandbox with no network access or navigation. Only the desktop runs scripts.
 
 ## Fetching a timeline
 

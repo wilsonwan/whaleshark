@@ -31,6 +31,12 @@ export class MemoryProcesses implements AgentProcessRecorder {
   }
 }
 
+export const testPages = {
+  dataDir: "/nonexistent/home/.whaleshark",
+  uid: process.getuid?.() ?? 1000,
+  readPage: () => Promise.reject(new Error("These tests read no page file")),
+};
+
 export function testAttachments(
   db: DatabaseSync,
   clock: SessionClock,
