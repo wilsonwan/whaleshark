@@ -1,4 +1,10 @@
-import type { DictationDevice, DictationState } from "@whaleshark/protocol";
+import type {
+  DictationDevice,
+  DictationState,
+  KnownEvent,
+  Params,
+  Result,
+} from "@whaleshark/protocol";
 import {
   createContext,
   createElement,
@@ -22,6 +28,12 @@ export type DictationStatus =
   | { status: "available"; state: MachineDictation }
   | { status: "unavailable"; reason: UnavailableReason };
 
+export type DictationEvent = Extract<
+  KnownEvent,
+  { name: "dictation.preview" | "dictation.text" | "dictation.ended" }
+>;
+export type DictationListener = (event: DictationEvent) => void;
+
 export interface DictationChange {
   model?: string;
   device?: DictationDevice;
@@ -34,6 +46,10 @@ export interface DictationSource {
   /** The same object until the next change. */
   state: () => DictationStatus;
   subscribe: (listener: () => void) => () => void;
+  begin: (listener: DictationListener) => Promise<Outcome<Result<"dictation.begin">>>;
+  audio: (chunk: Params<"dictation.audio">) => Promise<Outcome<void>>;
+  finish: (dictation: string) => Promise<Outcome<void>>;
+  cancel: (dictation: string) => Promise<Outcome<void>>;
   configure: (change: DictationChange) => Promise<Outcome<void>>;
   download: (model: string) => Promise<Outcome<void>>;
   cancelDownload: (model: string) => Promise<Outcome<void>>;

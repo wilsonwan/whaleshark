@@ -46,7 +46,7 @@ export const browserMicrophone: Microphone = {
     const devices = (await navigator.mediaDevices?.enumerateDevices()) ?? [];
     return devices
       .filter((d) => d.kind === "audioinput" && d.deviceId && d.label)
-      .map((d) => ({ value: d.deviceId, label: d.label }));
+      .map((d) => ({ value: d.deviceId, label: d.label.replace(/\p{Cc}/gu, " ") }));
   },
   watchInputs(refresh) {
     navigator.mediaDevices?.addEventListener("devicechange", refresh);
@@ -92,7 +92,8 @@ export const browserMicrophone: Microphone = {
       };
       for (const track of tracks) track.onended = unplugged;
       input.connect(node);
-      if (!stream.active) unplugged();
+      if (!stream.active) throw new DOMException("Disconnected", "AbortError");
+      signal.removeEventListener("abort", release);
       return async () => {
         release();
         node.port.postMessage("stop");

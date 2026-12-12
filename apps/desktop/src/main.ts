@@ -12,7 +12,7 @@ import { sshLinks } from "./ssh/link";
 import { MachineRegistry } from "./ssh/machines";
 import { MachineStore } from "./ssh/store";
 import { socketCarrier } from "./socket-carrier";
-import { allowPermission, windowOptions } from "./window";
+import { installPermissions, windowOptions } from "./window";
 import { installWindowControls } from "./window-controls";
 
 const smoke = process.argv.includes("--smoke");
@@ -85,22 +85,7 @@ async function openWindow() {
     !smoke && /^\d{1,5}$/.test(port)
       ? `http://127.0.0.1:${port}/`
       : pathToFileURL(join(__dirname, "../../web/dist/index.html")).href;
-  const contents = window.webContents;
-  contents.session.setPermissionRequestHandler((sender, permission, answer, details) => {
-    answer(
-      allowPermission(permission, page, {
-        ...details,
-        isMainFrame: sender === contents && details.isMainFrame,
-      }),
-    );
-  });
-  contents.session.setPermissionCheckHandler((sender, permission, _origin, details) =>
-    allowPermission(permission, page, {
-      requestingUrl: details.requestingUrl,
-      isMainFrame: sender === contents && !details.embeddingOrigin,
-      mediaTypes: details.mediaType ? [details.mediaType] : [],
-    }),
-  );
+  installPermissions(window.webContents, page);
   await window.loadURL(page);
 }
 app.whenReady().then(openWindow).catch(fail);

@@ -1,4 +1,4 @@
-import type { BrowserWindowConstructorOptions } from "electron";
+import type { BrowserWindowConstructorOptions, WebContents } from "electron";
 
 export const defaultSize = { width: 1440, height: 900 } as const;
 export const minimumSize = { width: 720, height: 480 } as const;
@@ -40,5 +40,23 @@ export function allowPermission(
     request.requestingUrl === page &&
     request.mediaTypes?.length === 1 &&
     request.mediaTypes[0] === "audio"
+  );
+}
+
+export function installPermissions(contents: WebContents, page: string) {
+  contents.session.setPermissionRequestHandler((sender, permission, answer, details) => {
+    answer(
+      allowPermission(permission, page, {
+        ...details,
+        isMainFrame: sender === contents && details.isMainFrame,
+      }),
+    );
+  });
+  contents.session.setPermissionCheckHandler((sender, permission, _origin, details) =>
+    allowPermission(permission, page, {
+      requestingUrl: details.requestingUrl,
+      isMainFrame: sender === contents && details.isMainFrame,
+      mediaTypes: details.mediaType ? [details.mediaType] : [],
+    }),
   );
 }
