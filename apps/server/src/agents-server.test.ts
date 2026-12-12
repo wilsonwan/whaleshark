@@ -90,7 +90,7 @@ describe("agents.list", () => {
       {
         id: "claudecode",
         name: "Claude Code",
-        tools: false,
+        tools: true,
         permissionModes: claudeCodeModes,
         capabilities: {
           models: true,
@@ -115,7 +115,7 @@ describe("agents.list", () => {
       {
         id: "claudecode",
         name: "Claude Code",
-        tools: false,
+        tools: true,
         permissionModes: claudeCodeModes,
         capabilities: {
           models: true,
@@ -139,7 +139,7 @@ describe("agents.list", () => {
       {
         id: "claudecode",
         name: "Claude Code",
-        tools: false,
+        tools: true,
         permissionModes: claudeCodeModes,
         capabilities: {
           models: true,
@@ -172,7 +172,7 @@ describe("agents.list", () => {
       {
         id: "claudecode",
         name: "Claude Code",
-        tools: false,
+        tools: true,
         permissionModes: claudeCodeModes,
         capabilities: {
           models: true,
@@ -197,7 +197,7 @@ describe("agents.list", () => {
       {
         id: "claudecode",
         name: "Claude Code",
-        tools: false,
+        tools: true,
         permissionModes: claudeCodeModes,
         capabilities: {
           models: true,
@@ -316,7 +316,7 @@ describe("the production server on a machine without Claude Code", () => {
       {
         id: "claudecode",
         name: "Claude Code",
-        tools: false,
+        tools: true,
         permissionModes: claudeCodeModes,
         capabilities: {
           models: true,

@@ -13,6 +13,7 @@ import type { ConnectionState } from "../server-state";
 import type { MachineEntry } from "./entry";
 import type { Spawn } from "./run-limited";
 
+export const helper = fileURLToPath(new URL("../askpass.ts", import.meta.url));
 export const serverMain = fileURLToPath(new URL("../../../server/src/main.ts", import.meta.url));
 export const serverTestEntry = fileURLToPath(
   new URL("../../../server/src/test-entry.ts", import.meta.url),

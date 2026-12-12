@@ -4,6 +4,7 @@ import io.github.wilsonwan.whaleshark.protocol.Bye
 import io.github.wilsonwan.whaleshark.protocol.CallException
 import io.github.wilsonwan.whaleshark.protocol.CallFailure
 import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
+import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.Reply
 import io.github.wilsonwan.whaleshark.protocol.ReplyError
 import io.github.wilsonwan.whaleshark.protocol.Request
@@ -16,8 +17,10 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -174,7 +177,15 @@ class MachineCallsTest {
         val seen = phone.collect(machine) { cursors.add(machine.directory.cursor?.seq) }
         phone.connected(machine)
         phone.link.send(event("a.later.one"), DirectoryExamples.change(5))
-        phone.link.send(event("timeline.changed"))
+        phone.link.send(
+            Event(
+                "timeline.changed",
+                Json.parseToJsonElement(
+                        """{"session":"s","epoch":"e","previous":0,"seq":1,"items":[]}"""
+                    )
+                    .jsonObject,
+            )
+        )
         phone.link.send(DirectoryExamples.change(6), event("another"))
         phone.settle()
         val changed = "directory.changed"
@@ -277,5 +288,16 @@ class MachineCallsTest {
         machine.reaches<MachineState.Connected>()
         phone.settle()
         assertEquals(listOf("1", "2", "3"), seen)
+    }
+
+    @Test
+    fun aNewConnectionIsDistinctEvenWithTheSameHello() = phoneTest { phone ->
+        val machine = phone.machine()
+        val first = phone.connected(machine)
+        machine.close()
+        machine.reaches<MachineState.Idle>()
+        val second = phone.connected(machine)
+        assertEquals(first.app, second.app)
+        assertFalse(first == second)
     }
 }

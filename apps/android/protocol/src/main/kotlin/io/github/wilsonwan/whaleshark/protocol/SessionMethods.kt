@@ -1,0 +1,208 @@
+package io.github.wilsonwan.whaleshark.protocol
+
+import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+enum class PermissionMode(val wire: String) {
+    ASK("ask"),
+    ACCEPT_EDITS("accept-edits"),
+    AUTO("auto"),
+    FULL_ACCESS("full-access"),
+}
+
+enum class ModeEnforcer(val wire: String) {
+    AGENT("agent"),
+    APP("app"),
+}
+
+enum class AgentState(val wire: String) {
+    READY("ready"),
+    MISSING("missing"),
+    OUTDATED("outdated"),
+    SIGNED_OUT("signed-out"),
+    UNKNOWN("unknown"),
+}
+
+data class OfferedMode(val mode: PermissionMode, val enforcedBy: ModeEnforcer)
+
+data class Agent(
+    val id: String,
+    val name: String,
+    val state: AgentState,
+    val version: String?,
+    val message: String?,
+    val permissionModes: List<OfferedMode>,
+    val steer: Boolean,
+)
+
+data class StartedSession(val id: String, val data: EntityData.Session)
+
+private fun readMode(f: Fields): OfferedMode? {
+    val id = f.text("mode", Limits.MAX_MODE_ID_LENGTH)
+    val by = f.text("enforcedBy", Limits.MAX_MODE_ID_LENGTH)
+    return OfferedMode(
+        PermissionMode.entries.find { it.wire == id } ?: return null,
+        ModeEnforcer.entries.find { it.wire == by } ?: return null,
+    )
+}
+
+private fun readAgent(f: Fields): Agent {
+    fun text(key: String): String {
+        val value = f.string(key)
+        if (value.codePointCount(0, value.length) > Limits.MAX_AGENT_TEXT_LENGTH)
+            invalid(f.at(key), "agent text too long")
+        return value
+    }
+    val id = f.text("id", Limits.MAX_AGENT_ID_LENGTH)
+    if (!agentId.matches(id)) invalid(f.at("id"), "invalid agent id")
+    val state = f.string("state")
+    val modes =
+        if ("permissionModes" in f.json)
+            f.list("permissionModes", max = Limits.MAX_OFFERED_MODES, read = ::readMode)
+                .filterNotNull()
+        else emptyList()
+    val caps = if ("capabilities" in f.json) f.fields("capabilities") else null
+    return Agent(
+        id,
+        text("name"),
+        AgentState.entries.find { it.wire == state } ?: AgentState.UNKNOWN,
+        f.orNull("version") { _, _ -> text("version") },
+        f.orNull("message") { _, _ -> text("message") },
+        modes,
+        caps != null && "steer" in caps.json && caps.boolean("steer"),
+    )
+}
+
+class SessionMethod<T> internal constructor(val name: String, private val read: (Fields) -> T) {
+    fun result(json: JsonObject): T = read(Fields(json, "result"))
+}
+
+object SessionMethods {
+    val agents =
+        SessionMethod("agents.list") {
+            it.list("agents", max = Limits.MAX_AGENTS, read = ::readAgent)
+        }
+    val start =
+        SessionMethod("sessions.start") {
+            val session = it.fields("session")
+            StartedSession(
+                session.text("id", Limits.MAX_ENTITY_ID_LENGTH),
+                readSession(session.fields("data")),
+            )
+        }
+    val send = SessionMethod("sessions.send") { Unit }
+    val stop = SessionMethod("sessions.stop") { Unit }
+    val setMode = SessionMethod("sessions.setMode") { Unit }
+    val answer = SessionMethod("sessions.answer") { Unit }
+    val fetch =
+        SessionMethod("timeline.fetch") {
+            TimelinePage(it.list("items", read = ::readItem), it.boolean("older"))
+        }
+    val subscribe =
+        SessionMethod("timeline.subscribe") {
+            TimelineSubscription(
+                it.text("epoch", Limits.MAX_EPOCH_LENGTH),
+                it.count("seq"),
+                it.boolean("reset"),
+                it.list("items", read = ::readItem),
+                it.boolean("older"),
+            )
+        }
+    val unsubscribe = SessionMethod("timeline.unsubscribe") { Unit }
+
+    internal val readers =
+        listOf(agents, start, send, stop, setMode, answer, fetch, subscribe, unsubscribe)
+            .associateBy { it.name }
+}
+
+class SessionCall<T> internal constructor(val method: SessionMethod<T>, val params: JsonObject)
+
+private fun entityId(id: String): String {
+    require(id.codePointCount(0, id.length) in 1..Limits.MAX_ENTITY_ID_LENGTH)
+    return id
+}
+
+fun listAgents() = SessionCall(SessionMethods.agents, JsonObject(emptyMap()))
+
+fun startSession(project: String, agent: String, mode: PermissionMode? = null) =
+    SessionCall(
+        SessionMethods.start,
+        buildJsonObject {
+            require(agent.length <= Limits.MAX_AGENT_ID_LENGTH && agentId.matches(agent))
+            put("project", entityId(project))
+            put("agent", agent)
+            if (mode != null) put("mode", mode.wire)
+        },
+    )
+
+private val nonWhitespace = Regex("""[^\t-\r\p{Z}\uFEFF]""")
+
+fun validMessage(text: String) =
+    text.codePointCount(0, text.length) <= Limits.MAX_MESSAGE_LENGTH &&
+        nonWhitespace.containsMatchIn(text)
+
+fun sendMessage(session: String, text: String) =
+    SessionCall(
+        SessionMethods.send,
+        buildJsonObject {
+            require(validMessage(text))
+            put("session", entityId(session))
+            put("text", text)
+        },
+    )
+
+fun stopSession(session: String) =
+    SessionCall(SessionMethods.stop, buildJsonObject { put("session", entityId(session)) })
+
+fun setMode(session: String, mode: PermissionMode) =
+    SessionCall(
+        SessionMethods.setMode,
+        buildJsonObject {
+            put("session", entityId(session))
+            put("mode", mode.wire)
+        },
+    )
+
+fun answerRequest(session: String, request: String, details: RequestDetails, answer: Answer) =
+    SessionCall(
+        SessionMethods.answer,
+        buildJsonObject {
+            require(requestId.matches(request) && answer.matches(details))
+            put("session", entityId(session))
+            put("request", request)
+            put("answer", answer.json())
+        },
+    )
+
+fun fetchTimeline(session: String, before: Long? = null) =
+    SessionCall(
+        SessionMethods.fetch,
+        buildJsonObject {
+            put("session", entityId(session))
+            if (before != null) {
+                require(before in 1..MAX_SAFE_INTEGER)
+                put("before", before)
+            }
+        },
+    )
+
+fun subscribeTimeline(session: String, cursor: Cursor? = null) =
+    SessionCall(
+        SessionMethods.subscribe,
+        buildJsonObject {
+            put("session", entityId(session))
+            if (cursor != null) {
+                require(
+                    cursor.seq in 0..MAX_SAFE_INTEGER &&
+                        cursor.epoch.codePointCount(0, cursor.epoch.length) in
+                            1..Limits.MAX_EPOCH_LENGTH
+                )
+                put("cursor", directorySubscribeParams(cursor).getValue("cursor"))
+            }
+        },
+    )
+
+fun unsubscribeTimeline(session: String) =
+    SessionCall(SessionMethods.unsubscribe, buildJsonObject { put("session", entityId(session)) })

@@ -347,13 +347,13 @@ export class Dictation {
   }
 
   /** Holds the selected model or the voice detector until release. Cloud access is checked before loading. */
-  async open(events?: CloudEvents): Promise<DictationHold> {
+  async open(events?: CloudEvents, fallbackWords?: readonly string[]): Promise<DictationHold> {
     const settings = this.#settings;
     const choice = this.#cloud.choice(settings);
     if (!choice) return this.#engineHold(settings);
     return this.#cloud.hold(
       choice,
-      this.#engineHold(settings, cloudOffer(choice.provider)),
+      this.#engineHold(settings, cloudOffer(choice.provider), fallbackWords),
       async () => {
         if (
           !settings.cloudFallback ||
@@ -372,7 +372,15 @@ export class Dictation {
     );
   }
 
-  async #engineHold(settings: DictationSettings, cloud?: ModelOffer): Promise<DictationHold> {
+  openLocal(model: string, device: DictationSettings["device"]): Promise<DictationHold> {
+    return this.#engineHold({ model, device });
+  }
+
+  async #engineHold(
+    settings: Pick<DictationSettings, "model" | "device">,
+    cloud?: ModelOffer,
+    fallbackWords?: readonly string[],
+  ): Promise<DictationHold> {
     this.#holds++;
     this.#stopIdleTimer();
     let loaded: Loaded;
@@ -393,7 +401,14 @@ export class Dictation {
       detectVoice: (pcm) => this.#call(() => this.#engine.detectVoice(pcm)),
       resetVoice: () => this.#call(() => this.#engine.resetVoice()),
       transcribe: (pcm, options) =>
-        this.#call(() => this.#engine.transcribe(pcm, options), { retryOnCpu: true }),
+        this.#call(
+          () =>
+            this.#engine.transcribe(
+              pcm,
+              fallbackWords && this.#loaded?.wordList ? { wordList: fallbackWords } : options,
+            ),
+          { retryOnCpu: true },
+        ),
       startPreview: () => this.#call(() => this.#engine.startPreview()),
       feedPreview: (pcm) => this.#call(() => this.#engine.feedPreview(pcm)),
       endPreview: () => this.#call(() => this.#engine.endPreview()),

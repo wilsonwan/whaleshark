@@ -312,8 +312,13 @@ export class ChildEngine implements SpeechEngine {
     this.#clock.clearTimeout(job.timer);
     live.current = undefined;
     if (message.ok) job.resolve(message.result);
-    else
-      job.reject(new EngineError("engine_failed", messageText(message.message, maxEngineMessage)));
+    else {
+      const reason =
+        job.body.op === "transcribe"
+          ? "The speech engine could not transcribe the audio"
+          : messageText(message.message, maxEngineMessage);
+      job.reject(new EngineError("engine_failed", reason));
+    }
     this.#pump(live);
   }
 

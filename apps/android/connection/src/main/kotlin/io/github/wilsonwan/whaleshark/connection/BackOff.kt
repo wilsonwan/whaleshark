@@ -7,7 +7,7 @@ private val FIRST_WAIT = 1.seconds
 private val LONGEST_WAIT = 30.seconds
 private const val SPREAD = 0.2
 
-internal class BackOff(private val random: () -> Double) {
+class BackOff(private val random: () -> Double) {
     private var full = FIRST_WAIT
 
     fun reset() {

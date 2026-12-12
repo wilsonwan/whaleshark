@@ -9,6 +9,7 @@ export const maxBundleBytes = 256 * 1024 * 1024;
 const topLevelFiles: ReadonlySet<string> = new Set([
   "node",
   "NODE-LICENSE",
+  "DOUBLE-METAPHONE-LICENSE",
   "package.json",
   "bundle.json",
 ]);
