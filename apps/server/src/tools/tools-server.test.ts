@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/tes
 import { terminalsLogName, terminalsSocketName } from "../terminals/host-protocol.ts";
 import { writeTestShell } from "../terminals/test-shell.ts";
 import { startHost, until } from "../terminals/test-terminals.ts";
+import { commitAll, initRepository, testGitEnvironment, write } from "../git-test-support.ts";
 import { serverApp } from "../app.ts";
 import { floodCalls, holdReason, sinkVariable, toolsMessageText } from "../fake-tool-scripts.ts";
 import {
@@ -33,6 +34,7 @@ import {
   timeline,
   turn,
   useSessionServers,
+  waitForAgentItem,
   waitForOpenRequests,
   waitForState,
   waitUntilGone,
@@ -269,6 +271,51 @@ describe("session terminals through the tools endpoint", () => {
       await until(() => host.exitCode !== null || host.signalCode !== null, "host exit");
     }
   }
+
+  test("a subagent uses the parent worktree for its adapter, Git, files and terminal", async () => {
+    const env = testGitEnvironment(root);
+    initRepository(env, folder);
+    write(folder, "tracked", "initial");
+    commitAll(env, folder);
+    await withHost(async () => {
+      const client = await connect();
+      const project = await addProject(client);
+      await client.client.call("projects.setWorktreeSettings", {
+        project,
+        worktreeByDefault: true,
+      });
+      const { session: owner } = await client.client.call("sessions.start", {
+        project,
+        agent: "fake",
+        worktree: { base: { kind: "current" }, hint: "own" },
+      });
+      const { sessionFolder } = await client.client.call("sessions.worktree", {
+        session: owner.id,
+      });
+      write(sessionFolder, "only-here", "ok");
+      await client.client.call("sessions.send", { session: owner.id, text: "tools-subagent" });
+      await waitForAgentItem(client, owner.id);
+      const child = (await client.client.call("directory.subscribe", {})).entities.find(
+        (row) => row.kind === "session" && row.data.parent === owner.id,
+      )!;
+      expect(child).toMatchObject({ data: { worktree: null } });
+      const target = { session: child.id };
+      expect((await timeline(client, child.id))[1]).toMatchObject({
+        text: "Working in " + sessionFolder,
+      });
+      expect((await client.client.call("git.status", { target })).folder).toBe(sessionFolder);
+      expect((await client.client.call("files.list", { target })).entries).toContainEqual(
+        expect.objectContaining({ name: "only-here" }),
+      );
+      const { terminal } = await client.client.call("terminals.create", {
+        target,
+        cols: 80,
+        rows: 24,
+      });
+      expect(terminal.folder).toBe(sessionFolder);
+      await client.client.call("terminals.close", { terminal: terminal.id });
+    });
+  });
 
   test("each token reaches only its own terminals across two projects", () =>
     withHost(async () => {

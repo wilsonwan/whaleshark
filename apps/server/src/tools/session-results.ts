@@ -75,11 +75,11 @@ export function summary(server: Conversation, caller: string, row: Session) {
 const placeSchema = z.union([z.int().min(0).max(2000), archivedPlaceSchema.strict()]);
 type Place = z.output<typeof placeSchema>;
 
-function encode(place: Place) {
+export function encode(place: Place) {
   return Buffer.from(JSON.stringify(place)).toString("base64url");
 }
 
-function decode(cursor: string): Place {
+export function decode(cursor: string): Place {
   try {
     const place = placeSchema.parse(JSON.parse(Buffer.from(cursor, "base64url").toString()));
     if (encode(place) !== cursor) throw new Error();

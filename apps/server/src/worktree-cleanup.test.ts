@@ -89,7 +89,7 @@ function setup(n = 1, enabled = false) {
           state: row.state,
           created: 1,
           lastActivity: row.lastActivity,
-          worktree: { branch: id, state: row.worktree!.state },
+          worktree: row.worktree && { branch: id, state: row.worktree.state },
         },
       };
     }),
@@ -543,6 +543,7 @@ test("only a ready merged checkout with a deletable branch reaches removal", asy
       expect.stringContaining(
         "kept its branch 14: its pull request #42 was merged. The folder was left",
       ),
+      "cleanup",
     ],
   ]);
   await cleanup.close();
@@ -648,4 +649,28 @@ test("a sweep disabled and enabled again while a check is pending keeps the new 
   await tick();
   expect(removed).toHaveBeenCalledTimes(1);
   await cleanup.close();
+});
+
+test("inherited turns and terminals protect the worktree up to the next owner", async () => {
+  const { cleanup, db, store, options, clock, batch, removed } = setup(2);
+  db.exec(`INSERT INTO sessions (id,project_id,agent,title,state,created,last_activity,seq,parent_id,started_by)
+    VALUES ('child','p','fake','','working',1,1,0,'1','1');
+    UPDATE sessions SET parent_id='child',started_by='child' WHERE id='2'`);
+  const plan = await cleanup.plan();
+  expect(plan.skipped).toMatchObject([{ session: "1", reason: "working" }]);
+  expect(plan.proposed).toMatchObject([{ session: "2" }]);
+  db.exec("UPDATE sessions SET state='done' WHERE id='child'");
+  store.endWorktreeTurn(store.session("child")!, clock.now());
+  expect((await cleanup.plan()).skipped).toMatchObject([{ session: "1", reason: "recent" }]);
+  clock.advance(61 * minute);
+  const reviewed = await cleanup.plan();
+  expect(reviewed.proposed).toHaveLength(2);
+  const settled: string[] = [];
+  options.terminals.settleSession = async (id) => {
+    settled.push(id);
+  };
+  options.terminals.opening = (id) => id === "child" && settled.includes(id);
+  await batch(reviewed.plan, ["1"]);
+  expect(removed).not.toHaveBeenCalled();
+  expect((await cleanup.plan()).skipped).toMatchObject([{ session: "1", reason: "terminal" }]);
 });

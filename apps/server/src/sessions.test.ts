@@ -11,6 +11,7 @@ import {
   mcpDirectorySchema,
   maxHoldReasonLength,
   maxItemBytes,
+  permissionModes,
   maxModeIdLength,
   maxModelIdLength,
   maxThinkingLevelIdLength,
@@ -238,6 +239,7 @@ describe("starting and sending", () => {
     const { session } = sessions.start({ project: projectId, agent: "test" });
     expect(session.data).toEqual({
       startedBy: null,
+      parent: null,
       project: projectId,
       agent: "test",
       title: "",
@@ -957,7 +959,7 @@ describe("the directory's snapshot", () => {
     return mcpDirectorySchema.parse({ servers, switches });
   }
 
-  test("1,000 projects, MCP, the settings, the machine and 2,000 sessions at their largest fit in one frame, as a reset, a catch-up, a page of archived sessions and a read", () => {
+  test.each([false, true])("the largest frames fit with subagents %s", (child) => {
     expect(maxSessions).toBe(2000);
     expect(maxCatchUpSessions).toBe(maxSessions);
     const max = Number.MAX_SAFE_INTEGER;
@@ -985,10 +987,14 @@ describe("the directory's snapshot", () => {
     };
     expect(Buffer.byteLength(JSON.stringify({ pullRequest })) - 1).toBeLessThanOrEqual(200);
     const settingsData = {
+      subagentDepth: 8,
+      subagentsRunning: 16,
+      subagentFailures: 10,
       defaultPermissionMode: "m".repeat(maxModeIdLength),
       defaultProjectTrust: "untrusted",
     };
     const settingsPadding = maxSettingsBytes - Buffer.byteLength(JSON.stringify(settingsData)) - 20;
+    const longestMode = permissionModes.reduce((a, b) => (a.length > b.length ? a : b));
     for (const character of ["\\", '"', "🐋"]) {
       const path = longestPath(character);
       for (const [titleCharacter, holdCharacter, branchBytes] of [
@@ -1003,12 +1009,13 @@ describe("the directory's snapshot", () => {
           data: {
             project: uuid(index % maxProjects),
             startedBy: uuid(index + maxSessions),
+            parent: child ? uuid(index + maxSessions) : null,
             agent: "a".repeat(64),
             title: titleCharacter.repeat(maxTitleLength),
             ...needsUser,
             created: max,
             lastActivity: max,
-            mode: "m".repeat(maxModeIdLength),
+            mode: child ? longestMode : "m".repeat(maxModeIdLength),
             model: "m".repeat(maxModelIdLength),
             thinkingLevel: "t".repeat(maxThinkingLevelIdLength),
             context: { used: max, limit: max },
