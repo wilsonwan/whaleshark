@@ -207,9 +207,18 @@ jobs:
           distribution: temurin
           java-version: "21"
       - run: node scripts/check-gradle-wrapper.ts
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: |
+            ~/.gradle/wrapper/dists
+            !~/.gradle/wrapper/dists/**/*.lck
+            ~/.gradle/caches/modules-2/files-*
+            ~/.gradle/caches/modules-2/metadata-*
+          key: android-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/gradle/libs.versions.toml', 'apps/android/gradle/verification-metadata.xml', 'apps/android/**/*.gradle.kts', 'apps/android/gradle.properties') }}
+          restore-keys: android-${{ runner.os }}-${{ runner.arch }}-
       - run: node scripts/android-sdk.ts
-      - run: ./gradlew check assembleDebug assembleRelease --no-build-cache
-        working-directory: apps/android
+      - run: node scripts/android-ci.ts
       - run: node scripts/android-release.ts check
       - run: node scripts/android-release.ts clean
         if: always()

@@ -17,7 +17,7 @@ data class TimelineItem(
 sealed interface ItemContent {
     data object Unknown : ItemContent
 
-    data class User(val text: String) : ItemContent
+    data class User(val text: String, val attachments: List<Attachment> = emptyList()) : ItemContent
 
     data class Notice(val text: String) : ItemContent
 
@@ -227,7 +227,7 @@ private fun readTool(f: Fields): Tool {
 
 private fun readContent(kind: String, f: Fields): ItemContent =
     when (kind) {
-        "user" -> ItemContent.User(f.string("text"))
+        "user" -> ItemContent.User(f.string("text"), f.attachments())
         "notice" -> ItemContent.Notice(f.text("text", ProtocolLimits.MAX_NOTICE_LENGTH))
         "page" -> readPageItem(f, "page")
         "agent" ->

@@ -134,8 +134,7 @@ test("only the verified APK, checksum and private mapping are uploaded", () => {
 });
 
 test("the Android check proves signing and always removes its test files", () => {
-  expect(ci).toContain(`      - run: ./gradlew check assembleDebug assembleRelease --no-build-cache
-        working-directory: apps/android
+  expect(ci).toContain(`      - run: node scripts/android-ci.ts
       - run: node scripts/android-release.ts check
       - run: node scripts/android-release.ts clean
         if: always()`);
