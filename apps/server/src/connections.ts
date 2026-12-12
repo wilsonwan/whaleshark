@@ -100,12 +100,20 @@ export class Output {
   #queuedBytes = 0;
   /** Pieces written to the socket and not yet sent by it. */
   #writing = new Set<Hold>();
+  #writingBytes = 0;
+  onProgress?: () => void;
+
   #scheduled = false;
   #discarded = false;
 
   constructor(socket: Socket, held: HeldOutput) {
     this.#socket = socket;
     this.#held = held;
+  }
+
+  /** Counts each piece through its write callback, even if writableLength already fell. */
+  get pending(): number {
+    return this.#queuedBytes + this.#writingBytes;
   }
 
   /** The bytes written and not yet sent: those waiting here and those in the socket's buffer. */
@@ -151,6 +159,7 @@ export class Output {
       this.#queuedBytes = 0;
       for (const hold of chunks) {
         this.#writing.add(hold);
+        this.#writingBytes += hold.piece.bytes.length;
         socket.write(hold.piece.bytes, () => this.#sent(hold));
       }
     }
@@ -169,12 +178,17 @@ export class Output {
     this.#chunks = [];
     this.#tail = [];
     this.#writing.clear();
+    this.#writingBytes = 0;
+    this.onProgress = undefined;
     this.#tailBytes = 0;
     this.#queuedBytes = 0;
   }
 
   #sent(hold: Hold): void {
-    if (this.#writing.delete(hold)) this.#held.release(hold);
+    if (!this.#writing.delete(hold)) return;
+    this.#writingBytes -= hold.piece.bytes.length;
+    this.#held.release(hold);
+    this.onProgress?.();
   }
 
   /** Joins the small messages not yet joined into one piece of this connection's own. */
@@ -233,6 +247,7 @@ export class ConnectionPool {
           this.#limitTotal();
         },
         unsentBytes: () => output.unsent,
+        pendingBytes: () => output.pending,
         close: () => {
           output.flush(true);
           closeSocket(socket);
@@ -243,6 +258,7 @@ export class ConnectionPool {
         },
       },
     });
+    output.onProgress = () => connection.drained();
     this.#sockets.set(socket, { connection, output });
     const serving = this.#served < maxConnections;
     if (serving) this.#served++;
@@ -260,6 +276,7 @@ export class ConnectionPool {
     socket.on("data", (chunk: Buffer) => connection.receive(chunk));
     socket.on("drain", () => {
       output.flush();
+      connection.drained();
       if (connection.state !== "closed" && output.unsent <= maxUnsentBytes) socket.resume();
     });
     connection.open();

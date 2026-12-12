@@ -1,3 +1,4 @@
+import { decodeStreamFrame, type StreamFrame } from "./forward-frames.ts";
 import {
   decodeDataBody,
   FrameDecoder,
@@ -19,6 +20,7 @@ export type ReadResult =
   | undefined;
 
 export interface ReaderOptions {
+  onStream?(frame: StreamFrame): boolean;
   /**
    * Called inside `next`, once per data frame, in stream order with the messages. Without it, data
    * frames are skipped. A data frame that does not decode is a protocol error.
@@ -62,6 +64,8 @@ export class MessageReader {
       if (result === undefined) return undefined;
       if ("error" in result) {
         const { error } = result;
+        if (error.kind === "stream_length")
+          return this.#fail({ kind: "protocol_error", problem: "invalid stream frame length" });
         return this.#fail(
           error.kind === "no_preamble"
             ? { kind: "no_preamble" }
@@ -73,6 +77,15 @@ export class MessageReader {
                     : `a frame of ${error.length} bytes is over the limit of ${error.limit} bytes`,
               },
         );
+      }
+      if (
+        result.frame.kind === frameKind.streamControl ||
+        result.frame.kind === frameKind.streamData
+      ) {
+        const frame = decodeStreamFrame(result.frame);
+        if (!frame || !this.#options.onStream?.(frame))
+          return this.#fail({ kind: "protocol_error", problem: "invalid stream frame" });
+        continue;
       }
       if (result.frame.kind === frameKind.data && this.#options.onData) {
         const data = decodeDataBody(result.frame.body);

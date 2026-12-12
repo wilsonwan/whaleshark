@@ -82,7 +82,11 @@ test("the export holds the major, the limits, the states and every example of ev
     maxPagesPerSession: 50,
     maxRequestIdLength: 64,
     maxForgeCommentLength: 65_503,
+    maxStreamControlBody: 2048,
+    maxStreamDataBody: 16388,
   });
+  expect(exported.streamFrames.map((bytes: number[]) => bytes[4])).toEqual([3, 4]);
+  expect(exported.streamFrames[1]).toEqual([0, 0, 0, 7, 4, 0, 0, 0, 1, 0, 255]);
   expect(exported.sessionStates).toEqual([...sessionStates]);
   expect(Object.keys(exported.messages).sort()).toEqual(Object.keys(messageExamples).sort());
   expect(Object.keys(exported.methods).sort()).toEqual(Object.keys(methodExamples).sort());

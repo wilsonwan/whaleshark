@@ -7,7 +7,12 @@ export const frameKind = {
   message: 0x01,
   /** A transfer number, then bytes of that transfer. See `encodeDataFrame`. */
   data: 0x02,
+  streamControl: 0x03,
+  streamData: 0x04,
 } as const;
+
+export const maxStreamControlBody = 2048;
+export const maxStreamDataBody = 4 + 16384;
 
 /** The most bytes a frame may declare after the peer's hello was accepted: 16 MiB. */
 export const maxFrameLength = 16 * 1024 * 1024;
@@ -86,6 +91,7 @@ export function decodeDataBody(
 /** Why a stream cannot be read any further. */
 export type StreamError =
   | { kind: "no_preamble" }
+  | { kind: "stream_length" }
   | { kind: "frame_length"; length: number; limit: number };
 
 /** What the decoder has next: a frame, a stream error, or nothing until more bytes arrive. */
@@ -183,6 +189,15 @@ export class FrameDecoder {
         }
         this.#frameLength = length;
         continue;
+      }
+      if (this.#bodyRead === 0) {
+        const kind = piece[this.#pieceOffset];
+        const size = this.#frameLength - 1;
+        if (
+          (kind === frameKind.streamControl && (size < 1 || size > maxStreamControlBody)) ||
+          (kind === frameKind.streamData && (size < 5 || size > maxStreamDataBody))
+        )
+          return this.#fail({ kind: "stream_length" });
       }
       if (this.#block === undefined) {
         this.#block = new Uint8Array(Math.min(blockLength, this.#frameLength - this.#bodyRead));

@@ -22,7 +22,7 @@ function connect() {
 describe("the dictation methods", () => {
   test("the server announces dictation in its hello", () => {
     const { sent } = connect();
-    expect(sent[0]).toMatchObject({ type: "hello", features: ["dictation"] });
+    expect(sent[0]).toMatchObject({ type: "hello", features: ["dictation", "portForwardStreams"] });
   });
 
   test("a subscriber gets the state, then each change as an event", () => {

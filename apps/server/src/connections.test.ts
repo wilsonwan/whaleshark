@@ -1,6 +1,12 @@
 import { EventEmitter } from "node:events";
 import type { Socket } from "node:net";
-import { encodeMessage, MessageReader, preamble, type Message } from "@whaleshark/protocol";
+import {
+  encodeStreamControl,
+  encodeMessage,
+  MessageReader,
+  preamble,
+  type Message,
+} from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
 import {
   ConnectionPool,
@@ -221,6 +227,29 @@ describe("held output", () => {
     expect(held.bytes).toBe(0);
   });
 
+  test("the last write completion wakes a stalled sender even without drain", () => {
+    const { output, socket, send, held } = fakeSocket();
+    const pending: number[] = [];
+    output.onProgress = () => pending.push(output.pending);
+    const bytes = new Uint8Array(256 * 1024);
+    output.write(bytes);
+    expect(output.pending).toBe(bytes.length);
+    output.flush();
+    socket.writableLength = 0;
+    expect(output.unsent).toBe(0);
+    expect(output.pending).toBe(bytes.length);
+    expect(held.bytes).toBe(bytes.length);
+    send();
+    expect(pending).toEqual([0]);
+    expect(held.bytes).toBe(0);
+    output.write(bytes);
+    output.flush();
+    output.discard();
+    send();
+    expect(output.pending).toBe(0);
+    expect(pending).toEqual([0]);
+  });
+
   test("the total limit is 256 MiB", () => {
     expect(maxTotalHeldBytes).toBe(256 * 1024 * 1024);
   });
@@ -235,7 +264,7 @@ class PoolSocket extends EventEmitter {
   writableLength = 0;
   writableNeedDrain = false;
   #callbacks: (() => void)[] = [];
-  #reader = new MessageReader();
+  #reader = new MessageReader({ onStream: () => true });
   received: Message[] = [];
 
   constructor() {
@@ -292,11 +321,11 @@ describe("the pool's total", () => {
       ...(maxHeldBytes === undefined ? {} : { maxHeldBytes }),
     });
     /** A client that has had its hello, with nothing left unsent. */
-    const connect = async () => {
+    const connect = async (features: string[] = []) => {
       const socket = new PoolSocket();
       pool.accept(socket as unknown as Socket);
       socket.receive(preamble);
-      socket.receive(encodeMessage(clientHello()));
+      socket.receive(encodeMessage({ ...clientHello(), features }));
       await settle();
       socket.send();
       return socket;
@@ -304,9 +333,43 @@ describe("the pool's total", () => {
     return { pool, directory, logs, connect };
   }
 
+  test("a refusal flood cuts just the sender at 128 KiB through write completion", async () => {
+    const { pool, logs, connect } = setupPool();
+    const other = await connect();
+    const socket = await connect(["portForwardStreams"]);
+    let bytes = 0;
+    let stream = 0;
+    const refuse = () => {
+      stream++;
+      const response = encodeStreamControl({ type: "result", stream, code: "not_found" });
+      socket.receive(encodeStreamControl({ type: "open", stream, port: 1, session: "absent" }));
+      bytes += response.length;
+    };
+    while (bytes < 65000) refuse();
+    await settle();
+    expect(pool.heldBytes).toBe(bytes);
+    socket.writableLength = 0;
+    while (
+      bytes +
+        encodeStreamControl({ type: "result", stream: stream + 1, code: "not_found" }).length <=
+      131072
+    )
+      refuse();
+    expect(pool.heldBytes).toBe(bytes);
+    expect(socket.destroyed).toBe(false);
+    refuse();
+    expect(socket.destroyed).toBe(true);
+    expect(pool.heldBytes).toBe(0);
+    expect(logs).toEqual(["Closed a connection: stream control output exceeded its limit"]);
+    other.receive(ping(4));
+    await settle();
+    expect(other.received.at(-1)).toMatchObject({ type: "reply", id: 4 });
+    pool.stop();
+  });
+
   test("an event sent to many connections is held once, and goes when the last has sent it", async () => {
     const { pool, directory, logs, connect } = setupPool(64 * 1024);
-    const sockets = await Promise.all(Array.from({ length: 200 }, connect));
+    const sockets = await Promise.all(Array.from({ length: 200 }, () => connect()));
     let id = 1;
     const cursor = { epoch: directory.epoch, seq: directory.seq };
     for (const socket of sockets)
