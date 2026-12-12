@@ -33,11 +33,12 @@ export async function temporaryFolder(): Promise<{ path: string; remove: () => P
 }
 
 export class FakeChild extends EventEmitter {
-  readonly stdout = new EventEmitter();
-  readonly stderr = new EventEmitter();
+  readonly stdout = Object.assign(new EventEmitter(), { destroy: () => {} });
+  readonly stderr = Object.assign(new EventEmitter(), { destroy: () => {} });
   readonly written: Buffer[] = [];
   readonly stdin = Object.assign(new EventEmitter(), {
     destroyed: false,
+    end: (script: string) => this.written.push(Buffer.from(script)),
     write: (bytes: Uint8Array) => {
       this.written.push(Buffer.from(bytes));
       return true;

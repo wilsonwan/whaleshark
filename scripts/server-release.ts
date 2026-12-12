@@ -78,7 +78,7 @@ function findReleaseFiles(folders: readonly string[]): Record<BundleArch, FoundF
   return { x64, arm64 };
 }
 
-function describeFile(file: FoundFile): { name: string; size: number; sha256: string } {
+export function describeFile(file: FoundFile): { name: string; size: number; sha256: string } {
   const fd = openSync(
     join(file.folder, file.name),
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
