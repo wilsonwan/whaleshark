@@ -1,3 +1,4 @@
+import { dialog } from "../apps/server/src/pi-rpc.ts";
 import { PiCheckLog, dummyValue, exercisePiTools, piCheckFailure } from "./pi-tools-check.ts";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
@@ -77,9 +78,14 @@ export function comparePiFiles(
 }
 
 export function piHistory(files: string[], out: Out) {
+  let sawDialog = false;
   const ids = new Set<string>();
   const counts = new Map<string, number>();
   for (const { message } of readRawLog(files).messages) {
+    if (dialog(message)) {
+      sawDialog = true;
+      continue;
+    }
     if (
       message.type === "response" &&
       message.command === "get_state" &&
@@ -94,6 +100,7 @@ export function piHistory(files: string[], out: Out) {
     }
   }
   out(`Pi history IDs ${[...ids].join(", ") || "none"}`);
+  out(sawDialog ? "Received a Pi extension dialog" : "No Pi extension dialog received");
   if (!counts.size) out("No dropped records or tools");
   for (const [name, count] of counts) out(`Dropped ${name} × ${count}`);
 }

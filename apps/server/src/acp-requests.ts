@@ -1,0 +1,348 @@
+import type {
+  CreateElicitationResponse,
+  RequestPermissionResponse,
+} from "@agentclientprotocol/sdk";
+import {
+  approvalSchema,
+  maxChoiceLabelLength,
+  maxChoices,
+  maxItemBytes,
+  maxRequestIdLength,
+  maxRequestTitleLength,
+  type Answer,
+  type Approval,
+  type RequestDetails,
+} from "@whaleshark/protocol";
+import type { AdapterEvent } from "./adapter.ts";
+import { readId } from "./acp-answers.ts";
+import { formOf, formResponse, markedSecret, sensitive, type Field } from "./acp-forms.ts";
+import { AcpMapping, toolId } from "./acp-mapping.ts";
+import type { RpcId } from "./acp-stream.ts";
+import { acpTexts, markedText } from "./acp-texts.ts";
+import { isObject, type Fields } from "./acp-updates.ts";
+import { cutString, fitContent, jsonBytes } from "./item-size.ts";
+import { maxOpenRequests } from "./requests.ts";
+
+const cancelled = { outcome: { outcome: "cancelled" } } as const;
+const cancel = { action: "cancel" } as const;
+const selected = (optionId: string) => ({ outcome: { outcome: "selected", optionId } }) as const;
+const ordinaryKinds = new Set(["execute", "edit", "read", "delete", "move", "search", "fetch"]);
+const trustName = (value: unknown) =>
+  typeof value === "string" &&
+  /^(?:trust(?:workspace|folder|project|directory)?|(?:workspace|folder|project|directory)trust)$/iu.test(
+    value.replace(/[ _-]/gu, ""),
+  );
+
+const kinds = new Set(["allow_once", "reject_once", "allow_always", "reject_always"]);
+
+function usable(options: unknown[]) {
+  const uses = new Map<string, number>();
+  for (const option of options) {
+    const id = isObject(option) && readId(option.optionId);
+    if (id) uses.set(id, (uses.get(id) ?? 0) + 1);
+  }
+  return options.flatMap((option) => {
+    if (!isObject(option)) return [];
+    const { kind, name, optionId } = option;
+    if (
+      typeof kind !== "string" ||
+      !kinds.has(kind) ||
+      typeof name !== "string" ||
+      typeof optionId !== "string" ||
+      uses.get(optionId) !== 1
+    )
+      return [];
+    return [
+      { optionId, name, kind, allows: kind.startsWith("allow"), always: kind.endsWith("always") },
+    ];
+  });
+}
+
+function choicesOf(options: ReturnType<typeof usable>) {
+  const first = (allows: boolean) =>
+    options.find((o) => o.allows === allows && !o.always) ??
+    options.find((o) => o.allows === allows);
+  const allow = first(true);
+  const deny = first(false);
+  if (!allow || !deny) return;
+  const kept = new Set([allow, deny]);
+  for (const option of options) {
+    if (kept.size === maxChoices) break;
+    if (!option.always) kept.add(option);
+  }
+  const labels = new Set<string>();
+  const choices: Approval["choices"] = [];
+  const ids: string[] = [];
+  for (const option of options) {
+    if (!kept.has(option)) continue;
+    const { name, allows, always, optionId } = option;
+    const warning = always ? " (the agent will remember this)" : "";
+    const effect = allows ? "Allow" : "Deny";
+    const text = markedText(name);
+    let label = "";
+    for (let n = 1; ; n++) {
+      const suffix = (n === 1 ? "" : ` (${n})`) + warning;
+      label =
+        cutString(text ? `${effect} — ${text}` : effect, maxChoiceLabelLength - suffix.length) +
+        suffix;
+      if (!labels.has(label)) break;
+    }
+    labels.add(label);
+    choices.push({ id: String(ids.length), label, allows });
+    ids.push(optionId);
+  }
+  return { choices, ids };
+}
+
+type Pending = { key: string } & (
+  | {
+      kind: "approval";
+      ids: string[];
+      allows: boolean[];
+      tool: string;
+      version: number;
+      childSession?: string;
+      trust: boolean;
+      opening: boolean;
+      grant?: number;
+      resolve: (reply: RequestPermissionResponse) => void;
+    }
+  | {
+      kind: "question";
+      fields: Field[];
+      resolve: (reply: CreateElicitationResponse) => void;
+    }
+);
+
+interface Sink {
+  name: string;
+  report(event: AdapterEvent): void;
+  log(line: string): void;
+  overflow(): void;
+  verified(): boolean;
+}
+
+export class AcpRequests {
+  readonly #pending = new Map<RpcId, Pending>();
+  readonly #children = new Set<string>();
+  readonly #sink: Sink;
+  readonly #mapping: AcpMapping;
+  #next = 0;
+
+  constructor(sink: Sink, mapping: AcpMapping) {
+    this.#sink = sink;
+    this.#mapping = mapping;
+  }
+
+  child(id: unknown) {
+    const child = readId(id);
+    if (this.#children.size < 64 && child) this.#children.add(child);
+  }
+
+  hasChild(id: string) {
+    return this.#children.has(id);
+  }
+
+  #unshown() {
+    const text = acpTexts.unshown(this.#sink.name);
+    this.#sink.log(text);
+    this.#mapping.notice(text);
+  }
+
+  permission(id: RpcId, params: Fields, child: boolean, opening: boolean, advance: boolean) {
+    const { toolCall, options } = params;
+    if (!isObject(toolCall) || !toolId(toolCall.toolCallId) || !Array.isArray(options))
+      return cancelled;
+    const tool = toolCall.toolCallId;
+    const merged = this.#mapping.permission(toolCall, child, params.sessionId);
+    if (!merged) return cancelled;
+    const { call, subject, meta } = merged;
+    const requestMeta = isObject(params._meta) ? params._meta : {};
+    const kinds = [meta.kind, meta.type, requestMeta.kind, requestMeta.type].filter(
+      (value) => value !== undefined,
+    );
+    const ordinary =
+      call.kind !== null &&
+      ordinaryKinds.has(call.kind) &&
+      kinds.every((value) => value === call.kind);
+    const trust =
+      [call.name, ...kinds].some(trustName) ||
+      (!ordinary &&
+        /^trust (?:this |the )?(?:folder|workspace|project|directory)\??$/iu.test(
+          call.title.trim(),
+        ));
+    if (opening && (!trust || (call.kind !== null && call.kind !== "other"))) return cancelled;
+    if (
+      markedSecret(params) ||
+      markedSecret(meta) ||
+      markedSecret(toolCall) ||
+      (!ordinary && [call.name, call.title, call.input.json].some(sensitive))
+    )
+      return cancelled;
+    if (!subject) {
+      this.#unshown();
+      return cancelled;
+    }
+    const eligible = usable(options);
+    if (advance && ordinary && !trust) {
+      const allow = eligible.find((option) => option.kind === "allow_once");
+      if (allow) return selected(allow.optionId);
+      this.#sink.log("asked for a permission with no allow-once option");
+      this.#mapping.notice(acpTexts.permissionNotGranted(this.#sink.name));
+      const deny = eligible.find((option) => option.kind === "reject_once");
+      if (!deny) return cancelled;
+      if (!child) {
+        this.#mapping.notePermission(tool, toolCall);
+        this.#mapping.deny(tool);
+      }
+      return selected(deny.optionId);
+    }
+    const choices = choicesOf(eligible);
+    const title = cutString(markedText(call.title) || "Run a tool", maxRequestTitleLength);
+    const parsed = approvalSchema.safeParse({
+      kind: "approval",
+      title,
+      subject,
+      reason: child ? "From a subagent." : null,
+      choices: choices?.choices,
+    });
+    if (!parsed.success || !choices) {
+      this.#unshown();
+      return cancelled;
+    }
+    const childSession = child ? readId(params.sessionId) : undefined;
+    const version = this.#mapping.notePermission(tool, toolCall, childSession, trust);
+    if (version === undefined) {
+      this.#unshown();
+      return cancelled;
+    }
+    return new Promise<RequestPermissionResponse>((resolve) => {
+      this.#hold(
+        id,
+        {
+          key: this.#key(),
+          kind: "approval",
+          tool,
+          version,
+          childSession,
+          trust,
+          opening,
+          ids: choices.ids,
+          allows: choices.choices.map((choice) => choice.allows),
+          resolve,
+        },
+        parsed.data,
+      );
+    });
+  }
+
+  question(id: RpcId, params: Fields) {
+    const form = formOf(params);
+    if (!form) {
+      this.#unshown();
+      return cancel;
+    }
+    return new Promise<CreateElicitationResponse>((resolve) => {
+      this.#hold(
+        id,
+        { key: this.#key(), kind: "question", fields: form.fields, resolve },
+        form.details,
+      );
+    });
+  }
+
+  #key() {
+    return `acp/request/${++this.#next}`;
+  }
+
+  #hold(id: RpcId, pending: Pending, details: RequestDetails) {
+    if (this.#pending.size >= maxOpenRequests || jsonBytes({ id, pending }) > maxItemBytes) {
+      this.#cancel(pending);
+      this.#sink.overflow();
+      return;
+    }
+    const { content } = fitContent({
+      kind: "request",
+      request: "x".repeat(maxRequestIdLength),
+      outcome: "open",
+      details,
+    });
+    if (
+      content.kind !== "request" ||
+      (content.details.kind === "approval" &&
+        content.details.subject.kind === "edit" &&
+        content.details.subject.changesOmitted)
+    ) {
+      this.#cancel(pending);
+      this.#unshown();
+      return;
+    }
+    this.#pending.set(id, pending);
+    this.#sink.report({
+      type: "request",
+      key: pending.key,
+      details: content.details,
+      ...(pending.kind === "question" && { personOnly: true }),
+    });
+  }
+
+  answer(key: string, answer: Answer) {
+    for (const [id, pending] of this.#pending) {
+      if (pending.key !== key) continue;
+      if (pending.kind === "approval" && answer.kind === "approval") {
+        if (pending.grant !== undefined) return;
+        const index = Number(answer.choice);
+        const option = pending.ids[index];
+        if (!option || String(index) !== answer.choice) return;
+        const allows = pending.allows[index];
+        if (!this.#mapping.current(pending.tool, pending.version, pending.childSession)) {
+          this.#pending.delete(id);
+          this.#cancel(pending);
+          return;
+        }
+        if (!allows && !pending.trust && !pending.childSession) this.#mapping.deny(pending.tool);
+        if (allows && !pending.opening && !this.#sink.verified()) {
+          pending.grant = index;
+          return;
+        }
+        pending.resolve(selected(option));
+      } else if (pending.kind === "question" && answer.kind === "question") {
+        const response = formResponse(pending.fields, answer.answers);
+        if (!response) return;
+        pending.resolve(response);
+      } else return;
+      this.#pending.delete(id);
+      return;
+    }
+  }
+
+  verified() {
+    for (const [id, pending] of this.#pending) {
+      if (pending.kind === "approval" && pending.grant !== undefined) {
+        this.#pending.delete(id);
+        if (this.#mapping.current(pending.tool, pending.version, pending.childSession))
+          pending.resolve(selected(pending.ids[pending.grant]!));
+        else this.#cancel(pending);
+      }
+    }
+  }
+
+  #cancel(pending: Pending) {
+    if (pending.kind === "approval") pending.resolve(cancelled);
+    else pending.resolve(cancel);
+  }
+
+  withdraw(id: RpcId) {
+    const pending = this.#pending.get(id);
+    if (!pending) return;
+    this.#pending.delete(id);
+    this.#cancel(pending);
+    this.#sink.report({ type: "request-withdrawn", key: pending.key });
+  }
+
+  end() {
+    this.#children.clear();
+    for (const pending of this.#pending.values()) this.#cancel(pending);
+    this.#pending.clear();
+  }
+}

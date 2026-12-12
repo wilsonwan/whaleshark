@@ -1,4 +1,4 @@
-import type { FileChange, Tool } from "@whaleshark/protocol";
+import type { FileChange, PermissionMode, Tool } from "@whaleshark/protocol";
 import type { ProgramRunOptions, Version } from "./agent-versions.ts";
 
 /**
@@ -69,4 +69,12 @@ export interface AcpHooks {
    * runs a command. Absent: the agent's mode is left as it starts.
    */
   readonly fullAccessBase?: string;
+  readonly modes?: Partial<Record<PermissionMode, string>>;
+  readonly modeAllowed?: (mode: PermissionMode, configOptions: readonly unknown[]) => boolean;
+  readonly untrusted?:
+    | "refuse"
+    | {
+        args: readonly string[];
+        settings: Readonly<Record<string, unknown>>;
+      };
 }

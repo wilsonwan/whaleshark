@@ -14,6 +14,7 @@ import {
   start,
   connect,
   startSession,
+  timeline,
   turn,
   entityData,
   stop,
@@ -168,6 +169,12 @@ test.each(["normal", "long", "empty", "failure", "dialog", "hang", "unpriced"])(
       expect((await entityData(client, "session", session)).title).toBe(original);
     }
     expect(await turn(client, session, "another")).toBe("done");
+    if (answer === "dialog") {
+      const { models } = await client.client.call("agents.models", { agent: "pi" });
+      expect(models.length).toBeGreaterThan(0);
+      expect(existsSync(join(home, "listing-cancelled"))).toBe(true);
+      expect((await timeline(client, session)).some((item) => item.kind === "request")).toBe(false);
+    }
     await stop(server);
     expect(server.stderr()).not.toMatch(/Describe the meeting|Fix the build/);
     expect(readdirSync(join(home, "pi-sessions"))).toHaveLength(1);

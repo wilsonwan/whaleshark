@@ -92,26 +92,31 @@ function offered(option: Record<string, unknown>): Record<string, unknown>[] {
  * It never chooses a mode or a value that names plan mode.
  */
 export function chooseMode(answer: unknown, base: string): ModeChoice | undefined {
-  if (!isRecord(answer)) return undefined;
+  if (!isRecord(answer) || !readId(base)) return undefined;
+  let choice: ModeChoice | undefined;
   if (Array.isArray(answer.configOptions)) {
     for (const option of answer.configOptions) {
       if (!isRecord(option) || option.type !== "select" || option.category !== "mode") continue;
       const configId = readId(option.id);
-      const entry = offered(option).find((candidate) => candidate.value === base);
-      if (configId === undefined || entry === undefined || namesPlanMode(base, entry.name))
-        continue;
-      return {
-        target: { type: "config", configId, value: base },
-        current: option.currentValue === base,
-      };
+      for (const entry of offered(option)) {
+        if (entry.value !== base) continue;
+        if (choice || namesPlanMode(base, entry.name)) return undefined;
+        if (configId)
+          choice = {
+            target: { type: "config", configId, value: base },
+            current: option.currentValue === base,
+          };
+      }
     }
   }
   const modes = answer.modes;
   if (isRecord(modes) && Array.isArray(modes.availableModes)) {
-    const entry = modes.availableModes.find((mode) => isRecord(mode) && mode.id === base);
-    if (isRecord(entry) && !namesPlanMode(base, entry.name)) {
-      return { target: { type: "mode", modeId: base }, current: modes.currentModeId === base };
-    }
+    const matches = modes.availableModes.filter((mode) => isRecord(mode) && mode.id === base);
+    const [entry] = matches;
+    if (matches.length > 1 || (isRecord(entry) && namesPlanMode(base, entry.name)))
+      return undefined;
+    if (entry)
+      choice ??= { target: { type: "mode", modeId: base }, current: modes.currentModeId === base };
   }
-  return undefined;
+  return choice;
 }
