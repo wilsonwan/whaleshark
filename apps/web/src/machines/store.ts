@@ -8,6 +8,7 @@ export interface MachinesState {
 }
 
 export interface MachinesStore {
+  sample?: boolean;
   desktop: DesktopMachines;
   get(): MachinesState;
   subscribe(listener: () => void): () => void;
@@ -19,9 +20,9 @@ export function createMachinesStore(desktop: DesktopMachines): MachinesStore {
   const listeners = new Set<() => void>();
   const set = (change: Partial<MachinesState>) => {
     if (change.machines) {
-      const saved = new Set(change.machines.map((machine) => machine.id));
-      for (const { id } of state.machines) {
-        if (!saved.has(id)) forgetMachineDrafts(id);
+      for (const { id, route, active } of state.machines) {
+        const next = change.machines.find((row) => row.id === id);
+        if (!next || route !== next.route || (active && !next.active)) forgetMachineDrafts(id);
       }
     }
     state = { ...state, ...change };

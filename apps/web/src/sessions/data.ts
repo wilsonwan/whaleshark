@@ -64,6 +64,10 @@ export type SettingsChange =
   | { defaultPermissionMode?: PermissionMode; defaultProjectTrust: ProjectTrust };
 
 export interface ArchivedList {
+  next?: import("./archived").ArchivedPlace | null;
+  incomplete?: readonly string[];
+  searchFailure?: string;
+  searchRevision?: number;
   /** Newest archived first: the pages loaded since the last reset, with no gap between them. */
   sessions: readonly Session[];
   /** Whether a page has been loaded since the last reset. */
@@ -86,7 +90,19 @@ export const noArchived: ArchivedList = {
   failure: null,
 };
 
+export interface SourceMachine {
+  id: string;
+  name: string;
+  kind: "local" | "ssh";
+  active: boolean;
+  connection: ConnectionStatus;
+  settings: MachineSettings | null;
+  archivedCount: number | null;
+}
+
 export interface SourceState {
+  machines: readonly SourceMachine[];
+  filter?: string | null;
   projects: readonly Project[];
   /** Every session that is not archived, and the archived sessions the source holds. */
   sessions: readonly Session[];
@@ -99,6 +115,8 @@ export interface SourceState {
 
 /** A change, as whole entities. */
 export interface SourceChange {
+  machines?: readonly SourceMachine[];
+  retired?: readonly string[];
   /** Projects added or changed. */
   projects: readonly Project[];
   /** Sessions added or changed. */
@@ -178,13 +196,16 @@ export type SetupEvent = Extract<
   { name: "agents.setupChanged" | "agents.setupOutput" }
 >;
 export type SetupSnapshot = Result<"agents.setupRuns">["runs"];
-export interface SetupSource {
-  setupStart: (params: Params<"agents.setupStart">) => Promise<Outcome<SetupRun>>;
-  setupInput: (params: Params<"agents.setupInput">) => Promise<Outcome<void>>;
-  setupStop: (params: Params<"agents.setupStop">) => Promise<Outcome<void>>;
+type Scope = [] | [machine: string];
+export interface SetupSource<T extends Scope = []> {
+  setupStart: (...args: [...T, params: Params<"agents.setupStart">]) => Promise<Outcome<SetupRun>>;
+  setupInput: (...args: [...T, params: Params<"agents.setupInput">]) => Promise<Outcome<void>>;
+  setupStop: (...args: [...T, params: Params<"agents.setupStop">]) => Promise<Outcome<void>>;
   /** Called on receipt of the snapshot, before the source resolves the returned promise. */
-  setupRuns: (receive?: (runs: SetupSnapshot) => void) => Promise<Outcome<SetupSnapshot>>;
-  subscribeSetup: (listener: (event: SetupEvent) => void) => () => void;
+  setupRuns: (
+    ...args: [...T, receive?: (runs: SetupSnapshot) => void]
+  ) => Promise<Outcome<SetupSnapshot>>;
+  subscribeSetup: (...args: [...T, listener: (event: SetupEvent) => void]) => () => void;
 }
 
 export interface Agent {
@@ -259,13 +280,16 @@ export type StartOutcome =
   | { outcome: "not-started"; failure: Failure }
   | { outcome: "not-sent"; session: string; copied?: Copied; failure: Failure };
 
-export interface SessionSource extends SetupSource {
-  getClones: () => CloneSnapshot;
-  subscribeClones: (listener: () => void) => () => void;
-  retryClones: () => void;
-  startClone(input: CloneInput): Promise<Outcome<string>>;
-  cancelClone(id: string): Promise<Outcome<void>>;
-  dismissClone(id: string): void;
+export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
+  forMachine?: (id: string) => SessionSource;
+  routeKey?: string;
+  close?: () => void;
+  getClones: (...args: T) => CloneSnapshot;
+  subscribeClones: (...args: [...T, listener: () => void]) => () => void;
+  retryClones: (...args: T) => void;
+  startClone: (...args: [...T, input: CloneInput]) => Promise<Outcome<string>>;
+  cancelClone: (...args: [...T, id: string]) => Promise<Outcome<void>>;
+  dismissClone: (...args: [...T, id: string]) => void;
 
   listBases: (project: string) => Promise<Outcome<Bases>>;
   setWorktreeSettings: (
@@ -273,9 +297,9 @@ export interface SessionSource extends SetupSource {
     change: Partial<WorktreeDefaults>,
   ) => Promise<Outcome<void>>;
   worktreeDetails: (session: string) => Promise<Outcome<WorktreeDetails>>;
-  cleanupPlan: (signal?: AbortSignal) => Promise<Outcome<CleanupPlan>>;
+  cleanupPlan: (...args: [...T, signal?: AbortSignal]) => Promise<Outcome<CleanupPlan>>;
   cleanUp: (
-    selection: Params<"worktrees.cleanUp">,
+    ...args: [...T, selection: Params<"worktrees.cleanUp">]
   ) => Promise<Outcome<Result<"worktrees.cleanUp">>>;
   checkWorktree: (session: string) => Promise<Outcome<WorktreeCheck>>;
   removeWorktree: (
@@ -295,7 +319,7 @@ export interface SessionSource extends SetupSource {
     listener: (notification: Notification, first: boolean) => void,
   ): () => void;
   /** Asks for a connection attempt now. */
-  retryConnection: () => void;
+  retryConnection: (...args: T) => void;
 
   /*
     The row actions. None changes the source's sessions itself: the change reaches the UI
@@ -320,7 +344,7 @@ export interface SessionSource extends SetupSource {
   markSeen: (id: string) => Promise<Outcome<void>>;
 
   /** Loads the drawer's next page, or its first after a reset. Does nothing while one loads. */
-  loadArchived: () => void;
+  loadArchived: (retryFailed?: boolean) => void;
   /**
     Up to 10 archived sessions whose title or project's name holds every word of the text,
     newest archived first. The source then holds them as it holds retained sessions, until the
@@ -338,7 +362,9 @@ export interface SessionSource extends SetupSource {
 
   listCommands: (session: string) => Promise<Outcome<SessionsCommandsResult>>;
   findFiles: (target: GitTarget, query: string) => Promise<Outcome<FilesFindResult>>;
-  upload: (name: string, bytes: Uint8Array, signal: AbortSignal) => Promise<Outcome<Attachment>>;
+  upload: (
+    ...args: [...T, name: string, bytes: Uint8Array, signal: AbortSignal]
+  ) => Promise<Outcome<Attachment>>;
   send: (
     session: string,
     text: string,
@@ -349,7 +375,7 @@ export interface SessionSource extends SetupSource {
   queue: (session: string) => Promise<Outcome<readonly QueueEntry[]>>;
   unqueue: (session: string, entry: string) => Promise<Outcome<void>>;
   /** The agent's models, in the agent's order. */
-  listModels: (agent: string) => Promise<Outcome<readonly Model[]>>;
+  listModels: (...args: [...T, agent: string]) => Promise<Outcome<readonly Model[]>>;
   /**
     Switches the session's model and thinking level together. Resolves once the source has
     switched; the new values reach the UI through a change.
@@ -390,21 +416,21 @@ export interface SessionSource extends SetupSource {
     reaches the UI through a change, as every change does.
   */
   /** Lists the folders inside a folder of the server's machine, for the folder browser. */
-  listFolder: (params: ListFolderParams) => Promise<Outcome<FolderListing>>;
+  listFolder: (...args: [...T, params: ListFolderParams]) => Promise<Outcome<FolderListing>>;
   /** Adds a folder as a project. */
-  addProject: (path: string) => Promise<Outcome<Project>>;
+  addProject: (...args: [...T, path: string]) => Promise<Outcome<Project>>;
   /** Changes a project's name. */
   renameProject: (id: string, name: string) => Promise<Outcome<void>>;
   setProjectTrust: (id: string, trust: ProjectTrust) => Promise<Outcome<void>>;
 
   /** Changes the machine's default settings. The new values reach the UI through a change. */
-  updateSettings: (change: SettingsChange) => Promise<Outcome<void>>;
+  updateSettings: (...args: [...T, change: SettingsChange]) => Promise<Outcome<void>>;
 
   /*
     The session start actions. Neither changes the source's sessions itself: the new session
     reaches the UI through a change, as every change does.
   */
-  listAgents: (fresh?: boolean) => Promise<Outcome<readonly Agent[]>>;
+  listAgents: (...args: [...T, fresh?: boolean]) => Promise<Outcome<readonly Agent[]>>;
   startSession: (request: StartRequest) => Promise<StartOutcome>;
 }
 

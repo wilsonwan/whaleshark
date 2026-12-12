@@ -459,7 +459,11 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("user"),
     from: sessionAttributionSchema.optional(),
-    automatic: z.literal("limit-reset").optional(),
+    automatic: z.enum(["limit-reset", "schedule"]).optional(),
+    automaticId: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{1,64}$/)
+      .optional(),
     text: z.string(),
     /** Present only when the message has at least one. */
     attachments: messageAttachmentsSchema.optional(),

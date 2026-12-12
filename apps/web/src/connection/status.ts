@@ -137,3 +137,60 @@ export const toneDot: Record<ConnectionTone, string> = {
 export function sideToUpdate(serverProtocol: number, appProtocol: number): "server" | "app" {
   return serverProtocol < appProtocol ? "server" : "app";
 }
+
+export function directorySummary(machine: import("../sessions/data").SourceMachine): Summary {
+  if (!machine.active) return { text: "Not connected", tone: "off" };
+  const status = machine.connection;
+  if (status.source === "sample") return { text: "Connected", tone: "connected" };
+  if (status.state.state === "connected") {
+    if (status.tooOld) return { text: "Server needs an update", tone: "failed" };
+    if (!status.live) return { text: "Syncing", tone: "trying" };
+  }
+  if (status.state.state === "needs-person") return { text: "Needs you", tone: "failed" };
+  return stateSummary(status.state);
+}
+
+export function machineDescription(machine: import("../sessions/data").SourceMachine) {
+  const summary = directorySummary(machine);
+  return (
+    "On " +
+    machine.name +
+    ", " +
+    summary.text +
+    (summary.tone === "connected" ? "" : ", last known")
+  );
+}
+
+const severity = [
+  "needs-person",
+  "incompatible",
+  "unavailable",
+  "not-installed",
+  "not-running",
+  "connecting",
+  "connected",
+];
+export function allSummary(machines: readonly import("../sessions/data").SourceMachine[]): Summary {
+  let worst = severity.length;
+  let summary: Summary = { text: "Not connected", tone: "off" };
+  for (const machine of machines) {
+    if (!machine.active) continue;
+    const status = machine.connection;
+    const state =
+      status.source === "sample"
+        ? "connected"
+        : status.state.state !== "connected"
+          ? status.state.state
+          : status.tooOld
+            ? "not-installed"
+            : !status.live
+              ? "connecting"
+              : "connected";
+    const rank = severity.indexOf(state);
+    if (rank < worst) {
+      worst = rank;
+      summary = directorySummary(machine);
+    }
+  }
+  return summary;
+}

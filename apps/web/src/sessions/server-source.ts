@@ -1,3 +1,4 @@
+import type { FollowSlots } from "./follow-slots";
 import { noMachine } from "../desktop/server";
 import { serverClones } from "./server-clones";
 import type {
@@ -72,11 +73,6 @@ import {
 import { machineSettingsError, projectSettingsError, startFailure } from "./worktree-actions";
 import { requestDetails, timelineItem } from "./server-items";
 
-/*
-  The source the desktop app uses. It keeps what it holds while the connection is down, and starts
-  over when the chosen machine changes.
-*/
-
 export const requestMissingText = "The details of this request could not be found.";
 
 export const requestUnshowableText = "This request needs a newer version of the app.";
@@ -131,9 +127,10 @@ const agentStates: Readonly<Record<string, AgentState>> = {
   unknown: "unknown",
 };
 
-function sessionOf({ id, data }: SessionEntity, agentName: string): Session {
+function sessionOf({ id, data }: SessionEntity, agentName: string, machine: string): Session {
   const fields = {
     id,
+    machine,
     project: data.project,
     ...(data.startedBy !== undefined && { startedBy: data.startedBy }),
     agent: data.agent,
@@ -226,6 +223,7 @@ function cutQuery(text: string): string {
 }
 
 interface Follow {
+  release?: () => void;
   listeners: Set<TimelineListener>;
   cursor: Cursor | undefined;
   generation: number;
@@ -241,10 +239,15 @@ interface Follow {
 
 const sameCursor = (a: Cursor, b: Cursor | undefined) => a.epoch === b?.epoch && a.seq === b.seq;
 
-export function createServerSource(server: DesktopServer, localServer = true): ServerSource {
+export function createServerSource(
+  server: DesktopServer,
+  localServer = true,
+  slots?: FollowSlots,
+  owner = "local",
+): ServerSource {
   let closed = false;
   let state: ServerState = localServer
-    ? { state: "connecting", socket: "", machine: "local" }
+    ? { state: "connecting", socket: "", machine: owner }
     : noMachine;
   let machine: string | undefined;
   /** The connection the source subscribed on, while the state is connected. */
@@ -371,11 +374,12 @@ export function createServerSource(server: DesktopServer, localServer = true): S
     versions.set(entity.id, { epoch, seq: entity.seq });
     touch(entity.id);
     awaited = awaited.filter((id) => id !== entity.id);
-    const session = sessionOf(entity, nameOf(entity.data.agent));
+    const session = sessionOf(entity, nameOf(entity.data.agent), state.machine ?? "local");
     const before = sessions.get(session.id);
+    if (JSON.stringify(before) === JSON.stringify(session)) return undefined;
     sessions.set(session.id, session);
     if (before?.request && before.request.id !== session.request?.id) details.delete(session.id);
-    return JSON.stringify(before) === JSON.stringify(session) ? undefined : session;
+    return session;
   }
 
   function holdAll(entities: readonly SessionEntity[], epoch: string): Session[] {
@@ -395,10 +399,17 @@ export function createServerSource(server: DesktopServer, localServer = true): S
         const { name, path } = entity.data;
         // Only the fields the UI knows are kept.
         if (typeof name !== "string" || typeof path !== "string") continue;
-        const project = { id: entity.id, name, path, trust: entity.data.trust ?? null };
+        const project = {
+          machine: state.machine ?? "local",
+          id: entity.id,
+          name,
+          path,
+          trust: entity.data.trust ?? null,
+        };
         const before = projects.get(project.id);
+        if (JSON.stringify(before) === JSON.stringify(project)) continue;
         projects.set(project.id, project);
-        if (JSON.stringify(before) !== JSON.stringify(project)) changedProjects.push(project);
+        changedProjects.push(project);
       } else if (entity.kind === "session") {
         const session = hold(entity, epoch);
         if (session) changedSessions.push(session);
@@ -474,6 +485,7 @@ export function createServerSource(server: DesktopServer, localServer = true): S
     const shown = drawerSessions(sessions.values(), end);
     const list = keepIdentity(archived, {
       sessions: shown,
+      next: end,
       loaded: end !== undefined,
       more: end !== null,
       full: end !== null && isFull(shown),
@@ -499,6 +511,7 @@ export function createServerSource(server: DesktopServer, localServer = true): S
       full.archived === undefined;
     if (!first && (empty || data === undefined)) return;
     data = {
+      machines: [],
       projects: [...projects.values()],
       sessions: [...sessions.values()],
       settings,
@@ -517,13 +530,17 @@ export function createServerSource(server: DesktopServer, localServer = true): S
 
   function followTimeline(session: string, follow: Follow) {
     clearTimeout(follow.retryTimer);
-    if (connection === undefined) return;
+    if (connection === undefined || closed) return;
     const generation = ++follow.generation;
     const on = connection;
     follow.subscribing = true;
     follow.held = [];
     const { cursor } = follow;
-    void ask("timeline.subscribe", cursor ? { session, cursor } : { session }).then((outcome) => {
+    follow.release?.();
+    const params = cursor ? { session, cursor } : { session };
+    const reply = slots?.start(() => server.request("timeline.subscribe", params));
+    follow.release = reply?.cancel;
+    void (reply ? reply.result : ask("timeline.subscribe", params)).then((outcome) => {
       if (follows.get(session) !== follow || generation !== follow.generation) return;
       follow.subscribing = false;
       const pending = follow.held;
@@ -571,6 +588,7 @@ export function createServerSource(server: DesktopServer, localServer = true): S
 
   function stopFollowing(follow: Follow) {
     follow.generation++;
+    follow.release?.();
     follow.subscribing = false;
     follow.held = [];
     clearTimeout(follow.retryTimer);
@@ -612,6 +630,14 @@ export function createServerSource(server: DesktopServer, localServer = true): S
 
   function applyState(next: ServerState) {
     if (closed) return;
+    if (
+      slots &&
+      connection !== undefined &&
+      (next.state !== "connected" || next.connection !== connection)
+    ) {
+      for (const lose of unanswered) lose();
+      for (const follow of follows.values()) follow.seen = undefined;
+    }
     if (machine !== undefined && next.machine !== machine) startOver();
     if (machine === next.machine && state.socket !== next.socket) {
       clones.disconnect(true);
@@ -1215,6 +1241,12 @@ export function createServerSource(server: DesktopServer, localServer = true): S
     },
     close() {
       closed = true;
+      connection = undefined;
+      live = false;
+      status = currentStatus();
+      for (const lose of unanswered) lose();
+      unanswered.clear();
+      setupListeners.clear();
       clones.close();
       notifications.pause(true);
       stopStates();
@@ -1403,7 +1435,7 @@ export function createServerSource(server: DesktopServer, localServer = true): S
       if (invalid) return Promise.resolve({ ok: false, failure: invalid });
       return call("projects.add", { path }, (result) => {
         const { id, name, path: real, trust } = result.project;
-        return { id, name, path: real, trust: trust ?? null };
+        return { machine: state.machine ?? "local", id, name, path: real, trust: trust ?? null };
       });
     },
     renameProject: (id, name) => {

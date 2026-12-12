@@ -379,6 +379,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   }
   const shownAtFirst = sample.sessions.filter((session) => !hidden.has(session.id)).map(named);
   let state: SourceState = {
+    machines: [],
     projects: [...sample.projects],
     sessions: shownAtFirst,
     settings: sample.settings === undefined ? sampleSettings : sample.settings,
@@ -451,6 +452,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       hidden.size + sessions.filter((session) => session.archivedAt !== null).length;
     const archived = keepIdentity(state.archived, {
       sessions: drawerSessions(sessions, end),
+      next: end,
       loaded: end !== undefined,
       more: end !== null,
       full: false,
@@ -463,6 +465,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       ...(archived !== state.archived && { archived }),
     };
     state = {
+      machines: [],
       projects: replace(state.projects, full.projects, full.removedProjects),
       sessions,
       settings: full.settings === undefined ? state.settings : full.settings,
@@ -1157,6 +1160,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     publish({
       sessions: [
         {
+          machine: "local",
           id,
           project,
           agent: agentId,
@@ -1331,6 +1335,11 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   );
   return {
     ...clones,
+    close() {
+      for (const player of players.values()) player.stop();
+      for (const id of holdTimers.keys()) cancelExpiry(id);
+      listeners.clear();
+    },
     startClone(input) {
       return clone(input, this.addProject);
     },
@@ -1443,6 +1452,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       do id = `added-${++added}`;
       while (state.projects.some((project) => project.id === id));
       const project: Project = {
+        machine: "local",
         id,
         name: projectNameFor(real),
         path: real,

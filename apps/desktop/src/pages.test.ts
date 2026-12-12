@@ -123,12 +123,18 @@ function setup(empty = false) {
       request,
     } as unknown as MachineServers,
     {
-      chosen: () => (empty ? null : server.chosen),
+      list: () =>
+        empty
+          ? []
+          : [
+              { id: "local", active: true },
+              { id: remote, active: true },
+            ],
       onChange: (listener) => {
         machines.on("change", listener);
         return () => machines.off("change", listener);
       },
-    } as Pick<Machines, "chosen" | "onChange">,
+    } as Pick<Machines, "onChange"> & { list(): { id: string; active: boolean }[] },
   );
   const send = (action: keyof typeof pageChannels, value: unknown = key, arg?: unknown) =>
     ipc.emit(
@@ -342,16 +348,22 @@ test("machine, connection, page, revision, and load identify a read", async () =
   expect(views).toHaveLength(1);
 });
 
-test("no page can open without a chosen machine", () => {
+test("no page can open without an active machine", () => {
   const { send, request } = setup(true);
   for (const machine of ["local", remote, null, "no-machine"]) send("open", { ...key, machine });
   expect(request).not.toHaveBeenCalled();
 });
 
-test("a connected machine outside the current choice cannot open a page", () => {
+test("a connected machine outside the current filter can open a page", () => {
   const { send, request } = setup();
   send("open", { ...key, machine: remote });
-  expect(request).not.toHaveBeenCalled();
+  expect(request).toHaveBeenCalledWith(
+    "pages.read",
+    { session: "s", page: "p" },
+    undefined,
+    remote,
+    3,
+  );
 });
 
 test("validates multibyte HTML at the byte limit, matching ids and errors before loading", async () => {
@@ -439,6 +451,8 @@ test.each([
       { id: "local", active: true },
       { id: remote, active: true },
     ]);
+    expect(wc.close).not.toHaveBeenCalled();
+    send("close");
   } else if (reason === "disconnect") machines.emit("change", [{ id: "local", active: false }]);
   else if (reason === "gone") machines.emit("change", []);
   else if (reason === "close") send("close");
@@ -656,6 +670,10 @@ test.each(["closed", "reconnected", "connecting", "switched"])(
     proxy.resolve();
     await setImmediate();
     expect(partition.protocol.handle).toHaveBeenCalledOnce();
+    if (reason === "switched") {
+      expect(views).toHaveLength(1);
+      return;
+    }
     expect(views).toHaveLength(0);
     expect(status()).toEqual(reason === "closed" ? undefined : { load: 1, state: "offline" });
   },

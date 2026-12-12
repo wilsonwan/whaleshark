@@ -92,6 +92,7 @@ describe("sessions", () => {
   test("a session in a reset, a catch-up and an event becomes a session the UI shows", async () => {
     const { fake, source } = await live([sessionEntity("s1", 1, { state: "working" })]);
     const expected = {
+      machine: "local",
       id: "s1",
       project: "p1",
       agent: "fake",

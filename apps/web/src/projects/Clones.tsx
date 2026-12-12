@@ -138,7 +138,7 @@ export function CloneRow({
         )}
         {job.state === "failed" && (
           <>
-            {!following && <Button onClick={() => reviewClone(job)}>Try again</Button>}
+            {!following && <Button onClick={() => reviewClone(job, source)}>Try again</Button>}
             <Button onClick={onAdd}>Add existing folder…</Button>
           </>
         )}

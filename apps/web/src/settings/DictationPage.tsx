@@ -26,7 +26,7 @@ import {
   type MachineDictation,
 } from "../dictation/source";
 import { useNoticeMachine } from "../machines/context";
-import { useConnection } from "../sessions/data";
+import { useConnection, useSource } from "../sessions/data";
 import type { Outcome } from "../sessions/project-actions";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -50,7 +50,13 @@ export function DictationPage() {
   const source = useDictationSource();
   const connection = useConnection();
   const fallback = useNoticeMachine(connection.source === "server" ? connection.state : undefined);
-  const machine = connection.source === "server" ? (connection.machine ?? fallback.name) : null;
+  const merged = useSource().forMachine;
+  const machine =
+    connection.source === "server"
+      ? merged
+        ? fallback.name
+        : (connection.machine ?? fallback.name)
+      : null;
   return (
     <SettingsPageBody>
       <div className="flex flex-col gap-1 text-ui">

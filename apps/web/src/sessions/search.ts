@@ -1,4 +1,5 @@
 import { projectName, type SourceState } from "./data";
+import { compareArchived, placeOf } from "./archived";
 import { byLastActivity, type Session } from "./model";
 
 export const paletteSessionLimit = 10;
@@ -26,10 +27,23 @@ export function matchingSessions(
   now: number,
 ): SessionMatch[] {
   if (!state) return [];
-  const matched = state.sessions.filter((session) =>
-    sessionMatches(session, projectName(state, session.project), query),
+  const names = new Map(state.projects.map((project) => [project.id, project.name]));
+  const matched = state.sessions.filter(
+    (session) =>
+      (!state.filter || session.machine === state.filter) &&
+      sessionMatches(session, names.get(session.project) ?? "Unknown project", query),
   );
-  return byLastActivity(matched)
+  const rows =
+    state.filter === undefined
+      ? matched
+      : [
+          ...matched.filter((row) => row.archivedAt === null),
+          ...matched
+            .filter((row) => row.archivedAt !== null)
+            .sort((a, b) => compareArchived(placeOf(a), placeOf(b)))
+            .slice(0, paletteSessionLimit),
+        ];
+  return byLastActivity(rows)
     .slice(0, paletteSessionLimit)
     .map((session) => ({
       session,
