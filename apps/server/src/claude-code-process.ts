@@ -24,7 +24,7 @@ export class SdkProcess implements SpawnedProcess {
     this.#agent = agent;
   }
 
-  /** Pauses the agent's output while the Agent SDK has more to read than the buffer holds. */
+  /** Pauses the agent's output once the buffer is full, until the Agent SDK has read it. */
   writeLine(line: string): void {
     if (this.stdout.write(`${line}\n`) || this.#draining) return;
     this.#draining = true;

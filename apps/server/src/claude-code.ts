@@ -397,7 +397,7 @@ class ClaudeCodeSession implements AdapterSession {
       return undefined;
     }).catch((error: unknown) => {
       this.#clearTurn();
-      this.#mapping.turnOver();
+      this.#mapping.turnEndedWithoutResult();
       throw error;
     });
   }
@@ -532,7 +532,7 @@ class ClaudeCodeSession implements AdapterSession {
   }
 
   #endInterrupted(): void {
-    this.#mapping.turnOver();
+    this.#mapping.turnEndedWithoutResult();
     this.#report({ type: "turn-ended", outcome: "interrupted" });
   }
 
@@ -570,12 +570,7 @@ class ClaudeCodeSession implements AdapterSession {
   }
 
   #alive(): boolean {
-    return (
-      !this.#closed &&
-      !this.#abandoned &&
-      this.#turnEndAtExit === undefined &&
-      this.#exit === undefined
-    );
+    return !this.#closed && !this.#abandoned && this.#exit === undefined;
   }
 
   #log(what: string, error: unknown): void {
@@ -672,7 +667,7 @@ class ClaudeCodeSession implements AdapterSession {
     for (const steer of this.#steers.taken(uuids)) this.#reportTaken(steer);
   }
 
-  #reportTaken({ key, compacts }: HandedSteer): void {
+  #reportTaken({ key, isCompactCommand: compacts }: HandedSteer): void {
     if (compacts) this.#mapping.compactionAsked();
     this.#report({ type: "message-taken", key });
   }
@@ -683,7 +678,7 @@ class ClaudeCodeSession implements AdapterSession {
    */
   #compactionStarting(): void {
     if (this.#turnEndHeldForSteer === undefined) return;
-    const steer = this.#steers.takeCompaction();
+    const steer = this.#steers.takeFirstWrittenIfCompact();
     if (steer === undefined) return;
     this.#turnEndHeldForSteer = undefined;
     this.#reportTaken(steer);

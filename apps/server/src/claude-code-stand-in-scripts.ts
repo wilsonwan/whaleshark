@@ -1265,6 +1265,7 @@ export const standInScripts: Record<string, StandInScript> = {
       return success(player, compactErrorText);
     }
     await compactingStatus(player);
+    if (player.content === slowCompactCommand) await player.sleep(60_000);
     await player.write({
       type: "system",
       subtype: "status",
@@ -1367,6 +1368,7 @@ function fileLines(text: string): string[] {
 }
 
 export const failingCompactCommand = "/compact fail";
+export const slowCompactCommand = "/compact slowly";
 
 export const scriptsWithoutInit: ReadonlySet<string> = new Set(["startup", "unstarted"]);
 

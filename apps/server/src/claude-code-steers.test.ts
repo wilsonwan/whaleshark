@@ -9,8 +9,8 @@ describe("HandedSteers", () => {
     steers.add("u2", "k2");
     expect(steers.untaken).toBe(2);
     expect(steers.taken(["first", "u2", "u1"])).toEqual([
-      { key: "k2", compacts: false },
-      { key: "k1", compacts: false },
+      { key: "k2", isCompactCommand: false },
+      { key: "k1", isCompactCommand: false },
     ]);
     expect(steers.taken(["u1", "u2"])).toEqual([]);
     expect(steers.untaken).toBe(0);
@@ -55,10 +55,10 @@ describe("HandedSteers", () => {
     steers.add("u2", "compact", true);
     steers.write("u1");
     steers.write("u2");
-    expect(steers.takeCompaction()).toBeUndefined();
+    expect(steers.takeFirstWrittenIfCompact()).toBeUndefined();
     expect(steers.taken(["u1"])).toHaveLength(1);
-    expect(steers.takeCompaction()).toEqual({ key: "compact", compacts: true });
-    expect(steers.takeCompaction()).toBeUndefined();
+    expect(steers.takeFirstWrittenIfCompact()).toEqual({ key: "compact", isCompactCommand: true });
+    expect(steers.takeFirstWrittenIfCompact()).toBeUndefined();
     expect(steers.taken(["u2"])).toEqual([]);
   });
 

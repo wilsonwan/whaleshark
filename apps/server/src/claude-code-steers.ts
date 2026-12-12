@@ -5,8 +5,7 @@ export const maxEchoedUuids = 64;
 
 export interface HandedSteer {
   key: string;
-  /** Its text is the command that compacts the conversation. */
-  compacts: boolean;
+  isCompactCommand: boolean;
 }
 
 export class HandedSteers {
@@ -17,9 +16,9 @@ export class HandedSteers {
   }
 
   /** Returns false when the turn holds `maxSessionQueue` steers. */
-  add(uuid: string, key: string, compacts = false): boolean {
+  add(uuid: string, key: string, isCompactCommand = false): boolean {
     if (this.#steers.size >= maxSessionQueue) return false;
-    this.#steers.set(uuid, { key, compacts, written: false });
+    this.#steers.set(uuid, { key, isCompactCommand, written: false });
     return true;
   }
 
@@ -47,15 +46,14 @@ export class HandedSteers {
       const steer = this.#steers.get(uuid);
       if (steer === undefined) continue;
       this.#steers.delete(uuid);
-      taken.push({ key: steer.key, compacts: steer.compacts });
+      taken.push({ key: steer.key, isCompactCommand: steer.isCompactCommand });
     }
     return taken;
   }
 
-  /** Takes the steer written first, if it compacts. */
-  takeCompaction(): HandedSteer | undefined {
+  takeFirstWrittenIfCompact(): HandedSteer | undefined {
     const first = [...this.#steers].find(([, steer]) => steer.written);
-    return first?.[1].compacts ? this.taken([first[0]])[0] : undefined;
+    return first?.[1].isCompactCommand ? this.taken([first[0]])[0] : undefined;
   }
 
   delete(uuid: string): void {

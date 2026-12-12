@@ -124,8 +124,7 @@ export class ClaudeCodeMapping {
     this.#interrupted = true;
   }
 
-  /** The turn ended without a `result`. */
-  turnOver(): void {
+  turnEndedWithoutResult(): void {
     this.#reset();
   }
 

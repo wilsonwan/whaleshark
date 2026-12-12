@@ -316,6 +316,7 @@ async function play(message: Incoming): Promise<void> {
     if (!scriptsWithoutInit.has(name) && !scriptsThatWriteInit.has(name)) {
       await write(init(player, name));
     }
+    process.stdout.uncork();
     await standInScripts[name]?.(player);
   } catch (error) {
     if (!controller.signal.aborted) throw error;
@@ -354,6 +355,7 @@ const knownEfforts = ["low", "medium", "high", "ultra", "xhigh", "max"];
 const switchableModes = ["default", "acceptEdits", "auto", "bypassPermissions"];
 
 function interrupt(requestId: unknown, cancelQueued: boolean): void {
+  if (flags.includes("keeps-queued")) process.stdout.cork();
   const queued = [...(running?.steered ?? []), ...waiting].flatMap((message) =>
     message.uuid === undefined ? [] : [message.uuid],
   );

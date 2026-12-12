@@ -34,6 +34,7 @@ import {
   localOutputText,
   modeErrorText,
   refusedModelText,
+  slowCompactCommand,
   startupError,
   steerClosingText,
   steerLateText,
@@ -1137,6 +1138,20 @@ describe("compaction and the context figure", () => {
       expect(ofType(run, "turn-ended")).toHaveLength(1);
     },
   );
+
+  test("a stop while a steered /compact runs ends the turn once, at that run's result", async () => {
+    const run = await openSession("full-access");
+    await run.session.startTurn("steer", []);
+    await firstTool(run);
+    run.session.steer("k1", slowCompactCommand, []);
+    await vi.waitFor(() => expect(compactionItems(run)).toHaveLength(1), wait);
+    run.session.interrupt();
+    expect(await ended(run)).toEqual({ type: "turn-ended", outcome: "interrupted" });
+    expect(run.raw.join("\n").match(/"type":"result"/gu)).toHaveLength(2);
+    expect(takenKeys(run)).toEqual(["k1"]);
+    expect(await turn(run, "models")).toEqual({ type: "turn-ended", outcome: "done" });
+    expect(ofType(run, "turn-ended")).toHaveLength(2);
+  });
 
   test("a steered /compact that fails is manual", async () => {
     const run = await openSession("full-access");
