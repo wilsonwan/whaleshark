@@ -261,12 +261,10 @@ test("the notifications part forwards only values and both listeners can unsubsc
     [notificationChannels.setBadge, 0],
   ]);
   const item = { key: "local/s", title: "Title", body: "Body", silent: true, urgency: "low" };
-  part.show!(item);
+  expect(await part.show!(item)).toBe("answer");
   part.close!(item.key);
-  expect(ipcRenderer.send.mock.calls).toEqual([
-    [notificationChannels.show, item],
-    [notificationChannels.close, item.key],
-  ]);
+  expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(notificationChannels.show, item);
+  expect(ipcRenderer.send).toHaveBeenCalledExactlyOnceWith(notificationChannels.close, item.key);
   for (const [method, channel, value] of [
     ["onFocusChange", notificationChannels.focusChange, true],
     ["onClick", notificationChannels.click, item.key],

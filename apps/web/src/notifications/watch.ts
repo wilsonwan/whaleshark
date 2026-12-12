@@ -30,7 +30,7 @@ export function watchNotifications(
   missing: () => void,
 ) {
   const followed = new Map<string, Followed>();
-  const shown = new Map<string, string | undefined>();
+  const shown = new Map<string, { request: string | undefined }>();
   let focused: boolean | undefined;
   let supported = false;
   let stopped = false;
@@ -68,7 +68,7 @@ export function watchNotifications(
 
   function closeOld() {
     const visible = focused && openKey();
-    for (const [key, request] of shown) {
+    for (const [key, { request }] of shown) {
       if (key === visible || !stillOpen(resolve(key).session, request)) {
         shown.delete(key);
         desktop.close(key);
@@ -86,8 +86,24 @@ export function watchNotifications(
     const { words, silent, urgency } = choice;
     const name = followed.get(machine)!.name;
     const project = projectName(source.getState(), session.project);
-    shown.set(key, request);
-    desktop.show({ key, ...lines(session.title, words, name, project), silent, urgency });
+    shown.delete(key);
+    if (shown.size >= 24) {
+      const oldest = shown.keys().next().value!;
+      shown.delete(oldest);
+      desktop.close(oldest);
+    }
+    const delivery = { request };
+    shown.set(key, delivery);
+    const retired = desktop.show({
+      key,
+      ...lines(session.title, words, name, project),
+      silent,
+      urgency,
+    });
+    function forget() {
+      if (shown.get(key) === delivery) shown.delete(key);
+    }
+    void retired.then(forget, forget);
   }
 
   function refresh() {

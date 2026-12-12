@@ -2,13 +2,14 @@ export interface DesktopNotifications {
   supported(): Promise<boolean>;
   focused(): Promise<boolean>;
   onFocusChange(listener: (focused: boolean) => void): () => void;
+  /** A delivery promise settles when the shell no longer holds that notification. */
   show(value: {
     key: string;
     title: string;
     body: string;
     silent: boolean;
     urgency: "normal" | "low";
-  }): void;
+  }): Promise<void>;
   close(key: string): void;
   setBadge(count: number): Promise<boolean>;
   onClick(listener: (key: string) => void): () => void;
@@ -51,7 +52,11 @@ export function readNotifications(value: unknown): DesktopNotifications | undefi
     supported: () => boolean(() => raw.supported()),
     focused: () => boolean(() => raw.focused()),
     setBadge: (count) => boolean(() => raw.setBadge(count)),
-    show: (item) => send(() => raw.show(item)),
+    async show(item) {
+      try {
+        await raw.show(item);
+      } catch {}
+    },
     close: (key) => send(() => raw.close(key)),
     onFocusChange: (listener) =>
       subscribe(() => raw.onFocusChange((focus) => listener(focus === true))),

@@ -86,7 +86,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
     supported: () => ipcRenderer.invoke(notificationChannels.supported),
     focused: () => ipcRenderer.invoke(notificationChannels.focused),
     onFocusChange: (listener: unknown) => listen(notificationChannels.focusChange, listener),
-    show: (item: unknown) => ipcRenderer.send(notificationChannels.show, item),
+    show: (item: unknown) => ipcRenderer.invoke(notificationChannels.show, item),
     close: (key: unknown) => ipcRenderer.send(notificationChannels.close, key),
     setBadge: (count: unknown) => ipcRenderer.invoke(notificationChannels.setBadge, count),
     onClick: (listener: unknown) => listen(notificationChannels.click, listener),

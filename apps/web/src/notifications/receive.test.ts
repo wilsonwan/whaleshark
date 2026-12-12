@@ -210,3 +210,72 @@ test("a duplicate retained from before the snapshot cannot displace a new id in 
     [item("next"), false],
   ]);
 });
+
+test("the last 100 handled ids include older deliveries for the same session", async () => {
+  const { fake, receive } = await start();
+  await directory(fake);
+  list(fake);
+  await settle();
+  for (let i = 0; i < 100; i++) sent(fake, item(String(i)));
+  sent(fake, item("0"));
+  expect(receive).toHaveBeenCalledTimes(100);
+  sent(fake, item("100"));
+  sent(fake, item("1"));
+  expect(receive).toHaveBeenCalledTimes(101);
+  sent(fake, item("0"));
+  expect(receive).toHaveBeenCalledTimes(102);
+});
+
+test("a missing session is never delivered, from a reply, a held event or live", async () => {
+  const { fake, receive } = await start();
+  await directory(fake);
+  list(fake, [item("first", 1, "missing")]);
+  sent(fake, item("held", 2, "missing"));
+  await settle();
+  sent(fake, item("live", 3, "missing"));
+  expect(receive).not.toHaveBeenCalled();
+});
+
+test("starting over on another machine forgets the first list and handled ids even in the same epoch", async () => {
+  const { fake, receive } = await start();
+  await directory(fake);
+  list(fake, [item("same")]);
+  await settle();
+  fake.setState(connectedState(2, "0.0.0", [], "0123456789ab"));
+  await directory(fake, 2);
+  list(fake, [item("same"), item("different", 2, "t")], 2);
+  await settle();
+  expect(receive.mock.calls).toEqual([
+    [item("same"), true],
+    [item("same"), true],
+    [item("different", 2, "t"), true],
+  ]);
+});
+
+test("a new connection cancels an old retry even when the directory is already ready", async () => {
+  const { fake, receive } = await start();
+  await directory(fake);
+  fake.replyTo("notifications.subscribe", { outcome: "failure", reason: "timeout" });
+  await settle();
+  expect(vi.getTimerCount()).toBe(1);
+  fake.setState(connectedState(2));
+  await directory(fake, 2);
+  list(fake, [], 2);
+  await vi.advanceTimersByTimeAsync(subscribeRetryMs);
+  expect(fake.waiting()).not.toContain("notifications.subscribe");
+  sent(fake, item("live"), 2);
+  expect(receive).toHaveBeenCalledExactlyOnceWith(item("live"), false);
+});
+
+test("a superseding directory call discards the held batch on the same connection", async () => {
+  const { fake, receive } = await start();
+  await directory(fake);
+  sent(fake, item("obsolete"));
+  fake.changed(1, "e", 3, 4);
+  await directory(fake);
+  sent(fake, item("current"));
+  list(fake);
+  list(fake);
+  await settle();
+  expect(receive.mock.calls).toEqual([[item("current"), false]]);
+});

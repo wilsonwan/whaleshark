@@ -20,7 +20,11 @@ class Delivery extends EventEmitter {
 function setup(linux = true) {
   const handlers = new Map<string, (event: unknown, value: unknown) => unknown>();
   const add = handlers.set.bind(handlers);
-  const webContents = { mainFrame: {}, isDestroyed: vi.fn(() => false), send: vi.fn() };
+  const webContents = Object.assign(new EventEmitter(), {
+    mainFrame: {},
+    isDestroyed: vi.fn(() => false),
+    send: vi.fn(),
+  });
   const window = Object.assign(new EventEmitter(), {
     webContents,
     isDestroyed: vi.fn(() => false),
@@ -205,7 +209,7 @@ test("badge support is the result of each write, even without notifications", ()
   expect(platform.badge.mock.calls).toEqual([[0], [9999]]);
 });
 
-test("native exceptions and refusals release objects without flashing, logging or retrying", () => {
+test("native exceptions and refusals release objects without flashing, logging or retrying", async () => {
   const { send, platform, show, webContents } = setup();
   const fail = () => {
     throw new Error("platform details");
@@ -215,11 +219,11 @@ test("native exceptions and refusals release objects without flashing, logging o
   platform.badge.mockImplementationOnce(fail);
   expect(send(channels.setBadge, 1)).toBe(false);
   platform.create.mockImplementationOnce(fail);
-  send(channels.show, item);
+  await send(channels.show, item);
   const broken = new Delivery();
   broken.show.mockImplementationOnce(fail);
   platform.create.mockReturnValueOnce(broken);
-  show();
+  await send(channels.show, item);
   broken.emit("click");
   const refused = show();
   refused.emit("failed", {}, "platform details");
@@ -251,3 +255,79 @@ test("a failed flash or close does not keep the old object active or block the n
   expect(webContents.send).toHaveBeenCalledExactlyOnceWith(channels.click, item.key);
   expect(platform.log).not.toHaveBeenCalled();
 });
+
+test.each(["did-start-navigation", "did-navigate", "render-process-gone", "destroyed"])(
+  "%s retires the old page before a late native click",
+  (event) => {
+    const { show, window, webContents, platform } = setup();
+    const first = show();
+    const second = show("local/other");
+    webContents.emit(event, { isMainFrame: true, isSameDocument: false });
+    first.emit("click");
+    second.emit("show");
+    expect(window.focus).not.toHaveBeenCalled();
+    expect(first.close).toHaveBeenCalledOnce();
+    expect(second.close).toHaveBeenCalledOnce();
+    expect(platform.flash).not.toHaveBeenCalled();
+    expect(webContents.send).not.toHaveBeenCalled();
+  },
+);
+
+test("child and same-document navigation leave the notification clickable", () => {
+  const { show, webContents } = setup();
+  const live = show();
+  webContents.emit("did-start-navigation", { isMainFrame: false, isSameDocument: false });
+  webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: true });
+  live.emit("click");
+  expect(webContents.send).toHaveBeenCalledExactlyOnceWith(channels.click, item.key);
+});
+
+test("window close refuses clicks and new shows before closed", () => {
+  const { show, window, webContents, platform, send } = setup();
+  const first = show();
+  window.emit("close");
+  first.emit("click");
+  send(channels.show, item);
+  expect(window.show).not.toHaveBeenCalled();
+  expect(window.focus).not.toHaveBeenCalled();
+  expect(webContents.send).not.toHaveBeenCalled();
+  expect(platform.create).toHaveBeenCalledOnce();
+  expect(first.close).toHaveBeenCalledOnce();
+  window.emit("closed");
+  expect(first.close).toHaveBeenCalledOnce();
+});
+
+test.each(["window", "contents"])(
+  "a destroyed %s rejects late callbacks even before its teardown event",
+  (what) => {
+    const { show, window, webContents, platform } = setup();
+    const delivery = show();
+    (what === "window" ? window : webContents).isDestroyed.mockReturnValue(true);
+    delivery.emit("show");
+    delivery.emit("click");
+    expect(platform.flash).not.toHaveBeenCalled();
+    expect(window.show).not.toHaveBeenCalled();
+    expect(window.focus).not.toHaveBeenCalled();
+    expect(webContents.send).not.toHaveBeenCalled();
+  },
+);
+
+test.each(["close", "failed", "click", "replace", "evict", "teardown"])(
+  "show settles on %s and never before",
+  async (reason) => {
+    const { send, platform, show, window } = setup();
+    const finished = vi.fn();
+    const lifetime = send(channels.show, item) as Promise<void>;
+    const delivery = platform.create.mock.results[0]!.value as Delivery;
+    void lifetime.then(finished);
+    delivery.emit("show");
+    await Promise.resolve();
+    expect(finished).not.toHaveBeenCalled();
+    if (reason === "replace") show();
+    else if (reason === "teardown") window.emit("close");
+    else if (reason === "evict") for (let i = 0; i < 24; i++) show("local/" + i);
+    else delivery.emit(reason);
+    await Promise.resolve();
+    expect(finished).toHaveBeenCalledOnce();
+  },
+);

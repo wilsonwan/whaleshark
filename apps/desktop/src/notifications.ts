@@ -55,9 +55,10 @@ export function installNotifications(
   window: BrowserWindow,
   platform: Platform,
 ) {
-  const current = new Map<string, Delivery>();
+  const current = new Map<string, { item: Delivery; finish: () => void }>();
+  let closing = false;
   let flashing = false;
-  const alive = () => !window.isDestroyed() && !window.webContents.isDestroyed();
+  const alive = () => !closing && !window.isDestroyed() && !window.webContents.isDestroyed();
   const own = (event: Pick<IpcMainEvent, "sender" | "senderFrame">) =>
     alive() && fromOwnPage(window, event);
   const focused = () => window.isVisible() && !window.isMinimized() && window.isFocused();
@@ -76,11 +77,12 @@ export function installNotifications(
     } catch {}
   }
   function close(key: string) {
-    const item = current.get(key);
-    if (!item) return;
+    const delivery = current.get(key);
+    if (!delivery) return;
     current.delete(key);
+    delivery.finish();
     try {
-      item.close();
+      delivery.item.close();
     } catch {}
   }
   function show(value: unknown) {
@@ -92,37 +94,43 @@ export function installNotifications(
     if (urgency !== "normal" && urgency !== "low") return platform.log("urgency");
     if (!supported()) return;
     close(key);
-    try {
-      const item = platform.create({
-        title,
-        body: platform.linux ? literalBody(body) : body,
-        silent,
-        urgency,
-        ...(platform.icon && { icon: platform.icon }),
-      });
-      const active = () => current.get(key) === item && alive();
-      const release = () => {
-        if (current.get(key) === item) current.delete(key);
-      };
-      item.on("close", release);
-      item.on("failed", release);
-      item.on("show", () => {
-        if (active() && urgency === "normal" && !focused()) flash(true);
-      });
-      item.on("click", () => {
-        if (!active()) return;
-        close(key);
-        if (window.isMinimized()) window.restore();
-        window.show();
-        window.focus();
-        if (alive()) window.webContents.send(channels.click, key);
-      });
-      if (current.size >= 24) close(current.keys().next().value!);
-      current.set(key, item);
-      item.show();
-    } catch {
-      current.delete(key);
-    }
+    return new Promise<void>((finish) => {
+      try {
+        const item = platform.create({
+          title,
+          body: platform.linux ? literalBody(body) : body,
+          silent,
+          urgency,
+          ...(platform.icon && { icon: platform.icon }),
+        });
+        const active = () => current.get(key)?.item === item && alive();
+        const release = () => {
+          if (current.get(key)?.item === item) {
+            current.delete(key);
+            finish();
+          }
+        };
+        item.on("close", release);
+        item.on("failed", release);
+        item.on("show", () => {
+          if (active() && urgency === "normal" && !focused()) flash(true);
+        });
+        item.on("click", () => {
+          if (!active()) return;
+          close(key);
+          if (window.isMinimized()) window.restore();
+          window.show();
+          window.focus();
+          if (alive()) window.webContents.send(channels.click, key);
+        });
+        if (current.size >= 24) close(current.keys().next().value!);
+        current.set(key, { item, finish });
+        item.show();
+      } catch {
+        current.delete(key);
+        finish();
+      }
+    });
   }
 
   ipc.handle(channels.supported, (event) => own(event) && supported());
@@ -139,9 +147,7 @@ export function installNotifications(
       return false;
     }
   });
-  ipc.on(channels.show, (event, value: unknown) => {
-    if (own(event)) show(value);
-  });
+  ipc.handle(channels.show, (event, value: unknown) => (own(event) ? show(value) : undefined));
   ipc.on(channels.close, (event, key: unknown) => {
     if (!own(event)) return;
     if (!validKey(key)) return platform.log("key");
@@ -159,7 +165,19 @@ export function installNotifications(
   window.on("hide", report);
   window.on("minimize", report);
   window.on("restore", report);
-  window.on("closed", () => {
+  function retirePage() {
     for (const key of current.keys()) close(key);
+  }
+  function shutdown() {
+    closing = true;
+    retirePage();
+  }
+  window.webContents.on("did-start-navigation", (event) => {
+    if (event.isMainFrame && !event.isSameDocument) retirePage();
   });
+  window.webContents.on("did-navigate", retirePage);
+  window.webContents.on("render-process-gone", retirePage);
+  window.webContents.on("destroyed", retirePage);
+  window.on("close", shutdown);
+  window.on("closed", shutdown);
 }

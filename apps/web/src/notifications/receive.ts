@@ -14,6 +14,7 @@ export function receiveNotifications(
   let generation = 0;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let unsupported = false;
+  let requestedOnConnection = false;
   let live = false;
   let held: (Sent & { generation: number })[] = [];
   let epoch: string | undefined;
@@ -49,6 +50,8 @@ export function receiveNotifications(
     if (!listener || !directory || unsupported) return;
     const call = ++generation;
     const on = directory;
+    const repeat = requestedOnConnection;
+    requestedOnConnection = true;
     const reply = await request();
     if (call !== generation) return;
     if (reply.outcome === "error" && reply.code === "unknown_method") {
@@ -92,7 +95,7 @@ export function receiveNotifications(
     for (const [index, event] of pending.entries()) {
       const item = event.notification;
       const latest = standing.get(item.session);
-      if (latest) {
+      if (repeat && latest) {
         if (event.generation < call) continue;
         const position = positions.get(latest.id);
         if (position === undefined ? item.at < latest.at : index < position) continue;
@@ -114,7 +117,10 @@ export function receiveNotifications(
     pause(disconnected: boolean) {
       cancel();
       directory = undefined;
-      if (disconnected) unsupported = false;
+      if (disconnected) {
+        unsupported = false;
+        requestedOnConnection = false;
+      }
     },
     reset,
     forget(session: string) {

@@ -1,6 +1,7 @@
-import { act, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import type { Entity, Notification } from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { sampleSetup } from "../agents/mock";
 import { readDesktop } from "../desktop/desktop";
 import { currentView, getHistory, resetHistory, showView } from "../history/history";
 import { getLayout, toggleDrawer, toggleSidebar } from "../layout/layout";
@@ -50,7 +51,7 @@ function bridge(initial = false, supported = true) {
   const part = {
     supported: vi.fn(async () => supported),
     focused: vi.fn(async () => initial),
-    show: vi.fn(),
+    show: vi.fn<DesktopNotifications["show"]>(() => new Promise<void>(() => {})),
     close: vi.fn(),
     setBadge: vi.fn(async (_count: number) => false),
     onFocusChange: vi.fn((_listener: (value: boolean) => void) => vi.fn()),
@@ -428,7 +429,7 @@ test("a missing or throwing desktop part cannot break the page or expose error t
   expect(await desktop.supported()).toBe(false);
   expect(await desktop.focused()).toBe(false);
   expect(await desktop.setBadge(1)).toBe(false);
-  desktop.show({ key, title: "Title", body: "Body", urgency: "normal", silent: false });
+  await desktop.show({ key, title: "Title", body: "Body", urgency: "normal", silent: false });
   desktop.close(key);
   desktop.onClick(vi.fn())();
   desktop.onFocusChange(vi.fn())();
@@ -445,4 +446,169 @@ test("teardown before the support answer starts no subscription and clears a lon
   await settle();
   expect(fake.waiting()).not.toContain("notifications.subscribe");
   expect(vi.getTimerCount()).toBe(0);
+});
+
+test("keeping the real sign-in dialog open after a notification click leaves the session unread", async () => {
+  const { fake, click, part } = await page();
+  const signedOut = { ...agent("fake", "Fake agent"), state: "signed-out", setup: sampleSetup };
+  await act(async () => fake.replyTo("agents.list", result({ agents: [signedOut] })));
+  await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [] })));
+  const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  press("Sign in to Fake agent");
+  press("Start");
+  await act(async () =>
+    fake.replyTo(
+      "agents.setupStart",
+      result({
+        run: {
+          id: "run",
+          agent: "fake",
+          action: "signIn",
+          state: "running",
+          started: 1,
+          ended: null,
+          exitCode: null,
+          check: null,
+        },
+      }),
+    ),
+  );
+  expect(screen.getByLabelText("Type into Fake agent")).toBeTruthy();
+  act(() => fake.changed(1, "e", 1, 2, [sessionEntity(id, 2, { ...done, state: "error" })]));
+  send(fake, failed);
+  expect(part.show).toHaveBeenCalledOnce();
+  const before = getHistory();
+  act(() => click(key));
+  press("Keep signing in");
+  expect(getHistory()).toBe(before);
+  expect(fake.waiting()).not.toContain("agents.setupStop");
+  expect(fake.waiting()).not.toContain("sessions.markRead");
+});
+
+test.each([1, 2])(
+  "a failure handed over on fresh connection %i survives a clock step backwards",
+  async (connection) => {
+    const { fake, part, close } = follow();
+    await settle();
+    await directory(fake, [sessionEntity(id, 1, needs)]);
+    if (connection === 2) {
+      await snapshot(fake);
+      fake.setState(connectedState(2));
+      await directory(fake, [sessionEntity(id, 1, needs)], 2);
+    }
+    fake.replyTo(
+      "notifications.subscribe",
+      result({ epoch: "e", notifications: [{ ...waiting, at: 100 }] }, connection),
+    );
+    fake.changed(connection, "e", 1, 2, [sessionEntity(id, 2, { ...done, state: "error" })]);
+    send(fake, { ...failed, at: 99 }, connection);
+    await settle();
+    expect(part.show).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ key, body: "Failed · This computer · Project", silent: false }),
+    );
+    close();
+  },
+);
+
+test("the page drops the oldest key on overflow and keeps replacements in delivery order", async () => {
+  const { fake, part, close } = follow();
+  await settle();
+  const sessions = Array.from({ length: 25 }, (_, i) => sessionEntity(String(i), 1, done));
+  await directory(fake, sessions);
+  await snapshot(fake);
+  for (let i = 0; i < 24; i++) send(fake, { ...finished, id: String(i), session: String(i) });
+  send(fake, { ...failed, session: "0" });
+  expect(part.close).not.toHaveBeenCalled();
+  send(fake, { ...finished, id: "24", session: "24" });
+  expect(part.close).toHaveBeenCalledExactlyOnceWith("local/1");
+  part.close.mockClear();
+  close();
+  expect(part.close).toHaveBeenCalledTimes(24);
+  expect(part.close).not.toHaveBeenCalledWith("local/1");
+  expect(part.close).toHaveBeenCalledWith("local/0");
+});
+
+test("native dismissal forgets only that delivery on the page", async () => {
+  const { fake, part, view } = await page();
+  let finish!: () => void;
+  part.show.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  send(fake, waiting);
+  await act(async () => finish());
+  view.unmount();
+  expect(part.close).not.toHaveBeenCalled();
+});
+
+test("a rejected delivery leaves no page key and does not retry", async () => {
+  const { fake, part, view } = await page();
+  part.show.mockRejectedValueOnce(new Error("native error"));
+  send(fake, waiting);
+  await act(settle);
+  view.unmount();
+  expect(part.show).toHaveBeenCalledOnce();
+  expect(part.close).not.toHaveBeenCalled();
+});
+
+test("a late retirement cannot clear a replacement's key", async () => {
+  const { fake, part, view } = await page();
+  let finish!: () => void;
+  part.show.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  send(fake, waiting);
+  send(fake, { ...waiting, id: "new" });
+  await act(async () => finish());
+  view.unmount();
+  expect(part.close).toHaveBeenCalledExactlyOnceWith(key);
+});
+
+test("badge writes follow the earliest snooze, ignoring ordinary unread, archived, read and unchanged counts", async () => {
+  const { fake, part, close } = follow();
+  await settle();
+  const now = Date.now();
+  await directory(fake, [
+    sessionEntity("ordinary", 1, done),
+    sessionEntity("later", 1, { ...needs, snoozedUntil: now + 200 }),
+    sessionEntity("first", 1, { ...needs, snoozedUntil: now + 100 }),
+    sessionEntity("last", 1, { ...needs, snoozedUntil: now + 300 }),
+    sessionEntity("archived", 1, { ...needs, archivedAt: 1 }),
+    sessionEntity("read", 1, { ...needs, unread: false }),
+  ]);
+  fake.changed(1, "e", 1, 2, [sessionEntity("ordinary", 2, { ...done, title: "Renamed" })]);
+  await vi.advanceTimersByTimeAsync(99);
+  expect(part.setBadge.mock.calls).toEqual([[0]]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(part.setBadge.mock.calls).toEqual([[0], [1]]);
+  await vi.advanceTimersByTimeAsync(200);
+  expect(part.setBadge.mock.calls).toEqual([[0], [1], [2], [3]]);
+  close();
+});
+
+test("changing history closes a notification while native focus stays put", async () => {
+  const { fake, focus, part } = await page();
+  focus(true);
+  send(fake, waiting);
+  expect(part.show).toHaveBeenCalledOnce();
+  expect(part.close).not.toHaveBeenCalled();
+  act(() => showView({ kind: "session", id }));
+  expect(part.close).toHaveBeenCalledExactlyOnceWith(key);
+});
+
+test("stopping the watcher unsubscribes from a live source that continues to reconnect", async () => {
+  const { fake, source } = server();
+  const { part } = bridge();
+  const stop = watchNotifications(part, [source], null, () => undefined, vi.fn());
+  await settle();
+  await directory(fake, [sessionEntity(id, 1, needs)]);
+  await snapshot(fake);
+  stop();
+  fake.setState(connectedState(2));
+  await directory(fake, [sessionEntity(id, 1, needs)], 2);
+  expect(fake.waiting()).not.toContain("notifications.subscribe");
+  source.close();
 });
