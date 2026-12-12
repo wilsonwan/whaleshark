@@ -3,6 +3,7 @@ import { maxFileBytes } from "@whaleshark/protocol";
 import { contextBridge, ipcRenderer } from "electron";
 import {
   setupChannels,
+  pairingChannels,
   machinesChannels,
   promptChannels,
   serverChannels,
@@ -72,6 +73,14 @@ contextBridge.exposeInMainWorld("whaleshark", {
       };
     },
   },
+  ...(startup?.pairing
+    ? {
+        pairing: {
+          read: (port: unknown) => ipcRenderer.invoke(pairingChannels.read, port),
+          cancel: () => ipcRenderer.send(pairingChannels.cancel),
+        },
+      }
+    : {}),
   pages: {
     open: (key: unknown) => ipcRenderer.send(pageChannels.open, key),
     place: (key: unknown, rect: unknown) => ipcRenderer.send(pageChannels.place, key, rect),
