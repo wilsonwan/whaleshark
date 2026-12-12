@@ -69,6 +69,19 @@ async function expectChangeBeforeReply(
   }, waitOptions);
 }
 
+async function expectLatestTitle(
+  first: ProtocolClient,
+  second: ProtocolClient,
+  session: string,
+): Promise<void> {
+  const { title } = await read(second, session);
+  expect(["From the first", "From the second"]).toContain(title);
+  await vi.waitFor(() => {
+    expect(lastData(first, session)?.title).toBe(title);
+    expect(lastData(second, session)?.title).toBe(title);
+  }, waitOptions);
+}
+
 describe("the session list's methods on the server", () => {
   test("each method changes the session, before its reply on the same connection, and another client sees it", async () => {
     await start();
@@ -217,13 +230,21 @@ describe("the session list's methods on the server", () => {
       first.client.call("sessions.rename", { session, title: "From the first" }),
       second.client.call("sessions.rename", { session, title: "From the second" }),
     ]);
-    const titles = sessionChanges(first.events, session).map((change) => change.data.title);
-    const later = titles.at(-1);
-    expect(["From the first", "From the second"]).toContain(later);
-    await vi.waitFor(() => {
-      expect(lastData(second, session)?.title).toBe(later);
-    }, waitOptions);
-    expect((await read(first, session)).title).toBe(later);
+    await expectLatestTitle(first, second, session);
+  });
+
+  test("the later rename reaches a client that resumes reading after both replies", async () => {
+    await start();
+    const first = await connect();
+    const second = await connect();
+    const session = await startSession(first);
+    await first.client.call("sessions.rename", { session, title: "From the first" });
+    first.socket.pause();
+    await second.client.call("sessions.rename", { session, title: "From the second" });
+    expect(lastData(first, session)?.title).toBe("From the first");
+    first.socket.resume();
+    await expectLatestTitle(first, second, session);
+    expect(lastData(first, session)?.title).toBe("From the second");
   });
 });
 

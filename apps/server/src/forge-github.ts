@@ -2,9 +2,12 @@ import { checkJob } from "./forge-github-runs-map.ts";
 import { listRuns, readRun, runBranch } from "./forge-github-runs.ts";
 import { ForgeCache } from "./forge-cache.ts";
 import { changedFiles, filesEndpoint, findDiff } from "./forge-github-files.ts";
-import { GitHubReads } from "./forge-github-reads.ts";
+import { GitHubWrites } from "./forge-github-writes.ts";
 import {
   address,
+  pathOf,
+  validName,
+  validOwner,
   loginSchema,
   pullRequest,
   record,
@@ -25,24 +28,8 @@ import type {
 import { ExistingPullRequest, GhRunner, MinuteCache, redact, type GhOptions } from "./forge-run.ts";
 import { MethodError } from "./method-error.ts";
 
-const ownerPattern = /^[a-zA-Z0-9](?:-?[a-zA-Z0-9])*$/;
 const remotePattern =
   /^(?:https:\/\/(?:[^\s@/?#\\]+@)?github\.com\/|ssh:\/\/git@(?:github\.com|ssh\.github\.com:443)\/|git@github\.com:)([^/]+)\/([a-zA-Z0-9._-]+)\/?$/;
-
-function validOwner(owner: string) {
-  return owner.length <= 39 && ownerPattern.test(owner);
-}
-
-function validName(name: string) {
-  return name !== "." && name !== ".." && /^[a-zA-Z0-9._-]{1,100}$/.test(name);
-}
-
-function pathOf({ host, owner, name }: ForgeRepository) {
-  if (host !== "github.com" || !validOwner(owner) || !validName(name)) {
-    throw new MethodError(errorCode.invalidParams, "This is not a GitHub repository.");
-  }
-  return `repos/${owner}/${name}`;
-}
 
 function checkRun(value: unknown, path: string): Check {
   const { name, status, conclusion, html_url, app, details_url } = record(value);
@@ -107,7 +94,7 @@ function checkBranch(branch: string) {
   }
 }
 
-export class GitHub extends GitHubReads implements Forge {
+export class GitHub extends GitHubWrites implements Forge {
   readonly cache: ForgeCache;
   readonly id = "github";
 

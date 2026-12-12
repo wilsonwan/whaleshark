@@ -43,6 +43,7 @@ import {
   type CodexModel,
 } from "./codex-models.ts";
 import { CodexTools, toolsUnavailable } from "./codex-tools.ts";
+import { codexAccount, CodexLimits } from "./codex-limits.ts";
 import { CodexSteers } from "./codex-steers.ts";
 import { codexAuthor, CodexMapping } from "./codex-mapping.ts";
 import { CodexAnswerError, CodexRpc, isFields, type Fields } from "./codex-rpc.ts";
@@ -134,9 +135,9 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
       models: true,
       compact: true,
       contextUsage: true,
-      limits: false,
-      limitStop: false,
-      spendReset: false,
+      limits: true,
+      limitStop: true,
+      spendReset: true,
       subagents: false,
       stopSubagent: false,
       relayedServers: true,
@@ -145,6 +146,7 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
       files: true,
       commands: true,
     },
+    ...codexAccount(options.locate, clock),
     async listModels(check) {
       const program = options.locate(check.env);
       if (!program) throw new Error(notInstalledText);
@@ -228,6 +230,7 @@ class CodexSession implements AdapterSession {
   #outputEnded = false;
   #rpc: CodexRpc;
   #mapping: CodexMapping;
+  #limits: CodexLimits;
   #requests: CodexRequests;
   #agent: AgentProcess | undefined;
   #thread: string | undefined;
@@ -301,27 +304,34 @@ class CodexSession implements AdapterSession {
       fail: (text) => this.#giveUp(text),
       log: open.log,
     });
-    this.#mapping = new CodexMapping({
-      requests: this.#requests,
-      overflow: () => this.#giveUp("Codex sent too many events before it confirmed the turn."),
-      report: (event) => {
-        if (this.#failure !== undefined) return;
-        const turn = this.#turn;
-        if (event.type === "turn-ended" && turn?.steers) return turn.steers.end(event);
-        this.#report(event);
-      },
-      sandboxFailure: (text) => {
-        if (this.#mode === "full-access") return;
-        const bounded = cutString(text.replace(/\p{Cc}/gu, " "), maxAgentTextLength);
-        this.#report({ type: "mode-refused", mode: this.#mode, text: bounded });
-        return bounded;
-      },
-      receipt: (id) => this.#turn?.steers?.receipt(id),
-      rerouted: (model) => {
-        if (this.#turn) this.#turn.images = this.#find(model)?.images;
-      },
-      drop,
+    this.#limits = new CodexLimits(clock, {
+      latestLimits: open.latestLimits,
+      report: (event) => this.#report(event),
     });
+    this.#mapping = new CodexMapping(
+      {
+        requests: this.#requests,
+        overflow: () => this.#giveUp("Codex sent too many events before it confirmed the turn."),
+        report: (event) => {
+          if (this.#failure !== undefined) return;
+          const turn = this.#turn;
+          if (event.type === "turn-ended" && turn?.steers) return turn.steers.end(event);
+          this.#report(event);
+        },
+        sandboxFailure: (text) => {
+          if (this.#mode === "full-access") return;
+          const bounded = cutString(text.replace(/\p{Cc}/gu, " "), maxAgentTextLength);
+          this.#report({ type: "mode-refused", mode: this.#mode, text: bounded });
+          return bounded;
+        },
+        receipt: (id) => this.#turn?.steers?.receipt(id),
+        rerouted: (model) => {
+          if (this.#turn) this.#turn.images = this.#find(model)?.images;
+        },
+        drop,
+      },
+      open,
+    );
     this.#rpc = new CodexRpc({
       write: (text) => this.#agent?.write(text),
       unreadBytes: () => this.#agent?.stdin.writableLength ?? 0,
@@ -578,6 +588,7 @@ class CodexSession implements AdapterSession {
   }
 
   async close(): Promise<void> {
+    this.#limits.close();
     this.#over = true;
     this.#switching?.confirm();
     this.#clearTurn();
@@ -655,6 +666,7 @@ class CodexSession implements AdapterSession {
 
   #notification(method: string, params: unknown): void {
     if (this.#over || this.#failure) return;
+    if (method === "account/rateLimits/updated") return this.#limits.update(params);
     if (method === "mcpServer/startupStatus/updated") return this.#tools?.notification(params);
     if (method === "thread/settings/updated") return this.#settings(params);
     if (method === "skills/changed" && (this.#thread || this.#reading)) {
@@ -686,8 +698,13 @@ class CodexSession implements AdapterSession {
       }
       const candidate = compact.candidate;
       if (!candidate) return;
-      if (method === "thread/tokenUsage/updated" && params.turnId === candidate) {
-        this.#mapping.holdUsage(params);
+      if (
+        (method === "thread/tokenUsage/updated" ||
+          method === "error" ||
+          method === "model/rerouted") &&
+        params.turnId === candidate
+      ) {
+        this.#mapping.holdTurnUpdate(method, params);
         return;
       }
       const item = params.item;
@@ -877,8 +894,8 @@ class CodexSession implements AdapterSession {
   #exited(exit: ProcessExit): void {
     this.#requests.end();
     this.#rpc.end();
-    if (this.#turn?.interrupt === "none" && !this.#failure)
-      this.#mapping.turnRefused("Compaction failed");
+    if (!this.#failure)
+      this.#mapping.turnRefused(this.#turn?.interrupt === "none" ? "Compaction failed" : undefined);
     const failure = this.#failure ?? (this.#initialized ? undefined : notStartedText);
     if (this.#turn !== undefined && failure !== undefined) {
       this.#report({ type: "turn-ended", outcome: "failed", error: failure });
@@ -886,6 +903,7 @@ class CodexSession implements AdapterSession {
     this.#report({ type: "exited", ...exit });
     this.#tools?.end();
     this.#tools?.output?.end(this.#open.rawLog);
+    this.#limits.close();
     this.#over = true;
     this.#switching?.confirm();
     this.#clearTurn();
@@ -893,7 +911,12 @@ class CodexSession implements AdapterSession {
 
   #report(event: AdapterEvent): void {
     if (this.#over) return;
-    if (event.type === "turn-ended") this.#clearTurn();
+    if (event.type === "turn-ended") {
+      if (event.outcome === "failed" && event.limit?.resetsAt === null) {
+        event = { ...event, limit: { resetsAt: this.#limits.pendingReset() } };
+      }
+      this.#clearTurn();
+    }
     if (this.#tools?.output) this.#tools.output.report(event, this.#open.report);
     else this.#open.report(event);
   }
