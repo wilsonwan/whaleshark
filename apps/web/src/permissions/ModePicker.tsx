@@ -1,5 +1,5 @@
 import { LoaderCircle } from "lucide-react";
-import { showFailure } from "../composer/failures";
+import { sessionDraft } from "../composer/drafts";
 import { useAgentList, useKnownAgent } from "../new-session/agents";
 import { useSource } from "../sessions/data";
 import type { Session } from "../sessions/model";
@@ -43,9 +43,10 @@ export function SessionModePicker({ session }: { session: Session }) {
 
   const choose = (next: string) => {
     if (next === mode || !isPermissionMode(next) || switching) return;
+    const draft = sessionDraft(source, session.id);
     void run(() => source.setMode(session.id, next)).then((outcome) => {
       if (outcome.ok) return;
-      showFailure(session.id, outcome.failure.message);
+      draft.update({ failure: outcome.failure.message });
       reload();
     });
   };

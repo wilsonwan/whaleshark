@@ -22,6 +22,20 @@ class ManifestTest {
     }
 
     @Test
+    fun itAsksForTheNetworkAndNothingElse() {
+        val asked = manifest.elements().filter { it.tagName.startsWith("uses-permission") }
+        val addedByAndroidxCore =
+            "io.github.wilsonwan.whaleshark.debug.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        val addedByTestLibraries = "android.permission.REORDER_TASKS"
+        assertEquals(
+            setOf("android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"),
+            asked.map { it.getAttributeNS(ANDROID, "name") }.toSet() -
+                addedByAndroidxCore -
+                addedByTestLibraries,
+        )
+    }
+
+    @Test
     fun nothingLocksOrientationOrSize() {
         for (element in manifest.elements()) {
             for (attribute in listOf("screenOrientation", "maxAspectRatio", "minAspectRatio")) {

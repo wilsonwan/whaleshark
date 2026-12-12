@@ -413,7 +413,7 @@ export function failedCheck(name: string, error: unknown): CheckResult {
   };
 }
 
-function agentTextLength(items: readonly TimelineItem[]): number {
+export function agentTextLength(items: readonly TimelineItem[]): number {
   return Math.max(0, ...items.map((item) => (item.kind === "agent" ? item.text.length : 0)));
 }
 

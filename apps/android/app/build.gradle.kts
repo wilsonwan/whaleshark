@@ -1,3 +1,5 @@
+import java.security.KeyStore
+import java.security.PrivateKey
 import javax.inject.Inject
 
 plugins {
@@ -14,6 +16,55 @@ val appVersion =
                 )
         val (major, minor, patch) = parts.map(String::toInt)
         text to major * 1_000_000 + minor * 1_000 + patch
+    }
+
+class ReleaseSigning(env: Map<String, String>) {
+    val store = env["WHALESHARK_SIGNING_KEYSTORE"]?.let(::File)
+    val storePassword = env["WHALESHARK_SIGNING_STORE_PASSWORD"]
+    val alias = env["WHALESHARK_SIGNING_KEY_ALIAS"]
+    val keyPassword = env["WHALESHARK_SIGNING_KEY_PASSWORD"]
+    private val names =
+        listOf(
+            "WHALESHARK_SIGNING_KEYSTORE",
+            "WHALESHARK_SIGNING_STORE_PASSWORD",
+            "WHALESHARK_SIGNING_KEY_ALIAS",
+            "WHALESHARK_SIGNING_KEY_PASSWORD",
+        )
+    private val missing = names.filter { env[it].isNullOrEmpty() }
+    val complete = missing.isEmpty()
+    val unsigned = missing.size == names.size
+
+    fun validate() {
+        if (unsigned) return
+        if (!complete) {
+            throw GradleException("Release signing needs all of: ${missing.joinToString()}.")
+        }
+        if (store == null || !store.isFile) {
+            throw GradleException("The release keystore file does not exist.")
+        }
+        val unlocked =
+            try {
+                val keys = KeyStore.getInstance(store, storePassword!!.toCharArray())
+                keys.getKey(alias, keyPassword!!.toCharArray()) is PrivateKey &&
+                    keys.getCertificate(alias) != null
+            } catch (_: Exception) {
+                false
+            }
+        if (!unlocked) throw GradleException("Cannot unlock the release signing key.")
+    }
+}
+
+val signing = ReleaseSigning(System.getenv())
+val checkReleaseSigning = tasks.register("checkReleaseSigning") { doLast { signing.validate() } }
+
+androidComponents.onVariants(androidComponents.selector().withBuildType("release")) {
+    it.lifecycleTasks.registerPreBuild(checkReleaseSigning)
+}
+
+tasks
+    .matching { it.name == "validateSigningRelease" }
+    .configureEach {
+        dependsOn(checkReleaseSigning)
     }
 
 android {
@@ -38,9 +89,24 @@ android {
             versionNameSuffix = "-debug"
         }
         release {
+            if (signing.complete) {
+                signingConfig =
+                    signingConfigs.create("release") {
+                        storeFile = signing.store
+                        storePassword = signing.storePassword
+                        keyAlias = signing.alias
+                        keyPassword = signing.keyPassword
+                        enableV1Signing = false
+                        enableV2Signing = true
+                        enableV3Signing = true
+                    }
+            }
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
 
@@ -59,11 +125,78 @@ android {
     testOptions { unitTests { isIncludeAndroidResources = true } }
 }
 
+val testReleaseSigning =
+    tasks.register("testReleaseSigning") {
+        val existing = rootProject.file("version.txt")
+        val release = android.buildTypes.getByName("release").signingConfig
+        doLast {
+            val env =
+                mapOf(
+                    "WHALESHARK_SIGNING_KEYSTORE" to existing.path,
+                    "WHALESHARK_SIGNING_STORE_PASSWORD" to "test-store",
+                    "WHALESHARK_SIGNING_KEY_ALIAS" to "test-alias",
+                    "WHALESHARK_SIGNING_KEY_PASSWORD" to "test-key",
+                )
+            if (signing.unsigned) check(release == null)
+            if (signing.complete) {
+                checkNotNull(release)
+                check(release.storeFile == signing.store)
+                check(release.storePassword == signing.storePassword)
+                check(release.keyAlias == signing.alias)
+                check(release.keyPassword == signing.keyPassword)
+                check(release.enableV1Signing == false)
+                check(release.enableV2Signing == true)
+                check(release.enableV3Signing == true)
+                val credentials = System.getenv().filterKeys { it in env }
+                for ((name, replacement) in env) {
+                    val invalid =
+                        credentials +
+                            (name to
+                                if (name == "WHALESHARK_SIGNING_KEYSTORE") replacement
+                                else credentials.getValue(name) + "-wrong")
+                    val failure = runCatching {
+                        ReleaseSigning(invalid).validate()
+                    }
+                        .exceptionOrNull()
+                    check(failure?.message == "Cannot unlock the release signing key.")
+                }
+            }
+            check(ReleaseSigning(emptyMap()).unsigned)
+            check(ReleaseSigning(env.mapValues { "" }).unsigned)
+            check(ReleaseSigning(env).complete)
+            for (name in env.keys) {
+                val partial = env - name
+                val error = runCatching { ReleaseSigning(partial).validate() }.exceptionOrNull()
+                check(error?.message == "Release signing needs all of: $name.")
+                check(partial.values.none { error.message!!.contains(it) })
+            }
+            val partial = env - "WHALESHARK_SIGNING_KEY_ALIAS" - "WHALESHARK_SIGNING_KEY_PASSWORD"
+            val message = runCatching {
+                ReleaseSigning(partial).validate()
+            }
+                .exceptionOrNull()
+                ?.message
+            check(
+                message ==
+                    "Release signing needs all of: WHALESHARK_SIGNING_KEY_ALIAS, WHALESHARK_SIGNING_KEY_PASSWORD."
+            )
+            check(partial.values.none { message.contains(it) })
+            val absent = env + ("WHALESHARK_SIGNING_KEYSTORE" to existing.resolve("missing").path)
+            check(
+                runCatching { ReleaseSigning(absent).validate() }.exceptionOrNull()?.message ==
+                    "The release keystore file does not exist."
+            )
+        }
+    }
+
+tasks.named("check") { dependsOn(testReleaseSigning) }
+
 kotlin { compilerOptions { allWarningsAsErrors = true } }
 
 val robolectricAndroidAll = configurations.create("robolectricAndroidAll") { isTransitive = false }
 
 dependencies {
+    implementation(project(":connection"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.material3)
     implementation(libs.activity.compose)

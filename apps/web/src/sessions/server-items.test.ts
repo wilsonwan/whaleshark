@@ -34,7 +34,6 @@ describe("the UI's items for the server's", () => {
   test.each(
     examples
       .filter((item) => item.kind !== "notice" && item.kind !== "page")
-      .filter((item) => item.kind !== "user" || item.attachments === undefined)
       .map((item) => [`${item.kind} ${item.id}`, item] as const),
   )("%s keeps the same content", (_, item) => {
     expect(timelineItem(item)).toStrictEqual(JSON.parse(JSON.stringify(item)));

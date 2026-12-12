@@ -73,6 +73,7 @@ class ClientConnection(private val write: (ByteArray) -> Unit, appVersion: Strin
     private var decoder: FrameDecoder? = FrameDecoder()
     private val waiting = HashMap<Long, CancellableContinuation<JsonObject>>()
     private val listeners = mutableListOf<(KnownEvent) -> Unit>()
+    private val eventMessageListeners = mutableListOf<(Event) -> Unit>()
     private val mutableState = MutableStateFlow<ConnectionState>(ConnectionState.AwaitingHello)
     private var opened = false
     private var nextId = 0L
@@ -91,6 +92,15 @@ class ClientConnection(private val write: (ByteArray) -> Unit, appVersion: Strin
     /** Called inside [receive] for each known event, in stream order. */
     fun addEventListener(listener: (KnownEvent) -> Unit) {
         synchronized(lock) { listeners.add(listener) }
+    }
+
+    /**
+     * Called inside [receive] for every `event` message, known or not, in stream order and after
+     * the listeners of known events have seen it. An invalid known event ends the connection and is
+     * not delivered.
+     */
+    fun addEventMessageListener(listener: (Event) -> Unit) {
+        synchronized(lock) { eventMessageListeners.add(listener) }
     }
 
     /**
@@ -248,17 +258,22 @@ class ClientConnection(private val write: (ByteArray) -> Unit, appVersion: Strin
                 }
             }
             is Event -> {
-                val read = eventReaders[message.name] ?: return null
-                val event =
-                    try {
-                        read(Fields(message.data, "data"))
-                    } catch (e: JsonReadException) {
-                        return protocolErrorLocked(
-                            "a ${message.name} event is invalid: ${e.message}"
-                        )
+                val known =
+                    eventReaders[message.name]?.let { read ->
+                        try {
+                            read(Fields(message.data, "data"))
+                        } catch (e: JsonReadException) {
+                            return protocolErrorLocked(
+                                "a ${message.name} event is invalid: ${e.message}"
+                            )
+                        }
                     }
                 val listeners = listeners.toList()
-                return { listeners.forEach { it(event) } }
+                val messageListeners = eventMessageListeners.toList()
+                return {
+                    if (known != null) listeners.forEach { it(known) }
+                    messageListeners.forEach { it(message) }
+                }
             }
             is Bye -> null
         }

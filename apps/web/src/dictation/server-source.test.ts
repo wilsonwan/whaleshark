@@ -146,6 +146,8 @@ describe("an event that fails its schema", () => {
           new Promise((resolve) => {
             requests.push({ method, resolve });
           }),
+        upload: () => {},
+        dropUpload: () => {},
         retry: () => {},
         onStateChange: () => () => {},
         onEvent: (listener: (value: unknown) => void) => {

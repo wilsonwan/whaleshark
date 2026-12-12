@@ -145,6 +145,9 @@ jobs:
       - run: node scripts/android-sdk.ts
       - run: ./gradlew check assembleDebug assembleRelease --no-build-cache
         working-directory: apps/android
+      - run: node scripts/android-release.ts check
+      - run: node scripts/android-release.ts clean
+        if: always()
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: whaleshark-android-debug

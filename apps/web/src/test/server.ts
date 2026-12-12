@@ -71,7 +71,9 @@ export function fakeServer(initial: ServerState = { state: "connecting", ...onLo
   const eventListeners = new Set<(event: ServerEventMessage) => void>();
   const requests: PendingRequest[] = [];
   const retry = vi.fn();
+  const upload = vi.fn<DesktopServer["upload"]>();
   const server: DesktopServer = {
+    upload,
     getState: async () => state,
     request: <M extends MethodName>(method: M, params: Params<M>, options?: RequestOptions) =>
       new Promise<RequestOutcome<M>>((resolve) => {
@@ -94,6 +96,7 @@ export function fakeServer(initial: ServerState = { state: "connecting", ...onLo
   };
   return {
     server,
+    upload,
     requests,
     /** Called on each "Try again". */
     retry,

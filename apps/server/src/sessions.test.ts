@@ -407,6 +407,39 @@ describe("settling", () => {
     expect(items(id).at(-1)).toEqual(expect.objectContaining({ outcome: "stopped" }));
   });
 
+  describe("what an agent reports while its close begins", () => {
+    const reportOnClose: AdapterEvent[] = [
+      { type: "item-added", key: "c", content: runningCommand },
+      { type: "exited", code: 1, signal: null },
+    ];
+
+    test("after an ignored stop: its items are kept, and the turn ends once, as stopped", async () => {
+      const { running, items, state, sessions, failures, opened, clock } = setup();
+      const id = await running();
+      sessions.send({ session: id, text: "next", delivery: "queue" });
+      const stopping = sessions.stop({ session: id });
+      failures.reportOnClose = reportOnClose;
+      clock.advance(stopTimeoutMs);
+      await stopping;
+      const list = items(id);
+      expect(list.map((item) => item.kind).slice(0, 3)).toEqual(["user", "tool", "turn-end"]);
+      expect(list[1]).toMatchObject({ status: "cancelled" });
+      expect(list[2]).toMatchObject({ outcome: "stopped" });
+      expect(list.filter((item) => item.kind === "turn-end")).toHaveLength(1);
+      expect(opened[0]?.closes).toBe(1);
+      expect(state(id)).not.toBe("error");
+    });
+
+    test("when the server stops: its items are kept, and its exit does not end the turn", async () => {
+      const { running, items, state, sessions, failures } = setup();
+      const id = await running();
+      failures.reportOnClose = reportOnClose;
+      await sessions.close();
+      expect(items(id).map((item) => item.kind)).toEqual(["user", "tool"]);
+      expect(state(id)).toBe("working");
+    });
+  });
+
   test("an agent that cannot be opened gives a failed turn end with the reason", async () => {
     const { running, failures, items, state } = setup();
     failures.open = new Error("Cannot start the agent test: no such file or directory (ENOENT)");

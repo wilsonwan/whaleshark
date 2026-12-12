@@ -2,9 +2,10 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { maxUploadUnsentBytes } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
 import { dataDirFromArgs, displayPath, socketPathFor } from "./data-dir";
-import type { CarrierEvents } from "./server-connection";
+import type { Carrier, CarrierEvents } from "./server-connection";
 import { maxSocketPathBytes, socketCarrier } from "./socket-carrier";
 
 let folder: string;
@@ -54,6 +55,33 @@ describe("the socket carrier", () => {
     const result = await outcome(path);
     expect(result).toMatchObject({ kind: "failed", code: "ENAMETOOLONG" });
     expect(result.message).toContain("too long");
+  });
+
+  test("reports queued bytes until the socket drains", async () => {
+    const path = join(folder, "server.sock");
+    const server = createServer((socket) => socket.resume());
+    await new Promise<void>((resolve) => server.listen(path, resolve));
+    let queued = 0;
+    let carrier!: Carrier;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        carrier = socketCarrier(path)({
+          connected: () => {
+            carrier.write(new Uint8Array(maxUploadUnsentBytes));
+            queued = carrier.unsentBytes();
+          },
+          drained: resolve,
+          data: () => {},
+          failed: reject,
+          closed: () => reject(new Error("Socket closed before draining")),
+        });
+      });
+      expect(queued).toBeGreaterThan(0);
+      expect(carrier.unsentBytes()).toBe(0);
+    } finally {
+      carrier.close();
+      server.close();
+    }
   });
 
   test("connects, passes bytes both ways and reports the end", async () => {

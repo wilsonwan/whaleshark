@@ -1,0 +1,661 @@
+import { createHash } from "node:crypto";
+import type { StopReason, ToolCallStatus } from "@agentclientprotocol/sdk";
+import {
+  maxNoticeLength,
+  type FileChange,
+  type ItemContent,
+  type Tool,
+} from "@whaleshark/protocol";
+import type { AdapterEvent, ReportedTurnEnd } from "./adapter.ts";
+import { fileChange, ownString } from "./acp-diff.ts";
+import type { AcpHooks, AcpToolCall } from "./acp-hooks.ts";
+import { acpTexts } from "./acp-texts.ts";
+import {
+  blockText,
+  isObject,
+  readNotice,
+  readToolCall,
+  type Fields,
+  type ToolCallFields,
+} from "./acp-updates.ts";
+import {
+  cutString,
+  fitContent,
+  jsonBytes,
+  keepEnd,
+  maxContentBytes,
+  maxOtherStringLength,
+} from "./item-size.ts";
+import { quote } from "./log.ts";
+
+export interface AcpMappingSink {
+  report(event: AdapterEvent): void;
+  /** The reason holds none of the agent's text. */
+  drop(reason: string): void;
+  /** The line holds none of the agent's text. */
+  log(line: string): void;
+}
+
+export const maxTextUnitsPerItem = 512 * 1024;
+
+export const maxToolCalls = 1000;
+
+export const maxFinishedToolCalls = 2048;
+
+export const maxChangesPerToolCall = 100;
+
+const maxUnitsOfOpenCalls = 16 * 1024 * 1024;
+
+const minUnitsPerCall = 16 * 1024;
+
+const maxIdLength = 256;
+
+type Group = "agent" | "thinking";
+
+interface OpenText {
+  key: string;
+  group: Group;
+  messageId: string | null;
+  text: string;
+}
+
+interface StoredCall {
+  call: AcpToolCall;
+  shown?: Tool;
+  textCut: boolean;
+  outputCut: boolean;
+  changesOmitted: number;
+  changesBytes: number;
+  size: number;
+}
+
+interface ParsedContent {
+  text: string | null;
+  textCut: boolean;
+  changes: FileChange[];
+  changesBytes: number;
+  omitted: number;
+}
+
+const silentTypes = new Set([
+  "plan",
+  "plan_update",
+  "plan_removed",
+  "available_commands_update",
+  "current_mode_update",
+  "config_option_update",
+  "session_info_update",
+  "usage_update",
+  "compaction_update",
+  "compaction_summary_chunk",
+  "subagent_update",
+  "session_message",
+  "session_message_chunk",
+  "user_message_chunk",
+]);
+
+const detailedKinds = new Set<string | null>(["edit", "delete", "move", "read", "fetch"]);
+
+export class AcpMapping {
+  readonly #hooks: Pick<AcpHooks, "name" | "tool">;
+  readonly #sink: AcpMappingSink;
+  #session: string | undefined;
+  #turn = 0;
+  #running = false;
+  #late = 0;
+  #open: OpenText | null = null;
+  #texts = 0;
+  #notices = 0;
+  #tools = new Map<string, StoredCall>();
+  #finished = new Set<string>();
+  #past = new Set<string>();
+  #kept = 0;
+  #capLogged = false;
+
+  constructor(hooks: Pick<AcpHooks, "name" | "tool">, sink: AcpMappingSink) {
+    this.#hooks = hooks;
+    this.#sink = sink;
+  }
+
+  /** Updates of any other session are ignored. */
+  setSession(sessionId: string): void {
+    this.#session = sessionId;
+  }
+
+  /** Call it just before each `session/prompt` is sent. */
+  beginTurn(): void {
+    this.#logLate();
+    this.#turn++;
+    this.#forgetTurn();
+    this.#running = true;
+  }
+
+  /** Maps the params of one `session/update`. Never throws. */
+  update(params: unknown): void {
+    try {
+      this.#update(params);
+    } catch {
+      this.#sink.drop("an update that could not be mapped");
+    }
+  }
+
+  notice(text: string): void {
+    if (!this.#running) return;
+    try {
+      this.#addNotice(text);
+    } catch {
+      this.#sink.drop("a notice that could not be added");
+    }
+  }
+
+  /**
+   * Does nothing when no turn runs. Adds the tool calls that still waited for their details. The
+   * server finishes the turn's items itself, so no item's end is reported.
+   */
+  endTurn(end: ReportedTurnEnd): void {
+    if (!this.#running) return;
+    this.#addWaiting();
+    this.#running = false;
+    for (const id of [...this.#finished, ...this.#tools.keys()]) remember(this.#past, id);
+    this.#forgetTurn();
+    this.#sink.report({ type: "turn-ended", ...end });
+  }
+
+  /** Adds the tool calls that still waited for their details. Call it before the exit is reported. */
+  close(): void {
+    this.#addWaiting();
+    this.#logLate();
+  }
+
+  #logLate(): void {
+    if (this.#late === 0) return;
+    const count = this.#late;
+    this.#late = 0;
+    this.#sink.log(`${count} updates came after the turn ended and were dropped`);
+  }
+
+  #forgetTurn(): void {
+    this.#open = null;
+    this.#texts = 0;
+    this.#notices = 0;
+    this.#tools.clear();
+    this.#finished.clear();
+    this.#kept = 0;
+    this.#capLogged = false;
+  }
+
+  #update(params: unknown): void {
+    if (!isObject(params)) return this.#sink.drop("a session update that is not an object");
+    const { sessionId, update } = params;
+    if (typeof sessionId !== "string") return this.#sink.drop("a session update without a session");
+    if (sessionId !== this.#session) return;
+    if (!this.#running) {
+      this.#late++;
+      return;
+    }
+    if (!isObject(update)) return this.#sink.drop("a session update without an update");
+    const type = update.sessionUpdate;
+    switch (type) {
+      case "agent_message_chunk":
+        return this.#chunk("agent", update);
+      case "agent_thought_chunk":
+        return this.#chunk("thinking", update);
+      case "tool_call":
+      case "tool_call_update":
+        return this.#toolCall(update);
+      case "notice":
+        return this.#noticeUpdate(update);
+      default:
+        if (typeof type === "string" && silentTypes.has(type)) return;
+        return this.#sink.drop("an update of an unknown type");
+    }
+  }
+
+  #chunk(group: Group, update: Fields): void {
+    const { content, messageId } = update;
+    if (!isObject(content)) return this.#sink.drop("a chunk without content");
+    const text = blockText(content);
+    if (text === undefined) return this.#sink.drop("a content block that could not be read");
+    const id = typeof messageId === "string" ? wholeId(messageId) : null;
+    if (this.#open && (this.#open.group !== group || this.#open.messageId !== id)) {
+      if (text !== "") this.#finishText();
+    }
+    for (let rest = text; rest !== "";) {
+      let room = maxTextUnitsPerItem - (this.#open?.text.length ?? 0);
+      if (rest.length > room && isHighSurrogate(rest.charCodeAt(room - 1))) room--;
+      if (room <= 0) {
+        this.#finishText();
+        continue;
+      }
+      const part = rest.slice(0, room);
+      this.#addText(group, id, part === text ? part : ownString(part));
+      rest = rest.slice(room);
+    }
+  }
+
+  #addText(group: Group, messageId: string | null, text: string): void {
+    if (this.#open) {
+      this.#open.text += text;
+      return this.#sink.report({ type: "text-appended", key: this.#open.key, text });
+    }
+    const key = `${this.#turn}/text/${this.#texts++}`;
+    this.#open = { key, group, messageId, text };
+    this.#sink.report({ type: "item-added", key, content: this.#textContent(group, text, true) });
+  }
+
+  #textContent(group: Group, text: string, streaming: boolean) {
+    return group === "agent"
+      ? { kind: "agent", author: this.#hooks.name, model: null, text, streaming }
+      : { kind: "thinking", text, streaming };
+  }
+
+  #finishText(): void {
+    const open = this.#open;
+    this.#open = null;
+    if (open === null) return;
+    this.#sink.report({
+      type: "item-changed",
+      key: open.key,
+      content: this.#textContent(open.group, open.text, false),
+    });
+  }
+
+  #noticeUpdate(update: Fields): void {
+    const text = readNotice(update);
+    if (text === undefined) {
+      return this.#sink.drop("a notice that does not match its schema");
+    }
+    this.#addNotice(text);
+  }
+
+  #addNotice(text: string): void {
+    const cut = cutString(text, maxNoticeLength);
+    if (cut === "") return this.#sink.drop("a notice without text");
+    this.#finishText();
+    this.#sink.report({
+      type: "item-added",
+      key: `${this.#turn}/notice/${this.#notices++}`,
+      content: { kind: "notice", text: cut },
+    });
+  }
+
+  #toolCall(update: Fields): void {
+    const fields = readToolCall(update);
+    if (fields === undefined) {
+      return this.#sink.drop("a tool call that does not match its schema");
+    }
+    const { id } = fields;
+    if (id.length === 0 || id.length > maxIdLength) {
+      return this.#sink.drop("a tool call without a usable id");
+    }
+    if (this.#finished.has(id)) return;
+    const existing = this.#tools.get(id);
+    const changesPast = update.sessionUpdate === "tool_call_update" && this.#past.has(id);
+    if (existing === undefined && changesPast) {
+      this.#late++;
+      return;
+    }
+    if (existing === undefined && this.#tools.size >= maxToolCalls) {
+      if (!this.#capLogged) {
+        this.#capLogged = true;
+        this.#sink.log(
+          `a turn has more than ${maxToolCalls} tool calls at once, and the rest are dropped`,
+        );
+      }
+      return;
+    }
+    const others = this.#kept - (existing?.size ?? 0);
+    const room = this.#roomBeside(others);
+    const stored = cutCall(merge(existing, fields, this.#parseContent(fields, existing)), room);
+    this.#tools.set(ownString(id), stored);
+    if (existing === undefined) this.#finishText();
+    const ended = stored.call.status === "completed" || stored.call.status === "failed";
+    const tool = this.#toolOf(stored);
+    const waiting =
+      stored.shown === undefined &&
+      !ended &&
+      tool.kind === "other" &&
+      detailedKinds.has(stored.call.kind);
+    if (!waiting) this.#showTool(id, stored, tool, room);
+    this.#kept = others + stored.size;
+    if (ended) {
+      this.#tools.delete(id);
+      this.#kept = others;
+      remember(this.#finished, ownString(id));
+    }
+  }
+
+  #roomBeside(others: number): number {
+    return Math.max(minUnitsPerCall, maxUnitsOfOpenCalls - others) / 2;
+  }
+
+  /** The server drops a change of an item's tool kind, so an item keeps the kind it was added with. */
+  #showTool(id: string, stored: StoredCall, mapped: Tool, room: number): void {
+    const { shown } = stored;
+    let tool = mapped;
+    if (shown !== undefined && shown.kind !== mapped.kind) {
+      tool = shown.kind === "other" ? otherTool(stored) : shown;
+    }
+    const content = toolContent(tool, stored.call.status, Math.min(room, maxContentBytes));
+    stored.shown = content.tool;
+    stored.size += jsonBytes(content);
+    if (shown === undefined) this.#finishText();
+    this.#sink.report({
+      type: shown === undefined ? "item-added" : "item-changed",
+      key: `${this.#turn}/tool/${id}`,
+      content,
+    });
+  }
+
+  #addWaiting(): void {
+    if (!this.#running) return;
+    for (const [id, stored] of this.#tools) {
+      if (stored.shown === undefined) {
+        this.#showTool(id, stored, this.#toolOf(stored), this.#roomBeside(this.#kept));
+      }
+    }
+  }
+
+  #toolOf(stored: StoredCall): Tool {
+    const tool = genericTool(stored);
+    try {
+      return this.#hooks.tool?.(stored.call, tool) ?? tool;
+    } catch {
+      this.#sink.drop("a tool hook that failed");
+      return tool;
+    }
+  }
+
+  #parseContent(
+    fields: ToolCallFields,
+    existing: StoredCall | undefined,
+  ): ParsedContent | undefined {
+    const { content } = fields;
+    if (content === undefined) return undefined;
+    const kind = fields.kind ?? existing?.call.kind ?? null;
+    const parts: string[] = [];
+    const changes: FileChange[] = [];
+    let omitted = 0;
+    let unreadable = false;
+    for (const part of content) {
+      const type = isObject(part) ? part.type : undefined;
+      if (type === "terminal" || type === "session") continue;
+      if (isObject(part) && type === "content" && isObject(part.content)) {
+        const text = blockText(part.content);
+        if (text === undefined) unreadable = true;
+        else parts.push(text);
+      } else if (
+        isObject(part) &&
+        type === "diff" &&
+        typeof part.path === "string" &&
+        typeof part.newText === "string" &&
+        (part.oldText === undefined || part.oldText === null || typeof part.oldText === "string")
+      ) {
+        if (changes.length < maxChangesPerToolCall) {
+          changes.push(
+            fileChange(part.path, part.oldText, part.newText, kind, (line) => this.#sink.log(line)),
+          );
+        } else {
+          omitted++;
+        }
+      } else {
+        unreadable = true;
+      }
+    }
+    if (unreadable) this.#sink.drop("tool call content that could not be read");
+    const fitted = fitChanges(changes, omitted, maxContentBytes);
+    if (parts.length === 0) return { text: null, textCut: false, ...fitted };
+    const joined = parts.join("\n");
+    const kept = keepEnd(joined, maxContentBytes);
+    return { text: ownString(kept), textCut: kept.length < joined.length, ...fitted };
+  }
+}
+
+function remember(ids: Set<string>, id: string): void {
+  if (ids.size >= maxFinishedToolCalls) {
+    const [oldest] = ids;
+    if (oldest !== undefined) ids.delete(oldest);
+  }
+  ids.add(id);
+}
+
+const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
+
+const shortTextParts = 32;
+const longTextParts = 8;
+
+function wholeId(id: string): string {
+  if (id.length <= maxIdLength) return ownString(id);
+  return `\0sha256 ${createHash("sha256").update(id, "utf16le").digest("hex")}`;
+}
+
+function fitChanges(changes: FileChange[], omitted: number, budget: number) {
+  if (changes.length === 0) return { changes, omitted, changesBytes: 0 };
+  const tool: Tool = { kind: "edit", changes, changesOmitted: omitted };
+  const fitted = toolContent(tool, "pending", budget).tool as typeof tool;
+  return {
+    changes: fitted.changes,
+    omitted: fitted.changesOmitted,
+    changesBytes: jsonBytes(fitted.changes),
+  };
+}
+
+const unitsOf = ({ call, changesBytes }: StoredCall): number =>
+  changesBytes +
+  [
+    call.title,
+    call.name,
+    call.kind,
+    call.path,
+    call.text,
+    call.output.json,
+    ...Object.values(call.input),
+  ].reduce((sum, text) => sum + (text?.length ?? 0), 0);
+
+function cutCall(stored: StoredCall, units: number): StoredCall {
+  const size = unitsOf(stored);
+  if (size <= units) return { ...stored, size };
+  const { call } = stored;
+  const short = <T extends string | null>(text: T) =>
+    (text === null ? null : ownString(cutString(text, Math.floor(units / shortTextParts)))) as T;
+  const end = (text: string | null) =>
+    text === null ? null : ownString(keepEnd(text, Math.floor(units / longTextParts)));
+  const text = end(call.text);
+  const json = end(call.output.json);
+  const { changes, omitted, changesBytes } = fitChanges(
+    [...call.changes],
+    stored.changesOmitted,
+    Math.floor(units / longTextParts),
+  );
+  const { input } = call;
+  const cut: StoredCall = {
+    ...stored,
+    call: {
+      ...call,
+      title: short(call.title),
+      name: short(call.name),
+      path: short(call.path),
+      input: {
+        json: short(input.json),
+        command: short(input.command),
+        query: short(input.query),
+        url: short(input.url),
+      },
+      output: { ...call.output, json },
+      text,
+      changes,
+    },
+    textCut: stored.textCut || text?.length !== call.text?.length,
+    outputCut: stored.outputCut || json?.length !== call.output.json?.length,
+    changesOmitted: omitted,
+    changesBytes,
+  };
+  return { ...cut, size: unitsOf(cut) };
+}
+
+function own(text: string): string {
+  return ownString(cutString(text, maxOtherStringLength));
+}
+
+function parseInput(raw: unknown): AcpToolCall["input"] {
+  const fields = isObject(raw) ? raw : {};
+  const command = fields.command;
+  const joined =
+    typeof command === "string"
+      ? command
+      : Array.isArray(command) && command.every((part) => typeof part === "string")
+        ? command.join(" ")
+        : null;
+  const query = typeof fields.query === "string" ? fields.query : fields.pattern;
+  return {
+    json: json(raw),
+    command: joined === null ? null : own(joined),
+    query: typeof query === "string" ? own(query) : null,
+    url: typeof fields.url === "string" ? own(fields.url) : null,
+  };
+}
+
+function parseOutput(raw: unknown): { output: AcpToolCall["output"]; cut: boolean } {
+  const fields = isObject(raw) ? raw : {};
+  const code = fields.exitCode ?? fields.exit_code;
+  const exitCode = Number.isSafeInteger(code) ? (code as number) : null;
+  const text = raw === null ? undefined : JSON.stringify(raw);
+  if (text === undefined) return { output: { json: null, exitCode }, cut: false };
+  const kept = keepEnd(text, maxContentBytes);
+  return { output: { json: ownString(kept), exitCode }, cut: kept.length < text.length };
+}
+
+function json(value: unknown): string | null {
+  if (value === null) return null;
+  const text = JSON.stringify(value);
+  return text === undefined ? null : own(text);
+}
+
+function merge(
+  existing: StoredCall | undefined,
+  fields: ToolCallFields,
+  content: ParsedContent | undefined,
+): StoredCall {
+  const before = existing?.call;
+  const output = fields.rawOutput === undefined ? undefined : parseOutput(fields.rawOutput);
+  const text = (value: string | undefined) => (value === undefined ? undefined : own(value));
+  return {
+    call: {
+      title: text(fields.title) ?? before?.title ?? "",
+      name: text(fields.name) ?? before?.name ?? null,
+      kind: fields.kind ?? before?.kind ?? null,
+      status: fields.status ?? before?.status ?? "pending",
+      input:
+        fields.rawInput === undefined
+          ? (before?.input ?? { json: null, command: null, query: null, url: null })
+          : parseInput(fields.rawInput),
+      output: output?.output ?? before?.output ?? { json: null, exitCode: null },
+      text: content ? content.text : (before?.text ?? null),
+      changes: content?.changes ?? before?.changes ?? [],
+      path: fields.path === undefined ? (before?.path ?? null) : fields.path && own(fields.path),
+    },
+    shown: existing?.shown,
+    textCut: content?.textCut ?? existing?.textCut ?? false,
+    outputCut: output?.cut ?? existing?.outputCut ?? false,
+    changesOmitted: content?.omitted ?? existing?.changesOmitted ?? 0,
+    changesBytes: content?.changesBytes ?? existing?.changesBytes ?? 0,
+    size: 0,
+  };
+}
+
+function toolContent(tool: Tool, status: ToolCallStatus, budget: number) {
+  const content = {
+    kind: "tool",
+    tool,
+    status: status === "completed" ? "done" : status === "failed" ? "failed" : "running",
+    duration: null,
+  } as const;
+  return fitContent(content, budget).content as Extract<ItemContent, { kind: "tool" }>;
+}
+
+function genericTool(stored: StoredCall): Tool {
+  const { call, textCut, changesOmitted } = stored;
+  const output = { output: call.text, outputTruncated: textCut };
+  switch (call.kind) {
+    case "execute":
+      return {
+        kind: "command",
+        command: call.input.command ?? call.title,
+        ...output,
+        exitCode: call.output.exitCode,
+      };
+    case "edit":
+    case "delete":
+    case "move":
+      return call.changes.length > 0
+        ? { kind: "edit", changes: [...call.changes], changesOmitted }
+        : otherTool(stored);
+    case "read":
+      return call.path === null
+        ? otherTool(stored)
+        : { kind: "read", path: call.path, lines: null };
+    case "search":
+      return {
+        kind: "search",
+        query: call.input.query ?? call.title,
+        path: call.path,
+        results: null,
+        ...output,
+      };
+    case "fetch":
+      return call.input.url === null
+        ? otherTool(stored)
+        : { kind: "fetch", url: call.input.url, ...output };
+    default:
+      return otherTool(stored);
+  }
+}
+
+function otherTool({ call, textCut, outputCut }: StoredCall): Tool {
+  const named = call.name !== null && call.name !== "";
+  return {
+    kind: "other",
+    name: named ? call.name! : call.title,
+    summary: named && call.title !== "" ? call.title : null,
+    input: call.input.json,
+    output: call.text ?? call.output.json,
+    outputTruncated: call.text === null ? outputCut : textCut,
+  };
+}
+
+export function promptAnswerEnd(
+  name: string,
+  answer: { stopReason: unknown } | { error: { code: number; message: string } },
+  log: (line: string) => void,
+): ReportedTurnEnd {
+  if ("error" in answer) {
+    const { code, message } = answer.error;
+    return {
+      outcome: "failed",
+      error: code === -32000 ? acpTexts.signedOutTurn(name) : cutString(message, 2000),
+    };
+  }
+  const reason = answer.stopReason as StopReason;
+  switch (reason) {
+    case "end_turn":
+      return { outcome: "done" };
+    case "cancelled":
+      return { outcome: "interrupted" };
+    case "max_tokens":
+      return { outcome: "failed", error: acpTexts.maxTokens(name) };
+    case "max_turn_requests":
+      return { outcome: "failed", error: acpTexts.maxTurnRequests(name) };
+    case "refusal":
+      return { outcome: "failed", error: acpTexts.refusal(name) };
+    default:
+      log(`the agent stopped a turn for a reason it did not name: ${quote(printable(reason), 64)}`);
+      return { outcome: "failed", error: acpTexts.unknownStopReason(name) };
+  }
+}
+
+function printable(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean" || value === null)
+    return String(value);
+  return typeof value;
+}
