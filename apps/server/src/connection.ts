@@ -17,6 +17,7 @@ import {
   type EventData,
   type EventName,
   type Hello,
+  type ForwardCarrier,
   type Message,
   type ReplyError,
   type Request,
@@ -78,7 +79,9 @@ export const loggedStrayFrames = 10;
 
 /** Where a connection writes, and how it closes, so that its logic runs without a socket. */
 export interface ConnectionIo {
-  write(bytes: Uint8Array): void;
+  write(bytes: Uint8Array, stream?: number): void;
+  discardStream?: ForwardCarrier["discardStream"];
+  blocked?: () => boolean;
   /** The bytes written and not yet sent. */
   unsentBytes(): number;
   pendingBytes?(): number;
@@ -297,7 +300,9 @@ export class ServerConnection {
           ? (onOpen) => {
               this.#streams = new ForwardStreams({
                 onOpen,
-                write: (bytes) => this.#write(bytes),
+                write: (bytes, stream) => this.#write(bytes, stream),
+                discardStream: this.#io.discardStream,
+                blocked: this.#io.blocked,
                 unsentBytes: () => this.#io.pendingBytes?.() ?? this.#io.unsentBytes(),
                 schedule: (work) => setImmediate(work),
                 cut: () => this.#fail("stream control output exceeded its limit", true),
@@ -494,11 +499,11 @@ export class ServerConnection {
     return this.#write(bytes);
   }
 
-  #write(bytes: Uint8Array): boolean {
+  #write(bytes: Uint8Array, stream?: number): boolean {
     if (this.#failed) return false;
     try {
       this.#streams?.written(bytes.length);
-      this.#io.write(bytes);
+      this.#io.write(bytes, stream);
     } catch {
       this.#fail("writing to the client failed");
       return false;

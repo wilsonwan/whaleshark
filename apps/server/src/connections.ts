@@ -43,6 +43,7 @@ interface Piece {
 interface Hold {
   readonly piece: Piece;
   released: boolean;
+  stream?: number;
 }
 
 /**
@@ -121,11 +122,25 @@ export class Output {
     return this.#queuedBytes + (this.#socket.destroyed ? 0 : this.#socket.writableLength);
   }
 
-  write(bytes: Uint8Array): void {
+  discardStream(stream: number, removed: (size: number, behind: number) => void): void {
+    let behind = this.#queuedBytes;
+    this.#chunks = this.#chunks.filter((hold) => {
+      const size = hold.piece.bytes.length;
+      behind -= size;
+      if (hold.stream !== stream) return true;
+      this.#held.release(hold);
+      this.#queuedBytes -= size;
+      removed(size, behind);
+      return false;
+    });
+  }
+
+  write(bytes: Uint8Array, stream?: number): void {
     if (this.#discarded || this.#socket.destroyed) return;
     const hold = this.#held.hold(bytes);
     this.#queuedBytes += bytes.length;
-    if (bytes.length >= outputChunkBytes) {
+    if (stream !== undefined || bytes.length >= outputChunkBytes) {
+      hold.stream = stream;
       this.#join();
       this.#chunks.push(hold);
     } else {
@@ -242,8 +257,10 @@ export class ConnectionPool {
       handlers: this.#options.handlers,
       escalate: this.#options.escalate,
       io: {
-        write: (bytes) => {
-          output.write(bytes);
+        blocked: () => socket.writableNeedDrain,
+        discardStream: (stream, removed) => output.discardStream(stream, removed),
+        write: (bytes, stream) => {
+          output.write(bytes, stream);
           this.#limitTotal();
         },
         unsentBytes: () => output.unsent,
@@ -273,6 +290,7 @@ export class ConnectionPool {
       connection.refuseBusy(maxConnections);
       return;
     }
+    socket.once("end", () => connection.closed());
     socket.on("data", (chunk: Buffer) => connection.receive(chunk));
     socket.on("drain", () => {
       output.flush();
@@ -324,10 +342,9 @@ export class ConnectionPool {
    */
   stop(): void {
     for (const [socket, { connection, output }] of this.#sockets) {
-      output.flush();
       const canWrite = !socket.destroyed && output.unsent === 0;
       connection.stop(canWrite);
-      if (canWrite) output.flush(true);
+      output.flush(canWrite);
       socket.destroy();
     }
     this.#sockets.clear();

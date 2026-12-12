@@ -36,7 +36,10 @@ export interface ForwardRequest {
 }
 
 export interface ForwardCarrier {
-  write(bytes: Uint8Array): void;
+  write(bytes: Uint8Array, stream?: number): void;
+  /** Drop queued frames in order, reporting their size and the bytes queued behind each. */
+  discardStream?(stream: number, removed: (size: number, behind: number) => void): void;
+  blocked?(): boolean;
   unsentBytes(): number;
   /** Runs work on a later event-loop turn. */
   schedule(work: () => void): void;
@@ -154,6 +157,7 @@ export class ForwardStreams {
     } else if (io.state !== "live") this.#reset(entry);
     else if (type === "credit" && frame.bytes <= io.sent) {
       io.sent -= frame.bytes;
+      this.#finish(entry, io);
       this.#wake();
     } else if (type === "end" && io.destination === "open") {
       io.destination = "ending";
@@ -248,13 +252,19 @@ export class ForwardStreams {
     io.credit = 0;
     io.returning = true;
     this.#send({ type: "credit", stream: entry.id, bytes });
+    this.#finish(entry, io);
+  }
+
+  #finish(entry: Entry, io: Live): void {
+    if (io.sentEnd && io.destination === "finished" && !io.sent && !io.received)
+      this.#remove(entry, false);
   }
 
   #end(entry: Entry, io: Live): void {
     try {
       io.endpoint.end(() => {
         io.destination = "finished";
-        if (io.sentEnd) this.#remove(entry);
+        this.#finish(entry, io);
       });
     } catch {
       this.#reset(entry);
@@ -284,7 +294,12 @@ export class ForwardStreams {
   }
 
   #pump(): void {
-    if (this.#closed || this.#carrier.unsentBytes() + dataOverhead >= maxStreamOutput) return;
+    if (
+      this.#closed ||
+      this.#carrier.blocked?.() ||
+      this.#carrier.unsentBytes() + dataOverhead >= maxStreamOutput
+    )
+      return;
     for (const entry of this.#entries.values()) {
       const { io, id } = entry;
       if (io.state !== "live" || io.sentEnd || io.reading) continue;
@@ -304,7 +319,7 @@ export class ForwardStreams {
             if (data === null) {
               io.sentEnd = true;
               this.#send({ type: "end", stream: id });
-              if (io.destination === "finished") this.#remove(entry);
+              this.#finish(entry, io);
             } else if (!data.length || data.length > size) this.#reset(entry);
             else io.ready = data;
             this.#wake();
@@ -323,7 +338,7 @@ export class ForwardStreams {
       io.sent += data.length;
       this.#entries.delete(id);
       this.#entries.set(id, entry);
-      this.#emit(encodeStreamData(id, data));
+      this.#emit(encodeStreamData(id, data), id);
       this.#wake();
       return;
     }
@@ -332,22 +347,23 @@ export class ForwardStreams {
   #send(control: StreamControl): void {
     this.#control(
       encodeStreamControl(control),
+      this.#entries.has(control.stream) ? control.stream : undefined,
       control.type === "credit" ? control.stream : undefined,
     );
   }
 
-  #control(bytes: Uint8Array, credit?: number): void {
+  #control(bytes: Uint8Array, stream?: number, credit?: number): void {
     if (this.#closed) return;
     this.#progress();
     if (this.#controlBytes + bytes.length > maxStreamControls) return this.#carrier.cut();
     this.#controlBytes += bytes.length;
     this.#controls.add({ end: this.#written + bytes.length, size: bytes.length, credit });
-    this.#emit(bytes);
+    this.#emit(bytes, stream);
   }
 
-  #emit(bytes: Uint8Array): void {
+  #emit(bytes: Uint8Array, stream?: number): void {
     try {
-      this.#carrier.write(bytes);
+      this.#carrier.write(bytes, stream);
     } catch {
       this.#carrier.cut();
     }
@@ -385,8 +401,19 @@ export class ForwardStreams {
     this.#send({ type: "reset", stream: entry.id });
   }
 
-  #remove(entry: Entry): void {
+  #remove(entry: Entry, discard = true): void {
     if (!this.#entries.delete(entry.id)) return;
+    if (discard)
+      this.#carrier.discardStream?.(entry.id, (size, behind) => {
+        const end = this.#written - behind;
+        this.#written -= size;
+        for (const write of this.#controls) {
+          if (write.end === end) {
+            this.#controls.delete(write);
+            this.#controlBytes -= write.size;
+          } else if (write.end > end) write.end -= size;
+        }
+      });
     const { io } = entry;
     entry.abort.abort();
     if (io.state === "pending") io.result?.("reset");

@@ -133,8 +133,9 @@ export class PortForwards {
       done?.(null);
     });
     socket.once("close", () => {
-      this.#slots.delete(slot);
       if (!request.signal.aborted && !(ended && socket.writableFinished)) failed();
+      if (request.signal.aborted) this.#slots.delete(slot);
+      else request.signal.addEventListener("abort", () => this.#slots.delete(slot), { once: true });
     });
     const remaining = deadline - clock.now();
     if (remaining <= 0 || request.signal.aborted) {

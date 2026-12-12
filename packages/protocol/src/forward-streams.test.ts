@@ -6,7 +6,7 @@ import {
   encodeStreamData,
   type StreamFrame,
 } from "./forward-frames.ts";
-import { nextStreamNumber, type ForwardEndpoint } from "./forward-streams.ts";
+import { ForwardStreams, nextStreamNumber, type ForwardEndpoint } from "./forward-streams.ts";
 import { encodeDataFrame, encodeFrame, FrameDecoder, preamble } from "./frame.ts";
 import { encodeMessage } from "./messages.ts";
 import { MessageReader } from "./reader.ts";
@@ -450,4 +450,162 @@ test("asynchronous source reads reserve their full allowance before any bytes ar
   for (const done of complete) done(new Uint8Array([1]));
   run();
   expect(written).toHaveLength(64);
+});
+
+test("both EOFs keep the shared window charged until the destination finishes writing", () => {
+  const turns: (() => void)[] = [];
+  const schedule = (work: () => void) => turns.push(work);
+  const run = () => {
+    for (let n = 0; turns.length; n++) {
+      if (n > 100) throw new Error("Unexpected work");
+      turns.shift()!();
+    }
+  };
+  const destinations = Array.from({ length: 3 }, () => source());
+  const totals = [0, 0, 0];
+  let held = 0;
+  const options = {
+    schedule,
+    cut: () => {
+      throw new Error("unexpected cut");
+    },
+    unsentBytes: () => 0,
+  };
+  const sender: ForwardStreams = new ForwardStreams({
+    ...options,
+    write(bytes) {
+      const frame = raw(bytes)!;
+      if (frame.type === "data") totals[frame.stream - 1] += frame.data.length;
+      sender.written(bytes.length);
+      receiver.receive(frame);
+    },
+  });
+  const receiver: ForwardStreams = new ForwardStreams({
+    ...options,
+    unsentBytes: () => held,
+    write(bytes) {
+      receiver.written(bytes.length);
+      held += bytes.length;
+      sender.receive(raw(bytes)!);
+    },
+    onOpen: ({ stream }, request) => {
+      const target = destinations[stream - 1];
+      target.endpoint.read = (_, done) => done(null);
+      request.accept(target.endpoint);
+    },
+  });
+  const inputs = destinations.map(() => {
+    const input = source();
+    let remaining = 49152;
+    input.endpoint.read = (limit, done) => {
+      const size = Math.min(limit, remaining);
+      remaining -= size;
+      done(size ? new Uint8Array(size) : null);
+    };
+    sender.open("s", 1, input.endpoint);
+    run();
+    return input;
+  });
+  expect(totals).toEqual([49152, 49152, 38912]);
+  expect(destinations.map((io) => io.destroyed())).toEqual([0, 0, 0]);
+  for (const target of destinations) {
+    target.callbacks.shift()!();
+    run();
+    target.callbacks.shift()!();
+    run();
+    held = 0;
+    receiver.drained();
+    run();
+    while (target.callbacks.length) {
+      target.callbacks.shift()!();
+      held = 0;
+      receiver.drained();
+      run();
+    }
+  }
+  expect(totals).toEqual([49152, 49152, 49152]);
+  expect(inputs.map((io) => io.destroyed())).toEqual([1, 1, 1]);
+  expect(destinations.map((io) => io.destroyed())).toEqual([1, 1, 1]);
+});
+
+test("a failed protocol-error bye still closes the carrier and settles calls and streams once", async () => {
+  let fail = false;
+  let closes = 0;
+  const { client, connect, send, start } = setup({
+    write: () => {
+      if (fail) throw new Error("lost carrier");
+    },
+    close: () => {
+      closes++;
+    },
+  });
+  connect();
+  const live = start(1);
+  const pending = source();
+  const wait = client.openPortForward("s", 1, pending.endpoint);
+  const ping = client.call("ping");
+  fail = true;
+  expect(() => send(encodeFrame(3, Uint8Array.of(123)))).not.toThrow();
+  expect(client.end?.kind).toBe("protocol_error");
+  client.streamClosed();
+  expect(closes).toBe(1);
+  expect(live.destroyed()).toBe(1);
+  expect(pending.destroyed()).toBe(1);
+  expect(await wait.result).toBe("reset");
+  await expect(ping).rejects.toMatchObject({ failure: { kind: "ended" } });
+});
+
+test("control fields are strict and malformed UTF-8 inside valid JSON is rejected", () => {
+  for (const frame of [ok(1), credit(1, 1), end(1), reset(1)]) {
+    expect(raw(control({ ...raw(frame), extra: true }))).toEqual({ type: "invalid", stream: 1 });
+  }
+  const bytes = control({ type: "open", stream: 1, session: "X", port: 1 });
+  bytes[bytes.indexOf(88)] = 255;
+  expect(raw(bytes)).toBeUndefined();
+});
+
+test("coalescing never allocates above the stream window and releases the buffer after a write", () => {
+  const { connect, start, send } = setup();
+  connect();
+  const io = start(1);
+  send(data(1), data(1, 16000), data(1, 16000), data(1, 10000), data(1, 16384), data(1, 7151));
+  io.callbacks.shift()!();
+  expect(io.writes[1]).toHaveLength(65535);
+  expect(io.writes[1].buffer.byteLength).toBe(65536);
+  io.callbacks.shift()!();
+  send(data(1), data(1));
+  io.callbacks.shift()!();
+  expect(io.writes[3].buffer.byteLength).toBe(1);
+});
+
+test("ready bytes and pending reads each reserve space exactly once while the carrier stalls", () => {
+  const { client, connect, stall, run, send, written } = setup();
+  connect();
+  stall(262144 - 10);
+  const sizes: number[] = [];
+  const waits: ((bytes: Uint8Array | null) => void)[] = [];
+  for (let i = 1; i <= 64; i++) {
+    const io = source();
+    io.endpoint.read = (limit, done) => {
+      sizes.push(limit);
+      if (i % 2) done(new Uint8Array(limit));
+      else waits.push(done);
+    };
+    client.openPortForward("s", 1, io.endpoint);
+    send(ok(i));
+    if (i === 2) {
+      run();
+      client.drained();
+      run();
+      expect(sizes).toEqual([16384, 16384]);
+    }
+  }
+  run();
+  client.drained();
+  run();
+  expect(written).toHaveLength(64);
+  expect(sizes).toHaveLength(64);
+  expect(sizes.reduce((a, b) => a + b, 0)).toBe(262144);
+  expect(waits).toHaveLength(32);
+  client.close();
 });

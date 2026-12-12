@@ -1,18 +1,23 @@
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
+import { MethodError } from "./method-error.ts";
 import { EventEmitter, once } from "node:events";
 import { createServer, type Socket, type SocketConstructorOpts } from "node:net";
 import {
   ClientConnection,
+  ForwardStreams,
+  type ForwardRequest,
   encodeFrame,
   encodeStreamControl,
   encodeStreamData,
   type ForwardEndpoint,
   type KnownEvent,
 } from "@whaleshark/protocol";
-import { afterEach, expect, test } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import { ServerConnection } from "./connection.ts";
 import { memoryDatabase, setupHandlers } from "./test-connection.ts";
 import { TestClock, testAdapter } from "./test-sessions.ts";
-import type { ForwardSocketFactory } from "./port-forwards.ts";
+import { PortForwards, type ForwardSocketFactory } from "./port-forwards.ts";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -288,14 +293,19 @@ test("archive from a different connection retires both live and connecting strea
   const live = open(session);
   const pending = other.open(session);
   sockets[0].emit("connect");
+  const unaffected = open(await start());
+  sockets[2].emit("connect");
+  expect(await unaffected.result).toBe("ok");
   await other.client.call("sessions.archive", { session, archived: true });
+  expect(sockets[2].destroyed).toBe(false);
+  expect(unaffected.destroyed()).toBe(0);
   await other.client.call("sessions.archive", { session, archived: false });
   sockets[1].emit("connect");
   expect(await pending.result).toBe("reset");
   expect(live.destroyed()).toBe(1);
   const next = open(session);
   const waiting = open(session);
-  sockets[2].emit("connect");
+  sockets[3].emit("connect");
   server.stop(true);
   expect(next.destroyed()).toBe(1);
   expect(await waiting.result).toBe("reset");
@@ -459,4 +469,166 @@ test("a failed result write cancels the dial, its siblings and both client waits
   expect(live.destroyed()).toBe(1);
   expect(await waiting.result).toBe("reset");
   expect(await another.result).toBe("reset");
+});
+
+test("skipped stream numbers, peer resets and late callbacks produce no reply or second dial", async () => {
+  const { start, server, sockets, sent, clock } = setup();
+  const session = await start();
+  const dial = (stream: number) =>
+    server.receive(encodeStreamControl({ type: "open", stream, session, port: 1 }));
+  sent.length = 0;
+  dial(10);
+  dial(9);
+  expect(sockets).toHaveLength(1);
+  server.receive(encodeStreamControl({ type: "reset", stream: 10 }));
+  sockets[0].emit("connect");
+  sockets[0].emit("error", new Error());
+  expect(sent).toEqual([]);
+  dial(11);
+  clock.advance(10000);
+  sockets[1].emit("connect");
+  sockets[1].emit("error", new Error());
+  expect(sent).toEqual([encodeStreamControl({ type: "result", stream: 11, code: "timed_out" })]);
+});
+
+function manager(factory: ForwardSocketFactory) {
+  const clock = new TestClock();
+  const state = { allowed: true, archived: false, missing: false };
+  const forwards = new PortForwards({
+    clock,
+    socket: factory,
+    allowed: () => state.allowed,
+    sessions: {
+      check: () => {
+        if (state.missing) throw new MethodError("not_found", "missing");
+      },
+      isArchived: () => state.archived,
+    },
+    fail: (error) => {
+      throw error;
+    },
+  });
+  const open = () => {
+    const abort = new AbortController();
+    const results: string[] = [];
+    const request: ForwardRequest = {
+      signal: abort.signal,
+      accept: () => results.push("ok"),
+      reset: () => abort.abort(),
+      refuse: (code) => {
+        results.push(code);
+        abort.abort();
+      },
+    };
+    forwards.open({ type: "open", stream: 1, session: "s", port: 1 }, request);
+    return results;
+  };
+  return { clock, state, open };
+}
+
+test.each([
+  ["allowed", "forwarding_disabled"],
+  ["archived", "session_archived"],
+  ["missing", "not_found"],
+] as const)("connect rechecks %s before success", (key, code) => {
+  const socket = new FakeSocket({});
+  const { open, state, clock } = manager(() => socket as unknown as Socket);
+  const results = open();
+  state[key] = !state[key];
+  socket.emit("connect");
+  expect(results).toEqual([code]);
+  expect(socket.destroyed).toBe(true);
+  expect(clock.pending).toBe(0);
+});
+
+test.each(["factory", "connect"])(
+  "a synchronous %s failure releases every reservation and timer",
+  (where) => {
+    let attempts = 0;
+    const { open, clock } = manager((options) => {
+      attempts++;
+      if (where === "factory") throw new Error();
+      const socket = new FakeSocket(options);
+      socket.connect = () => {
+        throw new Error();
+      };
+      socket.destroy = () => socket.emit("close");
+      return socket as unknown as Socket;
+    });
+    for (let i = 0; i < 17; i++) {
+      expect(open()).toEqual(["connect_failed"]);
+      expect(clock.pending).toBe(0);
+    }
+    expect(attempts).toBe(17);
+  },
+);
+
+test("reset releases ready and coalesced buffers while a destination callback is still held", async () => {
+  setFlagsFromString("--expose-gc");
+  const collect = runInNewContext("gc") as () => void;
+  const turns: (() => void)[] = [];
+  const streams = new ForwardStreams({
+    write: () => {},
+    unsentBytes: () => 262144 - 10,
+    schedule: (work) => turns.push(work),
+    cut: () => {
+      throw new Error();
+    },
+  });
+  const input = endpoint();
+  let ready!: WeakRef<Uint8Array>;
+  let finish!: () => void;
+  input.io.read = (limit, done) => {
+    const bytes = new Uint8Array(limit);
+    ready = new WeakRef(bytes);
+    done(bytes);
+  };
+  input.io.write = (_, done) => {
+    finish = done;
+  };
+  const handle = streams.open("s", 1, input.io);
+  streams.receive({ type: "result", stream: 1, code: "ok" });
+  turns.shift()!();
+  streams.receive({ type: "data", stream: 1, data: Uint8Array.of(1) });
+  const set = vi.spyOn(Uint8Array.prototype, "set");
+  let waiting: WeakRef<Uint8Array>;
+  try {
+    streams.receive({ type: "data", stream: 1, data: new Uint8Array(16384) });
+    waiting = new WeakRef(set.mock.contexts[0] as Uint8Array);
+  } finally {
+    set.mockRestore();
+  }
+  handle.reset();
+  await new Promise((resolve) => setImmediate(resolve));
+  collect();
+  expect(ready.deref()).toBeUndefined();
+  expect(waiting.deref()).toBeUndefined();
+  finish();
+  expect(input.destroyed()).toBe(1);
+});
+
+test("a closed loopback socket holds its stream slot until the last credit arrives", async () => {
+  const { start, server, sockets, sent } = setup();
+  const session = await start();
+  const dial = (stream: number) =>
+    server.receive(encodeStreamControl({ type: "open", stream, session, port: 1 }));
+  for (let stream = 1; stream <= 16; stream++) dial(stream);
+  const socket = sockets[0];
+  socket.emit("connect");
+  await new Promise((resolve) => setImmediate(resolve));
+  socket.options.onread!.callback.call(socket as unknown as Socket, 1, Buffer.of(9));
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(sent.at(-1)).toEqual(encodeStreamData(1, Uint8Array.of(9)));
+  socket.emit("end");
+  await new Promise((resolve) => setImmediate(resolve));
+  server.receive(encodeStreamControl({ type: "end", stream: 1 }));
+  Object.assign(socket, { writableFinished: true });
+  socket.emit("close");
+  dial(17);
+  expect(sent.at(-1)).toEqual(
+    encodeStreamControl({ type: "result", stream: 17, code: "limit_reached" }),
+  );
+  server.receive(encodeStreamControl({ type: "credit", stream: 1, bytes: 1 }));
+  dial(18);
+  expect(sockets).toHaveLength(17);
 });

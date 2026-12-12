@@ -431,7 +431,11 @@ export class ClientConnection {
   }
 
   #protocolError(problem: string): void {
-    this.#sendBye(byeReason.protocolError, `The client could not read the server: ${problem}`);
+    try {
+      this.#sendBye(byeReason.protocolError, `The client could not read the server: ${problem}`);
+    } catch {
+      // The carrier may already be gone when reporting a protocol error.
+    }
     this.#finish({ kind: "protocol_error", problem });
   }
 
