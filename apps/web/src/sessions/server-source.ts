@@ -1136,6 +1136,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
     setProjectTrust: (project, trust) =>
       call("projects.setTrust", { project, trust }, () => undefined),
     updateSettings: (change) => call("settings.update", change, () => undefined),
+    listPages: (session) => call("pages.list", { session }, (result) => result.pages),
     fetchTimeline: async (session, before) => {
       const outcome = await ask(
         "timeline.fetch",

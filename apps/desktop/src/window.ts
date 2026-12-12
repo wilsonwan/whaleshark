@@ -22,6 +22,7 @@ export function windowOptions(
     title:
       startup?.instance.kind === "other" ? `Whaleshark (${startup.instance.label})` : "Whaleshark",
     frame: false,
+    show: !smoke,
     webPreferences: {
       preload,
       additionalArguments: [

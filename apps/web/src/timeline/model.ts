@@ -144,7 +144,16 @@ export type Compaction = ItemFields & {
     | { status: Exclude<CompactionStatus, "failed">; error?: never }
   );
 
+export interface PageItem extends ItemFields {
+  kind: "page";
+  page: string;
+  title: string;
+  size: number;
+  removed: boolean;
+}
+
 export type TimelineItem =
+  | PageItem
   | UserMessage
   | AgentMessage
   | Thinking

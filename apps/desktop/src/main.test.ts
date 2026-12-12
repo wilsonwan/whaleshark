@@ -28,6 +28,8 @@ const app = Object.assign(new EventEmitter(), {
   exit: () => {},
   quit: () => {},
 });
+const endPages = vi.fn();
+vi.mock("./pages", () => ({ installPages: () => endPages }));
 const menu = vi.fn<typeof import("./desktop-entry").desktopEntry>();
 const installer = vi.fn<typeof import("./carried-server").installer>();
 vi.mock("./desktop-entry", () => ({ desktopEntry: menu }));
@@ -57,6 +59,7 @@ vi.mock("electron", () => ({
   net: {},
   screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 1440, height: 900 } }) },
   session: {},
+  protocol: { registerSchemesAsPrivileged: vi.fn() },
   shell: {},
 }));
 
@@ -184,4 +187,12 @@ test("the packaged window allows audio for the file it loads", async () => {
       mediaType: "audio",
     }),
   ).toBe(true);
+});
+
+test("quitting the app ends the window's pages", async () => {
+  vi.spyOn(app, "whenReady").mockResolvedValue();
+  await startPackaged();
+  expect(endPages).not.toHaveBeenCalled();
+  app.emit("will-quit");
+  expect(endPages).toHaveBeenCalledOnce();
 });

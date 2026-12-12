@@ -86,7 +86,7 @@ export function App({
           <GitProvider source={git}>
             <TooltipProvider>
               <SetupProvider desktop={desktop}>
-                <Shell desktopWindow={desktop.window} />
+                <Shell desktopWindow={desktop.window} pages={desktop.pages} />
                 <CommandPalette />
                 <SettingsWindow />
               </SetupProvider>
