@@ -1,0 +1,298 @@
+import { expect, test } from "vite-plus/test";
+import { fixture } from "./pi-fixture.ts";
+import type { Fields } from "./pi-rpc.ts";
+
+const tokens = { input: 10, output: 4, cacheRead: 2, cacheWrite: 1 };
+const initial = { provider: "example", id: "one", name: "First" };
+const second = { provider: "other", id: "two/b", name: "Second" };
+
+function running(model = initial) {
+  const f = fixture();
+  f.pi.start("one");
+  f.reply(0, { sessionId: "ref", model, thinkingLevel: "medium" });
+  f.reply(1, { disposition: "started" });
+  f.reply(2);
+  function stats(data: Fields, extra?: Fields) {
+    f.send({ type: "turn_end" });
+    f.reply(f.commands.length - 1, data, extra);
+  }
+  async function change(model: typeof initial) {
+    const i = f.commands.length;
+    const switched = f.pi.setModel(model.provider + "/" + model.id, "high");
+    f.reply(i, model);
+    await Promise.resolve();
+    f.reply(i + 1);
+    await Promise.resolve();
+    f.reply(i + 2, { sessionId: "ref", model, thinkingLevel: "high" });
+    expect(await switched).toEqual({ outcome: "switched" });
+  }
+  function next() {
+    f.pi.start("next");
+    f.reply(f.commands.length - 1, { disposition: "started" });
+  }
+  return { ...f, stats, change, next, usage: () => f.events.filter((e) => e.type === "usage") };
+}
+
+test("Pi groups differences by the model at work and commits the session totals last", async () => {
+  const f = running();
+  f.send({
+    type: "message_update",
+    assistantMessageEvent: {
+      type: "text_delta",
+      contentIndex: 0,
+      delta: "hello",
+      partial: { usage: { input: 500 } },
+    },
+  });
+  f.send({ type: "turn_end" });
+  await f.change(second);
+  f.reply(3, { tokens: { ...tokens, total: 900 }, cost: 0.0000025 });
+  f.stats({ tokens: { ...tokens, input: 12 }, cost: 0.0000031 });
+  await f.change(initial);
+  const last = { ...tokens, input: 12, output: 7 };
+  f.stats({ tokens: last, cost: 0.0000045 });
+  f.stats({ tokens: last, cost: 0.0000045 });
+  expect(f.usage()).toEqual([]);
+  f.settle();
+  expect(f.events.slice(-3)).toEqual([
+    {
+      type: "usage",
+      model: "example/one",
+      ...tokens,
+      output: 7,
+      reasoning: null,
+      cost: 5,
+      more: true,
+    },
+    {
+      type: "usage",
+      model: "other/two/b",
+      input: 2,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      reasoning: null,
+      cost: 0,
+      totals: {
+        cost: "0.0000045",
+        models: [{ key: "session", ...last, reasoning: null, cost: "0.0000045" }],
+      },
+    },
+    { type: "turn-ended", outcome: "done" },
+  ]);
+  f.next();
+  f.stats({ tokens: last, cost: 0.0000045 });
+  f.settle();
+  expect(f.usage()).toHaveLength(2);
+});
+
+test.each([
+  { type: "turn_start" },
+  { type: "message_start", message: { role: "assistant" } },
+  { type: "message_update", assistantMessageEvent: { type: "text_start", contentIndex: 0 } },
+  { type: "compaction_start", reason: "threshold" },
+])("a switch after $type leaves the work on the original model", async (start) => {
+  const f = running();
+  f.send(start);
+  await f.change(second);
+  if (start.type === "compaction_start") {
+    f.send({ type: "compaction_end", reason: "threshold", result: {} });
+    f.reply(f.commands.length - 1, { tokens, cost: 0 });
+  } else f.stats({ tokens, cost: 0 });
+  f.settle();
+  expect(f.usage()).toMatchObject([{ model: "example/one", cost: 0 }]);
+});
+
+test.each(["superseded", "refused", "context", "invalid"])(
+  "a %s reading across models leaves one unsplit difference",
+  async (reason) => {
+    const f = running();
+    if (reason === "superseded") f.send({ type: "turn_end" });
+    else if (reason === "refused")
+      f.stats({ tokens, cost: 1 }, { success: false, error: "private" });
+    else if (reason === "context") f.stats({ contextUsage: { tokens: 30, contextWindow: 50 } });
+    else f.stats({ tokens: null });
+    await f.change(second);
+    f.send({ type: "turn_end" });
+    f.settle();
+    f.reply(3, { tokens, cost: 1 });
+    expect(f.usage()).toEqual([]);
+    f.reply(7, { tokens, cost: 2 });
+    f.reply(7, { tokens, cost: 50 });
+    expect(f.usage()).toMatchObject([{ ...tokens, model: null, cost: 2000000 }]);
+    f.next();
+    f.stats({ tokens: { ...tokens, cacheWrite: 3 }, cost: 2 });
+    f.settle();
+    expect(f.usage()[1]).toMatchObject({ model: "other/two/b", input: 0, cacheWrite: 2, cost: 0 });
+  },
+);
+
+test("malformed or regressing stats preserve context, settlement and the last good baseline", () => {
+  const f = running();
+  f.stats({ tokens, cost: 1 });
+  const bad = [
+    { tokens: null },
+    { tokens: [] },
+    { tokens: {} },
+    { cost: 2 },
+    ...Object.keys(tokens).flatMap((key) =>
+      [-1, 0, 1.5, Number.MAX_SAFE_INTEGER + 1, "private"].map((value) => ({
+        tokens: { ...tokens, [key]: value },
+      })),
+    ),
+    { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, cost: 0 },
+    ...[-1, "private", null, 1_000_002].map((cost) => ({ tokens: { ...tokens, input: 15 }, cost })),
+  ];
+  for (const data of bad) f.stats({ ...data, contextUsage: { tokens: 33, contextWindow: 40 } });
+  f.settle();
+  expect(f.events.filter((e) => e.type === "context")).toHaveLength(bad.length);
+  expect(f.drops).toHaveLength(bad.length);
+  expect(JSON.stringify([f.drops, f.logs, f.raw, f.events])).not.toContain("private");
+  expect(f.events.at(-1)).toEqual({ type: "turn-ended", outcome: "done" });
+  f.next();
+  f.stats({ tokens: { ...tokens, input: 16 }, cost: 1.0000005 });
+  f.settle();
+  expect(f.usage()).toMatchObject([
+    { ...tokens, cost: 1000000 },
+    { input: 6, output: 0, cost: 1 },
+  ]);
+});
+
+test("missing and decreasing dollar totals leave gaps without charging a later interval twice", () => {
+  const f = running();
+  for (const [i, cost] of [0, undefined, 2, 1, 1.0000005, 1.0000004, 1.000001].entries()) {
+    if (i) f.next();
+    f.stats({ tokens: { ...tokens, input: 10 + i }, cost });
+    f.settle();
+  }
+  expect(f.usage().map((row) => row.cost)).toEqual([0, null, null, null, 1, null, 1]);
+  expect(f.usage()[1]?.totals?.models[0]?.cost).toBeNull();
+});
+
+test("a gap makes the whole model row unpriced and a cost-only change can just update the baseline", () => {
+  const f = running();
+  f.stats({ tokens, cost: 0.1 });
+  f.stats({ tokens: { ...tokens, output: 5 } });
+  f.settle();
+  f.next();
+  f.stats({ tokens: { ...tokens, output: 5 }, cost: 0.2 });
+  f.settle();
+  f.next();
+  f.stats({ tokens: { ...tokens, output: 5 }, cost: 0.3 });
+  f.settle();
+  expect(f.usage()).toMatchObject([
+    { ...tokens, output: 5, cost: null },
+    { totalsOnly: true, totals: { cost: "0.2" } },
+    { input: 0, output: 0, cost: 100000 },
+  ]);
+});
+
+test("a sum over the event bound is refused without discarding the accepted part", () => {
+  const f = running();
+  f.stats({ tokens, cost: 999999 });
+  f.stats({ tokens: { ...tokens, input: 20 }, cost: 1000001 });
+  f.stats({ tokens: { ...tokens, input: Number.MAX_SAFE_INTEGER }, cost: 1000000 });
+  f.settle();
+  expect(f.drops).toHaveLength(1);
+  expect(f.usage()).toMatchObject([{ input: Number.MAX_SAFE_INTEGER, cost: 1000000000000 }]);
+});
+
+test("the 33rd model folds the last model and further new ones into unknown", async () => {
+  const f = running();
+  for (let i = 0; i < 34; i++) {
+    if (i) await f.change({ ...initial, id: String(i) });
+    f.stats({ tokens: { ...tokens, input: i + 1 }, cost: i + 1 });
+  }
+  f.settle();
+  expect(f.usage()).toHaveLength(32);
+  expect(f.usage()[30]).toMatchObject({ model: "example/30", input: 1, more: true });
+  expect(f.usage()[31]).toMatchObject({
+    model: null,
+    input: 3,
+    cost: 3000000,
+    totals: { cost: "34" },
+  });
+});
+
+test.each([92, 93])(
+  "the model id includes the provider in its 100 character limit (%i)",
+  (length) => {
+    const id = "m".repeat(length);
+    const f = running({ ...initial, id });
+    f.stats({ tokens });
+    f.settle();
+    expect(f.usage()).toMatchObject([{ model: length === 92 ? "example/" + id : null }]);
+  },
+);
+
+test("a stop reports only accepted figures and never waits for a late stats reply", () => {
+  const f = running();
+  f.stats({ tokens, cost: 1 });
+  f.send({ type: "turn_end" });
+  f.pi.interrupt();
+  f.settle(true);
+  f.reply(4, { tokens: { ...tokens, input: 20 }, cost: 2 });
+  f.clock.advance(30000);
+  expect(f.events.slice(-2)).toMatchObject([
+    { type: "usage", ...tokens },
+    { type: "turn-ended", outcome: "interrupted" },
+  ]);
+  f.next();
+  f.stats({ tokens: { ...tokens, input: 21 }, cost: 3 });
+  f.settle();
+  expect(f.usage()[1]).toMatchObject({ input: 11, cost: 2000000 });
+});
+
+test("accepted work survives an unexpected Pi exit before settlement", () => {
+  const f = running();
+  f.stats({ tokens, cost: 0.0000005 });
+  f.pi.exited({ code: 1, signal: null });
+  expect(f.events.slice(-2)).toMatchObject([
+    { type: "usage", ...tokens, cost: 1 },
+    { type: "exited" },
+  ]);
+});
+
+test("a zeroed reply cannot erase even a cost-only baseline", () => {
+  const f = running();
+  const empty = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  f.stats({ tokens: empty, cost: 1 });
+  f.stats({ tokens: empty, cost: 0 });
+  f.stats({ tokens, cost: 1.25 });
+  f.settle();
+  expect(f.drops).toHaveLength(1);
+  expect(f.usage()).toMatchObject([{ ...tokens, cost: 1250000 }]);
+});
+
+test("the ordinary stats deadline applies even when the turn has settled", () => {
+  const f = running();
+  f.send({ type: "turn_end" });
+  f.settle();
+  f.clock.advance(29999);
+  expect(f.closed()).toBe(0);
+  f.clock.advance(1);
+  expect(f.closed()).toBe(1);
+  f.reply(3, { tokens, cost: 1 });
+  expect(f.usage()).toEqual([]);
+});
+
+test("an unpriced row still rejects an excessive difference and non-finite dollars", () => {
+  const f = running();
+  f.stats({ tokens });
+  f.stats({ tokens: { ...tokens, input: 11 }, cost: 1 });
+  f.stats({ tokens: { ...tokens, input: 12 }, cost: 1000002 });
+  f.send({ type: "turn_end" });
+  const id = f.commands.at(-1)!.id;
+  f.pi.line(
+    JSON.stringify({
+      type: "response",
+      id,
+      command: "get_session_stats",
+      success: true,
+      data: { tokens: { ...tokens, input: 13 }, cost: "infinite" },
+    }).replace('"infinite"', "1e999"),
+  );
+  f.settle();
+  expect(f.drops).toHaveLength(2);
+  expect(f.usage()).toMatchObject([{ input: 11, cost: null, totals: { cost: "1" } }]);
+});
