@@ -157,6 +157,14 @@ function bindTools(machine: string, tools: Tools, source: SessionSource): Tools 
     git: {
       ...git,
       machine: () => machine,
+      connection: () => {
+        const status = source.getConnection();
+        if (!ready(status)) return null;
+        return status.source === "server" && status.state.state === "connected"
+          ? status.state.connection
+          : git.connection();
+      },
+      subscribeConnection: source.subscribeConnection,
       account: (refresh) =>
         ready(source.getConnection())
           ? git.account(refresh)

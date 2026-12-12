@@ -187,7 +187,13 @@ export function mergedSource(
       for (const id of change.removedSessions) removed.add(translate.key(id));
       schedule();
     });
-    const stopConnection = source.subscribeConnection(schedule);
+    let live = ready(source.getConnection());
+    const stopConnection = source.subscribeConnection(() => {
+      const next = ready(source.getConnection());
+      if (live !== next && (!filter || filter === row.id)) archive.refreshSearch();
+      live = next;
+      schedule();
+    });
     const part: Part = {
       source,
       translate,
@@ -224,7 +230,8 @@ export function mergedSource(
         parts.get(row.id)?.stop();
         parts.delete(row.id);
         views.delete(row.id);
-        now = reset = true;
+        now = true;
+        if (!filter || filter === row.id) reset = true;
       }
       if (row.name !== replacement?.name) now = true;
     }
@@ -236,6 +243,7 @@ export function mergedSource(
       else if (row.active) {
         views.delete(row.id);
         activate(row);
+        if (!selected || selected === row.id) reset = true;
         now = true;
       }
     }
@@ -272,7 +280,7 @@ export function mergedSource(
       }
       for (const [id, part] of parts) part.source.retain(groups.get(id) ?? []);
     },
-    loadArchived: () => archive.loadArchived(),
+    loadArchived: (retryFailed?: boolean) => archive.loadArchived(retryFailed),
     searchArchived: (text: string) => archive.searchArchived(text),
   };
   const known = (id: string) => rows.some((row) => row.id === id);
@@ -314,6 +322,7 @@ export function mergedSource(
     archive.reset();
     stop();
     for (const part of parts.values()) part.stop();
+    slots.close();
     parts.clear();
     views.clear();
     listeners.clear();

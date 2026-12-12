@@ -94,7 +94,7 @@ function useArchivedSearch(
   source: SessionSource,
   open: boolean,
   query: string,
-  filter?: string | null,
+  searchRevision?: number,
 ) {
   useEffect(() => {
     if (!open || !query.trim()) return;
@@ -103,7 +103,7 @@ function useArchivedSearch(
       return () => {
         void source.searchArchived("");
       };
-  }, [source, open, query, filter]);
+  }, [source, open, query, searchRevision]);
 }
 
 interface Highlight {
@@ -143,7 +143,7 @@ export function CommandPalette() {
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const list = useRef<HTMLDivElement>(null);
-  useArchivedSearch(source, palette && !fileMode, query, state?.filter);
+  useArchivedSearch(source, palette && !fileMode, query, state?.archived.searchRevision);
   const files = useFileMatches(palette, fileMode, query);
   useLayoutEffect(() => {
     if (palette && fileMode) input.current?.focus();

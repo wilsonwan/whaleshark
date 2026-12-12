@@ -1,5 +1,9 @@
 import { act, fireEvent, renderHook, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
+import { createMachinesStore } from "./store";
+import { createGitStore } from "../git/store";
+import { getOverlays, openPalette, reviewClone } from "../shell/overlays";
+import { toggleBottom } from "../layout/layout";
 import { draftFor } from "../composer/drafts";
 import { noMachine } from "../desktop/server";
 import { cleanupTarget } from "../sessions/current";
@@ -89,7 +93,15 @@ async function desktopApp() {
   const a = fakeServer(local.state),
     b = fakeServer(remote.state);
   machines.part.server = (id) => (id === "local" ? a.server : b.server);
-  const desktop = { server: a.server, machines: machines.part };
+  const pages = {
+    open: vi.fn(),
+    close: vi.fn(),
+    place: vi.fn(),
+    focus: vi.fn(),
+    shortcuts: vi.fn(),
+    onChange: () => () => {},
+  };
+  const desktop = { server: a.server, machines: machines.part, pages };
   const workspace = createWorkspace(desktop);
   const { user } = renderApp({ desktop, workspace });
   await waitFor(() => expect(b.waiting()).toContain("directory.subscribe"));
@@ -109,7 +121,7 @@ async function desktopApp() {
     }
   });
   await screen.findByRole("button", { name: "Machines: all, 2 connected of 2" });
-  return { workspace, user, a, b, local, remote, machines };
+  return { workspace, user, a, b, local, remote, machines, pages };
 }
 
 test("a link loss keeps a disabled conversation and retirement prunes its history and draft", async () => {
@@ -341,7 +353,11 @@ test("the All machines dot follows the worst active state, including a directory
   expect(allSummary([syncing, old]).text).toBe("Server needs an update");
   for (const [index, [, text]] of statuses.entries()) {
     expect(allSummary(summaries.slice(index).reverse()).text).toBe(text);
+    expect(allSummary(summaries.slice(index)).text).toBe(text);
   }
+  expect(allSummary([syncing, summaries[4]!]).text).toBe("Server not running");
+  expect(allSummary([old, summaries[2]!]).text).toBe("Cannot reach the server");
+  expect(allSummary([summaries[4]!, old]).text).toBe("Server needs an update");
   const off = { ...summaries[0]!, active: false };
   expect(directorySummary(off).text).toBe("Not connected");
   expect(allSummary([off, live]).text).toBe("Connected");
@@ -422,4 +438,196 @@ test("cleanup follows one explicit machine, qualifying reports and rejecting mix
   b.replyTo("worktrees.cleanUp", result({ results: [{ session: raw, outcome: "changed" }] }));
   expect(await resultOfCleanup).toEqual(ok({ results: [{ session: key, outcome: "changed" }] }));
   expect(a.waiting()).not.toContain("worktrees.cleanUp");
+});
+
+test.each(["filter", "route"])("a clone retry closes when its %s changes", async (change) => {
+  const { workspace, machines, local, remote } = await desktopApp();
+  const retry = { url: "https://example.test/repo.git", parent: "/work", name: "repo" };
+  act(() => reviewClone(retry, workspace.source.forMachine!("local")));
+  await screen.findByDisplayValue(retry.url);
+  act(() =>
+    machines.set(
+      change === "filter" ? [local, { ...remote, selection: 1 }] : [{ ...local, route: 2 }, remote],
+    ),
+  );
+  expect(getOverlays().addProject).toBeNull();
+  expect(getOverlays().cloneReview).toBeUndefined();
+});
+
+test("a retry cannot reopen on a route replaced in the same update", async () => {
+  const { workspace, machines, local, remote } = await desktopApp();
+  const original = workspace.source.forMachine!("local");
+  act(() => {
+    reviewClone({ url: "https://example.test/a.git", parent: "/work", name: "a" }, original);
+    machines.set([{ ...local, route: 2 }, remote]);
+  });
+  expect(getOverlays().cloneReview).toBeUndefined();
+});
+
+test("opening another waiting session marks it read on its own machine", async () => {
+  const { user, a, b } = await desktopApp();
+  act(() => {
+    for (const fake of [a, b])
+      fake.changed(1, "e", 1, 2, [
+        sessionEntity(raw, 2, {
+          state: "needs-you",
+          unread: fake === b,
+          request: { id: "r", kind: "approval", at: 1, seq: 1 },
+        }),
+      ]);
+  });
+  await waitFor(() => expect(row(key)?.textContent).toContain("Approval"));
+  await user.click(row("local/" + raw)!);
+  await user.click(await screen.findByRole("button", { name: "1 other session waiting" }));
+  expect(view()).toEqual({ kind: "session", id: key });
+  expect(b.requests).toContainEqual(
+    expect.objectContaining({ method: "sessions.markRead", params: { session: raw } }),
+  );
+  expect(a.waiting()).not.toContain("sessions.markRead");
+});
+
+const lost = () =>
+  sshState(forgeId, { state: "unavailable", connectedBefore: true, message: "lost" });
+function reconnect(b: ReturnType<typeof fakeServer>) {
+  b.setState(connectedState(2, "1", [], forgeId));
+  b.replyTo("agents.list", result({ agents: [agent("fake", "Fake")] }, 2));
+}
+function caughtUp(b: ReturnType<typeof fakeServer>) {
+  b.subscribed(2, { epoch: "e", seq: 1, reset: false, entities: [] });
+}
+
+test("an unchanged palette query searches a machine once its directory catches up", async () => {
+  const { a, b, workspace } = await desktopApp();
+  act(() => b.setState(lost()));
+  await waitFor(() => expect(workspace.source.getState()?.archived.incomplete).toEqual(["Forge"]));
+  act(() => openPalette());
+  fireEvent.change(await screen.findByRole("combobox"), { target: { value: "needle" } });
+  await screen.findByText(/Incomplete on Forge/);
+  await waitFor(() => expect(a.waiting()).toContain("sessions.archived"));
+  await act(async () =>
+    a.replyTo("sessions.archived", result({ epoch: "e", sessions: [], next: null })),
+  );
+  act(() => reconnect(b));
+  expect(b.waiting()).not.toContain("sessions.archived");
+  await act(async () => caughtUp(b));
+  await waitFor(() => expect(a.waiting()).toContain("sessions.archived"));
+  await act(async () =>
+    a.replyTo("sessions.archived", result({ epoch: "e", sessions: [], next: null })),
+  );
+  await waitFor(() =>
+    expect(b.requests.find((r) => r.method === "sessions.archived")?.params).toEqual({
+      query: "needle",
+    }),
+  );
+});
+
+test("Enter leaves an offline draft untouched", async () => {
+  const { user, workspace, b } = await desktopApp();
+  await user.click(row(key)!);
+  const send = vi.spyOn(workspace.source.forMachine!(forgeId), "send");
+  const draft = draftFor(key, forgeId);
+  act(() => {
+    draft.update({ text: "   hello   " });
+    b.setState(lost());
+  });
+  await screen.findByText("Forge is not connected");
+  fireEvent.keyDown(screen.getByPlaceholderText("Send a message"), { key: "Enter" });
+  expect(send).not.toHaveBeenCalled();
+  expect(draft.read().text).toBe("   hello   ");
+});
+
+test("attached Git refreshes once the reconnected directory is live", async () => {
+  const { workspace, b } = await desktopApp();
+  const store = createGitStore(workspace.tools.get(forgeId)!.git, key);
+  const detach = store.attach();
+  try {
+    const reply = async (connection: number) =>
+      act(async () =>
+        b.replyTo("git.status", result({ folder: "/work", repository: null }, connection)),
+      );
+    await reply(1);
+    expect(store.getSnapshot().status.kind).toBe("shown");
+    act(() => b.setState(lost()));
+    await act(async () => reconnect(b));
+    expect(b.waiting()).not.toContain("git.status");
+    await act(async () => caughtUp(b));
+    await waitFor(() => expect(b.waiting()).toContain("git.status"));
+    await reply(2);
+    expect(store.getSnapshot().status.kind).toBe("shown");
+  } finally {
+    detach();
+    store.dispose();
+  }
+});
+
+test("the page provider opens the raw session suffix on its machine", async () => {
+  const { user, b, pages } = await desktopApp();
+  await user.click(row(key)!);
+  await act(async () =>
+    b.replyTo(
+      "timeline.fetch",
+      result({
+        items: [
+          {
+            kind: "page",
+            id: "item",
+            page: "page",
+            title: "Chart",
+            seq: 1,
+            rev: 1,
+            time: 1,
+            size: 6,
+            removed: false,
+          },
+        ],
+        older: false,
+      }),
+    ),
+  );
+  await user.click(await screen.findByRole("button", { name: "Open page Chart" }));
+  expect(pages.open).toHaveBeenCalledWith(
+    expect.objectContaining({ machine: forgeId, session: raw, page: "page" }),
+  );
+});
+
+test("the terminal pane lists the raw session suffix on its machine", async () => {
+  const { user, b, a } = await desktopApp();
+  await user.click(row(key)!);
+  act(() => toggleBottom());
+  await waitFor(() =>
+    expect(b.requests.find((r) => r.method === "terminals.list")?.params).toEqual({
+      target: { session: raw },
+      watch: true,
+    }),
+  );
+  expect(a.waiting()).not.toContain("terminals.list");
+});
+
+test("a late initial machine list cannot replace a newer route or restore its drafts", async () => {
+  const local = localSummary(),
+    remote = sshSummary(forgeId, "Forge");
+  const machines = fakeMachines([local, remote]);
+  const initial = deferred<(typeof local)[]>();
+  machines.part.list = () => initial.promise;
+  const store = createMachinesStore(machines.part);
+  const stop = store.start();
+  try {
+    machines.set([local, remote]);
+    const controller = new AbortController();
+    draftFor(key, forgeId).update({
+      text: "old",
+      chips: [{ state: "uploading", controller, file: { name: "test", kind: "file", size: 1 } }],
+    });
+    draftFor("local/" + raw, "local").update({ text: "keep" });
+    const next = [local, { ...remote, route: 3 }];
+    machines.set(next);
+    initial.resolve([local, remote]);
+    await initial.promise;
+    expect(store.get().machines).toEqual(next);
+    expect(controller.signal.aborted).toBe(true);
+    expect(draftFor(key, forgeId).read().text).toBe("");
+    expect(draftFor("local/" + raw, "local").read().text).toBe("keep");
+  } finally {
+    stop();
+  }
 });

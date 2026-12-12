@@ -64,6 +64,7 @@ export function mergedArchive(included: () => ArchivePart[], changed: () => void
   let generation = 0;
   let loading = false;
   let search = 0;
+  let searchRevision = 0;
   let searching: ArchivePart | undefined;
   let searchFailure: string | undefined;
   function supersede() {
@@ -82,10 +83,15 @@ export function mergedArchive(included: () => ArchivePart[], changed: () => void
     );
     return result;
   }
+  function refreshSearch() {
+    searchRevision++;
+    supersede();
+  }
   return {
+    refreshSearch,
     reset() {
       generation++;
-      supersede();
+      refreshSearch();
       loading = false;
     },
     snapshot(): ArchivedList {
@@ -104,8 +110,9 @@ export function mergedArchive(included: () => ArchivePart[], changed: () => void
         sessions,
         incomplete,
         searchFailure,
+        searchRevision,
         loaded: !first.length,
-        more: !!(first.length || limit || retry.length),
+        more: !!(first.length || limit),
         full: !first.length && !!limit && list(limit).full,
         loading,
         failure: retry.length
@@ -117,12 +124,13 @@ export function mergedArchive(included: () => ArchivePart[], changed: () => void
           : null,
       };
     },
-    loadArchived() {
+    loadArchived(retryFailed = false) {
       if (loading) return;
       const { first, limit, retry } = frontier(included());
-      const next =
-        retry.length || first.length
-          ? [...retry, ...first]
+      const next = retryFailed
+        ? retry
+        : first.length
+          ? first
           : limit && !list(limit).full
             ? [limit]
             : [];

@@ -161,7 +161,7 @@ export function App({
                   <Voice source={settings?.dictation}>
                     <SettingsWindow />
                   </Voice>
-                  <AddProjectDialog key={settingsSource.routeKey} />
+                  <AddProjectDialog />
                 </SourceProvider>
               </SetupProvider>
               {notice}

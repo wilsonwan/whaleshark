@@ -531,10 +531,10 @@ export function createServerSource(
     follow.held = [];
     const { cursor } = follow;
     follow.release?.();
-    const run = () => ask("timeline.subscribe", cursor ? { session, cursor } : { session });
-    const reply = slots ? slots.start(run) : undefined;
+    const params = cursor ? { session, cursor } : { session };
+    const reply = slots?.start(() => server.request("timeline.subscribe", params));
     follow.release = reply?.cancel;
-    void (reply ? reply.result : run()).then((outcome) => {
+    void (reply ? reply.result : ask("timeline.subscribe", params)).then((outcome) => {
       if (follows.get(session) !== follow || generation !== follow.generation) return;
       follow.subscribing = false;
       const pending = follow.held;

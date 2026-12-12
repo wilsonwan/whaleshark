@@ -32,6 +32,8 @@ export function translated(machine: string) {
     return next;
   }
   function item(row: TimelineItem): TimelineItem {
+    if (row.kind === "request" && "answeredBy" in row && row.answeredBy)
+      return { ...row, answeredBy: { session: key(row.answeredBy.session) } };
     return row.kind === "user" && row.from
       ? { ...row, from: { session: key(row.from.session) } }
       : row;

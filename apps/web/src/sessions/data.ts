@@ -66,6 +66,7 @@ export interface ArchivedList {
   next?: import("./archived").ArchivedPlace | null;
   incomplete?: readonly string[];
   searchFailure?: string;
+  searchRevision?: number;
   /** Newest archived first: the pages loaded since the last reset, with no gap between them. */
   sessions: readonly Session[];
   /** Whether a page has been loaded since the last reset. */
@@ -337,7 +338,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   markSeen: (id: string) => Promise<Outcome<void>>;
 
   /** Loads the drawer's next page, or its first after a reset. Does nothing while one loads. */
-  loadArchived: () => void;
+  loadArchived: (retryFailed?: boolean) => void;
   /**
     Up to 10 archived sessions whose title or project's name holds every word of the text,
     newest archived first. The source then holds them as it holds retained sessions, until the

@@ -124,8 +124,10 @@ export function FolderDialog({
     () => source.getClones().target,
   );
   const [owner] = useState({ source, target });
-  const abandoned = source !== owner.source || target !== owner.target;
-  const review = addProject ? getOverlays().cloneReview : undefined;
+  const retry = addProject ? getOverlays().cloneReview : undefined;
+  const abandoned =
+    source !== owner.source || target !== owner.target || (retry && retry.source !== source);
+  const review = abandoned ? undefined : retry?.input;
   const [tab, setTab] = useState<"existing" | "clone">(review ? "clone" : "existing");
   const [locked, setLocked] = useState(false);
   const [home, setHome] = useState<string | null>(null);

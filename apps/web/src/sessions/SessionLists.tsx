@@ -128,20 +128,22 @@ function DrawerPart({
 
 function ArchivedEnd({ archived, onRetry }: { archived: ArchivedList; onRetry: () => void }) {
   if (archived.loading) return <li className="px-2.5 py-1.5 text-muted">Loading…</li>;
-  if (!archived.failure) {
-    return archived.full ? (
-      <li className="px-2.5 py-1.5 text-small text-muted">
-        Older archived sessions are not listed here. Use Search to find them.
-      </li>
-    ) : null;
-  }
   return (
-    <li className="flex min-w-0 items-center gap-2 py-1 pr-1 pl-2.5">
-      <span className="min-w-0 flex-1 text-small text-muted [overflow-wrap:anywhere]">
-        {cut(archived.failure.message, 300)}
-      </span>
-      <Button onClick={onRetry}>Try again</Button>
-    </li>
+    <>
+      {archived.full && (
+        <li className="px-2.5 py-1.5 text-small text-muted">
+          Older archived sessions are not listed here. Use Search to find them.
+        </li>
+      )}
+      {archived.failure && (
+        <li className="flex min-w-0 items-center gap-2 py-1 pr-1 pl-2.5">
+          <span className="min-w-0 flex-1 text-small text-muted [overflow-wrap:anywhere]">
+            {cut(archived.failure.message, 300)}
+          </span>
+          <Button onClick={onRetry}>Try again</Button>
+        </li>
+      )}
+    </>
   );
 }
 
@@ -151,17 +153,18 @@ function useArchivedPages(
   open: boolean,
   list: React.RefObject<HTMLUListElement | null>,
 ) {
+  const blocked = !!archived.failure && !archived.incomplete;
   useEffect(() => {
     if (
       open &&
       (!archived.loaded || (archived.more && !archived.full && !archived.sessions.length)) &&
       !archived.loading &&
-      !archived.failure
+      !blocked
     )
       load();
-  }, [load, open, archived]);
+  }, [load, open, archived, blocked]);
   useEffect(() => {
-    if (!open || !archived.more || archived.full || archived.loading || archived.failure) return;
+    if (!open || !archived.more || archived.full || archived.loading || blocked) return;
     const last = [...(list.current?.querySelectorAll("li[data-row-item]") ?? [])].at(-1);
     if (!last || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver((entries) => {
@@ -171,7 +174,7 @@ function useArchivedPages(
     });
     observer.observe(last);
     return () => observer.disconnect();
-  }, [load, open, archived, list]);
+  }, [load, open, archived, list, blocked]);
 }
 
 /**
@@ -506,7 +509,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
                     Partial results. Incomplete on {archived.incomplete.join(", ")}.
                   </li>
                 )}
-                <ArchivedEnd archived={archived} onRetry={loadArchived} />
+                <ArchivedEnd archived={archived} onRetry={() => source.loadArchived(true)} />
               </DrawerPart>
             ) : (
               <DrawerPart

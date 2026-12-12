@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { deferred } from "../test/agents";
 import { createMachinesStore } from "../machines/store";
 import {
   fakeMachines,
@@ -20,8 +21,8 @@ import {
 import { project, session } from "../test/sessions";
 import { mergedSource } from "./merged-source";
 import { createMockSource } from "./mock";
-import { arrange } from "./model";
-import { failed, ok, appFailures } from "./project-actions";
+import { arrange, type Session } from "./model";
+import { failed, ok, appFailures, type Outcome } from "./project-actions";
 import { missingMachine, splitId } from "./whole-id";
 
 const raw = "same/id",
@@ -66,6 +67,9 @@ async function mock(count = 2, size = 1) {
 
 test("whole ids allow opaque suffixes, reject malformed and mixed targets and never use the filter to guess", async () => {
   const { source, parts } = await mock();
+  expect(splitId("zzzzzzzzzzzz/s")).toBeUndefined();
+  expect(splitId("other/s")).toBeUndefined();
+  expect(await source.forMachine("local").pin(key)).toEqual(failed(missingMachine));
   const suffix = "/" + "🐋".repeat(199);
   expect(splitId(forgeId + "/" + suffix)).toEqual({ machine: forgeId, id: suffix });
   const pin = vi.spyOn(parts[1]!, "pin");
@@ -311,7 +315,7 @@ test("a rename keeps the source, a route edit immediately discards it and its ou
   expect(server).toHaveBeenCalledTimes(3);
 });
 
-test("eight reconnecting machines share four follow slots and release obsolete work without waiting", async () => {
+test("eight reconnecting machines keep unanswered follows in their slots until settlement or expiry", async () => {
   const rows = summaries(8);
   const { source, fakes } = await live(rows);
   const pending = () =>
@@ -324,6 +328,7 @@ test("eight reconnecting machines share four follow slots and release obsolete w
   expect(pending().map((r) => r.params)).toEqual(Array(4).fill({ session: raw }));
   fakes.forEach((f, i) => f.setState(sshState(rows[i]!.id, { state: "unavailable" })));
   for (const request of pending()) request.resolve(result({}));
+  await tick();
   for (const fake of fakes) fake.requests.splice(0);
   fakes.forEach((f, i) => f.setState(connected(rows[i]!.id, 2)));
   expect(pending()).toHaveLength(4);
@@ -331,11 +336,14 @@ test("eight reconnecting machines share four follow slots and release obsolete w
   expect(fakes[4]!.waiting()).not.toContain("timeline.subscribe");
   stops[5]!();
   second();
-  expect(fakes[4]!.waiting()).toContain("timeline.subscribe");
+  expect(pending()).toHaveLength(4);
+  expect(fakes[4]!.waiting()).not.toContain("timeline.subscribe");
   const page = result({ epoch: "t", seq: 1, reset: true, items: [], older: false }, 2);
   fakes[0]!.replyTo("timeline.subscribe", page);
   await tick();
   expect(listener.reload).not.toHaveBeenCalled();
+  expect(fakes[4]!.waiting()).toContain("timeline.subscribe");
+  expect(pending()).toHaveLength(4);
   fakes[1]!.replyTo("timeline.subscribe", page);
   await tick();
   expect(fakes[5]!.waiting()).not.toContain("timeline.subscribe");
@@ -343,6 +351,10 @@ test("eight reconnecting machines share four follow slots and release obsolete w
   expect(fakes[7]!.waiting()).not.toContain("timeline.subscribe");
   expect(listener.reload).toHaveBeenCalledTimes(1);
   stops[2]!();
+  expect(pending()).toHaveLength(4);
+  await vi.advanceTimersByTimeAsync(29_999);
+  expect(fakes[7]!.waiting()).not.toContain("timeline.subscribe");
+  await tick();
   expect(fakes[7]!.waiting()).toContain("timeline.subscribe");
 });
 
@@ -409,7 +421,7 @@ test("failure is partial and retryable, and a full frontier stops paging", async
   const list = () => source.getState()!.archived;
   expect(list().failure?.message).toContain("This computer: Oops");
   expect(list().sessions[0]?.id).toBe(forgeId + "/s/3");
-  source.loadArchived();
+  source.loadArchived(true);
   await tick();
   for (let at = 1000; at > 50; at -= 50) {
     await page(
@@ -594,4 +606,200 @@ test("the same run id and settings on different machines stay with their bound s
   expect(a.waiting()).toEqual([]);
   off();
   leave();
+});
+
+test("the visible frame fallback fires at 100 ms and teardown cancels both callbacks and the follow", async () => {
+  const { source, parts } = await mock();
+  const paint = vi.fn().mockReturnValue(5),
+    cancel = vi.fn();
+  vi.stubGlobal("requestAnimationFrame", paint);
+  vi.stubGlobal("cancelAnimationFrame", cancel);
+  const part = parts[1]!;
+  const stop = vi.fn();
+  const sub = vi.spyOn(part, "subscribeTimeline").mockReturnValue(stop);
+  const listener = { item: vi.fn(), reload: vi.fn() };
+  const leave = source.subscribeTimeline(key, listener);
+  const changed = vi.fn();
+  source.subscribe(changed);
+  part.put({ sessions: [session(raw, { title: "one" })] });
+  await vi.advanceTimersByTimeAsync(99);
+  expect(changed).not.toHaveBeenCalled();
+  await tick();
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(cancel).toHaveBeenCalledWith(5);
+  const timers = vi.getTimerCount();
+  part.put({ sessions: [session(raw, { title: "two" })] });
+  expect(vi.getTimerCount()).toBe(timers + 1);
+  source.close();
+  expect(vi.getTimerCount()).toBe(timers);
+  expect(cancel).toHaveBeenCalledTimes(2);
+  expect(stop).toHaveBeenCalledTimes(1);
+  sub.mock.calls[0]![1].reload({ items: [], hasOlder: false });
+  expect(listener.reload).not.toHaveBeenCalled();
+  leave();
+  expect(stop).toHaveBeenCalledTimes(1);
+});
+
+test("answering sessions keep their machine on fetch, reload and pushed items", async () => {
+  const { source, b } = await live();
+  const listener = { item: vi.fn(), reload: vi.fn() };
+  source.subscribeTimeline(key, listener);
+  const reading = source.fetchTimeline(key);
+  const question = {
+    id: "q",
+    kind: "request" as const,
+    request: "r",
+    seq: 1,
+    rev: 1,
+    time: 1,
+    details: { kind: "question" as const, questions: [] },
+    outcome: "answered" as const,
+    answeredBy: { session: "answer/s" },
+  };
+  const items = [question];
+  b.replyTo("timeline.fetch", result({ items, older: false }));
+  b.replyTo("timeline.subscribe", result({ epoch: "e", seq: 1, reset: true, items, older: false }));
+  const fetched = await reading;
+  await tick();
+  b.emit({
+    kind: "event",
+    name: "timeline.changed",
+    connection: 1,
+    data: {
+      session: raw,
+      epoch: "e",
+      previous: 1,
+      seq: 2,
+      items: [{ ...question, id: "q2", seq: 2, rev: 2 }],
+    },
+  });
+  await tick();
+  const expected = { answeredBy: { session: forgeId + "/answer/s" } };
+  expect(fetched.items[0]).toMatchObject(expected);
+  expect(listener.reload.mock.calls[0]![0].items[0]).toMatchObject(expected);
+  expect(listener.item.mock.calls[0]![0]).toMatchObject(expected);
+});
+
+test("a failing archive can retry independently while healthy pages advance", async () => {
+  const { a, b, source } = await live();
+  const fail = async () => {
+    a.replyTo("sessions.archived", { outcome: "error", code: "error", message: "Oops" });
+    await tick();
+  };
+  source.loadArchived();
+  await tick();
+  await fail();
+  await page(b, "e1", [8], 8);
+  source.loadArchived();
+  await tick();
+  expect(b.requests[0]?.params).toEqual({ before: { id: "s/8", at: 8 } });
+  await page(b, "e1", [7], 7);
+  source.loadArchived(true);
+  await tick();
+  await fail();
+  source.loadArchived();
+  await tick();
+  await page(b, "e1", [6]);
+  expect(source.getState()?.archived).toMatchObject({
+    more: false,
+    incomplete: ["This computer"],
+    failure: { message: "This computer: Oops" },
+  });
+  expect(source.getState()?.archived.sessions.map((s) => s.archivedAt)).toEqual([8, 7, 6]);
+});
+
+test("an offline frontier stops hiding healthy rows and taking their next page", async () => {
+  const { a, b, source } = await live();
+  source.loadArchived();
+  await tick();
+  await page(a, "e0", [12], 12);
+  await page(b, "e1", [8], 8);
+  expect(source.getState()?.archived.sessions).toHaveLength(1);
+  a.setState(sshState("local", { state: "unavailable" }));
+  await tick();
+  expect(source.getState()?.archived.sessions).toHaveLength(2);
+  source.loadArchived();
+  await tick();
+  expect(b.requests[0]?.params).toEqual({ before: { id: "s/8", at: 8 } });
+});
+
+test("a local archive search survives removal of an excluded machine", async () => {
+  const { a, source, machines } = await live();
+  const selected = { ...local, selection: 1 };
+  machines.set([selected, remote]);
+  const pending = source.searchArchived("needle");
+  await tick();
+  machines.set([selected]);
+  await page(a, "e0", [7]);
+  expect(await pending).toMatchObject({ ok: true, value: [{ id: "local/s/7" }] });
+});
+
+test("the merged search sends 200 code points and discards late answers even if the part ignores cancellation", async () => {
+  const { source, parts, rows, machines } = await mock();
+  const held = deferred<Outcome<readonly Session[]>>();
+  const search = vi.spyOn(parts[0]!, "searchArchived").mockReturnValueOnce(held.promise);
+  const pending = source.searchArchived("🐋".repeat(201));
+  await tick();
+  expect(search).toHaveBeenCalledWith("🐋".repeat(200));
+  machines.set([rows[0]!, { ...rows[1]!, selection: 1 }]);
+  held.resolve(ok([session(raw)]));
+  expect(await pending).toBeNull();
+});
+
+test("a filter change drops the rest of an earlier archive load", async () => {
+  const { source, machines, a, b } = await live();
+  source.loadArchived();
+  await tick();
+  machines.set([{ ...local, selection: 1 }, remote]);
+  await page(a, "e0", [9]);
+  expect(b.waiting()).toEqual([]);
+  expect(source.getState()?.archived.loading).toBe(false);
+});
+
+test("a late archive completion cannot clear a new filter's loading state", async () => {
+  const { source, machines, a, b } = await live();
+  source.loadArchived();
+  await tick();
+  machines.set([local, { ...remote, selection: 1 }]);
+  source.loadArchived();
+  await page(a, "e0", [10]);
+  expect(source.getState()?.archived.loading).toBe(true);
+  await page(b, "e1", [5]);
+  expect(source.getState()?.archived.loading).toBe(false);
+});
+
+test("retiring a machine releases its pending archive page without an answer", async () => {
+  const { source, machines, parts, rows } = await mock();
+  const first = parts[0]!;
+  const state = first.getState()!;
+  vi.spyOn(first, "loadArchived").mockImplementation(() => {
+    vi.spyOn(first, "getState").mockReturnValue({
+      ...state,
+      archived: { ...state.archived, loading: true },
+    });
+  });
+  source.loadArchived();
+  await tick();
+  expect(source.getState()?.archived.loading).toBe(true);
+  machines.set([rows[1]!]);
+  const search = vi.spyOn(parts[1]!, "searchArchived");
+  void source.searchArchived("remaining");
+  await tick();
+  expect(search).toHaveBeenCalledWith("remaining");
+});
+
+test("cancelling four unanswered subscriptions keeps the other four queued and closing clears expiry timers", async () => {
+  const rows = summaries(8);
+  const { source, fakes } = await live(rows);
+  const before = vi.getTimerCount();
+  const stops = rows.map((row) =>
+    source.subscribeTimeline(row.id + "/" + raw, { item: vi.fn(), reload: vi.fn() }),
+  );
+  for (const stop of stops.slice(0, 4)) stop();
+  await tick();
+  expect(
+    fakes.flatMap((f) => f.waiting().filter((method) => method === "timeline.subscribe")),
+  ).toHaveLength(4);
+  source.close();
+  expect(vi.getTimerCount()).toBe(before);
 });
