@@ -13,7 +13,7 @@ import {
 } from "./dictation.ts";
 import { eventExamples, methodExamples } from "./examples.ts";
 import { encodeMessage, errorCode } from "./messages.ts";
-import { methods } from "./methods.ts";
+import { events, methods } from "./methods.ts";
 
 const id = "5d2f6a3e-8c1b-4e7a-9b04-1f3c2a6d7e90";
 const accepts = (schema: { safeParse(value: unknown): { success: boolean } }, value: unknown) =>
@@ -190,4 +190,58 @@ test("a full list of maximum length spellings fits in two megabytes", () => {
   const result = schema.parse({ project: id, terms, limit: 500 });
   expect(encodeMessage({ type: "reply", id: 1, result }).byteLength).toBeLessThan(2_000_000);
   expect(accepts(schema, { ...result, terms: [...terms, terms[0]] })).toBe(false);
+});
+
+test("old state and endings default to no clean-up and a switch alone is a setting", () => {
+  const { cleanUp: _, ...old } = dictationStateSchema.parse(eventExamples["dictation.changed"][0]);
+  expect(dictationStateSchema.parse(old).cleanUp).toBe(false);
+  expect(accepts(dictationStateSchema, { ...old, cleanUp: 1 })).toBe(false);
+  const configure = methods["dictation.configure"].params;
+  for (const cleanUp of [true, false]) expect(configure.parse({ cleanUp })).toEqual({ cleanUp });
+  for (const cleanUp of [undefined, null, "yes"])
+    expect(accepts(configure, { cleanUp })).toBe(false);
+  const begin = methods["dictation.begin"].params;
+  for (const agent of ["a", "a" + "1".repeat(63)])
+    expect(begin.parse({ agent, project: id })).toEqual({ agent, project: id });
+  for (const agent of ["", "a".repeat(65), "a-b", "0a", "A", "é", null])
+    expect(accepts(begin, { agent })).toBe(false);
+});
+
+test("each end reason accepts bounded counts and an optional summary", () => {
+  const counts = { revised: 0, unchanged: 0, discarded: 0, skipped: 0, failure: null };
+  for (const data of eventExamples["dictation.ended"]) {
+    const { cleanUp: _, ...old } = dictationEndedSchema.parse(data);
+    expect(dictationEndedSchema.parse(old).cleanUp).toBeNull();
+    const valid = (change: object) =>
+      accepts(dictationEndedSchema, { ...old, cleanUp: { ...counts, ...change } });
+    for (const key of ["revised", "unchanged", "discarded", "skipped"]) {
+      expect(valid({ [key]: Number.MAX_SAFE_INTEGER })).toBe(true);
+      for (const value of [undefined, -1, 0.1, Number.MAX_SAFE_INTEGER + 1])
+        expect(valid({ [key]: value })).toBe(false);
+    }
+    expect(valid({ failure: "🙂".repeat(300) })).toBe(true);
+    for (const failure of [undefined, "", "🙂".repeat(301)]) expect(valid({ failure })).toBe(false);
+  }
+});
+
+test("a revision uses the piece bounds even with maximum escaping", () => {
+  const schema = events["dictation.revised"].data;
+  const data = schema.parse({
+    dictation: "x".repeat(64),
+    piece: Number.MAX_SAFE_INTEGER,
+    text: "\u0001".repeat(4000),
+  });
+  expect(encodeMessage({ type: "event", name: "dictation.revised", data }).byteLength).toBeLessThan(
+    25 * 1024,
+  );
+  for (const change of [
+    { dictation: "" },
+    { dictation: "a".repeat(65) },
+    { piece: -1 },
+    { piece: 0.1 },
+    { piece: Number.MAX_SAFE_INTEGER + 1 },
+    { text: "" },
+    { text: "x".repeat(4001) },
+  ])
+    expect(accepts(schema, { ...data, ...change })).toBe(false);
 });

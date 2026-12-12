@@ -15,6 +15,7 @@ import { PromptDialog } from "./machines/PromptDialog";
 import { MachinesProvider } from "./machines/context";
 import { keepConversations } from "./machines/memory";
 import { createMachinesStore } from "./machines/store";
+import { Notifications } from "./notifications/Notifications";
 import { CommandPalette } from "./palette/CommandPalette";
 import { abandonStart } from "./new-session/start";
 import { AddProjectDialog } from "./projects/AddProjectDialog";
@@ -97,6 +98,9 @@ export function App({
                 <SettingsWindow />
               </SetupProvider>
               <AddProjectDialog />
+              {desktop.notifications && (
+                <Notifications desktop={desktop.notifications} machines={machines} />
+              )}
               {machines && desktop.prompts ? <PromptDialog prompts={desktop.prompts} /> : null}
             </TooltipProvider>
           </GitProvider>
