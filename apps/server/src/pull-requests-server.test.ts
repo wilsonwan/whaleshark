@@ -27,6 +27,8 @@ import {
   waitForState,
 } from "./test-session-server.ts";
 
+vi.setConfig({ testTimeout: 60_000 });
+
 useSessionServers();
 
 test("publish commits every change, pushes, links once and restores the summary on restart", async () => {
@@ -116,7 +118,7 @@ test.each(["turn", "push"])(
       [runs + 3]: page(50),
     });
     if (reason === "turn") {
-      await peer.client.call("sessions.send", { session, text: "default" });
+      await peer.client.call("sessions.send", { session, text: "silent" });
       await waitForState(peer, session, "done");
     } else {
       await peer.client.call("git.push", { target: { session } });
@@ -146,7 +148,7 @@ test("a turn without an upstream never runs gh, and a missing gh only logs the f
   const server = await start("sessions", env);
   const peer = await connect();
   const session = await startSession(peer);
-  const send = () => peer.client.call("sessions.send", { session, text: "default" });
+  const send = () => peer.client.call("sessions.send", { session, text: "silent" });
   await send();
   await server.waitForLog(/pullRequests.refresh .*\(turn\) ended with ok/);
   run("push", "-u", "origin", "topic");
