@@ -700,7 +700,7 @@ describe("a call to another agent", () => {
     ...extra,
   });
 
-  test("is an other tool with its prompt as input, its first line as summary, and the agents' messages as output", () => {
+  test("is an other tool with its prompt as input, its first line as summary, and only its receivers’ completed reports as output", () => {
     const run = start();
     run.started(collab());
     run.completed(
@@ -723,10 +723,7 @@ describe("a call to another agent", () => {
     const k = key(turn, "k1");
     expect(run.events).toEqual([
       added(k, toolContent(otherTool("spawnAgent", base))),
-      changed(
-        k,
-        toolContent(otherTool("spawnAgent", { ...base, output: "all green\nbroke" }), "done"),
-      ),
+      changed(k, toolContent(otherTool("spawnAgent", { ...base, output: "all green" }), "done")),
     ]);
   });
 

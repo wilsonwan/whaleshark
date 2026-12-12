@@ -58,7 +58,7 @@ type ItemReader = (
   item: Fields,
   phase: ItemPhase,
   model: string | null,
-  scrub?: (text: string) => string,
+  subagents: CodexSubagents,
 ) => ReadItem | "nothing" | undefined;
 
 type DeltaTarget = "agentMessage" | "reasoning" | "commandExecution";
@@ -264,6 +264,17 @@ export class CodexMapping {
   }
 
   turnRefused(error?: string): void {
+    if (this.#turn.state === "starting") {
+      for (const entry of this.#early) {
+        if ("id" in entry) continue;
+        const params: unknown = JSON.parse(entry.params);
+        if (
+          isFields(params) &&
+          (entry.method !== "turn/started" || !this.subagents.repeated(params))
+        )
+          this.subagents.observe(entry.method, params);
+      }
+    }
     this.#usage.flush();
     if ((this.#manual || this.#compaction) && this.#turn.state !== "none" && error)
       this.#failedCompaction(error);
@@ -445,7 +456,7 @@ export class CodexMapping {
       return this.#sink.drop("an item from Codex of an unknown type");
     }
     const open = this.#open.get(key);
-    const read = reader(item, phase, open ? open.model : this.#model, this.#sink.scrubChild);
+    const read = reader(item, phase, open ? open.model : this.#model, this.subagents);
     if (type === "fileChange" && this.#sink.requests) {
       if (phase === "started") {
         const edit = open || this.#open.size >= maxOpenItems ? null : approvalEdit(read);
@@ -457,13 +468,13 @@ export class CodexMapping {
     if (read === "nothing") return;
     if (
       type === "collabAgentToolCall" &&
-      (!open || item.tool === "wait") &&
       this.subagents.call(
         thread,
         turn,
         item,
         phase === "completed",
         this.#heldCall(key, phase, fit(read.content)),
+        !!open,
       )
     )
       return;
@@ -868,26 +879,19 @@ function readCollabCall(
   item: Fields,
   phase: ItemPhase,
   _model: string | null,
-  scrub = (text: string) => text,
+  subagents: CodexSubagents,
 ): ReadItem | undefined {
   const { tool } = item;
   const prompt = nullable(item.prompt, isString);
   const agents = nullable(item.agentsStates, isFields);
   if (typeof tool !== "string" || prompt === undefined || agents === undefined) return undefined;
   const messages: string[] = [];
-  const reports = tool === "wait" || tool === "closeAgent" || tool === "sendInput";
-  const ids =
-    reports && Array.isArray(item.receiverThreadIds)
-      ? new Set(item.receiverThreadIds.slice(0, maxEarlyNotifications))
-      : undefined;
+  const { ids, scrub } = subagents.collaboration(item);
   for (const [id, agent] of Object.entries(agents ?? {})) {
     const message = isFields(agent) ? nullable(agent.message, isString) : undefined;
     if (message === undefined) return undefined;
-    if (message === null) continue;
-    if (reports) {
-      if (!isFields(agent) || agent.status !== "completed" || !ids?.has(id)) continue;
-      messages.push(scrub(message).replaceAll(id, "…"));
-    } else messages.push(scrub(message));
+    if (message !== null && isFields(agent) && agent.status === "completed" && ids.has(id))
+      messages.push(scrub(message));
   }
   const input = prompt === null ? null : scrub(prompt);
   return toolItem(item, phase, {

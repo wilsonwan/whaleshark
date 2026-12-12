@@ -220,7 +220,8 @@ export class CodexRpc {
       !incoming &&
       (method === "thread/started" ||
         (typeof params.threadId === "string" && params.threadId !== this.#options.mainThread()) ||
-        (isFields(params.item) && params.item.type === "collabAgentToolCall"))
+        (isFields(params.item) &&
+          (params.item.type === "collabAgentToolCall" || params.item.type === "subAgentActivity")))
     )
       this.#options.rawLog(JSON.stringify({ method }));
     else if (
@@ -253,7 +254,7 @@ export class CodexRpc {
     ) {
       this.#options.rawLog(JSON.stringify({ method }));
     } else if (incoming) this.#options.rawLog(JSON.stringify({ id: valid ? id : null, method }));
-    else if (this.#options.scrub && line.includes('"items"')) {
+    else if (method === "turn/completed" || line.includes('"items"')) {
       try {
         this.#options.rawLog(
           JSON.stringify(message, (key, value: unknown) =>

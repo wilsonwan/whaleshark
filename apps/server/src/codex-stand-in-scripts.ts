@@ -30,7 +30,7 @@ export interface StandInPlayer {
   writeLine(line: string): Promise<void>;
   notify(method: string, params: Fields): Promise<void>;
   itemId(): string;
-  childThread(id: string): Fields;
+  childThread(id: string, parent?: string): Fields;
   turnObject(
     status: "inProgress" | "completed" | "interrupted" | "failed",
     error: Fields | null,
@@ -736,7 +736,12 @@ async function playMcp(player: StandInPlayer, script: string) {
 function childRun(player: StandInPlayer, threadId: string, parent = player.thread) {
   const turnId = threadId + "-run";
   const scoped = (method: string, fields: Fields) =>
-    player.notify(method, { threadId, turnId, ...fields });
+    player.notify(method, {
+      threadId,
+      turnId,
+      ...(method === "item/completed" && { completedAtMs: startedAtMs + 5 }),
+      ...fields,
+    });
   const turn = (status: "inProgress" | "completed" | "interrupted" | "failed") =>
     player.notify(status === "inProgress" ? "turn/started" : "turn/completed", {
       threadId,
@@ -751,21 +756,7 @@ function childRun(player: StandInPlayer, threadId: string, parent = player.threa
   return {
     async start() {
       await player.notify("thread/started", {
-        thread: {
-          ...player.childThread(threadId),
-          parentThreadId: parent,
-          source: {
-            subagent: {
-              thread_spawn: {
-                parent_thread_id: parent,
-                depth: parent === player.thread ? 1 : 2,
-                agent_role: "explorer",
-                agent_nickname: null,
-                agent_path: null,
-              },
-            },
-          },
-        },
+        thread: player.childThread(threadId, parent),
       });
       await turn("inProgress");
     },

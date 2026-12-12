@@ -404,13 +404,29 @@ async function play(
       if (!server) return;
       return { url: server.url, token: server.http_headers.Authorization.slice(7) };
     },
-    childThread: (id) => ({
+    childThread: (id, parent = thread) => ({
       ...threadObject(id, 0, false),
       sessionId: thread,
-      parentThreadId: thread,
+      parentThreadId: parent,
+      source: {
+        subAgent: {
+          thread_spawn: {
+            parent_thread_id: parent,
+            depth: parent === thread ? 1 : 2,
+            agent_role: "explorer",
+            agent_nickname: null,
+            agent_path: null,
+          },
+        },
+      },
     }),
     client,
     write(message) {
+      if (
+        name === "subagent-ask" &&
+        (message.method === "thread/started" || message.method === "turn/started")
+      )
+        appendFileSync(join(stateFolder, "child-starts"), JSON.stringify(message) + "\n");
       if (message.method === "turn/completed" && (message.params as Fields).threadId === thread)
         current.over = true;
       return write(message);

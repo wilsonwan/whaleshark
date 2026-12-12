@@ -127,8 +127,9 @@ export class CodexRequests {
     if (call.state === "open") this.#sink.report({ type: "request-withdrawn", key: call.key });
   }
 
-  #child(thread: unknown) {
+  child(thread: string) {
     if (
+      this.#turn &&
       validThread(thread) &&
       thread !== this.#thread &&
       this.#children.size < maxSubagents &&
@@ -139,8 +140,14 @@ export class CodexRequests {
 
   paired(thread: string, turn: string) {
     if (!this.#turn || this.#children.get(thread) !== undefined) return;
-    this.#child(thread);
+    this.child(thread);
     if (this.#children.has(thread)) this.#children.set(thread, turn);
+  }
+
+  forgetChild(thread: string) {
+    if (!this.#children.has(thread)) return;
+    this.#endChild(thread);
+    this.#children.delete(thread);
   }
 
   #endChild(thread: string) {
@@ -156,22 +163,15 @@ export class CodexRequests {
 
   observe(method: string, params: Fields) {
     if (!this.#thread || !this.#turn) return;
-    const { threadId, thread, turn, requestId } = params;
+    const { threadId, turn, requestId } = params;
     if (method === "serverRequest/resolved") {
       if (typeof requestId !== "string" && typeof requestId !== "number") return;
       const call = this.#pending.get(requestId);
       if (call && call.thread === threadId && call.state === "open")
         this.#withdraw(requestId, call);
-    } else if (
-      method === "thread/started" &&
-      isFields(thread) &&
-      thread.parentThreadId === this.#thread
-    ) {
-      this.#child(thread.id);
     } else if (validThread(threadId) && this.#children.has(threadId)) {
       if (method === "thread/closed") {
-        this.#endChild(threadId);
-        this.#children.delete(threadId);
+        this.forgetChild(threadId);
         return;
       }
       if (!isFields(turn) || !validId(turn.id)) return;

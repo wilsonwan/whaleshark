@@ -29,7 +29,8 @@ interface Run {
   tools: Set<string>;
   lastTool?: string;
   tokens?: number;
-  baseline: number;
+  baseline?: number;
+  total?: number;
   end?: { status: End; duration: number };
 }
 
@@ -37,8 +38,7 @@ interface Candidate {
   parent?: string;
   name?: string;
   run?: Run;
-  spawn?: Spawn;
-  report?: Report;
+  report?: { sender: string; value: Report };
   ambiguous?: boolean;
 }
 
@@ -50,6 +50,7 @@ interface Child {
   updates: SubagentProgress;
   report?: Report;
   reused: boolean;
+  previousResult?: string | null;
 }
 
 function receivers(item: Fields, sender: string, main: string) {
@@ -57,7 +58,6 @@ function receivers(item: Fields, sender: string, main: string) {
   const ids = new Set<string>();
   for (const id of item.receiverThreadIds) {
     if (!validThread(id) || id === main || id === sender) return;
-    if (ids.size >= maxEarlyNotifications && !ids.has(id)) return;
     ids.add(id);
   }
   return [...ids];
@@ -89,7 +89,7 @@ function toolName(item: Fields) {
 }
 
 function figures(run: Run): Subagent["progress"] {
-  if (!run.tools.size && run.tokens === undefined) return null;
+  if (run.baseline === undefined || (!run.tools.size && run.tokens === undefined)) return null;
   return {
     toolUses: run.tools.size,
     tokens: run.tokens ?? 0,
@@ -106,6 +106,10 @@ export class CodexSubagents {
   #children = new Map<string, Child>();
   #candidates = new Map<string, Candidate>();
   #spawns = new Map<string, Spawn>();
+  #waiting = new Map<string, { spawn: Spawn; report?: Report }>();
+  #extraStarts = new Map<string, string | undefined>();
+  #extraReceivers = new Map<string, { key: string; sender: string }>();
+  #invalid = new Set<string>();
   #calls = new Set<string>();
   #targets = new Map<string, Map<string, string>>();
   #seen = new Set<string>();
@@ -119,13 +123,19 @@ export class CodexSubagents {
   }
 
   repeated({ threadId, turn }: Fields) {
+    if (!validThread(threadId) || threadId === this.#main || !isFields(turn) || !validId(turn.id))
+      return false;
     return (
-      validThread(threadId) &&
-      threadId !== this.#main &&
-      isFields(turn) &&
-      validId(turn.id) &&
+      this.#children.get(threadId)?.run.turn === turn.id ||
+      this.#candidates.get(threadId)?.run?.turn === turn.id ||
+      this.#extraStarts.get(threadId) === turn.id ||
       this.#seen.has(JSON.stringify([threadId, turn.id]))
     );
+  }
+
+  #remember(history: Set<string>, key: string) {
+    history.add(key);
+    if (history.size > maxEarlyNotifications) history.delete(history.values().next().value!);
   }
 
   exclude(thread: string) {
@@ -150,6 +160,10 @@ export class CodexSubagents {
     this.#calls.clear();
     this.#targets.clear();
     this.#spawns.clear();
+    this.#waiting.clear();
+    this.#extraStarts.clear();
+    this.#extraReceivers.clear();
+    this.#invalid.clear();
     this.#candidates.clear();
   }
 
@@ -160,20 +174,39 @@ export class CodexSubagents {
     this.#seen.clear();
   }
 
-  #text(value: string, thread: string, limit: number) {
-    const safe = (this.#sink.scrubChild?.(value) ?? value)
-      .replaceAll(thread, "…")
-      .replaceAll(this.#main, "…")
-      .replace(/[\p{Cc}\p{Cs}]/gu, " ");
-    return structuredClone(cutString(safe, limit));
+  collaboration(item: Fields) {
+    return { ids: new Set(receivers(item, this.#main, this.#main)), scrub: this.#scrubber(item) };
   }
 
-  #result(item: Fields, thread: string): Report | undefined {
+  #scrubber(item: Fields) {
+    const receivers = new Set(Array.isArray(item.receiverThreadIds) ? item.receiverThreadIds : []);
+    return (value: string) => {
+      const text = this.#sink.scrubChild?.(value) ?? value;
+      return text.replace(/[A-Za-z0-9_-]+/gu, (word) =>
+        word === this.#main ||
+        word === item.senderThreadId ||
+        receivers.has(word) ||
+        this.#children.has(word) ||
+        this.#candidates.has(word) ||
+        this.#waiting.has(word) ||
+        this.#extraReceivers.has(word) ||
+        this.#omitted.has(word)
+          ? "…"
+          : word,
+      );
+    };
+  }
+
+  #text(value: string, limit: number, scrub: (text: string) => string) {
+    return structuredClone(cutString(scrub(value).replace(/[\p{Cc}\p{Cs}]/gu, " "), limit));
+  }
+
+  #result(item: Fields, thread: string, scrub: (text: string) => string): Report | undefined {
     if (!isFields(item.agentsStates)) return;
     const state = item.agentsStates[thread];
     if (!isFields(state) || state.status !== "completed" || typeof state.message !== "string")
       return;
-    const text = this.#text(state.message, thread, limits.result + 1);
+    const text = this.#text(state.message, limits.result + 1, scrub);
     const result = cutString(text, limits.result);
     return { result, resultCut: result !== text };
   }
@@ -187,24 +220,37 @@ export class CodexSubagents {
     return candidate;
   }
 
+  #reject(id: string) {
+    this.#sink.requests?.forgetChild(id);
+    if (this.#turn && this.#invalid.size < maxEarlyNotifications) this.#invalid.add(id);
+    this.#candidates.delete(id);
+    this.#waiting.delete(id);
+    this.#extraStarts.delete(id);
+    this.#extraReceivers.delete(id);
+  }
+
   #threadStarted(thread: Fields) {
     const { id, parentThreadId: parent, source } = thread;
-    if (!validThread(id) || id === this.#main || id === this.#lookup) return;
+    if (!validThread(id) || id === this.#main || id === this.#lookup || this.#invalid.has(id))
+      return;
     const child = this.#children.get(id);
-    const details = isFields(source) ? source.subagent : undefined;
+    const details = isFields(source) ? source.subAgent : undefined;
     const spawn =
       isFields(details) && isFields(details.thread_spawn) ? details.thread_spawn : undefined;
+    const known =
+      child?.parent ??
+      this.#candidates.get(id)?.parent ??
+      this.#waiting.get(id)?.spawn.sender ??
+      this.#extraReceivers.get(id)?.sender;
     if (
       !validThread(parent) ||
       parent === id ||
-      (details !== undefined && spawn?.parent_thread_id !== parent)
-    ) {
-      if (!child) {
-        const candidate = this.#candidate(id);
-        if (candidate) candidate.ambiguous = true;
-      }
-      return;
-    }
+      (known !== undefined && known !== parent) ||
+      (source !== undefined && spawn?.parent_thread_id !== parent)
+    )
+      return this.#reject(id);
+    if (this.#invalid.size >= maxEarlyNotifications) return;
+    if (parent === this.#main) this.#sink.requests?.child(id);
     const name = [
       thread.agentRole,
       spawn?.agent_role,
@@ -214,16 +260,19 @@ export class CodexSubagents {
     ].find((s): s is string => typeof s === "string" && !!s.trim());
     if (child) {
       if (name && !child.content.name && child.parent === parent && !child.reused) {
-        child.content = { ...child.content, name: this.#text(name, id, limits.name) };
+        child.content = {
+          ...child.content,
+          name: this.#text(name, limits.name, this.#scrubber({ senderThreadId: id })),
+        };
         this.#change(child);
       }
       return;
     }
     const candidate = this.#candidate(id);
     if (!candidate) return;
-    if (candidate.parent && candidate.parent !== parent) candidate.ambiguous = true;
     candidate.parent = structuredClone(parent);
-    if (name) candidate.name = this.#text(name, id, limits.name);
+    if (name)
+      candidate.name = this.#text(name, limits.name, this.#scrubber({ senderThreadId: id }));
   }
 
   observe(method: string, params: Fields) {
@@ -231,6 +280,7 @@ export class CodexSubagents {
     if (method === "thread/started" && isFields(thread)) return this.#threadStarted(thread);
     if (!validThread(threadId) || threadId === this.#main || threadId === this.#lookup) return;
     const child = this.#children.get(threadId);
+    if (this.#invalid.has(threadId) && (!child || method === "turn/started")) return;
     if (
       method === "turn/started" &&
       isFields(turn) &&
@@ -239,25 +289,44 @@ export class CodexSubagents {
     ) {
       const key = JSON.stringify([threadId, turn.id]);
       if (!child && !this.#turn) return;
-      this.#seen.add(key);
-      if (this.#seen.size > maxEarlyNotifications)
-        this.#seen.delete(this.#seen.values().next().value!);
+      if (child || this.#sink.requests?.active(threadId, turn.id)) this.#remember(this.#seen, key);
       const run: Run = {
         turn: structuredClone(turn.id),
         start: this.#clock.now(),
         tools: new Set(),
-        baseline: child ? child.run.baseline + (child.run.tokens ?? 0) : 0,
+        baseline: child ? child.run.total : 0,
       };
       if (child) {
         this.#end(child.run, "stopped", child);
         return this.#publish(threadId, run, child.parent, child.content, child);
       }
-      const candidate = this.#candidate(threadId);
-      if (!candidate) return;
+      if (this.#omitted.has(threadId) || this.#invalid.size >= maxEarlyNotifications) return;
+      if (this.#extraReceivers.has(threadId)) {
+        this.#authorise(threadId, run.turn);
+        return this.#omit(threadId);
+      }
+      if (this.#extraStarts.has(threadId)) return this.#reject(threadId);
+      const waiting = this.#waiting.get(threadId);
+      const candidate =
+        this.#candidates.get(threadId) ??
+        (waiting && this.#starter(waiting.spawn) ? {} : this.#candidate(threadId));
+      if (!candidate) {
+        if (this.#extraStarts.size < maxEarlyNotifications)
+          this.#extraStarts.set(threadId, run.turn);
+        return;
+      }
       if (candidate.run) candidate.ambiguous = true;
       candidate.run = run;
       return this.#pair(threadId, candidate);
     }
+    if (
+      this.#extraStarts.has(threadId) &&
+      (method === "thread/closed" ||
+        (method === "turn/completed" &&
+          isFields(turn) &&
+          turn.id === this.#extraStarts.get(threadId)))
+    )
+      this.#extraStarts.set(threadId, undefined);
     const run = child?.run ?? this.#candidates.get(threadId)?.run;
     if (!run || run.end) return;
     if (method === "thread/closed") return this.#end(run, "stopped", child);
@@ -271,9 +340,10 @@ export class CodexSubagents {
     if (method === "thread/tokenUsage/updated" && isFields(params.tokenUsage)) {
       const total = params.tokenUsage.total;
       if (!isFields(total) || !codexCounts(total) || typeof total.totalTokens !== "number") return;
-      const tokens = total.totalTokens - run.baseline;
-      if (tokens < 0 || tokens <= (run.tokens ?? -1)) return;
-      run.tokens = tokens;
+      if (total.totalTokens < (run.baseline ?? 0) || total.totalTokens <= (run.total ?? -1)) return;
+      run.total = total.totalTokens;
+      if (run.baseline === undefined) return;
+      run.tokens = total.totalTokens - run.baseline;
     } else if (
       (method === "item/completed" || method === "item/started") &&
       isFields(item) &&
@@ -286,22 +356,32 @@ export class CodexSubagents {
       const tool = toolName(item);
       if (!tool) return;
       run.tools.add(structuredClone(item.id));
-      run.lastTool = this.#text(tool, threadId, limits.lastTool);
+      run.lastTool = this.#text(
+        tool,
+        limits.lastTool,
+        this.#scrubber({ senderThreadId: threadId }),
+      );
     } else return;
     if (child) child.updates.update(() => this.#change(child));
   }
 
-  call(sender: string, turn: string, item: Fields, complete: boolean, show?: Show): boolean {
+  call(
+    sender: string,
+    turn: string,
+    item: Fields,
+    complete: boolean,
+    show?: Show,
+    published = false,
+  ): boolean {
     if (!validId(item.id)) return false;
     const key = JSON.stringify([sender, turn, item.id]);
     if (this.#calls.has(key)) return true;
     const ids = receivers(item, sender, this.#main);
-    if (this.#calls.size >= maxEarlyNotifications) return false;
     const held = this.#spawns.get(key);
     if (held && item.tool !== "spawnAgent") {
       this.#spawns.delete(key);
       held.show?.();
-      this.#calls.add(key);
+      this.#remember(this.#calls, key);
       return true;
     }
     if (item.tool !== "spawnAgent") {
@@ -310,39 +390,34 @@ export class CodexSubagents {
       return false;
     }
     if (!this.#turn) return false;
-    let spawn = held;
-    if (!spawn) {
-      if (
-        !ids ||
-        this.#spawns.size >= maxSubagents ||
-        (!complete && (ids.length > maxSubagents || item.status !== "inProgress"))
-      )
-        return false;
-      spawn = {
-        key,
-        sender,
-        turn,
-        receivers: [],
-        description: "",
-        matched: false,
-      };
-      this.#spawns.set(key, spawn);
-    }
+    const room = !published && (held !== undefined || this.#spawns.size < maxSubagents);
+    const spawn: Spawn = held ?? {
+      key,
+      sender,
+      turn,
+      receivers: [],
+      description: "",
+      matched: false,
+    };
+    const scrub = this.#scrubber(item);
     if (!complete) {
       if (held) return true;
+      if (!room || !ids || ids.length > maxSubagents || item.status !== "inProgress") return false;
       spawn.show = show;
-      spawn.receivers = ids ?? [];
+      spawn.receivers = ids;
       if (typeof item.prompt === "string")
-        spawn.description = this.#text(item.prompt, sender, limits.description);
+        spawn.description = this.#text(item.prompt, limits.description, scrub);
+      this.#spawns.set(key, spawn);
       return true;
     }
-    this.#calls.add(key);
+    this.#remember(this.#calls, key);
     const start = spawn.show;
     spawn.show = () => {
       start?.();
       show?.();
     };
     if (
+      this.#invalid.size >= maxEarlyNotifications ||
       !ids?.length ||
       item.status !== "completed" ||
       spawn.receivers.some((id) => !ids.includes(id))
@@ -352,23 +427,51 @@ export class CodexSubagents {
       return true;
     }
     if (typeof item.prompt === "string")
-      spawn.description = this.#text(item.prompt, sender, limits.description);
+      spawn.description = this.#text(item.prompt, limits.description, scrub);
     spawn.receivers = [];
+    if (room) this.#spawns.set(key, spawn);
+    const verified = this.#starter(spawn);
     for (const id of ids) {
-      if (id === this.#lookup || this.#children.has(id) || this.#omitted.has(id)) continue;
-      const candidate = this.#candidate(id);
-      if (!candidate) {
-        if (this.#omitted.size < maxEarlyNotifications) this.#omitted.add(id);
-        spawn.matched = true;
+      if (
+        id === this.#lookup ||
+        this.#children.has(id) ||
+        this.#omitted.has(id) ||
+        this.#invalid.has(id)
+      )
+        continue;
+      const candidate = this.#candidates.get(id);
+      if (
+        candidate?.ambiguous ||
+        (candidate?.parent && candidate.parent !== sender) ||
+        this.#waiting.has(id) ||
+        this.#extraReceivers.has(id)
+      ) {
+        this.#reject(id);
         continue;
       }
-      if (candidate.spawn && candidate.spawn !== spawn) candidate.ambiguous = true;
-      candidate.spawn = spawn;
-      candidate.report = this.#result(item, id);
-      this.#pair(id, candidate);
+      if (verified && this.#extraStarts.has(id)) {
+        const active = this.#extraStarts.get(id);
+        if (active) this.#authorise(id, active);
+        this.#omit(id, spawn);
+        continue;
+      }
+      if (verified && candidate?.run && !published) {
+        this.#pair(id, candidate, { spawn, report: this.#result(item, id, scrub) });
+        continue;
+      }
+      if (!room || this.#waiting.size >= maxSubagents) {
+        if (verified && this.#extraReceivers.size < maxEarlyNotifications) {
+          this.#extraReceivers.set(id, { key, sender });
+          if (candidate?.run) {
+            if (!candidate.run.end) this.#authorise(id, candidate.run.turn);
+            this.#omit(id, spawn);
+          }
+        }
+        continue;
+      }
+      this.#waiting.set(id, { spawn, report: this.#result(item, id, scrub) });
     }
-    if (spawn.matched) this.#spawns.delete(key);
-    return true;
+    return room || (spawn.matched && !published);
   }
 
   #reports(key: string, sender: string, item: Fields, ids: string[], complete: boolean) {
@@ -378,6 +481,8 @@ export class CodexSubagents {
         for (const id of ids) {
           const child = this.#children.get(id);
           if (child?.parent === sender) runs.set(id, child.run.turn);
+          const early = this.#candidates.get(id)?.run;
+          if (early) runs.set(id, early.turn);
         }
         this.#targets.set(key, runs);
       }
@@ -385,46 +490,90 @@ export class CodexSubagents {
     }
     const runs = this.#targets.get(key);
     this.#targets.delete(key);
-    this.#calls.add(key);
+    this.#remember(this.#calls, key);
     if (item.status !== "completed") return;
+    const scrub = this.#scrubber(item);
     for (const id of ids) {
       const child = this.#children.get(id);
+      if (!child) {
+        const candidate = this.#candidates.get(id);
+        if (
+          candidate?.run?.end &&
+          (!runs || runs.get(id) === candidate.run.turn) &&
+          !candidate.report &&
+          (sender === this.#main || this.#children.has(sender))
+        ) {
+          const value = this.#result(item, id, scrub);
+          if (value) candidate.report = { sender, value };
+        }
+        continue;
+      }
       if (
-        !child ||
         child.parent !== sender ||
         child.report ||
-        (runs ? runs.get(id) !== child.run.turn : child.reused)
+        (runs ? runs.get(id) !== child.run.turn : child.reused) ||
+        (child.reused && !child.run.end)
       )
         continue;
-      child.report = this.#result(item, id);
-      if (child.report && child.run.end) this.#change(child);
+      const report = this.#result(item, id, scrub);
+      if (!report || report.result === child.previousResult) continue;
+      child.report = report;
+      if (child.run.end) this.#change(child);
     }
   }
 
-  #pair(id: string, candidate: Candidate) {
-    const { spawn, run, parent, name, report } = candidate;
-    if (!spawn || !run || candidate.ambiguous || (parent && parent !== spawn.sender)) return;
-    const starter = this.#children.get(spawn.sender);
-    if (spawn.sender !== this.#main && starter?.run.turn !== spawn.turn) return;
+  #starter(spawn: Spawn) {
+    return spawn.sender === this.#main
+      ? spawn.turn === this.#turn
+      : this.#children.get(spawn.sender)?.run.turn === spawn.turn;
+  }
+
+  #matched(spawn: Spawn) {
     spawn.matched = true;
     this.#spawns.delete(spawn.key);
     spawn.show = undefined;
+  }
+
+  #omit(id: string, spawn?: Spawn) {
+    const key = this.#extraReceivers.get(id)?.key;
+    const match = spawn ?? (key && this.#spawns.get(key));
+    if (match) this.#matched(match);
+    this.#extraReceivers.delete(id);
+    this.#extraStarts.delete(id);
+    if (this.#omitted.size < maxEarlyNotifications) this.#omitted.add(id);
+  }
+
+  #authorise(id: string, turn: string) {
+    this.#remember(this.#seen, JSON.stringify([id, turn]));
+    this.#sink.requests?.paired(id, turn);
+  }
+
+  #pair(id: string, candidate: Candidate, pending = this.#waiting.get(id)) {
+    const { run, parent, name, report } = candidate;
+    if (!pending || !run || candidate.ambiguous) return;
+    const { spawn } = pending;
+    if ((parent && parent !== spawn.sender) || !this.#starter(spawn)) return;
+    const starter = this.#children.get(spawn.sender);
+    this.#matched(spawn);
+    this.#waiting.delete(id);
     this.#candidates.delete(id);
-    if (!run.end) this.#sink.requests?.paired(id, run.turn);
+    if (!run.end) this.#authorise(id, run.turn);
+    else this.#remember(this.#seen, JSON.stringify([id, run.turn]));
     this.#publish(
       id,
       run,
       spawn.sender,
       {
         name: name ?? null,
-        description: spawn.description.replaceAll(id, "…"),
+        description: this.#scrubber({ senderThreadId: id })(spawn.description),
         depth: Math.min(limits.depth, (starter?.content.depth ?? 0) + 1),
       },
       undefined,
-      report,
+      pending.report ?? (report?.sender === spawn.sender ? report.value : undefined),
     );
-    for (const [nested, pending] of this.#candidates) {
-      if (pending.spawn?.sender === id) this.#pair(nested, pending);
+    for (const [nested, waiting] of this.#waiting) {
+      const early = this.#candidates.get(nested);
+      if (waiting.spawn.sender === id && early) this.#pair(nested, early);
     }
   }
 
@@ -437,8 +586,7 @@ export class CodexSubagents {
     report?: Report,
   ) {
     if (this.#turn && (this.#created >= maxSubagents || (!old && !this.#makeRoom()))) {
-      if (this.#omitted.size < maxEarlyNotifications) this.#omitted.add(id);
-      return;
+      return this.#omit(id);
     }
     const child: Child = {
       key: !this.#turn && old ? old.key : randomUUID(),
@@ -446,6 +594,7 @@ export class CodexSubagents {
       parent,
       report,
       reused: !!old,
+      previousResult: old?.report?.result ?? old?.previousResult,
       updates: new SubagentProgress(this.#clock),
       content: {
         kind: "subagent",

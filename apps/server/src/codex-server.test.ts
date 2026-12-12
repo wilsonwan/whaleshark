@@ -2188,6 +2188,52 @@ describe("Codex requests", () => {
   test("only an active child asks on its parent", async () => {
     const { client, session, send, answer, items } = await setup("auto");
     const [prompt] = await send("subagent-ask");
+    const starts = readFileSync(join(standInFolder(), "child-starts"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(starts).toContainEqual(
+      expect.objectContaining({
+        method: "thread/started",
+        params: expect.objectContaining({
+          thread: expect.objectContaining({
+            id: "child",
+            cliVersion: expect.any(String),
+            createdAt: expect.any(Number),
+            updatedAt: expect.any(Number),
+            modelProvider: "openai",
+            projectId: null,
+            cwd: folder,
+            sessionId: expect.any(String),
+            preview: "",
+            ephemeral: false,
+            parentThreadId: expect.any(String),
+            source: {
+              subAgent: {
+                thread_spawn: {
+                  parent_thread_id: expect.any(String),
+                  depth: 1,
+                  agent_role: "explorer",
+                  agent_nickname: null,
+                  agent_path: null,
+                },
+              },
+            },
+            status: expect.anything(),
+            turns: [],
+          }),
+        }),
+      }),
+    );
+    expect(starts).toContainEqual(
+      expect.objectContaining({
+        method: "turn/started",
+        params: expect.objectContaining({
+          threadId: "child",
+          turn: expect.objectContaining({ id: "active", status: "inProgress", items: [] }),
+        }),
+      }),
+    );
     const messages = rawEntries(session)
       .filter((line) => line.startsWith("{"))
       .map((line) => JSON.parse(line));
