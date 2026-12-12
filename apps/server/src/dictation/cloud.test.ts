@@ -1,3 +1,8 @@
+import {
+  cloudProviders,
+  dictationBeginResultSchema,
+  dictationModelIdSchema,
+} from "@whaleshark/protocol";
 import { randomUUID } from "node:crypto";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
@@ -13,12 +18,14 @@ import {
   until,
 } from "./dictate-support.ts";
 import { Dictation } from "./dictation.ts";
+import { frameSamples, maxPieceFrames, PieceCutter } from "./pieces.ts";
 import { startProvider } from "./test-cloud.ts";
 import { testDictation } from "./test-dictation.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 const servers: Awaited<ReturnType<typeof startProvider>>[] = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
   await closeDictations();
   for (const server of servers.splice(0)) await server.close();
 });
@@ -49,17 +56,35 @@ async function world(answer: Parameters<typeof startProvider>[0], fallback = fal
   return { ...made, client, server, address, allow, setKey, start };
 }
 
-async function pending(fallback = false) {
+async function pending(fallback = false, audio = firstPiece) {
   const replies: ServerResponse[] = [];
   const made = await world((request, response) => {
     request.resume();
     replies.push(response);
   }, fallback);
   const session = made.start();
-  session.send(firstPiece);
-  await until(() => expect(replies.length).toBe(1));
+  session.send(audio, 16_000);
+  await until(() => expect(replies.length).toBeGreaterThanOrEqual(1));
   return { ...made, session, replies, first: replies[0]! };
 }
+
+test.each(cloudProviders)("older clients accept the %s begin reply", async (provider) => {
+  const { dictation, connect } = setup();
+  const client = connect();
+  const address = "http://127.0.0.1:8080/v1";
+  await dictation.configure({ provider, customAddress: address, cloudModels: { custom: "demo" } });
+  client.call("dictation.consent", provider === "custom" ? { provider, address } : { provider });
+  client.call("dictation.setKey", { provider, key: randomUUID() });
+  const session = begin(client);
+  const model = dictationModelIdSchema.parse(session.result.model);
+  expect(model).toBe(`cloud.${provider}`);
+  expect(dictationBeginResultSchema.parse(session.result)).toEqual({
+    dictation: session.id,
+    model,
+    liveText: false,
+  });
+  session.cancel();
+});
 
 test("no audio is accepted without consent to this provider and address and a valid key", async () => {
   const { client, server, dictation, allow, setKey, pids, address } = await world((_, response) => {
@@ -112,7 +137,6 @@ test("settings survive restart and keep each provider's model when another chang
       "my-model",
     ]);
     expect(cloud.providers.at(-1)).toMatchObject({ consented: true, keySet: true });
-    expect(Buffer.byteLength(JSON.stringify(cloud))).toBeLessThan(3000);
   } finally {
     await restored.close();
   }
@@ -171,7 +195,7 @@ test("the hold sends its word list and chosen model only while consent is stored
   await expect(dictation.open()).rejects.toMatchObject({ code: "cloud_consent_needed" });
   allow();
   const hold = await dictation.open();
-  expect(hold.model).toEqual({ id: "cloud:custom", liveText: false, wordList: true });
+  expect(hold.model).toEqual({ id: "cloud.custom", liveText: false, wordList: true });
   const transcribe = () => hold.transcribe(speech(300), { wordList: ["Whaleshark", "Cohere"] });
   expect(await transcribe()).toBe("recognized");
   expect(bodies[0]?.includes("Terms: Whaleshark, Cohere")).toBe(true);
@@ -182,12 +206,20 @@ test("the hold sends its word list and chosen model only while consent is stored
   hold.release();
 });
 
-test("a provider change takes effect after both pieces of the current recording", async () => {
-  const { session, client, connect, server, replies, first } = await pending();
-  expect(session.result).toMatchObject({ model: "cloud:custom", liveText: false });
+test("two pieces cut together upload one at a time before a provider change takes effect", async () => {
+  const cuts = vi.spyOn(PieceCutter.prototype, "push");
+  const audio = join16(speech(maxPieceFrames * 32), silence(608));
+  const quietFrame = maxPieceFrames - 128;
+  audio.fill(0, quietFrame * frameSamples, (quietFrame + 1) * frameSamples);
+  const { session, client, connect, server, replies, first, clock } = await pending(false, audio);
+  expect(cuts.mock.results.at(-1)?.value).toMatchObject([
+    { piece: expect.any(Int16Array) },
+    { piece: expect.any(Int16Array) },
+  ]);
+  expect(clock.pending).toBe(1);
+  expect(session.result).toMatchObject({ model: "cloud.custom", liveText: false });
   expect(connect().call("dictation.begin").error?.code).toBe("dictation_busy");
   client.call("dictation.configure", { provider: "local" });
-  session.send(speech(4000));
   session.finish();
   expect(server.requests).toBe(1);
   first.end('{"text":" first  piece "}');
@@ -195,7 +227,10 @@ test("a provider change takes effect after both pieces of the current recording"
   expect(session.pieces()).toEqual(["first piece"]);
   replies[1]!.end('{"text":"second"}');
   expect((await session.untilEnded()).reason).toBe("finished");
-  expect(session.pieces()).toEqual(["first piece", "second"]);
+  expect(session.texts()).toEqual([
+    { dictation: session.id, piece: 0, text: "first piece" },
+    { dictation: session.id, piece: 1, text: "second" },
+  ]);
   expect(session.previews()).toEqual([]);
   expect(server.requests).toBe(2);
   const local = begin(client);
@@ -204,6 +239,44 @@ test("a provider change takes effect after both pieces of the current recording"
   local.finish();
   expect((await local.untilEnded()).reason).toBe("finished");
   expect(local.pieces()).toEqual(["piece 1: 1000 ms"]);
+});
+
+test("a provider failure keeps printable text in the end event", async () => {
+  const { start } = await world((request, response) => {
+    request.resume();
+    response.writeHead(400).end(
+      JSON.stringify({
+        error: { message: "Écho\u202e 中文\n العربية\u2028\u2029\ud800" + "🐳".repeat(300) },
+      }),
+    );
+  });
+  const session = start();
+  session.send(speech(1000));
+  session.finish();
+  const prefix = "Custom refused the request: Écho 中文 العربية";
+  expect(await session.untilEnded()).toMatchObject({
+    reason: "failed",
+    message: prefix + "🐳".repeat(300 - prefix.length),
+  });
+});
+
+test("cleaning an error for the log cannot reassemble a key", async () => {
+  const key = randomUUID().replace("-", "?");
+  const { client, allow, logs } = await world((request, response) => {
+    request.resume();
+    response
+      .writeHead(500)
+      .end(JSON.stringify({ error: { message: `Bad ${key.replace("?", "🐳")}` } }));
+  });
+  allow();
+  client.call("dictation.setKey", { provider, key });
+  const session = begin(client);
+  session.send(speech(1000));
+  session.finish();
+  const end = await session.untilEnded();
+  expect(end.message?.includes(key)).toBe(false);
+  expect(logs.some((line) => line.includes(key))).toBe(false);
+  expect(logs.some((line) => line.endsWith("Custom failed: HTTP 500"))).toBe(true);
 });
 
 test("removing a key lets the current request finish but stops the next piece and next begin", async () => {

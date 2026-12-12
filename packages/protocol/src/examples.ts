@@ -2196,7 +2196,7 @@ const dictationBegin = {
   result: [
     { dictation: dictationId, model: "cohere-2-nano", liveText: false },
     { dictation: dictationId, model: "parakeet-unified-en", liveText: true },
-    { dictation: dictationId, model: "cloud:custom", liveText: false },
+    { dictation: dictationId, model: "cloud.custom", liveText: false },
   ],
 };
 const dictationAudio = {

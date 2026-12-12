@@ -186,22 +186,7 @@ test("a 64 KiB error message loses controls, repeated keys and everything beyond
   });
   const detail = await send().catch((error: Error) => error.message);
   expect(detail.includes(options.key())).toBe(false);
-  expect(detail).toBe("Custom failed: " + "?".repeat(300));
-});
-
-test("cleaning an error for the log cannot reassemble a key", async () => {
-  const key = randomUUID().replace("-", "?");
-  const { options, controller } = await setup((_, response) => {
-    response
-      .writeHead(500)
-      .end(JSON.stringify({ error: { message: `Bad ${key.replace("?", "🐳")}` } }));
-  });
-  const provider = createCloudTranscriber({ ...options, key: () => key });
-  const detail = await provider
-    .transcribe(pcm, [], controller.signal)
-    .catch((error: Error) => error.message);
-  expect(detail.includes(key)).toBe(false);
-  expect(detail).toBe("Custom failed: Bad");
+  expect(detail).toBe("Custom failed: " + "🐳".repeat(300));
 });
 
 test.each([

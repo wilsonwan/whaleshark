@@ -42,7 +42,7 @@ import {
 /** How long the engine's process lives after its last call while no dictation holds it. */
 export const idleCloseMs = 10 * 60_000;
 
-const voiceId = "cloud:voice";
+const voiceId = "cloud.voice";
 
 export interface DictationOptions {
   dataDir: string;
@@ -282,6 +282,12 @@ export class Dictation {
     void this.#downloader
       .download(files, {
         signal: controller.signal,
+        onInstalled: (file) => {
+          if (file === this.#options.list.voiceDetection) {
+            this.#downloads.delete(voiceId);
+            this.#emit();
+          }
+        },
         onProgress: (received, all) =>
           this.#setDownload(entry.id, { state: "downloading", received, total: all }),
       })
@@ -426,12 +432,18 @@ export class Dictation {
     return promise;
   }
 
+  async #verifyVoice(): Promise<boolean> {
+    const verified = await this.#files.verify(this.#options.list.voiceDetection);
+    if (verified) this.#downloads.delete(voiceId);
+    return verified;
+  }
+
   async #loadVoice(): Promise<Loaded> {
     const file = this.#options.list.voiceDetection;
     this.#loaded = undefined;
     this.#setEngine({ state: "loading" });
     try {
-      if (!(await this.#files.verify(file))) await this.#downloadVoice();
+      if (!(await this.#verifyVoice())) await this.#downloadVoice();
       await this.#engine.loadVoiceDetection(this.#files.path(file));
       const loaded: Loaded = { id: voiceId, liveText: false, wordList: false, device: "cpu" };
       this.#loaded = loaded;
@@ -476,8 +488,7 @@ export class Dictation {
 
   async #load(id: string, device: DictationSettings["device"]): Promise<Loaded> {
     const entry = this.#entry(id);
-    const voiceDetection = this.#options.list.voiceDetection;
-    const usable = (await this.#files.verify(entry)) && (await this.#files.verify(voiceDetection));
+    const usable = (await this.#files.verify(entry)) && (await this.#verifyVoice());
     if (!usable) {
       this.#setDownload(entry.id, this.#presence(entry));
       throw new MethodError(errorCode.notFound, `The model ${entry.name} is not downloaded`);

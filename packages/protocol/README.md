@@ -1300,7 +1300,7 @@ The dictation state has these fields:
 
 Before granting consent, tell the person that audio and the word list go to that provider. Include the current `address` when granting custom consent. Changing the address clears that consent. Send `given: false` to withdraw consent and cancel a running dictation with that provider. The key travels to the server once. Only `keySet` comes back.
 
-Without consent or a key, `dictation.begin` fails with `cloud_consent_needed` or `cloud_key_missing`. Otherwise it returns `cloud:<provider>` as the model and `false` for `liveText`. The machine detects speech and sends each piece once in order. If a request fails and fallback is on, the downloaded local model transcribes that piece and the rest of the recording. The originating connection receives one `dictation.notice` with `dictation` and `text`. Without an available fallback the recording ends with `failed`.
+Without consent or a key, `dictation.begin` fails with `cloud_consent_needed` or `cloud_key_missing`. Otherwise it returns `cloud.<provider>` as the model and `false` for `liveText`. The machine detects speech and sends each piece once in order. If a request fails and fallback is on, the downloaded local model transcribes that piece and the rest of the recording. The originating connection receives one `dictation.notice` with `dictation` and `text`. Without an available fallback the recording ends with `failed`.
 
 ### Dictating
 

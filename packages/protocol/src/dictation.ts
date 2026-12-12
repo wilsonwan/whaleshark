@@ -212,7 +212,7 @@ export const pcmSchema = z
 export const dictationBeginParamsSchema = z.object({});
 export const dictationBeginResultSchema = z.object({
   dictation: dictationIdSchema,
-  model: z.union([dictationModelIdSchema, z.templateLiteral(["cloud:", cloudProviderSchema])]),
+  model: dictationModelIdSchema,
   /** Whether `dictation.preview` events will come. */
   liveText: z.boolean(),
 });

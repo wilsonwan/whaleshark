@@ -163,8 +163,8 @@ describe("cloud dictation", () => {
     expect(valid({ customAddress: "a".repeat(2048) })).toBe(true);
     const result = (model: string) =>
       accepts(methods["dictation.begin"].result, { dictation: id, model, liveText: false });
-    expect(result("cloud:openai")).toBe(true);
-    expect(result("cloud:unknown")).toBe(false);
+    expect(result("cloud.openai")).toBe(true);
+    expect(result("cloud:openai")).toBe(false);
     expect(valid({ model: "cloud:openai" })).toBe(false);
   });
 });

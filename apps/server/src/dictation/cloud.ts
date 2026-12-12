@@ -10,7 +10,7 @@ import { hostname } from "node:os";
 import { MethodError } from "../method-error.ts";
 import type { SessionClock } from "../timeline.ts";
 import { CloudAccess } from "./cloud-access.ts";
-import { createCloudTranscriber, providers } from "./cloud-providers.ts";
+import { createCloudTranscriber, ProviderReplyError, providers } from "./cloud-providers.ts";
 import type { DictationHold } from "./dictation.ts";
 import type { DictationSettings } from "./settings.ts";
 
@@ -23,10 +23,11 @@ interface CloudChoice {
 export interface CloudEvents {
   cancel(): void;
   notice(text: string): void;
+  failure(message: string): void;
 }
 
 export function cloudOffer(provider: CloudProvider) {
-  return { id: `cloud:${provider}`, liveText: false, wordList: true };
+  return { id: `cloud.${provider}`, liveText: false, wordList: true };
 }
 
 export class Cloud {
@@ -146,7 +147,13 @@ export class Cloud {
               events?.cancel();
               throw error;
             }
-            if (!(await fallback())) throw error;
+            if (!(await fallback())) {
+              if (events && error instanceof ProviderReplyError) {
+                events.failure(error.message);
+                throw new Error(error.logMessage);
+              }
+              throw error;
+            }
             signal.throwIfAborted();
             usingLocal = true;
             events?.notice(`Using the local model: ${providers[choice.provider].name} failed.`);

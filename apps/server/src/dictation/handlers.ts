@@ -1,4 +1,4 @@
-import { errorCode } from "@whaleshark/protocol";
+import { errorCode, maxDictationEndMessageLength } from "@whaleshark/protocol";
 import { randomUUID } from "node:crypto";
 import { MethodError } from "../method-error.ts";
 import type { Call, Handlers, ServerParts } from "../methods.ts";
@@ -7,6 +7,7 @@ import type { EngineProgram } from "./child-engine.ts";
 import { Dictation } from "./dictation.ts";
 import type { DownloadSource } from "./download-source.ts";
 import type { ModelList } from "./models.ts";
+import { cutText } from "./piece-text.ts";
 import { Recording } from "./recording.ts";
 
 export interface DictationHandlerOptions {
@@ -118,16 +119,24 @@ export function createDictationHandlers(
         const id = randomUUID();
         const stream = streamOf(id);
         dictation.setDictating(true);
+        let providerFailure: string | undefined;
         const recording = new Recording({
           id,
           model: next.offer.id,
           hold: dictation.open({
             cancel: () => recording.cancel(),
+            failure: (message) => {
+              providerFailure = cutText(message, maxDictationEndMessageLength);
+            },
             notice: (text) => call.sendEvent("dictation.notice", { dictation: id, text }),
           }),
           clock,
           models: options.list.models,
-          send: (name, data) => call.sendEvent(name, data),
+          send: (name, data) => {
+            if (providerFailure && "reason" in data && data.reason === "failed")
+              call.sendEvent(name, { ...data, message: providerFailure });
+            else call.sendEvent(name, data);
+          },
           onEnd: () => {
             current = undefined;
             dictation.setDictating(false);

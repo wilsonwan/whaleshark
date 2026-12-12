@@ -5,7 +5,6 @@ import { isSystemError } from "../exit.ts";
 import { MethodError } from "../method-error.ts";
 import type { SessionClock } from "../timeline.ts";
 import { checkedLookup, parseAddress, type Resolve } from "./cloud-address.ts";
-import { messageText } from "./message-text.ts";
 import { cutText } from "./piece-text.ts";
 
 export const providers = {
@@ -139,6 +138,16 @@ function parseBody(
 
 class ProviderError extends Error {}
 
+export class ProviderReplyError extends ProviderError {
+  constructor(name: string, status: number, detail: string) {
+    const reason = status < 500 ? "refused the request" : "failed";
+    super(`${name} ${reason}: ${detail || `HTTP ${status}`}`);
+    this.logMessage = `${name} ${reason}: HTTP ${status}`;
+  }
+
+  readonly logMessage: string;
+}
+
 function unreadable(name: string): ProviderError {
   return new ProviderError(`${name} gave an answer the server cannot read.`);
 }
@@ -163,13 +172,15 @@ async function readReply(response: IncomingMessage, name: string, key: string): 
     const raw = parseBody(await readBody(response, 64 * 1024))?.error?.message;
     const detail =
       typeof raw === "string"
-        ? messageText(raw.replace(/\p{Cc}/gu, ""), raw.length)
-            .replaceAll(key, " ")
-            .trim()
-            .slice(0, 300)
+        ? cutText(
+            raw
+              .replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "")
+              .replaceAll(key, " ")
+              .trim(),
+            300,
+          )
         : "";
-    const reason = status < 500 ? "refused the request" : "failed";
-    throw new ProviderError(`${name} ${reason}: ${detail || `HTTP ${status}`}`);
+    throw new ProviderReplyError(name, status, detail);
   }
   throw unreadable(name);
 }
