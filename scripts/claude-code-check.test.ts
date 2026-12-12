@@ -473,6 +473,7 @@ interface Fake {
   stops: { atText: string }[];
   trusts: { project: string; trust: string }[];
   starts: Record<string, unknown>[];
+  titles: string[];
   answers: { request: string; answer: Answer }[];
   modes: string[];
 }
@@ -498,6 +499,7 @@ interface Earlier {
 function fakeServer(turns: readonly Turn[], earlier?: Earlier, extras: Extras = {}): Fake {
   const view = new CheckView();
   const starts: Record<string, unknown>[] = [];
+  const titles: string[] = [];
   const answers: { request: string; answer: Answer }[] = [];
   const modes: string[] = [];
   const sent: string[] = [];
@@ -530,6 +532,10 @@ function fakeServer(turns: readonly Turn[], earlier?: Earlier, extras: Extras = 
         return { session: { id: "s1", data: session(1, "idle").data } };
       case "timeline.subscribe":
         return { epoch: "e", seq: 0, reset: true, items: earlier?.items ?? [], older: false };
+      case "sessions.rename":
+        if (params.session !== "s1" || sent.length !== 0) throw new Error("Expected a new session");
+        titles.push(String(params.title));
+        return {};
       case "sessions.send": {
         sent.push(String(params.text));
         setState("working");
@@ -576,6 +582,7 @@ function fakeServer(turns: readonly Turn[], earlier?: Earlier, extras: Extras = 
     stops,
     trusts,
     starts,
+    titles,
     answers,
     modes,
   };
@@ -1369,6 +1376,7 @@ test("the manual subagent check observes a report and stops the second run alone
   ]);
   const run = await runChecks(fake.client, fake.view, "/p", { timing: fast, subagentsOnly: true });
   expect(run.results).toMatchObject([{ passed: true }, { passed: true }]);
+  expect(fake.titles).toEqual(["Subagent check"]);
   expect(fake.sent).toHaveLength(2);
   expect(fake.stops).toEqual([]);
 });

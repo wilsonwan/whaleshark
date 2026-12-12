@@ -1105,6 +1105,7 @@ export async function runChecks(
 
   const results: CheckResult[] = [];
   if (options.subagentsOnly) {
+    await client.call("sessions.rename", { session: sessionId, title: "Subagent check" });
     for (const stop of [false, true]) {
       const name = stop ? "stop one subagent" : "read a subagent report";
       const prompt = stop

@@ -264,7 +264,7 @@ export type ReportedCommand = Readonly<Record<string, unknown>>;
 export type AdapterEvent =
   | UsageEvent
   /** A new item, with a key of the adapter's own, unique within the session. */
-  | { type: "item-added"; key: string; content: ReportedContent }
+  | { type: "item-added"; key: string; content: ReportedContent; replacesSubagent?: string }
   /**
    * The whole new content of an item it added. With `keepOutput`, a tool keeps the output that the
    * text appended to it has made, in place of the content's own.

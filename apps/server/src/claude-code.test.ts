@@ -1800,3 +1800,17 @@ describe("Whaleshark's tools", () => {
     );
   });
 });
+
+test("an unknown progress message stays in the raw log and close ends the background item synchronously", async () => {
+  const run = await openSession("full-access");
+  expect(await turn(run, "task-open")).toMatchObject({ outcome: "done" });
+  expect(run.raw.join("\n")).toContain('"task_id":"orphan-progress"');
+  const items = () =>
+    run.events.filter((event) => event.type === "item-added" || event.type === "item-changed");
+  expect(items()).toMatchObject([
+    { content: { kind: "subagent", progress: null, status: "running" } },
+  ]);
+  const closing = run.session.close();
+  expect(items().at(-1)).toMatchObject({ content: { kind: "subagent", status: "stopped" } });
+  await closing;
+});

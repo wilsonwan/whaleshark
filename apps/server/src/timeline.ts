@@ -199,7 +199,12 @@ export class Timeline {
   }
 
   /** A new item reported by the adapter. Returns why it was dropped, if it was. */
-  add(key: string, reported: ReportedContent, now: number): string | undefined {
+  add(
+    key: string,
+    reported: ReportedContent,
+    now: number,
+    replacesSubagent?: string,
+  ): string | undefined {
     if (this.#keys.has(key) || this.#subagents.has(key))
       return "an item added with a key already in use";
     const parsed = itemContentSchema.safeParse(reported);
@@ -215,6 +220,8 @@ export class Timeline {
     }
     const entry = this.#entry(key, this.#withDuration(content, now, now), now);
     if (content.kind === "subagent") {
+      if (replacesSubagent !== undefined && this.#subagents.get(replacesSubagent)?.open === false)
+        this.#subagents.delete(replacesSubagent);
       if (this.#subagents.size >= maxSubagents) {
         const ended = [...this.#subagents].find(([, item]) => !item.open);
         if (!ended) return "too many running subagents";

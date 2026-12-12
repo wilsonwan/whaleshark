@@ -168,7 +168,10 @@ export class ClaudeCodeMapping {
         !!tool && this.#tools.get(tool)?.shown === true,
       );
     }
-    if (message.parent_tool_use_id !== undefined && message.parent_tool_use_id !== null) return;
+    if (message.parent_tool_use_id !== undefined && message.parent_tool_use_id !== null) {
+      if (message.type === "user") this.#user(message, true);
+      return;
+    }
     const type = message.type;
     if (type === "stream_event" || type === "assistant" || type === "result") this.#echoed(message);
     if (type === "stream_event") return this.#streamEvent(message);
@@ -411,22 +414,33 @@ export class ClaudeCodeMapping {
     if (call.name !== "Agent" || !this.tasks.hold(id, show)) show();
   }
 
-  #user(message: Fields): void {
+  #user(message: Fields, nested = false): void {
     const inner = message.message;
-    if (!isObject(inner)) return this.#sink.drop("a user message that does not match its schema");
+    if (!isObject(inner)) {
+      if (!nested) this.#sink.drop("a user message that does not match its schema");
+      return;
+    }
     if (!Array.isArray(inner.content)) return;
     const results = (inner.content as unknown[]).filter(
       (block): block is Fields => isObject(block) && block.type === "tool_result",
     );
     const structured = results.length === 1 ? message.tool_use_result : undefined;
-    for (const result of results) this.#toolResult(result, structured);
+    for (const result of results) this.#toolResult(result, structured, nested);
   }
 
-  #toolResult(block: Fields, structured: unknown): void {
+  #toolResult(block: Fields, structured: unknown, nested: boolean): void {
     const id = toolId(block.tool_use_id);
-    if (id === undefined) return this.#sink.drop("a tool result that does not match its schema");
+    if (id === undefined) {
+      if (!nested) this.#sink.drop("a tool result that does not match its schema");
+      return;
+    }
     const call = this.#tools.get(id);
-    if (!call) return this.#sink.drop("a tool result for a tool call never seen");
+    if (nested || !call) {
+      if (this.tasks.paired(id))
+        this.tasks.toolResult(id, resultText(block.content), block.is_error === true);
+      else if (!nested) this.#sink.drop("a tool result for a tool call never seen");
+      return;
+    }
     if (call.finished) return;
     const failed = block.is_error === true;
     const text = resultText(block.content);

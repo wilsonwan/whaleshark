@@ -99,7 +99,10 @@ export function cutString(text: string, max = maxOtherStringLength): string {
   let kept = 0;
   for (const character of text) {
     count++;
-    if (count > max) return `${text.slice(0, kept)}…`;
+    if (count > max) {
+      const prefix = Buffer.from(text.slice(0, kept), "utf16le").toString("utf16le");
+      return `${prefix}…`;
+    }
     index += character.length;
     if (count === max - 1) kept = index;
   }

@@ -1604,7 +1604,8 @@ export class Sessions implements ToolSessions {
         const { timeline } = live;
         let reason: string | undefined;
         if (typeof event.key !== "string") reason = "an item event with no key";
-        else if (event.type === "item-added") reason = timeline.add(event.key, event.content, now);
+        else if (event.type === "item-added")
+          reason = timeline.add(event.key, event.content, now, event.replacesSubagent);
         else if (event.type === "item-changed")
           reason = timeline.change(event.key, event.content, now, event.keepOutput);
         else if (typeof event.text !== "string") reason = "appended text that is not a string";

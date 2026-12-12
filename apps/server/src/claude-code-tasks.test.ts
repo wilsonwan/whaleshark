@@ -8,7 +8,7 @@ function setup() {
   const events: AdapterEvent[] = [];
   const tasks = new ClaudeCodeTasks((event) => events.push(event), clock);
   const send = (subtype: string, fields: Record<string, unknown> = {}, inTurn = true) =>
-    tasks.message({ task_id: "t", subtype, ...fields }, inTurn, false);
+    tasks.message({ task_id: "test-task", subtype, ...fields }, inTurn, false);
   const start = (fields: Record<string, unknown> = {}, inTurn = true) =>
     send("task_started", { task_type: "local_agent", description: "Check", ...fields }, inTurn);
   const progress = (tokens: number, fields: Record<string, unknown> = {}) =>
@@ -201,7 +201,7 @@ test.each([
     refuse = reject;
   });
   const stop = tasks.stop("subagent/1", (id) => {
-    expect(id).toBe("t");
+    expect(id).toBe("test-task");
     return request;
   });
   let ended = false;
@@ -227,4 +227,64 @@ test.each([
     first === "reply" || first === "notification" ? "stopped" : "failed",
   );
   if (first === "different end") expect(contents().at(-1)).toMatchObject({ status: "done" });
+});
+
+test("only a distinct current tool can identify a reused task without its run", () => {
+  const { start, notify, tasks, contents } = setup();
+  start({ run_id: "a", tool_use_id: "shared" });
+  notify("completed", { run_id: "a" });
+  start({ run_id: "b", tool_use_id: "shared" });
+  notify("failed", { tool_use_id: "shared" });
+  notify("failed", { run_id: "b", tool_use_id: "other" });
+  tasks.toolResult("other", "Wrong report", false, () => {});
+  expect(contents()).toHaveLength(3);
+  tasks.endTurn(false);
+  expect(contents().at(-1)).toMatchObject({ status: "stopped", result: null });
+});
+
+test("a task paired on an update keeps its own result and drops controls from each text", () => {
+  const { start, send, tasks, contents } = setup();
+  start({ description: "Find\rbugs", subagent_type: "Review\ner" });
+  send("task_updated", {
+    tool_use_id: "later",
+    patch: { status: "failed", error: "No\u007ffile" },
+  });
+  tasks.toolResult("later", "The\tresult", true, () => {});
+  tasks.endTurn(false);
+  expect(contents().at(-1)).toMatchObject({
+    description: "Find bugs",
+    name: "Review er",
+    error: "No file",
+    result: "The result",
+  });
+});
+
+test("task notices and reports omit identifiers even when repeated in different fields", () => {
+  const { start, send, progress, notify, contents } = setup();
+  const output_file = "/work/tmp/out.txt";
+  start({ description: "Review test-task", subagent_type: "test-task" });
+  progress(1, { summary: "test-task at " + output_file, output_file, last_tool_name: "test-task" });
+  send("task_updated", { patch: { status: "failed", error: "test-task failed" } });
+  notify("failed", { summary: output_file + " test-task " + output_file, output_file });
+  expect(JSON.stringify(contents())).not.toMatch(/test-task|out\.txt/);
+  expect(contents().at(-1)).toMatchObject({
+    status: "failed",
+    error: "The subagent failed",
+    result: "… … …",
+  });
+});
+
+test("an idle resume identifies its tool without holding a call for the next turn", () => {
+  const { tasks, start, send, contents } = setup();
+  start({ run_id: "a" });
+  tasks.endTurn(false);
+  start({ run_id: "b", tool_use_id: "idle" }, false);
+  send("task_notification", { tool_use_id: "idle", status: "completed", summary: "Done" }, false);
+  expect(contents().at(-1)).toMatchObject({ status: "done", result: "Done" });
+  let shown = false;
+  tasks.hold("idle", () => {
+    shown = true;
+  });
+  tasks.endTurn(false);
+  expect(shown).toBe(true);
 });

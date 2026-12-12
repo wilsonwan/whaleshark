@@ -94,3 +94,66 @@ test("interrupting the main turn stops both unfinished foreground runs", async (
   await client.client.call("sessions.stop", { session });
   expect((await tasks()).map((task) => task.status)).toEqual(["stopped", "stopped"]);
 });
+
+test("a replacement past the turn limit retires the old run before a person can stop it", async () => {
+  const { client, session, tasks, stop, items } = await setup(claudeCodeId);
+  expect(await turn(client, session, "task-replace-full")).toBe("done");
+  const rows = await tasks();
+  expect(rows).toHaveLength(64);
+  expect(await refusal(stop(rows[0]!.id))).toMatchObject({ code: "invalid_params" });
+  expect(rows[0]?.status).toBe("stopped");
+  expect((await items()).at(-1)).toMatchObject({ kind: "notice", text: "1 subagent was omitted." });
+});
+
+test("replacing the last of 64 tasks leaves the first available for an idle resume and stop", async () => {
+  const { client, session, tasks, stop } = await setup(claudeCodeId);
+  expect(await turn(client, session, "task-full")).toBe("done");
+  const first = (await tasks())[0]!;
+  expect(await turn(client, session, "task-resume-first")).toBe("done");
+  await vi.waitFor(async () => expect((await tasks()).at(-1)?.result).toBe("Resumed"), {
+    timeout: 10000,
+  });
+  expect((await tasks())[0]).toMatchObject({ id: first.id, status: "running", seq: first.seq });
+  expect(await stop(first.id)).toEqual({});
+  expect((await tasks())[0]?.status).toBe("stopped");
+});
+
+test("64 idle updates leave room for new items in the next turn", async () => {
+  const { client, session, tasks, items } = await setup(claudeCodeId);
+  expect(await turn(client, session, "task-idle-runs")).toBe("done");
+  await vi.waitFor(async () => expect((await tasks())[0]?.result).toBe("Run 64"), {
+    timeout: 10000,
+  });
+  expect(await turn(client, session, "task-next")).toBe("done");
+  expect((await tasks()).map((row) => row.result)).toEqual(["Run 64", "Next"]);
+  expect((await items()).some((item) => item.kind === "notice")).toBe(false);
+});
+
+test.each([
+  ["task-reuse", ["First report", "Second report"]],
+  ["task-late-pair", ["From the tool", "From the agent"]],
+  ["task-tool-identity", ["Finished", "Current"]],
+  ["task-results", ["Nested", "Early", null]],
+] as const)("Claude Code pairs each report with its run in %s", async (script, reports) => {
+  const { client, session, tasks, items } = await setup(claudeCodeId);
+  expect(await turn(client, session, script)).toBe("done");
+  expect((await items()).filter((item) => item.kind === "tool")).toEqual([]);
+  expect((await tasks()).map((row) => row.result)).toEqual(reports);
+});
+
+test("Claude Code shows a plain failure and a readable report without task details", async () => {
+  const { client, session, tasks } = await setup(claudeCodeId);
+  expect(await turn(client, session, "task-details")).toBe("done");
+  const rows = await tasks();
+  expect(rows).toMatchObject([
+    {
+      status: "failed",
+      error: "The subagent failed",
+      name: "code review",
+      description: "Check notes",
+      progress: { lastTool: "Read file", summary: expect.stringContaining("Reading ") },
+      result: expect.stringContaining("No report"),
+    },
+  ]);
+  expect(JSON.stringify(rows)).not.toMatch(/local-review-125|\/work\/results/);
+});
