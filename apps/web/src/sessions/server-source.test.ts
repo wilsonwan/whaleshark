@@ -1200,6 +1200,8 @@ describe("the queue, models, compaction and the session's new fields", () => {
               commands: true,
               images: true,
               files: true,
+              subagents: true,
+              stopSubagent: true,
             },
           },
           { ...base, id: "b", name: "B", capabilities: { steer: true } },
@@ -1217,6 +1219,8 @@ describe("the queue, models, compaction and the session's new fields", () => {
         commands: true,
         images: true,
         files: true,
+        subagents: true,
+        stopSubagent: true,
       },
       {
         steer: true,
@@ -1226,6 +1230,8 @@ describe("the queue, models, compaction and the session's new fields", () => {
         commands: false,
         images: false,
         files: false,
+        subagents: false,
+        stopSubagent: false,
       },
       noCapabilities,
     ]);

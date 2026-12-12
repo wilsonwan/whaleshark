@@ -1,4 +1,4 @@
-import type { Attachment } from "@whaleshark/protocol";
+import type { Attachment, Subagent } from "@whaleshark/protocol";
 import type { FileChange } from "../diff/model";
 import type { RequestRecord } from "../requests/model";
 
@@ -153,7 +153,10 @@ export interface PageItem extends ItemFields {
   removed: boolean;
 }
 
+export type SubagentItem = ItemFields & Subagent;
+
 export type TimelineItem =
+  | SubagentItem
   | (ItemFields & { kind: "notice"; text: string })
   | PageItem
   | UserMessage

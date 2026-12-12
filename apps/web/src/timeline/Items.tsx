@@ -19,13 +19,13 @@ import { CompactionLine } from "./CompactionLine";
 import { EditCards, type EditCall } from "./EditCards";
 import { fullTime, messageTime } from "./time";
 import { RequestLine } from "./RequestLine";
+import { SubagentLine } from "./SubagentLine";
 import { ThinkingLine } from "./ThinkingLine";
 import { ToolLine, type LineCall } from "./ToolLine";
 
 /**
   Whether an agent message gets a header: after a user message or a turn end, after an agent
-  message by another author, or as the first item loaded. Tool calls and requests are part of the
-  agent's turn, so the item looked at is the last one before that is neither.
+  message by another author, or as the first item loaded.
 */
 export function showsHeader(previous: TimelineItem | undefined, item: AgentMessage): boolean {
   return !previous || previous.kind !== "agent" || previous.author !== item.author;
@@ -37,12 +37,13 @@ export const isToolLine = (item: TimelineItem | undefined): item is LineCall =>
 
 export const isLine = (item: TimelineItem | undefined) =>
   isToolLine(item) ||
+  item?.kind === "subagent" ||
   item?.kind === "request" ||
   item?.kind === "thinking" ||
   item?.kind === "compaction";
 
-/** An item the agent's turn holds between its messages: a tool call or a request. */
-export const isTurnPart = (item: TimelineItem) => item.kind === "tool" || item.kind === "request";
+export const isTurnPart = (item: TimelineItem) =>
+  item.kind === "tool" || item.kind === "request" || item.kind === "subagent";
 
 function UserMessageView({ item }: { item: UserMessage }) {
   return (
@@ -162,6 +163,9 @@ export const TimelineEntry = memo(function TimelineEntry({
       break;
     case "thinking":
       content = <ThinkingLine item={item} />;
+      break;
+    case "subagent":
+      content = <SubagentLine item={item} />;
       break;
     case "compaction":
       content = <CompactionLine item={item} />;

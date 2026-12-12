@@ -17,6 +17,7 @@ import {
   maxArchivedPageSessions,
   maxArchivedQueryLength,
   maxGetSessions,
+  sessionsStopSubagentParamsSchema,
   settingsEntityId,
 } from "@whaleshark/protocol";
 import type {
@@ -192,6 +193,8 @@ function agentOf({
           commands: capabilities.commands,
           images: capabilities.images,
           files: capabilities.files,
+          subagents: capabilities.subagents ?? false,
+          stopSubagent: capabilities.stopSubagent ?? false,
         }
       : noCapabilities,
   };
@@ -976,8 +979,13 @@ export function createServerSource(server: DesktopServer, localServer = true): S
     return status === target ? ok({ ...plan.value, names }) : failed(appFailures.connection_lost);
   };
 
-  async function setupCall<
-    M extends "agents.setupStart" | "agents.setupInput" | "agents.setupStop" | "agents.setupRuns",
+  async function connectionCall<
+    M extends
+      | "sessions.stopSubagent"
+      | "agents.setupStart"
+      | "agents.setupInput"
+      | "agents.setupStop"
+      | "agents.setupRuns",
     T,
   >(
     method: M,
@@ -1262,6 +1270,12 @@ export function createServerSource(server: DesktopServer, localServer = true): S
       ),
     compact: (session) => call("sessions.compact", { session }, () => undefined),
     stop: (session) => call("sessions.stop", { session }, () => undefined),
+    async stopSubagent(session, item) {
+      const params = sessionsStopSubagentParamsSchema.safeParse({ session, item });
+      if (!params.success)
+        return failed("Invalid session or subagent item.", errorCode.invalidParams);
+      return connectionCall("sessions.stopSubagent", params.data, done);
+    },
     answer: (session, request, answer) => {
       if (answer.kind === "secret")
         return ask("sessions.answer", { session, request, answer }).then(secretAnswerOutcome);
@@ -1356,10 +1370,10 @@ export function createServerSource(server: DesktopServer, localServer = true): S
       return call("projects.rename", { id, name: checked.name }, () => undefined);
     },
     listAgents,
-    setupStart: (params) => setupCall("agents.setupStart", params, ({ run }) => run),
-    setupInput: (params) => setupCall("agents.setupInput", params, done),
-    setupStop: (params) => setupCall("agents.setupStop", params, done),
-    setupRuns: (receive) => setupCall("agents.setupRuns", {}, ({ runs }) => runs, receive),
+    setupStart: (params) => connectionCall("agents.setupStart", params, ({ run }) => run),
+    setupInput: (params) => connectionCall("agents.setupInput", params, done),
+    setupStop: (params) => connectionCall("agents.setupStop", params, done),
+    setupRuns: (receive) => connectionCall("agents.setupRuns", {}, ({ runs }) => runs, receive),
     subscribeSetup(listener) {
       setupListeners.add(listener);
       return () => setupListeners.delete(listener);

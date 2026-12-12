@@ -89,8 +89,9 @@ export function timelineItem(item: ServerItem): TimelineItem {
       };
     case "notice":
       return { ...fields, kind: "notice", text: item.text };
-    case "agent-switch":
     case "subagent":
+      return item;
+    case "agent-switch":
     case "unknown":
       return { ...fields, kind: "unknown" };
   }
