@@ -7,6 +7,8 @@ import {
 import { agentRunning } from "./current";
 import type {
   Bases,
+  CleanupPlan,
+  CleanupResult,
   SessionSource,
   SourceState,
   StartRequest,
@@ -112,10 +114,100 @@ export function mockWorktrees(
       fingerprint: (dirty ? "b" : "a").repeat(64),
     });
   }
+  let nextPlan = 0;
+  let review: CleanupPlan | undefined;
+  const cleanupPlan: SessionSource["cleanupPlan"] = async () => {
+    const proposed: CleanupPlan["proposed"] = [];
+    const skipped: CleanupPlan["skipped"] = [];
+    const names = new Map<string, Session>();
+    for (const id of ["s06", "s13", "s25", "s05", "s09"]) {
+      const session = find(id);
+      if (!session?.worktree || session.worktree.state === "removed") continue;
+      const { branch, state: presence } = session.worktree;
+      names.set(id, session);
+      if (id === "s05" || id === "s09") {
+        skipped.push({
+          session: id,
+          branch,
+          reason: id === "s05" ? "changes" : "recent",
+          message: id === "s05" ? "Uncommitted changes" : "Recently used",
+        });
+        continue;
+      }
+      const item = {
+        session: id,
+        branch,
+        present: presence === "ready",
+        folder: "/home/dev/.whaleshark/worktrees/" + id,
+      };
+      if (id === "s25")
+        proposed.push({
+          ...item,
+          why: "idle",
+          evidence: { lastUsed: session.lastActivity },
+          branchKept: true,
+          unpushed: {
+            count: 1,
+            more: false,
+            commits: [{ id: commit, subject: "Retire old routes" }],
+          },
+        });
+      else
+        proposed.push({
+          ...item,
+          why: "merged",
+          branchKept: false,
+          evidence:
+            id === "s06"
+              ? { kind: "git", ref: "origin/main" }
+              : { kind: "pullRequest", number: 42 },
+        });
+    }
+    review = {
+      plan: "sample-" + ++nextPlan,
+      names,
+      proposed,
+      skipped,
+      skippedCount: skipped.length,
+      forge: "ok",
+      idleDays: state().settings?.worktreeIdleDays ?? 14,
+    };
+    return ok(review);
+  };
+  const cleanUp: SessionSource["cleanUp"] = async ({ plan, remove, deleteBranches }) => {
+    if (!review || plan !== review.plan)
+      return failed("Make a fresh cleanup plan.", "invalid_params");
+    const items = review.proposed;
+    review = undefined;
+    const results = items
+      .filter((item) => remove.includes(item.session))
+      .map((item): CleanupResult => {
+        const session = item.session;
+        const current = find(session);
+        if (session === "s13" || !current?.worktree || current.worktree.state === "removed")
+          return { session, outcome: "changed" };
+        publish({ ...current, worktree: { ...current.worktree, state: "removed" } });
+        return {
+          session,
+          outcome: "removed",
+          branchDeleted: !item.branchKept || deleteBranches.includes(session),
+          folderLeft: false,
+        };
+      });
+    return ok({ results });
+  };
   const actions: Pick<
     SessionSource,
-    "listBases" | "setWorktreeSettings" | "checkWorktree" | "removeWorktree" | "worktreeDetails"
+    | "cleanupPlan"
+    | "cleanUp"
+    | "listBases"
+    | "setWorktreeSettings"
+    | "checkWorktree"
+    | "removeWorktree"
+    | "worktreeDetails"
   > = {
+    cleanupPlan,
+    cleanUp,
     listBases: async (project) => bases(project),
     setWorktreeSettings: async (project, change) => {
       const list = bases(project);

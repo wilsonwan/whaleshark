@@ -105,6 +105,7 @@ const drafts: readonly Draft[] = [
   },
   {
     id: "s09",
+    worktree: { branch: "ws/audit", state: "ready" },
     project: "whaleshark",
     title: "Audit WebSocket reconnects",
     state: "done",
@@ -225,6 +226,7 @@ const drafts: readonly Draft[] = [
   },
   {
     id: "s25",
+    worktree: { branch: "ws/legacy", state: "ready" },
     project: "api-gateway",
     title: "Remove the legacy v1 routes",
     state: "done",

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
   constants,
@@ -22,6 +22,17 @@ import {
   type McpDefinition,
   type McpServer,
 } from "@whaleshark/protocol";
+import {
+  bearerSchema,
+  manualSchema,
+  currentSchema,
+  parseObject,
+  type Binding,
+  type Client,
+  type SignIn,
+  type Tokens,
+} from "./oauth-data.ts";
+import type { Http } from "./http.ts";
 import { makePrivateFolder } from "../dictation/private-folder.ts";
 import { MethodError } from "../method-error.ts";
 
@@ -30,6 +41,20 @@ export function credentials(transport: Transport) {
   return transport.kind === "command"
     ? { kind: "env" as const, names: transport.secretEnv }
     : { kind: "header" as const, names: transport.secretHeaders };
+}
+
+export function oauth(transport: Transport): transport is Http {
+  return transport.kind === "http" && transport.auth === "oauth";
+}
+
+export function sameClient(old: Transport, next: Transport) {
+  return oauth(old) && oauth(next) && old.clientId === next.clientId && old.url === next.url;
+}
+
+function fingerprint(id: string, transport: Http, secret: string) {
+  return createHash("sha256")
+    .update(JSON.stringify([id, transport.url, transport.clientId, secret]))
+    .digest("base64url");
 }
 
 function filenames(transport: Transport) {
@@ -85,7 +110,7 @@ export class Secrets {
     return path;
   }
 
-  #read(id: string, kind: "header" | "env", name: string) {
+  #read(id: string, kind: "header" | "env" | "oauth", name: string) {
     const opened: number[] = [];
     try {
       let folder = this.#dataDir;
@@ -142,7 +167,10 @@ export class Secrets {
 
   list(id: string, transport: Transport) {
     const { kind } = credentials(transport);
-    return marked(transport, (name) => this.#read(id, kind, name) !== undefined);
+    const listed = marked(transport, (name) => this.#read(id, kind, name) !== undefined);
+    if (listed.kind === "http" && oauth(transport) && transport.clientId)
+      listed.clientSecretSet = this.#hasManual(id, transport);
+    return listed;
   }
 
   set(id: string, kind: string, name: string, value: string | null) {
@@ -153,6 +181,7 @@ export class Secrets {
       rmSync(path, { force: true });
       return;
     }
+    if (!mcpSecretSchema.safeParse(value).success) unsafe();
     const old = lstatSync(path, { throwIfNoEntry: false });
     if (old && !privateFile(old, this.#uid)) unsafe();
     const temp = join(folder, randomUUID());
@@ -171,9 +200,171 @@ export class Secrets {
     }
   }
 
+  #hasManual(id: string, transport: Http) {
+    try {
+      return !!this.manual(id, transport).clientSecret;
+    } catch {
+      return false;
+    }
+  }
+
+  manual(id: string, transport: Http): { clientSecret?: string; binding?: Binding } {
+    if (!transport.clientId) return {};
+    const folder = this.#folder(id, false);
+    if (!folder) return {};
+    if (
+      !lstatSync(join(folder, "oauth-clientSecret"), { throwIfNoEntry: false }) &&
+      !lstatSync(join(folder, "oauth-binding"), { throwIfNoEntry: false })
+    )
+      return {};
+    try {
+      const clientSecret = this.#read(id, "oauth", "clientSecret");
+      const record = manualSchema.parse(parseObject(this.#read(id, "oauth", "binding")!));
+      if (!clientSecret || record.fingerprint !== fingerprint(id, transport, clientSecret))
+        unsafe();
+      return { clientSecret, binding: record.binding };
+    } catch {
+      throw new MethodError(
+        errorCode.invalidParams,
+        "Cannot verify the MCP client binding. Enter the client secret again.",
+      );
+    }
+  }
+
+  bind(id: string, transport: Http, secret: string, binding?: Binding) {
+    this.set(
+      id,
+      "oauth",
+      "binding",
+      JSON.stringify({ fingerprint: fingerprint(id, transport, secret), binding }),
+    );
+  }
+
+  current(id: string, transport: Transport): SignIn | undefined {
+    if (!oauth(transport) || !transport.url.startsWith("https:")) return;
+    const raw = this.#read(id, "oauth", "current");
+    if (!raw) return;
+    try {
+      const data = currentSchema.parse(parseObject(raw));
+      const {
+        generation,
+        server,
+        url,
+        resource,
+        issuer,
+        tokenEndpoint,
+        clientId,
+        auth,
+        expires,
+        dynamic,
+        untested,
+      } = data;
+      const target = new URL(transport.url);
+      target.hash = "";
+      if (
+        server !== id ||
+        transport.url !== url ||
+        (resource !== target.href && resource !== target.origin) ||
+        (dynamic ? transport.clientId !== undefined : transport.clientId !== clientId) ||
+        data.secret !== (dynamic && auth !== "none")
+      )
+        return;
+      const access = this.#read(id, "oauth", "access-" + generation);
+      if (!access || !bearerSchema.safeParse(access).success) return;
+      const refreshToken = data.refresh
+        ? this.#read(id, "oauth", "refresh-" + generation)
+        : undefined;
+      if (data.refresh && !refreshToken) return;
+      const manual = this.manual(id, transport);
+      const clientSecret = data.secret
+        ? this.#read(id, "oauth", "secret-" + generation)
+        : manual.clientSecret;
+      if (
+        !!clientSecret !== (auth !== "none") ||
+        (manual.clientSecret &&
+          (manual.binding?.issuer !== issuer || manual.binding.tokenEndpoint !== tokenEndpoint))
+      )
+        return;
+      return {
+        generation,
+        resource,
+        issuer,
+        tokenEndpoint,
+        clientId,
+        auth,
+        expires,
+        dynamic,
+        untested,
+        access,
+        refreshToken,
+        clientSecret,
+      };
+    } catch {
+      return;
+    }
+  }
+
+  publish(id: string, transport: Http, client: Client, tokens: Tokens, untested: boolean) {
+    const generation = randomUUID();
+    const { issuer, tokenEndpoint, resource, clientId, auth, dynamic, clientSecret } = client;
+    const { access, refreshToken, expires } = tokens;
+    const current = currentSchema.parse({
+      generation,
+      server: id,
+      url: transport.url,
+      issuer,
+      tokenEndpoint,
+      resource,
+      clientId,
+      auth,
+      dynamic,
+      expires,
+      untested,
+      refresh: !!refreshToken,
+      secret: dynamic && !!clientSecret,
+    });
+    try {
+      this.set(id, "oauth", "access-" + generation, bearerSchema.parse(access));
+      if (refreshToken) this.set(id, "oauth", "refresh-" + generation, refreshToken);
+      if (dynamic && clientSecret) this.set(id, "oauth", "secret-" + generation, clientSecret);
+      this.set(id, "oauth", "current", JSON.stringify(current));
+    } finally {
+      this.pruneServer(id, transport);
+    }
+    return generation;
+  }
+
+  accepted(id: string, generation: string) {
+    const current = currentSchema.parse(parseObject(this.#read(id, "oauth", "current")!));
+    if (current.generation === generation && current.untested)
+      this.set(id, "oauth", "current", JSON.stringify({ ...current, untested: false }));
+  }
+
+  retire(id: string) {
+    this.set(id, "oauth", "current", null);
+  }
+
+  replaceClient(id: string, transport: Http, value: string | null) {
+    this.retire(id);
+    this.set(id, "oauth", "clientSecret", value);
+    if (value === null) this.set(id, "oauth", "binding", null);
+    else this.bind(id, transport, value);
+  }
+
   checkChange(id: string, old: Transport, next: Transport) {
     const folder = this.#folder(id, false);
     if (!folder) return;
+    if (!sameClient(old, next)) {
+      for (const file of ["oauth-current", "oauth-binding", "oauth-clientSecret"]) {
+        const stat = lstatSync(join(folder, file), { throwIfNoEntry: false });
+        if (
+          stat &&
+          (stat.isDirectory() || !oauth(old) || (file !== "oauth-current" && !old.clientId))
+        )
+          unsafe();
+      }
+      if (oauth(next) && this.current(id, next)) unsafe();
+    }
     const before = filenames(old);
     const after = filenames(next);
     const changedOrigin =
@@ -214,12 +405,30 @@ export class Secrets {
     }
   }
 
-  pruneServer(id: string, transport?: Transport) {
+  pruneServer(
+    id: string,
+    transport?: Transport,
+    { previous, expired }: { previous?: Transport; expired?: string } = {},
+  ) {
     try {
       if (!transport) return this.remove(id);
       const folder = this.#folder(id, false);
       if (!folder) return;
       const kept = filenames(transport);
+      if (oauth(transport) && (!previous || sameClient(previous, transport))) {
+        if (this.#hasManual(id, transport)) {
+          kept.add("oauth-clientSecret");
+          kept.add("oauth-binding");
+        }
+        const current = this.current(id, transport);
+        if (current && current.generation !== expired) {
+          kept.add("oauth-current");
+          kept.add("oauth-access-" + current.generation);
+          if (current.refreshToken) kept.add("oauth-refresh-" + current.generation);
+          if (current.dynamic && current.clientSecret)
+            kept.add("oauth-secret-" + current.generation);
+        }
+      }
       for (const file of readdirSync(folder)) {
         if (kept.has(file)) continue;
         try {

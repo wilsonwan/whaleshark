@@ -147,7 +147,7 @@ test("General uses the folder browser without adding a project, and keeps refuse
   expect(save).toHaveBeenLastCalledWith({ worktreeFolder: null });
   expect(await screen.findByText("worktrees in the data folder")).toBeTruthy();
 });
-test("older servers explain both unavailable settings", async () => {
+test("older servers explain all unavailable settings", async () => {
   renderApp({
     source: createMockSource({
       projects: [],
@@ -156,7 +156,11 @@ test("older servers explain both unavailable settings", async () => {
     }),
   });
   await open("general");
-  expect(screen.getAllByText(/setting is unavailable/)).toHaveLength(2);
+  expect(screen.getAllByText(/setting is unavailable/)).toHaveLength(4);
+  expect(screen.queryByRole("textbox", { name: "Propose worktrees not used for" })).toBeNull();
+  expect(
+    screen.queryByRole("switch", { name: "Remove merged worktrees automatically" }),
+  ).toBeNull();
   expect(input("Branch name prefix").disabled).toBe(true);
 });
 

@@ -40,10 +40,11 @@ import {
   terminalFocus,
 } from "../terminals/context";
 import { toggleSidebar, toggleTools } from "../layout/layout";
-import { agentRunning, openedSession } from "../sessions/current";
+import { agentRunning, cleanupTarget, openedSession } from "../sessions/current";
 import {
   getOverlays,
   openAddProject,
+  openCleanup,
   openFilePalette,
   openPalette,
   openSettings,
@@ -363,6 +364,16 @@ export const commands: readonly Command[] = [
     title: "Git: Open pull request on GitHub",
     available: () => !!pullRequestUrl(),
     run: openPullRequest,
+  },
+  {
+    id: "worktrees.cleanup",
+    title: "Clean up worktrees…",
+    words: ["cleanup", "merged", "idle"],
+    available: () => cleanupTarget() !== null,
+    run: () => {
+      const target = cleanupTarget();
+      if (target) openCleanup(target);
+    },
   },
 ];
 
