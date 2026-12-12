@@ -675,20 +675,23 @@ test("the dictation smoke check waits for Transcription even when models are lis
       '<div role="radiogroup" aria-label="Model"><span role="radio"></span></div></div>',
   );
   document.body.append(root);
-  const frame = vi.fn<(callback: FrameRequestCallback) => number>(() => 1);
-  vi.stubGlobal("requestAnimationFrame", frame);
+  vi.useFakeTimers();
+  vi.stubGlobal("requestAnimationFrame", vi.fn());
   try {
-    const checking = checkDictation();
-    await Promise.resolve();
-    expect(frame).toHaveBeenCalledOnce();
+    const done = vi.fn();
+    const checking = checkDictation().then(done);
+    await vi.advanceTimersByTimeAsync(30);
+    expect(done).not.toHaveBeenCalled();
     root
       .querySelector('[role="dialog"]')!
       .insertAdjacentHTML("beforeend", "<section><h3>Transcription</h3></section>");
-    frame.mock.calls[0]![0](0);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(done).toHaveBeenCalledOnce();
     await checking;
   } finally {
     root.remove();
     vi.unstubAllGlobals();
+    vi.useRealTimers();
   }
 });
 
@@ -735,8 +738,7 @@ test("the smoke check opens Notifications and waits for four named choices witho
       '<button id="test">Send a test notification</button></div>',
   );
   document.body.append(root);
-  const frame = vi.fn<(callback: FrameRequestCallback) => number>(() => 1);
-  vi.stubGlobal("requestAnimationFrame", frame);
+  vi.useFakeTimers();
   try {
     const send = vi.fn();
     root.querySelector("#test")!.addEventListener("click", send);
@@ -751,14 +753,18 @@ test("the smoke check opens Notifications and waits for four named choices witho
           );
       }
     });
-    const checking = checkNotifications();
-    expect(frame).toHaveBeenCalledOnce();
+    const step = vi.fn();
+    const done = vi.fn();
+    const checking = checkNotifications(step).then(done);
+    expect(step).toHaveBeenCalledExactlyOnceWith("Notifications");
+    await vi.advanceTimersToNextTimerAsync();
+    expect(done).not.toHaveBeenCalled();
     root.querySelector("#Other")!.textContent = "Failed";
-    frame.mock.calls[0]![0](0);
+    await vi.advanceTimersToNextTimerAsync();
     await checking;
     expect(send).not.toHaveBeenCalled();
   } finally {
     root.remove();
-    vi.unstubAllGlobals();
+    vi.useRealTimers();
   }
 });

@@ -1,4 +1,12 @@
-import { ipcMain, nativeTheme, session, type BrowserWindow, type IpcMainEvent } from "electron";
+import {
+  app,
+  ipcMain,
+  nativeTheme,
+  session,
+  type BrowserWindow,
+  type IpcMainEvent,
+} from "electron";
+import { smokeSteps } from "./smoke-timing";
 import { fromOwnPage } from "./window-controls";
 
 /** True for a request the smoke check allows: the app's own files and nothing remote. */
@@ -29,6 +37,11 @@ export function installSmokeChecks(
   });
   const own = (event: Pick<IpcMainEvent, "sender" | "senderFrame">) =>
     !window.isDestroyed() && fromOwnPage(window, event);
+  const step = smokeSteps(app.getPath("userData"), fail);
+  step("Shell", clientVersion === undefined ? undefined : 120_000);
+  ipcMain.on("smoke-step", (event, name: string) => {
+    if (own(event)) step(name);
+  });
   ipcMain.on("csp-violation", (event, directive, uri) => {
     if (own(event)) fail(`CSP violation: ${directive} ${uri}`);
   });
@@ -43,6 +56,7 @@ export function installSmokeChecks(
   });
   ipcMain.on("smoke-passed", (event, badge: unknown) => {
     if (!own(event)) return;
+    step("Desktop bridge");
     if (badge !== label) return fail("Wrong instance badge");
     if (clientVersion !== undefined) {
       void window.webContents
