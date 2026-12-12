@@ -1,7 +1,7 @@
 import { readBounded } from "./android-bounded-read.ts";
 
-export function appVersion() {
-  const version = readBounded("apps/android/version.txt", 64).toString().trim();
+export function appVersion(path = "apps/android/version.txt") {
+  const version = readBounded(path, 64).toString().trim();
   if (!/^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(version)) throw new Error("Invalid Android app version.");
   return version;
 }

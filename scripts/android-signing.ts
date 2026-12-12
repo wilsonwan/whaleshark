@@ -1,10 +1,12 @@
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { createReadStream, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createReadStream, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { verifySchemes } from "./apk-certificate.ts";
 import { appVersion } from "./release-version.ts";
 
 const apk = "apps/android/app/build/outputs/apk/release/app-release.apk";
+const signingFolder = "whaleshark-signing";
 const storeName = "whaleshark-release.jks";
 
 function tempFile(env: NodeJS.ProcessEnv, name: string) {
@@ -32,10 +34,10 @@ export function writeKeystore(env: NodeJS.ProcessEnv) {
 }
 
 export function cleanSigningFiles(env: NodeJS.ProcessEnv) {
-  for (const name of [storeName, "whaleshark-expected.txt"]) {
+  for (const name of [storeName, "whaleshark-expected.txt", signingFolder]) {
     const path = tempFile(env, name);
     try {
-      rmSync(path, { force: true });
+      rmSync(path, { force: true, recursive: name === signingFolder });
     } catch {
       throw new Error("Could not remove the signing files.");
     }
@@ -61,7 +63,18 @@ export function buildSignedApk(env: NodeJS.ProcessEnv, run: RunGradle = spawnSyn
   for (const key of Object.keys(buildEnv)) {
     if (key.startsWith("ANDROID_RELEASE_")) delete buildEnv[key];
   }
-  const result = run("./gradlew", gradleArgs, {
+  const directory = tempFile(env, signingFolder);
+  try {
+    mkdirSync(directory, { mode: 0o700, recursive: true });
+  } catch {
+    throw new Error("Could not prepare the signing directory.");
+  }
+  const args = [
+    ...gradleArgs,
+    `-Dorg.gradle.daemon.registry.base=${join(directory, "daemon")}`,
+    `--project-cache-dir=${join(directory, "project")}`,
+  ];
+  const result = run("./gradlew", args, {
     cwd: "apps/android",
     env: buildEnv,
     stdio: "ignore",
@@ -104,6 +117,21 @@ export function checkSigning(env: NodeJS.ProcessEnv) {
       throw new Error("Could not prepare the throwaway signing certificate.");
     return result.stdout;
   };
+  const partialEnv = { ...env, WHALESHARK_SIGNING_KEY_ALIAS: testEnv.ANDROID_RELEASE_KEY_ALIAS };
+  const missingStore = {
+    ...partialEnv,
+    WHALESHARK_SIGNING_KEYSTORE: tempFile(env, storeName),
+    WHALESHARK_SIGNING_STORE_PASSWORD: testEnv.ANDROID_RELEASE_STORE_PASSWORD,
+    WHALESHARK_SIGNING_KEY_PASSWORD: testEnv.ANDROID_RELEASE_KEY_PASSWORD,
+  };
+  for (const debugEnv of [partialEnv, missingStore]) {
+    const debug = spawnSync("./gradlew", ["assembleDebug", "--no-build-cache", "--max-workers=4"], {
+      cwd: "apps/android",
+      env: debugEnv,
+      stdio: "ignore",
+    });
+    if (debug.status !== 0) throw new Error("Release signing settings broke the debug build.");
+  }
   keytool([
     "-genkeypair",
     "-keyalg",
@@ -117,7 +145,10 @@ export function checkSigning(env: NodeJS.ProcessEnv) {
     "-keypass:env",
     "ANDROID_RELEASE_KEY_PASSWORD",
   ]);
-  buildSignedApk(testEnv);
+  buildSignedApk(testEnv, (command, args, options) =>
+    spawnSync(command, [...args, ":app:testReleaseSigning"], options),
+  );
+  verifySchemes(apk);
   const digest = createHash("sha256")
     .update(keytool(["-exportcert"]))
     .digest("hex");
@@ -141,7 +172,7 @@ export function checkSigning(env: NodeJS.ProcessEnv) {
 
   const partial = spawnSync("./gradlew", gradleArgs, {
     cwd: "apps/android",
-    env: { ...env, WHALESHARK_SIGNING_KEY_ALIAS: testEnv.ANDROID_RELEASE_KEY_ALIAS },
+    env: partialEnv,
     encoding: "utf8",
     maxBuffer: 1024 * 1024,
   });

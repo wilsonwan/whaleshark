@@ -40,6 +40,9 @@ jobs:
 });
 
 test("release steps use the same pinned actions as CI and only call repository scripts", () => {
+  expect(steps[0]).toMatch(
+    /^uses: actions\/checkout@[^\n]+\n        with:\n          persist-credentials: false$/,
+  );
   const commands = [];
   for (const step of steps) {
     const [command, ...options] = step.split("\n");

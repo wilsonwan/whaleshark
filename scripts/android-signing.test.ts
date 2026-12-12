@@ -1,5 +1,14 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
@@ -63,7 +72,10 @@ test("the Gradle build receives the path and credentials only in its environment
   buildSignedApk(env, (command, args, options) => {
     called = true;
     expect(command).toBe("./gradlew");
-    expect(args).toEqual(["assembleRelease", "--no-build-cache", "--no-daemon", "--max-workers=4"]);
+    expect(args).toContain("assembleRelease");
+    expect(args).toContain("--no-build-cache");
+    expect(args).toContain("--no-daemon");
+    expect(args).toContain("--max-workers=4");
     expect(options.cwd).toBe("apps/android");
     expect(options.stdio).toBe("ignore");
     const child = options.env;
@@ -90,4 +102,44 @@ test("the release filename and sha256sum entry use the app version", async () =>
   expect(readFileSync(join(root, name + ".sha256"), "utf8")).toBe(
     `ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  ${name}\n`,
   );
+});
+
+test("signing cannot leave credentials in daemon logs, project history or diagnostics", () => {
+  writeKeystore(env);
+  const values = [
+    env.ANDROID_RELEASE_KEY_ALIAS!,
+    env.ANDROID_RELEASE_STORE_PASSWORD!,
+    env.ANDROID_RELEASE_KEY_PASSWORD!,
+    env.ANDROID_RELEASE_KEYSTORE!,
+    join(root, "whaleshark-release.jks"),
+  ];
+  const containsSecret = (text: string) => values.some((value) => text.includes(value));
+  let invoked = false;
+  const build = () =>
+    buildSignedApk(env, (_command, args, options) => {
+      invoked = true;
+      expect(containsSecret(args.join(" "))).toBe(false);
+      expect(options.stdio).toBe("ignore");
+      const prefix = "-Dorg.gradle.daemon.registry.base=";
+      const base =
+        args.find((arg) => arg.startsWith(prefix))?.slice(prefix.length) ??
+        join(root, "gradle", "daemon");
+      const cachePrefix = "--project-cache-dir=";
+      const cache =
+        args.find((arg) => arg.startsWith(cachePrefix))?.slice(cachePrefix.length) ??
+        join(root, ".gradle");
+      mkdirSync(cache, { recursive: true });
+      writeFileSync(join(cache, "executionHistory.bin"), values.join("\n"));
+      const directory = join(base, "9.9.3");
+      mkdirSync(directory, { recursive: true });
+      writeFileSync(join(directory, "daemon-1.out.log"), values.join("\n"));
+      return { status: 1, stderr: values.join("\n") };
+    });
+  expect(build).toThrow(new Error("The signed Android release build failed."));
+  expect(invoked).toBe(true);
+  cleanSigningFiles(env);
+  for (const file of readdirSync(root, { recursive: true, withFileTypes: true })) {
+    if (file.isFile())
+      expect(containsSecret(readFileSync(join(file.parentPath, file.name), "utf8"))).toBe(false);
+  }
 });

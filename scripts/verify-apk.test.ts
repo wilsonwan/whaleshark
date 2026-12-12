@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
-import { verifyApk } from "./apk-certificate.ts";
+import { verifyApk, verifySchemes } from "./apk-certificate.ts";
 
 const digest = "9dce0873299e17d1e7b3735941641cbc03e50c866047867c9511379f61762305";
 const other = "efc1ee10d6e5013ebb2762071dc59cd842d1ec867661f943c1452dfd184576b9";
@@ -66,7 +66,14 @@ test("a different certificate reports both public fingerprints", () => {
 
 test("a debug key cannot sign a release even if its digest is supplied", () => {
   writeFileSync(file, debug + "\n");
-  expect(() => verify(debugSigned)).toThrow("The APK is signed with a debug key.");
+  for (const dn of [
+    "CN=Android Debug, O=Android, C=US",
+    "C=US, O=Android, CN=Android Debug",
+    "O=Android, CN=Android Debug, C=US",
+  ]) {
+    const output = debugSigned.replace("CN=Android Debug, O=Android, C=US", dn);
+    expect(() => verify(output)).toThrow("The APK is signed with a debug key.");
+  }
 });
 
 test("two signers fail even if the first matches", () => {
@@ -120,4 +127,38 @@ test("the expected file must contain just one lowercase digest and a line ending
   }
   writeFileSync(file, digest + "\r\n");
   verify(signed);
+});
+
+test("the CI APK must carry v2 and v3, with no v1 signature even if apksigner skipped it", () => {
+  const schemes = [
+    "Verified using v1 scheme (JAR signing): false",
+    "Verified using v2 scheme (APK Signature Scheme v2): true",
+    "Verified using v3 scheme (APK Signature Scheme v3): true",
+  ];
+  const verify = (report: string[], files = "classes.dex", status = 0) =>
+    verifySchemes(
+      "app.apk",
+      (program, args) => {
+        if (program === "jar") {
+          expect(args).toEqual(["tf", resolve("app.apk")]);
+          return { status: 0, stdout: Buffer.from(files), stderr: Buffer.alloc(0) };
+        }
+        expect(args).toEqual([
+          "verify",
+          "--verbose",
+          "--min-sdk-version",
+          "24",
+          resolve("app.apk"),
+        ]);
+        return { status, stdout: Buffer.from(report.join("\n")), stderr: Buffer.alloc(0) };
+      },
+      "/sdk",
+    );
+  verify(schemes);
+  for (const line of schemes) {
+    expect(() => verify(schemes.filter((item) => item !== line))).toThrow("v2 and v3");
+  }
+  expect(() => verify(schemes.map((line) => line.replace("false", "true")))).toThrow("v2 and v3");
+  expect(() => verify(schemes, "classes.dex", 1)).toThrow("v2 and v3");
+  expect(() => verify(schemes, "classes.dex\nMETA-INF/TEST.SF\n")).toThrow("v1 signature");
 });
