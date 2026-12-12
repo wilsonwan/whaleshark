@@ -120,6 +120,10 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
                 machine.connection !== connection
         )
             return null
+        return session()
+    }
+
+    private fun session(): EntityData.Session? {
         val snapshot = machine.link.directory.snapshot.value
         if (snapshot.cursor?.epoch != epoch) return null
         return snapshot.entities[EntityKey("session", id)]?.data as? EntityData.Session
@@ -149,7 +153,7 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
             val models = machine.models.offered(connection, session.agent) ?: return false
             return choice.offeredBy(models)
         }
-        write(connection, Operation.MODEL, ::offered) {
+        write(connection, Operation.MODEL, ::offered, agent = shown.agent) {
             setModel(id, choice.model, choice.level)
         }
     }
@@ -170,7 +174,7 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
             session.agent == agent &&
                 session.canCompact &&
                 machine.agents.agent(connection, agent)?.compact == true
-        write(connection, Operation.COMPACT, ::allowed) { compact(id) }
+        write(connection, Operation.COMPACT, ::allowed, agent = agent) { compact(id) }
     }
 
     private fun write(
@@ -178,6 +182,7 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
         operation: Operation,
         allowed: (EntityData.Session) -> Boolean,
         sent: Draft? = null,
+        agent: String? = null,
         call: suspend SessionActions.Writes.() -> SessionResult<Unit>,
     ) {
         fun eligible() = live(connection)?.let(allowed) == true
@@ -203,6 +208,8 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
                     operation == Operation.COMPACT && dialog != null && contextFor == dialog
                 if (inDialog && result is SessionResult.Success) showContext(null)
                 if (result is SessionResult.Failure) {
+                    if (!result.replyLost && agent != null && session()?.agent != agent)
+                        return@launch
                     if (inDialog) compactFailure = result.displayMessage()
                     if (!inDialog || result.replyLost) failure = result.displayMessage()
                     if (result.code == ErrorCodes.MODE_UNAVAILABLE)

@@ -72,6 +72,10 @@ internal class NewSessionState(private val machine: MachineSessions) {
         machine.connection?.let(agents::refresh)
     }
 
+    fun restore(filter: String?) {
+        if (!opened) open(filter)
+    }
+
     fun close() {
         opened = false
         machine.models.observe()

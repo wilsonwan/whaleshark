@@ -21,10 +21,13 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult
 @Composable
 internal fun NewSessionPane(machine: Machine, sessions: MachineSessions, back: () -> Unit) {
     val form = sessions.newSession
-    RetainedEffect(form) { onRetire { form.close() } }
+    val filter by machine.project.collectAsState()
+    RetainedEffect(form) {
+        form.restore(filter)
+        onRetire { form.close() }
+    }
     val connection = machine.state() as? Connected
     val directory = machine.directory()
-    val filter by machine.project.collectAsState()
     val list = remember(directory, filter) { directory.sessionList(filter) }
     val agents = sessions.agents
     val read = agents.current(connection)

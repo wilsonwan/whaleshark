@@ -1,7 +1,9 @@
 package io.github.wilsonwan.whaleshark
 
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
@@ -64,7 +66,10 @@ class ModelStateTest {
     private val choices
         get() = fake.directory.snapshot.value.let { form.choices(it, it.sessionList(null)) }
 
-    private suspend fun TestScope.open(setup: FakeMachine.() -> Unit = {}) {
+    private suspend fun TestScope.open(
+        link: (FakeMachine) -> MachineLink = { it },
+        setup: FakeMachine.() -> Unit = {},
+    ) {
         fake =
             FakeMachine(
                 backgroundScope,
@@ -81,7 +86,8 @@ class ModelStateTest {
         fake.setup()
         fake.connect()
         worker = ComposerRulesTest.PausableWorker(StandardTestDispatcher(testScheduler))
-        owner = MachineSessions(fake, "office", backgroundScope, MutableStateFlow(null), worker)
+        owner =
+            MachineSessions(link(fake), "office", backgroundScope, MutableStateFlow(null), worker)
         owner.selected.value = "s"
         testScheduler.runCurrent()
     }
@@ -142,7 +148,7 @@ class ModelStateTest {
 
     @Test
     fun aLateListForAnotherSessionCannotSupplyTheNewOne() = runTest {
-        lateinit var held: kotlinx.coroutines.CompletableDeferred<Unit>
+        lateinit var held: CompletableDeferred<Unit>
         open { held = hold("agents.models") }
         fake.models["fake"] = listing(model("fresh"))
         owner.selected.value = "other"
@@ -160,7 +166,7 @@ class ModelStateTest {
 
     @Test
     fun aReturnToTheSameAgentWaitsOutTheAbandonedRead() = runTest {
-        lateinit var held: kotlinx.coroutines.CompletableDeferred<Unit>
+        lateinit var held: CompletableDeferred<Unit>
         open { held = hold("agents.models") }
         fake.change(conversation("next"))
         testScheduler.runCurrent()
@@ -173,6 +179,214 @@ class ModelStateTest {
         testScheduler.runCurrent()
         assertEquals(3, fake.params("agents.models").size)
         assertEquals("new", owner.models.offered(connection, "fake")!!.single().id)
+    }
+
+    @Test
+    fun returningDuringAnAgentRefreshRequiresANewModelRead() = runTest {
+        lateinit var models: CompletableDeferred<Unit>
+        open { models = hold("agents.models") }
+        val agents = fake.hold("agents.list")
+        owner.selected.value = "other"
+        testScheduler.runCurrent()
+        owner.selected.value = "s"
+        testScheduler.runCurrent()
+        fake.models["fake"] = listing(model("fresh"))
+        agents.complete(Unit)
+        testScheduler.runCurrent()
+        models.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(2, fake.params("agents.models").size)
+        assertEquals("fresh", owner.models.offered(connection, "fake")!!.single().id)
+        controls.changeModel(connection, session, ModelChoice("b"))
+        testScheduler.runCurrent()
+        assertTrue(fake.params("sessions.setModel").isEmpty())
+    }
+
+    @Test
+    fun aReadFromThePreviousConnectionCannotConsumeTheNewRead() = runTest {
+        val previous = CompletableDeferred<Unit>()
+        open(
+            link = { machine ->
+                object : MachineLink by machine {
+                    override suspend fun callOn(
+                        connection: Connected,
+                        method: String,
+                        params: JsonObject,
+                    ): JsonObject {
+                        val reply = machine.callOn(connection, method, params)
+                        if (method == "agents.models") previous.await()
+                        return reply
+                    }
+                }
+            }
+        )
+        assertEquals(1, fake.params("agents.models").size)
+        fake.drop()
+        fake.models["fake"] = listing(model("fresh"))
+        val current = fake.hold("agents.models")
+        fake.connect()
+        testScheduler.runCurrent()
+        assertEquals(2, fake.params("agents.models").size)
+        previous.complete(Unit)
+        testScheduler.runCurrent()
+        assertNull(owner.models.current(connection, "fake"))
+        current.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals("fresh", owner.models.offered(connection, "fake")!!.single().id)
+    }
+
+    @Test
+    fun theReplacementAgentDoesNotInheritARefusalButLostRepliesStillMatter() = runTest {
+        open()
+        for (lost in listOf(false, true)) {
+            val held = fake.hold("sessions.setModel")
+            fake.failNext("sessions.setModel", "model_unavailable", "old agent refused b")
+            controls.changeModel(connection, session, ModelChoice("b"))
+            testScheduler.runCurrent()
+            assertTrue(controls.busy(Operation.MODEL))
+            fake.change(conversation("next"))
+            testScheduler.runCurrent()
+            if (lost) fake.drop()
+            held.complete(Unit)
+            testScheduler.runCurrent()
+            assertFalse(controls.busy(Operation.MODEL))
+            if (lost)
+                assertEquals("The connection was lost. The outcome is unknown.", controls.failure)
+            else {
+                assertNull(controls.failure)
+                fake.change(conversation())
+                testScheduler.runCurrent()
+            }
+        }
+    }
+
+    @Test
+    fun anObsoleteCompactRefusalDoesNotFollowTheReplacementAgent() = runTest {
+        open()
+        val held = fake.hold("sessions.compact")
+        fake.failNext("sessions.compact", "session_busy", "old agent busy")
+        controls.showContext("fake")
+        controls.compact(connection, "fake")
+        testScheduler.runCurrent()
+        assertTrue(controls.busy(Operation.COMPACT))
+        fake.change(conversation("next"))
+        testScheduler.runCurrent()
+        held.complete(Unit)
+        testScheduler.runCurrent()
+        assertFalse(controls.busy(Operation.COMPACT))
+        assertNull(controls.failure)
+        assertNull(controls.compactFailure)
+    }
+
+    @Test
+    fun staleTapsAreRejectedBeforeDispatchEvenWithIdenticalModelLists() = runTest {
+        open { models["next"] = fullList }
+        val shown = session
+        fake.change(conversation("next"))
+        testScheduler.runCurrent()
+        assertEquals("b", owner.models.offered(connection, "next")!![1].id)
+        controls.changeModel(connection, shown, ModelChoice("b"))
+        assertFalse(controls.busy(Operation.MODEL))
+        testScheduler.runCurrent()
+        assertTrue(fake.params("sessions.setModel").isEmpty())
+    }
+
+    @Test
+    fun staleSelectionBlocksATapBeforeTheCollectorRuns() = runTest {
+        open()
+        val current = session
+        owner.selected.value = "other"
+        controls.changeModel(connection, current, ModelChoice("b"))
+        assertFalse(controls.busy(Operation.MODEL))
+        owner.selected.value = "s"
+        testScheduler.runCurrent()
+        assertTrue(fake.params("sessions.setModel").isEmpty())
+    }
+
+    @Test
+    fun theWorkerChecksTheAgentEvenWhenBothListsOfferTheSameChoice() = runTest {
+        val replacement =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), conversation("next")))
+        replacement.connect()
+        var replaced = false
+        open(
+            link = { machine ->
+                object : MachineLink by machine {
+                    override val directory
+                        get() = if (replaced) replacement.directory else machine.directory
+                }
+            }
+        ) {
+            models["next"] = fullList
+        }
+        openForm()
+        form.chooseAgent("next")
+        testScheduler.runCurrent()
+        worker.paused = true
+        controls.changeModel(connection, session, ModelChoice("b"))
+        testScheduler.runCurrent()
+        assertTrue(controls.busy(Operation.MODEL))
+        replaced = true
+        assertEquals("next", session.agent)
+        assertEquals("b", owner.models.offered(connection, session.agent)!![1].id)
+        worker.resume()
+        testScheduler.runCurrent()
+        assertFalse(controls.busy(Operation.MODEL))
+        assertTrue(fake.params("sessions.setModel").isEmpty())
+    }
+
+    @Test
+    fun aHoldBlocksCompactionEvenOnAFinishedSession() = runTest {
+        open()
+        fake.change(
+            conversation().sessionData {
+                putJsonObject("hold") {
+                    put("reason", "wait")
+                    put("until", 1234)
+                }
+            }
+        )
+        testScheduler.runCurrent()
+        assertEquals(SessionState.DONE, session.state)
+        controls.compact(connection, "fake")
+        assertFalse(controls.busy(Operation.COMPACT))
+        testScheduler.runCurrent()
+        assertTrue(fake.params("sessions.compact").isEmpty())
+    }
+
+    @Test
+    fun aStartCannotCrossEpochs() = runTest {
+        open()
+        openForm()
+        form.start(connection, choices.copy(epoch = "wrong"))
+        assertNull(form.pending)
+        testScheduler.runCurrent()
+        assertTrue(fake.params("sessions.start").isEmpty())
+    }
+
+    @Test
+    fun aStaleChoiceCannotReplaceANewerSelection() = runTest {
+        open()
+        openForm()
+        val first = choices
+        val selected = ModelChoice("b")
+        choose(selected)
+        form.chooseModel(connection, "fake", first.choice, ModelChoice("c"))
+        assertEquals(selected, choices.choice)
+    }
+
+    @Test
+    fun aDisconnectedFormCallbackCannotResetTheModel() = runTest {
+        open()
+        openForm()
+        val selected = ModelChoice("b")
+        choose(selected)
+        val old = connection
+        fake.drop()
+        form.chooseModel(old, "fake", selected, ModelChoice())
+        assertEquals(selected, choices.choice)
+        testScheduler.runCurrent()
+        assertTrue(fake.params("sessions.start").isEmpty())
     }
 
     @Test
@@ -286,6 +500,7 @@ class ModelStateTest {
         val original = choices
         choose(ModelChoice("a", "high"))
         form.start(connection, original)
+        assertNull(form.pending)
         form.chooseModel(connection, "next", choices.choice, ModelChoice())
         choose(ModelChoice("b", "low"))
         assertEquals(ModelChoice("a", "high"), choices.choice)

@@ -61,7 +61,7 @@ internal class ModelLists(private val machine: MachineSessions) {
             results.clear()
         }
         if (connection == null) return
-        val agents = machine.agents.current(connection) ?: return
+        val agents = machine.agents.current(connection)
         val listed = (agents as? SessionResult.Success)?.value.orEmpty()
         val next = buildSet {
             machine.composer?.let { owner ->
@@ -70,7 +70,8 @@ internal class ModelLists(private val machine: MachineSessions) {
             machine.newSession.modelAgent?.let { add(Target(it, visit = machine.newSession.visit)) }
         }
             .filterTo(mutableSetOf()) { target ->
-                listed.any { it.id == target.agent && it.models }
+                if (agents == null) target in targets
+                else listed.any { it.id == target.agent && it.models }
             }
         if (next == targets) return
         for ((agent, readers) in pending) {
@@ -93,7 +94,7 @@ internal class ModelLists(private val machine: MachineSessions) {
         pending[agent] = targets.filterTo(mutableSetOf()) { it.agent == agent }
         machine.scope.launch {
             val result = machine.actions.models(connection, agent)
-            if (machine.connection !== connection || source !== connection) return@launch
+            if (machine.connection !== connection) return@launch
             val readers = pending.remove(agent).orEmpty()
             if (readers.isNotEmpty()) {
                 results[agent] = result

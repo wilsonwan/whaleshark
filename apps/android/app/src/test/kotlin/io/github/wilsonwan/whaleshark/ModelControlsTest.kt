@@ -245,8 +245,7 @@ class ModelControlsTest : ConversationFixture() {
         }
     }
 
-    @Test
-    fun newChoicesResetAndRotationNeverRepeatsAWrite() = runTest {
+    private suspend fun TestScope.openNewSession(): FakeMachine {
         val app = compose.activity.application as ScriptedApp
         val fake =
             FakeMachine(
@@ -267,6 +266,39 @@ class ModelControlsTest : ConversationFixture() {
         tap("new-session")
         settle()
         await(hasTestTag("model"))
+        return fake
+    }
+
+    @Test
+    fun restoringTheNewSessionRouteWithFreshMachineStateLoadsModels() = runTest {
+        val fake = openNewSession()
+        val app = compose.activity.application as ScriptedApp
+        val machine = app.shell.machines.value!!.single()
+        assertEquals(1, fake.params("agents.models").size)
+        val original = checkNotNull(machine.sessions)
+        assertEquals(1, original.newSession.visit)
+        original.cancel()
+        val fresh =
+            MachineSessions(
+                fake,
+                "office",
+                backgroundScope,
+                machine.project,
+                StandardTestDispatcher(testScheduler),
+            )
+        fake.models["fake"] = listing(model("restored", default = true))
+        app.shell.machines.value = listOf(machine.copy(sessions = fresh))
+        compose.activityRule.scenario.recreate()
+        await(hasTestTag("new-session-pane"))
+        settle()
+        assertEquals(2, fake.params("agents.models").size)
+        tag("model").assertIsEnabled().assert(state("Default (Name restored)"))
+        assertTrue(fake.params("sessions.start").isEmpty())
+    }
+
+    @Test
+    fun newChoicesResetAndRotationNeverRepeatsAWrite() = runTest {
+        val fake = openNewSession()
         tag("model").assert(state("Default (Name a)")).performClick()
         tap("model-id-a")
         tap("thinking")
