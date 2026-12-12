@@ -2444,6 +2444,25 @@ export class Sessions implements ToolSessions {
     this.#options.log(`A ${trigger} compaction of session ${sessionId} ended as ${status}`);
   }
 
+  pullRequestWriter(session: string) {
+    const { record, secrets } = this.#get(session);
+    const { agent, title, worktree } = record;
+    const adapter = this.#adapters.has(agent) ? this.adapter(agent) : undefined;
+    const write = adapter?.pullRequestText?.bind(adapter);
+    if (!write)
+      throw new MethodError(
+        errorCode.unsupported,
+        "This agent cannot write a pull request title and description.",
+      );
+    return {
+      title,
+      worktree: worktree?.folder,
+      request: this.#store.firstRequest(session),
+      scrub: (text: string) => secrets.scrub(text),
+      write: (text: string, startedAt: number) => this.#titles.pullRequest(text, startedAt, write),
+    };
+  }
+
   givenBase(session: string) {
     const worktree = this.#get(session).record.worktree;
     return worktree && this.#store.worktree(worktree.id)?.base;

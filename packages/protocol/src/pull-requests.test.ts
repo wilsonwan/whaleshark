@@ -161,3 +161,52 @@ test("the link accepts new link kinds and nullable addresses but keeps the forge
   ])
     expect(pullRequestSummarySchema.safeParse({ ...summary, ...invalid }).success).toBe(false);
 });
+
+test("generation bounds the input, output and largest escaped reply", () => {
+  const { params, result } = methods["pullRequests.generate"];
+  const session = "🌊".repeat(200);
+  const valid = { session, base: ref, includeChanges: false };
+  expect(params.parse(valid)).toEqual(valid);
+  expect(params.parse({ session: "s", includeChanges: true })).toEqual({
+    session: "s",
+    includeChanges: true,
+  });
+  for (const invalid of [
+    { session: "" },
+    { session: session + "a" },
+    { base: "" },
+    { base: "-bad" },
+    { base: ref + "a" },
+    { includeChanges: 1 },
+    { includeChanges: undefined },
+  ])
+    expect(params.safeParse({ ...valid, ...invalid }).success).toBe(false);
+  const proposal = {
+    title: "🌊".repeat(100),
+    body: "🌊".repeat(8000),
+    base: ref,
+    generated: true,
+    cut: false,
+  };
+  expect(result.parse(proposal)).toEqual(proposal);
+  expect(result.parse({ ...proposal, body: "", generated: false, cut: true }).body).toBe("");
+  for (const invalid of [
+    { title: "" },
+    { title: proposal.title + "a" },
+    ...Array.from("\n\r\u0085\u2028\u2029", (c) => ({ title: "a" + c + "b" })),
+    { body: proposal.body + "a" },
+    { base: "" },
+    { base: "a..b" },
+    { base: ref + "a" },
+    { generated: 1 },
+    { cut: null },
+  ])
+    expect(result.safeParse({ ...proposal, ...invalid }).success).toBe(false);
+  const largest = result.parse({
+    ...proposal,
+    title: "\0".repeat(100),
+    body: "\0".repeat(8000),
+    base: '"'.repeat(255),
+  });
+  expect(encodeMessage({ type: "reply", id: max, result: largest }).length).toBeLessThan(64 * 1024);
+});

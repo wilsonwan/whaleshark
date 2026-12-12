@@ -4,7 +4,12 @@ import {
   type ParsedParams,
   type Result,
 } from "@whaleshark/protocol";
-import { UnsupportedRemote, type ForgeLocation, type Forges } from "./forge.ts";
+import { privateDataPath } from "./files-call.ts";
+import { compareBranch } from "./pull-request-comparison.ts";
+import { proposalInput } from "./pull-request-input.ts";
+import { plainProposal, readProposal } from "./pull-request-text.ts";
+import { gitTimeLimitMs } from "./git.ts";
+import { type ForgeRequest, UnsupportedRemote, type ForgeLocation, type Forges } from "./forge.ts";
 import { configValue, remoteHead } from "./git-remote.ts";
 import { readStatus } from "./git-status.ts";
 import {
@@ -22,7 +27,8 @@ import type { Sessions } from "./sessions.ts";
 import type { SessionClock } from "./timeline.ts";
 
 interface Options {
-  sessions: Pick<Sessions, "givenBase" | "pullRequest" | "link">;
+  dataDir: string;
+  sessions: Pick<Sessions, "pullRequestWriter" | "givenBase" | "pullRequest" | "link">;
   forges: Forges;
   writer: GitWriter;
   slots: GitWriteSlots;
@@ -31,6 +37,8 @@ interface Options {
   fail: (error: unknown) => void;
 }
 
+type Generate = ParsedParams<"pullRequests.generate">;
+type Proposal = Result<"pullRequests.generate">;
 type Reading = Result<"pullRequests.get">;
 type Publish = ParsedParams<"pullRequests.publish">;
 type Destination = Awaited<ReturnType<Forges["forTarget"]>>;
@@ -63,6 +71,7 @@ function failure(error: unknown, prefix = ""): MethodError {
 
 export class PullRequests {
   #options: Options;
+  #generating = new Map<string, { params: Generate; result: Promise<Proposal> }>();
   #publishing = new Set<string>();
   #running = new Map<string, Refresh>();
   #last = new Map<string, number>();
@@ -221,6 +230,106 @@ export class PullRequests {
       this.#last.delete(session);
       this.#last.set(session, now);
     }
+  }
+
+  async generate(params: Generate): Promise<Proposal> {
+    const { forges, clock, log } = this.#options;
+    const request = forges.request();
+    const { session } = params;
+    let outcome: string = errorCode.internal;
+    let cut = false;
+    try {
+      let current = this.#generating.get(session);
+      if (
+        current &&
+        (current.params.base !== params.base ||
+          current.params.includeChanges !== params.includeChanges)
+      )
+        throw new MethodError(
+          errorCode.generationBusy,
+          "A title and description are already being written for this session.",
+        );
+      if (!current) {
+        const result = this.#generate(params, request).finally(() =>
+          this.#generating.delete(session),
+        );
+        current = { params, result };
+        this.#generating.set(session, current);
+      }
+      const proposal = await current.result;
+      cut = proposal.cut;
+      outcome = proposal.generated ? "generated" : "plain";
+      return proposal;
+    } catch (error) {
+      if (!(error instanceof MethodError))
+        throw new MethodError(errorCode.internal, "The server could not prepare a pull request.");
+      outcome = error.code;
+      throw failure(error);
+    } finally {
+      log(
+        `pullRequests.generate ended with ${outcome} cut=${cut} after ${clock.now() - request.startedAt} ms`,
+      );
+    }
+  }
+
+  async #generate(params: Generate, request: ForgeRequest): Promise<Proposal> {
+    const { sessions, clock } = this.#options;
+    const writer = sessions.pullRequestWriter(params.session);
+    const deadline = request.startedAt + gitTimeLimitMs;
+    const timeout = new MethodError(
+      errorCode.timedOut,
+      "The comparison took longer than 30 seconds.",
+    );
+    let timer: unknown;
+    const expired = new Promise<never>((_, reject) => {
+      timer = clock.setTimeout(() => reject(timeout), Math.max(0, deadline - clock.now()));
+    });
+    const { input, base, branch } = await Promise.race([
+      this.#gather(params, request, writer),
+      expired,
+    ]).finally(() => clock.clearTimeout(timer));
+    if (clock.now() >= deadline) throw timeout;
+    const answer = input.empty ? undefined : await writer.write(input.text, request.startedAt);
+    const proposal = answer && readProposal(answer, writer.scrub);
+    return {
+      base,
+      cut: input.cut,
+      generated: !!proposal,
+      ...(proposal || plainProposal(input.subjects, writer.title, branch, writer.scrub)),
+    };
+  }
+
+  async #gather(
+    params: Generate,
+    request: ForgeRequest,
+    writer: ReturnType<Sessions["pullRequestWriter"]>,
+  ) {
+    const { forges, dataDir } = this.#options;
+    const { session, includeChanges } = params;
+    const location = await forges.locate({ session }, request);
+    const branch = await forges.branch(location);
+    if (!branch) throw new MethodError(errorCode.noBranch, "HEAD is not on a branch.");
+    const target = await forges
+      .forTarget({ ...location, branch }, request)
+      .catch((error: unknown) => {
+        if (error instanceof UnsupportedRemote) return error;
+        throw error;
+      });
+    const { remote } = target;
+    let base = params.base ?? (await this.#suggest(session, location, remote));
+    if (!base) {
+      if (target instanceof UnsupportedRemote) throw target;
+      base = await target.forge.defaultBranch(target.repository, {
+        ...request,
+        folders: location.folders,
+      });
+    }
+    if (!pullRequestBranchSchema.safeParse(base).success)
+      throw new MethodError(errorCode.invalidParams, "Use a branch name in this repository.");
+    const dataPath = privateDataPath(location.repository.root, dataDir, writer.worktree);
+    const comparison = await compareBranch(location, remote, base, includeChanges, dataPath);
+    const input = await proposalInput(writer.request, branch, base, comparison, writer.scrub);
+    return { base, branch, input };
   }
 
   publish(params: Publish) {
