@@ -422,6 +422,19 @@ export function settingsPageButton(root: ParentNode, title: string): HTMLButtonE
   return [...buttons].find((button) => button.textContent === title) ?? null;
 }
 
+export async function checkNotifications() {
+  settingsPageButton(document, "Notifications")!.click();
+  await until(() => {
+    const page = dialogTitled(document, "Notifications");
+    if (!page) return false;
+    const selects = page.querySelectorAll('[role="combobox"][aria-labelledby]');
+    const names = [...selects].map(
+      (select) => document.getElementById(select.getAttribute("aria-labelledby")!)?.textContent,
+    );
+    return ["Approval", "Question", "Finished", "Failed"].every((name) => names.includes(name));
+  }, "the Notifications page to show a choice for each kind");
+}
+
 export function dictationModels(root: ParentNode): string[] {
   const page = dialogTitled(root, "Dictation");
   if (!page) return [];
@@ -1282,6 +1295,7 @@ export async function checkShell(channel: SmokeChannel, packaged = false) {
   if (!packaged) await checkSession();
   await checkAddProject(channel);
   await checkDictation();
+  await checkNotifications();
   await checkMachines(packaged);
   if (!packaged) await checkWorktree();
   const badge = document.querySelector('aside[aria-label="Sidebar"] [aria-label^="Instance "]');

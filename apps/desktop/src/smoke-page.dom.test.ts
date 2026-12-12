@@ -6,6 +6,7 @@ import {
   connectedToMachine,
   dialogTitled,
   checkDictation,
+  checkNotifications,
   dictationModels,
   transcriptionShown,
   settingsPageButton,
@@ -700,4 +701,39 @@ test("only the selected session finishing satisfies the worktree smoke step", ()
   const second = root.querySelector('[data-row-id="2"]')!;
   second.setAttribute("aria-label", smokeLabel("Done"));
   expect(completedWorktreeRow(root)).toBe(second);
+});
+
+test("the smoke check opens Notifications and waits for four named choices without sending a test", async () => {
+  const root = page(
+    '<div role="dialog" aria-labelledby="title"><h2 id="title">Dictation</h2>' +
+      '<nav aria-label="Settings pages"><button>Notifications</button></nav>' +
+      '<button id="test">Send a test notification</button></div>',
+  );
+  document.body.append(root);
+  const frame = vi.fn<(callback: FrameRequestCallback) => number>(() => 1);
+  vi.stubGlobal("requestAnimationFrame", frame);
+  try {
+    const send = vi.fn();
+    root.querySelector("#test")!.addEventListener("click", send);
+    root.querySelector("nav button")!.addEventListener("click", () => {
+      root.querySelector("h2")!.textContent = "Notifications";
+      for (const name of ["Question", "Approval", "Finished", "Other"]) {
+        root
+          .querySelector('[role="dialog"]')!
+          .insertAdjacentHTML(
+            "beforeend",
+            `<span id="${name}">${name}</span><button role="combobox" aria-labelledby="${name}"></button>`,
+          );
+      }
+    });
+    const checking = checkNotifications();
+    expect(frame).toHaveBeenCalledOnce();
+    root.querySelector("#Other")!.textContent = "Failed";
+    frame.mock.calls[0]![0](0);
+    await checking;
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    root.remove();
+    vi.unstubAllGlobals();
+  }
 });

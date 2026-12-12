@@ -6,7 +6,9 @@ import { readDesktop } from "../desktop/desktop";
 import { currentView, getHistory, resetHistory, showView } from "../history/history";
 import { getLayout, toggleDrawer, toggleSidebar } from "../layout/layout";
 import { createMachinesStore } from "../machines/store";
+import { openSettings } from "../shell/overlays";
 import { createServerSource } from "../sessions/server-source";
+import { deferred } from "../test/agents";
 import { renderApp } from "../test/app";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import {
@@ -20,6 +22,7 @@ import {
   type FakeServer,
 } from "../test/server";
 import type { DesktopNotifications } from "./desktop";
+import { notificationSettings } from "./settings";
 import { watchNotifications } from "./watch";
 
 const project: Entity = {
@@ -105,8 +108,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function page() {
+async function page(badgeSupported = false) {
   const { part, focus, click } = bridge();
+  part.setBadge.mockResolvedValue(badgeSupported);
   const { fake, source } = server();
   const machines = fakeMachines([local, remote]);
   const view = renderApp({
@@ -611,4 +615,197 @@ test("stopping the watcher unsubscribes from a live source that continues to rec
   await directory(fake, [sessionEntity(id, 1, needs)], 2);
   expect(fake.waiting()).not.toContain("notifications.subscribe");
   source.close();
+});
+
+const storageKey = "whaleshark.notifications";
+const allOff = { approval: "off", question: "off", finished: "off", failed: "off" } as const;
+
+test.each([
+  ["approval", waiting, needs],
+  ["question", { ...waiting, request: question.request }, question],
+  ["finished", finished, done],
+  ["failed", failed, { ...done, state: "error" }],
+] as const)(
+  "live %s follows each choice without replay or closing an existing alert",
+  async (kind, item, session) => {
+    localStorage.setItem(storageKey, JSON.stringify({ version: 1, ...allOff }));
+    const { fake, source, part, focus, close } = follow(true);
+    await settle();
+    await directory(fake, [sessionEntity(id, 1, session)]);
+    await snapshot(fake);
+    const settings = notificationSettings(part);
+    const badges = part.setBadge.mock.calls.length;
+    send(fake, item);
+    expect(part.show).not.toHaveBeenCalled();
+    expect(source.getState()?.sessions[0]?.unread).toBe(true);
+    settings.change({ [kind]: "sound" });
+    send(fake, item);
+    expect(part.show).not.toHaveBeenCalled();
+    send(fake, { ...item, id: "loud" });
+    expect(part.show).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ key, silent: false }),
+    );
+    settings.change({ [kind]: "quiet" });
+    send(fake, { ...item, id: "silent" });
+    expect(part.show).toHaveBeenCalledTimes(2);
+    expect(part.show).toHaveBeenLastCalledWith(expect.objectContaining({ key, silent: true }));
+    settings.change({ [kind]: "quiet-away" });
+    send(fake, { ...item, id: "focused" });
+    focus(false);
+    send(fake, { ...item, id: "focused" });
+    expect(part.show).toHaveBeenCalledTimes(2);
+    send(fake, { ...item, id: "away" });
+    expect(part.show).toHaveBeenCalledTimes(3);
+    expect(part.show).toHaveBeenLastCalledWith(expect.objectContaining({ key, silent: true }));
+    settings.change({ [kind]: "off" });
+    send(fake, { ...item, id: "suppressed" });
+    expect(part.show).toHaveBeenCalledTimes(3);
+    expect(part.close).not.toHaveBeenCalled();
+    expect(part.setBadge).toHaveBeenCalledTimes(badges);
+    expect(fake.waiting()).not.toContain("sessions.markRead");
+    close();
+  },
+);
+
+test("saved choices apply before Settings opens, across epochs, reconnects and machine switches", async () => {
+  localStorage.setItem(
+    storageKey,
+    JSON.stringify({ version: 1, approval: "off", finished: "sound", failed: "quiet" }),
+  );
+  const { fake, part, focus, close } = follow();
+  const entities = [
+    sessionEntity(id, 1, needs),
+    sessionEntity("q", 1, question),
+    sessionEntity("end", 1, done),
+  ];
+  const ask = { ...waiting, id: "ask", session: "q", request: question.request };
+  const end = { ...finished, session: "end" };
+  const first = [waiting, ask, end];
+  await settle();
+  await directory(fake, entities);
+  await snapshot(fake, first);
+  expect(part.show).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ key: "local/q", silent: true }),
+  );
+  for (const kind of ["secret", "trust", "new"])
+    send(fake, { ...waiting, id: kind, request: { ...approval, kind } });
+  send(fake, { ...failed, id: "later", cause: "future" });
+  expect(part.show).toHaveBeenCalledOnce();
+  focus(true);
+  fake.setState(connectedState(2));
+  await directory(fake, entities, 2);
+  await snapshot(fake, [{ ...end, id: "missed" }], 2);
+  expect(part.show).toHaveBeenCalledTimes(2);
+  expect(part.show).toHaveBeenLastCalledWith(
+    expect.objectContaining({ key: "local/end", silent: false }),
+  );
+  focus(false);
+  fake.setState(connectedState(3));
+  await directory(fake, entities, 3, "new");
+  await snapshot(fake, first, 3, "new");
+  expect(part.show).toHaveBeenCalledTimes(3);
+  expect(part.show).toHaveBeenLastCalledWith(
+    expect.objectContaining({ key: "local/q", silent: true }),
+  );
+  fake.setState(connectedState(4, "0.0.0", [], forgeId));
+  await directory(fake, entities, 4);
+  await snapshot(fake, first, 4);
+  send(fake, { ...waiting, id: "remote" }, 4);
+  send(fake, failed, 4);
+  expect(part.show.mock.calls.slice(3).map(([value]) => [value.key, value.silent])).toEqual([
+    [forgeId + "/q", true],
+    [remoteKey, true],
+  ]);
+  close();
+});
+
+test("a saved disabled badge starts clear even with sessions already present and restores the current capped count", async () => {
+  localStorage.setItem(storageKey, JSON.stringify({ version: 1, ...allOff, badge: false }));
+  const { fake, source } = server();
+  const { part } = bridge();
+  part.setBadge.mockResolvedValue(true);
+  await settle();
+  await directory(fake, [sessionEntity(id, 1, needs)]);
+  const stop = watchNotifications(part, [source], null, () => undefined, vi.fn());
+  await settle();
+  await snapshot(fake, [waiting]);
+  fake.changed(1, "e", 1, 2, [sessionEntity("other", 2, needs)]);
+  expect(part.setBadge.mock.calls).toEqual([[0]]);
+  const settings = notificationSettings(part);
+  settings.change({ badge: true });
+  expect(part.setBadge).toHaveBeenLastCalledWith(2);
+  settings.change({ badge: false });
+  expect(part.setBadge).toHaveBeenLastCalledWith(0);
+  fake.setState(connectedState(2));
+  await directory(
+    fake,
+    Array.from({ length: 10000 }, (_, i) => sessionEntity(String(i), 1, needs)),
+    2,
+  );
+  expect(part.setBadge.mock.calls).toEqual([[0], [2], [0]]);
+  settings.change({ badge: true });
+  expect(part.setBadge).toHaveBeenLastCalledWith(9999);
+  expect(part.show).not.toHaveBeenCalled();
+  stop();
+  source.close();
+});
+
+test("only the latest live badge write reports support, even when the count returns to zero", async () => {
+  const { fake, source } = server();
+  const { part } = bridge();
+  const first = deferred<boolean>();
+  const last = deferred<boolean>();
+  part.setBadge
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce(true)
+    .mockReturnValueOnce(last.promise);
+  const settings = notificationSettings(part);
+  const stop = watchNotifications(part, [source], null, () => undefined, vi.fn());
+  await settle();
+  await directory(fake, [sessionEntity(id, 1, needs)]);
+  settings.change({ badge: false });
+  await settle();
+  first.resolve(false);
+  await settle();
+  expect(settings.get().badgeSupported).toBe(true);
+  settings.change({ badge: true });
+  await settle();
+  stop();
+  expect(part.setBadge.mock.calls).toEqual([[0], [1], [0], [1], [0]]);
+  last.resolve(false);
+  await settle();
+  expect(settings.get().badgeSupported).toBe(true);
+  source.close();
+});
+
+test("the page changes the running watcher and the next launch without starting a new subscription", async () => {
+  const { fake, part, view } = await page(true);
+  await act(async () => openSettings("notifications"));
+  const badge = screen.getByRole("switch", {
+    name: "Count sessions that need you on the app's icon",
+  });
+  fireEvent.click(badge);
+  expect(part.setBadge).toHaveBeenLastCalledWith(0);
+  fireEvent.click(badge);
+  expect(part.setBadge).toHaveBeenLastCalledWith(1);
+  const select = screen.getByRole("combobox", { name: "Question" });
+  fireEvent.click(select);
+  await act(settle);
+  const off = screen.getByRole("option", { name: "Off" });
+  fireEvent.pointerDown(off);
+  fireEvent.click(off);
+  await act(settle);
+  expect(select.textContent).toBe("Off");
+  const ask = { ...waiting, request: question.request };
+  send(fake, ask);
+  expect(part.show).not.toHaveBeenCalled();
+  expect(fake.waiting()).not.toContain("notifications.subscribe");
+  view.unmount();
+  const next = await page();
+  send(next.fake, ask);
+  expect(next.part.show).not.toHaveBeenCalled();
+  send(next.fake, failed);
+  expect(next.part.show).toHaveBeenCalledOnce();
 });

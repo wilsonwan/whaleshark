@@ -10,6 +10,7 @@ import { useSyncExternalStore } from "react";
 export type SettingsPage =
   | "general"
   | "shortcuts"
+  | "notifications"
   | "connections"
   | "projects"
   | "dictation"

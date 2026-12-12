@@ -87,7 +87,12 @@ export function installNotifications(
   }
   function show(value: unknown) {
     const { key, title, body, silent, urgency } = (value ?? {}) as Record<string, unknown>;
-    if (!validKey(key)) return platform.log("key");
+    if (key === "test") {
+      if (title !== "Whaleshark") return platform.log("title");
+      if (body !== "Notifications are working") return platform.log("body");
+      if (silent !== false) return platform.log("silent");
+      if (urgency !== "normal") return platform.log("urgency");
+    } else if (!validKey(key)) return platform.log("key");
     if (!plain(title, 100)) return platform.log("title");
     if (!plain(body, 200)) return platform.log("body");
     if (typeof silent !== "boolean") return platform.log("silent");
@@ -113,11 +118,12 @@ export function installNotifications(
         item.on("close", release);
         item.on("failed", release);
         item.on("show", () => {
-          if (active() && urgency === "normal" && !focused()) flash(true);
+          if (key !== "test" && active() && urgency === "normal" && !focused()) flash(true);
         });
         item.on("click", () => {
           if (!active()) return;
           close(key);
+          if (key === "test") return;
           if (window.isMinimized()) window.restore();
           window.show();
           window.focus();
