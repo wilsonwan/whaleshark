@@ -9,6 +9,7 @@ import { installNotifications } from "./notifications";
 import {
   app,
   BrowserWindow,
+  dialog,
   Notification,
   ipcMain,
   net,
@@ -27,6 +28,7 @@ import { dataDirFromArgs, displayPath, socketPathFor } from "./data-dir";
 import { windowOpenHandler } from "./links";
 import {
   installMicrophoneBridge,
+  installMcpSignInBridge,
   installSetupBridge,
   installPairingBridge,
   installMachinesBridge,
@@ -40,6 +42,7 @@ import { AskpassServer } from "./ssh/askpass-server";
 import { killRunningSsh } from "./ssh/carrier";
 import { sshLinks } from "./ssh/link";
 import { MachineRegistry } from "./ssh/machines";
+import { plainText } from "./ssh/text";
 import { MachineStore } from "./ssh/store";
 import { socketCarrier } from "./socket-carrier";
 import { installPermissions, windowOptions } from "./window";
@@ -226,6 +229,24 @@ async function openWindow() {
   });
   app.on("will-quit", installPages(ipcMain, window, registry.server, registry.machines));
   installServerBridge(ipcMain, window, registry.server, install && (() => setup.localInstall()));
+  app.on(
+    "before-quit",
+    installMcpSignInBridge(ipcMain, window, registry.machines, registry.server, {
+      open: (address) => shell.openExternal(address),
+      confirm: async (issuer, tokenEndpoint, signal) => {
+        const { response } = await dialog.showMessageBox(window, {
+          type: "question",
+          message: "Send the saved MCP client secret to this provider?",
+          detail: `Issuer\n${plainText(issuer)}\n\nToken endpoint\n${plainText(tokenEndpoint)}`,
+          buttons: ["Cancel", "Continue"],
+          defaultId: 0,
+          cancelId: 0,
+          signal,
+        });
+        return response === 1;
+      },
+    }),
+  );
   installSetupBridge(ipcMain, window, setup);
   if (platform.name === "windows")
     installMicrophoneBridge(
