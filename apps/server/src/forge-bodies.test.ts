@@ -110,7 +110,13 @@ test("a thousand thread comments precede conversation bodies, leaving room for a
     requestedReviewers: Array(20).fill(person),
     checks: {
       ...pull.checks,
-      items: Array(100).fill({ name: points(200), url: fields.url, state: "pending" }),
+      items: Array(100).fill({
+        name: points(200),
+        url: fields.url,
+        state: "pending",
+        run: "1".repeat(40),
+        job: "2".repeat(40),
+      }),
     },
   });
   const read = vi.fn(load);

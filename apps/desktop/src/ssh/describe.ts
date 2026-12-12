@@ -1,13 +1,7 @@
 import type { MachineEntry } from "./entry";
-import { opensshMissingMessage } from "./openssh";
-import { runLimited } from "./run-limited";
-import {
-  configArguments,
-  describeMaxBytes,
-  describeTimeoutMs,
-  parseConfigView,
-  type TailnetDeps,
-} from "./tailnet";
+import { opensshMissingMessage, windowsMissingMessage } from "./openssh";
+
+import { readConfig, parseConfigView, type TailnetDeps } from "./tailnet";
 import { lastLine } from "./text";
 
 export type MachineView = { user: string; hostname: string; port: number } | { error: string };
@@ -18,13 +12,13 @@ export async function describeMachine(
   entry: Pick<MachineEntry, "host" | "user" | "port">,
   deps: TailnetDeps,
 ): Promise<MachineView> {
-  const run = await runLimited("ssh", [...(deps.extraArgs ?? []), ...configArguments(entry)], {
-    timeoutMs: describeTimeoutMs,
-    maxBytes: describeMaxBytes,
-    env: deps.env,
-    spawn: deps.spawn,
-  });
-  if (run.kind === "missing") return { error: opensshMissingMessage };
+  const run = await readConfig(entry, deps);
+  if (run.kind === "unavailable") return { error: run.message };
+  if (run.kind === "missing")
+    return {
+      error:
+        deps.platform?.sshMultiplexing === false ? windowsMissingMessage : opensshMissingMessage,
+    };
   if (run.kind === "failed") return { error: unreadableConfigMessage };
   const { user, hostname, port } = parseConfigView(run.output);
   if (user === undefined || hostname === undefined || port === undefined) {

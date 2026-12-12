@@ -73,7 +73,10 @@ export class ForgeCache {
         const ttl =
           method === "forge.choices"
             ? 300_000
-            : method === "forge.issues" || method === "forge.pullRequests"
+            : method === "forge.issues" ||
+                method === "forge.pullRequests" ||
+                method === "forge.runs" ||
+                method === "forge.runBranch"
               ? 30_000
               : 15_000;
         const bytes = Buffer.byteLength(JSON.stringify(value)) + Buffer.byteLength(key);
