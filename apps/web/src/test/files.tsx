@@ -1,11 +1,11 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { vi } from "vite-plus/test";
 import { createMockSource } from "../sessions/mock";
-import { renderApp } from "../test/app";
-import { openSession } from "../test/git";
-import { project, session } from "../test/sessions";
-import { createMockFilesSource, type SampleFolder } from "./mock-source";
-import type { FilesSource, FilesListResult, FilesReadResult } from "./source";
+import { renderApp } from "./app";
+import { openSession } from "./git";
+import { project, session } from "./sessions";
+import { createMockFilesSource, type SampleFolder } from "../files/mock-source";
+import type { FilesSource, FilesListResult, FilesReadResult } from "../files/source";
 
 export function setup(data: SampleFolder = {}, overrides: Partial<FilesSource> = {}) {
   const source = createMockSource({

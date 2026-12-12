@@ -13,7 +13,7 @@ import {
   start,
   tree,
   viewer,
-} from "./test";
+} from "../test/files";
 import { workingPath } from "./git-path";
 
 const go = () => screen.getByRole<HTMLInputElement>("combobox", { name: "Go to file" });

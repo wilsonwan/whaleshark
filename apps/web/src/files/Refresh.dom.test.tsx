@@ -23,7 +23,7 @@ import {
   tree,
   type,
   viewer,
-} from "./test";
+} from "../test/files";
 
 afterEach(() => {
   vi.useRealTimers();

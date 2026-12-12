@@ -15,7 +15,7 @@ import {
   tree,
   type,
   viewer,
-} from "./test";
+} from "../test/files";
 import type { FilesSource } from "./source";
 
 test("Files requires a session and returns from a page to the tree", async () => {

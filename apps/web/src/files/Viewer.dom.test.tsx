@@ -1,7 +1,17 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
-import { click, deferred, enter, focusWindow, item, page, start, type, viewer } from "./test";
+import {
+  click,
+  deferred,
+  enter,
+  focusWindow,
+  item,
+  page,
+  start,
+  type,
+  viewer,
+} from "../test/files";
 import type { FilesReadResult, SearchLine } from "./source";
 import type { SampleFolder } from "./mock-source";
 import * as colours from "../markdown/highlight";

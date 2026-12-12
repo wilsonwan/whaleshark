@@ -2,7 +2,18 @@ import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
 import { openSession } from "../test/git";
-import { click, deferred, enter, field, item, shortcut, start, tree, type, viewer } from "./test";
+import {
+  click,
+  deferred,
+  enter,
+  field,
+  item,
+  shortcut,
+  start,
+  tree,
+  type,
+  viewer,
+} from "../test/files";
 import type { FilesSearchResult } from "./source";
 
 const results = () => screen.getByRole("list", { name: "Search results" });
