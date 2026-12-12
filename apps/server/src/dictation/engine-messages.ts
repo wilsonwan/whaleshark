@@ -18,6 +18,7 @@ const maxSystemTextLength = 200;
 export type EngineRequestBody =
   | { op: "load"; model: ModelPaths; device: EngineDevice }
   | { op: "detectVoice"; pcm: Int16Array }
+  | { op: "loadVoiceDetection"; path: string }
   | { op: "resetVoice" }
   | { op: "transcribe"; pcm: Int16Array; wordList: readonly string[] }
   | { op: "startPreview" }
@@ -33,6 +34,7 @@ export type ReplyOp = Exclude<EngineRequestBody["op"], "close">;
 export interface ReplyResults {
   load: LoadedModel;
   detectVoice: Float32Array;
+  loadVoiceDetection: undefined;
   resetVoice: undefined;
   transcribe: string;
   startPreview: undefined;
@@ -70,6 +72,7 @@ function isText(value: unknown, max: number): value is string {
 const replyOps: ReadonlySet<string> = new Set<ReplyOp>([
   "load",
   "detectVoice",
+  "loadVoiceDetection",
   "resetVoice",
   "transcribe",
   "startPreview",
@@ -132,6 +135,7 @@ function parseOk(id: number, op: ReplyOp, result: unknown): ParsedMessage {
         ? { ok: true, message: { type: "reply", id, ok: true, op, result: preview } }
         : refused("an invalid or too long text");
     }
+    case "loadVoiceDetection":
     case "resetVoice":
     case "startPreview":
     case "endPreview":

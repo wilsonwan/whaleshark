@@ -61,6 +61,7 @@ function writeLines(stream: NodeJS.WriteStream, count: number, line: string): Pr
 class FakeBackend implements EngineBackend {
   readonly system: EngineSystem;
   #script: FakeScript;
+  #voiceOnly = false;
   #pieces = 0;
   #fillSamples = 0;
   #peak = 0;
@@ -83,11 +84,24 @@ class FakeBackend implements EngineBackend {
     const gpu = device === "gpu" && this.system.gpu !== null;
     if (gpu && name === "gpu-crashes") process.exit(9);
     if (gpu && name === "gpu-fails") throw new Error("The fake GPU cannot load the model");
+    this.#voiceOnly = false;
     const streams =
       name === "stream" ||
       name === "text" ||
       (this.#script.name === "slow" && this.#script.stream === true);
     return { device: gpu ? "gpu" : "cpu", liveText: streams, wordList: streams };
+  }
+
+  async loadVoiceDetection(): Promise<void> {
+    await this.#step("loadVoiceDetection");
+    this.#voiceOnly = true;
+    this.#previewSamples = undefined;
+    this.#fillSamples = 0;
+    this.#peak = 0;
+  }
+
+  #requireModel(): void {
+    if (this.#voiceOnly) throw new Error("No model is loaded");
   }
 
   async detectVoice(pcm: Int16Array): Promise<Float32Array> {
@@ -112,6 +126,7 @@ class FakeBackend implements EngineBackend {
   }
 
   async transcribe(pcm: Int16Array): Promise<string> {
+    this.#requireModel();
     await this.#step("transcribe");
     const script = this.#script;
     if (script.name === "hang") {
@@ -134,11 +149,13 @@ class FakeBackend implements EngineBackend {
   }
 
   async startPreview(): Promise<void> {
+    this.#requireModel();
     await this.#step("startPreview");
     this.#previewSamples = 0;
   }
 
   async feedPreview(pcm: Int16Array): Promise<PreviewText> {
+    this.#requireModel();
     await this.#step("feedPreview");
     this.#previewSamples = (this.#previewSamples ?? 0) + pcm.length;
     if (this.#script.name === "text") {
@@ -151,6 +168,7 @@ class FakeBackend implements EngineBackend {
   }
 
   async endPreview(): Promise<void> {
+    this.#requireModel();
     await this.#step("endPreview");
     this.#previewSamples = undefined;
   }

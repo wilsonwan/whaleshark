@@ -199,6 +199,8 @@ export const errorCode = {
   engineTimeout: "engine_timeout",
   /** The chosen dictation model, or the voice detection file, is not downloaded. */
   modelMissing: "model_missing",
+  cloudConsentNeeded: "cloud_consent_needed",
+  cloudKeyMissing: "cloud_key_missing",
   /** A `dictation.audio` chunk's `seq` is not the one after the last: the dictation is cancelled. */
   audioOutOfOrder: "audio_out_of_order",
   /** A `files.read` of a folder, a named pipe, a socket or a device. */
