@@ -1816,7 +1816,6 @@ export class Sessions implements ToolSessions {
     this.#settle(live, { kind: "stopped" });
   }
 
-  /** Of what the adapter reports while its close begins, only items are taken. */
   #closeWithLastItems(live: Live): Promise<void> {
     live.takesOnlyItems = true;
     const closing = live.adapter?.close();
