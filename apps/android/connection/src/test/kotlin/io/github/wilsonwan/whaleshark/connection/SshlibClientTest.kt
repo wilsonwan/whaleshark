@@ -9,12 +9,17 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.security.MessageDigest
 import kotlin.random.Random
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.apache.sshd.common.kex.BuiltinDHFactories
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -47,6 +52,89 @@ class SshlibClientTest {
     private suspend fun connect(server: TestSshServer): SshConnection {
         val result = SshlibClient().connect(server.address, null) { it == server.hostKey }
         return (result as SshConnectResult.Connected).connection
+    }
+
+    @Test
+    fun eofLeavesTheReplyAndTheNextChannelIntact() = runBlocking {
+        withTimeout(WAIT_SECONDS.seconds) {
+            val server = server()
+            server.behaviour = null
+            server.setup = { remote ->
+                val bytes = remote.stdin.readBytes()
+                remote.stdout.write(bytes + 42)
+                remote.stdout.flush()
+                remote.stderr.write(bytes + 17)
+                remote.stderr.flush()
+                bytes.size
+            }
+            val connection = connect(server)
+            try {
+                assertEquals(SignInResult.Success, connection.signIn("me", RefusingHandler()))
+                for (input in listOf(byteArrayOf(0, -1, 65), byteArrayOf())) {
+                    val channel = checkNotNull(connection.run("sh -s"))
+                    if (input.isNotEmpty()) channel.write(input)
+                    channel.finishInput()
+                    assertArrayEquals(input + 42, readBytes(channel.stdout, input.size + 1))
+                    assertArrayEquals(input + 17, readBytes(channel.stderr, input.size + 1))
+                    assertTrue(channel.stdout.receiveCatching().isClosed)
+                    assertTrue(channel.stderr.receiveCatching().isClosed)
+                    assertEquals(input.size, channel.exitStatus())
+                    channel.release()
+                }
+                server.setup = { remote ->
+                    check(remote.stdin.read() == -1)
+                    remote.disconnect()
+                    -1
+                }
+                val lost = checkNotNull(connection.run("sh -s"))
+                lost.finishInput()
+                assertEquals(null, lost.exitStatus())
+                lost.release()
+                assertEquals(1, server.sessionsOpened.get())
+                assertEquals(1, server.authCalls.get())
+                assertEquals(List(3) { "exec" }, server.channelRequests)
+            } finally {
+                connection.close()
+            }
+            server.awaitNoSessions()
+            ClientThreads.awaitNone()
+        }
+    }
+
+    @Test
+    fun statusAndBothStreamEndsCanPrecedeChannelClose() = runBlocking {
+        withTimeout(WAIT_SECONDS.seconds) {
+            val server = server()
+            val command = CompletableDeferred<RemoteCommand>()
+            server.setup = {
+                check(it.stdin.read() == -1)
+                it.sendStatus(0)
+                it.sendEof()
+                command.complete(it)
+                it.awaitExit()
+            }
+            val connection = connect(server)
+            try {
+                assertEquals(SignInResult.Success, connection.signIn("me", RefusingHandler()))
+                val channel = checkNotNull(connection.run("sh -s"))
+                channel.finishInput()
+                assertEquals(0, channel.exitStatus())
+                assertTrue(channel.stdout.receiveCatching().isClosed)
+                assertTrue(channel.stderr.receiveCatching().isClosed)
+                val closed =
+                    async(start = CoroutineStart.UNDISPATCHED) {
+                        thrown<IOException> { channel.awaitClose() }
+                    }
+                assertFalse(closed.isCompleted)
+                command.await().disconnect()
+                closed.await()
+                channel.release()
+            } finally {
+                connection.close()
+            }
+            server.awaitNoSessions()
+            ClientThreads.awaitNone()
+        }
     }
 
     @Test

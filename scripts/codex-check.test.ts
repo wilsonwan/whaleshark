@@ -1,3 +1,7 @@
+import { randomBytes } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { CodexToolsLog, checkResume, checkSecretReply } from "./codex-tools-check.ts";
+import { quote } from "../apps/server/src/log.ts";
 import { untrustedText } from "../apps/server/src/codex.ts";
 import { expectedAnswer, judgeAccess, judgeApprovalStep } from "./codex-approvals-check.ts";
 import {
@@ -869,6 +873,8 @@ if (args[0] === "--version") {
   const handle = (request) => {
     const { id, method, params } = request;
     if (method === "initialize") send({ id, result: { userAgent: "scripted" } });
+    else if (method === "config/read") send({id,result:{config:{},layers:[],origins:{}}});
+    else if (method === "mcpServerStatus/list") send({id,result:{data:[{name:params.serverName,runtimeStatus:"connected"}]}});
     else if (method === "model/list") send({id,result:{data:[{model:"gpt-fake",isDefault:true,defaultReasoningEffort:"low"}],nextCursor:null}});
     else if (method === "skills/list") send({id,result:{data:[{cwd:process.cwd(),skills:[]}]}});
     else if (method === "thread/unsubscribe") send({id,result:{status:"unsubscribed"}});
@@ -1527,5 +1533,125 @@ describe("the owner approvals selection", () => {
     ]);
     expect([...tally.handled]).toEqual([[method, 1]]);
     expect([...tally.requests]).toEqual([[method, 1]]);
+  });
+});
+
+describe("the tools check", () => {
+  test("uses four stand-in turns in one conversation and prints only the checks", async () => {
+    const run = setup();
+    const script = fileURLToPath(new URL("../apps/server/src/codex-stand-in.ts", import.meta.url));
+    writeFileSync(
+      join(run.programs, "codex"),
+      `#!/bin/sh\nexec "${process.execPath}" "${script}" 0.177.1 0 -- "$@"\n`,
+    );
+    const lines: string[] = [];
+    const value = randomBytes(12).toString("hex") + "🐋";
+    const code = await runCodexCheck({
+      tools: true,
+      env: run.env,
+      root: run.base,
+      timing,
+      out: (line) => lines.push(line),
+      ask: async () => value,
+    });
+    const report = lines.join("\n");
+    expect(report.includes(value)).toBe(false);
+    expect(report).not.toMatch(/probe|Call Whaleshark|Bearer|stand-in-secret|approval policy/u);
+    expect(report).toContain("Pass show_message");
+    expect(report).toContain("Pass resume after restart");
+    expect(report).toContain("Pass one-minute hold and release");
+    expect(report).toContain("Unverified title isolation");
+    expect(report).toContain("Unverified coexistence");
+    expect(report).toContain("Pass dummy value in storage and logs");
+    expect(lines.every((line) => line.length <= 2000)).toBe(true);
+    expect(code).toBe(0);
+    const dir = join(run.home, ".codex-stand-in", "threads");
+    expect(readdirSync(dir)).toHaveLength(1);
+    expect(JSON.parse(readFileSync(join(dir, readdirSync(dir)[0]!), "utf8"))).toEqual({ turns: 4 });
+    expect(readdirSync(run.base)).toEqual([]);
+  }, 30000);
+
+  test("server output and storage are checked across chunk boundaries", async () => {
+    const value = randomBytes(9).toString("hex") + "🐋";
+    const log = new CodexToolsLog();
+    log.dummy = value;
+    mkdirSync(join(root, "logs"));
+    writeFileSync(join(root, "logs", "agents.log"), "");
+    writeFileSync(join(root, "server.db"), "x".repeat(65534) + value);
+    await expect(log.verify(root)).rejects.toThrow();
+    writeFileSync(join(root, "server.db"), "");
+    await log.verify(root);
+    log.push(value.slice(0, 10));
+    log.push(value.slice(10));
+    await expect(log.verify(root)).rejects.toThrow();
+  });
+  test.each(["raw", "database", "output", "quoted"])(
+    "checks quoted disposable values in %s",
+    async (source) => {
+      const value = randomBytes(9).toString("hex") + '"\\🐋';
+      const log = new CodexToolsLog();
+      log.dummy = value;
+      const stored = source === "quoted" ? quote(value, Infinity) : JSON.stringify(value);
+      mkdirSync(join(root, "logs"));
+      writeFileSync(
+        join(root, "logs", "agents.log"),
+        source === "raw" || source === "quoted" ? stored : "",
+      );
+      writeFileSync(
+        join(root, "server.db"),
+        source === "database" ? "x".repeat(65534) + stored : "",
+      );
+      if (source === "output") {
+        log.push(stored.slice(0, 12));
+        log.push(stored.slice(12));
+      }
+      await expect(log.verify(root)).rejects.toThrow();
+    },
+  );
+  test("a matching resume request without the matching reply is insufficient", () => {
+    const entries = [
+      { session: "s", fromAdapter: true, message: { id: 1, method: "thread/start", params: {} } },
+      { session: "s", fromAdapter: false, message: { id: 1, result: { thread: { id: "x" } } } },
+      {
+        session: "s",
+        fromAdapter: true,
+        message: { id: 2, method: "thread/resume", params: { threadId: "x" } },
+      },
+      { session: "s", fromAdapter: false, message: { id: 2, result: { thread: { id: "y" } } } },
+    ];
+    expect(() => checkResume(entries, "s")).toThrow();
+    expect(() =>
+      checkResume(
+        [
+          ...entries,
+          {
+            session: "other",
+            fromAdapter: false,
+            message: { id: 2, result: { thread: { id: "x" } } },
+          },
+        ],
+        "s",
+      ),
+    ).toThrow();
+  });
+  test("only the exact length after both calls counts", () => {
+    const tool = (name: string) =>
+      item({
+        kind: "tool",
+        status: "done",
+        duration: null,
+        tool: {
+          kind: "other",
+          name: "whaleshark." + name,
+          input: null,
+          output: null,
+          summary: null,
+          outputTruncated: false,
+        },
+      });
+    const calls = [tool("find_tools"), tool("ask_for_secret")];
+    checkSecretReply([...calls, agent("4")], "abc🐋");
+    for (const items of [[agent("4")], [...calls, agent("5")], [...calls, agent("4 letters")]])
+      expect(() => checkSecretReply(items, "abc🐋")).toThrow();
   });
 });
