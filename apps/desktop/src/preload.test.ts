@@ -1,6 +1,6 @@
 import { maxFileBytes } from "@whaleshark/protocol";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { machinesChannels, serverChannels, startupSwitch } from "./server-channels";
+import { machinesChannels, promptChannels, serverChannels, startupSwitch } from "./server-channels";
 
 const exposed: Record<string, Record<string, (...args: unknown[]) => unknown>> = {};
 const ipcRenderer = {
@@ -128,4 +128,33 @@ test("only a carried server exposes install and its version", async () => {
   } finally {
     process.argv.pop();
   }
+});
+
+test("prompt listeners get the current question, and button actions send only the required values", () => {
+  const prompts = exposed.prompts;
+  const first = vi.fn();
+  const stop = prompts.onPrompt(first) as () => void;
+  expect(first).toHaveBeenCalledExactlyOnceWith(null);
+  const change = (value: unknown) => {
+    for (const [channel, forward] of ipcRenderer.on.mock.calls)
+      if (channel === promptChannels.changed) forward({}, value);
+  };
+  const question = { id: "q", machine: "m", kind: "password", text: "Password:" };
+  change(question);
+  expect(first).toHaveBeenLastCalledWith(question);
+  const second = vi.fn();
+  prompts.onPrompt(second);
+  expect(second).toHaveBeenCalledExactlyOnceWith(question);
+  prompts.answer("m", "q", "value");
+  prompts.cancel("m", "q");
+  prompts.openInBrowser("m", "q", "https://example.test");
+  expect(ipcRenderer.send.mock.calls).toEqual([
+    [promptChannels.answer, "m", "q", "value"],
+    [promptChannels.cancel, "m", "q"],
+    [promptChannels.open, "m", "q"],
+  ]);
+  change(null);
+  expect(second).toHaveBeenLastCalledWith(null);
+  stop();
+  expect(ipcRenderer.off).toHaveBeenCalledWith(promptChannels.changed, expect.any(Function));
 });

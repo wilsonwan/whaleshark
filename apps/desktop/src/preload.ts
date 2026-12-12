@@ -1,6 +1,12 @@
 import { maxFileBytes } from "@whaleshark/protocol";
 import { contextBridge, ipcRenderer } from "electron";
-import { machinesChannels, serverChannels, startupSwitch, type Startup } from "./server-channels";
+import {
+  machinesChannels,
+  promptChannels,
+  serverChannels,
+  startupSwitch,
+  type Startup,
+} from "./server-channels";
 import { checkShell } from "./smoke-page";
 import { windowChannels } from "./window-channels";
 
@@ -13,6 +19,11 @@ function listen(channel: string, listener: unknown): () => void {
     ipcRenderer.off(channel, forward);
   };
 }
+
+let currentPrompt: unknown = null;
+ipcRenderer.on(promptChannels.changed, (_event, prompt: unknown) => {
+  currentPrompt = prompt;
+});
 
 /*
   Events go to every listener the page added, and are then acknowledged, so the main process
@@ -58,6 +69,17 @@ contextBridge.exposeInMainWorld("whaleshark", {
         ipcRenderer.off(windowChannels.maximisedChanged, forward);
       };
     },
+  },
+  prompts: {
+    onPrompt: (listener: unknown) => {
+      if (typeof listener === "function") listener(currentPrompt);
+      return listen(promptChannels.changed, listener);
+    },
+    answer: (machine: unknown, id: unknown, value: unknown) =>
+      ipcRenderer.send(promptChannels.answer, machine, id, value),
+    cancel: (machine: unknown, id: unknown) => ipcRenderer.send(promptChannels.cancel, machine, id),
+    openInBrowser: (machine: unknown, id: unknown) =>
+      ipcRenderer.send(promptChannels.open, machine, id),
   },
   machines: {
     list: () => ipcRenderer.invoke(machinesChannels.list),

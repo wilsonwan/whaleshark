@@ -1,16 +1,35 @@
 import type { ReactNode } from "react";
 import { localMachine, type ServerState } from "../desktop/server";
-import { useMachinesStore, useNoticeMachine } from "../machines/context";
+import { useMachines, useMachinesStore, useNoticeMachine } from "../machines/context";
 import { useConnection, useSource } from "../sessions/data";
 import { Button } from "../ui/Button";
 import { ServerSetup, SetupMessage, useSetupResult } from "./ServerSetup";
 import { noticeText, sideToUpdate, type NoticeText } from "./status";
 
-function TryAgain() {
+function Retry({
+  id,
+  needsPerson = false,
+  label = "Try again",
+}: {
+  id: string;
+  needsPerson?: boolean;
+  label?: string;
+}) {
   const source = useSource();
+  const store = useMachinesStore();
+  const { machines } = useMachines();
+  const inactive = machines.find((machine) => machine.id === id)?.active === false;
+  const connect = needsPerson || inactive;
+  const retry = () => {
+    if (!store) return source.retryConnection();
+    if (inactive) store.desktop.connect(id);
+    else store.desktop.retry(id);
+  };
   return (
     <div>
-      <Button onClick={() => source.retryConnection()}>Try again</Button>
+      <Button variant={connect ? "primary" : "default"} onClick={retry}>
+        {connect ? "Connect" : label}
+      </Button>
     </div>
   );
 }
@@ -31,8 +50,6 @@ export function ConnectionNotice({ hasData }: { hasData: boolean }) {
   const status = useConnection();
   const machine = useNoticeMachine(status.source === "server" ? status.state : undefined);
   const result = useSetupResult();
-  const store = useMachinesStore();
-  const source = useSource();
   if (status.source !== "server") return null;
   const { state } = status;
   const text = hasData ? undefined : noticeText(state, machine, status.tooOld);
@@ -44,11 +61,10 @@ export function ConnectionNotice({ hasData }: { hasData: boolean }) {
       {text && !machine.local && result ? <p>Server setup on this computer</p> : null}
       <SetupMessage>
         {result && !result.ok && !localRetry ? (
-          <Button
-            onClick={() => (store ? store.desktop.retry(localMachine) : source.retryConnection())}
-          >
-            {machine.local ? "Try again" : "Try again on this computer"}
-          </Button>
+          <Retry
+            id={localMachine}
+            label={machine.local ? "Try again" : "Try again on this computer"}
+          />
         ) : null}
       </SetupMessage>
     </Notice>
@@ -74,7 +90,7 @@ function ConnectionDetails({ state, text }: { state: ServerState; text: NoticeTe
             refuses connections until it finishes.
           </p>
           <ServerSetup state={state}>
-            <TryAgain />
+            <Retry id={state.machine} />
           </ServerSetup>
         </>
       );
@@ -82,7 +98,7 @@ function ConnectionDetails({ state, text }: { state: ServerState; text: NoticeTe
       return (
         <>
           <p className="text-muted [overflow-wrap:anywhere] whitespace-pre-line">{state.message}</p>
-          <TryAgain />
+          <Retry id={state.machine} />
         </>
       );
     case "incompatible":
@@ -99,10 +115,10 @@ function ConnectionDetails({ state, text }: { state: ServerState; text: NoticeTe
           </p>
           {sideToUpdate(state.serverProtocol, state.appProtocol) === "server" ? (
             <ServerSetup state={state}>
-              <TryAgain />
+              <Retry id={state.machine} />
             </ServerSetup>
           ) : (
-            <TryAgain />
+            <Retry id={state.machine} />
           )}
         </>
       );
@@ -110,15 +126,15 @@ function ConnectionDetails({ state, text }: { state: ServerState; text: NoticeTe
       return (
         <>
           <p className="text-muted [overflow-wrap:anywhere] whitespace-pre-line">{state.message}</p>
-          <p className="text-muted">{text.advice}</p>
-          <TryAgain />
+          {text.advice ? <p className="text-muted">{text.advice}</p> : null}
+          <Retry id={state.machine} needsPerson />
         </>
       );
     case "not-installed":
       return (
         <>
           <p className="text-muted">{text.advice}</p>
-          <TryAgain />
+          <Retry id={state.machine} />
         </>
       );
   }

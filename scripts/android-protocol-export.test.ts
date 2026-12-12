@@ -33,8 +33,43 @@ function runEntry(out: string): Buffer {
 test("the export holds the major, the limits, the states and every example of every name", () => {
   const exported = JSON.parse(exportText());
   expect(exported.protocolMajor).toBe(protocolMajor);
-  expect(exported.limits).toEqual(packageSource.limits);
-  expect(exported.limits.maxFrameLength).toBe(16 * 1024 * 1024);
+  expect(exported.limits).toEqual({
+    maxFrameLength: 16 * 1024 * 1024,
+    maxFrameLengthBeforeHello: 64 * 1024,
+    maxFeatures: 256,
+    maxFeatureNameLength: 64,
+    maxAppTextLength: 100,
+    maxEntityIdLength: 200,
+    maxEpochLength: 100,
+    maxMachineNameLength: 255,
+    maxProjectNameLength: 100,
+    maxPathLength: 4096,
+    maxProjectTrustLength: 64,
+    maxModeIdLength: 64,
+    maxAgentIdLength: 64,
+    maxRequestKindLength: 64,
+    maxItemIdLength: 100,
+    maxHoldReasonLength: 80,
+    maxRequestTitleLength: 200,
+    maxRequestReasonLength: 4000,
+    minChoices: 2,
+    maxChoices: 8,
+    maxChoiceIdLength: 64,
+    maxChoiceLabelLength: 100,
+    maxToolNameLength: 200,
+    maxQuestions: 8,
+    maxQuestionTextLength: 4000,
+    maxQuestionHeaderLength: 100,
+    maxOptions: 16,
+    maxOptionLabelLength: 200,
+    maxOptionDescriptionLength: 4000,
+    maxWrittenLength: 10000,
+    maxAgents: 64,
+    maxAgentTextLength: 1024,
+    maxOfferedModes: 64,
+    maxMessageLength: 100000,
+    maxRequestIdLength: 64,
+  });
   expect(exported.sessionStates).toEqual([...sessionStates]);
   expect(Object.keys(exported.messages).sort()).toEqual(Object.keys(messageExamples).sort());
   expect(Object.keys(exported.methods).sort()).toEqual(Object.keys(methodExamples).sort());

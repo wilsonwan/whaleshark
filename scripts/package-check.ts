@@ -24,6 +24,7 @@ export function checkArchive(files: string[]) {
     "/dist",
     "/dist/main.cjs",
     "/dist/preload.cjs",
+    "/dist/askpass.cjs",
     "/web",
     "/web/index.html",
     "/web/assets",

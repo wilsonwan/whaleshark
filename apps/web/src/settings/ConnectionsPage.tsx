@@ -115,7 +115,13 @@ function MachineRow({
           )
         ) : null}
         {(entry ? row.active && tryAgainStates.has(state.state) : state.state !== "connected") ? (
-          <Button onClick={onTryAgain}>Try again</Button>
+          state.state === "needs-person" ? (
+            <Button variant="primary" onClick={onTryAgain}>
+              Connect
+            </Button>
+          ) : (
+            <Button onClick={onTryAgain}>Try again</Button>
+          )
         ) : null}
         {entry ? (
           <>

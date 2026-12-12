@@ -32,12 +32,16 @@ test("only the built desktop and web app belong in the archive", () => {
     "/dist",
     "/dist/main.cjs",
     "/dist/preload.cjs",
+    "/dist/askpass.cjs",
     "/web",
     "/web/index.html",
     "/web/assets",
     "/web/assets/index.js",
   ];
   checkArchive(files);
+  expect(() => checkArchive(files.filter((file) => file !== "/dist/askpass.cjs"))).toThrow(
+    /askpass/,
+  );
   expect(() => checkArchive(files.slice(1))).toThrow();
   expect(() => checkArchive([...files, "/node_modules"])).toThrow();
 });

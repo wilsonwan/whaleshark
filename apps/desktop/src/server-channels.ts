@@ -39,3 +39,10 @@ export interface Startup {
 }
 
 export const startupSwitch = "--whaleshark-startup=";
+
+export const promptChannels = {
+  changed: "prompts:changed",
+  answer: "prompts:answer",
+  cancel: "prompts:cancel",
+  open: "prompts:open",
+} as const;

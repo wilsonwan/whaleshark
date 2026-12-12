@@ -1,0 +1,346 @@
+package io.github.wilsonwan.whaleshark.sessions
+
+import io.github.wilsonwan.whaleshark.connection.BackOff
+import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.protocol.Cursor
+import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
+import io.github.wilsonwan.whaleshark.protocol.Event
+import io.github.wilsonwan.whaleshark.protocol.TimelineChange
+import io.github.wilsonwan.whaleshark.protocol.TimelineItem
+import io.github.wilsonwan.whaleshark.protocol.TimelineSubscription
+import io.github.wilsonwan.whaleshark.protocol.encodedBytes
+import io.github.wilsonwan.whaleshark.protocol.fetchTimeline
+import io.github.wilsonwan.whaleshark.protocol.readTimelineChange
+import io.github.wilsonwan.whaleshark.protocol.subscribeTimeline
+import io.github.wilsonwan.whaleshark.protocol.unsubscribeTimeline
+import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
+import io.github.wilsonwan.whaleshark.sessions.SessionResult.Success
+import java.util.Collections
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private const val MAX_OPEN = 4
+private const val MAX_ITEMS = 1000
+private const val MAX_EVENTS = 1000
+private const val MAX_BYTES = 16 * 1024 * 1024
+
+data class TimelineSnapshot(
+    val items: List<TimelineItem> = emptyList(),
+    val older: Boolean = false,
+    val current: Boolean = false,
+    val detached: Boolean = false,
+    val failure: String? = null,
+    val cursor: Cursor? = null,
+)
+
+internal class Timelines(
+    val client: SessionClient,
+    val scope: CoroutineScope,
+    val dispatcher: CoroutineDispatcher,
+    private val random: () -> Double,
+) {
+    private val stores = linkedMapOf<String, TimelineStore>()
+
+    private class Release(val source: MachineState.Connected, val job: Job)
+
+    private val releases = mutableMapOf<String, Release>()
+
+    init {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            client.link.events.collect { event ->
+                if (event.name == "timeline.changed") {
+                    val change = readTimelineChange(event.data)
+                    stores[change.session]?.receive(change, event)
+                }
+            }
+        }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                client.link.state.collect { stores.values.forEach { it.connect(client.online) } }
+            } finally {
+                stores.values.toList().forEach { it.dispose() }
+            }
+        }
+    }
+
+    fun open(session: String): TimelineStore {
+        scope.ensureActive()
+        val store = stores.remove(session) ?: TimelineStore(session, this, BackOff(random))
+        if (stores.size == MAX_OPEN) stores.values.first().dispose()
+        stores[session] = store
+        store.connect(client.online)
+        return store
+    }
+
+    fun cancelRelease(session: String): MachineState.Connected? {
+        val release = releases.remove(session) ?: return null
+        release.job.cancel()
+        return release.source
+    }
+
+    fun release(session: String, source: MachineState.Connected) {
+        cancelRelease(session)
+        val release =
+            CoroutineScope(dispatcher).launch(start = CoroutineStart.LAZY) {
+                try {
+                    client.call(unsubscribeTimeline(session), waitForSlotOn = source)
+                } finally {
+                    if (releases[session]?.job === coroutineContext.job) releases.remove(session)
+                }
+            }
+        releases[session] = Release(source, release)
+        release.start()
+    }
+
+    fun remove(store: TimelineStore) = stores.remove(store.session, store)
+
+    fun current(session: String) =
+        stores[session]?.snapshot?.value?.takeIf { it.current && client.online != null }
+}
+
+class TimelineStore
+internal constructor(
+    val session: String,
+    private val owner: Timelines,
+    private val backOff: BackOff,
+) {
+    private enum class Mode {
+        FOLLOWING,
+        DETACHED,
+        STOPPED,
+        CLOSED,
+    }
+
+    private val client = owner.client
+    private val mutable = MutableStateFlow(TimelineSnapshot())
+    val snapshot = mutable.asStateFlow()
+    private var mode = Mode.FOLLOWING
+    private var connection: MachineState.Connected? = null
+    private var subscription: Job? = null
+    private var page: Job? = null
+    private var subscribed = false
+    private var awaitingReply = false
+    private var pageBoundary: Long? = null
+    private val held = mutableListOf<TimelineChange>()
+    private var heldBytes = 0
+    private var overflow = false
+
+    internal fun connect(next: MachineState.Connected?) {
+        if (connection === next || mode == Mode.CLOSED) return
+        cancelWork()
+        connection = next
+        subscribed = false
+        mutable.value = mutable.value.copy(current = false)
+        if (next != null && mode == Mode.FOLLOWING) subscribe()
+    }
+
+    private fun clearEvents() {
+        held.clear()
+        heldBytes = 0
+        overflow = false
+    }
+
+    private fun cancelSubscription() {
+        subscription?.cancel()
+        subscription = null
+        awaitingReply = false
+        clearEvents()
+    }
+
+    private fun cancelWork() {
+        cancelSubscription()
+        page?.cancel()
+        page = null
+    }
+
+    private fun subscribe() {
+        if (subscription != null) return
+        if (owner.cancelRelease(session) === connection) subscribed = true
+        mutable.value = mutable.value.copy(current = false)
+        subscription =
+            owner.scope.launch(start = CoroutineStart.LAZY) {
+                while (isActive && connection === client.online && connection != null) {
+                    clearEvents()
+                    awaitingReply = true
+                    val reply = client.call(subscribeTimeline(session, mutable.value.cursor))
+                    if (!isActive || connection !== client.online) return@launch
+                    awaitingReply = false
+                    when (reply) {
+                        is Failure -> {
+                            clearEvents()
+                            mutable.value = mutable.value.copy(failure = reply.message)
+                            if (
+                                reply.code == ErrorCodes.NOT_FOUND ||
+                                    reply.code == ErrorCodes.TOO_MANY_SUBSCRIPTIONS
+                            ) {
+                                mode = Mode.STOPPED
+                                page?.cancel()
+                                return@launch
+                            }
+                            delay(backOff.nextWait())
+                        }
+                        is Success -> {
+                            subscribed = true
+                            backOff.reset()
+                            applyReply(reply.value)
+                            if (!isActive) return@launch
+                            val caughtUp = !overflow && held.all { applyChange(it) && isActive }
+                            clearEvents()
+                            if (caughtUp) {
+                                mutable.value = mutable.value.copy(current = true, failure = null)
+                                subscription = null
+                                return@launch
+                            }
+                        }
+                    }
+                }
+            }
+        subscription?.start()
+    }
+
+    private fun applyReply(reply: TimelineSubscription) {
+        if (reply.reset) {
+            page?.cancel()
+            page = null
+            pageBoundary = reply.items.firstOrNull()?.seq
+        }
+        val base = if (reply.reset) TimelineSnapshot(older = reply.older) else mutable.value
+        merge(reply.items, Cursor(reply.epoch, reply.seq), base)
+    }
+
+    internal fun receive(change: TimelineChange, event: Event) {
+        if (
+            mode != Mode.FOLLOWING || connection == null || connection !== client.online || overflow
+        )
+            return
+        if (subscription != null) {
+            val bytes = event.encodedBytes
+            if (held.size >= MAX_EVENTS || heldBytes + bytes > MAX_BYTES) {
+                clearEvents()
+                overflow = true
+            } else {
+                held += change
+                heldBytes += bytes
+            }
+        } else if (!applyChange(change)) subscribe()
+    }
+
+    private fun applyChange(change: TimelineChange): Boolean {
+        val cursor = mutable.value.cursor ?: return false
+        if (change.epoch != cursor.epoch) return false
+        if (change.seq <= cursor.seq) return true
+        if (change.previous != cursor.seq) return false
+        merge(change.items, Cursor(change.epoch, change.seq))
+        return true
+    }
+
+    private fun merge(
+        incoming: List<TimelineItem>,
+        cursor: Cursor,
+        previous: TimelineSnapshot = mutable.value,
+        olderPage: Boolean? = null,
+    ) {
+        val byId = previous.items.associateByTo(HashMap()) { it.id }
+        for (item in incoming) {
+            val old = byId[item.id]
+            if (old == null || item.rev > old.rev) byId[item.id] = item
+        }
+        val sorted = byId.values.sortedBy { it.seq }
+        var bytes = sorted.sumOf { it.encodedBytes.toLong() }
+        var start = 0
+        var end = sorted.size
+        while (end - start > MAX_ITEMS || bytes > MAX_BYTES) {
+            val removed = if (olderPage == null && page == null) sorted[start++] else sorted[--end]
+            bytes -= removed.encodedBytes
+        }
+        val items = Collections.unmodifiableList(ArrayList(sorted.subList(start, end)))
+        val first = items.firstOrNull()?.seq
+        val boundary = pageBoundary
+        pageBoundary =
+            when {
+                olderPage != null -> incoming.firstOrNull()?.seq
+                boundary == null -> first
+                start > 0 && first != null && first > boundary -> first
+                else -> boundary
+            }
+        val detach = end < sorted.size
+        if (detach && mode == Mode.FOLLOWING) {
+            mode = Mode.DETACHED
+            unsubscribe()
+            cancelSubscription()
+        }
+        mutable.value =
+            previous.copy(
+                items = items,
+                cursor = cursor,
+                older = start > 0 || (olderPage ?: previous.older),
+                current = previous.current && !detach,
+                detached = mode == Mode.DETACHED,
+                failure = null,
+            )
+    }
+
+    suspend fun loadOlder(): Unit =
+        withContext(owner.dispatcher) {
+            val state = mutable.value
+            val boundary = pageBoundary ?: return@withContext
+            if (!state.older || page != null || !state.current && mode != Mode.DETACHED)
+                return@withContext
+            val source = client.online ?: return@withContext
+            if (source !== connection || state.cursor?.epoch != client.link.directory.cursor?.epoch)
+                return@withContext
+            page =
+                owner.scope.launch(start = CoroutineStart.LAZY) {
+                    val result = client.call(fetchTimeline(session, boundary))
+                    if (!isActive || source !== client.online) return@launch
+                    page = null
+                    when (result) {
+                        is Failure -> mutable.value = mutable.value.copy(failure = result.message)
+                        is Success -> {
+                            merge(
+                                result.value.items,
+                                checkNotNull(mutable.value.cursor),
+                                olderPage = result.value.older,
+                            )
+                        }
+                    }
+                }
+            page?.start()
+        }
+
+    suspend fun returnToLatest() =
+        withContext(owner.dispatcher) {
+            if (mode != Mode.DETACHED) return@withContext
+            cancelWork()
+            mode = Mode.FOLLOWING
+            mutable.value = mutable.value.copy(cursor = null, detached = false)
+            if (connection != null && connection === client.online) subscribe()
+        }
+
+    private fun unsubscribe() {
+        val source = connection
+        if (source != null && source === client.online && (subscribed || awaitingReply))
+            owner.release(session, source)
+        subscribed = false
+    }
+
+    internal fun dispose() {
+        if (!owner.remove(this)) return
+        mode = Mode.CLOSED
+        unsubscribe()
+        cancelWork()
+        mutable.value = TimelineSnapshot()
+    }
+
+    suspend fun close() = withContext(owner.dispatcher) { dispose() }
+}

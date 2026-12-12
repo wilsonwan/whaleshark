@@ -36,7 +36,7 @@ export async function buildImage(version: string) {
       join(projectDir, "package.json"),
       JSON.stringify({ name, productName, main, version, desktopName: "whaleshark.desktop" }),
     );
-    for (const file of ["dist/main.cjs", "dist/preload.cjs"])
+    for (const file of ["dist/main.cjs", "dist/preload.cjs", "dist/askpass.cjs"])
       cpSync(join(appDir, file), join(projectDir, file));
     cpSync(join(checkoutRoot, "apps/web/dist"), join(projectDir, "web"), { recursive: true });
     await builder.build({
