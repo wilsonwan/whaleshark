@@ -26,6 +26,17 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
+internal val exampleItems by lazy {
+    val source =
+        checkNotNull(FakeMachine::class.java.getResourceAsStream("/protocol-examples.json"))
+            .bufferedReader()
+            .use { it.readText() }
+    Json.parseToJsonElement(source).jsonObject.getValue("items").jsonArray
+}
+
+internal fun example(seq: Int) =
+    exampleItems.first { it.jsonObject.getValue("seq").jsonPrimitive.int == seq }.jsonObject
+
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(application = ScriptedApp::class, qualifiers = "w400dp-h900dp")
@@ -42,11 +53,7 @@ class ConversationTest {
     }
 
     private val examples by lazy {
-        val source =
-            checkNotNull(javaClass.getResourceAsStream("/protocol-examples.json"))
-                .bufferedReader()
-                .use { it.readText() }
-        val rows = Json.parseToJsonElement(source).jsonObject.getValue("items").jsonArray
+        val rows = exampleItems
         readTimelineChange(
                 buildJsonObject {
                     put("session", "s")

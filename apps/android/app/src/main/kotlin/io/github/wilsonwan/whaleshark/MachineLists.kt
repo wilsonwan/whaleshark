@@ -320,7 +320,11 @@ private fun SessionItem(row: SessionRow, now: Long, selected: Boolean, open: (St
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
-                row.project,
+                remember(row.background, row.project) {
+                    row.background?.let(::revealHidden)
+                        ?: androidx.compose.ui.text.AnnotatedString(row.project)
+                },
+                inlineContent = marks,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyMedium,

@@ -7,19 +7,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
+import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
-private fun String.modeName() =
+internal fun String.modeName() =
     when (this) {
         "ask" -> "Ask for everything"
         "accept-edits" -> "Accept edits"
@@ -56,48 +58,101 @@ internal fun ConversationDetails(
         Header(row?.title ?: "Session", back)
         Column(Modifier.padding(horizontal = 16.dp)) {
             if (row != null) {
+                row.session.hold?.let {
+                    val time =
+                        android.text.format.DateFormat.getTimeFormat(LocalContext.current)
+                            .format(java.util.Date(it.until))
+                    Revealed("${row.background} until $time")
+                }
                 Text(row.project, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(row.status.words, color = LocalWhalesharkColors.current[row.status.color])
             }
             if (!connected) Text("Not up to date")
         }
-        val store = sessions?.timeline?.collectAsState()?.value?.takeIf { it.session == id }
         BoxWithConstraints(Modifier.weight(1f)) {
-            val limit = if (store != null) maxHeight * 0.4f else maxHeight
+            val controls =
+                sessions?.composer?.takeIf { it.id == id && it.epoch == directory.cursor?.epoch }
+            val connection =
+                (sessions?.link?.state?.collectAsState()?.value as? MachineState.Connected)
+                    ?.takeIf { connected }
+            val paneHeight = maxHeight
             Column {
-                Column(
-                    Modifier.heightIn(max = limit)
-                        .verticalScroll(rememberScrollState())
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (row == null) {
-                        if (directory.cursor != null) Text("This session is no longer on $machine.")
-                    } else {
+                ConversationHistory(row, directory, id, machine, connected, sessions)
+                if (row != null && controls != null)
+                    key(controls) {
                         val session = row.session
-                        row.folder?.let {
-                            Text("Folder", style = MaterialTheme.typography.labelMedium)
-                            Folder(it)
+                        if (session.state == SessionState.NEEDS_YOU) {
+                            val request = controls.request?.takeIf { it.summary == session.request }
+                            if (session.request == null || request != null)
+                                key(request) {
+                                    RequestPanel(
+                                        request,
+                                        connection,
+                                        Modifier.heightIn(max = paneHeight * 0.45f),
+                                    )
+                                }
                         }
-                        val date =
-                            DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM)
-                                .withZone(ZoneId.systemDefault())
-                        Text("Created: ${date.format(Instant.ofEpochMilli(session.created))}")
-                        Text(
-                            "Last activity: ${date.format(Instant.ofEpochMilli(session.lastActivity))}"
+                        Composer(
+                            controls,
+                            session,
+                            machine,
+                            connection,
+                            Modifier.heightIn(max = paneHeight * 0.4f),
                         )
-                        session.mode?.let { Text("Permission mode: ${it.modeName()}") }
                     }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.ConversationHistory(
+    row: SessionRow?,
+    directory: DirectorySnapshot,
+    id: String,
+    machine: String,
+    connected: Boolean,
+    sessions: MachineSessions?,
+) {
+    val store = sessions?.timeline?.collectAsState()?.value?.takeIf { it.session == id }
+    BoxWithConstraints(Modifier.weight(1f)) {
+        val limit = if (store != null) maxHeight * 0.4f else maxHeight
+        Column {
+            Column(
+                Modifier.heightIn(max = limit).verticalScroll(rememberScrollState()).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (row == null) {
+                    if (directory.cursor != null) Text("This session is no longer on $machine.")
+                } else {
+                    val session = row.session
+                    row.folder?.let {
+                        Text("Folder", style = MaterialTheme.typography.labelMedium)
+                        Folder(it)
+                    }
+                    val date =
+                        DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM)
+                            .withZone(ZoneId.systemDefault())
+                    Text("Created: ${date.format(Instant.ofEpochMilli(session.created))}")
+                    Text(
+                        "Last activity: ${date.format(Instant.ofEpochMilli(session.lastActivity))}"
+                    )
+                    session.mode?.let { Text("Permission mode: ${it.modeName()}") }
                 }
-                if (row != null && sessions != null) {
-                    if (store != null)
-                        key(store) {
-                            Conversation(store, row.session, connected, directory.cursor?.epoch) {
-                                sessions.reopen(store)
-                            }
+            }
+            if (row != null && sessions != null) {
+                if (store != null)
+                    key(store) {
+                        Conversation(
+                            store,
+                            row.session,
+                            connected,
+                            directory.cursor?.epoch,
+                        ) {
+                            sessions.reopen(store)
                         }
-                    else if (connected) LoadingPage()
-                }
+                    }
+                else if (connected) LoadingPage()
             }
         }
     }

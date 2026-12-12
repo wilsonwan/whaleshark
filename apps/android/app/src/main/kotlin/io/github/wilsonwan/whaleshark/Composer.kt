@@ -1,0 +1,188 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.SessionResult
+
+@Composable
+internal fun MessageLine(message: String) {
+    Text(
+        message,
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.error,
+    )
+}
+
+@Composable
+internal fun DraftField(
+    draft: Draft,
+    label: String,
+    tag: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    placeholder: String? = null,
+    onChange: (String) -> Unit,
+) {
+    CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
+        OutlinedTextField(
+            value = draft.text,
+            onValueChange = onChange,
+            enabled = enabled,
+            modifier = modifier.testTag(tag),
+            label = { Text(label) },
+            placeholder = placeholder?.let { { Text(it) } },
+            maxLines = 8,
+            isError = draft.attempted != null,
+        )
+    }
+}
+
+@Composable
+internal fun PermissionControl(
+    mode: String,
+    offers: List<OfferedMode>,
+    busy: Boolean,
+    choose: (PermissionMode) -> Unit,
+) {
+    if (offers.isEmpty()) return
+    var open by remember(offers, busy) { mutableStateOf(false) }
+    Box {
+        TextButton(
+            onClick = { open = true },
+            enabled = !busy,
+            modifier =
+                Modifier.heightIn(min = 48.dp).testTag("permission-mode").semantics {
+                    contentDescription = "Permission mode"
+                    stateDescription = mode.modeName()
+                },
+        ) {
+            Text("Permission mode · ${mode.modeName()}")
+            if (busy) CircularProgressIndicator(Modifier.size(18.dp))
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            for (offer in offers) {
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(offer.mode.wire.modeName())
+                            if (offer.enforcedBy == ModeEnforcer.AGENT)
+                                Text(
+                                    "The agent enforces this mode.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                        }
+                    },
+                    onClick = {
+                        open = false
+                        choose(offer.mode)
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("mode-${offer.mode.wire}"),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun Composer(
+    controls: ComposerState,
+    session: EntityData.Session,
+    name: String,
+    connection: Connected?,
+    modifier: Modifier,
+) {
+    val draft = controls.draft
+    val hold = session.hold
+    var confirm by remember(controls, hold, connection, session.running) { mutableStateOf(false) }
+    val offline = if (connection == null) "Not connected to $name." else null
+    val warning = draft.warning("Messages", ProtocolLimits.MAX_MESSAGE_LENGTH)
+    val sending = controls.busy(Operation.SEND)
+    val stopping = controls.busy(Operation.STOP)
+    Column(
+        modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            DraftField(
+                draft,
+                "Message",
+                "message",
+                Modifier.weight(1f),
+                placeholder = "Message the agent",
+            ) {
+                controls.draft = draft.edit(it, ProtocolLimits.MAX_MESSAGE_LENGTH)
+            }
+            if (session.running) {
+                Action("Stop", "stop", connection != null && !stopping) {
+                    if (connection != null) {
+                        if (hold != null) confirm = true else controls.stop(connection, null)
+                    }
+                }
+            } else {
+                val disabled =
+                    when {
+                        offline != null -> offline
+                        sending -> "Sending the message."
+                        warning != null -> warning
+                        !draft.sendable -> "Enter a message."
+                        else -> null
+                    }
+                Button(
+                    onClick = { if (connection != null) controls.send(connection, draft) },
+                    enabled = disabled == null,
+                    modifier =
+                        Modifier.heightIn(min = 48.dp).testTag("send").semantics {
+                            if (disabled != null) stateDescription = disabled
+                        },
+                ) {
+                    Text("Send")
+                }
+            }
+        }
+        if (sending || stopping) LinearProgressIndicator(Modifier.fillMaxWidth())
+        warning?.let { MessageLine(it) }
+        offline?.let { MessageLine(it) }
+        controls.failure?.let { MessageLine(it) }
+        if (connection != null) {
+            val agents = controls.machine.agents
+            when (val result = agents.current(connection)) {
+                is SessionResult.Failure ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { MessageLine(result.message) }
+                        Action("Try again", "retry-agents") { agents.refresh(connection) }
+                    }
+                is SessionResult.Success -> {
+                    val agent = result.value.find { it.id == session.agent }
+                    val mode = session.mode
+                    if (agent != null && mode != null)
+                        key(connection, agent.id) {
+                            PermissionControl(mode, agent.offers(), controls.busy(Operation.MODE)) {
+                                controls.switch(connection, it)
+                            }
+                        }
+                }
+                null -> Unit
+            }
+            if (confirm && hold != null)
+                Confirm(
+                    "Stop the background work? The hold ends, and when no turn is running the agent's process ends, and with it what the agent started in the background.",
+                    "Stop",
+                    { confirm = false },
+                ) {
+                    confirm = false
+                    controls.stop(connection, hold)
+                }
+        }
+    }
+}
