@@ -40,6 +40,7 @@ export interface SpeechEngine {
   describe(): Promise<EngineSystem>;
   /** Loads a model and the voice detection file, replacing a model loaded before. */
   load(model: ModelPaths, device: EngineDevice): Promise<LoadedModel>;
+  loadVoiceDetection(path: string): Promise<void>;
   /**
    * The speech probability, 0 to 1, of each 512-sample frame the samples complete. The frame
    * position carries over from the call before, until `resetVoice`.

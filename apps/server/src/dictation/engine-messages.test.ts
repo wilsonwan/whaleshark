@@ -26,6 +26,7 @@ describe("messages from the child", () => {
       ["load", loaded],
       ["detectVoice", probs],
       ["resetVoice", undefined],
+      ["loadVoiceDetection", undefined],
       ["transcribe", "text"],
       ["startPreview", undefined],
       ["feedPreview", preview],

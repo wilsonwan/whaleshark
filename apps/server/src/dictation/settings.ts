@@ -1,10 +1,15 @@
 import {
+  cloudModelSchema,
+  cloudProviders,
+  dictationProviderSchema,
+  type CloudProvider,
   dictationDevices,
   maxEngineMessageLength,
   type DictationDevice,
 } from "@whaleshark/protocol";
 import { rmSync } from "node:fs";
 import { osReason } from "../exit.ts";
+import { parseAddress } from "./cloud-address.ts";
 import { readJsonFile, writeJsonFile } from "./json-file.ts";
 import { messageText } from "./message-text.ts";
 import type { ModelList } from "./models.ts";
@@ -12,6 +17,10 @@ import type { ModelList } from "./models.ts";
 export interface DictationSettings {
   model: string;
   device: DictationDevice;
+  provider: "local" | CloudProvider;
+  cloudModels: Partial<Record<CloudProvider, string>>;
+  customAddress: string | null;
+  cloudFallback: boolean;
 }
 
 export interface GpuFailure {
@@ -25,7 +34,14 @@ export interface GpuFailure {
 const maxRecordTextLength = 200;
 
 export function defaultSettings(list: ModelList): DictationSettings {
-  return { model: list.models[0]?.id ?? "", device: "auto" };
+  return {
+    model: list.models[0]?.id ?? "",
+    device: "auto",
+    provider: "local",
+    cloudModels: {},
+    customAddress: null,
+    cloudFallback: false,
+  };
 }
 
 /**
@@ -51,7 +67,31 @@ export function readSettings(
       `The dictation settings in ${path} hold a value this server does not know, so its default is used`,
     );
   }
-  return { model: model ?? defaults.model, device: device ?? defaults.device };
+  const provider = dictationProviderSchema.safeParse(value.provider);
+  const cloudModels: DictationSettings["cloudModels"] = {};
+  if (value.cloudModels && typeof value.cloudModels === "object") {
+    for (const id of cloudProviders) {
+      const parsed = cloudModelSchema.safeParse((value.cloudModels as Record<string, unknown>)[id]);
+      if (parsed.success) cloudModels[id] = parsed.data;
+    }
+  }
+  let customAddress = null;
+  if (typeof value.customAddress === "string") {
+    try {
+      parseAddress(value.customAddress);
+      customAddress = value.customAddress;
+    } catch {
+      log("Ignoring an invalid custom dictation address");
+    }
+  }
+  return {
+    model: model ?? defaults.model,
+    device: device ?? defaults.device,
+    provider: provider.success ? provider.data : "local",
+    cloudModels,
+    customAddress,
+    cloudFallback: value.cloudFallback === true,
+  };
 }
 
 export function writeSettings(path: string, settings: DictationSettings): void {

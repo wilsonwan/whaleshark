@@ -13,6 +13,7 @@ import type {
 export interface EngineBackend {
   readonly system: EngineSystem;
   load(model: ModelPaths, device: EngineDevice): Promise<LoadedModel>;
+  loadVoiceDetection(path: string): Promise<void>;
   detectVoice(pcm: Int16Array): Promise<Float32Array>;
   resetVoice(): Promise<void>;
   transcribe(pcm: Int16Array, wordList: readonly string[]): Promise<string>;
