@@ -4,12 +4,19 @@ import { AskpassServer } from "./ssh/askpass-server";
 import { entry, helper, temporaryFolder } from "./ssh/test-support";
 import {
   installSetupBridge,
+  installPairingBridge,
   installPromptsBridge,
   installMachinesBridge,
   installServerBridge,
   type ServerIpc,
 } from "./server-bridge";
-import { setupChannels, promptChannels, machinesChannels, serverChannels } from "./server-channels";
+import {
+  pairingChannels,
+  setupChannels,
+  promptChannels,
+  machinesChannels,
+  serverChannels,
+} from "./server-channels";
 import type { PageSink } from "./server-connection";
 import type { Machines } from "./ssh/machines";
 
@@ -354,4 +361,55 @@ test("only the main frame can change a machine or receive progress", async () =>
   expect(send(setupChannels.action, own, ...args)).toBeUndefined();
   expect(send(serverChannels.install, own, entry.id)).toBeUndefined();
   expect(install).not.toHaveBeenCalled();
+});
+
+test("pairing is local to the main frame and limits read starts across cancellation", async () => {
+  vi.useFakeTimers();
+  try {
+    const { send, ipc, window, own } = setup();
+    const events = new EventEmitter();
+    const webContents = Object.assign(window.webContents, { on: events.on.bind(events) });
+    const log = vi.fn();
+    const read = vi.fn(async (_port: number, _signal: AbortSignal) => ({
+      kind: "code" as const,
+      name: "studio",
+      text: "private",
+      omitted: [],
+      addresses: [{ address: "10.1.2.3", type: "ssh-rsa", fingerprint: "key", tailnet: false }],
+    }));
+    installPairingBridge(ipc, { ...window, webContents }, log, read);
+    const other = { ...own, senderFrame: {} };
+    const { read: channel, cancel } = pairingChannels;
+    for (const port of [0, -1, 1.5, 65536, "22", null])
+      expect(await send(channel, own, port)).toBeUndefined();
+    await send(channel, other, 22);
+    await send(channel, own, 22, "remote");
+    expect(read).not.toHaveBeenCalled();
+    expect(await send(channel, own, 22)).toMatchObject({ kind: "code" });
+    expect(log.mock.calls).toEqual([["Pairing: code, 1 addresses"]]);
+    const delayed = send(channel, own, 2222);
+    send(cancel, other);
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(read).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await delayed).toMatchObject({ kind: "code" });
+    expect(read.mock.calls[1]![0]).toBe(2222);
+    const pending = send(channel, own, 23);
+    send(cancel, own);
+    expect(await pending).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(read).toHaveBeenCalledTimes(2);
+    for (const action of ["cancel", "did-navigate", "render-process-gone", "destroyed"]) {
+      const response = send(channel, own, 22);
+      const signal = read.mock.calls.at(-1)![1];
+      expect(signal.aborted).toBe(false);
+      if (action === "cancel") send(cancel, own);
+      else events.emit(action);
+      expect(signal.aborted).toBe(true);
+      expect(await response).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(5000);
+    }
+  } finally {
+    vi.useRealTimers();
+  }
 });

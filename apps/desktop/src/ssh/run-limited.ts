@@ -9,10 +9,12 @@ export type LimitedRun =
 
 export interface LimitedRunOptions {
   timeoutMs: number;
-  /** Counts standard output and standard error together. */
+  /** Counts standard output and standard error together unless stderr is ignored. */
   maxBytes: number;
   env: NodeJS.ProcessEnv;
   spawn?: Spawn;
+  signal?: AbortSignal;
+  stdoutOnly?: boolean;
 }
 
 export function runLimited(
@@ -21,11 +23,12 @@ export function runLimited(
   options: LimitedRunOptions,
 ): Promise<LimitedRun> {
   return new Promise((resolve) => {
+    if (options.signal?.aborted) return resolve({ kind: "failed" });
     let child: ChildProcess;
     try {
       child = (options.spawn ?? nodeSpawn)(command, [...args], {
         detached: true,
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: ["ignore", "pipe", options.stdoutOnly ? "ignore" : "pipe"],
         env: options.env,
       });
     } catch {
@@ -39,6 +42,7 @@ export function runLimited(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      options.signal?.removeEventListener("abort", abort);
       resolve(result);
     };
     const stop = () => {
@@ -51,17 +55,19 @@ export function runLimited(
       const room = options.maxBytes - bytes;
       if (room > 0) chunks.push(chunk.length > room ? chunk.subarray(0, room) : chunk);
       bytes += chunk.length;
-      if (bytes >= options.maxBytes) {
+      if (bytes > options.maxBytes || (!options.stdoutOnly && bytes === options.maxBytes)) {
         stop();
         finish({ kind: "done", output: Buffer.concat(chunks).toString("utf8"), exitCode: null });
       }
     };
-    const timer = setTimeout(() => {
-      stop();
+    const abort = () => {
       finish({ kind: "failed" });
-    }, options.timeoutMs);
+      stop();
+    };
+    const timer = setTimeout(abort, options.timeoutMs);
+    options.signal?.addEventListener("abort", abort);
     child.stdout?.on("data", take);
-    child.stderr?.on("data", take);
+    if (!options.stdoutOnly) child.stderr?.on("data", take);
     child.once("error", (error: NodeJS.ErrnoException) => {
       finish(error.code === "ENOENT" ? { kind: "missing" } : { kind: "failed" });
     });

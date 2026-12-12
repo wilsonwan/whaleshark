@@ -10,6 +10,7 @@ import { dataDirFromArgs, displayPath, socketPathFor } from "./data-dir";
 import { windowOpenHandler } from "./links";
 import {
   installSetupBridge,
+  installPairingBridge,
   installMachinesBridge,
   installPromptsBridge,
   installServerBridge,
@@ -110,6 +111,7 @@ function fail(reason: unknown) {
 async function openWindow() {
   await prepared;
   const workArea = screen.getPrimaryDisplay().workAreaSize;
+  const pairing = process.platform === "linux";
   const window = new BrowserWindow(
     windowOptions(join(__dirname, "preload.cjs"), smoke, workArea, {
       instance:
@@ -117,12 +119,14 @@ async function openWindow() {
       app: { version: app.getVersion() },
       carriedServer: carried && { version: carried.version },
       packaged: app.isPackaged,
+      pairing,
     }),
   );
   window.on("page-title-updated", (event) => event.preventDefault());
   installWindowControls(ipcMain, window);
   installServerBridge(ipcMain, window, registry.server, install && (() => setup.localInstall()));
   installSetupBridge(ipcMain, window, setup);
+  if (pairing) installPairingBridge(ipcMain, window, log);
   installMachinesBridge(ipcMain, window, registry.machines);
   installPromptsBridge(ipcMain, window, prompts, (address) => shell.openExternal(address));
   window.webContents.setWindowOpenHandler(windowOpenHandler((url) => shell.openExternal(url)));

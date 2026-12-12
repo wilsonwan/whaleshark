@@ -36,6 +36,7 @@ export interface Startup {
   app: { version: string };
   carriedServer?: { version: string };
   packaged: boolean;
+  pairing?: boolean;
 }
 
 export const startupSwitch = "--whaleshark-startup=";
@@ -52,3 +53,5 @@ export const setupChannels = {
   action: "setup:action",
   progress: "setup:progress",
 } as const;
+
+export const pairingChannels = { read: "pairing:read", cancel: "pairing:cancel" } as const;

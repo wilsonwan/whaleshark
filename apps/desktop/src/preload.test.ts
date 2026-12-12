@@ -2,6 +2,7 @@ import { maxFileBytes } from "@whaleshark/protocol";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import {
   setupChannels,
+  pairingChannels,
   machinesChannels,
   promptChannels,
   serverChannels,
@@ -195,4 +196,20 @@ test("setup keeps the named machine, arguments and a removable progress listener
   expect(listener).toHaveBeenCalledExactlyOnceWith(event);
   stop();
   expect(ipcRenderer.off).toHaveBeenCalledWith(setupChannels.progress, forward);
+});
+
+test("only a pairing-capable desktop exposes read and cancel", async () => {
+  expect(exposed.pairing).toBeUndefined();
+  process.argv.push(startupSwitch + JSON.stringify({ pairing: true }));
+  try {
+    vi.resetModules();
+    await import("./preload");
+    expect(await exposed.pairing!.read!(2222)).toBe("answer");
+    exposed.pairing!.cancel!();
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith(pairingChannels.read, 2222);
+    expect(ipcRenderer.send).toHaveBeenCalledWith(pairingChannels.cancel);
+  } finally {
+    process.argv.pop();
+    delete exposed.pairing;
+  }
 });

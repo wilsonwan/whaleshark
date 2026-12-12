@@ -1,7 +1,15 @@
+import { validPort } from "./pairing/format";
+import { readPairing } from "./pairing/read";
 import type { AskpassServer, PromptPage } from "./ssh/askpass-server";
 import type { IpcMainEvent, IpcMainInvokeEvent } from "electron";
 import type { Setup } from "./setup/actions";
-import { setupChannels, machinesChannels, promptChannels, serverChannels } from "./server-channels";
+import {
+  pairingChannels,
+  setupChannels,
+  machinesChannels,
+  promptChannels,
+  serverChannels,
+} from "./server-channels";
 import type { ChosenServer, Machines } from "./ssh/machines";
 import { fromOwnPage, type ControlledWindow } from "./window-controls";
 
@@ -180,4 +188,61 @@ export function installSetupBridge(
     if (!window.isDestroyed() && !window.webContents.isDestroyed())
       window.webContents.send(setupChannels.progress, progress);
   };
+}
+
+export function installPairingBridge(
+  ipc: ServerIpc,
+  window: Pick<PromptWindow, "webContents" | "isDestroyed">,
+  log: (line: string) => void,
+  read = readPairing,
+) {
+  let current: AbortController | undefined;
+  let nextRead = 0;
+  const own = (event: Pick<IpcMainEvent, "sender" | "senderFrame">) =>
+    !window.isDestroyed() && fromOwnPage(window, event);
+  const cancel = () => {
+    current?.abort();
+    current = undefined;
+  };
+  const contents = window.webContents;
+  contents.on("did-navigate", cancel);
+  contents.on("render-process-gone", cancel);
+  contents.on("destroyed", cancel);
+  ipc.on(pairingChannels.cancel, (event, ...args) => {
+    if (own(event) && !args.length) cancel();
+  });
+  ipc.handle(pairingChannels.read, async (event, port, ...args) => {
+    if (!own(event) || args.length || !validPort(port)) return;
+    cancel();
+    current = new AbortController();
+    const { signal } = current;
+    try {
+      const wait = Math.ceil(nextRead - performance.now());
+      if (wait > 0)
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, wait);
+          signal.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(timer);
+              resolve();
+            },
+            { once: true },
+          );
+        });
+      if (signal.aborted) return;
+      nextRead = performance.now() + 5000;
+      const reply = await read(port, signal, process.env);
+      if (signal.aborted) return;
+      log(
+        `Pairing: ${reply.kind}, ${reply.kind === "code" ? reply.addresses.length : 0} addresses`,
+      );
+      return reply;
+    } catch {
+      if (!signal.aborted) log("Pairing: failed");
+      return;
+    } finally {
+      if (current?.signal === signal) current = undefined;
+    }
+  });
 }
