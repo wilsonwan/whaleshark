@@ -957,7 +957,7 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
       } finally {
         await finish();
       }
-      if (options.tools && toolsLog.dummy) {
+      if (options.tools && toolsLog.hasDummy) {
         const passed = await toolsLog.verify(dataDir).then(
           () => true,
           () => false,

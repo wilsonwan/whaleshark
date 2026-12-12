@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { CodexToolsLog, checkResume, checkSecretReply } from "./codex-tools-check.ts";
+import { quote } from "../apps/server/src/log.ts";
 import { untrustedText } from "../apps/server/src/codex.ts";
 import { expectedAnswer, judgeAccess, judgeApprovalStep } from "./codex-approvals-check.ts";
 import {
@@ -1584,6 +1585,29 @@ describe("the tools check", () => {
     log.push(value.slice(10));
     await expect(log.verify(root)).rejects.toThrow();
   });
+  test.each(["raw", "database", "output", "quoted"])(
+    "checks quoted disposable values in %s",
+    async (source) => {
+      const value = randomBytes(9).toString("hex") + '"\\🐋';
+      const log = new CodexToolsLog();
+      log.dummy = value;
+      const stored = source === "quoted" ? quote(value, Infinity) : JSON.stringify(value);
+      mkdirSync(join(root, "logs"));
+      writeFileSync(
+        join(root, "logs", "agents.log"),
+        source === "raw" || source === "quoted" ? stored : "",
+      );
+      writeFileSync(
+        join(root, "server.db"),
+        source === "database" ? "x".repeat(65534) + stored : "",
+      );
+      if (source === "output") {
+        log.push(stored.slice(0, 12));
+        log.push(stored.slice(12));
+      }
+      await expect(log.verify(root)).rejects.toThrow();
+    },
+  );
   test("a matching resume request without the matching reply is insufficient", () => {
     const entries = [
       { session: "s", fromAdapter: true, message: { id: 1, method: "thread/start", params: {} } },

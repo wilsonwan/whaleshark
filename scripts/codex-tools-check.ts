@@ -7,6 +7,7 @@ import {
   type ClientConnection,
   type TimelineItem,
 } from "../packages/protocol/src/index.ts";
+import { quote } from "../apps/server/src/log.ts";
 import { logsFolderName, rawLogFileName } from "../apps/server/src/raw-log.ts";
 import {
   defaultTiming,
@@ -25,35 +26,45 @@ function check(ok: unknown): asserts ok {
 
 export class CodexToolsLog extends ServerLog {
   resumed = false;
-  dummy?: string;
+  #forms: string[] = [];
   #tail = "";
   #leaked = false;
 
+  get hasDummy() {
+    return this.#forms.length > 0;
+  }
+
+  set dummy(value: string) {
+    this.#forms = [
+      ...new Set([value, JSON.stringify(value).slice(1, -1), quote(value, Infinity).slice(1, -1)]),
+    ];
+  }
+
   override push(chunk: string) {
-    if (this.dummy) {
+    if (this.#forms.length) {
       const current = this.#tail + chunk;
-      this.#leaked ||= current.includes(this.dummy);
-      this.#tail = current.slice(1 - this.dummy.length);
+      this.#leaked ||= this.#forms.some((form) => current.includes(form));
+      this.#tail = current.slice(1 - Math.max(...this.#forms.map((form) => form.length)));
     }
     super.push(chunk);
   }
 
   async verify(data: string) {
-    const value = this.dummy;
-    check(value && !this.#leaked);
+    check(this.#forms.length && !this.#leaked);
     const logs = join(data, logsFolderName);
     const files = [join(data, "server.db"), join(logs, rawLogFileName)];
     for (const name of await readdir(data))
       if (name.startsWith("server.db-")) files.push(join(data, name));
     for (const name of await readdir(logs))
       if (name.startsWith(rawLogFileName + ".")) files.push(join(logs, name));
-    const needle = Buffer.from(value).toString("latin1");
+    const needles = this.#forms.map((form) => Buffer.from(form).toString("latin1"));
+    const longest = Math.max(...needles.map((needle) => needle.length));
     for (const path of files) {
       let tail = "";
       for await (const chunk of createReadStream(path, { encoding: "latin1" })) {
         const text = tail + chunk;
-        check(!text.includes(needle));
-        tail = text.slice(1 - needle.length);
+        check(!needles.some((needle) => text.includes(needle)));
+        tail = text.slice(1 - longest);
       }
     }
   }
