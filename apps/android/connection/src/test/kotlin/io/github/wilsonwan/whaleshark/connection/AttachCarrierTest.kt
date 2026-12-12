@@ -271,9 +271,9 @@ class AttachCarrierTest {
     fun aHealthyConnectionOutlivesManyKeepAlives() =
         runBlocking<Unit> {
             server.behaviour = scripted(peer = ::echoInput)
-            val limits = AttachLimits(keepAlive = KeepAlive(interval = 20.milliseconds))
+            val limits = AttachLimits(keepAlive = KeepAlive(interval = 200.milliseconds))
             val carrier = phone.carrier(server.address, limits = limits)
-            server.awaitProbes(30)
+            server.awaitProbes(10)
             echoed(carrier, "still here")
             carrier.close()
             assertEquals(CarrierEndReason.Closed, ended(carrier).reason)

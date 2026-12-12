@@ -254,9 +254,18 @@ private const val OLD_SERVER_EXIT_STATUS = 2
 private fun AttachResult.classification(): String =
     when (this) {
         is AttachResult.Attached -> "attached"
-        is AttachResult.NeedsPerson -> "needs the person: ${reason::class.simpleName}"
+        is AttachResult.NeedsPerson -> "needs the person: ${reason.classification()}"
         is AttachResult.NotInstalled -> "not installed: $reason"
         AttachResult.NotRunning -> "not running"
         is AttachResult.Unreachable -> "unreachable: $kind"
         is AttachResult.Failed -> "failed"
+    }
+
+private fun NeedsPersonReason.classification() =
+    when (this) {
+        is NeedsPersonReason.HostKeyUnknown -> "unknown host key"
+        is NeedsPersonReason.HostKeyChanged -> "changed host key"
+        NeedsPersonReason.SignInNeeded -> "sign-in needed"
+        NeedsPersonReason.AuthRejected -> "sign-in rejected"
+        NeedsPersonReason.KeyUnreadable -> "phone key unreadable"
     }
