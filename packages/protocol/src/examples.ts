@@ -1514,6 +1514,22 @@ const pageItem = {
   removed: page.removed,
 };
 
+const moveToWorktree = {
+  params: [{ session: sessionId, branch: "ws/fix-login", hint: "Fix login" }],
+  result: [
+    {
+      session: {
+        id: sessionId,
+        data: { ...sessionData("done"), worktree: { branch: "ws/fix-login", state: "ready" } },
+      },
+      moved: { paths: 3, untrackedBytes: 280 },
+      copied: { files: 1, bytes: 32, skipped: [], skippedCount: 0, limit: null },
+      left: { count: 1, paths: ["login.ts"] },
+      submodules: { count: 1, paths: ["vendor"] },
+    },
+  ],
+};
+
 const sessionsSwitchAgent = {
   params: [{ session: sessionId, agent: "codex" }],
   result: [{}],
@@ -3863,6 +3879,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.entries(oauthExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 7200 + index * 10, examples.params),
     ),
+    ...requests("sessions.moveToWorktree", 2050, moveToWorktree.params),
     ...requests("sessions.switchAgent", 3030, sessionsSwitchAgent.params),
     ...Object.entries(pullWriteExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 2960 + index * 10, examples.params),
@@ -4032,6 +4049,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.values(oauthExamples).flatMap((examples, index) =>
       replies(7200 + index * 10, examples.result),
     ),
+    ...replies(2050, moveToWorktree.result),
+    refusal(2051, "changed", "Files changed during the move. Nothing was moved. Try again."),
     ...replies(3030, sessionsSwitchAgent.result),
     refusal(3031, "not_found", 'No session has the id "gone"'),
     refusal(3032, "session_busy", "Another change to this session is in progress."),
@@ -4901,6 +4920,7 @@ export const methodExamples: Record<
   "usage.report": usageReport,
   ...forgeWriteExamples,
   ...oauthExamples,
+  "sessions.moveToWorktree": moveToWorktree,
   "sessions.switchAgent": sessionsSwitchAgent,
   ...pullWriteExamples,
 };

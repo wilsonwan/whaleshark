@@ -112,6 +112,7 @@ import {
   sessionsRenameResultSchema,
   sessionsSendParamsSchema,
   sessionsSendResultSchema,
+  moveToWorktreeResultSchema,
   sessionsSwitchAgentParamsSchema,
   sessionsSwitchAgentResultSchema,
   sessionsSetModeParamsSchema,
@@ -146,6 +147,7 @@ import {
   sessionsWorktreeResultSchema,
   worktreesBasesParamsSchema,
   worktreesBasesResultSchema,
+  moveToWorktreeParamsSchema,
   worktreesCheckParamsSchema,
   worktreesCheckResultSchema,
   worktreesRemoveParamsSchema,
@@ -402,6 +404,10 @@ export const methods = {
   "projects.setWorktreeSettings": {
     params: projectsSetWorktreeSettingsParamsSchema,
     result: projectsSetWorktreeSettingsResultSchema,
+  },
+  "sessions.moveToWorktree": {
+    params: moveToWorktreeParamsSchema,
+    result: moveToWorktreeResultSchema,
   },
   "sessions.worktree": {
     params: sessionsWorktreeParamsSchema,

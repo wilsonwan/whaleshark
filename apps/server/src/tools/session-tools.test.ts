@@ -29,12 +29,14 @@ test("all session tools load through find_tools and have strict bounded schemas"
     "session_queue",
     "session_unqueue",
     "session_answer",
+    "session_move_to_worktree",
+    "worktree_list",
   ]);
   for (const entry of sessionTools) {
     expect(entry).toMatchObject({
       area: "sessions",
       core: false,
-      needsTurn: false,
+      needsTurn: entry.name === "session_move_to_worktree",
       askFirst: [
         "session_start",
         "session_send",
@@ -43,6 +45,7 @@ test("all session tools load through find_tools and have strict bounded schemas"
         "session_set_model",
         "session_unqueue",
         "session_answer",
+        "session_move_to_worktree",
       ].includes(entry.name),
     });
     expect(findMatches(entry.name, sessionTools).names).toContain(entry.name);
@@ -888,6 +891,12 @@ describe("reading other sessions", () => {
     });
     await pending;
     agent.report({ type: "turn-ended", outcome: "done" });
+    db.prepare("UPDATE worktrees SET folder=? WHERE id='tree'").run("/" + value);
+    const trees = JSON.stringify(await result("worktree_list", {}));
+    expect(trees).not.toContain(value);
+    expect(trees).toContain("topic/[secret]");
+    expect(trees).toContain("Review [secret]");
+    expect(trees).toContain("/[secret]");
     const read = await result<ReadPage>("session_read", { session });
     expect.soft(read.items.some((item) => item.text === "Earlier [secret]")).toBe(true);
     const wait = await result<{ sessions: { lastMessage: { text: string } }[] }>("session_wait", {
@@ -1110,4 +1119,121 @@ describe("one blocking wait", () => {
       expect(lastMessage.text).toMatch(/^🐋/);
     }
   });
+});
+
+test("worktree pages include self, archived, missing and removed records, with a stable position even on byte cuts", async () => {
+  const { caller, start, sessions, db, result, call } = setup();
+  const attach = db.prepare(
+    "INSERT INTO worktrees VALUES (?, ?, ?, '/repo', ?, ?, ?, ?, 'head', ?, ?, NULL, NULL)",
+  );
+  const expected = [];
+  for (let i = 0; i < 52; i++) {
+    const session = i === 0 ? caller : start();
+    const id = randomUUID();
+    const state = ["ready", "missing", "removed"][i % 3];
+    const folder = "/" + "🐋".repeat(250) + i;
+    const created = 100 + Math.floor(i / 25);
+    attach.run(
+      id,
+      project,
+      session,
+      folder,
+      folder,
+      "z".repeat(197) + i,
+      '{"kind":"current"}',
+      state,
+      created,
+    );
+    if (i === 4) await sessions.archive({ session, archived: true });
+    db.prepare("UPDATE sessions SET worktree_id=?, title=? WHERE id=?").run(
+      id,
+      "🐋".repeat(110),
+      session,
+    );
+    expected.push({ session, id, created, state });
+  }
+  attach.run(
+    randomUUID(),
+    project,
+    null,
+    "/pending",
+    "/pending",
+    "private",
+    '{"kind":"current"}',
+    "creating",
+    333,
+  );
+  expected.sort((a, b) => b.created - a.created || b.id.localeCompare(a.id));
+  type Page = {
+    worktrees: {
+      session: string;
+      state: string;
+      folderCut: boolean;
+      folder: string;
+      title: string;
+    }[];
+    next: string | null;
+  };
+  let cursor: string | undefined;
+  const seen = [];
+  do {
+    const page: Page = await result("worktree_list", { cursor, ...(cursor ? { project } : {}) });
+    expect(encodedBytes(page)).toBeLessThanOrEqual(8192);
+    expect(page.worktrees.length).toBeGreaterThan(0);
+    expect(page.worktrees.length).toBeLessThan(20);
+    for (const row of page.worktrees) {
+      expect(row.folderCut).toBe(true);
+      expect(Array.from(row.folder)).toHaveLength(200);
+      expect(Array.from(row.title)).toHaveLength(100);
+      seen.push({ session: row.session, state: row.state });
+    }
+    if (page.next) expect(page.next).not.toBe(cursor);
+    cursor = page.next ?? undefined;
+  } while (cursor);
+  expect(seen).toEqual(expected.map(({ session, state }) => ({ session, state })));
+  db.exec("UPDATE worktrees SET folder='/' || id, branch=id; UPDATE sessions SET title='short'");
+  const full = await result<Page>("worktree_list", {});
+  expect(full.worktrees).toHaveLength(20);
+  expect(full.next).toBeTruthy();
+  expect(encodedBytes(full)).toBeLessThanOrEqual(8192);
+  expect(await result("worktree_list", { project: "other" })).toEqual({
+    worktrees: [],
+    next: null,
+  });
+  expect(await call("worktree_list", { project: "nope" })).toMatchObject({
+    error: expect.stringContaining("not_found"),
+  });
+  for (const text of [
+    "0",
+    "null",
+    "{}",
+    '{"at":2,"id":"s"}',
+    JSON.stringify({ id: randomUUID(), at: 1 }),
+    JSON.stringify({ at: 1, id: randomUUID(), extra: 2 }),
+  ]) {
+    expect(
+      await call("worktree_list", { cursor: Buffer.from(text).toString("base64url") }),
+    ).toMatchObject({ error: expect.stringContaining("invalid_input") });
+  }
+});
+
+test("move tool schemas bound bytes and code points and never take a session", () => {
+  const valid = (args: object) =>
+    catalogue.entries.get("session_move_to_worktree")!.input.safeParse(args).success;
+  expect(valid({ branch: "🐋".repeat(50), hint: "🐋".repeat(500) })).toBe(true);
+  expect(valid({ hint: "" })).toBe(true);
+  for (const input of [
+    { branch: "" },
+    { branch: "🐋".repeat(51) },
+    { hint: "🐋".repeat(501) },
+    { session: "other" },
+  ])
+    expect(valid(input)).toBe(false);
+  for (const input of [
+    { project: "" },
+    { cursor: "x".repeat(201) },
+    { project: "x".repeat(201) },
+    { session: "other" },
+  ])
+    expect(catalogue.entries.get("worktree_list")!.input.safeParse(input).success).toBe(false);
 });

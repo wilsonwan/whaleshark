@@ -158,3 +158,21 @@ test("the handover migration backs up existing sessions and indexes their first 
       .get("s")?.detail,
   ).toContain("first_user_message");
 });
+
+test("the move migration keeps a backup at the preceding version", async () => {
+  const folder = await temporaryFolder();
+  onTestFinished(folder.remove);
+  const options = { dataDir: folder.path, uid: process.getuid!(), stopRequested: () => false };
+  const version = migrations.findIndex((m) => m.name === "save unfinished moves into worktrees");
+  const previous = await openStorage({ ...options, migrations: migrations.slice(0, version) });
+  previous.db.close();
+  const { db, backupsFolder } = await openStorage({ ...options, migrations });
+  onTestFinished(() => db.close());
+  const backup = new DatabaseSync(join(backupsFolder, readdirSync(backupsFolder)[0]!), {
+    readOnly: true,
+  });
+  onTestFinished(() => backup.close());
+  expect(backup.prepare("PRAGMA user_version").get()?.user_version).toBe(version);
+  expect(backup.prepare("PRAGMA table_info(worktree_moves)").all()).toEqual([]);
+  expect(db.prepare("SELECT phase, saved FROM worktree_moves").all()).toEqual([]);
+});

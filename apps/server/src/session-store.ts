@@ -672,6 +672,23 @@ export class SessionStore {
     return row === undefined ? undefined : storedWorktree(row);
   }
 
+  listWorktrees(project: string, before?: { at: number; id: string }) {
+    return this.db
+      .prepare(`SELECT w.id, w.session_id AS session, s.title, w.branch, w.state, w.folder, w.created
+      FROM worktrees w JOIN sessions s ON s.id=w.session_id
+      WHERE w.project_id=? AND w.session_id IS NOT NULL
+      AND (w.created,w.id)<(?,?) ORDER BY w.created DESC,w.id DESC LIMIT 21`)
+      .all(project, before?.at ?? Number.MAX_SAFE_INTEGER, before?.id ?? "~") as {
+      id: string;
+      session: string;
+      title: string;
+      branch: string;
+      state: string;
+      folder: string;
+      created: number;
+    }[];
+  }
+
   /** The worktree records in any of the states, oldest first. */
   worktreesIn(states: readonly StoredWorktree["state"][]): StoredWorktree[] {
     return this.db

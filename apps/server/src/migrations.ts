@@ -409,6 +409,25 @@ export const migrations: readonly Migration[] = [
       `);
     },
   },
+  {
+    number: 24,
+    name: "save unfinished moves into worktrees",
+    run(db) {
+      db.exec(`
+        CREATE TABLE worktree_moves (
+          id TEXT PRIMARY KEY,
+          session_id TEXT NOT NULL REFERENCES sessions (id),
+          phase TEXT NOT NULL CHECK (phase IN ('saving','saved','applied','done','failed')),
+          saved TEXT NOT NULL,
+          index_cleared INTEGER NOT NULL DEFAULT 0,
+          cleared INTEGER NOT NULL DEFAULT 0,
+          leftovers TEXT NOT NULL DEFAULT '[]'
+        ) STRICT;
+        CREATE INDEX project_worktrees ON worktrees (project_id, created DESC, id DESC)
+          WHERE session_id IS NOT NULL;
+      `);
+    },
+  },
 ];
 
 /**

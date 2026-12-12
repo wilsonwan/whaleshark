@@ -159,6 +159,7 @@ interface Plan {
 }
 
 interface Sink {
+  protectedFolder?(folder: OpenFolder, real: Buffer): Promise<boolean>;
   skip(path: Buffer, reason: "link" | "outside" | "unreadable"): void;
   tick(): void;
   files(level: Level, names: readonly Buffer[]): Promise<void>;
@@ -312,7 +313,8 @@ class Walk {
         this.#sink.skip(joinNames(rel), "unreadable");
         return;
       }
-      if (!isInside(real, this.#rootReal)) this.#sink.skip(joinNames(rel), "outside");
+      if (!isInside(real, this.#rootReal) || (await this.#sink.protectedFolder?.(folder, real)))
+        this.#sink.skip(joinNames(rel), "outside");
       else await body({ folder, rel });
     } finally {
       await folder.close().catch(() => {});
@@ -395,6 +397,7 @@ async function closeQuietly(file: OpenFile | OpenFolder | undefined): Promise<vo
 
 interface CopyOptions {
   check?: () => void;
+  protectedFolders?: readonly string[];
   files: FilesSystem;
   clock: SessionClock;
   log: (line: string) => void;
@@ -499,6 +502,23 @@ class Copier implements Sink {
     const text = decode(path);
     if (text !== undefined && this.#skipped.length < maxListedSkips) {
       this.#skipped.push({ path: text, reason });
+    }
+  }
+
+  async protectedFolder(folder: OpenFolder, real: Buffer) {
+    const protectedFolders = this.#options.protectedFolders;
+    if (!protectedFolders) return false;
+    if (
+      protectedFolders.some(
+        (path) => real.equals(Buffer.from(path)) || isInside(real, Buffer.from(path)),
+      )
+    )
+      return true;
+    try {
+      await this.#options.files.lstat(childPath(folder.path, Buffer.from(".git")));
+      return true;
+    } catch (error) {
+      return codeOf(error) !== "ENOENT";
     }
   }
 
@@ -643,6 +663,7 @@ class Copier implements Sink {
 
 export async function copyIgnored(options: {
   check?: () => void;
+  protectedFolders?: readonly string[];
   files: FilesSystem;
   clock: SessionClock;
   log: (line: string) => void;

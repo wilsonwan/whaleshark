@@ -118,6 +118,7 @@ describe("examples", () => {
       "not_a_repository",
       "git_busy",
       "git_failed",
+      "changed",
       "operation_in_progress",
       "no_branch",
       "nothing_to_commit",

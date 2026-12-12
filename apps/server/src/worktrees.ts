@@ -117,6 +117,13 @@ export interface WorktreeCreation {
   undone?: () => void;
 }
 
+export interface MoveTurn {
+  source: Located;
+  locate(): Promise<Located>;
+  create(params: Omit<WorktreeCreation, "project" | "base">): Promise<CreatedWorktree>;
+  undo(plan: PlannedWorktree, cleanup: RunGit): Promise<void>;
+}
+
 export interface CreatedWorktree extends WorktreeRecord {
   /** The folder a session works in: the worktree's folder plus the project's path in its repository. */
   sessionFolder: string;
@@ -211,7 +218,8 @@ export function worktreeFolder(setting: string | null, dataDir: string): string 
   return setting === null ? join(dataDir, "worktrees") : resolve(setting);
 }
 
-interface Located {
+export interface Located {
+  gitDir: string;
   folder: string;
   /** The working tree's top folder, a real path. */
   root: string;
@@ -351,43 +359,110 @@ export class Worktrees {
       const located = await this.#locate(budget, params.project);
       const place = await this.#place(located);
       const made = await this.#turns.take(located.common, budget.end, budget.timedOut, async () => {
-        const commit = await this.#baseCommit(budget, located, params.base);
-        const branch =
-          params.branch === undefined
-            ? await this.#formBranch(budget, located, params.id, params.hint ?? "")
-            : await this.#checkBranch(budget, located, params.id, params.branch);
-        params.check?.();
-        const plan = await this.#plan(params, located, place, branch, commit);
-        let result: GitOutput | undefined;
-        try {
-          result = await this.#makeBranch(budget, located, plan);
-          if (result.code === 0) {
-            await this.#add(budget, located, plan, params.check);
-            params.check?.();
-          }
-        } catch (error) {
-          const mayHaveBranch =
-            result?.code === 0 ||
-            (error instanceof MethodError && error.code === errorCode.timedOut);
-          if (!mayHaveBranch || (await this.#cleanUp(located, plan))) params.undone?.();
-          throw error;
-        }
-        if (result.code !== 0) {
-          params.undone?.();
-          if ((await commitAt(budget, located.root, `refs/heads/${branch}`)) !== null)
-            throw branchExists(branch);
-          throw new MethodError(
-            errorCode.gitFailed,
-            gitMessage(result.stderr, [], located.folders),
-          );
-        }
-        return plan;
+        return this.#createInTurn(budget, located, place, params);
       });
       return {
         ...made,
         copy: await this.#copy(located, made.sessionFolder, params.project, params.check),
       };
     });
+  }
+
+  async #createInTurn(
+    budget: Budget,
+    located: Located,
+    place: { base: string; folder: string },
+    params: WorktreeCreation,
+    moving = false,
+  ) {
+    const commit = await this.#baseCommit(budget, located, params.base);
+    const branch =
+      params.branch === undefined
+        ? await this.#formBranch(budget, located, params.id, params.hint ?? "")
+        : await this.#checkBranch(budget, located, params.id, params.branch);
+    params.check?.();
+    const plan = await this.#plan(params, located, place, branch, commit);
+    let result: GitOutput | undefined;
+    try {
+      result = await this.#makeBranch(budget, located, plan);
+      if (result.code === 0) {
+        await this.#add(budget, located, plan, params.check);
+        params.check?.();
+      }
+    } catch (error) {
+      if (moving) throw error;
+      const mayHaveBranch =
+        result?.code === 0 || (error instanceof MethodError && error.code === errorCode.timedOut);
+      if (!mayHaveBranch || (await this.#cleanUp(located, plan))) params.undone?.();
+      throw error;
+    }
+    if (result.code !== 0) {
+      params.undone?.();
+      if ((await commitAt(budget, located.root, `refs/heads/${branch}`)) !== null)
+        throw branchExists(branch);
+      throw new MethodError(errorCode.gitFailed, gitMessage(result.stderr, [], located.folders));
+    }
+    return plan;
+  }
+
+  async moveTurn<T>(
+    project: string,
+    run: RunGit,
+    deadline: number,
+    expired: () => MethodError,
+    work: (turn: MoveTurn) => Promise<T>,
+  ): Promise<T> {
+    const budget = new Budget(run, this.#options.clock, deadline, expired);
+    const first = await this.#locate(budget, project);
+    return this.#options.slots.hold(first.gitDir, () =>
+      this.#turns.take(first.common, deadline, expired, async () => {
+        const locate = () => this.#locate(budget, project);
+        const source = await locate();
+        if (
+          source.gitDir !== first.gitDir ||
+          source.root !== first.root ||
+          source.common !== first.common ||
+          source.sessionPath !== first.sessionPath
+        )
+          throw new MethodError(
+            errorCode.changed,
+            "Files changed during the move. Nothing was moved. Try again.",
+          );
+        return work({
+          source,
+          locate,
+          create: async (params) => {
+            const creation = budget.within(createTimeLimitMs, expired);
+            const check = () => {
+              if (this.#options.clock.now() >= creation.end) throw expired();
+            };
+            const plan = await this.#createInTurn(
+              creation,
+              source,
+              await this.#place(source),
+              { ...params, project, base: { kind: "current" }, check },
+              true,
+            );
+            const copy = await this.#copy(source, plan.sessionFolder, project, check, creation.run);
+            check();
+            return { ...plan, copy };
+          },
+          undo: async (plan, cleanup) => {
+            if (plan.repository !== source.common) throw folderLeft();
+            await this.#undo(
+              new Budget(
+                cleanup,
+                this.#options.clock,
+                this.#options.clock.now() + cleanUpTimeLimitMs,
+                expired,
+              ),
+              source,
+              plan,
+            );
+          },
+        });
+      }),
+    );
   }
 
   /**
@@ -514,6 +589,7 @@ export class Worktrees {
     }
     return {
       folder,
+      gitDir: repository.gitDir,
       root: repository.root,
       common: await realpath(common),
       sessionPath,
@@ -1029,17 +1105,20 @@ export class Worktrees {
     target: string,
     project: string,
     check?: () => void,
+    run?: Run,
   ): Promise<CopyResult> {
     const { files, clock, log, projects, runGit } = this.#options;
     const ignored = ignoredIn(
-      (command) =>
-        runGit({ ...command, check, startedAt: clock.now(), timeLimitMs: readTimeLimitMs }),
+      run ??
+        ((command) =>
+          runGit({ ...command, check, startedAt: clock.now(), timeLimitMs: readTimeLimitMs })),
       located.folder,
       located.folders,
     );
     try {
       return await copyIgnored({
         check,
+        ...(run && { protectedFolders: [this.#options.dataDir, located.common, located.gitDir] }),
         files,
         clock,
         log,
@@ -1719,7 +1798,7 @@ async function findRecord(worktree: WorktreeRecord): Promise<string | null> {
   return null;
 }
 
-async function isLinked(worktree: WorktreeRecord): Promise<boolean> {
+export async function isLinked(worktree: WorktreeRecord): Promise<boolean> {
   const { folder } = worktree;
   const record = await findRecord(worktree);
   if (record === null) return false;
