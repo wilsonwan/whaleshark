@@ -6,10 +6,9 @@ import { cutString, fitContent, keepEnd, maxContentBytes } from "./item-size.ts"
 
 export const codexAuthor = "Codex";
 
-/** The most items that have started and not completed that a turn keeps track of. */
 export const maxOpenItems = 1000;
 
-/** The most output, in UTF-16 code units, held for all the commands that still run. */
+/** For all running commands together, in UTF-16 code units. */
 export const maxHeldOutput = 32 * 1024 * 1024;
 
 const maxIdLength = 256;
@@ -18,7 +17,6 @@ const maxRecentPieces = 1024;
 
 export interface MappingSink {
   report(event: AdapterEvent): void;
-  /** Something unreadable: counted and logged by the server as a dropped event. */
   drop(reason: string): void;
 }
 
@@ -26,11 +24,10 @@ type ItemPhase = "started" | "completed";
 
 interface ReadItem {
   content: ItemContent;
-  /** Why a part of the item could not be read, when the rest of it is still shown. */
-  problem?: string;
+  unreadablePart?: string;
 }
 
-/** Gives undefined for an item whose fields do not match, and `nothing` for one with nothing to show. */
+/** Undefined on a schema mismatch. */
 type ItemReader = (
   item: Fields,
   phase: ItemPhase,
@@ -116,11 +113,7 @@ const unshownNotificationGroups: ReadonlySet<string> = new Set([
   "windowsSandbox",
 ]);
 
-/**
- * Turns the notifications of Codex's app server into the adapter's events, for the session's own
- * thread. It runs no process and never throws. What it holds is bounded, and is freed when the
- * turn ends.
- */
+/** Maps the notifications for one thread. Never throws. What it holds is bounded, and freed when the turn ends. */
 export class CodexMapping {
   #sink: MappingSink;
   #thread: string | undefined;
@@ -145,18 +138,16 @@ export class CodexMapping {
     this.#turn = { state: "starting" };
   }
 
-  /** `turn/start` gave the turn's id. From now on only that turn's notifications count. */
+  /** Takes the id from the answer to `turn/start`. */
   turnStarted(id: string): void {
     this.#turn = { state: "running", id };
   }
 
-  /** Codex refused to start the turn. */
   turnRefused(): void {
     this.#turn = { state: "none" };
     this.#reset();
   }
 
-  /** Maps one notification. Never throws. */
   notification(method: string, params: unknown): void {
     try {
       this.#map(method, params);
@@ -197,7 +188,6 @@ export class CodexMapping {
     this.#error = undefined;
   }
 
-  /** Whether a notification is about another thread, or a turn other than the running one. */
   #foreign(thread: string, turn: string): boolean {
     if (thread !== this.#thread || this.#turn.state === "none") return true;
     return this.#turn.state === "running" ? turn !== this.#turn.id : turn === this.#lastTurn;
@@ -249,10 +239,9 @@ export class CodexMapping {
       key,
       content: fit(content),
     });
-    if (read.problem !== undefined) this.#sink.drop(read.problem);
+    if (read.unreadablePart !== undefined) this.#sink.drop(read.unreadablePart);
   }
 
-  /** The open item a delta is for, or undefined when the delta is not used. */
   #deltaTarget(params: unknown, type: DeltaTarget): { key: string; open: OpenItem } | undefined {
     const thread = isFields(params) ? boundedId(params.threadId) : undefined;
     const turn = isFields(params) ? boundedId(params.turnId) : undefined;
@@ -343,12 +332,11 @@ export class CodexMapping {
   }
 }
 
-/** The end of a running command's output, for a completed command that does not repeat it. */
+/** Codex can complete a command with a null `aggregatedOutput`, so the end of what it streamed is kept. */
 class HeldOutput {
   #blocks: string[] = [];
   #recent: string[] = [];
   #truncated = false;
-  /** In UTF-16 code units: at most twice what one item can hold, and one delta. */
   length = 0;
 
   append(text: string): void {
@@ -400,7 +388,6 @@ function ownCopy<T>(value: T): T {
   return structuredClone(value);
 }
 
-/** The content within the item limits. The server splits a long message or thinking itself. */
 function fit(content: ItemContent): ItemContent {
   if (content.kind === "agent" || content.kind === "thinking") return content;
   return ownCopy(fitContent(content).content);
@@ -435,7 +422,7 @@ const isString = (value: unknown): value is string => typeof value === "string";
 const isInteger = (value: unknown): value is number => Number.isSafeInteger(value);
 const isList = (value: unknown): value is unknown[] => Array.isArray(value);
 
-const toolStatuses: ReadonlyMap<unknown, ToolStatus> = new Map<unknown, ToolStatus>([
+const completedStatuses: ReadonlyMap<unknown, ToolStatus> = new Map<unknown, ToolStatus>([
   ["inProgress", "done"],
   ["completed", "done"],
   ["failed", "failed"],
@@ -443,9 +430,8 @@ const toolStatuses: ReadonlyMap<unknown, ToolStatus> = new Map<unknown, ToolStat
   ["interrupted", "cancelled"],
 ]);
 
-/** A started item is running, whatever it says. A completed one is final, so it never is. */
 function toolItem(item: Fields, phase: ItemPhase, tool: Tool): ReadItem | undefined {
-  const status = phase === "started" ? "running" : toolStatuses.get(item.status);
+  const status = phase === "started" ? "running" : completedStatuses.get(item.status);
   if (status === undefined) return undefined;
   return { content: { kind: "tool", tool, status, duration: null } };
 }
@@ -503,7 +489,7 @@ function readFileChanges(item: Fields, phase: ItemPhase): ReadItem | "nothing" |
   if (changes.length < read.length) return undefined;
   const result = toolItem(item, phase, { kind: "edit", changes, changesOmitted: 0 });
   return result !== undefined && read.some((entry) => entry?.readable === false)
-    ? { ...result, problem: "a diff from Codex that cannot be parsed" }
+    ? { ...result, unreadablePart: "a diff from Codex that cannot be parsed" }
     : result;
 }
 
@@ -588,7 +574,6 @@ function otherTool(name: string, input: unknown): Extract<Tool, { kind: "other" 
   };
 }
 
-/** The text of an MCP result's or a dynamic tool's content blocks. */
 function blockText(blocks: readonly unknown[]): string {
   const parts: string[] = [];
   for (const block of blocks) {

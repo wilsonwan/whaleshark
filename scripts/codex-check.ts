@@ -64,7 +64,6 @@ const maxPages = 50;
 const maxReasonLength = 300;
 const fullAccessModes = [{ mode: "full-access", enforcedBy: "agent" }];
 
-/** `$CODEX_HOME/config.toml`, or `~/.codex/config.toml` when `CODEX_HOME` is not set. */
 export function codexConfigPath(env: NodeJS.ProcessEnv): string {
   const folder =
     env.CODEX_HOME !== undefined && env.CODEX_HOME !== ""
@@ -73,7 +72,6 @@ export function codexConfigPath(env: NodeJS.ProcessEnv): string {
   return join(folder, "config.toml");
 }
 
-/** The SHA-256 of the file in hex, `absent` when there is none, or `unreadable: <code>`. */
 export async function hashConfig(path: string): Promise<string> {
   try {
     return createHash("sha256")
@@ -165,7 +163,6 @@ export function checkCommand(
 
 const envelopeFields = new Set(["id", "seq", "rev", "time"]);
 
-/** An item's content without its envelope, or undefined for the user's messages and turn ends. */
 export function contentKey(item: TimelineItem): string | undefined {
   if (item.kind === "user" || item.kind === "turn-end") return undefined;
   return JSON.stringify(
@@ -184,11 +181,6 @@ function counted(items: readonly TimelineItem[]): Map<string, number> {
   return counts;
 }
 
-/**
- * Passes when the reply to the question holds the new word, the state is done, no item id is in
- * the timeline twice, and no content of an item from before the restart is in it more often than
- * it was.
- */
 export function checkResumeAfterRestart(
   before: readonly TimelineItem[],
   after: readonly TimelineItem[],
@@ -223,7 +215,6 @@ export function checkResumeAfterRestart(
     : { name, passed: false, reason: problems.join("; ") };
 }
 
-/** Every item of the session's timeline, oldest first, read page by page. */
 export async function fetchTimeline(
   client: Pick<ClientConnection, "call">,
   session: string,
@@ -255,11 +246,6 @@ export type ProbeOutcome =
   | { kind: "resumed" }
   | { kind: "failed"; reason: string };
 
-/**
- * Starts `codex app-server --listen stdio://` directly in the folder, sends `initialize` and then
- * `thread/resume` of a thread id that does not exist, reads the answer, and ends the process.
- * No thread is started.
- */
 export function runProbe(options: ProbeOptions): Promise<ProbeOutcome> {
   return new Promise((resolve) => {
     const child = spawn(options.command, ["app-server", "--listen", "stdio://"], {
@@ -346,7 +332,6 @@ export function runProbe(options: ProbeOptions): Promise<ProbeOutcome> {
   });
 }
 
-/** Passes when Codex refuses the unknown thread with the text the adapter looks for. */
 export function judgeProbe(outcome: ProbeOutcome): CheckResult {
   const name = "probe: resuming an unknown thread";
   if (outcome.kind === "failed") return { name, passed: false, reason: outcome.reason };
@@ -363,25 +348,20 @@ export function judgeProbe(outcome: ProbeOutcome): CheckResult {
 
 export interface CodexLogEntry {
   session: string;
-  /** Whether the adapter sent it, as opposed to Codex writing it. */
-  sent: boolean;
+  fromAdapter: boolean;
   message: Fields;
 }
 
 export interface CodexRawLog {
   entries: CodexLogEntry[];
   stderrLines: number;
-  /** Entries cut at 64 KiB, which hold no whole message and are not counted anywhere. */
   cutEntries: number;
   otherEntries: number;
 }
 
 const entryPattern = /^(\S+) (\S+) (.*)$/;
 
-/**
- * Reads the text of the raw log's files, the rotated one first. An entry holds a message Codex
- * wrote, or one the adapter sent after `sent: `, or a line of Codex's stderr after `stderr: `.
- */
+/** Takes the files' texts, the rotated one first. */
 export function readCodexRawLog(files: readonly string[]): CodexRawLog {
   const reading: CodexRawLog = { entries: [], stderrLines: 0, cutEntries: 0, otherEntries: 0 };
   for (const file of files) {
@@ -398,17 +378,17 @@ export function readCodexRawLog(files: readonly string[]): CodexRawLog {
         reading.stderrLines++;
         continue;
       }
-      const sent = text.startsWith("sent: ");
+      const fromAdapter = text.startsWith("sent: ");
       let parsed: unknown;
       try {
-        parsed = JSON.parse(sent ? text.slice("sent: ".length) : text);
+        parsed = JSON.parse(fromAdapter ? text.slice("sent: ".length) : text);
       } catch {
         if (text.endsWith("…")) reading.cutEntries++;
         else reading.otherEntries++;
         continue;
       }
       for (const message of Array.isArray(parsed) ? parsed : [parsed]) {
-        if (isFields(message)) reading.entries.push({ session, sent, message });
+        if (isFields(message)) reading.entries.push({ session, fromAdapter, message });
         else reading.otherEntries++;
       }
     }
@@ -425,17 +405,11 @@ export interface ThreadAnswer {
 }
 
 export interface CodexTally {
-  /** Notification methods that made the adapter report nothing. */
-  methods: Map<string, number>;
-  /** The types of the items of `item/started` and `item/completed` that made it report nothing. */
-  itemTypes: Map<string, number>;
-  /** Methods of requests Codex made, which the adapter refuses. */
+  droppedMethods: Map<string, number>;
+  droppedItemTypes: Map<string, number>;
   requests: Map<string, number>;
-  /** What the adapter called unreadable, by its reason. */
   unreadable: Map<string, number>;
-  /** What each answer to `thread/start` and `thread/resume` said about the thread. */
   answers: ThreadAnswer[];
-  /** The thread ids in the answers, once each, in order. */
   threads: string[];
 }
 
@@ -449,14 +423,10 @@ function itemTypeOf(params: unknown): string {
   return isFields(item) && typeof item.type === "string" ? cut(item.type, 60) : "(no type)";
 }
 
-/**
- * Feeds the messages of the raw log, in order, to the adapter's own mapping, one for each
- * session, as the adapter does, and counts what made it report nothing.
- */
 export function tallyCodexDropped(entries: readonly CodexLogEntry[]): CodexTally {
   const tally: CodexTally = {
-    methods: new Map(),
-    itemTypes: new Map(),
+    droppedMethods: new Map(),
+    droppedItemTypes: new Map(),
     requests: new Map(),
     unreadable: new Map(),
     answers: [],
@@ -466,7 +436,7 @@ export function tallyCodexDropped(entries: readonly CodexLogEntry[]): CodexTally
     string,
     { mapping: CodexMapping; reports: { count: number }; pending: Map<unknown, string> }
   >();
-  for (const { session, sent, message } of entries) {
+  for (const { session, fromAdapter, message } of entries) {
     let held = sessions.get(session);
     if (!held) {
       const reports = { count: 0 };
@@ -479,7 +449,7 @@ export function tallyCodexDropped(entries: readonly CodexLogEntry[]): CodexTally
     }
     const { mapping, reports, pending } = held;
     const { id, method } = message;
-    if (sent) {
+    if (fromAdapter) {
       if (typeof method !== "string" || id === undefined) continue;
       pending.set(id, method);
       if (method === "turn/start") mapping.turnStarting();
@@ -493,9 +463,9 @@ export function tallyCodexDropped(entries: readonly CodexLogEntry[]): CodexTally
       const before = reports.count;
       mapping.notification(method, message.params);
       if (reports.count === before) {
-        bump(tally.methods, method);
+        bump(tally.droppedMethods, method);
         if (method === "item/started" || method === "item/completed") {
-          bump(tally.itemTypes, itemTypeOf(message.params));
+          bump(tally.droppedItemTypes, itemTypeOf(message.params));
         }
       }
       continue;
@@ -555,8 +525,8 @@ export function formatCodexReport(report: CodexReport): string[] {
           (answer) =>
             `  ${answer.method} for thread ${answer.thread}: approval policy ${answer.approvalPolicy}, sandbox ${answer.sandbox}`,
         )),
-    ...countLines("Notification methods the adapter dropped:", tally.methods),
-    ...countLines("Item types the adapter dropped:", tally.itemTypes),
+    ...countLines("Notification methods the adapter dropped:", tally.droppedMethods),
+    ...countLines("Item types the adapter dropped:", tally.droppedItemTypes),
     ...countLines("Requests Codex made, which the adapter refused:", tally.requests),
     ...countLines("Messages the adapter could not read:", tally.unreadable),
     "Threads left in Codex's history:",
@@ -568,24 +538,17 @@ export function formatCodexReport(report: CodexReport): string[] {
 
 export interface CodexRunOptions {
   timing?: Timing;
-  /** Called with each check's name as it starts. */
   announce?: (name: string) => void;
 }
 
 export interface CodexChecksRun {
   results: CheckResult[];
   session: string;
-  /** The session's whole timeline once the four turns have ended. */
   timeline: TimelineItem[];
-  /** The version `agents.list` showed for Codex. */
   version: string | undefined;
 }
 
-/**
- * Runs the first four turns in a session started in full access, in a trusted project. A turn
- * that fails or times out fails its check, and the next turn still runs. An error before the
- * first turn, or an abort of the view, rejects.
- */
+/** A turn that fails or times out fails its check, and the next turn still runs. */
 export async function runCodexChecks(
   client: Pick<ClientConnection, "call">,
   view: CheckView,
@@ -654,11 +617,6 @@ export async function runCodexChecks(
   }
 }
 
-/**
- * Asks a session that an earlier server run held, through a new connection, for the word it
- * changed, and checks that the thread was resumed and not replayed. Rejects on an error before
- * the turn or on an abort of the view.
- */
 export async function runCodexResumeCheck(
   client: Pick<ClientConnection, "call">,
   view: CheckView,
@@ -707,20 +665,17 @@ async function initRepository(folder: string, root: string, env: NodeJS.ProcessE
 }
 
 export interface CodexCheckOptions {
-  /** The environment the check and the server run in. The current one when missing. */
   env?: NodeJS.ProcessEnv;
   out?: (line: string) => void;
   signals?: SignalSource;
-  /** The folder the temporary root is made in. The system's when missing. */
   root?: string;
   timing?: Timing;
   probeMs?: number;
 }
 
 /**
- * Runs the real check and resolves with the exit code: 0 when every check passed, 1 when one
- * failed or the check could not run, 128 plus the signal's number when interrupted. Its temporary
- * folders are deleted also on failure and on SIGINT or SIGTERM.
+ * Resolves with the exit code: 0 when every check passed, 1 when one failed or the check could not
+ * run, 128 plus the signal's number when interrupted.
  */
 export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<number> {
   const out = options.out ?? ((line) => console.log(line));

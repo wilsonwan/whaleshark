@@ -480,9 +480,9 @@ describe("readCodexRawLog", () => {
     ].join("\n");
     const reading = readCodexRawLog([file]);
     expect(
-      reading.entries.map(({ session, sent, message }) => [
+      reading.entries.map(({ session, fromAdapter, message }) => [
         session,
-        sent,
+        fromAdapter,
         message.method ?? "response",
       ]),
     ).toEqual([
@@ -511,17 +511,17 @@ describe("readCodexRawLog", () => {
 describe("tallyCodexDropped", () => {
   const sent = (session: string, id: number, method: string): CodexLogEntry => ({
     session,
-    sent: true,
+    fromAdapter: true,
     message: { id, method, params: {} },
   });
   const answer = (session: string, id: number, result: unknown): CodexLogEntry => ({
     session,
-    sent: false,
+    fromAdapter: false,
     message: { id, result: result as never },
   });
   const note = (session: string, method: string, params: unknown): CodexLogEntry => ({
     session,
-    sent: false,
+    fromAdapter: false,
     message: { method, params: params as never },
   });
   const thread = "th-1";
@@ -560,19 +560,19 @@ describe("tallyCodexDropped", () => {
     itemNote("item/started", { type: "hologram", id: "h" }),
     itemNote("item/started", { type: "agentMessage", id: "other", text: "" }, "elsewhere"),
     note("s1", "brand/new", {}),
-    { session: "s1", sent: false, message: { id: 9, method: "item/tool/call", params: {} } },
+    { session: "s1", fromAdapter: false, message: { id: 9, method: "item/tool/call", params: {} } },
     note("s1", "turn/completed", { threadId: thread, turn: { id: turn, status: "completed" } }),
   ];
 
   test("counts the notification methods and the item types that made the adapter report nothing", () => {
     const tally = tallyCodexDropped(entries);
-    expect([...tally.methods]).toEqual([
+    expect([...tally.droppedMethods]).toEqual([
       ["thread/tokenUsage/updated", 2],
       ["item/started", 3],
       ["item/completed", 1],
       ["brand/new", 1],
     ]);
-    expect([...tally.itemTypes]).toEqual([
+    expect([...tally.droppedItemTypes]).toEqual([
       ["userMessage", 2],
       ["hologram", 1],
       ["agentMessage", 1],
@@ -626,14 +626,14 @@ describe("tallyCodexDropped", () => {
       answer("s1", 3, { turn: { id: turn } }),
       itemNote("item/completed", { type: "agentMessage", id: "m", text: "x" }),
     ]);
-    expect(tally.methods.size).toBe(0);
+    expect(tally.droppedMethods.size).toBe(0);
   });
 });
 
 describe("the report", () => {
   const tally = (): CodexTally => ({
-    methods: new Map([["thread/tokenUsage/updated", 4]]),
-    itemTypes: new Map([["userMessage", 2]]),
+    droppedMethods: new Map([["thread/tokenUsage/updated", 4]]),
+    droppedItemTypes: new Map([["userMessage", 2]]),
     requests: new Map(),
     unreadable: new Map(),
     answers: [
@@ -690,8 +690,8 @@ describe("the report", () => {
     const lines = formatCodexReport({
       ...report(),
       tally: {
-        methods: new Map(),
-        itemTypes: new Map(),
+        droppedMethods: new Map(),
+        droppedItemTypes: new Map(),
         requests: new Map(),
         unreadable: new Map(),
         answers: [],
@@ -710,7 +710,6 @@ interface Setup {
   config: string;
 }
 
-/** The program the check finds as `codex`: a Node script that plays the parts of Codex it uses. */
 const scriptedCodex = `#!${process.execPath}
 const fs = require("node:fs");
 const path = require("node:path");

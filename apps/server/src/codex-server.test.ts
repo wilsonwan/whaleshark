@@ -101,11 +101,10 @@ vi.setConfig({ testTimeout: 60_000 });
 useSessionServers();
 
 /**
- * Measured on this machine, with the server's resident memory read from /proc every 50 ms while
- * the flood runs: a server that streams the text on stays alive down to a heap limit of 64 MiB
- * and dies at 56 MiB, and at 80 MiB its resident memory grew by 69 to 74 MiB over 3 runs. A
- * server that keeps the lines it reads runs out of heap at 80 MiB, because the 64 MiB of text
- * alone does not fit with the rest.
+ * Measured from /proc every 50 ms during the flood. A server that streams the text on survives a
+ * 64 MiB heap limit and dies at 56 MiB; at 80 MiB its resident memory grew by 69 to 74 MiB over
+ * 3 runs, and the bound is a little over twice that. One that keeps the lines it reads runs out of
+ * heap at 80 MiB.
  */
 const floodHeapLimitMiB = 80;
 const floodMemoryBound = 160 * 1024 * 1024;
@@ -136,7 +135,6 @@ interface Sent {
   error?: { code?: unknown; message?: unknown };
 }
 
-/** The requests the adapter wrote to Codex, from the raw log, in order. */
 function sentRequests(session: string): Sent[] {
   return rawEntries(session)
     .filter((entry) => entry.startsWith("sent: "))
@@ -180,7 +178,6 @@ function commandOf(item: KnownItem | undefined) {
   return { ...item, tool: item.tool };
 }
 
-/** Plays `env`, and gives what it reports of the thread request and the process. */
 async function environment(client: ProtocolClient, session: string): Promise<Map<string, string>> {
   expect(await turn(client, session, "env")).toBe("done");
   const fields = new Map<string, string>();
@@ -191,7 +188,6 @@ async function environment(client: ProtocolClient, session: string): Promise<Map
   return fields;
 }
 
-/** Sends `env` and checks that the process that answers resumed the thread, as a new one. */
 async function resumed(
   server: ServerProcess,
   client: ProtocolClient,

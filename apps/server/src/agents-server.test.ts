@@ -286,7 +286,6 @@ function executable(path: string, text: string): void {
   chmodSync(path, 0o755);
 }
 
-/** A login shell whose environment is exactly a HOME and a PATH to an empty folder, or to `path`. */
 function bareLoginShell(path?: string): string {
   const tools = join(root, "tools");
   const empty = join(root, "empty");

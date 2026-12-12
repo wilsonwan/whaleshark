@@ -35,7 +35,7 @@ export interface CodexProgram {
 }
 
 export interface CodexOptions {
-  /** Finds the program, each time a process is about to start. */
+  /** Called before every start and every check. */
   locate: (env: AgentEnvironment) => CodexProgram | undefined;
   clock?: SessionClock;
 }
@@ -74,7 +74,7 @@ export function tooOldText(found: string, minimum: string): string {
 
 export const initializeTimeoutMs = 10_000;
 export const requestTimeoutMs = 30_000;
-/** Less than the 10 seconds after which the server ends a check, so that a slow one still says what it waited for. */
+/** Under the server's 10 seconds for a check, so that a slow one still names what it waited for. */
 export const checkTimeoutMs = 9_000;
 
 /** Codex 0.177.1 answers `thread/resume` with this text and the id when it has no such thread. */
@@ -82,13 +82,12 @@ const threadGoneText = "no rollout found for thread id";
 
 const fullAccess = { approvalPolicy: "never", sandbox: "danger-full-access" } as const;
 
-/** Codex's ids are UUIDs. The pattern leaves room for another form, but not for an option. */
+/** Codex's ids are UUIDs; the pattern leaves room for another form. */
 const threadIdPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 
 const maxTurnIdLength = 256;
 const maxPolicyLength = 64;
 
-/** `codex` in the folders of the environment's `PATH`, then in `~/.local/bin`. */
 export function installedCodex(env: AgentEnvironment): CodexProgram | undefined {
   const command = findProgram("codex", [
     ...pathFolders(env.PATH),
@@ -101,11 +100,6 @@ function homeFolder(env: AgentEnvironment): string {
   return env.HOME !== undefined && isAbsolute(env.HOME) ? env.HOME : homedir();
 }
 
-/**
- * The adapter of Codex, which it drives through `codex app-server` over standard input and output
- * with the user's installed program. Each adapter session is one process and one thread. Codex
- * runs in full access, and only in a trusted project.
- */
 export function codexAdapter(options: CodexOptions): AgentAdapter {
   const clock = options.clock ?? systemSessionClock;
   return {
@@ -179,7 +173,6 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
 }
 
 interface Turn {
-  /** Undefined until Codex has answered `turn/start`. */
   id: string | undefined;
   interrupt: "none" | "asked" | "sent";
 }
@@ -192,7 +185,6 @@ class CodexSession implements AdapterSession {
   #thread: string | undefined;
   #initialized = false;
   #turn: Turn | undefined;
-  /** Why the adapter ends the process: the failure of the turn that runs when it has ended. */
   #failure: string | undefined;
   #over = false;
 
@@ -307,7 +299,6 @@ class CodexSession implements AdapterSession {
     this.#sendInterrupt(turn);
   }
 
-  /** Gives undefined when no turn can run, once it has reported why or begun to end the process. */
   async #openThread(): Promise<string | undefined> {
     await this.#rpc.request(
       "initialize",
@@ -371,7 +362,6 @@ class CodexSession implements AdapterSession {
     return this.#initialized ? unansweredText : notStartedText;
   }
 
-  /** Ends the process. The running turn fails with the text once the process has ended. */
   #giveUp(text: string): void {
     if (this.#over || this.#failure !== undefined) return;
     this.#failure = text;
@@ -405,7 +395,6 @@ function threadIdOf(result: unknown): string | undefined {
   return typeof id === "string" && threadIdPattern.test(id) ? id : undefined;
 }
 
-/** Why a thread Codex opened does not run in full access, or undefined when it does. */
 function accessMismatch(thread: Fields): string | undefined {
   const policy = thread.approvalPolicy;
   const sandbox = isFields(thread.sandbox) ? thread.sandbox.type : undefined;

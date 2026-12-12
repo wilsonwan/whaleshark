@@ -386,10 +386,9 @@ async function untilReleased(file: string): Promise<void> {
 
 export const codexStandInPath = fileURLToPath(new URL("./codex-stand-in.ts", import.meta.url));
 
-/** The version the Codex stand-in reports in the `codex` setup: the oldest Codex supported. */
+/** The oldest Codex supported. */
 export const codexStandInVersion = "0.177.1";
 
-/** A version older than the minimum, which the `codex-old` setup's stand-in reports. */
 export const oldCodexVersion = "0.170.0";
 
 export type CodexStandInLogin = "signed-out" | "hang";
@@ -428,7 +427,6 @@ function onlyCodex(
   };
 }
 
-/** The program `before` finds until the test creates the program-changed file, `after` then. */
 function onlyCodexChanging(
   before: () => CodexProgram | undefined,
   after: () => CodexProgram | undefined,

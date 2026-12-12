@@ -2,29 +2,23 @@ import type { DiffLine, FileChange, Hunk } from "@whaleshark/protocol";
 import { isFields } from "./codex-rpc.ts";
 import { jsonBytes, maxContentBytes } from "./item-size.ts";
 
-/** No item can hold more lines than this, because each takes at least this much JSON. */
 export const maxItemLines = Math.floor(
   maxContentBytes / jsonBytes({ kind: "added", text: "" } satisfies DiffLine),
 );
 
 const hunkHeader = /^@@ -(\d{1,9})(?:,(\d{1,9}))? \+(\d{1,9})(?:,(\d{1,9}))? @@/;
 
-/** How many more lines an item takes. It is shared by the item's changes. */
 export interface LineBudget {
   left: number;
 }
 
 export interface ReadChange {
   change: FileChange;
-  /** Whether the change's diff could be parsed. When not, its hunks are empty. */
+  /** When false, the change's hunks are empty. */
   readable: boolean;
 }
 
-/**
- * One entry of a `fileChange` item's `changes`, or undefined when it does not match its schema.
- * Codex gives a unified diff only for an update; for an added or a deleted file `diff` is the
- * file's content.
- */
+/** Undefined on a schema mismatch. Codex gives a unified diff only for an update; otherwise `diff` is the file's content. */
 export function readFileChange(value: unknown, budget: LineBudget): ReadChange | undefined {
   if (!isFields(value) || !isFields(value.kind)) return undefined;
   const { path, diff, kind } = value;

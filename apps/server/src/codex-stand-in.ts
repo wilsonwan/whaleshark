@@ -26,16 +26,9 @@ import {
 } from "./codex-stand-in-scripts.ts";
 
 /**
- * Plays the side of `codex app-server --listen stdio://` that Whaleshark talks to. It is started
- * as `node --disable-sigusr1 codex-stand-in.ts <version> [<login status exit code> | hang] --
- * <the program's arguments>`. The version is printed for `--version`, which hangs for the version
- * `hang` and prints nothing readable for `unreadable`.
- *
- * The threads it made are files in `.codex-stand-in/threads` of the home folder, holding their
- * number of turns, so that a new process can resume one. The first word of the user's message
- * names the script that plays the turn. A script that has to act before any message can arrive
- * is chosen by the file `.codex-stand-in/start` of the home folder, which names one of the start
- * modes and is deleted when a process reads it, so that it changes one start only.
+ * Usage: `codex-stand-in.ts <version | hang | unreadable> [<login status exit code> | hang] --
+ * <program arguments>`. In `~/.codex-stand-in`, `threads/<id>` holds a thread's number of turns,
+ * and `start` names a start mode for the next process only.
  */
 const separator = process.argv.indexOf("--", 2);
 const [version = "0.0.0", loginStatus = "0"] = process.argv.slice(

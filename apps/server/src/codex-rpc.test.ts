@@ -33,13 +33,11 @@ function setup(unread = 0) {
   return { rpc, clock, written, notifications, drops, raw, state, sent };
 }
 
-/** A line of exactly `length` characters that is a notification. */
 function lineOfLength(length: number): string {
   const frame = '{"method":"big","params":{"pad":""}}';
   return `${frame.slice(0, -3)}${"p".repeat(length - frame.length)}"}}`;
 }
 
-/** What a request that fails settles as, without leaving a rejection unhandled. */
 async function failure(promise: Promise<unknown>): Promise<unknown> {
   try {
     await promise;

@@ -124,7 +124,6 @@ describe("installedCodex", () => {
   });
 });
 
-/** The program the adapter runs in these tests: a Node script that plays what Codex does. */
 const fakeCodex = `#!${process.execPath}
 const fs = require("node:fs");
 const args = process.argv.slice(2);

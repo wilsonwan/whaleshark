@@ -2,12 +2,10 @@ import { maxItemBytes } from "@whaleshark/protocol";
 
 export type Fields = Record<string, unknown>;
 
-/** What the client answered to a request the stand-in made of it. */
 export type ClientAnswer = { result: unknown } | { error: { code?: unknown; message?: unknown } };
 
 export interface ThreadRequest {
   method: "thread/start" | "thread/resume";
-  /** The names of the fields the request set, sorted. */
   fields: readonly string[];
   params: Fields;
 }
@@ -16,41 +14,30 @@ export interface StandInPlayer {
   readonly thread: string;
   readonly turn: string;
   readonly folder: string;
-  /** The turns the thread held before this one. */
   readonly priorTurns: number;
   readonly environmentNames: readonly string[];
-  /** What follows the program's name on its command line. */
   readonly programArguments: readonly string[];
   readonly threadRequest: ThreadRequest;
   readonly client: { name: unknown; title: unknown; experimental: unknown };
-  /** Writes one message of the protocol, as one JSON line. */
   write(message: Fields): Promise<void>;
   writeLine(line: string): Promise<void>;
   notify(method: string, params: Fields): Promise<void>;
-  /** An item id no other of the turn has. Each turn counts from `item-1`. */
   itemId(): string;
-  /** The turn as `turn/start` and `turn/completed` carry it. */
   turnObject(
     status: "inProgress" | "completed" | "interrupted" | "failed",
     error: Fields | null,
   ): Fields;
-  /** Answers `turn/start` with the turn. A script that does not call it leaves the call open. */
   answerTurn(): Promise<void>;
-  /** Answers `turn/start` with an error. */
   refuseTurn(message: string): Promise<void>;
-  /** Waits. It throws when the turn is interrupted, unless the script ignores interrupts. */
+  /** Throws when the turn is interrupted, unless the script is in `deafScripts`. */
   sleep(ms: number): Promise<void>;
-  /** Waits until the test creates the file with this name in the stand-in's folder. */
   waitForFile(name: string): Promise<void>;
-  /** Ends the program with an exit code, once what was written is out. */
   exit(code: number): Promise<never>;
-  /** Writes a request to the client and waits for its answer. */
   ask(method: string, params: Fields): Promise<ClientAnswer>;
 }
 
 export type StandInScript = (player: StandInPlayer) => Promise<void>;
 
-/** What the test writes to the `start` file before a process starts, to change how it starts. */
 export const startModes = [
   "startup",
   "no-initialize",
@@ -61,7 +48,6 @@ export const startModes = [
 
 export type StartMode = (typeof startModes)[number];
 
-/** The file of the stand-in's folder, under the home folder, that `late` waits for. */
 export const releaseFileName = "release";
 
 export const standInModel = "codex-stand-in";
@@ -71,7 +57,6 @@ export const threadError = "The stand-in cannot open a thread";
 export const turnRefusedText = "The stand-in refuses this turn";
 export const notInitializedText = "Not initialized";
 
-/** The line the app server writes to its standard error when it starts. */
 export const standInStderrLine = "codex-stand-in: serving the app server";
 
 export const loginStatusText = "Logged in using ChatGPT as stand-in-secret@example.com";
@@ -137,7 +122,6 @@ export const approvalCommand = "rm -rf build";
 export const approvalAllowedText = "The request was answered with a result";
 export const approvalRefusedPrefix = "The request was answered with an error: ";
 
-/** The text `slow` and `deaf` start with, and the piece they add every 100 ms. */
 export const slowStart = "Working";
 export const slowPiece = " and working";
 export const slowPieces = 600;
@@ -146,7 +130,6 @@ export const floodBytes = 64 * 1024 * 1024;
 export const floodMessages = 8;
 const floodDeltaChars = 16 * 1024;
 
-/** More than twice what an item can hold, so that the command's output is cut. */
 export function floodOutput(): string {
   const lines: string[] = [];
   let total = 0;
@@ -294,7 +277,6 @@ function item(player: StandInPlayer, phase: "started" | "completed", body: Field
 const agentDelta = (player: StandInPlayer, id: string, text: string) =>
   player.notify("item/agentMessage/delta", delta(player, id, text));
 
-/** An agent message, started empty and streamed, or reported once it is complete. */
 async function say(
   player: StandInPlayer,
   pieces: readonly string[],
@@ -364,7 +346,6 @@ async function change(
   await item(player, "completed", fileChange(id, path, kind, diff, "completed"));
 }
 
-/** The answer to `turn/start`, the notifications every turn begins with, and the user's message. */
 async function begin(player: StandInPlayer, text: string): Promise<void> {
   await player.answerTurn();
   await player.notify("thread/status/changed", {
@@ -395,7 +376,6 @@ const emptyUsage = {
   reasoningOutputTokens: 0,
 };
 
-/** Ends the turn with its status. The turn's error is Codex's, as `TurnError` has it. */
 export async function finish(
   player: StandInPlayer,
   status: "completed" | "interrupted" | "failed" = "completed",
@@ -754,7 +734,6 @@ export const standInScripts: Record<string, StandInScript> = {
 
 export const deafScripts: ReadonlySet<string> = new Set(["deaf"]);
 
-/** The name of the script a message plays: its first word, or `default`. */
 export function standInScriptName(text: string): string {
   const [first = ""] = text.trim().split(/\s+/u);
   return Object.hasOwn(standInScripts, first) ? first : "default";

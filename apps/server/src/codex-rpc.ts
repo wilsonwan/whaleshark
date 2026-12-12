@@ -2,12 +2,11 @@ import { LineSplitter } from "./agent-process.ts";
 import { cutString } from "./item-size.ts";
 import type { SessionClock } from "./timeline.ts";
 
-/** The longest line read from Codex, in UTF-16 code units: 16 MiB of ASCII. */
+/** In UTF-16 code units. */
 export const maxCodexLine = 16 * 1024 * 1024;
 
 export const maxPendingRequests = 16;
 
-/** Codex's requests get no answer while this much of what was written to it is still unread. */
 export const maxUnreadBytes = 1024 * 1024;
 
 export const maxErrorLength = 2000;
@@ -22,7 +21,7 @@ export function isFields(value: unknown): value is Fields {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Codex answered a request with an error. The message is Codex's own, cut to 2,000 characters. */
+/** The message is Codex's own. */
 export class CodexAnswerError extends Error {}
 
 export class CodexSilentError extends Error {}
@@ -30,12 +29,10 @@ export class CodexSilentError extends Error {}
 export class CodexEndedError extends Error {}
 
 export interface CodexRpcOptions {
-  /** Writes to Codex's input. */
   write: (text: string) => void;
-  /** How many bytes written to Codex it has not read yet. */
   unreadBytes: () => number;
   onNotification: (method: string, params: unknown) => void;
-  /** Reports something from Codex that is not used, with a reason that holds none of its text. */
+  /** The reason must hold none of Codex's text. */
   drop: (reason: string) => void;
   rawLog: (text: string) => void;
   clock: SessionClock;
@@ -47,10 +44,7 @@ interface PendingRequest {
   timer: unknown;
 }
 
-/**
- * The client's side of Codex's app server protocol: JSON-RPC 2.0, one message per line, without
- * the `jsonrpc` field, which Codex neither sends nor needs. Every request Codex makes is refused.
- */
+/** Codex's app server speaks JSON-RPC 2.0, one message per line, without the `jsonrpc` field. */
 export class CodexRpc {
   #options: CodexRpcOptions;
   #lines: LineSplitter;
@@ -70,15 +64,13 @@ export class CodexRpc {
     );
   }
 
-  /** Takes what Codex wrote to its output, in pieces of any size. */
   push(text: string): void {
     this.#lines.push(text);
   }
 
   /**
-   * Sends a request and gives its result. It rejects with a `CodexAnswerError` when Codex answers
-   * with an error, a `CodexSilentError` when it does not answer in time, and a `CodexEndedError`
-   * once `end` was called.
+   * Rejects with `CodexAnswerError` on an error answer, `CodexSilentError` on a timeout or too many
+   * open requests, and `CodexEndedError` after `end`.
    */
   request(method: string, params: Fields, timeoutMs: number): Promise<unknown> {
     if (this.#ended) return Promise.reject(new CodexEndedError("Codex has ended"));
@@ -100,7 +92,6 @@ export class CodexRpc {
     if (!this.#ended) this.#send({ method });
   }
 
-  /** Codex's output has ended: what is left of it is read, and every open request is rejected. */
   end(): void {
     if (this.#ended) return;
     this.#lines.end();

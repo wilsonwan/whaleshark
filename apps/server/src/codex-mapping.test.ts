@@ -44,7 +44,6 @@ function isFinished(content: ItemContent): boolean {
   return false;
 }
 
-/** A mapping for a thread and its first turn, whose events are checked as the server needs them. */
 function start(model: unknown = "gpt-test", phase: "running" | "starting" | "none" = "running") {
   const events: AdapterEvent[] = [];
   const drops: string[] = [];
@@ -1573,8 +1572,7 @@ describe("what the mapping remembers", () => {
 
   /**
    * A mapping fed in a process of its own with a heap of 1 GiB and `gc` exposed, which keeps the
-   * contents it reports for the items still open, as the server does. A guard that is gone fails
-   * by the growth, or by the process running out of memory.
+   * contents it reports for the items still open, as the server does.
    */
   const childSource = (mappingUrl: string) => `
 import { CodexMapping } from ${JSON.stringify(mappingUrl)};
