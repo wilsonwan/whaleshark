@@ -126,6 +126,8 @@ describe("settings.update", () => {
       branchPrefix: "ws/",
       continueAfterLimit: false,
       snoozeUntilLimit: false,
+      worktreeSweep: false,
+      worktreeIdleDays: 14,
     });
     const seq = directory.seq;
     expect(await call("settings.update", { defaultPermissionMode: "accept-edits" })).toMatchObject({
@@ -138,6 +140,8 @@ describe("settings.update", () => {
       branchPrefix: "ws/",
       continueAfterLimit: false,
       snoozeUntilLimit: false,
+      worktreeSweep: false,
+      worktreeIdleDays: 14,
     });
     expect(directory.seq).toBe(seq + 1);
     expect(logs).toContain("Set the setting defaultPermissionMode to accept-edits");

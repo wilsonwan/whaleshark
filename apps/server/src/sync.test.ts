@@ -108,6 +108,8 @@ describe("on the real server", () => {
           branchPrefix: "ws/",
           continueAfterLimit: false,
           snoozeUntilLimit: false,
+          worktreeSweep: false,
+          worktreeIdleDays: 14,
         },
       },
       {

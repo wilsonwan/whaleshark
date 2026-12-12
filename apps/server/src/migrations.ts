@@ -364,6 +364,23 @@ export const migrations: readonly Migration[] = [
       `);
     },
   },
+  {
+    number: 21,
+    name: "record the end of a worktree's last turn",
+    run(db) {
+      db.exec("ALTER TABLE worktrees ADD COLUMN last_turn_end INTEGER");
+      db.prepare(`
+        UPDATE worktrees SET last_turn_end = CASE
+          WHEN s.state = 'done' THEN ?
+          ELSE (SELECT json_extract(body, '$.time') FROM timeline_items
+                WHERE session_id = s.id AND json_extract(body, '$.kind') = 'turn-end'
+                ORDER BY seq DESC LIMIT 1)
+        END
+        FROM sessions s WHERE s.worktree_id = worktrees.id AND s.id = worktrees.session_id
+          AND s.state IN ('done', 'stopped', 'error')
+      `).run(Date.now());
+    },
+  },
 ];
 
 /**

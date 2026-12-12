@@ -1,3 +1,4 @@
+import type { CloneInput } from "../sessions/clones";
 import { useSyncExternalStore } from "react";
 
 /*
@@ -18,6 +19,7 @@ export type SettingsPage =
 export type AddProjectFrom = "projects" | "elsewhere";
 
 export interface Overlays {
+  cloneReview?: CloneInput;
   palette: boolean;
   fileMode: boolean;
   /** The settings page shown, or null when the settings window is closed. */
@@ -165,5 +167,14 @@ export function focusAfterClose(): HTMLElement | boolean {
 export function resetOverlays() {
   returnFocus = null;
   focusNext = null;
+  publish(closed);
+}
+
+export function reviewClone({ url, parent, name }: CloneInput) {
+  publish({ ...closed, addProject: "projects", cloneReview: { url, parent, name } });
+}
+
+export function closeForNewSession(focus: () => HTMLElement | null) {
+  focusNext = focus;
   publish(closed);
 }
