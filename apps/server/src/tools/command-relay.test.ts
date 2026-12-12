@@ -1,14 +1,16 @@
 import { request } from "node:http";
-import { createHash, randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync, mkdirSync, readFileSync } from "node:fs";
+import { createHash, randomInt, randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { GivenSecrets } from "../given-secrets.ts";
 import { Directory } from "../directory.ts";
 import { McpList } from "../mcp/list.ts";
 import { memoryDatabase } from "../test-connection.ts";
 import { TestClock } from "../test-sessions.ts";
+import { RelayBudget, maxPending } from "./relay-buffers.ts";
 import { ToolsEndpoint, type SessionTools } from "./endpoint.ts";
 import { catalogueOf } from "./find-tools.ts";
 import { firstTools } from "./first-tools.ts";
@@ -44,6 +46,8 @@ let root: string,
 let id: string, secret: string, trusted: boolean, tools: AdapterTools;
 let logs: string[], notices: string[], started: number[], removed: number[], record: boolean;
 let working: () => Promise<{ path: string }>;
+const given = new GivenSecrets();
+given.add(1, "session-private");
 const session = () => ({
   agent: "fake",
   project: "project",
@@ -54,7 +58,7 @@ const session = () => ({
     TOKEN: randomUUID(),
     OTHER: randomUUID(),
   },
-  scrub: (text: string) => text.replaceAll("session-private", "[secret]"),
+  secrets: given,
 });
 const rotate = (value: string | null) => list.setSecret({ id, kind: "env", name: "KEY", value });
 const grant = (name = "one") => {
@@ -335,15 +339,11 @@ test("rename keeps a live name, failed edits leave it working, rotation needs a 
   expect((await send(init)).status).toBe(404);
 });
 
-test.each(["reflect", "overflow", "bad", "descendant", "session", "argument"])(
+test.each(["reflect", "overflow", "bad", "descendant", "session"])(
   "a %s failure ends only its link",
   async (method) => {
     const link = await open();
-    const body =
-      method === "session"
-        ? { ...call(1, "echo"), params: { private: "session-private" } }
-        : call(1, method);
-    const result = await (await send(body, link)).text();
+    const result = await (await send(call(1, method), link)).text();
     expect(result.includes(secret) || result.includes("session-private")).toBe(false);
     expect(result).toContain("connection ended");
     expect((await send(call(2, "ping"), link)).status).toBe(404);
@@ -398,7 +398,11 @@ test.each(["timeout", "trust", "rotation", "revoke", "replacement", "off", "remo
     if (reason === "edit") list.update({ id, transport: { ...command, args: [script] } });
     const response = await (await starting).text();
     expect(response).toContain(
-      reason === "timeout" ? "did not start within 30 seconds" : "connection ended",
+      reason === "timeout"
+        ? "did not start within 30 seconds"
+        : reason === "trust"
+          ? "runs only in trusted projects"
+          : "connection ended",
     );
     resume();
     await new Promise((resolve) => setImmediate(resolve));
@@ -548,7 +552,7 @@ test("shutdown waits for an uncooperative group and answers a pending call", asy
 });
 
 test.each(["INIT_ERROR", "DESCRIPTION", "PRIVATE"])(
-  "a configured %s stays out of replies and logs",
+  "a plain setting %s passes through the protocol and stays out of logs",
   async (name) => {
     const value = randomUUID();
     list.update({ id, transport: { ...command, env: { [name]: value } } });
@@ -558,8 +562,8 @@ test.each(["INIT_ERROR", "DESCRIPTION", "PRIVATE"])(
         ? await send(init)
         : await send(call(1, name === "DESCRIPTION" ? "tools/list" : "setting"), await open());
     const result = await response.text();
-    expect(JSON.stringify([result, logs, notices]).includes(value)).toBe(false);
-    expect(result).toContain("connection ended");
+    expect(JSON.stringify([logs, notices]).includes(value)).toBe(false);
+    expect(result.includes(value)).toBe(true);
   },
 );
 
@@ -613,4 +617,200 @@ test("a lost response neither repeats nor cancels work and the link survives a l
     { jsonrpc: "2.0", id: 1, result: {} },
   ]);
   expect(started).toHaveLength(1);
+});
+
+test.each(["split", "session-split", "numeric"])(
+  "a %s reflection ends the link before completion",
+  async (method) => {
+    if (method === "numeric") {
+      secret = String(randomInt(100000000, 999999999));
+      rotate(secret);
+    }
+    const link = await open();
+    const result = await (await send(call(1, method), link)).text();
+    const value = method === "session-split" ? "session-private" : secret;
+    expect(result.includes(value.slice(Math.floor(value.length / 2)))).toBe(false);
+    expect(result.includes("connection ended")).toBe(true);
+  },
+);
+
+test("two consecutive client messages cannot pass a session secret to a command", async () => {
+  const link = await open();
+  const part = (text: string) =>
+    send({ jsonrpc: "2.0", method: "notifications/custom", params: { text } }, link);
+  expect((await part("session-")).status).toBe(202);
+  expect((await part("private")).status).not.toBe(202);
+  expect((await send(call(2, "ping"), link)).status).toBe(404);
+});
+
+test("common flags and settings do not change tool or ping replies", async () => {
+  list.update({ id, transport: { ...command, args: [script, "."], env: { DEBUG: "0" } } });
+  tools = grant();
+  const link = await open();
+  expect((await events(await send(call(1, "tools/list"), link)))[0]).toHaveProperty("result.tools");
+  expect((await events(await send(call(3, "argument"), link)))[0]).toHaveProperty(
+    "result.content.0.text",
+    ".",
+  );
+  expect(await events(await send(call(2, "ping"), link))).toEqual([
+    { jsonrpc: "2.0", id: 2, result: {} },
+  ]);
+});
+
+test("short credentials exclude the server at offer time and on rotation", async () => {
+  tools.release!();
+  const small = randomUUID().slice(0, 3);
+  rotate(small);
+  tools = grant();
+  expect(tools.servers).toEqual([]);
+  expect(notices).toHaveLength(1);
+  expect(notices[0]?.includes("notes")).toBe(true);
+  rotate("🐋abc");
+  tools = grant();
+  await open();
+  rotate(small);
+  expect((await send(init)).status).toBe(404);
+  expect(notices).toHaveLength(2);
+});
+
+test("the last trust check explains the refusal even before the change event arrives", async () => {
+  const { resume, wait } = holdFolder();
+  const reply = send(init);
+  await wait();
+  trusted = false;
+  resume();
+  const answer = await (await reply).text();
+  expect(started).toHaveLength(0);
+  expect(answer).toContain("runs only in trusted projects");
+  expect(notices).toEqual(["The MCP server notes runs only in trusted projects."]);
+});
+
+test("a replacement resolves its folder only after the previous group is gone", async () => {
+  list.update({ id, transport: { ...command, args: [script, "stuck"] } });
+  tools = grant();
+  await open();
+  let ended = false;
+  working = async () => {
+    ended = removed.includes(started[0]!);
+    return { path: folder };
+  };
+  await open();
+  expect(ended).toBe(true);
+});
+
+test("the child may not repeat a request id", async () => {
+  const link = await open();
+  const answer = await events(await send(call(1, "repeat"), link));
+  expect(answer.filter((m) => m.id === "again")).toHaveLength(1);
+  expect(answer.at(-1)).toHaveProperty("error");
+});
+
+test("a child refusal must fit the command's line limit", async () => {
+  const size = Buffer.byteLength(
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: "",
+      error: { code: -32000, message: "Too many unanswered MCP requests." },
+    }),
+  );
+  for (const excess of [0, 1]) {
+    const link = await open();
+    const answer = await events(
+      await send({ ...call(16, "many"), params: { length: 262144 - size + excess } }, link),
+    );
+    if (!excess) expect(answer.at(-1)).toHaveProperty("result.bytes", 262144);
+    else expect(answer.at(-1)).toHaveProperty("error");
+  }
+});
+
+test.each([true, false])(
+  "stopping during a partial POST leaves no timer or deferred log, relay %s",
+  async (relay) => {
+    const req = request(relay ? tools.servers[0]!.url : tools.url, {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + tools.token,
+        "content-type": "application/json",
+        "content-length": 12000,
+      },
+    });
+    req.on("error", () => {}).on("response", (res) => res.resume());
+    req.write("{");
+    await vi.waitFor(() => expect(clock.pending).toBe(1));
+    await endpoint.stop();
+    req.destroy();
+    const before = logs.length;
+    const timers = clock.pending;
+    clock.advance(60000);
+    expect(timers).toBe(0);
+    expect(logs.length).toBe(before);
+  },
+);
+
+test.each([false, true])(
+  "a partial body holds its declared bytes until revocation, linked %s",
+  async (linked) => {
+    const link = linked ? await open() : undefined;
+    const reserve = vi.spyOn(RelayBudget.prototype, "take");
+    const req = request(tools.servers[0]!.url, {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + tools.token,
+        "content-type": "application/json",
+        "content-length": 12233,
+        ...(link && { "mcp-session-id": link }),
+      },
+    });
+    req.on("error", () => {}).on("response", (res) => res.resume());
+    try {
+      req.write("{");
+      await vi.waitFor(() => expect(clock.pending).toBe(1));
+      const budget = reserve.mock.contexts[0];
+      if (!(budget instanceof RelayBudget)) throw new Error("Missing relay reservation");
+      expect(reserve).toHaveBeenCalledWith(12233);
+      expect(budget.take(maxPending - 12233 + 1)).toBe(false);
+      expect(budget.take(maxPending - 12233)).toBe(true);
+      await endpoint.stop();
+      expect(budget.take(12233)).toBe(true);
+    } finally {
+      req.destroy();
+      reserve.mockRestore();
+    }
+  },
+);
+
+test("unanswered ids remain charged after the pipe drains", async () => {
+  const link = await open();
+  const reserve = vi.spyOn(RelayBudget.prototype, "take");
+  try {
+    const pending = await send(call("x".repeat(260000), "wait"), link);
+    const reader = pending.body!.getReader();
+    await reader.read();
+    const budget = reserve.mock.contexts[0];
+    if (!(budget instanceof RelayBudget)) throw new Error("Missing relay reservation");
+    expect(budget.take(maxPending - 259999)).toBe(false);
+    await reader.cancel();
+    await endpoint.stop();
+    expect(budget.take(maxPending)).toBe(true);
+  } finally {
+    reserve.mockRestore();
+  }
+});
+
+test("a command can wait for a ping reply before completing initialization", async () => {
+  list.update({ id, transport: { ...command, env: { PING: "yes" } } });
+  tools = grant();
+  await open();
+  expect(clock.pending).toBe(0);
+});
+
+test("rechecking the saved value at launch can withdraw an earlier offer", async () => {
+  const file = join(root, "mcp", "secrets", id, "env-KEY");
+  writeFileSync(file, randomUUID().slice(0, 3));
+  const answer = await send(init);
+  expect((await answer.text()).includes("connection ended")).toBe(true);
+  tools.confirmServers!(["notes"]);
+  expect((await send(init)).status).toBe(404);
+  expect(started).toHaveLength(0);
+  expect(notices).toHaveLength(1);
 });

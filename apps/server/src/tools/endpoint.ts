@@ -29,6 +29,7 @@ import {
 } from "./calls.ts";
 import { Refusals, type RefusalReason } from "./refusals.ts";
 import { CommandRelay, type RelaySession, type RelayOptions } from "./command-relay.ts";
+import { maxBodyBytes } from "./relay-buffers.ts";
 import { decodeMessage } from "./relay-message.ts";
 import { TokenStore, type Grant, type McpLink } from "./tokens.ts";
 
@@ -41,7 +42,7 @@ export const headersMs = 10_000;
 export const bodyMs = 10_000;
 export const idleMs = 60_000;
 export const maxHeaderBytes = 16 * 1024;
-export const maxBodyBytes = 256 * 1024;
+export { maxBodyBytes };
 export const maxMcpSessionsPerToken = 4;
 /** How long ending a token's calls waits for their answers to be written before it closes their streams. */
 export const answerWaitMs = 1000;
@@ -160,6 +161,7 @@ export class ToolsEndpoint {
   #refusals: Refusals;
   #served: Served | undefined;
   #stopped: Promise<void> | undefined;
+  #reading = new AbortController();
 
   private constructor(http: HttpServer, port: number, options: ToolsEndpointOptions) {
     const host = options.host ?? endpointHost;
@@ -255,6 +257,7 @@ export class ToolsEndpoint {
   stop(): Promise<void> {
     if (this.#stopped) return this.#stopped;
     this.#http.close();
+    this.#reading.abort();
     this.#refusals.stop();
     const ending = this.#tokens.all().map((grant) => this.#end(grant, stoppingText));
     this.#stopped = Promise.all([...ending, this.#relay?.stop()]).then(() =>
@@ -289,7 +292,7 @@ export class ToolsEndpoint {
     headers: Record<string, string> = {},
     body = "",
   ): void {
-    this.#refusals.count(reason);
+    if (!this.#stopped) this.#refusals.count(reason);
     res.writeHead(status, headers).end(body);
   }
 
@@ -312,7 +315,7 @@ export class ToolsEndpoint {
     }
     const route = serverId ? this.#relay?.find(grant, serverId) : undefined;
     if (serverId && !route) return this.#refuse(res, 404, "path");
-    const reading = route?.reading.signal;
+    const reading = route?.reading.signal ?? this.#reading.signal;
     const sessionId = req.headers["mcp-session-id"];
     const link = typeof sessionId === "string" ? grant.links.get(sessionId) : undefined;
     if (sessionId !== undefined && (route ? route.link?.id !== sessionId : link === undefined)) {
@@ -353,8 +356,8 @@ export class ToolsEndpoint {
         res.on("finish", () => req.socket.destroy());
         return this.#refuse(res, 413, "size", { Connection: "close" });
       }
-      if (read.kind !== "read" && !reading?.aborted) return;
-      if (reading?.aborted) res.setHeader("Connection", "close");
+      if (read.kind !== "read" && !reading.aborted) return;
+      if (reading.aborted) res.setHeader("Connection", "close");
       else if (read.kind === "read")
         try {
           if (route) decoded = decodeMessage(read.bytes);
@@ -369,7 +372,7 @@ export class ToolsEndpoint {
     }
     if (route) {
       if (this.#relay?.find(grant, route.id) !== route) return this.#refuse(res, 404, "path");
-      if (reading?.aborted || (sessionId !== undefined && route.link?.id !== sessionId))
+      if (reading.aborted || (sessionId !== undefined && route.link?.id !== sessionId))
         return this.#refuse(
           res,
           404,

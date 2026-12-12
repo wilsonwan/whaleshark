@@ -25,6 +25,42 @@ export class GivenSecrets {
   #forms: string[] = [];
   #failures: number[][] = [];
 
+  /** Start a check for each message in one direction. A decoded token may continue
+   * a prefix from the previous message even when envelope fields come first. */
+  messageChecks(credentials: readonly string[]) {
+    const extra = credentials.map(failureOf);
+    let tails: number[] = [];
+    return () => {
+      const previous = tails;
+      const forms = [...credentials, ...this.#forms];
+      const failures = [...extra, ...this.#failures];
+      tails = forms.map(() => 0);
+      const running = tails.slice();
+      return (token: string) => {
+        for (let index = 0; index < forms.length; index++) {
+          const form = forms[index]!;
+          const failure = failures[index]!;
+          const prefix = previous[index] ?? 0;
+          if (prefix && prefix < form.length) {
+            const rest = form.slice(prefix);
+            if (token.startsWith(rest)) return true;
+            if (rest.startsWith(token))
+              tails[index] = Math.max(tails[index]!, prefix + token.length);
+          }
+          let matched = running[index]!;
+          for (let at = 0; at < token.length; at++) {
+            while (matched && form[matched] !== token[at]) matched = failure[matched - 1]!;
+            if (form[matched] === token[at]) matched++;
+            if (matched === form.length) return true;
+          }
+          running[index] = matched;
+          tails[index] = Math.max(tails[index]!, matched);
+        }
+        return false;
+      };
+    };
+  }
+
   count(adapter: number): number {
     return this.#values.get(adapter)?.length ?? 0;
   }

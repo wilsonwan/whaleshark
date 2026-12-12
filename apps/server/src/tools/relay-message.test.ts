@@ -1,3 +1,6 @@
+import { GivenSecrets } from "../given-secrets.ts";
+import { RelayLink } from "./relay-link.ts";
+import { TestClock } from "../test-sessions.ts";
 import { Writable } from "node:stream";
 import { randomUUID } from "node:crypto";
 import { expect, test, vi } from "vite-plus/test";
@@ -136,4 +139,120 @@ test("a stalled writer holds at most 64 messages including the current write", (
   writer.clear();
   writer.stream.destroy();
   expect(budget.take(maxPending)).toBe(true);
+});
+
+test.each(["true", "false", "null", "123456789123456789", "2.51e-7"])(
+  "the literal %s is checked before delivery",
+  (literal) => {
+    const line = Buffer.from('{"jsonrpc":"2.0","id":1,"result":{"value":' + literal + "}}");
+    expect(!!decodeMessage(line)).toBe(true);
+    expect(!!decodeMessage(line, (text) => text === literal)).toBe(false);
+  },
+);
+
+test.each(["1.00000000000000001", "1e-500", "12.00000000000000001e1"])(
+  "rounded ids cannot match in either direction (%s)",
+  (id) => {
+    for (const fields of ['"result":{}', '"method":"ping"']) {
+      expect(
+        decodeMessage(Buffer.from('{"jsonrpc":"2.0","id":' + id + "," + fields + "}")),
+      ).toBeUndefined();
+    }
+  },
+);
+test("integral decimal ids match by value and extension numbers remain opaque", () => {
+  for (const id of ["1.0000", "10e-1", "0.001e3"]) {
+    expect(
+      decodeMessage(
+        Buffer.from('{"jsonrpc":"2.0","id":' + id + ',"result":{"id":1.00000000000000001}}'),
+      )?.message,
+    ).toMatchObject({ id: 1 });
+  }
+});
+
+test("progress requires a token and numeric progress", () => {
+  const notification = { jsonrpc: "2.0", method: "notifications/progress" };
+  const params = { progressToken: 1, progress: 0 };
+  expect(decode({ ...notification, params })).toBeDefined();
+  for (const invalid of [
+    { progressToken: [] },
+    { progress: "zero" },
+    { total: false },
+    { message: 3 },
+  ]) {
+    expect(decode({ ...notification, params: { ...params, ...invalid } })).toBeUndefined();
+  }
+});
+
+test.each([true, false])(
+  "a fragmented stdout line takes one message slot, read first %s",
+  (first) => {
+    const overflow = vi.fn();
+    const buffers = new LinkBuffers(new RelayBudget(), overflow);
+    const read = () => buffers.read(Buffer.from("a"), vi.fn());
+    for (let n = 0; n < 63; n++) buffers.hold(1);
+    if (first) {
+      read();
+      read();
+    } else buffers.hold(1);
+    expect(overflow).not.toHaveBeenCalled();
+    if (first) buffers.hold(1);
+    else read();
+    expect(overflow).toHaveBeenCalledOnce();
+    buffers.close();
+  },
+);
+
+test("the command gets a ping reply during startup, through exactly 65536 distinct ids", async () => {
+  const failures: string[] = [];
+  const clock = new TestClock();
+  const link = new RelayLink({
+    clock,
+    budget: new RelayBudget(),
+    name: "notes",
+    secrets: new GivenSecrets(),
+    ended: () => {},
+    refused: (reason) => failures.push(reason),
+  });
+  let count = 0;
+  let matched = true;
+  const pipe = new Writable({
+    write(chunk: Buffer, _encoding, done) {
+      if (chunk.toString() !== JSON.stringify({ jsonrpc: "2.0", id: count, result: {} }) + "\n")
+        matched = false;
+      count++;
+      done();
+    },
+  });
+  try {
+    link.attach(pipe, []);
+    const ping = (id: number) =>
+      link.read(Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, method: "ping" }) + "\n"));
+    ping(0);
+    expect(count).toBe(1);
+    for (let id = 1; id < 65536; id++) {
+      ping(id);
+      if (id % 32 === 31) await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(count).toBe(65536);
+    expect(matched).toBe(true);
+    expect(link.closed).toBe(false);
+    ping(65536);
+    expect(link.closed).toBe(true);
+    expect(failures).toEqual(["65536 request ids per direction"]);
+    expect(count).toBe(65536);
+  } finally {
+    link.close();
+    pipe.destroy();
+  }
+}, 20000);
+
+test("progress and cancellation references also use exact integers", () => {
+  for (const fields of [
+    '"method":"notifications/cancelled","params":{"requestId":1.00000000000000001}',
+    '"method":"notifications/progress","params":{"progressToken":1.00000000000000001,"progress":1}',
+    '"id":2,"method":"ping","params":{"_meta":{"progressToken":1.00000000000000001}}',
+  ]) {
+    expect(decodeMessage(Buffer.from('{"jsonrpc":"2.0",' + fields + "}"))).toBeUndefined();
+  }
 });

@@ -1,4 +1,5 @@
 import {
+  ProgressNotificationSchema,
   InitializeRequestSchema,
   InitializeResultSchema,
   ListToolsResultSchema,
@@ -47,6 +48,8 @@ function envelope(value: unknown): Message | undefined {
       (!CallToolRequestSchema.safeParse(value).success || !name.test(String(params?.name)))
     )
       return;
+    if (method === "notifications/progress" && !ProgressNotificationSchema.safeParse(value).success)
+      return;
     if (method === "notifications/cancelled" && !isId(params?.requestId)) return;
     if (id === undefined) {
       if (
@@ -89,39 +92,75 @@ export function validResult(method: string, result: Fields | undefined) {
   return true;
 }
 
+function exactInteger(token: string) {
+  if (!Number.isSafeInteger(Number(token))) return false;
+  const [mantissa, exponent = "0"] = token.split(/[eE]/u);
+  const [whole, fraction = ""] = mantissa!.split(".");
+  const digits = whole!.replace("-", "") + fraction;
+  const places = fraction.length - Number(exponent);
+  return places <= 0 || !/[1-9]/u.test(digits.slice(-places));
+}
+
+function isIdentifier(path: string[], field: string, message: Message) {
+  if (path.length === 1) return field === "id";
+  if (path[1] !== "params") return false;
+  if (path.length === 2 && message.kind === "notification") {
+    return (
+      (field === "requestId" && message.method === "notifications/cancelled") ||
+      (field === "progressToken" && message.method === "notifications/progress")
+    );
+  }
+  return (
+    path.length === 3 &&
+    path[2] === "_meta" &&
+    message.kind === "request" &&
+    field === "progressToken"
+  );
+}
+
 // JSON.parse keeps only the last occurrence of a key. Inspect the original tokens
 // for duplicates, and keep numeric literals intact when removing whitespace.
-export function decodeMessage(
-  bytes: Buffer,
-  privateText?: (text: string, message: Message) => boolean,
-) {
+export function decodeMessage(bytes: Buffer, privateText?: (text: string) => boolean) {
   try {
     const text = decoder.decode(bytes);
     const value: unknown = JSON.parse(text);
     const message = envelope(value);
     if (!message) return;
     const keys: Set<string>[] = [];
-    const tokens = /"(?:[^"\\]|\\.)*"|[{}]|\s+/gu;
+    const tokens = /"(?:[^"\\]|\\.)*"|[{}[\]]|true|false|null|[-+\d.eE]+|\s+/gu;
     let compact = "";
     let at = 0;
+    let field = "";
+    const path: string[] = [];
     for (const match of text.matchAll(tokens)) {
       const token = match[0];
       compact += text.slice(at, match.index);
       at = match.index + token.length;
-      if (token === "{") keys.push(new Set());
-      else if (token === "}") keys.pop();
-      else if (token.startsWith('"')) {
-        const decoded = JSON.parse(token) as string;
-        if (privateText?.(decoded, message)) return;
-        let next = at;
-        while (next < text.length && /\s/u.test(text[next]!)) next++;
-        if (text[next] === ":") {
-          const fields = keys.at(-1)!;
-          if (fields.has(decoded)) return;
-          fields.add(decoded);
-        }
-      } else continue;
+      if (/^\s/u.test(token)) continue;
       compact += token;
+      if (token === "{" || token === "[") {
+        if (token === "{") keys.push(new Set());
+        path.push(field);
+      } else if (token === "}" || token === "]") {
+        if (token === "}") keys.pop();
+        path.pop();
+      } else {
+        const quoted = token.startsWith('"');
+        const decoded = quoted ? (JSON.parse(token) as string) : token;
+        if (privateText?.(decoded)) return;
+        if (quoted) {
+          let next = at;
+          while (next < text.length && /\s/u.test(text[next]!)) next++;
+          if (text[next] === ":") {
+            const fields = keys.at(-1)!;
+            if (fields.has(decoded)) return;
+            fields.add(decoded);
+            field = decoded;
+            continue;
+          }
+        } else if (isIdentifier(path, field, message) && !exactInteger(token)) return;
+      }
+      field = "";
     }
     compact += text.slice(at);
     return { message, compact };

@@ -1571,7 +1571,7 @@ export class Sessions implements ToolSessions {
                       project: live.record.project,
                       agent: adapter.id,
                       env,
-                      scrub: (text) => live.secrets.scrub(text),
+                      secrets: live.secrets,
                     }
                   : undefined,
               );

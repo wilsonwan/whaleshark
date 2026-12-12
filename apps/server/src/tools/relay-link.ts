@@ -1,8 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import type { Writable } from "node:stream";
+import type { GivenSecrets } from "../given-secrets.ts";
 import type { SessionClock } from "../timeline.ts";
-import { LinkBuffers, RelayWriter, type Payload, type RelayBudget } from "./relay-buffers.ts";
+import {
+  LinkBuffers,
+  maxBodyBytes,
+  RelayWriter,
+  type Payload,
+  type RelayBudget,
+} from "./relay-buffers.ts";
 import { decodeMessage, isId, validResult, type Id, type Message } from "./relay-message.ts";
 
 export const startMs = 30000;
@@ -24,13 +31,14 @@ interface Request {
   progress?: string;
   timer: unknown;
   stream?: RelayWriter;
+  releaseId?: () => void;
 }
 
 interface Options {
   clock: SessionClock;
   budget: RelayBudget;
   name: string;
-  scrub: (text: string) => string;
+  secrets: GivenSecrets;
   ended: () => void;
   refused: (limit: string) => void;
 }
@@ -53,8 +61,8 @@ export class RelayLink {
   #waiting: Payload[] = [];
   #buffers: LinkBuffers;
   #writers = new Set<RelayWriter>();
-  #private: string[] = [];
-  #settings: string[] = [];
+  #fromCommand?: ReturnType<GivenSecrets["messageChecks"]>;
+  #fromClient?: ReturnType<GivenSecrets["messageChecks"]>;
   #first?: Payload;
 
   constructor(options: Options) {
@@ -76,11 +84,14 @@ export class RelayLink {
     return this.#phase === "closed";
   }
 
-  attach(stdin: Writable, privateValues: string[], settings: string[]) {
-    this.#settings = settings;
-    this.#private = privateValues;
+  attach(stdin: Writable, credentials: string[]) {
+    this.#fromCommand = this.#options.secrets.messageChecks(credentials);
+    this.#fromClient = this.#options.secrets.messageChecks(credentials);
     this.#input = new RelayWriter(stdin);
-    if (this.#first) this.#input.send(this.#first);
+    if (this.#first) {
+      if (!decodeMessage(Buffer.from(this.#first.text), this.#fromClient())) return this.close();
+      this.#input.send(this.#first);
+    }
     this.#first = undefined;
   }
 
@@ -111,6 +122,10 @@ export class RelayLink {
     }
     if (!body) return res.writeHead(400).end();
     const { message, compact } = body;
+    if (this.#fromClient && !decodeMessage(Buffer.from(compact), this.#fromClient())) {
+      this.close();
+      return res.writeHead(400).end();
+    }
     if (
       this.#phase === "initialized" &&
       message.kind === "notification" &&
@@ -136,11 +151,14 @@ export class RelayLink {
         this.#options.refused("16 client requests");
         return refuse(res, id, tooMany);
       }
+      const releaseId = this.#buffers.hold(Buffer.byteLength(JSON.stringify(id)), false);
+      if (!releaseId) return refuse(res, id, badLink);
       const stream = this.#stream(res);
       const request: Request = {
         method: method === "initialize" || method === "tools/list" ? method : "other",
         progress: message.progress === undefined ? undefined : key(message.progress),
         stream,
+        releaseId,
         timer: this.#timer(this.starting ? startMs : replyMs, elapsed),
       };
       this.#client.set(id, request);
@@ -197,7 +215,13 @@ export class RelayLink {
   }
 
   #write(text: string, request?: string) {
-    const release = this.#buffers.hold(Buffer.byteLength(text) + 1);
+    const bytes = Buffer.byteLength(text);
+    if (bytes > maxBodyBytes) {
+      this.#options.refused("256 KiB command line");
+      this.close();
+      return false;
+    }
+    const release = this.#buffers.hold(bytes + 1);
     if (!release) return false;
     const payload = { text: text + "\n", release, request };
     if (this.#input) this.#input.send(payload);
@@ -212,6 +236,7 @@ export class RelayLink {
   #finish(map: Map<Id, Request>, id: Id) {
     const request = map.get(id);
     if (!request) return;
+    request.releaseId?.();
     this.#options.clock.clearTimeout(request.timer);
     map.delete(id);
     return request;
@@ -242,15 +267,7 @@ export class RelayLink {
   read(chunk: Buffer) {
     this.#buffers.read(chunk, (bytes) => {
       try {
-        const decoded = decodeMessage(
-          bytes,
-          (text, message) =>
-            (message.kind === "response" &&
-              (!message.result || this.#client.get(message.id)?.method !== "initialize") &&
-              this.#settings.some((value) => text.includes(value))) ||
-            this.#private.some((value) => text.includes(value)) ||
-            this.#options.scrub(text) !== text,
-        );
+        const decoded = decodeMessage(bytes, this.#fromCommand?.());
         if (!decoded) return this.close();
         this.#receive(decoded.message, decoded.compact);
       } catch {
@@ -274,6 +291,7 @@ export class RelayLink {
         if (this.starting) this.close();
         return;
       }
+      target.releaseId?.();
       const frame = event(text);
       const release = this.#buffers.hold(Buffer.byteLength(frame));
       if (!release) return;
@@ -310,6 +328,10 @@ export class RelayLink {
     if (message.kind === "request") {
       if (this.#seenServer.has(key(message.id))) return this.close();
       if (!this.#remember(this.#seenServer, message.id)) return;
+      if (this.starting && message.method === "ping") {
+        this.#write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: {} }));
+        return;
+      }
       if (this.#server.size >= maxRequests) {
         this.#options.refused("16 server requests");
         this.#write(failure(message.id, tooMany));
@@ -350,8 +372,8 @@ export class RelayLink {
     this.#buffers.close();
     this.#input?.clear();
     this.#first = undefined;
-    this.#private = [];
-    this.#settings = [];
+    this.#fromCommand = undefined;
+    this.#fromClient = undefined;
     this.#waiting = [];
     this.#seenClient.clear();
     this.#seenServer.clear();

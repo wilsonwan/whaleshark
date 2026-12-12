@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import {
   chmodSync,
+  fstatSync,
+  readSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
@@ -13,8 +15,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { privateFile, Secrets } from "./secrets.ts";
+
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
+  return { ...fs, fstatSync: vi.fn(fs.fstatSync), readSync: vi.fn(fs.readSync) };
+});
 
 let dataDir: string;
 let folder: string;
@@ -140,4 +147,37 @@ test("command reads validate content, size and each folder, and only return decl
   rmSync(file);
   symlinkSync(join(dataDir, "other"), file);
   expect(read() === undefined).toBe(true);
+});
+
+test.each(["before", "during"])("the descriptor must stay private %s the read", async (when) => {
+  const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
+  const command = {
+    kind: "command" as const,
+    command: "notes",
+    args: [],
+    env: {},
+    secretEnv: ["KEY"],
+  };
+  store.set("id", "env", "KEY", randomUUID());
+  const file = join(folder, "env-KEY");
+  let changed = false;
+  vi.mocked(readSync).mockClear();
+  vi.mocked(fstatSync).mockImplementation((fd) => {
+    const stat = fs.fstatSync(fd);
+    if (stat.isFile() && !changed) {
+      changed = true;
+      chmodSync(file, 0o644);
+      if (when === "before") return fs.fstatSync(fd);
+    }
+    return stat;
+  });
+  try {
+    const result = store.environment("id", command);
+    expect(changed).toBe(true);
+    expect(!!result).toBe(false);
+    expect(vi.mocked(readSync).mock.calls.length > 0).toBe(when === "during");
+  } finally {
+    vi.mocked(fstatSync).mockReset();
+    vi.mocked(readSync).mockClear();
+  }
 });

@@ -1,8 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { isDeepStrictEqual } from "node:util";
+import { minSecretLength } from "@whaleshark/protocol";
+import type { GivenSecrets } from "../given-secrets.ts";
 import type { AgentEnvironment } from "../agent-environment.ts";
 import type { AgentProcessRecorder } from "../agent-records.ts";
 import { commandEnvironment, startCommand, type Command } from "../mcp/command.ts";
+import { shortCredential } from "../mcp/secrets.ts";
 import type { McpList } from "../mcp/list.ts";
 import type { SessionClock } from "../timeline.ts";
 import type { Grant } from "./tokens.ts";
@@ -14,7 +17,7 @@ export interface RelaySession {
   project: string;
   agent: string;
   env: AgentEnvironment;
-  scrub: (text: string) => string;
+  secrets: GivenSecrets;
 }
 
 export interface RelayOptions {
@@ -33,6 +36,7 @@ interface Route {
   command: Command;
   session: string;
   context: RelaySession;
+  routes: Map<string, Route>;
   confirmed: boolean;
   notified: boolean;
   reading: AbortController;
@@ -57,30 +61,64 @@ export class CommandRelay {
   offer(grant: Grant, context: RelaySession, url: string) {
     const routes = new Map<string, Route>();
     this.#grants.set(grant, routes);
-    const servers = this.#options.list.commands(context.project, context.agent).map((server) => {
-      routes.set(server.id, {
-        ...server,
-        context,
-        session: grant.session,
-        confirmed: false,
-        notified: false,
-        reading: new AbortController(),
+    const servers = this.#options.list
+      .commands(context.project, context.agent)
+      .flatMap((server) => {
+        if (this.#options.list.hasShortCredential(server.id)) {
+          this.#shortNotice(grant.session, server.name);
+          return [];
+        }
+        routes.set(server.id, {
+          ...server,
+          context,
+          routes,
+          session: grant.session,
+          confirmed: false,
+          notified: false,
+          reading: new AbortController(),
+        });
+        return { name: server.name, url: url + "/s/" + server.id };
       });
-      return { name: server.name, url: url + "/s/" + server.id };
-    });
     return {
       servers,
       confirmServers: (names: readonly string[]) => {
         for (const route of routes.values()) {
           if (names.includes(route.name)) route.confirmed = true;
-          else this.#withdraw(routes, route);
+          else this.#withdraw(route);
         }
       },
     };
   }
 
-  #withdraw(routes: Map<string, Route>, route: Route) {
-    routes.delete(route.id);
+  #shortNotice(session: string, name: string) {
+    this.#options.notice(
+      session,
+      "The MCP server " +
+        name +
+        " needs credentials of at least " +
+        minSecretLength +
+        " characters.",
+    );
+  }
+
+  #untrusted(route: Route) {
+    const message = "The MCP server " + route.name + " runs only in trusted projects.";
+    if (!route.notified) {
+      route.notified = true;
+      this.#options.notice(route.session, message);
+    }
+    this.#options.log(
+      "Refused MCP work for " +
+        route.id +
+        " in session " +
+        route.session +
+        ": project is not trusted",
+    );
+    return message;
+  }
+
+  #withdraw(route: Route) {
+    route.routes.delete(route.id);
     route.reading.abort();
     route.link?.close();
   }
@@ -93,8 +131,13 @@ export class CommandRelay {
       const commands = this.#options.list.commands(project, agent);
       for (const route of routes.values()) {
         const next = commands.find((server) => server.id === route.id);
-        if (!next || !isDeepStrictEqual(next.command, route.command)) this.#withdraw(routes, route);
+        if (!next || !isDeepStrictEqual(next.command, route.command)) this.#withdraw(route);
         else if (credential === route.id) {
+          if (this.#options.list.hasShortCredential(route.id)) {
+            this.#withdraw(route);
+            this.#shortNotice(route.session, route.name);
+            continue;
+          }
           route.reading.abort();
           route.reading = new AbortController();
           route.link?.close();
@@ -109,7 +152,8 @@ export class CommandRelay {
         if (route.context.project !== project) continue;
         route.reading.abort();
         route.reading = new AbortController();
-        if (!this.#options.trusted(project)) route.link?.close();
+        if (!this.#options.trusted(project))
+          route.link?.close(route.link.starting ? this.#untrusted(route) : undefined);
       }
     }
   }
@@ -118,7 +162,7 @@ export class CommandRelay {
     const routes = this.#grants.get(grant);
     if (!routes) return;
     this.#grants.delete(grant);
-    for (const route of routes.values()) this.#withdraw(routes, route);
+    for (const route of routes.values()) this.#withdraw(route);
   }
 
   stop() {
@@ -150,7 +194,7 @@ export class CommandRelay {
         (method === "POST" && !accept.includes("application/json")))
     )
       return res.writeHead(406).end();
-    const { clock, trusted, notice, log } = this.#options;
+    const { clock, trusted, log } = this.#options;
     const elapsed = clock.now() - since;
     if (req.headers["mcp-session-id"] !== undefined)
       return route.link?.handle(res, method, version, body, elapsed);
@@ -160,15 +204,7 @@ export class CommandRelay {
     const { session, name, context } = route;
     const refused = (limit: string) =>
       log("Refused MCP work for " + route.id + " in session " + session + ": " + limit);
-    if (!trusted(context.project)) {
-      const message = "The MCP server " + name + " runs only in trusted projects.";
-      if (!route.notified) {
-        route.notified = true;
-        notice(session, message);
-      }
-      refused("project is not trusted");
-      return refuse(res, id, message);
-    }
+    if (!trusted(context.project)) return refuse(res, id, this.#untrusted(route));
     if (route.link?.starting) {
       refused("one start per address");
       return refuse(res, id, "The MCP server is already starting.");
@@ -191,7 +227,7 @@ export class CommandRelay {
     const link = new RelayLink({
       clock,
       budget: this.budget,
-      scrub: context.scrub,
+      secrets: context.secrets,
       name,
       refused,
       ended: () => {
@@ -218,8 +254,14 @@ export class CommandRelay {
       if (link.closed) return;
       const secrets = this.#options.list.environment(route.id);
       if (!secrets) return link.close("The MCP server " + name + " needs a secret.");
+      if (Object.values(secrets).some(shortCredential)) {
+        this.#shortNotice(session, name);
+        this.#withdraw(route);
+        return;
+      }
       const env = commandEnvironment(context.env, route.command, secrets);
-      if (link.closed || !trusted(context.project)) return link.close();
+      if (link.closed) return;
+      if (!trusted(context.project)) return link.close(this.#untrusted(route));
       if (clock.now() - since >= startMs)
         return link.close("The MCP server " + name + " did not start within 30 seconds.");
       child = startCommand({
@@ -234,11 +276,7 @@ export class CommandRelay {
         ended: (notFound) => link.close(notFound ? missing : undefined),
       });
       if (!child) return link.close(missing);
-      link.attach(
-        child.input,
-        Object.values(secrets),
-        [...Object.values(route.command.env), ...route.command.args].filter(Boolean),
-      );
+      link.attach(child.input, Object.values(secrets));
     };
     void start().catch(() => link.close("The MCP server " + name + " could not be started."));
   }

@@ -20,7 +20,9 @@ const projectId = "3b9e1f4a-62c8-4d0e-a7b5-8c1d2e3f4a5b";
 const minute = 60_000;
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-function setup(options: { db?: DatabaseSync; clock?: TestClock; takesTools?: boolean } = {}) {
+function setup(
+  options: { db?: DatabaseSync; clock?: TestClock; takesTools?: boolean; relay?: boolean } = {},
+) {
   const db = options.db ?? memoryDatabase();
   if (!options.db) {
     db.prepare("INSERT INTO projects (id, name, path, trust) VALUES (?, ?, ?, ?)").run(
@@ -33,13 +35,15 @@ function setup(options: { db?: DatabaseSync; clock?: TestClock; takesTools?: boo
   const clock = options.clock ?? new TestClock();
   const directory = new Directory();
   const logs: string[] = [];
-  const test = testAdapter("test");
+  const test = testAdapter("test", undefined, { relayedServers: options.relay ?? false });
+  const offered: boolean[] = [];
   const adapter: AgentAdapter =
     options.takesTools === false ? test.adapter : { ...test.adapter, tools: "http" };
   const grants: { session: string; token: string; revoked: number }[] = [];
   const turnEnds: { session: string; stopped: boolean }[] = [];
   const tools: SessionTools = {
-    grant: (session) => {
+    grant: (session, context) => {
+      offered.push(context !== undefined);
       const grant = { session, token: `token-${grants.length + 1}`, revoked: 0 };
       grants.push(grant);
       return {
@@ -110,12 +114,22 @@ function setup(options: { db?: DatabaseSync; clock?: TestClock; takesTools?: boo
     afterTurn,
     hold,
     grants,
+    offered,
     turnEnds,
     ...test,
   };
 }
 
 describe("the session token", () => {
+  test.each([true, false])(
+    "the tools grant receives relay access only with the capability (%s)",
+    async (relay) => {
+      const { afterTurn, offered } = setup({ relay });
+      await afterTurn();
+      expect(offered).toEqual([relay]);
+    },
+  );
+
   test("an adapter that takes tools gets the endpoint and a token of its own when it opens", async () => {
     const { afterTurn, last, grants } = setup();
     const id = await afterTurn();

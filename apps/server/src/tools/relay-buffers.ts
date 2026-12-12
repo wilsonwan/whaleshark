@@ -1,5 +1,6 @@
 import type { Writable } from "node:stream";
 
+export const maxBodyBytes = 256 * 1024;
 export const maxPayload = 4 * 1024 * 1024;
 export const maxPending = 64 * 1024 * 1024;
 export const maxMessages = 64;
@@ -31,23 +32,23 @@ export class LinkBuffers {
     this.#overflow = overflow;
   }
 
-  hold(bytes: number) {
+  hold(bytes: number, message = true) {
     if (this.#closed) return;
     if (
       this.#bytes + bytes > maxPayload ||
-      this.#messages >= maxMessages ||
+      (message && this.#messages >= maxMessages) ||
       !this.#budget.take(bytes)
     ) {
       this.#overflow();
       return;
     }
     this.#bytes += bytes;
-    this.#messages++;
+    if (message) this.#messages++;
     let released = false;
     return () => {
       if (released || this.#closed) return;
       released = true;
-      this.#messages--;
+      if (message) this.#messages--;
       this.#bytes -= bytes;
       this.#budget.release(bytes);
     };
@@ -58,6 +59,7 @@ export class LinkBuffers {
     while (!this.#closed && from < chunk.length) {
       const lf = chunk.indexOf(10, from);
       const part = chunk.subarray(from, lf === -1 ? chunk.length : lf);
+      if (!this.#pieces.length && ++this.#messages > maxMessages) return this.#overflow();
       if (this.#bytes + part.length > maxPayload || !this.#budget.take(part.length))
         return this.#overflow();
       this.#bytes += part.length;
@@ -69,6 +71,7 @@ export class LinkBuffers {
       this.#bytes -= this.#size;
       this.#pieces = [];
       this.#size = 0;
+      this.#messages--;
       onLine(bytes);
       from = lf + 1;
     }

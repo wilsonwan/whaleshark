@@ -18,6 +18,7 @@ import {
   errorCode,
   maxMcpSecretBytes,
   mcpSecretSchema,
+  minSecretLength,
   type McpDefinition,
   type McpServer,
 } from "@whaleshark/protocol";
@@ -52,6 +53,12 @@ function unsafe(): never {
 
 export function privateFile(stat: Stats, uid: number) {
   return stat.isFile() && stat.uid === uid && (stat.mode & 0o7777) === 0o600 && stat.nlink === 1;
+}
+
+export function shortCredential(value: string) {
+  let count = 0;
+  for (const _ of value) if (++count === minSecretLength) return false;
+  return true;
 }
 
 export class Secrets {
@@ -102,7 +109,7 @@ export class Secrets {
         if (!count) break;
         size += count;
       }
-      if (size > maxMcpSecretBytes) return;
+      if (size > maxMcpSecretBytes || !privateFile(fstatSync(fd), this.#uid)) return;
       const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
         bytes.subarray(0, size),
       );
@@ -112,6 +119,13 @@ export class Secrets {
     } finally {
       for (const fd of opened) closeSync(fd);
     }
+  }
+
+  hasShortCredential(id: string, names: readonly string[]) {
+    return names.some((name) => {
+      const value = this.#read(id, name);
+      return value !== undefined && shortCredential(value);
+    });
   }
 
   environment(id: string, transport: Extract<Transport, { kind: "command" }>) {
