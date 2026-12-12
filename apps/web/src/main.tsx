@@ -6,6 +6,8 @@ import { startupDesktop } from "./desktop/desktop";
 import { chooseDictationSource } from "./dictation/choose";
 import { createMockDictationSource, intervalTicker } from "./dictation/mock-source";
 import { DictationProvider } from "./dictation/source";
+import { chooseFilesSource } from "./files/choose";
+import { createMockFilesSource, sampleFolder, sampleFilePaths } from "./files/mock-source";
 import { chooseGitSource } from "./git/choose";
 import { createMockGitSource } from "./git/mock-source";
 import { sampleGitRepositories } from "./git/sample-repositories";
@@ -22,16 +24,18 @@ initLayout();
 // its first state as it is made, before the first render.
 function sampleSources() {
   const sample = sampleSet(Date.now());
-  const source = createMockSource(sample);
+  const folder = sampleFolder();
+  const source = createMockSource(sample, { filePaths: sampleFilePaths(folder) });
   const git = createMockGitSource({
     onPullRequest: (id, summary) => source.setPullRequest(id, summary),
     repositories: sampleGitRepositories(sample.sessions.map((session) => session.id)),
   });
-  return { source, git };
+  return { source, git, files: createMockFilesSource(folder) };
 }
 let samples: ReturnType<typeof sampleSources> | undefined;
 const mock = () => (samples ??= sampleSources());
 const source = chooseSource(startupDesktop, () => mock().source);
+const files = chooseFilesSource(startupDesktop, () => mock().files);
 const git = chooseGitSource(startupDesktop, () => mock().git);
 const dictation = chooseDictationSource(startupDesktop, () =>
   createMockDictationSource({ ticker: intervalTicker(400) }),
@@ -40,7 +44,7 @@ const root = document.getElementById("root");
 if (root) {
   createRoot(root).render(
     <DictationProvider source={dictation}>
-      <App desktop={startupDesktop} source={source} git={git} />
+      <App desktop={startupDesktop} source={source} git={git} files={files} />
     </DictationProvider>,
   );
 }
