@@ -58,14 +58,19 @@ test("each production row and hook uses a literal HTTPS installer and reviewed l
       "antigravity",
       "pi",
       "opencode",
+      "copilot",
     ]);
-    for (const adapter of agents) {
+    expect(agents.find((a) => a.id === "copilot")?.setup).toBeUndefined();
+    const withSetup = agents.filter((a) => a.id !== "copilot");
+    for (const adapter of withSetup) {
       expect(setupOffer(adapter.setup!, env).signIn).toBeNull();
       expect(adapter.setup?.install?.command).toMatch(/^curl /);
     }
     for (const file of ["claude", "codex", "agy", "pi", "opencode"])
       writeFileSync(join(home, file), "#!/bin/bash\nexit 1", { mode: 0o700 });
-    expect(agents.map((a) => setupOffer(a.setup!, env).signIn?.command ?? null)).toEqual(commands);
+    expect(withSetup.map((a) => setupOffer(a.setup!, env).signIn?.command ?? null)).toEqual(
+      commands,
+    );
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -211,5 +216,6 @@ test("each installer and its documentation match the vendor page", () => {
     ],
     ["pi", "curl -fsSL https://pi.dev/install.sh | sh", "https://docs.pi.dev/latest/quickstart"],
     ["opencode", "curl -fsSL https://opencode.ai/v2/install | bash", "https://opencode.ai/docs"],
+    ["copilot", undefined, undefined],
   ]);
 });

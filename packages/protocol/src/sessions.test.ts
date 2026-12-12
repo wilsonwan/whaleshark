@@ -1,4 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
+import {
+  maxAttachmentIdLength,
+  maxAttachmentNameLength,
+  maxMessageAttachments,
+} from "./attachments.ts";
 import { entityKinds, maxSessionQueue } from "./directory.ts";
 import { methodExamples } from "./examples.ts";
 import { maxFrameLength } from "./frame.ts";
@@ -67,6 +72,7 @@ describe("the queue methods", () => {
     const kinds = results.flatMap(({ entries }) => entries.map(({ kind }) => kind));
     expect(kinds).toEqual(expect.arrayContaining(["follow-up", "steer"]));
     expect(results.some(({ entries }) => entries.length === 0)).toBe(true);
+    expect(results.some(({ entries }) => entries.some((entry) => entry.from))).toBe(true);
   });
 
   test("a queued entry's id has 1 to 64 ASCII letters, digits and hyphens", () => {
@@ -79,6 +85,19 @@ describe("the queue methods", () => {
 });
 
 describe("queue entries", () => {
+  test("an agent's entry names the sending session, without its permission ceiling or hops", () => {
+    const from = { session: "🐋".repeat(200) };
+    expect(
+      queueEntrySchema.parse({ ...entry, from: { ...from, ceiling: "auto", hops: 2 } }),
+    ).toEqual({ ...entry, from });
+    for (const bad of [null, {}, { session: "" }, { session: from.session + "x" }]) {
+      expect(queueEntrySchema.safeParse({ ...entry, from: bad }).success).toBe(false);
+    }
+    expect(
+      sessionsSendParamsSchema.parse({ session, text: "Hello", from, hops: 1, ceiling: "auto" }),
+    ).toEqual({ session, text: "Hello" });
+  });
+
   test("an unknown kind parses, and the entry is kept", () => {
     expect(queueEntrySchema.parse({ ...entry, kind: "reminder" })).toEqual({
       ...entry,
@@ -131,6 +150,14 @@ describe("queue entries", () => {
         kind: "\u0001".repeat(maxQueueEntryKindLength),
         text: "\u0001".repeat(maxMessageLength),
         at: Number.MAX_SAFE_INTEGER,
+        from: { session: "\u0001".repeat(200) },
+        attachments: Array.from({ length: maxMessageAttachments }, (_, number) => ({
+          id: String(number).padStart(maxAttachmentIdLength, "a"),
+          kind: "image",
+          name: "\u0001".repeat(maxAttachmentNameLength),
+          size: Number.MAX_SAFE_INTEGER,
+          mediaType: "image/webp",
+        })),
       })),
     };
     expect(sessionsQueueResultSchema.parse(largest)).toEqual(largest);

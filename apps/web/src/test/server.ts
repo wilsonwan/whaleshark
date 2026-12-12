@@ -6,6 +6,7 @@ import type {
   RequestOutcome,
   ServerEventMessage,
   ServerState,
+  ServerData,
 } from "../desktop/server";
 import { createServerSource } from "../sessions/server-source";
 
@@ -71,6 +72,7 @@ export function fakeServer(
 ) {
   let state = initial;
   const stateListeners = new Set<(state: ServerState) => void>();
+  const frames = new Set<(event: ServerData | { kind: "invalid" }) => void>();
   const eventListeners = new Set<(event: ServerEventMessage) => void>();
   const requests: PendingRequest[] = [];
   const retry = vi.fn();
@@ -96,6 +98,10 @@ export function fakeServer(
       stateListeners.add(listener);
       return () => stateListeners.delete(listener);
     },
+    onData: (listener) => {
+      frames.add(listener);
+      return () => frames.delete(listener);
+    },
     onEvent: (listener) => {
       eventListeners.add(listener);
       return () => eventListeners.delete(listener);
@@ -110,6 +116,9 @@ export function fakeServer(
     setState(next: ServerState) {
       state = next;
       for (const listener of stateListeners) listener(next);
+    },
+    frame(data: ServerData | { kind: "invalid" }) {
+      for (const listener of frames) listener(data);
     },
     emit(event: ServerEventMessage) {
       for (const listener of eventListeners) listener(event);

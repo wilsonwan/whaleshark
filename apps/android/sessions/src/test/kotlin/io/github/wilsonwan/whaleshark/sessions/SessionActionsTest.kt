@@ -26,6 +26,7 @@ import kotlinx.serialization.json.putJsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -44,6 +45,48 @@ class SessionActionsTest {
         assertTrue(result is Failure)
         assertNull(actions.write(first) { error("The original connection has ended") })
         assertTrue(machine.calls("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun theWorkerDoesNotStartAWriteForAnEqualButDifferentConnection() = runTest {
+        val machine = fake()
+        val actions = testActions(machine)
+        val other = (machine.state.value as MachineState.Connected).copy()
+        assertNull(actions.write(other) { error("Wrong connection") })
+    }
+
+    @Test
+    fun setModelBindsTheConnectionAtTheLink() =
+        checkBinding("sessions.setModel") {
+            setModel("s", "b", null)
+        }
+
+    @Test
+    fun compactBindsTheConnectionAtTheLink() =
+        checkBinding("sessions.compact") {
+            compact("s")
+        }
+
+    private fun checkBinding(
+        methodName: String,
+        call: suspend SessionActions.Writes.() -> SessionResult<Unit>,
+    ) = runTest {
+        val machine = fake()
+        val source = machine.state.value as MachineState.Connected
+        var bound: MachineState.Connected? = null
+        val link =
+            object : MachineLink by machine {
+                override suspend fun callOn(
+                    connection: MachineState.Connected,
+                    method: String,
+                    params: JsonObject,
+                ): JsonObject {
+                    if (method == methodName) bound = connection
+                    return machine.callOn(connection, method, params)
+                }
+            }
+        testActions(link).write(source, call)
+        assertSame(source, bound)
     }
 
     @Test

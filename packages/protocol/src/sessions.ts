@@ -12,6 +12,7 @@ import {
   maxQuestions,
   questionAnswerSchema,
   requestIdSchema,
+  sessionAttributionSchema,
   itemIdSchema,
   timelineItemSchema,
   maxChoiceIdLength,
@@ -164,7 +165,8 @@ export const queueEntrySchema = z
     id: queueEntryIdSchema,
     kind: boundedText(maxQueueEntryKindLength),
     text: attachedMessageTextSchema,
-    /** When the user sent it, in milliseconds since the epoch. */
+    from: sessionAttributionSchema.optional(),
+    /** When it was sent, in milliseconds since the epoch. */
     at: safeCount(),
     /** Present only when the message has at least one, in the order sent. */
     attachments: messageAttachmentsSchema.optional(),

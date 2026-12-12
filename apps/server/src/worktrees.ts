@@ -101,6 +101,7 @@ export interface PlannedWorktree extends WorktreeRecord {
 
 export interface WorktreeCreation {
   id: string;
+  check?: () => void;
   project: string;
   base: WorktreeBase;
   /** A given name, used as it is. Without it, the name is formed from `hint`. */
@@ -320,9 +321,14 @@ export class Worktrees {
    */
   create(params: WorktreeCreation): Promise<CreatedWorktree> {
     return this.#logged("create", params.project, async () => {
+      const runGit: RunGit = (command) => {
+        params.check?.();
+        return this.#options.runGit({ ...command, check: params.check });
+      };
       const budget = this.#budget(
         createTimeLimitMs,
         "The worktree was not made within 7 minutes, and was stopped.",
+        runGit,
       );
       const located = await this.#locate(budget, params.project);
       const place = await this.#place(located);
@@ -332,22 +338,37 @@ export class Worktrees {
           params.branch === undefined
             ? await this.#formBranch(budget, located, params.id, params.hint ?? "")
             : await this.#checkBranch(budget, located, params.id, params.branch);
+        params.check?.();
         const plan = await this.#plan(params, located, place, branch, commit);
-        let refusal: MethodError | null;
+        let result: GitOutput | undefined;
         try {
-          refusal = await this.#makeBranch(budget, located, plan);
-          if (refusal === null) await this.#add(budget, located, plan);
+          result = await this.#makeBranch(budget, located, plan);
+          if (result.code === 0) {
+            await this.#add(budget, located, plan, params.check);
+            params.check?.();
+          }
         } catch (error) {
-          if (await this.#cleanUp(located, plan)) params.undone?.();
+          const mayHaveBranch =
+            result?.code === 0 ||
+            (error instanceof MethodError && error.code === errorCode.timedOut);
+          if (!mayHaveBranch || (await this.#cleanUp(located, plan))) params.undone?.();
           throw error;
         }
-        if (refusal !== null) {
+        if (result.code !== 0) {
           params.undone?.();
-          throw refusal;
+          if ((await commitAt(budget, located.root, `refs/heads/${branch}`)) !== null)
+            throw branchExists(branch);
+          throw new MethodError(
+            errorCode.gitFailed,
+            gitMessage(result.stderr, [], located.folders),
+          );
         }
         return plan;
       });
-      return { ...made, copy: await this.#copy(located, made.sessionFolder, params.project) };
+      return {
+        ...made,
+        copy: await this.#copy(located, made.sessionFolder, params.project, params.check),
+      };
     });
   }
 
@@ -409,8 +430,8 @@ export class Worktrees {
     });
   }
 
-  #budget(limitMs: number, message: string): Budget {
-    const { runGit, clock } = this.#options;
+  #budget(limitMs: number, message: string, runGit = this.#options.runGit): Budget {
+    const { clock } = this.#options;
     return new Budget(runGit, clock, clock.now() + limitMs, timedOut(message));
   }
 
@@ -817,25 +838,21 @@ export class Worktrees {
     );
   }
 
-  /** Makes the branch, or gives why Git did not. It is made on its own, so that it is known to be new. */
-  async #makeBranch(
-    budget: Budget,
-    located: Located,
-    plan: PlannedWorktree,
-  ): Promise<MethodError | null> {
-    const made = await budget.git({
+  #makeBranch(budget: Budget, located: Located, plan: PlannedWorktree): Promise<GitOutput> {
+    return budget.git({
       cwd: located.root,
       args: ["branch", "--no-track", "--end-of-options", plan.branch, plan.commit],
       maxStdout: maxSmallOutputBytes,
       overflow: "drop",
     });
-    if (made.code === 0) return null;
-    return (await commitAt(budget, located.root, `refs/heads/${plan.branch}`)) === null
-      ? new MethodError(errorCode.gitFailed, gitMessage(made.stderr, [], located.folders))
-      : branchExists(plan.branch);
   }
 
-  async #add(budget: Budget, located: Located, plan: PlannedWorktree): Promise<void> {
+  async #add(
+    budget: Budget,
+    located: Located,
+    plan: PlannedWorktree,
+    check?: () => void,
+  ): Promise<void> {
     const { folder } = plan;
     const folders = [...located.folders, ...hiddenFolders(folder)];
     // Git writes the lock's reason before it makes the folder, so it tells whose worktree this is
@@ -863,6 +880,7 @@ export class Worktrees {
     if (record === null) {
       throw new MethodError(errorCode.gitFailed, "Git kept no record of the new worktree.");
     }
+    check?.();
     await writeFile(join(record, markFile), plan.id);
     const unlocked = await budget.git({
       cwd: located.root,
@@ -971,15 +989,22 @@ export class Worktrees {
     }
   }
 
-  async #copy(located: Located, target: string, project: string): Promise<CopyResult> {
+  async #copy(
+    located: Located,
+    target: string,
+    project: string,
+    check?: () => void,
+  ): Promise<CopyResult> {
     const { files, clock, log, projects, runGit } = this.#options;
     const ignored = ignoredIn(
-      (command) => runGit({ ...command, startedAt: clock.now(), timeLimitMs: readTimeLimitMs }),
+      (command) =>
+        runGit({ ...command, check, startedAt: clock.now(), timeLimitMs: readTimeLimitMs }),
       located.folder,
       located.folders,
     );
     try {
       return await copyIgnored({
+        check,
         files,
         clock,
         log,

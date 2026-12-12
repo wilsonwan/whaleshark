@@ -3,6 +3,7 @@ import type { AdapterEvent } from "./adapter.ts";
 import { AcpMapping, maxToolCalls } from "./acp-mapping.ts";
 import { AcpRequests } from "./acp-requests.ts";
 import { antigravity } from "./antigravity.ts";
+import { copilot } from "./copilot.ts";
 
 const options = [
   { kind: "allow_once", optionId: "yes", name: "Allow" },
@@ -15,17 +16,17 @@ const edit = (path: string) => ({
   content: [{ type: "diff", path, newText: "before" }],
 });
 
-function running() {
+function running(hooks = antigravity, advance = false) {
   const events: AdapterEvent[] = [];
   const sink = {
-    name: antigravity.name,
+    name: hooks.name,
     report: (event: AdapterEvent) => events.push(event),
     drop: vi.fn(),
     log: vi.fn(),
     verified: () => true,
     overflow: vi.fn(),
   };
-  const mapping = new AcpMapping(antigravity, sink);
+  const mapping = new AcpMapping(hooks, sink);
   const requests = new AcpRequests(sink, mapping);
   mapping.setSession("parent");
   mapping.beginTurn();
@@ -44,7 +45,7 @@ function running() {
       { sessionId, toolCall: { toolCallId: "id", ...fields }, options },
       requests.hasChild(sessionId),
       false,
-      false,
+      advance,
     );
     const item = events.findLast((event) => event.type === "request");
     return { reply, item };
@@ -256,3 +257,19 @@ test("the agent can ask about trust with the same id again in the next turn", as
   }
   expect(events.some((event) => event.type === "item-added")).toBe(false);
 });
+
+test.each([{ status: "completed" }, { rawInput: { path: "b" } }])(
+  "a person's trust grant cannot follow a changed or finished action %o",
+  async (fields) => {
+    const { ask, update, requests } = running(copilot, true);
+    const { item, reply } = ask({
+      kind: "other",
+      name: "trust",
+      title: "Trust this folder?",
+      rawInput: { path: "a" },
+    });
+    update(fields);
+    requests.answer(item!.key, { kind: "approval", choice: "0" });
+    expect(await reply).toMatchObject({ outcome: { outcome: "cancelled" } });
+  },
+);
