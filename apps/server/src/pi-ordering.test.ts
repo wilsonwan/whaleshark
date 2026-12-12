@@ -185,7 +185,10 @@ test.each(["pending", "unrelated", "cleared"])(
     });
     if (mode === "pending") f.reply(3, { disposition: "queued" });
     f.settle(true);
-    expect(f.events.slice(1)).toEqual([{ type: "turn-ended", outcome: "interrupted" }]);
+    expect(f.events.slice(1)).toEqual([
+      expect.objectContaining({ type: "usage", totalsOnly: true }),
+      { type: "turn-ended", outcome: "interrupted" },
+    ]);
     expect(f.closed()).toBe(mode === "cleared" ? 0 : 1);
   },
 );
@@ -292,6 +295,7 @@ test.each([true, false])(
           ? { status: "done", tokensBefore: 40, tokensAfter: 12 }
           : { status: "failed", error: "no room" },
       },
+      { type: "usage", totalsOnly: true },
       success ? { outcome: "done" } : { outcome: "failed", error: "no room" },
     ]);
   },
@@ -377,12 +381,13 @@ test("the manual reply keeps figures, failure details and cancellation supplied 
   f.send({ type: "compaction_end", reason: "manual", errorMessage: "no room" });
   f.reply(3, {}, { success: false, error: "failed" });
   f.reply(4, {});
-  expect(f.events[4]).toMatchObject({ content: { status: "failed", error: "no room" } });
+  expect(f.events[2]).toMatchObject({ type: "usage", totalsOnly: true });
+  expect(f.events[5]).toMatchObject({ content: { status: "failed", error: "no room" } });
   f.pi.compact();
   f.send({ type: "compaction_end", reason: "manual", aborted: true });
   f.reply(5, {}, { success: false, error: "aborted" });
   f.reply(6, {});
-  expect(f.events.slice(7)).toMatchObject([
+  expect(f.events.slice(8)).toMatchObject([
     { content: { status: "cancelled" } },
     { outcome: "interrupted" },
   ]);
