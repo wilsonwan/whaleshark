@@ -115,6 +115,41 @@ const mcpExamples = {
     ],
   },
 };
+const registered = { ...mcpHttp, secretHeaders: [], clientId: "desktop" };
+const registration = { ...docs, transport: registered };
+const registeredServer = {
+  server: { ...savedDocs, transport: { ...registered, clientSecretSet: false } },
+};
+const manualSecret = { id: "d1", kind: "oauth", name: "clientSecret", value: null };
+const signIn = { server: "d1" };
+const redirect = "http://127.0.0.1:54321/mcp/callback";
+const state = "s".repeat(43);
+const oauthExamples = {
+  "mcp.signInStart": {
+    params: [{ ...signIn, redirect }],
+    result: [
+      {
+        authorizationUrl:
+          "https://issuer.example/authorize?" +
+          new URLSearchParams({
+            response_type: "code",
+            client_id: "desktop",
+            redirect_uri: redirect,
+            state,
+            code_challenge: "x".repeat(43),
+            code_challenge_method: "S256",
+            resource: mcpHttp.url,
+          }),
+        issuer: "https://issuer.example",
+        tokenEndpoint: "https://issuer.example/token",
+        confirmClientSecret: true,
+      },
+    ],
+  },
+  "mcp.signInFinish": { params: [{ ...signIn, code: "example", state }], result: [{}] },
+  "mcp.signInCancel": { params: [signIn], result: [{}] },
+  "mcp.signOut": { params: [signIn], result: [{}] },
+};
 const priceOverrides = [
   { agent: null, model: "fake-small", input: 1, output: 4, cacheRead: 0.1, cacheWrite: 1.25 },
 ];
@@ -3732,6 +3767,11 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       requests(name as MethodName, 2700 + index * 10, examples.params),
     ),
     ...requests("settings.update", 1130, [childLimits]),
+    ...requests("mcp.add", 1502, [registration]),
+    ...requests("mcp.setSecret", 1542, [manualSecret]),
+    ...Object.entries(oauthExamples).flatMap(([name, examples], index) =>
+      requests(name as MethodName, 7200 + index * 10, examples.params),
+    ),
     ...requests("sessions.switchAgent", 3030, sessionsSwitchAgent.params),
   ],
   reply: [
@@ -3894,6 +3934,10 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       "This issue changed on GitHub since you opened it. Load it again, then make your change.",
     ),
     ...replies(1130, settingsUpdate.result),
+    ...replies(1502, [registeredServer]),
+    ...Object.values(oauthExamples).flatMap((examples, index) =>
+      replies(7200 + index * 10, examples.result),
+    ),
     ...replies(3030, sessionsSwitchAgent.result),
     refusal(3031, "not_found", 'No session has the id "gone"'),
     refusal(3032, "session_busy", "Another change to this session is in progress."),
@@ -4675,6 +4719,14 @@ export const methodExamples: Record<
   "projects.setTrust": projectsSetTrust,
   "settings.update": { ...settingsUpdate, params: [...settingsUpdate.params, childLimits] },
   ...mcpExamples,
+  "mcp.add": {
+    params: [...mcpExamples["mcp.add"].params, registration],
+    result: [...mcpExamples["mcp.add"].result, registeredServer],
+  },
+  "mcp.setSecret": {
+    ...mcpExamples["mcp.setSecret"],
+    params: [...mcpExamples["mcp.setSecret"].params, manualSecret],
+  },
   "sessions.answer": sessionsAnswer,
   "sessions.queue": sessionsQueue,
   "sessions.unqueue": sessionsUnqueue,
@@ -4746,6 +4798,7 @@ export const methodExamples: Record<
   "usage.spendReset": usageSpendReset,
   "usage.report": usageReport,
   ...forgeWriteExamples,
+  ...oauthExamples,
   "sessions.switchAgent": sessionsSwitchAgent,
 };
 
