@@ -1,3 +1,12 @@
+import { CodexRequests, threadIdPattern } from "./codex-requests.ts";
+import {
+  type Answer,
+  permissionModes,
+  maxAgentTextLength,
+  type PermissionMode,
+} from "@whaleshark/protocol";
+import { accessMismatch, threadAccess, turnAccess, modeError } from "./codex-modes.ts";
+import { cutString } from "./item-size.ts";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -89,13 +98,11 @@ export const checkTimeoutMs = 9_000;
 /** Codex 0.177.1 answers `thread/resume` with this text and the id when it has no such thread. */
 const threadGoneText = "no rollout found for thread id";
 
-const fullAccess = { approvalPolicy: "never", sandbox: "danger-full-access" } as const;
-
-/** Codex's ids are UUIDs; the pattern leaves room for another form. */
-const threadIdPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+const cannotSwitch =
+  "Codex cannot change permissions during a turn. Stop it or wait for it to finish, then switch again.";
+const unconfirmed = "Codex did not confirm the change of permissions.";
 
 const maxTurnIdLength = 256;
-const maxPolicyLength = 64;
 
 export function installedCodex(env: AgentEnvironment): CodexProgram | undefined {
   const command = findProgram("codex", [
@@ -140,7 +147,7 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
       if (!program) throw new Error(notInstalledText);
       return listCodexModels(program, check, clock);
     },
-    permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],
+    permissionModes: permissionModes.map((mode) => ({ mode, enforcedBy: "agent" })),
     async open(open) {
       if (!open.trusted) {
         open.report({ type: "commands", commands: [] });
@@ -215,11 +222,16 @@ class CodexSession implements AdapterSession {
   #open: AdapterOpenOptions;
   #rpc: CodexRpc;
   #mapping: CodexMapping;
+  #requests: CodexRequests;
   #agent: AgentProcess | undefined;
   #thread: string | undefined;
   #initialized = false;
   #clock: SessionClock;
   #choice: Choice;
+  #mode: PermissionMode;
+  #switching?: { mode: PermissionMode; confirm: () => void; mismatch?: string };
+  #opening = new Map<string, string>();
+  #lookingUp?: PermissionMode;
   #models: CodexModel[] = [];
   #defaultModel: string | undefined;
   #paths = new Map<string, string>();
@@ -247,6 +259,11 @@ class CodexSession implements AdapterSession {
       rawLog: open.rawLog,
       processes: open.processes,
       onOutput: (text) => session.#rpc.push(text),
+      onOutputEnd: () => {
+        session.#rpc.end();
+        session.#requests.withdrawAll();
+        void session.#agent?.close();
+      },
       onExit: (exit) => session.#exited(exit),
     });
     return session;
@@ -254,17 +271,32 @@ class CodexSession implements AdapterSession {
 
   private constructor(open: AdapterOpenOptions, clock: SessionClock) {
     this.#open = open;
+    this.#mode = open.mode;
     this.#clock = clock;
     this.#choice = { model: open.model, thinkingLevel: open.thinkingLevel };
     const drop = (reason: string) => {
       if (!this.#over) open.drop(reason);
     };
+    this.#requests = new CodexRequests({
+      report: (event) => this.#report(event),
+      send: (id, result) => this.#rpc.reply(id, result),
+      fail: (text) => this.#giveUp(text),
+      log: open.log,
+    });
     this.#mapping = new CodexMapping({
+      requests: this.#requests,
+      overflow: () => this.#giveUp("Codex sent too many events before it confirmed the turn."),
       report: (event) => {
         if (this.#failure !== undefined) return;
         const turn = this.#turn;
         if (event.type === "turn-ended" && turn?.steers) return turn.steers.end(event);
         this.#report(event);
+      },
+      sandboxFailure: (text) => {
+        if (this.#mode === "full-access") return;
+        const bounded = cutString(text.replace(/\p{Cc}/gu, " "), maxAgentTextLength);
+        this.#report({ type: "mode-refused", mode: this.#mode, text: bounded });
+        return bounded;
       },
       receipt: (id) => this.#turn?.steers?.receipt(id),
       rerouted: (model) => {
@@ -275,6 +307,10 @@ class CodexSession implements AdapterSession {
     this.#rpc = new CodexRpc({
       write: (text) => this.#agent?.write(text),
       unreadBytes: () => this.#agent?.stdin.writableLength ?? 0,
+      onRequest: (id, method, params) =>
+        !!this.#failure || this.#over || this.#mapping.request(id, method, params),
+      onOverflow: () => this.#giveUp("Codex sent a message larger than 16 MiB."),
+      onInvalidRequest: () => this.#giveUp("Codex sent a request without a usable identifier."),
       onNotification: (method, params) => this.#notification(method, params),
       drop,
       rawLog: open.rawLog,
@@ -322,20 +358,97 @@ class CodexSession implements AdapterSession {
     });
   }
 
-  answer(): void {}
+  answer(key: string, answer: Answer): void {
+    this.#requests.answer(key, answer);
+  }
 
   interrupt(): void {
     const turn = this.#turn;
     if (turn === undefined || turn.interrupt !== "none") return;
+    this.#requests.end();
     turn.interrupt = "asked";
     turn.steers?.stop();
     this.#sendInterrupt(turn);
   }
 
-  async setMode(): Promise<ModeSwitch> {
-    return this.#over || this.#failure !== undefined
-      ? { outcome: "failed", text: "Codex ended before it switched its mode" }
-      : { outcome: "switched" };
+  async setMode(mode: PermissionMode): Promise<ModeSwitch> {
+    const failed = { outcome: "failed", text: unconfirmed } as const;
+    if (this.#over || this.#failure || this.#switching) return failed;
+    if (mode === this.#mode) return { outcome: "switched" };
+    if (this.#turn) return { outcome: "failed", text: cannotSwitch };
+    if (this.#lookingUp) return failed;
+    if (!this.#thread) {
+      this.#mode = mode;
+      return { outcome: "switched" };
+    }
+    let confirm!: () => void;
+    const confirmed = new Promise<void>((resolve) => {
+      confirm = resolve;
+    });
+    this.#switching = { mode, confirm };
+    const timer = this.#clock.setTimeout(() => this.#giveUp(unconfirmed), requestTimeoutMs);
+    try {
+      const result = await this.#request("thread/settings/update", {
+        threadId: this.#thread,
+        ...turnAccess(mode),
+      });
+      if (!isFields(result)) throw new Error(unconfirmed);
+      await confirmed;
+      if (this.#over || this.#failure) return failed;
+      if (this.#switching.mismatch) {
+        const text = this.#switching.mismatch;
+        this.#giveUp(text);
+        return { outcome: "refused", text };
+      }
+      this.#mode = mode;
+      return { outcome: "switched" };
+    } catch (error) {
+      const refusal = modeError(error);
+      const available = !this.#over && !this.#failure;
+      this.#giveUp(unconfirmed);
+      return refusal && available ? { outcome: "refused", text: refusal } : failed;
+    } finally {
+      this.#clock.clearTimeout(timer);
+      this.#switching = undefined;
+    }
+  }
+
+  #settings(params: unknown): void {
+    if (
+      !isFields(params) ||
+      typeof params.threadId !== "string" ||
+      !threadIdPattern.test(params.threadId)
+    )
+      return;
+    const settings = isFields(params.threadSettings) ? params.threadSettings : {};
+    const change = this.#switching;
+    if (params.threadId !== this.#thread) {
+      if (!this.#lookingUp && (this.#thread || !this.#turn)) return;
+      const text = accessMismatch(this.#lookingUp ?? this.#mode, settings, settings.sandboxPolicy);
+      if (text) {
+        if (this.#opening.size >= 64) return this.#giveUp(unconfirmed);
+        this.#opening.set(structuredClone(params.threadId), text);
+      }
+      return;
+    }
+    const text = accessMismatch(change?.mode ?? this.#mode, settings, settings.sandboxPolicy);
+    if (change) {
+      if (
+        settings.approvalPolicy == null ||
+        settings.approvalsReviewer == null ||
+        !isFields(settings.sandboxPolicy)
+      )
+        return this.#giveUp(unconfirmed);
+      change.mismatch ??= text;
+      change.confirm();
+    } else if (text) this.#refused(text);
+  }
+
+  #refused(text: string): void {
+    if (this.#failure || this.#over) return;
+    this.#report({ type: "mode-refused", mode: this.#mode, text });
+    this.interrupt();
+    this.#giveUp(text);
   }
 
   #find(model: string): CodexModel | undefined {
@@ -423,6 +536,7 @@ class CodexSession implements AdapterSession {
 
   #clearTurn(): void {
     const turn = this.#turn;
+    this.#requests.end();
     this.#turn = undefined;
     if (turn?.interrupt === "sent") this.#rpc.interrupted();
     if (turn?.id) {
@@ -435,13 +549,16 @@ class CodexSession implements AdapterSession {
 
   async close(): Promise<void> {
     this.#over = true;
+    this.#switching?.confirm();
     this.#clearTurn();
     this.#rpc.end();
     await this.#agent?.close();
   }
 
   async #run(turn: Turn, text: string, attachments: readonly AdapterAttachment[]): Promise<void> {
-    this.#thread ??= await this.#openThread();
+    if (this.#switching || this.#failure) return this.#giveUp(unconfirmed);
+    if (!this.#thread) await this.#openThread();
+    if (this.#failure) return;
     if (this.#turn !== turn || this.#thread === undefined) return;
     if (turn.interrupt !== "none") {
       return this.#report({ type: "turn-ended", outcome: "interrupted" });
@@ -469,22 +586,28 @@ class CodexSession implements AdapterSession {
           error instanceof Error ? error.message : "The attachment could not be read",
         );
       }
-      if (this.#turn !== turn) return;
+      if (this.#turn !== turn || this.#failure) return;
       if (turn.interrupt !== "none")
         return this.#report({ type: "turn-ended", outcome: "interrupted" });
       result = await this.#request("turn/start", {
         threadId: this.#thread,
+        ...turnAccess(this.#mode),
         clientUserMessageId: randomUUID(),
         input,
         ...pair,
       });
     } catch (error) {
       if (this.#turn !== turn || !(error instanceof CodexAnswerError)) throw error;
+      const refusal = modeError(error);
+      if (refusal) return this.#refused(refusal);
       this.#mapping.turnRefused(error.message);
       return this.#report({ type: "turn-ended", outcome: "failed", error: error.message });
     }
-    if (this.#turn !== turn) return;
-    const started = isFields(result) && isFields(result.turn) ? result.turn.id : undefined;
+    if (this.#turn !== turn || this.#failure) return;
+    const started =
+      isFields(result) && isFields(result.turn) && result.turn.status === "inProgress"
+        ? result.turn.id
+        : undefined;
     if (typeof started !== "string" || started === "" || started.length > maxTurnIdLength) {
       return this.#giveUp(unreadableAnswerText);
     }
@@ -501,13 +624,16 @@ class CodexSession implements AdapterSession {
 
   #notification(method: string, params: unknown): void {
     if (this.#over || this.#failure) return;
+    if (method === "thread/settings/updated") return this.#settings(params);
     if (method === "skills/changed" && (this.#thread || this.#reading)) {
       void this.#skills();
       return;
     }
     const turn = this.#turn;
     if (turn?.compact?.timer !== undefined) {
-      if (!isFields(params) || params.threadId !== this.#thread) return;
+      if (!isFields(params)) return;
+      if (this.#mapping.holdRequestNotification(method, params)) return;
+      if (params.threadId !== this.#thread) return;
       const compact = turn.compact;
       if (
         method === "turn/started" &&
@@ -583,26 +709,48 @@ class CodexSession implements AdapterSession {
 
   async #resolveDefault(): Promise<string> {
     if (this.#defaultModel) return this.#defaultModel;
-    const result = await this.#request("thread/start", { ...fullAccess, ephemeral: true });
+    this.#lookingUp = this.#mode;
+    try {
+      return await this.#readDefault();
+    } finally {
+      this.#lookingUp = undefined;
+      if (this.#thread) this.#opening.clear();
+    }
+  }
+
+  async #readDefault(): Promise<string> {
+    const mode = this.#mode;
+    let result: unknown;
+    try {
+      result = await this.#request("thread/start", { ...threadAccess(mode), ephemeral: true });
+    } catch (error) {
+      const refusal = modeError(error);
+      if (refusal) this.#refused(refusal);
+      throw error;
+    }
     const id = threadIdOf(result);
     if (!isFields(result) || !id || id === this.#thread || id === this.#open.reference)
       throw new Error(unreadableAnswerText);
     await this.#request("thread/unsubscribe", { threadId: id });
     const model = typeof result.model === "string" ? this.#find(result.model) : undefined;
-    if (!model || accessMismatch(result))
-      throw new CodexAnswerError("Codex did not give a usable default model");
+    const mismatch = accessMismatch(mode, result, result.sandbox) ?? this.#opening.get(id);
+    if (mismatch) {
+      this.#refused(mismatch);
+      throw new Error(mismatch);
+    }
+    if (!model) throw new CodexAnswerError("Codex did not give a usable default model");
     this.#defaultModel = model.listed.id;
     return this.#defaultModel;
   }
 
-  async #openThread(): Promise<string | undefined> {
+  async #openThread(): Promise<void> {
     await initialise(this.#rpc, true);
     this.#initialized = true;
     const { reference } = this.#open;
     this.#models = await readModels((params) => this.#request("model/list", params));
     const model =
       this.#choice.model ?? (reference === undefined ? undefined : await this.#resolveDefault());
-    const settings = { ...fullAccess, ...(model && { model }) };
+    const settings = { ...threadAccess(this.#mode), ...(model && { model }) };
     let result: unknown;
     try {
       result =
@@ -614,29 +762,36 @@ class CodexSession implements AdapterSession {
               excludeTurns: true,
             });
     } catch (error) {
+      const refusal = modeError(error);
+      if (refusal) this.#refused(refusal);
       if (reference === undefined || !isThreadGone(error)) throw error;
       this.#report({ type: "conversation-gone" });
       this.#clearTurn();
       return undefined;
     }
     const thread = threadIdOf(result);
-    if (thread === undefined || (reference !== undefined && thread !== reference)) {
+    if (
+      !isFields(result) ||
+      thread === undefined ||
+      (reference !== undefined && thread !== reference)
+    ) {
       this.#giveUp(unreadableAnswerText);
       return undefined;
     }
-    const otherAccess = accessMismatch(result as Fields);
+    const otherAccess =
+      accessMismatch(this.#mode, result, result.sandbox) ?? this.#opening.get(thread);
+    this.#opening.clear();
     if (otherAccess !== undefined) {
-      this.#report({ type: "mode-refused", mode: "full-access", text: otherAccess });
-      this.#giveUp(otherAccess);
+      this.#refused(otherAccess);
       return undefined;
     }
-    const openedModel = (result as Fields).model;
+    this.#thread = thread;
+    const openedModel = result.model;
     if (model === undefined && typeof openedModel === "string")
       this.#defaultModel = this.#find(openedModel)?.listed.id;
     this.#mapping.threadOpened(thread, openedModel);
     this.#report({ type: "reference", reference: thread });
     await this.#skills();
-    return thread;
   }
 
   #request(method: string, params: Fields): Promise<unknown> {
@@ -665,12 +820,15 @@ class CodexSession implements AdapterSession {
 
   #giveUp(text: string): void {
     if (this.#over || this.#failure !== undefined) return;
-    if (this.#turn?.interrupt === "none") this.#mapping.turnRefused(text);
+    this.#mapping.turnRefused(text);
     this.#failure = text;
+    this.#switching?.confirm();
+    this.#turn?.steers?.stop();
     void this.#agent?.close();
   }
 
   #exited(exit: ProcessExit): void {
+    this.#requests.end();
     this.#rpc.end();
     if (this.#turn?.interrupt === "none" && !this.#failure)
       this.#mapping.turnRefused("Compaction failed");
@@ -680,6 +838,7 @@ class CodexSession implements AdapterSession {
     }
     this.#report({ type: "exited", ...exit });
     this.#over = true;
+    this.#switching?.confirm();
     this.#clearTurn();
   }
 
@@ -697,16 +856,4 @@ function isThreadGone(error: unknown): boolean {
 function threadIdOf(result: unknown): string | undefined {
   const id = isFields(result) && isFields(result.thread) ? result.thread.id : undefined;
   return typeof id === "string" && threadIdPattern.test(id) ? id : undefined;
-}
-
-function accessMismatch(thread: Fields): string | undefined {
-  const policy = thread.approvalPolicy;
-  const sandbox = isFields(thread.sandbox) ? thread.sandbox.type : undefined;
-  if (policy === fullAccess.approvalPolicy && sandbox === "dangerFullAccess") return undefined;
-  return `Codex would not run in full access, but with the approval policy ${named(policy)} and the sandbox ${named(sandbox)}, so Whaleshark sent it nothing.`;
-}
-
-function named(value: unknown): string {
-  if (isFields(value)) return named(Object.keys(value)[0]);
-  return typeof value === "string" && value.length <= maxPolicyLength ? `"${value}"` : "unknown";
 }

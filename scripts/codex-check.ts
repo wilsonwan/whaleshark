@@ -1,7 +1,10 @@
+import { checkApprovals } from "./codex-approvals-check.ts";
+import { supportedRequests } from "../apps/server/src/codex-rpc.ts";
 import { checkConversation } from "./codex-conversation-check.ts";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { constants as flags } from "node:fs";
+import { mkdir, mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
 import { constants, homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { killProcessGroup } from "../apps/server/src/agent-process.ts";
@@ -64,7 +67,10 @@ export const defaultProbeMs = 30_000;
 const unreadablePrefix = "unreadable: ";
 const maxPages = 50;
 const maxReasonLength = 300;
-const fullAccessModes = [{ mode: "full-access", enforcedBy: "agent" }];
+const codexModes = ["ask", "accept-edits", "auto", "full-access"].map((mode) => ({
+  mode,
+  enforcedBy: "agent",
+}));
 
 export function codexConfigPath(env: NodeJS.ProcessEnv): string {
   const folder =
@@ -74,8 +80,27 @@ export function codexConfigPath(env: NodeJS.ProcessEnv): string {
   return join(folder, "config.toml");
 }
 
-export async function hashConfig(path: string): Promise<string> {
+export async function hashConfig(path: string, bounded = false): Promise<string> {
   try {
+    if (bounded) {
+      const file = await open(path, flags.O_RDONLY | flags.O_NONBLOCK);
+      try {
+        if (!(await file.stat()).isFile()) return unreadablePrefix + "not a regular file";
+        const limit = 1024 * 1024;
+        if ((await file.stat()).size > limit) return "unchecked (over 1 MiB)";
+        const bytes = Buffer.alloc(limit);
+        let used = 0;
+        while (used < limit) {
+          const { bytesRead } = await file.read(bytes, used, limit - used, null);
+          if (!bytesRead) break;
+          used += bytesRead;
+        }
+        if ((await file.stat()).size > limit) return "unchecked (over 1 MiB)";
+        return createHash("sha256").update(bytes.subarray(0, used)).digest("hex");
+      } finally {
+        await file.close();
+      }
+    }
     return createHash("sha256")
       .update(await readFile(path))
       .digest("hex");
@@ -122,14 +147,16 @@ export function checkAgentsList(agents: readonly ListedAgent[]): CheckResult {
   const problems: string[] = [];
   if (codex.state !== "ready") problems.push(`its state is ${codex.state}, not ready`);
   if (codex.version === null) problems.push("it shows no version");
-  if (JSON.stringify(codex.permissionModes) !== JSON.stringify(fullAccessModes)) {
-    problems.push(`its modes are ${JSON.stringify(codex.permissionModes)}, not full-access only`);
+  if (JSON.stringify(codex.permissionModes) !== JSON.stringify(codexModes)) {
+    problems.push(
+      `its modes are ${JSON.stringify(codex.permissionModes)}, expected the four agent-enforced modes`,
+    );
   }
   return problems.length === 0
     ? {
         name,
         passed: true,
-        reason: `ready, version ${codex.version}, full-access enforced by the agent`,
+        reason: `ready, version ${codex.version}, all four modes enforced by the agent`,
       }
     : { name, passed: false, reason: problems.join("; ") };
 }
@@ -418,6 +445,7 @@ export interface CodexTally {
   droppedMethods: Map<string, number>;
   droppedItemTypes: Map<string, number>;
   requests: Map<string, number>;
+  handled: Map<string, number>;
   unreadable: Map<string, number>;
   answers: ThreadAnswer[];
   threads: string[];
@@ -438,6 +466,7 @@ export function tallyCodexDropped(entries: readonly CodexLogEntry[]): CodexTally
     droppedMethods: new Map(),
     droppedItemTypes: new Map(),
     requests: new Map(),
+    handled: new Map(),
     unreadable: new Map(),
     answers: [],
     threads: [],
@@ -448,6 +477,7 @@ export function tallyCodexDropped(entries: readonly CodexLogEntry[]): CodexTally
       mapping: CodexMapping;
       reports: { count: number };
       pending: Map<unknown, string>;
+      incoming: Map<unknown, string>;
       beforeTurnId: Fields[] | undefined;
       thread?: string;
       compacting?: boolean;
@@ -477,13 +507,27 @@ export function tallyCodexDropped(entries: readonly CodexLogEntry[]): CodexTally
         report: () => reports.count++,
         drop: (reason) => bump(tally.unreadable, reason),
       });
-      held = { mapping, reports, steers, pending: new Map(), beforeTurnId: undefined };
+      held = {
+        mapping,
+        reports,
+        steers,
+        pending: new Map(),
+        incoming: new Map(),
+        beforeTurnId: undefined,
+      };
       sessions.set(session, held);
     }
     const { mapping, reports, pending } = held;
     const { id, method } = message;
     if (fromAdapter) {
-      if (typeof method !== "string" || id === undefined) continue;
+      if (typeof method !== "string" || id === undefined) {
+        const call = held.incoming.get(id);
+        if (call) {
+          bump("error" in message ? tally.requests : tally.handled, call);
+          held.incoming.delete(id);
+        }
+        continue;
+      }
       if (
         method === "thread/start" &&
         isFields(message.params) &&
@@ -523,8 +567,14 @@ export function tallyCodexDropped(entries: readonly CodexLogEntry[]): CodexTally
         continue;
       }
       if (method === "skills/changed") continue;
-      if (id !== undefined) bump(tally.requests, method);
-      else if (held.beforeTurnId !== undefined) held.beforeTurnId.push(message);
+      if (id !== undefined) {
+        if (supportedRequests.has(method)) held.incoming.set(id, method);
+        else bump(tally.requests, method);
+      } else if (method === "serverRequest/resolved" && isFields(message.params)) {
+        const name = held.incoming.get(message.params.requestId);
+        if (name) bump(tally.handled, name);
+        held.incoming.delete(message.params.requestId);
+      } else if (held.beforeTurnId !== undefined) held.beforeTurnId.push(message);
       else note(mapping, reports, message);
       continue;
     }
@@ -593,7 +643,8 @@ export function formatCodexReport(report: CodexReport): string[] {
         )),
     ...countLines("Notification methods the adapter dropped:", tally.droppedMethods),
     ...countLines("Item types the adapter dropped:", tally.droppedItemTypes),
-    ...countLines("Requests Codex made, which the adapter refused:", tally.requests),
+    ...countLines("Requests the adapter handled:", tally.handled),
+    ...countLines("Requests the adapter refused:", tally.requests),
     ...countLines("Messages the adapter could not read:", tally.unreadable),
     "Threads left in Codex's history:",
     ...(tally.threads.length === 0 ? ["  none"] : tally.threads.map((thread) => `  ${thread}`)),
@@ -754,6 +805,7 @@ export interface CodexCheckOptions {
   timing?: Timing;
   probeMs?: number;
   conversation?: boolean;
+  approvals?: boolean;
 }
 
 /**
@@ -761,12 +813,14 @@ export interface CodexCheckOptions {
  * run, 128 plus the signal's number when interrupted.
  */
 export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<number> {
-  const out = options.out ?? ((line) => console.log(line));
+  const print = options.out ?? ((line: string) => console.log(line));
+  const out = (line: string) =>
+    print(options.approvals ? cut(line.replace(/\p{Cc}/gu, " "), 2000) : line);
   const signals = options.signals ?? process;
   const env = options.env ?? process.env;
   const serverEnv = { ...env, WHALESHARK_TERMINAL_HOST: "detached" };
   const configPath = codexConfigPath(env);
-  const configBefore = await hashConfig(configPath);
+  const configBefore = await hashConfig(configPath, options.approvals);
   let view = new CheckView();
   let log = new ServerLog();
   let interrupted: NodeJS.Signals | undefined;
@@ -788,7 +842,7 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
     current.server = started;
     const listening = await waitUntilListening(started, log, () => interrupted !== undefined);
     if (listening) return started;
-    if (!interrupted) {
+    if (!interrupted && !options.approvals) {
       out("The server did not start listening. The end of its log:");
       for (const line of log.tail()) out(`  ${line}`);
     }
@@ -796,6 +850,10 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
   };
   const couldNotRun = (error: unknown): number => {
     if (interrupted) return interruptedCode();
+    if (options.approvals) {
+      out("The approvals check could not start or finish.");
+      return 1;
+    }
     out(`The check could not run: ${error instanceof Error ? oneLine(error.message) : "unknown"}`);
     return 1;
   };
@@ -821,7 +879,7 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
       ).then((texts) => texts.filter((text) => text !== undefined));
     const results: CheckResult[] = [];
 
-    if (options.conversation) {
+    if (options.conversation || options.approvals) {
       const read = async () => readCodexRawLog(await rawLogFiles()).entries;
       const connect = async () => {
         const server = await startListening(dataDir);
@@ -836,37 +894,60 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
           results.push(await stopServer(current.server, "server shutdown"));
       };
       try {
-        await checkConversation({
-          ...(await connect()),
-          project,
-          read,
-          timing: options.timing,
-          out: (line) => out(oneLine(line, 400)),
-          restart: async () => {
-            await finish();
-            view = new CheckView();
-            log = new ServerLog();
-            return connect();
-          },
-        });
+        if (options.approvals)
+          await checkApprovals({
+            ...(await connect()),
+            project,
+            read,
+            timing: options.timing,
+            out,
+            signal: stop.signal,
+          });
+        else
+          await checkConversation({
+            ...(await connect()),
+            project,
+            read,
+            timing: options.timing,
+            out: (line) => out(oneLine(line, 400)),
+            restart: async () => {
+              await finish();
+              view = new CheckView();
+              log = new ServerLog();
+              return connect();
+            },
+          });
       } catch (error) {
         results.push({
-          name: "conversation",
+          name: options.approvals ? "approvals" : "conversation",
           passed: false,
-          reason: error instanceof Error ? oneLine(error.message) : "unknown error",
+          reason: options.approvals
+            ? "a step failed or was interrupted"
+            : error instanceof Error
+              ? oneLine(error.message)
+              : "unknown error",
         });
       } finally {
         await finish();
       }
-      const after = await hashConfig(configPath);
+      const after = await hashConfig(configPath, options.approvals);
       const same = checkConfigUnchanged(configPath, configBefore, after);
-      results.push({ ...same, reason: same.passed ? "same bytes" : "changed or unreadable" });
+      if (same.passed && after.startsWith("unchecked"))
+        out(`Skip configuration comparison, ${after}.`);
+      else results.push({ ...same, reason: same.passed ? "same bytes" : "changed or unreadable" });
       reported = true;
       for (const result of results)
         out(`${result.passed ? "Pass" : "FAIL"} ${result.name}, ${result.reason}`);
       const tally = tallyCodexDropped(await read());
-      for (const line of countLines("Dropped methods", tally.droppedMethods).slice(0, 50))
-        out(oneLine(line, 200));
+      if (options.approvals) {
+        for (const line of [
+          ...countLines("Handled requests", tally.handled),
+          ...countLines("Refused requests", tally.requests),
+        ])
+          out(line);
+      } else
+        for (const line of countLines("Dropped methods", tally.droppedMethods).slice(0, 50))
+          out(oneLine(line, 200));
       return interrupted ? interruptedCode() : results.every((result) => result.passed) ? 0 : 1;
     }
     out("Running probe: resuming an unknown thread");
@@ -930,7 +1011,7 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
     results.push(await stopServer(second, "the server stops on SIGTERM after the restart"));
     if (interrupted) return interruptedCode();
 
-    const configAfter = await hashConfig(configPath);
+    const configAfter = await hashConfig(configPath, options.approvals);
     results.push(checkConfigUnchanged(configPath, configBefore, configAfter));
     const reading = readCodexRawLog(await rawLogFiles());
     reported = true;
@@ -957,8 +1038,14 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
     if (tempRoot !== undefined) await rm(tempRoot, { recursive: true, force: true });
     for (const signal of stopSignals) signals.off(signal, onSignal);
     if (!reported) {
-      const configAfter = await hashConfig(configPath);
-      if (configAfter !== configBefore) {
+      const configAfter = await hashConfig(configPath, options.approvals);
+      if (options.approvals)
+        out(
+          configAfter === configBefore
+            ? "Configuration comparison unchanged or unchecked."
+            : "FAIL configuration changed.",
+        );
+      else if (configAfter !== configBefore) {
         out(
           `FAIL: Codex's configuration file ${configPath} CHANGED while the check ran (before ${configBefore}, after ${configAfter}). The check never writes to it.`,
         );
