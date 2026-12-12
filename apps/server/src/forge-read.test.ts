@@ -2,6 +2,7 @@ import { methodExamples, methods } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { Forges, type Forge } from "./forge.ts";
 import { ForgeCache, ForgeCursors, repositoryKey } from "./forge-cache.ts";
+import { forgePullWrites } from "./forge-pull-write.ts";
 import { forgeWrites } from "./forge-write.ts";
 import { forgeReads } from "./forge-read.ts";
 import { gitRunner } from "./git-run.ts";
@@ -62,6 +63,16 @@ function fixture() {
     removeSubIssue: async () => issue.subIssues!,
     rerunRun: async () => run,
     cancelRun: async () => run,
+    addLineComment: async () => issue.commentPage.items[0]!,
+    reply: async () => issue.commentPage.items[0]!,
+    review: async () => ({ state: "approved", submittedAt: 0 }),
+    setThreadResolved: async (_repo, _n, id, resolved) => ({ id, resolved }),
+    editPullRequest: async () => pull,
+    setDraft: async () => pull,
+    updateBranch: async () => ({ accepted: true }),
+    merge: async () => ({ merged: true, commit: null }),
+    setAutoMerge: async () => ({ enabled: false, method: null }),
+    setPullRequestState: async () => pull,
     runBranch: async () => "topic",
     listRuns,
     readRun: async (_repo, id) => ({ ...run, id }),
@@ -131,7 +142,7 @@ test.each([
 
 test("each write reaches the selected forge once on the request used to check the sign-in", async () => {
   const { db, forge, forges, cache } = fixture();
-  const write = forgeWrites(forges);
+  const write = { ...forgeWrites(forges), ...forgePullWrites(forges, db, { refresh: vi.fn() }) };
   const read = vi.spyOn(cache, "read");
   const account = vi.spyOn(forge, "account");
   const destination = {
@@ -152,6 +163,16 @@ test("each write reaches the selected forge once on the request used to check th
     "removeSubIssue",
     "rerunRun",
     "cancelRun",
+    "addLineComment",
+    "reply",
+    "review",
+    "setThreadResolved",
+    "editPullRequest",
+    "setDraft",
+    "updateBranch",
+    "merge",
+    "setAutoMerge",
+    "setPullRequestState",
   ] as const;
   const calls = operations.map((name) => vi.spyOn(forge, name));
   try {
@@ -174,6 +195,24 @@ test("each write reaches the selected forge once on the request used to check th
     await write["forge.removeSubIssue"]({ ...item, child: 1 });
     await write["forge.rerunRun"]({ ...destination, run: "1", failedOnly: true });
     await write["forge.cancelRun"]({ ...destination, run: "1" });
+    const commit = "a".repeat(40);
+    await write["forge.lineComment"]({
+      ...item,
+      commit,
+      path: "a",
+      line: 2,
+      side: "new",
+      body: "Hi",
+    });
+    await write["forge.reply"]({ ...item, thread: "t", body: "Reply" });
+    await write["forge.review"]({ ...item, commit, event: "approve", body: "", comments: [] });
+    await write["forge.resolveThread"]({ ...item, thread: "t", resolved: true });
+    await write["forge.editPullRequest"]({ ...item, body: "", expectedUpdatedAt: 0 });
+    await write["forge.setDraft"]({ ...item, draft: true });
+    await write["forge.updateBranch"]({ ...item, expectedHead: commit });
+    await write["forge.merge"]({ ...item, method: "merge", expectedHead: commit });
+    await write["forge.setAutoMerge"]({ ...item, enabled: false });
+    await write["forge.setPullRequestState"]({ ...item, state: "open" });
     expect(read).not.toHaveBeenCalled();
     expect(account).toHaveBeenCalledTimes(calls.length);
     for (const [index, call] of calls.entries()) {

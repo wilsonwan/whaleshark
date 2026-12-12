@@ -81,7 +81,7 @@ test("install state and failure are shared between the notice and local settings
     true,
   );
   expect(dialog.getByText("App version")).toBeTruthy();
-  expect(dialog.getByText(app.version)).toBeTruthy();
+  expect(dialog.getByText(app.version + " (development build)")).toBeTruthy();
   expect(dialog.getByText("Server in this app")).toBeTruthy();
   expect(dialog.getByText(carriedServer.version)).toBeTruthy();
   await act(async () => result.resolve({ ok: false, message: "Failed to install" }));

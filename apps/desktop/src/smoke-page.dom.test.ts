@@ -6,6 +6,7 @@ import {
   connectedToMachine,
   dialogTitled,
   checkDictation,
+  checkNotifications,
   dictationModels,
   transcriptionShown,
   settingsPageButton,
@@ -728,4 +729,42 @@ test("Windows smoke waits for the real add form and window controls", () => {
     "Close",
   ])
     expect(shellRendered(page(shell.replace(token, "")), true)).toBe(false);
+});
+
+test("the smoke check opens Notifications and waits for four named choices without sending a test", async () => {
+  const root = page(
+    '<div role="dialog" aria-labelledby="title"><h2 id="title">Dictation</h2>' +
+      '<nav aria-label="Settings pages"><button>Notifications</button></nav>' +
+      '<button id="test">Send a test notification</button></div>',
+  );
+  document.body.append(root);
+  vi.useFakeTimers();
+  try {
+    const send = vi.fn();
+    root.querySelector("#test")!.addEventListener("click", send);
+    root.querySelector("nav button")!.addEventListener("click", () => {
+      root.querySelector("h2")!.textContent = "Notifications";
+      for (const name of ["Question", "Approval", "Finished", "Other"]) {
+        root
+          .querySelector('[role="dialog"]')!
+          .insertAdjacentHTML(
+            "beforeend",
+            `<span id="${name}">${name}</span><button role="combobox" aria-labelledby="${name}"></button>`,
+          );
+      }
+    });
+    const step = vi.fn();
+    const done = vi.fn();
+    const checking = checkNotifications(step).then(done);
+    expect(step).toHaveBeenCalledExactlyOnceWith("Notifications");
+    await vi.advanceTimersToNextTimerAsync();
+    expect(done).not.toHaveBeenCalled();
+    root.querySelector("#Other")!.textContent = "Failed";
+    await vi.advanceTimersToNextTimerAsync();
+    await checking;
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    root.remove();
+    vi.useRealTimers();
+  }
 });

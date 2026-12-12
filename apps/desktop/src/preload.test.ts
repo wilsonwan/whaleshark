@@ -2,6 +2,7 @@ import { notificationChannels } from "./notification-channels";
 import { maxFileBytes } from "@whaleshark/protocol";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import {
+  mcpSignInChannels,
   setupChannels,
   microphoneDeniedChannel,
   pairingChannels,
@@ -357,4 +358,23 @@ test("the Windows preload exposes only remote capabilities and a no-argument mic
   } finally {
     process.argv.pop();
   }
+});
+
+test("MCP sign-in exposes only a start, cancellation and progress for the page", async () => {
+  const api = exposed.mcpSignIn!;
+  expect(Object.keys(api).sort()).toEqual(["cancel", "onProgress", "start"]);
+  expect(await api.start!("local", "docs")).toBe("answer");
+  expect(ipcRenderer.invoke.mock.calls).toEqual([[mcpSignInChannels.start, "local", "docs"]]);
+  api.cancel!("local", "docs");
+  expect(ipcRenderer.send.mock.calls).toEqual([[mcpSignInChannels.cancel, "local", "docs"]]);
+  const receive = vi.fn();
+  const off = api.onProgress!(receive) as () => void;
+  const forward = ipcRenderer.on.mock.calls.find(
+    ([channel]) => channel === mcpSignInChannels.progress,
+  )![1] as (event: unknown, value: unknown) => void;
+  const value = { machine: "local", server: "docs", stage: "starting" };
+  forward({}, value);
+  expect(receive).toHaveBeenCalledExactlyOnceWith(value);
+  off();
+  expect(ipcRenderer.off).toHaveBeenCalledExactlyOnceWith(mcpSignInChannels.progress, forward);
 });

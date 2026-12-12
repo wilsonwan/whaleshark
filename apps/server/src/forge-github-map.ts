@@ -304,6 +304,14 @@ export function pullSummary(data: Node): UnlinkedPull {
   return { ...pullFields(data), checks: checkCounts(data) };
 }
 
+export function allowedMethods(repo: Node) {
+  const mergeMethods: UnlinkedPullFull["mergeMethods"] = [];
+  if (flag(repo.mergeCommitAllowed)) mergeMethods.push("merge");
+  if (flag(repo.squashMergeAllowed)) mergeMethods.push("squash");
+  if (flag(repo.rebaseMergeAllowed)) mergeMethods.push("rebase");
+  return mergeMethods;
+}
+
 export function pullDetail(
   data: Node,
   repo: Node,
@@ -311,10 +319,7 @@ export function pullDetail(
 ): Omit<UnlinkedPullFull, "checks"> {
   const pull = pullFields(data);
   const locked = flag(data.locked);
-  const mergeMethods: UnlinkedPullFull["mergeMethods"] = [];
-  if (flag(repo.mergeCommitAllowed)) mergeMethods.push("merge");
-  if (flag(repo.squashMergeAllowed)) mergeMethods.push("squash");
-  if (flag(repo.rebaseMergeAllowed)) mergeMethods.push("rebase");
+  const mergeMethods = allowedMethods(repo);
   const commits = nodes(data.commits, 100).map(({ commit }) => {
     const { oid, messageHeadline, author, committedDate } = record(commit);
     if (typeof oid !== "string" || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(oid)) invalid();
@@ -385,7 +390,7 @@ export function body(value: unknown) {
   return { body: cleaned.slice(0, end), cut: end < cleaned.length };
 }
 
-function id(value: unknown) {
+export function id(value: unknown) {
   return typeof value === "string" &&
     /^[a-zA-Z0-9_=-]{1,200}$/.test(value) &&
     redact(value) === value
