@@ -23,7 +23,10 @@ export function notificationFor(
     ) {
       return { cause: "needs-you", request: { id: request.id, kind: request.kind } } as const;
     }
-    if (before.state === "working" || before.state === "needs-you") {
+    if (
+      current.data.parent == null &&
+      (before.state === "working" || before.state === "needs-you")
+    ) {
       if (state === "done") return { cause: "finished", request: null } as const;
       if (state === "error") return { cause: "failed", request: null } as const;
     }

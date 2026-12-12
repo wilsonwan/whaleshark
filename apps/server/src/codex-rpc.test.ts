@@ -13,7 +13,7 @@ import {
 } from "./codex-rpc.ts";
 import { TestClock } from "./test-sessions.ts";
 
-function setup(unread = 0) {
+function setup(unread = 0, mainThread?: () => string) {
   const clock = new TestClock();
   const written: string[] = [];
   const notifications: [string, unknown][] = [];
@@ -21,6 +21,7 @@ function setup(unread = 0) {
   const raw: string[] = [];
   const state = { unread };
   const rpc = new CodexRpc({
+    mainThread,
     write: (text) => written.push(text),
     unreadBytes: () => state.unread,
     onNotification: (method, params) => notifications.push([method, params]),
@@ -530,3 +531,33 @@ test.each([null, {}, { code: -32600, message: "refusal" }])(
     expect(problem).not.toBeInstanceOf(CodexAnswerError);
   },
 );
+
+test("without a tool grant, direct and nested collaboration details stay out of the raw log", () => {
+  const { rpc, raw, notifications } = setup(0, () => "parent");
+  const items = [
+    {
+      type: "subAgentActivity",
+      agentThreadId: "private-child",
+      agentPath: "/root/child",
+      kind: "started",
+      id: "id",
+    },
+    {
+      type: "collabAgentToolCall",
+      receiverThreadIds: ["private-child"],
+      prompt: "private prompt",
+      agentsStates: { "private-child": { status: "completed", message: "private report" } },
+    },
+  ];
+  for (const item of items)
+    rpc.push(
+      JSON.stringify({ method: "item/completed", params: { threadId: "parent", item } }) + "\n",
+    );
+  rpc.push(
+    JSON.stringify({ method: "turn/completed", params: { threadId: "parent", turn: { items } } }) +
+      "\n",
+  );
+  expect(notifications.at(-1)).toMatchObject(["turn/completed", { turn: { items } }]);
+  expect(raw).toHaveLength(3);
+  expect(raw.join("")).not.toContain("private");
+});

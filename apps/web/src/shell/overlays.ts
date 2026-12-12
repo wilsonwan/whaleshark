@@ -1,3 +1,4 @@
+import type { CleanupTarget } from "../worktrees/cleanup";
 import type { CloneInput } from "../sessions/clones";
 import { useSyncExternalStore } from "react";
 
@@ -10,6 +11,7 @@ import { useSyncExternalStore } from "react";
 export type SettingsPage =
   | "general"
   | "shortcuts"
+  | "notifications"
   | "connections"
   | "projects"
   | "dictation"
@@ -19,6 +21,7 @@ export type SettingsPage =
 export type AddProjectFrom = "projects" | "elsewhere";
 
 export interface Overlays {
+  cleanup: CleanupTarget | null;
   cloneReview?: CloneInput;
   palette: boolean;
   fileMode: boolean;
@@ -36,6 +39,7 @@ export interface Overlays {
 }
 
 const closed: Overlays = {
+  cleanup: null,
   palette: false,
   fileMode: false,
   settings: null,
@@ -77,9 +81,25 @@ export function useOverlays(): Overlays {
   return useSyncExternalStore(subscribeOverlays, getOverlays, getOverlays);
 }
 
-/** True while the palette, the settings window or the Add project dialog is open. */
 export function overlayOpen() {
-  return current.palette || current.settings !== null || current.addProject !== null;
+  return (
+    current.cleanup !== null ||
+    current.palette ||
+    current.settings !== null ||
+    current.addProject !== null
+  );
+}
+
+export function openCleanup(target: CleanupTarget) {
+  if (!overlayOpen()) {
+    returnFocus = focused();
+    focusNext = null;
+  }
+  publish({ ...closed, cleanup: target });
+}
+
+export function closeCleanup() {
+  if (current.cleanup) publish(closed);
 }
 
 export function focusWhenUncovered(element: HTMLElement) {

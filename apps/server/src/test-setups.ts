@@ -8,7 +8,12 @@ import { systemHostName, type HostNameSetup } from "./machine.ts";
 import { acpAdapter, type AcpProgram } from "./acp.ts";
 import { antigravity } from "./antigravity.ts";
 import { copilot } from "./copilot.ts";
-import { acpTest, acpTestMinimumVersion, simulatedCopilot } from "./test-acp-hooks.ts";
+import {
+  acpTest,
+  acpTestMinimumVersion,
+  conversationHooks,
+  simulatedCopilot,
+} from "./test-acp-hooks.ts";
 import { formatVersion, minimumVersions } from "./agent-versions.ts";
 import type { AgentAdapter } from "./adapter.ts";
 import { checkCacheMs } from "./agent-checks.ts";
@@ -108,15 +113,20 @@ export type AcpStandInCapability =
   | "close"
   | "deaf-close"
   | "modes-only"
+  | "conversation"
+  | "delete"
+  | "image"
   | "judge";
 
 export function acpStandIn({
   version = acpStandInVersion,
   signInExit = 0,
+  listing,
   capabilities = ["resume", "close"],
 }: {
   version?: string;
   signInExit?: number | "hang";
+  listing?: string;
   capabilities?: readonly AcpStandInCapability[];
 } = {}): AcpProgram {
   return {
@@ -126,7 +136,7 @@ export function acpStandIn({
       acpStandInPath,
       version,
       String(signInExit),
-      capabilities.join(",") || "none",
+      [...capabilities, ...(listing ? ["listing-" + listing] : [])].join(",") || "none",
     ],
   };
 }
@@ -217,6 +227,10 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "mcp.scanImports": noSettings,
     "mcp.importServers": noSettings,
     "mcp.repoFiles": noSettings,
+    "mcp.signInStart": noSettings,
+    "mcp.signInFinish": noSettings,
+    "mcp.signInCancel": noSettings,
+    "mcp.signOut": noSettings,
     "agents.list": noAgents,
     "agents.setupStart": noAgents,
     "agents.setupInput": noAgents,
@@ -224,6 +238,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "agents.setupRuns": noAgents,
     "agents.models": noAgents,
     "sessions.start": noSessions,
+    "sessions.switchAgent": noSessions,
     "sessions.setMode": noSessions,
     "sessions.setModel": noSessions,
     "sessions.compact": noSessions,
@@ -305,6 +320,16 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "usage.report": noSessions,
     "attachments.upload": noAttachments,
     "files.find": noProjects,
+    "forge.lineComment": noProjects,
+    "forge.reply": noProjects,
+    "forge.review": noProjects,
+    "forge.resolveThread": noProjects,
+    "forge.editPullRequest": noProjects,
+    "forge.setDraft": noProjects,
+    "forge.updateBranch": noProjects,
+    "forge.merge": noProjects,
+    "forge.setAutoMerge": noProjects,
+    "forge.setPullRequestState": noProjects,
   };
 };
 
@@ -769,6 +794,12 @@ export const testSetups: Record<string, ServerSetup> = {
       }),
     hostName: systemHostName,
   },
+  "switch-agent": withAdapters([
+    fakeAdapter,
+    { ...fakeAdapterWith({}), id: "other", name: "Other agent" },
+    piAdapter(() => piStandIn()),
+    openCodeAdapter({ locate: () => openCodeStandIn() }),
+  ]),
   "files-only": withAdapters([fakeAdapter, filesOnlyAdapter]),
   idle: {
     migrations,
@@ -1002,4 +1033,28 @@ export const testSetups: Record<string, ServerSetup> = {
     () => codexStandIn(codexStandInVersion),
     shortCheckCacheMs,
   ),
+  "acp-conversation": withAdapters([
+    acpAdapter(conversationHooks, {
+      versions: acpVersions,
+      locate: () =>
+        acpStandIn({ capabilities: ["resume", "close", "conversation", "delete", "image"] }),
+    }),
+  ]),
+  "acp-conversation-load": withAdapters([
+    acpAdapter(conversationHooks, {
+      versions: acpVersions,
+      locate: () =>
+        acpStandIn({ capabilities: ["load", "close", "conversation", "delete", "image"] }),
+    }),
+  ]),
+  "acp-steer-keep": withAdapters([
+    acpAdapter(
+      { ...conversationHooks, steer: undefined },
+      {
+        versions: acpVersions,
+        locate: () =>
+          acpStandIn({ capabilities: ["resume", "close", "conversation", "delete", "image"] }),
+      },
+    ),
+  ]),
 };

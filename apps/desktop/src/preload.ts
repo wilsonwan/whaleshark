@@ -3,6 +3,7 @@ import { pageChannels } from "./page-channels";
 import { maxFileBytes } from "@whaleshark/protocol";
 import { contextBridge, ipcRenderer } from "electron";
 import {
+  mcpSignInChannels,
   setupChannels,
   pairingChannels,
   machinesChannels,
@@ -107,6 +108,11 @@ contextBridge.exposeInMainWorld("whaleshark", {
     focus: (key: unknown) => ipcRenderer.send(pageChannels.focus, key),
     shortcuts: (list: unknown) => ipcRenderer.send(pageChannels.shortcuts, list),
     onChange: (listener: unknown) => listen(pageChannels.changed, listener),
+  },
+  mcpSignIn: {
+    start: (...args: unknown[]) => ipcRenderer.invoke(mcpSignInChannels.start, ...args),
+    cancel: (...args: unknown[]) => ipcRenderer.send(mcpSignInChannels.cancel, ...args),
+    onProgress: (listener: unknown) => listen(mcpSignInChannels.progress, listener),
   },
   setup: {
     jobs: () => ipcRenderer.invoke(setupChannels.jobs),
@@ -217,6 +223,7 @@ if (process.argv.includes("--smoke")) {
   window.addEventListener("load", () => {
     checkShell(
       {
+        step: (name) => ipcRenderer.send("smoke-step", name),
         setColorScheme: (scheme) => ipcRenderer.invoke("smoke-color-scheme", scheme),
         projectFolder: async () => String(await ipcRenderer.invoke("smoke-project")),
       },

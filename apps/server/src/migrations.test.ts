@@ -87,6 +87,7 @@ describe("migration 20", () => {
     expect(
       backup.prepare("SELECT id, kind, text, at FROM queue_entries ORDER BY position").all(),
     ).toEqual(entries);
+    for (const migration of migrations.slice(20)) migration.run(db);
     const store = new SessionStore(db);
     expect(store.queueWithTexts("s")).toStrictEqual(entries);
     expect(store.queue("s")).toStrictEqual(entries.map(({ id, kind, at }) => ({ id, kind, at })));
@@ -96,6 +97,7 @@ describe("migration 20", () => {
     const db = databaseAt(20);
     onTestFinished(() => db.close());
     sessions(db);
+    for (const migration of migrations.slice(20)) migration.run(db);
     const store = new SessionStore(db);
     const entries = (["follow-up", "steer", "steer"] as const).map((kind, i) => ({
       id: String(i),
@@ -119,4 +121,40 @@ describe("migration 20", () => {
       reordered.map(({ id, kind, at, origin }) => ({ id, kind, at, origin })),
     );
   });
+});
+
+test("the handover migration backs up existing sessions and indexes their first message", async () => {
+  const folder = await temporaryFolder();
+  onTestFinished(folder.remove);
+  const options = { dataDir: folder.path, uid: process.getuid!(), stopRequested: () => false };
+  const version = migrations.findIndex(
+    (m) => m.name === "keep a pending handover and index the first user message",
+  );
+  const previous = await openStorage({ ...options, migrations: migrations.slice(0, version) });
+  previous.db.exec(
+    "INSERT INTO projects(id,name,path) VALUES('p','api','/project'); INSERT INTO sessions(id,project_id,agent,title,state,created,last_activity,seq,agent_reference) VALUES('s','p','fake','title','done',1,1,1,'resume')",
+  );
+  previous.db
+    .prepare("INSERT INTO timeline_items(session_id,id,seq,rev,open,body) VALUES('s','i',1,1,0,?)")
+    .run(JSON.stringify({ id: "i", seq: 1, rev: 1, time: 1, kind: "user", text: "first" }));
+  previous.db.close();
+  const { db, backupsFolder } = await openStorage({ ...options, migrations });
+  onTestFinished(() => db.close());
+  const backup = new DatabaseSync(join(backupsFolder, readdirSync(backupsFolder)[0]!), {
+    readOnly: true,
+  });
+  onTestFinished(() => backup.close());
+  expect(backup.prepare("PRAGMA user_version").get()?.user_version).toBe(version);
+  expect(db.prepare("SELECT agent_reference,pending_handover FROM sessions").get()).toEqual({
+    agent_reference: "resume",
+    pending_handover: null,
+  });
+  expect(new SessionStore(db).firstMessage("s")?.text).toBe("first");
+  expect(
+    db
+      .prepare(
+        "EXPLAIN QUERY PLAN SELECT body FROM timeline_items WHERE session_id = ? AND json_extract(body,'$.kind') = 'user' ORDER BY seq LIMIT 1",
+      )
+      .get("s")?.detail,
+  ).toContain("first_user_message");
 });

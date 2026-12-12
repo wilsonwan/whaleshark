@@ -20,6 +20,9 @@ on:
       version:
         type: string
         required: true
+      server-release:
+        type: boolean
+        default: false
     secrets:
 ${secrets.map((name) => `      ${name}:\n        required: false`).join("\n")}
   workflow_dispatch:
@@ -36,12 +39,33 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: release
+    env:
+      SERVER_RELEASE: \${{ inputs.server-release }}
     steps:`);
 });
 
 test("release steps use the same pinned actions as CI and only call repository scripts", () => {
-  expect(steps[0]).toMatch(
-    /^uses: actions\/checkout@[^\n]+\n        with:\n          persist-credentials: false$/,
+  expect(steps).toHaveLength(14);
+  expect(steps[0]).toBe(`uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false`);
+  expect(steps[2]).toBe(`uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"`);
+  expect(steps.slice(3, 5)).toEqual([
+    "run: node scripts/check-gradle-wrapper.ts",
+    "run: node scripts/android-sdk.ts",
+  ]);
+  expect(steps[1]).toBe('uses: ./.github/actions/install\n        with:\n          cache: "false"');
+  expect(steps[5])
+    .toBe(`uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        if: inputs.server-release
+        with:
+          name: server-release
+          path: \${{ runner.temp }}/server-release`);
+  expect(steps[6]).toBe(
+    "run: node scripts/android-release.ts version\n        env:\n          RELEASE_VERSION: ${{ inputs.version }}",
   );
   const commands = [];
   for (const step of steps) {
@@ -52,7 +76,9 @@ test("release steps use the same pinned actions as CI and only call repository s
       if (command !== "uses: ./.github/actions/install") {
         expect(command).toMatch(/^uses: actions\/[\w-]+@[a-f0-9]{40} # v[\d.]+$/);
       }
-      expect(ci).toContain(command);
+      if (command.includes("download-artifact"))
+        expect(readFileSync(".github/workflows/release-build.yml", "utf8")).toContain(command);
+      else expect(ci).toContain(command);
     } else {
       expect(command).toMatch(/^run: node scripts\/[\w-]+\.ts(?: [\w./-]+)*$/);
       commands.push(command.slice("run: node scripts/".length));
@@ -89,6 +115,10 @@ test("only the verified APK, checksum and private mapping are uploaded", () => {
   const path = "apps/android/app/build/outputs";
   const uploads = steps.filter((step) => step.startsWith("uses: actions/upload-artifact@"));
   expect(steps.slice(-3, -1)).toEqual(uploads);
+  for (const step of uploads)
+    expect(step.split("\n")[0]).toBe(
+      "uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2",
+    );
   expect(
     uploads.map((step) =>
       step
@@ -117,8 +147,7 @@ test("only the verified APK, checksum and private mapping are uploaded", () => {
 });
 
 test("the Android check proves signing and always removes its test files", () => {
-  expect(ci).toContain(`      - run: ./gradlew check assembleDebug assembleRelease --no-build-cache
-        working-directory: apps/android
+  expect(ci).toContain(`      - run: node scripts/android-ci.ts
       - run: node scripts/android-release.ts check
       - run: node scripts/android-release.ts clean
         if: always()`);

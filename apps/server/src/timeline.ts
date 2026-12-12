@@ -1,4 +1,4 @@
-import { maxSubagents } from "./subagent-progress.ts";
+import { maxSubagents, omissionNotice } from "./subagent-progress.ts";
 import { randomUUID } from "node:crypto";
 import { itemContentSchema, type Attachment, type ItemContent } from "@whaleshark/protocol";
 import type { ReportedContent } from "./adapter.ts";
@@ -153,6 +153,8 @@ export class Timeline {
   /** The items of the running turn, by the adapter's key. */
   #keys = new Map<string, Entry | typeof finished>();
   #subagents = new Map<string, Entry>();
+  #omission?: { id: string; seq: number; time: number; count: number };
+  #childRuns = new Set<string>();
   /** The items with a version to write, in the order of their first report since the last write. */
   #pending = new Set<Entry>();
   #waitingBytes = 0;
@@ -234,6 +236,7 @@ export class Timeline {
     const content = parsed.data;
     if (
       content.kind === "user" ||
+      content.kind === "agent-switch" ||
       content.kind === "page" ||
       content.kind === "turn-end" ||
       content.kind === "request"
@@ -244,11 +247,7 @@ export class Timeline {
     if (content.kind === "subagent") {
       if (replacesSubagent !== undefined && this.#subagents.get(replacesSubagent)?.open === false)
         this.#subagents.delete(replacesSubagent);
-      if (this.#subagents.size >= maxSubagents) {
-        const ended = [...this.#subagents].find(([, item]) => !item.open);
-        if (!ended) return "too many running subagents";
-        this.#subagents.delete(ended[0]);
-      }
+      if (!this.#trackable()) return "too many running subagents";
       this.#subagents.set(key, entry);
     }
     this.#keys.set(key, entry);
@@ -309,6 +308,46 @@ export class Timeline {
     }
     this.#mark(entry, now);
     return undefined;
+  }
+
+  #trackable() {
+    if (this.#subagents.size + this.#childRuns.size < maxSubagents) return true;
+    const ended = [...this.#subagents].find(([, item]) => !item.open);
+    return ended !== undefined && this.#subagents.delete(ended[0]);
+  }
+
+  beginTurn() {
+    this.#omission = undefined;
+  }
+
+  omitSubagents(time: number, count = 1) {
+    if (this.#omission) {
+      this.#omission.count += count;
+      this.rewrite(this.#omission, omissionNotice(this.#omission.count), time);
+    } else {
+      const { id, seq } = this.addNow(randomUUID(), omissionNotice(count), time);
+      this.#omission = { id, seq, time, count };
+    }
+  }
+
+  startChild(child: string, content: ItemContent, time: number) {
+    if (!this.#trackable()) {
+      this.omitSubagents(time);
+      return;
+    }
+    const { id, seq } = this.addNow(randomUUID(), content, time);
+    this.#options.store.linkRun(this.#options.sessionId, id, child);
+    this.#childRuns.add(id);
+    return { id, seq, time };
+  }
+
+  finishChild(item: { id: string; seq: number; time: number }, content: ItemContent, now: number) {
+    this.rewrite(item, content, now);
+    this.#childRuns.delete(item.id);
+  }
+
+  hasRunningSubagent(): boolean {
+    return [...this.#subagents.values()].some((entry) => entry.open);
   }
 
   runningSubagent(id: string): string | undefined {
@@ -435,6 +474,7 @@ export class Timeline {
     if (turnEnd !== undefined)
       versions.push(this.#version(this.#entry(undefined, turnEnd, now), now));
     this.#write(versions);
+    this.#omission = undefined;
     this.#keys.clear();
     this.#pending.clear();
     this.#waitingBytes = 0;

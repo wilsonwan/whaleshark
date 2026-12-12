@@ -1,9 +1,20 @@
-import { useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
 import { FolderDialog } from "../projects/AddProjectDialog";
-import { useConnection, useSource, useSourceState } from "../sessions/data";
+import {
+  useConnection,
+  useSource,
+  useSourceState,
+  type ConnectionStatus,
+  type SessionSource,
+  type SettingsChange,
+} from "../sessions/data";
 import { Button } from "../ui/Button";
+import { Input } from "../ui/Input";
+import { Switch } from "../ui/Switch";
+import { connected, useCleanupMachine, type CleanupTarget } from "../worktrees/cleanup";
+import { CleanupDialog } from "../worktrees/CleanupDialog";
 import { WorktreeInput } from "../worktrees/WorktreeInput";
 import { SettingsGroup, SettingsRow } from "./SettingsGroup";
 
@@ -13,39 +24,197 @@ export function MachineWorktrees() {
   const [target, setTarget] = useState({ source, connection, key: 0 });
   if (source !== target.source || connection !== target.connection)
     setTarget({ source, connection, key: target.key + 1 });
-  return <MachineFields key={target.key} />;
+  const [cleanup, setCleanup] = useState<CleanupTarget>();
+  const opener = useRef<HTMLButtonElement>(null);
+  const machine = useCleanupMachine(connection);
+  const live = connected(connection);
+  return (
+    <SettingsGroup title="Worktrees">
+      <SettingsRow
+        name="Worktree cleanup"
+        description={
+          <span className="whitespace-normal wrap-anywhere">
+            <PathText text={machine} />
+            {!live && " · Not connected"}
+          </span>
+        }
+        control={() => (
+          <Button
+            ref={opener}
+            disabled={!live}
+            onClick={() => {
+              if (source.getConnection() === connection) setCleanup({ source, connection });
+            }}
+          >
+            Clean up worktrees…
+          </Button>
+        )}
+      />
+      {cleanup && (
+        <CleanupDialog
+          target={cleanup}
+          close={() => setCleanup(undefined)}
+          focus={() => opener.current ?? true}
+        />
+      )}
+      <MachineFields key={target.key} />
+    </SettingsGroup>
+  );
+}
+
+interface Edits {
+  saving: boolean;
+  days?: { text: string; rejected?: boolean };
+  editing?: string;
+  daysError?: string;
+  sweepError?: string;
+  prefixError?: string;
+  folderError?: string;
+}
+
+function createEdits(connection: ConnectionStatus) {
+  let state: Edits = { saving: false };
+  const listeners = new Set<() => void>();
+  return {
+    connection,
+    read: () => state,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    update(change: Partial<Edits>) {
+      state = { ...state, ...change };
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+const editsBySource = new WeakMap<SessionSource, ReturnType<typeof createEdits>>();
+
+function editsFor(source: SessionSource, connection: ConnectionStatus) {
+  const current = editsBySource.get(source);
+  if (current?.connection === connection) return current;
+  const edits = createEdits(connection);
+  editsBySource.set(source, edits);
+  return edits;
 }
 
 function MachineFields() {
   const source = useSource();
-  const { branchPrefix, worktreeFolder } = useSourceState()?.settings ?? {};
-  const [editing, setEditing] = useState<string>();
+  const connection = useConnection();
+  const { branchPrefix, worktreeFolder, worktreeIdleDays, worktreeSweep } =
+    useSourceState()?.settings ?? {};
   const [choosing, setChoosing] = useState(false);
-  const [prefixError, setPrefixError] = useState<string>();
-  const [folderError, setFolderError] = useState<string>();
-  const [saving, setSaving] = useState(false);
-  const [resetting, setResetting] = useState(false);
-  async function save() {
-    if (editing === undefined || editing === branchPrefix) {
-      setEditing(undefined);
+  const edits = editsFor(source, connection);
+  const { saving, editing, days, daysError, sweepError, prefixError, folderError } =
+    useSyncExternalStore(edits.subscribe, edits.read);
+  const disabled = saving || !connected(connection);
+  const range = "Enter a whole number from 1 to 365 days.";
+
+  async function save(
+    change: SettingsChange,
+    error: "daysError" | "sweepError" | "prefixError" | "folderError",
+    clear: Partial<Edits> = {},
+  ) {
+    if (edits.read().saving || !connected(connection) || source.getConnection() !== connection)
+      return;
+    edits.update({ saving: true, [error]: undefined });
+    const result = await source.updateSettings(change);
+    if (source.getConnection() !== connection) return;
+    edits.update({
+      saving: false,
+      ...(result.ok ? clear : { [error]: plainText(result.failure.message) }),
+    });
+  }
+
+  function saveDays() {
+    if (worktreeIdleDays === undefined || days === undefined) return;
+    const value = Number(days.text);
+    if (days.rejected || !/^\d{1,3}$/.test(days.text) || value < 1 || value > 365) {
+      edits.update({ daysError: range });
       return;
     }
-    setSaving(true);
-    const result = await source.updateSettings({ branchPrefix: editing });
-    setSaving(false);
-    if (result.ok) setEditing(undefined);
-    else setPrefixError(plainText(result.failure.message));
+    if (value === worktreeIdleDays) edits.update({ days: undefined, daysError: undefined });
+    else void save({ worktreeIdleDays: value }, "daysError", { days: undefined });
   }
-  async function reset() {
-    setFolderError(undefined);
-    setResetting(true);
-    const result = await source.updateSettings({ worktreeFolder: null });
-    setResetting(false);
-    if (!result.ok) setFolderError(plainText(result.failure.message));
+
+  function savePrefix() {
+    if (editing === undefined || editing === branchPrefix) edits.update({ editing: undefined });
+    else void save({ branchPrefix: editing }, "prefixError", { editing: undefined });
   }
-  const unavailable = "This setting is unavailable on this server.";
+  const unavailable =
+    connection.source === "server" && connection.state.machine === null
+      ? "Connect to a machine to change this setting."
+      : "This setting is unavailable on this server.";
   return (
-    <SettingsGroup title="Worktrees">
+    <>
+      <SettingsRow
+        name="Propose worktrees not used for"
+        description={
+          worktreeIdleDays === undefined ? (
+            unavailable
+          ) : (
+            <span className="whitespace-normal">
+              Inactivity alone never causes automatic removal.
+            </span>
+          )
+        }
+        failure={daysError}
+        control={(id) =>
+          worktreeIdleDays !== undefined && (
+            <div className="flex items-center gap-2">
+              <Input
+                className="w-16"
+                inputMode="numeric"
+                aria-labelledby={id}
+                disabled={disabled}
+                aria-invalid={!!daysError}
+                value={days?.text ?? String(worktreeIdleDays)}
+                onChange={(event) => {
+                  const text = event.currentTarget.value;
+                  if (text.length > 3 || plainText(text) !== text) {
+                    edits.update({
+                      days: { text: days?.text ?? String(worktreeIdleDays), rejected: true },
+                      daysError: range,
+                    });
+                    return;
+                  }
+                  edits.update({ days: { text }, daysError: undefined });
+                }}
+                onBlur={saveDays}
+              />
+              days
+            </div>
+          )
+        }
+      />
+      <SettingsRow
+        name="Remove merged worktrees automatically"
+        failure={sweepError}
+        description={
+          worktreeSweep === undefined ? (
+            unavailable
+          ) : (
+            <span className="whitespace-normal">
+              The server can start a minute after you enable this, then checks daily even with the
+              app closed. It removes eligible merged worktrees and their branches only when nothing
+              is uncommitted or unpushed. Each removal is reported in its session.
+            </span>
+          )
+        }
+        control={(id) =>
+          worktreeSweep !== undefined && (
+            <Switch
+              aria-labelledby={id}
+              disabled={disabled}
+              checked={worktreeSweep}
+              onCheckedChange={(checked) => void save({ worktreeSweep: checked }, "sweepError")}
+            />
+          )
+        }
+      />
       <SettingsRow
         name="Worktree folder"
         failure={folderError}
@@ -57,15 +226,18 @@ function MachineFields() {
             <div className="flex gap-2">
               <Button
                 aria-describedby={id}
-                disabled={resetting}
+                disabled={disabled}
                 onClick={() => {
-                  setFolderError(undefined);
+                  edits.update({ folderError: undefined });
                   setChoosing(true);
                 }}
               >
                 Change…
               </Button>
-              <Button disabled={resetting || worktreeFolder === null} onClick={() => void reset()}>
+              <Button
+                disabled={disabled || worktreeFolder === null}
+                onClick={() => void save({ worktreeFolder: null }, "folderError")}
+              >
                 Use default
               </Button>
             </div>
@@ -89,17 +261,16 @@ function MachineFields() {
         control={(id) => (
           <WorktreeInput
             aria-labelledby={id}
-            disabled={branchPrefix === undefined}
+            disabled={branchPrefix === undefined || !connected(connection)}
             readOnly={saving}
             value={editing ?? branchPrefix ?? ""}
             onChange={(e) => {
-              setEditing(e.currentTarget.value);
-              setPrefixError(undefined);
+              edits.update({ editing: e.currentTarget.value, prefixError: undefined });
             }}
-            onBlur={() => void save()}
+            onBlur={savePrefix}
           />
         )}
       />
-    </SettingsGroup>
+    </>
   );
 }

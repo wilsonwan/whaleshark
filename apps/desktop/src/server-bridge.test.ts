@@ -85,6 +85,24 @@ function setup() {
 }
 
 describe("the server bridge", () => {
+  test("only sign-out goes through the renderer request bridge", async () => {
+    const { connection, send, own } = setup();
+    const params = { server: "docs" };
+    for (const method of ["mcp.signInStart", "mcp.signInFinish", "mcp.signInCancel"])
+      expect(
+        send(serverChannels.request, own, method, params, undefined, "local", 5, 3),
+      ).toBeUndefined();
+    expect(connection.request).not.toHaveBeenCalled();
+    await send(serverChannels.request, own, "mcp.signOut", params, undefined, "local", 5, 3);
+    expect(connection.request).toHaveBeenCalledWith(
+      "mcp.signOut",
+      params,
+      undefined,
+      "local",
+      5,
+      3,
+    );
+  });
   test("never sends page HTML through the renderer request bridge", () => {
     const { connection, send, own } = setup();
     expect(

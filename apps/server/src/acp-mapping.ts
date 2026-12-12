@@ -9,6 +9,7 @@ import {
   type Tool,
 } from "@whaleshark/protocol";
 import type { AdapterEvent, ReportedTurnEnd } from "./adapter.ts";
+import { AcpCompactions } from "./acp-compactions.ts";
 import { readId } from "./acp-answers.ts";
 import { fileChange, ownString } from "./acp-diff.ts";
 import type { AcpHooks, AcpToolCall } from "./acp-hooks.ts";
@@ -115,6 +116,26 @@ export class AcpMapping {
   readonly #sink: AcpMappingSink;
   #session: string | undefined;
   #turn = 0;
+  #model: string | null = null;
+  #modelId?: string;
+  #manual = false;
+  #compactions: AcpCompactions;
+
+  model(id?: string, name?: string) {
+    const next = name ?? id ?? null;
+    if (id !== this.#modelId || next !== this.#model) this.#finishText();
+    this.#modelId = id;
+    this.#model = next;
+  }
+
+  conversation(update: Fields, context: boolean) {
+    if (!this.#running) return;
+    if (update.sessionUpdate === "compaction_update")
+      this.#compactions.update(update, this.#turn, this.#manual, maxToolCalls, () =>
+        this.#finishText(),
+      );
+    else if (update.sessionUpdate === "usage_update") this.#compactions.usage(update, context);
+  }
   #running = false;
   #late = 0;
   #open: OpenText | null = null;
@@ -130,6 +151,7 @@ export class AcpMapping {
   constructor(hooks: Pick<AcpHooks, "name" | "tool">, sink: AcpMappingSink) {
     this.#hooks = hooks;
     this.#sink = sink;
+    this.#compactions = new AcpCompactions(sink);
   }
 
   /** Updates of any other session are ignored. */
@@ -137,7 +159,8 @@ export class AcpMapping {
     this.#session = sessionId;
   }
 
-  beginTurn(): void {
+  beginTurn(manual = false): void {
+    this.#manual = manual;
     this.#logLate();
     this.#turn++;
     this.#forgetTurn();
@@ -201,6 +224,7 @@ export class AcpMapping {
    */
   endTurn(end: ReportedTurnEnd): void {
     if (!this.#running) return;
+    this.#compactions.flush();
     this.#addWaiting();
     this.#running = false;
     for (const id of this.#finished) remember(this.#past, id);
@@ -213,6 +237,7 @@ export class AcpMapping {
 
   /** Adds the tool calls that still waited for their details. Call it before the exit is reported. */
   close(): void {
+    this.#compactions.flush();
     this.#addWaiting();
     this.#logLate();
   }
@@ -229,6 +254,7 @@ export class AcpMapping {
     this.#texts = 0;
     this.#notices = 0;
     this.#tools.clear();
+    this.#compactions.clear();
     this.#finished.clear();
     this.#kept = 0;
     this.#capLogged = false;
@@ -305,7 +331,7 @@ export class AcpMapping {
 
   #textContent(group: Group, text: string, streaming: boolean) {
     return group === "agent"
-      ? { kind: "agent", author: this.#hooks.name, model: null, text, streaming }
+      ? { kind: "agent", author: this.#hooks.name, model: this.#model, text, streaming }
       : { kind: "thinking", text, streaming };
   }
 

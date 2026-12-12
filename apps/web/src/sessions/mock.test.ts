@@ -325,6 +325,8 @@ describe("requests, modes, trust and settings", () => {
     expect(set.settings).toEqual({
       worktreeFolder: null,
       branchPrefix: "ws/",
+      worktreeIdleDays: 14,
+      worktreeSweep: false,
       defaultPermissionMode: "full-access",
       defaultProjectTrust: "ask",
     });
@@ -485,6 +487,8 @@ describe("requests, modes, trust and settings", () => {
     expect(source.getState()!.settings).toEqual({
       worktreeFolder: null,
       branchPrefix: "ws/",
+      worktreeIdleDays: 14,
+      worktreeSweep: false,
       defaultPermissionMode: "ask",
       defaultProjectTrust: "ask",
     });
@@ -492,6 +496,8 @@ describe("requests, modes, trust and settings", () => {
     expect(changes.at(-1)!.settings).toEqual({
       worktreeFolder: null,
       branchPrefix: "ws/",
+      worktreeIdleDays: 14,
+      worktreeSweep: false,
       defaultPermissionMode: "ask",
       defaultProjectTrust: "trusted",
     });

@@ -30,6 +30,9 @@ describe("the defaults", () => {
       defaultProjectTrust: "ask",
       worktreeFolder: null,
       branchPrefix: "ws/",
+      subagentDepth: 4,
+      subagentsRunning: 4,
+      subagentFailures: 3,
       continueAfterLimit: false,
       snoozeUntilLimit: false,
       worktreeSweep: false,
@@ -60,6 +63,9 @@ describe("an update", () => {
       defaultProjectTrust: "trusted",
       worktreeFolder: null,
       branchPrefix: "ws/",
+      subagentDepth: 4,
+      subagentsRunning: 4,
+      subagentFailures: 3,
       continueAfterLimit: false,
       snoozeUntilLimit: false,
       worktreeSweep: false,
@@ -80,6 +86,9 @@ describe("an update", () => {
           defaultProjectTrust: "trusted",
           worktreeFolder: null,
           branchPrefix: "ws/",
+          subagentDepth: 4,
+          subagentsRunning: 4,
+          subagentFailures: 3,
           continueAfterLimit: false,
           snoozeUntilLimit: false,
           worktreeSweep: false,
@@ -102,6 +111,9 @@ describe("an update", () => {
       defaultProjectTrust: "untrusted",
       worktreeFolder: null,
       branchPrefix: "ws/",
+      subagentDepth: 4,
+      subagentsRunning: 4,
+      subagentFailures: 3,
       continueAfterLimit: false,
       snoozeUntilLimit: false,
       worktreeSweep: false,
@@ -140,6 +152,9 @@ describe("an update", () => {
       defaultProjectTrust: "untrusted",
       worktreeFolder: null,
       branchPrefix: "ws/",
+      subagentDepth: 4,
+      subagentsRunning: 4,
+      subagentFailures: 3,
       continueAfterLimit: false,
       snoozeUntilLimit: false,
       worktreeSweep: false,
@@ -244,4 +259,22 @@ test("cleanup settings persist, reach the directory together and survive a faile
   expect(() => settings.update({ worktreeSweep: false })).toThrow("refused");
   expect(settings.values).toMatchObject(values);
   expect(changes).toHaveLength(2);
+});
+
+test.each([
+  ["subagentDepth", 8],
+  ["subagentsRunning", 16],
+  ["subagentFailures", 10],
+] as const)("%s accepts only whole numbers within its range and persists", (name, max) => {
+  const { db, settings } = setup();
+  for (const value of [0, 1.5, max + 1, "1"])
+    expect(settingsUpdateParamsSchema.safeParse({ [name]: value }).success).toBe(false);
+  for (const value of [1, max]) {
+    settings.update(settingsUpdateParamsSchema.parse({ [name]: value }));
+    const reloaded = setup(db);
+    reloaded.settings.load();
+    expect(reloaded.directory.get("settings", settingsEntityId)?.data).toMatchObject({
+      [name]: value,
+    });
+  }
 });

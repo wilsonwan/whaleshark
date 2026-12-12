@@ -1,3 +1,5 @@
+import { signIns, type Browser } from "./mcp/sign-in";
+import { methods } from "@whaleshark/protocol";
 import { validPort } from "./pairing/format";
 import { readPairing } from "./pairing/read";
 import type { AskpassServer, PromptPage } from "./ssh/askpass-server";
@@ -6,6 +8,7 @@ import type { Setup } from "./setup/actions";
 import {
   pairingChannels,
   microphoneDeniedChannel,
+  mcpSignInChannels,
   setupChannels,
   machinesChannels,
   promptChannels,
@@ -51,7 +54,11 @@ export function installServerBridge(
     own(event) ? connection.getState(machine) : undefined,
   );
   ipc.handle(serverChannels.request, (event, method, params, options, machine, number, selection) =>
-    own(event) && method !== "pages.read"
+    own(event) &&
+    method !== "pages.read" &&
+    method !== "mcp.signInStart" &&
+    method !== "mcp.signInFinish" &&
+    method !== "mcp.signInCancel"
       ? connection.request(method, params, options, machine, number, selection)
       : undefined,
   );
@@ -266,4 +273,76 @@ export function installPairingBridge(
       if (current?.signal === signal) current = undefined;
     }
   });
+}
+
+interface SignInWindow extends BridgedWindow {
+  on(event: "closed", listener: () => void): unknown;
+  webContents: PromptWindow["webContents"] & {
+    on(
+      event: "did-start-navigation",
+      listener: (details: { isMainFrame: boolean }) => void,
+    ): unknown;
+  };
+}
+
+export function installMcpSignInBridge(
+  ipc: ServerIpc,
+  window: SignInWindow,
+  machines: Pick<Machines, "list" | "onChange">,
+  links: Pick<MachineServers, "request">,
+  browser: Browser,
+) {
+  const attempts = signIns(machines, links, browser);
+  const contents = window.webContents;
+  let generation = 0;
+  let closed = false;
+  function reset() {
+    generation++;
+    attempts.clear();
+  }
+  function close() {
+    closed = true;
+    reset();
+  }
+  contents.on("did-start-navigation", (event) => {
+    if (event.isMainFrame) reset();
+  });
+  contents.on("did-navigate", reset);
+  contents.on("render-process-gone", reset);
+  contents.on("destroyed", close);
+  window.on("closed", close);
+
+  function valid(
+    event: IpcMainEvent | IpcMainInvokeEvent,
+    args: unknown[],
+  ): args is [string, string] {
+    return (
+      !closed &&
+      !window.isDestroyed() &&
+      !contents.isDestroyed() &&
+      fromOwnPage(window, event) &&
+      args.length === 2 &&
+      typeof args[0] === "string" &&
+      /^(local|[0-9a-f]{12})$/.test(args[0]) &&
+      methods["mcp.signInCancel"].params.safeParse({ server: args[1] }).success
+    );
+  }
+  ipc.handle(mcpSignInChannels.start, (event, ...args) => {
+    if (!valid(event, args)) return;
+    const [machine, server] = args;
+    const page = generation;
+    const frame = event.senderFrame;
+    const current = () =>
+      page === generation &&
+      !window.isDestroyed() &&
+      !contents.isDestroyed() &&
+      frame === contents.mainFrame;
+    return attempts.start(machine, server, current, (stage) => {
+      if (current()) contents.send(mcpSignInChannels.progress, { machine, server, stage });
+    });
+  });
+  ipc.on(mcpSignInChannels.cancel, (event, ...args) => {
+    if (valid(event, args)) attempts.cancel(...args);
+  });
+  return close;
 }

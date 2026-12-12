@@ -8,6 +8,11 @@ export type StandInOutcome = { stopReason: string } | { error: { code: number; m
 
 export interface StandInPlayer {
   readonly sessionId: string;
+  readonly prompt: string;
+  readonly blocks: readonly Record<string, unknown>[];
+  model(): string;
+  reroute(): Promise<void>;
+  advance(step: number): Promise<void>;
   readonly turns: number;
   readonly words: readonly string[];
   readonly folder: string;
@@ -306,6 +311,12 @@ async function checkColour(player: StandInPlayer) {
   return { stopReason: "end_turn" };
 }
 
+export const standInCommands = [
+  { name: "compact", description: "Compact" },
+  { name: "hello", description: "Greet", input: { hint: "a name" } },
+  { name: "clear", description: "" },
+];
+
 export const standInScripts: Record<string, StandInScript> = {
   async check(player) {
     switch (player.turns) {
@@ -402,6 +413,62 @@ export const standInScripts: Record<string, StandInScript> = {
             ],
     });
     return askTool(player);
+  },
+  async models(player) {
+    await say(player, [player.model()], "model");
+    return { stopReason: "end_turn" };
+  },
+  async reroute(player) {
+    await say(player, ["before"], "same");
+    await player.reroute();
+    await say(player, ["after"], "same");
+    return { stopReason: "end_turn" };
+  },
+  async compact(player) {
+    await player.update({ sessionUpdate: "usage_update", used: 90, size: 100 });
+    const update = {
+      sessionUpdate: "compaction_update",
+      compactionId: "small",
+      summary: [{ type: "text", text: "private summary" }],
+    };
+    await player.update({ ...update, status: "in_progress" });
+    await player.update({ ...update, status: "completed" });
+    await player.update({ sessionUpdate: "usage_update", used: 12, size: 100 });
+    return { stopReason: "end_turn" };
+  },
+  async usage(player) {
+    for (const used of [1, 2, 3])
+      await player.update({ sessionUpdate: "usage_update", used, size: 2 });
+    if (player.words[0] === "wait") {
+      await player.advance(1);
+      await player.update({ sessionUpdate: "usage_update", used: 4, size: 5 });
+    }
+    return { stopReason: "end_turn" };
+  },
+  async commands(player) {
+    await player.update({
+      sessionUpdate: "available_commands_update",
+      availableCommands: standInCommands,
+    });
+    await say(player, [player.prompt], "prompt");
+    return { stopReason: "end_turn" };
+  },
+  async look(player) {
+    const values = player.blocks.map((block) =>
+      block.type === "image"
+        ? String(block.mimeType) + " " + Buffer.from(String(block.data), "base64").length
+        : String(block.uri ?? block.text),
+    );
+    await say(player, [values.join("\n")], "blocks");
+    return { stopReason: "end_turn" };
+  },
+  async steer(player) {
+    await say(player, ["ready"], "started");
+    for (let i = 1; i <= 4; i++) {
+      await runTool(player, { title: "Step " + i, kind: "execute" }, {});
+      await player.advance(i);
+    }
+    return { stopReason: "end_turn" };
   },
   async default(player) {
     await player.update(chunk("agent_thought_chunk", thoughtPieces[0] as string, "thought_1"));
@@ -958,12 +1025,26 @@ export const standInScripts: Record<string, StandInScript> = {
   },
 };
 
+standInScripts["steer-keep"] = standInScripts.steer as StandInScript;
 standInScripts.deaf = standInScripts.slow as StandInScript;
 standInScripts["waiting-deaf"] = standInScripts.waiting as StandInScript;
 
 export const deafScripts: ReadonlySet<string> = new Set(["deaf", "waiting-deaf", "ask-after-stop"]);
 
 export const startScripts: ReadonlySet<string> = new Set([
+  "no-image",
+  "no-model",
+  "flat",
+  "refuse-level",
+  "restore-fails",
+  "no-commands",
+  "no-compact",
+  "no-delete",
+  "model-drift",
+  "held-model",
+  "hang-model",
+  "end-model",
+  "bad-commands",
   "autopilot",
   "plan",
   "no-mode",

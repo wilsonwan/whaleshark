@@ -448,25 +448,27 @@ describe("a turn", () => {
     });
   });
 
-  test("subagent: one other tool with its result, and nothing from the other thread", async () => {
+  test("subagent: a child that finishes before its spawn shows only the parent report", async () => {
     const server = await start("codex");
     const client = await connect();
     const session = await codex(client);
+    await client.client.call("timeline.subscribe", { session });
     expect(await turn(client, session, "subagent")).toBe("done");
     const items = known(await timeline(client, session));
-    expect(kinds(items)).toEqual(["user", "agent", "tool:other", "agent"]);
+    expect(kinds(items)).toEqual(["user", "agent", "subagent", "agent"]);
     expect(items[1]).toMatchObject({ text: subagentIntroText });
     expect(items[2]).toMatchObject({
       status: "done",
-      tool: {
-        name: "spawnAgent",
-        summary: "Look around",
-        input: JSON.stringify({ prompt: subagentPrompt }),
-        output: subagentReportText,
-      },
+      name: null,
+      depth: 1,
+      description: subagentPrompt.replace("\n", " "),
+      result: subagentReportText,
+      progress: null,
+      resultCut: false,
+      duration: expect.any(Number),
     });
     expect(items[3]).toMatchObject({ text: subagentClosingText });
-    const text = JSON.stringify(items);
+    const text = JSON.stringify([items, client.events, rawEntries(session)]);
     expect(text).not.toContain(subagentSecretText);
     expect(text).not.toContain(subagentOutput.trim());
     expect(server.stderr()).not.toContain(`Dropped an event of session ${session}`);
@@ -1219,7 +1221,7 @@ describe("agents.list", () => {
       limits: true,
       limitStop: true,
       spendReset: true,
-      subagents: false,
+      subagents: true,
       stopSubagent: false,
       relayedServers: true,
       steer: true,
@@ -2186,10 +2188,11 @@ describe("Codex requests", () => {
   test("only an active child asks on its parent", async () => {
     const { client, session, send, answer, items } = await setup("auto");
     const [prompt] = await send("subagent-ask");
-    const messages = rawEntries(session)
-      .filter((line) => line.startsWith("{"))
+    const starts = readFileSync(join(standInFolder(), "child-starts"), "utf8")
+      .trim()
+      .split("\n")
       .map((line) => JSON.parse(line));
-    expect(messages).toContainEqual(
+    expect(starts).toContainEqual(
       expect.objectContaining({
         method: "thread/started",
         params: expect.objectContaining({
@@ -2204,22 +2207,39 @@ describe("Codex requests", () => {
             sessionId: expect.any(String),
             preview: "",
             ephemeral: false,
-            source: expect.anything(),
+            parentThreadId: expect.any(String),
+            source: {
+              subAgent: {
+                thread_spawn: {
+                  parent_thread_id: expect.any(String),
+                  depth: 1,
+                  agent_role: "explorer",
+                  agent_nickname: null,
+                  agent_path: null,
+                },
+              },
+            },
             status: expect.anything(),
             turns: [],
           }),
         }),
       }),
     );
-    expect(messages).toContainEqual(
+    expect(starts).toContainEqual(
       expect.objectContaining({
         method: "turn/started",
         params: expect.objectContaining({
           threadId: "child",
-          turn: expect.objectContaining({ items: [] }),
+          turn: expect.objectContaining({ id: "active", status: "inProgress", items: [] }),
         }),
       }),
     );
+    const messages = rawEntries(session)
+      .filter((line) => line.startsWith("{"))
+      .map((line) => JSON.parse(line));
+    expect(messages).toContainEqual({ method: "thread/started" });
+    expect(messages).toContainEqual({ method: "turn/started" });
+    expect(JSON.stringify(messages)).not.toContain('"child"');
     expect(prompt?.details).toMatchObject({ reason: "From a subagent." });
     await answer(prompt!.request, "deny");
     await waitForState(client, session, "done");

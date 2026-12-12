@@ -1,9 +1,12 @@
 import { mcpDirectorySchema } from "./mcp.ts";
+import { agentIdSchema } from "./agent-identity.ts";
 import { z } from "zod";
 import { boundedText, jsonObject, safeCount } from "./messages.ts";
 import { maxPathLength } from "./paths.ts";
 import { maxModeIdLength, projectTrustReadSchema } from "./permissions.ts";
 import { requestIdSchema } from "./timeline.ts";
+
+export { agentIdSchema, maxAgentIdLength } from "./agent-identity.ts";
 
 /**
  * The directory: the latest state of each entity the server owns, with a sequence number for
@@ -18,6 +21,12 @@ export const maxEpochLength = 100;
 export const maxMachineNameLength = 255;
 /** The longest project name, in characters. */
 export const maxProjectNameLength = 100;
+
+export const subagentSettings = {
+  subagentDepth: z.int().min(1).max(8),
+  subagentsRunning: z.int().min(1).max(16),
+  subagentFailures: z.int().min(1).max(10),
+};
 
 /** An entity's `id`: 1 to 200 characters, opaque to clients. */
 export const entityIdSchema = boundedText(maxEntityIdLength);
@@ -34,16 +43,8 @@ export type PullRequestSummary = z.output<typeof pullRequestSummarySchema>;
 export const settingsEntityId = "machine";
 export const maxSettingsBytes = 64 * 1024;
 
-/** The longest agent id, in characters. */
-export const maxAgentIdLength = 64;
 /** The longest request kind in a session's `request` field, in characters. */
 export const maxRequestKindLength = 64;
-
-/** An agent's id: a lowercase ASCII word of 1 to 64 characters, such as `fake`. */
-export const agentIdSchema = z
-  .string()
-  .regex(/^[a-z][a-z0-9]*$/, "expected a lowercase ASCII word")
-  .max(maxAgentIdLength);
 
 export const maxModelIdLength = 100;
 export const maxThinkingLevelIdLength = 32;
@@ -216,6 +217,7 @@ export const entityKinds = {
       /** The id of the project it belongs to. */
       project: entityIdSchema,
       startedBy: entityIdSchema.nullable().optional(),
+      parent: entityIdSchema.nullable().optional(),
       /** The id of its agent. */
       agent: agentIdSchema,
       /** Its title, for people. Empty in this version. */
@@ -259,8 +261,8 @@ export const entityKinds = {
       /** When it was archived, in milliseconds since the epoch. Absent from older servers: read as null. */
       archivedAt: safeCount().nullable().optional(),
       /**
-       * The worktree it runs in, or null when it runs in its project's folder. Absent from older
-       * servers: read as null.
+       * The session's own worktree, or null when it uses its project's folder or inherits its
+       * parent's folder. Read an absent field from an older server as null.
        */
       worktree: sessionWorktreeSchema.nullable().optional(),
       pullRequest: pullRequestSummarySchema.nullable().optional(),
@@ -277,6 +279,9 @@ export const entityKinds = {
       /** The prefix of the branch names the server forms. Absent from older servers. */
       branchPrefix: z.string().max(maxPathLength).optional(),
       priceOverrides: priceOverridesSchema.optional(),
+      subagentDepth: subagentSettings.subagentDepth.optional(),
+      subagentsRunning: subagentSettings.subagentsRunning.optional(),
+      subagentFailures: subagentSettings.subagentFailures.optional(),
       continueAfterLimit: z.boolean().optional(),
       snoozeUntilLimit: z.boolean().optional(),
       worktreeSweep: z.boolean().optional(),

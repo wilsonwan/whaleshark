@@ -18,3 +18,25 @@ export const simulatedCopilot: AcpHooks = {
   modeAllowed: (mode, options) =>
     mode !== "full-access" || copilot.modeAllowed?.(mode, options) === true,
 };
+
+export const conversationHooks: AcpHooks = {
+  ...acpTest,
+  modes: { ask: "default", "full-access": "app" },
+  fullAccessBase: "accept-edits",
+  models: true,
+  inspectLevels: true,
+  defaults: { model: "one", level: (id) => (id === "four" ? null : "low") },
+  compactCommand: "compact",
+  commands: true,
+  contextUsage: true,
+  images: true,
+  files: true,
+  hiddenCommands: ["unsafe"],
+  steer: {
+    metadata: (token) => ({ receipt: token }),
+    receipt: (update) =>
+      update.sessionUpdate === "accepted" && typeof update.token === "string"
+        ? update.token
+        : undefined,
+  },
+};

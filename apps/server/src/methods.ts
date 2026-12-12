@@ -26,6 +26,7 @@ import { Clones } from "./clone.ts";
 import { Folders, type FolderReader } from "./folders.ts";
 import { PullRequests } from "./pull-requests.ts";
 import { Forges } from "./forge.ts";
+import { forgePullWrites } from "./forge-pull-write.ts";
 import { forgeWrites } from "./forge-write.ts";
 import { forgeReads } from "./forge-read.ts";
 import { GitHub } from "./forge-github.ts";
@@ -292,6 +293,7 @@ function serverHandlers(
   const sessions = new Sessions({
     limits,
     limitSettings: () => settings.values,
+    subagentSettings: () => settings.values,
     turnEnded: (session) => pullRequests.after(session, "turn"),
     tools: sessionTools,
     db: parts.db,
@@ -489,7 +491,13 @@ function serverHandlers(
     ...mcp.handlers,
     ...dictation.handlers,
     ...createTerminalHandlers(terminals),
-    connected: (peer) => setups.connect(peer),
+    connected: (peer) => {
+      const disconnect = setups.connect(peer);
+      return () => {
+        mcp.list.oauth.disconnect(peer.transfers);
+        disconnect();
+      };
+    },
     "agents.setupStart": (params, call) => setups.start(params, call),
     "agents.setupInput": ({ run, text }, call) => setups.input(run, text, call),
     "agents.setupStop": ({ run }, call) => setups.stop(run, call),
@@ -511,13 +519,14 @@ function serverHandlers(
       if (worktree !== undefined) return sessionWorktrees.start({ ...params, worktree });
       return sessions.start(params);
     },
+    "sessions.switchAgent": (params) => sessions.switchAgent(params, checks),
     "sessions.setMode": (params) => sessions.setMode(params),
     "sessions.setModel": (params) => sessions.setModel(params),
     "sessions.compact": (params) =>
-      sessions.inWorktree(params.session, () => sessions.compact(params)),
+      sessions.inWorktree(params.session, () => sessions.compact(params).pending ?? {}),
     "sessions.commands": (params) => sessions.commands(params),
     "sessions.send": (params) =>
-      sessions.inWorktree(params.session, () => sessions.send(params), params),
+      sessions.inWorktree(params.session, () => sessions.send(params).pending ?? {}, params),
     "sessions.stop": (params) => sessions.stop(params),
     "sessions.stopSubagent": (params) => sessions.stopSubagent(params),
     "sessions.answer": (params) => sessions.answer(params),
@@ -617,6 +626,7 @@ function serverHandlers(
         if (!search.signal.aborted) call.unsubscribe(searchStream);
       }
     },
+    ...forgePullWrites(forges, parts.db, pullRequests),
   };
 }
 

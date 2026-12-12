@@ -50,6 +50,14 @@ object ProtocolLimits {
     const val MAX_THINKING_LEVEL_ID_LENGTH = 32
     const val MAX_THINKING_LEVEL_NAME_LENGTH = 100
     const val MAX_COMPACTION_ERROR_LENGTH = 4000
+    const val MAX_QUEUE_ENTRY_ID_LENGTH = 64
+    const val MAX_QUEUE_ENTRY_KIND_LENGTH = 64
+    const val MAX_ATTACHMENT_ID_LENGTH = 64
+    const val MAX_ATTACHMENT_NAME_LENGTH = 255
+    const val MAX_MESSAGE_ATTACHMENTS = 10
+    const val MAX_IMAGE_BYTES = 5 * 1024 * 1024
+    const val MAX_FILE_BYTES = 20 * 1024 * 1024
+    const val MAX_MESSAGE_ATTACHMENT_BYTES = 50 * 1024 * 1024
     const val MAX_MESSAGE_LENGTH = 100_000
     const val MAX_PAGE_HTML_BYTES = 4 * 1024 * 1024
     const val MAX_PAGE_TITLE_LENGTH = 120

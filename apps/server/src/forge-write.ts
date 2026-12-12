@@ -20,8 +20,8 @@ export async function checkLogin(forge: Pick<Forge, "account">, request: ForgeWr
   if (account.login !== request.login) changedDestination();
 }
 
-export function forgeWrites(forges: Forges) {
-  async function resolve({
+export function writeResolver(forges: Forges) {
+  return async function resolve({
     target,
     repository,
     login,
@@ -36,7 +36,11 @@ export function forgeWrites(forges: Forges) {
     const write = Object.assign(request, { login });
     await checkLogin(forge, write);
     return { forge, repo, request: write };
-  }
+  };
+}
+
+export function forgeWrites(forges: Forges) {
+  const resolve = writeResolver(forges);
   return {
     "forge.createIssue": async (params: ParsedParams<"forge.createIssue">) => {
       const { forge, repo, request } = await resolve(params);

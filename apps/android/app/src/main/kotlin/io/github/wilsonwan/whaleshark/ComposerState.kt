@@ -5,72 +5,9 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionActions
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
-import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
-
-internal data class DraftKey(val machine: String, val session: String?)
-
-internal class Draft(val text: String = "", val attempted: Int? = null) {
-    fun edit(value: String, limit: Int): Draft {
-        val count = value.codePointCount(0, value.length)
-        return if (count > limit) Draft(text, count) else Draft(value)
-    }
-
-    fun warning(subject: String, limit: Int) = attempted?.let {
-        String.format(
-            Locale.US,
-            "%s are limited to %,d characters. You entered %,d.",
-            subject,
-            limit,
-            it,
-        )
-    }
-
-    val sendable
-        get() = attempted == null && validMessage(text)
-}
-
-internal class Drafts {
-    private var entries by mutableStateOf<Map<DraftKey, Draft>>(emptyMap())
-    private val empty = Draft()
-    private val starts = mutableSetOf<Start>()
-
-    inner class Start(private val source: DraftKey) : AutoCloseable {
-        @Volatile private var destination: DraftKey? = null
-
-        init {
-            starts.add(this)
-        }
-
-        fun created(id: String) {
-            destination = DraftKey(source.machine, id)
-        }
-
-        fun protects(key: DraftKey) = key == source || key == destination
-
-        override fun close() {
-            starts.remove(this)
-        }
-    }
-
-    operator fun get(key: DraftKey) = entries[key] ?: empty
-
-    operator fun set(key: DraftKey, draft: Draft) {
-        val next = entries - key
-        entries =
-            when {
-                draft.text.isEmpty() && draft.attempted == null -> next
-                next.size == 32 -> {
-                    val oldest =
-                        next.keys.firstOrNull { candidate ->
-                            starts.none { it.protects(candidate) }
-                        } ?: return
-                    next - oldest + (key to draft)
-                }
-                else -> next + (key to draft)
-            }
-    }
-}
 
 internal val EntityData.Session.running
     get() = state == SessionState.WORKING || state == SessionState.NEEDS_YOU
@@ -90,7 +27,23 @@ internal val Agent.displayName
             text.all { it.isWhitespace() || it in hiddenCharacters }
         } ?: id
 
+internal enum class SendAction(val label: String, val delivery: Delivery?) {
+    SEND("Send", null),
+    STEER("Steer", Delivery.STEER),
+    QUEUE("Queue", Delivery.QUEUE),
+    INSTEAD("Queue instead", Delivery.QUEUE),
+}
+
+internal fun EntityData.Session.sendAction(agent: Agent?) =
+    when {
+        !running -> SendAction.SEND
+        queue == null -> null
+        agent?.steer == true -> SendAction.STEER
+        else -> SendAction.QUEUE
+    }
+
 internal enum class Operation {
+    UNQUEUE,
     SEND,
     STOP,
     MODE,
@@ -100,6 +53,12 @@ internal enum class Operation {
 
 internal class ComposerState(val machine: MachineSessions, val id: String, val epoch: String) {
     private val key = DraftKey(machine.machineId, id)
+    val reserved
+        get() = machine.drafts.reserved(key)
+
+    val canRecover
+        get() = machine.drafts.canReserve(key)
+
     var draft: Draft
         get() = machine.drafts[key]
         set(value) {
@@ -108,9 +67,21 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
 
     private var pending by mutableStateOf(emptySet<Operation>())
 
-    fun busy(operation: Operation) = operation in pending
+    fun busy(operation: Operation) =
+        if (operation == Operation.SEND) machine.drafts.sending(key) else operation in pending
 
-    var failure by mutableStateOf<String?>(null)
+    private var error by mutableStateOf<String?>(null)
+    var failure: String?
+        get() = error ?: machine.drafts.warnings[key]
+        set(value) {
+            if (value == null) machine.drafts.warnings.remove(key)
+            error = value
+        }
+
+    fun warnOfLostReply(warning: String) {
+        machine.drafts.warnings[key] = warning
+    }
+
     var request by mutableStateOf<PendingRequest?>(null)
 
     fun live(connection: Connected): EntityData.Session? {
@@ -129,9 +100,37 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
         return snapshot.entities[EntityKey("session", id)]?.data as? EntityData.Session
     }
 
-    fun send(connection: Connected, sent: Draft) {
-        if (sent !== draft || !sent.sendable) return
-        write(connection, Operation.SEND, { !it.running }, sent) { send(id, sent.text) }
+    fun send(connection: Connected, sent: Draft, agent: String, action: SendAction) {
+        fun eligible(row: EntityData.Session): Boolean {
+            if (reserved || row.agent != agent || draft !== sent || !sent.sendable) return false
+            val current = machine.agents.agent(connection, agent)
+            val required = if (action == SendAction.INSTEAD) SendAction.STEER else action
+            return row.sendAction(current) == required && sent.attachmentProblem(current) == null
+        }
+        write(connection, Operation.SEND, ::eligible, sent, agent, action) {
+            send(id, sent.text, action.delivery, sent.attachments)
+        }
+    }
+
+    fun removeAttachment(shown: Draft, attachment: Attachment) {
+        if (busy(Operation.SEND) || draft !== shown) return
+        draft = shown.without(setOf(attachment.id))
+    }
+
+    fun unqueue(connection: Connected, agent: String, entry: QueueEntry, action: QueueAction) {
+        val operation = QueueOperation(this, connection, agent, entry, action)
+        if (busy(Operation.UNQUEUE) || !operation.eligible()) return
+        if (operation.needsDraft && !machine.drafts.reserve(key)) return
+        pending += Operation.UNQUEUE
+        failure = null
+        machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                operation.run()
+            } finally {
+                if (operation.needsDraft) machine.drafts.release(key, operation.recovery)
+                pending -= Operation.UNQUEUE
+            }
+        }
     }
 
     fun stop(connection: Connected, hold: SessionHold?) {
@@ -177,33 +176,52 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
         write(connection, Operation.COMPACT, ::allowed, agent = agent) { compact(id) }
     }
 
+    internal suspend fun dispatch(
+        connection: Connected,
+        eligible: () -> Boolean,
+        onLost: (SessionResult.Failure) -> Unit = { warnOfLostReply(it.displayMessage()) },
+        call: suspend SessionActions.Writes.() -> SessionResult<Unit>,
+    ): SessionResult<Unit>? {
+        var started = false
+        val result =
+            try {
+                machine.actions.write(connection) {
+                    if (!eligible()) return@write null
+                    started = true
+                    call()
+                }
+            } catch (cancelled: CancellationException) {
+                if (started)
+                    onLost(SessionResult.Failure("The connection was lost.", replyLost = true))
+                throw cancelled
+            }
+        if (result is SessionResult.Failure && result.replyLost) onLost(result)
+        return result
+    }
+
     private fun write(
         connection: Connected,
         operation: Operation,
         allowed: (EntityData.Session) -> Boolean,
         sent: Draft? = null,
         agent: String? = null,
+        action: SendAction? = null,
         call: suspend SessionActions.Writes.() -> SessionResult<Unit>,
     ) {
         fun eligible() = live(connection)?.let(allowed) == true
         if (busy(operation) || !eligible()) return
         val dialog = contextFor
-        pending += operation
+        if (operation == Operation.SEND) machine.drafts.beginSend(key) else pending += operation
         if (operation == Operation.COMPACT) compactFailure = null
         failure = null
-        machine.scope.launch {
+        machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                val result =
-                    machine.actions.write(connection) {
-                        if (eligible()) call() else null
-                    }
-                if (
-                    result is SessionResult.Success &&
-                        sent != null &&
-                        draft === sent &&
-                        machine.link.directory.snapshot.value.cursor?.epoch == epoch
-                )
-                    draft = Draft()
+                val result = dispatch(connection, ::eligible, call = call)
+                if (result is SessionResult.Success && sent != null) {
+                    if (draft === sent) draft = Draft()
+                    else if (sent.attachments.isNotEmpty())
+                        draft = draft.without(sent.attachments.map { it.id }.toSet())
+                }
                 val inDialog =
                     operation == Operation.COMPACT && dialog != null && contextFor == dialog
                 if (inDialog && result is SessionResult.Success) showContext(null)
@@ -211,12 +229,18 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
                     if (!result.replyLost && agent != null && session()?.agent != agent)
                         return@launch
                     if (inDialog) compactFailure = result.displayMessage()
-                    if (!inDialog || result.replyLost) failure = result.displayMessage()
-                    if (result.code == ErrorCodes.MODE_UNAVAILABLE)
+                    if (!inDialog || result.replyLost)
+                        failure =
+                            if (sent != null) result.sendFailure(sent) else result.displayMessage()
+                    if (
+                        result.code == ErrorCodes.MODE_UNAVAILABLE ||
+                            (action == SendAction.STEER && result.code == ErrorCodes.UNSUPPORTED)
+                    )
                         machine.agents.refresh(connection)
                 }
             } finally {
-                pending -= operation
+                if (operation == Operation.SEND) machine.drafts.finishSend(key)
+                else pending -= operation
             }
         }
     }

@@ -1,4 +1,5 @@
 import { currentView, getHistory } from "../history/history";
+import { connected, type CleanupTarget } from "../worktrees/cleanup";
 import type { SessionSource } from "./data";
 import type { Session } from "./model";
 
@@ -12,6 +13,11 @@ let source: SessionSource | null = null;
 /** Called by the app as it starts and stops. */
 export function setCommandSource(next: SessionSource | null) {
   source = next;
+}
+
+export function cleanupTarget(): CleanupTarget | null {
+  const connection = source?.getConnection();
+  return source && connection && connected(connection) ? { source, connection } : null;
 }
 
 /** The session the centre area shows, as the source has it now, with the source. */

@@ -261,9 +261,24 @@ export abstract class GitHubReads {
   }
 
   readComment(repository: ForgeRepository, id: string, request: ForgeRequest) {
-    return this.#query(request, "readComment", queries.comment, { id }, (data) => {
+    return this.readCommentNode(repository, id, undefined, request);
+  }
+
+  protected readCommentNode(
+    repository: ForgeRepository,
+    id: string,
+    pullNumber: number | undefined,
+    request: ForgeRequest,
+  ) {
+    const query = pullNumber === undefined ? queries.comment : queries.postedComment;
+    return this.#query(request, "readComment", query, { id }, (data) => {
       const value = record(data.node ?? missing());
-      if (value.id !== id || !value.repository || !sameRepository(repository, value.repository))
+      if (
+        value.id !== id ||
+        !value.repository ||
+        !sameRepository(repository, value.repository) ||
+        (pullNumber !== undefined && record(value.pullRequest ?? missing()).number !== pullNumber)
+      )
         missing();
       return { ...comment(value), ...commentBody(value.body) };
     });
