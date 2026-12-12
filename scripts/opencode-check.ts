@@ -1,6 +1,8 @@
 import { redPng } from "./claude-code-conversation-check.ts";
 import { loginShellReader } from "../apps/server/src/agent-environment.ts";
-import { installedOpenCode } from "../apps/server/src/opencode.ts";
+import { dollarMicros } from "../apps/server/src/claude-code-usage.ts";
+import { PlanLimits } from "../apps/server/src/usage/limits.ts";
+import { installedOpenCode, openCodeAdapter } from "../apps/server/src/opencode.ts";
 import { startOpenCode } from "../apps/server/src/opencode-process.ts";
 import { OpenCodeModels } from "../apps/server/src/opencode-models.ts";
 import { fields, type OpenCodeHttp } from "../apps/server/src/opencode-http.ts";
@@ -21,7 +23,7 @@ import {
   withTimeout,
   type ProtocolClient,
 } from "../apps/server/src/test-support.ts";
-import type { TimelineItem } from "../packages/protocol/src/index.ts";
+import type { AgentLimits, Result, TimelineItem } from "../packages/protocol/src/index.ts";
 
 export const prompts = [
   "Reply with the single word ok.",
@@ -365,19 +367,20 @@ async function inspectHistory<T>(folder: string, check: (http: OpenCodeHttp) => 
   }
 }
 
+async function latestSession(http: OpenCodeHttp): Promise<string | undefined> {
+  const reply = await http.get("/session?limit=1");
+  if (!fields(reply) || !Array.isArray(reply.data))
+    throw new Error("Could not check OpenCode history.");
+  return reply.data[0]?.id;
+}
+
 async function inspectListing(connection: ProtocolClient, folder: string, result: CheckResult) {
   return inspectHistory(folder, async (http) => {
-    const latest = async () => {
-      const reply = await http.get("/session?limit=1");
-      if (!fields(reply) || !Array.isArray(reply.data))
-        throw new Error("Could not check OpenCode history.");
-      return reply.data[0]?.id;
-    };
-    const before = await latest();
+    const before = await latestSession(http);
     const { models } = await connection.client.call("agents.models", { agent: "opencode" });
     result(
       "models listed without a new history entry",
-      models.length > 0 && before === (await latest()),
+      models.length > 0 && before === (await latestSession(http)),
     );
     const catalogue = await new OpenCodeModels(http, systemSessionClock).list();
     const vision = models.find((model) =>
@@ -400,13 +403,14 @@ async function snapshot(folder: string) {
     if (typeof id !== "string" || !/^ses_[a-zA-Z0-9_-]{1,1020}$/.test(id))
       throw new Error("Could not find the check session.");
     const history = await http.get("/session/" + id + "/message?type=assistant&order=desc&limit=1");
-    const model =
-      fields(history) && Array.isArray(history.data) ? history.data[0]?.model : undefined;
+    const assistant: unknown =
+      fields(history) && Array.isArray(history.data) ? history.data[0] : undefined;
+    const model = fields(assistant) ? assistant.model : undefined;
     if (!fields(model)) throw new Error("Could not verify the selected model.");
     const usage = await http.get("/experimental/session/" + id + "/context/usage");
     const data =
       fields(usage) && fields(usage.data) && usage.data.sessionID === id ? usage.data : undefined;
-    return { id, model, seq: data?.throughSeq, window: data?.window };
+    return { id, model, assistant, seq: data?.throughSeq, window: data?.window };
   });
 }
 
@@ -598,7 +602,72 @@ async function conversationCheck(
   return session;
 }
 
-export async function runOpenCodeCheck(manual = false, conversation = false): Promise<number> {
+export function usageMatches(report: Result<"usage.report">, assistant: unknown) {
+  if (!fields(assistant) || !fields(assistant.model) || !fields(assistant.tokens)) return false;
+  const { tokens, model, cost } = assistant;
+  const row = report.rows[0];
+  return (
+    report.rows.length === 1 &&
+    "model" in row &&
+    row.agent === "opencode" &&
+    row.model === model.providerID + "/" + model.id &&
+    row.turns === 1 &&
+    row.priced === "reported" &&
+    typeof cost === "number" &&
+    Number.isFinite(cost) &&
+    cost >= 0 &&
+    row.reportedCostMicros === Number(dollarMicros(cost)) &&
+    fields(tokens.cache) &&
+    row.cacheRead === tokens.cache.read &&
+    row.cacheWrite === tokens.cache.write &&
+    row.input === tokens.input &&
+    typeof tokens.output === "number" &&
+    typeof tokens.reasoning === "number" &&
+    row.output === tokens.output + tokens.reasoning &&
+    row.output > 0
+  );
+}
+
+export function checkedLimits(reading: AgentLimits, before?: string, after?: string) {
+  return (
+    reading.agent === "opencode" &&
+    reading.state === "ok" &&
+    !!reading.limits?.windows.length &&
+    !reading.spendReset &&
+    before === after
+  );
+}
+
+async function checkLimits(folder: string, result: CheckResult) {
+  const adapter = openCodeAdapter({ locate: installedOpenCode });
+  const cache = new PlanLimits({
+    adapters: [adapter],
+    clock: systemSessionClock,
+    environment: loginShellReader,
+    check: async () =>
+      adapter.check({ env: await loginShellReader(), signal: AbortSignal.timeout(10000) }),
+    log: console.log,
+  });
+  try {
+    await inspectHistory(folder, async (http) => {
+      const before = await latestSession(http);
+      let reading = (await cache.list()).agents[0];
+      while (reading.state === "waiting") reading = (await cache.list()).agents[0];
+      result(
+        "OpenCode plan limits without a new session",
+        checkedLimits(reading, before, await latestSession(http)),
+      );
+    });
+  } finally {
+    await cache.close();
+  }
+}
+
+export async function runOpenCodeCheck(
+  selection?: "--approvals" | "--conversation" | "--usage",
+): Promise<number> {
+  const manual = selection === "--approvals";
+  const usage = selection === "--usage";
   const before = await services("/proc");
   const digest = await configDigest(homedir());
   const root = await temporaryFolder();
@@ -617,7 +686,7 @@ export async function runOpenCodeCheck(manual = false, conversation = false): Pr
   try {
     await mkdir(project);
     await writeFile(file, "one\ntwo\nthree\n");
-    for (const round of [[0, 1, 2, 3], [4]]) {
+    for (const round of usage ? [[0]] : [[0, 1, 2, 3], [4]]) {
       const child = spawn(process.execPath, serverArgs(["run", "--data-dir", dataDir]), {
         env: { ...process.env, WHALESHARK_TERMINAL_HOST: "detached" },
         stdio: ["ignore", "ignore", "pipe"],
@@ -650,7 +719,7 @@ export async function runOpenCodeCheck(manual = false, conversation = false): Pr
         connection = await connectProtocolClient(socketPathFor(dataDir));
         const { client } = connection;
         await client.call("directory.subscribe", {});
-        if (conversation) {
+        if (selection === "--conversation") {
           session = await conversationCheck(connection, project, result, session);
           continue;
         }
@@ -688,6 +757,19 @@ export async function runOpenCodeCheck(manual = false, conversation = false): Pr
             return 1;
           }
         }
+        if (usage) {
+          const until = Date.now() + 1;
+          const report = await client.call("usage.report", {
+            by: "model",
+            agent: "opencode",
+            since: until - 86400000,
+            until,
+          });
+          result(
+            "one model's tokens and reported cost",
+            usageMatches(report, (await snapshot(project)).assistant),
+          );
+        }
         history = (await client.call("timeline.fetch", { session })).items;
       } finally {
         connection?.close();
@@ -695,6 +777,7 @@ export async function runOpenCodeCheck(manual = false, conversation = false): Pr
         await withTimeout(exit, 15000, "server shutdown");
       }
     }
+    if (usage) await checkLimits(project, result);
   } catch (error) {
     result(error instanceof Error ? error.message.slice(0, 300) : "OpenCode check", false);
   } finally {
@@ -702,7 +785,7 @@ export async function runOpenCodeCheck(manual = false, conversation = false): Pr
       const after = await services("/proc");
       console.log("Service after " + (after.join(", ") || "absent"));
       result("service unchanged", before.join() === after.join());
-      result("private listeners", listeners >= (manual ? 1 : 2));
+      result("private listeners", listeners >= (manual || usage ? 1 : 2));
       result("global configuration unchanged", digest === (await configDigest(homedir())));
       for (const name of ["agents.log.1", "agents.log"]) {
         const log = await readFile(join(dataDir, "logs", name), "utf8").catch(() => "");

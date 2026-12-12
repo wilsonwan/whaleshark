@@ -5,6 +5,8 @@ import { temporaryFolder } from "../apps/server/src/test-support.ts";
 import type { TimelineItem } from "../packages/protocol/src/index.ts";
 import {
   approvalResult,
+  checkedLimits,
+  usageMatches,
   capabilityReport,
   freshContext,
   modelMatches,
@@ -229,4 +231,75 @@ test("the conversation check compares the assistant model, selected variant and 
   expect(freshContext(2, 2, window, context)).toBe(false);
   expect(freshContext(1, 2, window, { ...context, used: 1 })).toBe(false);
   expect(freshContext(1, 2, window, { ...context, limit: 12 })).toBe(false);
+});
+
+test("the usage check compares the single reported row to the assistant's own figures", () => {
+  const row = {
+    model: "test/model",
+    agent: "opencode",
+    input: 10,
+    output: 6,
+    turns: 1,
+    cacheRead: 1,
+    cacheWrite: 2,
+    cacheHitRate: 1 / 11,
+    reportedCostMicros: 3,
+    estimatedCostMicros: 0,
+    unpricedTokens: 0,
+    priced: "reported" as const,
+  };
+  const report = { totals: row, rows: [row], next: null, pricesAsOf: null, overridden: 0 };
+  const assistant = {
+    model: { providerID: "test", id: "model" },
+    cost: 0.0000025,
+    tokens: { input: 10, output: 4, reasoning: 2, cache: { read: 1, write: 2 } },
+  };
+  expect(usageMatches(report, assistant)).toBe(true);
+  for (const changed of [
+    { turns: 2 },
+    { model: null },
+    { input: 11 },
+    { output: 4 },
+    { cacheRead: 0 },
+    { cacheWrite: 0 },
+    { priced: "estimated" as const },
+    { reportedCostMicros: 2 },
+  ])
+    expect(usageMatches({ ...report, rows: [{ ...row, ...changed }] }, assistant)).toBe(false);
+  expect(usageMatches({ ...report, rows: [row, row] }, assistant)).toBe(false);
+  expect(usageMatches(report, { ...assistant, cost: undefined })).toBe(false);
+  expect(usageMatches(report, null)).toBe(false);
+  expect(
+    usageMatches(
+      { ...report, rows: [{ ...row, reportedCostMicros: 0 }] },
+      { ...assistant, cost: 0 },
+    ),
+  ).toBe(true);
+});
+
+test("the limits check needs fresh windows and unchanged OpenCode history", () => {
+  const windows = [
+    {
+      id: "go-weekly",
+      label: "Weekly",
+      percentUsed: 10,
+      resetsAt: null,
+      lengthMs: null,
+      scope: null,
+    },
+  ];
+  const limits = { plan: "OpenCode Go", windows, banked: null };
+  const reading = {
+    agent: "opencode",
+    state: "ok" as const,
+    readAt: 1000,
+    limits,
+    spendReset: false,
+    message: null,
+  };
+  expect(checkedLimits(reading, "a", "a")).toBe(true);
+  expect(checkedLimits(reading, undefined, "a")).toBe(false);
+  expect(checkedLimits({ ...reading, state: "failed" })).toBe(false);
+  expect(checkedLimits({ ...reading, limits: { ...limits, windows: [] } })).toBe(false);
+  expect(checkedLimits({ ...reading, spendReset: true })).toBe(false);
 });
