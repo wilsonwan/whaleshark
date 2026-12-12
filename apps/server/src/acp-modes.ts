@@ -214,9 +214,10 @@ export class AcpModes {
       return this.remember(mode);
     } catch (error) {
       if (!(error instanceof RequestError)) return failed;
-      if (error.code === -32603 || error.code === -32000)
+      if (error.code !== -32602 && error.code !== -32601)
         return { outcome: "failed", text: acpTexts.unreadableAnswer(this.#hooks.name) };
-      this.#verified = previous && !selection.observed && !selection.mismatch;
+      this.#verified =
+        previous && !selection.observed && !selection.mismatch && !this.#blocked.has(this.#mode);
       const text = cutString(error.message.replace(/\p{Cc}/gu, " ").trim(), maxAgentTextLength);
       return { outcome: "refused", text: text || acpTexts.modeUnavailable(this.#hooks.name) };
     } finally {

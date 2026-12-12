@@ -245,6 +245,7 @@ test.each([
 test.each([
   ["ask-ending", "done"],
   ["ask-ending exit", "error"],
+  ["ask-ending eof", "error"],
 ] as const)("%s cancels an open approval and question", async (script, state) => {
   const { client, session, ask, items } = await openSession();
   const pending = await ask(script, 2);
@@ -351,26 +352,29 @@ describe("questions in full access", () => {
     ]);
   });
 
-  test("a password prompt is cancelled and its contents reach neither the app nor the logs", async () => {
-    const { client, server, session, items } = await openSession("full-access");
-    expect(await turn(client, session, "question-secret")).toBe("done");
-    const all = await items();
-    expect(all.some((item) => item.kind === "request")).toBe(false);
-    expect(lastAgentText(all)).toBe('{"action":"cancel"}');
-    await stop(server);
-    for (const text of [
-      server.stdout(),
-      server.stderr(),
-      JSON.stringify(client.events),
-      JSON.stringify(all),
-    ])
-      expect(text.includes(secretCanary)).toBe(false);
-    for (const file of readdirSync(dataDir, { recursive: true, withFileTypes: true })) {
-      expect(file.name.includes(secretCanary)).toBe(false);
-      if (file.isFile())
-        expect(readFileSync(join(file.parentPath, file.name)).includes(secretCanary)).toBe(false);
-    }
-  });
+  test.each(["question-secret", "question-secret form", "question-secret field"])(
+    "%s is cancelled and its contents reach neither the app nor the logs",
+    async (script) => {
+      const { client, server, session, items } = await openSession("full-access");
+      expect(await turn(client, session, script)).toBe("done");
+      const all = await items();
+      expect(all.some((item) => item.kind === "request")).toBe(false);
+      expect(lastAgentText(all)).toBe('{"action":"cancel"}');
+      await stop(server);
+      for (const text of [
+        server.stdout(),
+        server.stderr(),
+        JSON.stringify(client.events),
+        JSON.stringify(all),
+      ])
+        expect(text.includes(secretCanary)).toBe(false);
+      for (const file of readdirSync(dataDir, { recursive: true, withFileTypes: true })) {
+        expect(file.name.includes(secretCanary)).toBe(false);
+        if (file.isFile())
+          expect(readFileSync(join(file.parentPath, file.name)).includes(secretCanary)).toBe(false);
+      }
+    },
+  );
 });
 
 describe("switching permission modes", () => {

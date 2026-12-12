@@ -36,7 +36,10 @@ function harness(options: Partial<AcpLinkOptions> = {}): Harness {
     link: undefined as unknown as AcpLink,
   };
   made.link = new AcpLink({
-    write: (text) => made.written.push(text),
+    write: (text, written) => {
+      made.written.push(text);
+      written();
+    },
     pauseOutput: () => {},
     resumeOutput: () => {},
     rawLog: (text) => made.raw.push(text),
@@ -563,7 +566,79 @@ test("waiting for an answer keeps the stream open and logs neither form nor resp
   await made.link.settled();
   expect(made.updates).toHaveLength(1);
   answer();
-  await made.link.repliesWritten();
+  await made.link.repliesQueued();
   expect(made.written.join("")).toContain("answer-canary");
   expect(made.raw.join("")).not.toContain("canary");
 });
+
+test("a reply queued behind a full pipe reserves its RPC id until the write finishes", async () => {
+  const callbacks: (() => void)[] = [];
+  const made = harness({
+    write: (_, done) => {
+      callbacks.push(done);
+    },
+  });
+  const call = (command: string) =>
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: "ask-1",
+      method: "session/request_permission",
+      params: { command },
+    }) + "\n";
+  made.link.push(call("ls"));
+  await vi.waitFor(() => expect(callbacks).toHaveLength(1));
+  made.link.push(call("pwd"));
+  await made.link.settled();
+  await made.link.repliesQueued();
+  expect(made.permissions).toEqual([{ command: "ls" }]);
+  expect(made.drops).toContain("a duplicate request from the agent");
+  callbacks[0]!();
+  made.link.push(call("next"));
+  await vi.waitFor(() => expect(callbacks).toHaveLength(2));
+  expect(made.permissions).toEqual([{ command: "ls" }, { command: "next" }]);
+  callbacks[1]!();
+});
+
+test.each([0, 15, 16])(
+  "%i timed out RPCs share the same limit as newly queued requests",
+  async (count) => {
+    const made = harness();
+    const first = Array.from({ length: count }, () =>
+      made.link.request("session/new", {}, 10).catch((e: unknown) => e),
+    );
+    await sent(made, count);
+    made.clock.advance(10);
+    for (const error of await Promise.all(first)) expect(error).toBeInstanceOf(RequestTimedOut);
+    const next = Array.from({ length: 17 - count }, () =>
+      made.link.request("session/new", {}, 10).catch((e: unknown) => e),
+    );
+    await vi.waitFor(() => expect(sentRequests(made.written).length).toBeGreaterThanOrEqual(16));
+    made.clock.advance(10);
+    expect((await Promise.all(next)).at(-1)).toBeInstanceOf(TooManyRequests);
+    expect(sentRequests(made.written)).toHaveLength(16);
+    made.link.push(response(sentRequests(made.written)[0]!.id!));
+    const last = made.link.request("session/new", {});
+    const requests = await sent(made, 17);
+    made.link.push(response(requests.at(-1)!.id!));
+    await last;
+  },
+);
+
+test.each([{ title: "Password" }, { _meta: { sensitive: true } }, { _meta: { secret: true } }])(
+  "sensitive permission %o is redacted after JSON decoding",
+  async (fields) => {
+    const made = harness();
+    const params = { toolCall: { ...fields, rawInput: { value: "marker-203" } } };
+    made.link.push(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "session/request_permission",
+        params,
+      }).replace("Password", "P\\u0061ssword") + "\n",
+    );
+    await made.link.settled();
+    expect(made.permissions).toEqual([params]);
+    expect(made.raw.join("")).not.toContain("marker-203");
+  },
+);

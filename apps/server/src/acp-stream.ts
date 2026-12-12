@@ -8,7 +8,7 @@ import {
   type RequestPermissionResponse,
   type Stream,
 } from "@agentclientprotocol/sdk";
-import { sensitive } from "./acp-forms.ts";
+import { markedSecret, sensitive } from "./acp-forms.ts";
 import { readId } from "./acp-answers.ts";
 import { LineSplitter } from "./agent-process.ts";
 import { StreamBatch } from "./stream-batch.ts";
@@ -40,7 +40,7 @@ export type RpcId = number | string;
 type Reply<T> = T | Promise<T>;
 
 export interface AcpLinkOptions {
-  write: (text: string) => void;
+  write: (text: string, written: () => void) => void;
   pauseOutput: () => void;
   resumeOutput: () => void;
   rawLog: (text: string) => void;
@@ -63,6 +63,16 @@ type Classified =
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+function privatePermission(params: unknown) {
+  if (!isRecord(params) || markedSecret(params) || !isRecord(params.toolCall)) return true;
+  if (markedSecret(params.toolCall)) return true;
+  try {
+    return sensitive(JSON.stringify(params));
+  } catch {
+    return true;
+  }
+}
 
 const isId = (value: unknown): value is string | number =>
   readId(value) !== undefined || Number.isSafeInteger(value);
@@ -107,8 +117,9 @@ export class AcpLink {
   #input: ReadableStreamDefaultController<Uint8Array> | undefined;
   #connection: ClientConnection;
   #sent = new Map<RpcId, string>();
-  #received = new Map<RpcId, { params?: unknown; written?: () => void }>();
-  #inFlight = 0;
+  #received = new Map<RpcId, { params?: unknown; queued?: () => void }>();
+  #writing = new Set<RpcId>();
+  #queued = 0;
   #replaying = false;
   #replayed = 0;
   #closed = false;
@@ -139,11 +150,15 @@ export class AcpLink {
     const output = new WritableStream<Uint8Array>({
       write: (chunk) => {
         const text = this.#decoder.decode(chunk);
-        options.write(text);
         const sent: unknown = JSON.parse(text);
-        if (isRecord(sent) && isId(sent.id) && !("method" in sent)) {
-          this.#received.get(sent.id)?.written?.();
-          this.#received.delete(sent.id);
+        const replyId =
+          isRecord(sent) && isId(sent.id) && !("method" in sent) ? sent.id : undefined;
+        if (replyId === undefined) options.write(text, () => {});
+        else {
+          this.#writing.add(replyId);
+          options.write(text, () => this.#writing.delete(replyId));
+          this.#received.get(replyId)?.queued?.();
+          this.#received.delete(replyId);
         }
         if (isRecord(sent) && isRecord(sent.result) && sent.result.action === "accept") {
           this.writeRaw(
@@ -185,10 +200,10 @@ export class AcpLink {
     return params;
   }
 
-  async repliesWritten() {
+  async repliesQueued() {
     await Promise.all(
       [...this.#received.values()].map(
-        (request) => new Promise<void>((resolve) => (request.written = resolve)),
+        (request) => new Promise<void>((resolve) => (request.queued = resolve)),
       ),
     );
   }
@@ -266,10 +281,10 @@ export class AcpLink {
    * `maxOwnRequests` unanswered requests, and with an `Error` when the connection closes.
    */
   async request(method: string, params: unknown, limitMs?: number): Promise<unknown> {
-    if (this.#inFlight >= maxOwnRequests || this.#sent.size >= maxOwnRequests) {
+    if (this.#queued + this.#sent.size >= maxOwnRequests) {
       throw new TooManyRequests();
     }
-    this.#inFlight++;
+    this.#queued++;
     const controller = new AbortController();
     let timer: unknown;
     try {
@@ -287,7 +302,6 @@ export class AcpLink {
       return await Promise.race([answer, timedOut]);
     } finally {
       if (timer !== undefined) this.#options.clock.clearTimeout(timer);
-      this.#inFlight--;
     }
   }
 
@@ -319,8 +333,10 @@ export class AcpLink {
     );
     const writable = new WritableStream<AnyMessage>({
       write: async (message) => {
-        if ("method" in message && "id" in message && isId(message.id))
+        if ("method" in message && "id" in message && isId(message.id)) {
+          this.#queued--;
           this.#sent.set(message.id, message.method);
+        }
         const writer = stream.writable.getWriter();
         try {
           await writer.write(message);
@@ -359,8 +375,9 @@ export class AcpLink {
   }
 
   #releaseRequests() {
-    for (const request of this.#received.values()) request.written?.();
+    for (const request of this.#received.values()) request.queued?.();
     this.#received.clear();
+    this.#writing.clear();
   }
 
   #release(): void {
@@ -407,7 +424,7 @@ export class AcpLink {
     ) {
       if (
         parsed.method === "elicitation/create" ||
-        sensitive(line) ||
+        privatePermission(parsed.params) ||
         message?.kind !== "request"
       ) {
         logged = JSON.stringify({
@@ -440,7 +457,7 @@ export class AcpLink {
     } else {
       this.writeRaw(logged);
       if (message.kind === "request") {
-        if (this.#received.has(message.id)) {
+        if (this.#received.has(message.id) || this.#writing.has(message.id)) {
           this.#options.drop("a duplicate request from the agent");
           return false;
         }

@@ -548,6 +548,10 @@ export const standInScripts: Record<string, StandInScript> = {
     });
     await untilReleased(player);
     if (player.words[0] === "exit") return player.exit(1);
+    if (player.words[0] === "eof") {
+      process.stdout.end();
+      return new Promise<never>(() => {});
+    }
     return { stopReason: "end_turn" };
   },
 
@@ -605,13 +609,21 @@ export const standInScripts: Record<string, StandInScript> = {
   },
 
   async "question-secret"(player) {
+    const [marker] = player.words;
+    const property = { type: "string", title: secretCanary };
     const answer = await player.request("elicitation/create", {
       sessionId: player.sessionId,
       message: "Sign in",
       mode: "form",
+      ...(marker === "form" && { _meta: { secret: true } }),
       requestedSchema: {
         type: "object",
-        properties: { password: { type: "string", title: secretCanary } },
+        properties:
+          marker === "field"
+            ? { value: { ...property, _meta: { sensitive: true } } }
+            : marker === "form"
+              ? { value: property }
+              : { password: property },
       },
     });
     await say(player, [JSON.stringify(answer)], "question");

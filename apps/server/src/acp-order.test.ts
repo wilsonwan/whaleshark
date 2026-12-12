@@ -30,7 +30,8 @@ function failingProcess(options: AgentProcessOptions) {
   return {
     pid: 1,
     started: Promise.resolve(),
-    write(text: string) {
+    write(text: string, written: () => void) {
+      written();
       const message = JSON.parse(text) as { id: number; method: string };
       if (message.method !== "initialize") return;
       setImmediate(() => {
@@ -80,7 +81,8 @@ function lateWritingProcess(options: AgentProcessOptions, between: (id: number) 
   return {
     pid: 1,
     started: Promise.resolve(),
-    write(text: string) {
+    write(text: string, written: () => void) {
+      written();
       const { id, method = "" } = JSON.parse(text) as { id?: number; method?: string };
       if (typeof id !== "number" || method === "") return;
       setImmediate(() => {
@@ -117,7 +119,8 @@ function answeringProcess(options: AgentProcessOptions) {
   return {
     pid: 1,
     started: Promise.resolve(),
-    write(text: string) {
+    write(text: string, written: () => void) {
+      written();
       const message = JSON.parse(text) as { id?: number; method?: string };
       if (message.method === undefined || message.id === undefined) return;
       setImmediate(() => {
@@ -347,7 +350,8 @@ async function peer(
       send = options.onOutput;
       return {
         ...answeringProcess(options),
-        write(text: string) {
+        write(text: string, written: () => void) {
+          written();
           const msg = JSON.parse(text) as Message;
           sent.push(msg);
           const { id } = msg;
@@ -667,5 +671,61 @@ test("leaving auto needs an unsandboxed reply even when the mode id matches", as
   expect(
     run.sent.filter((m) => m.method === "session/set_config_option").map((m) => m.params.value),
   ).toEqual(["accept-edits", "auto"]);
+  await run.session.close();
+});
+
+test.each([-32002, -32800, -32099])(
+  "an unrelated RPC failure %i is not a refusal of the requested mode",
+  async (code) => {
+    const run = await peer(config("accept-edits"), ({ method, id, params }) => {
+      if (method !== "session/set_config_option") return "";
+      return params.value === "default"
+        ? line({ id, error: { code, message: "Unrelated" } })
+        : response(id, config("accept-edits"));
+    });
+    await run.session.startTurn("work", []);
+    expect(await run.session.setMode("ask")).toMatchObject({ outcome: "failed" });
+    expect(run.events.some((e) => e.type === "mode-refused")).toBe(false);
+    await run.session.close();
+  },
+);
+
+test("refusing a switch after the policy changed requires verifying the old mode again", async () => {
+  const run = await peer(config("accept-edits"), ({ method, id, params }) => {
+    if (method !== "session/set_config_option") return "";
+    const policy = { id: "enableTerminalSandbox", currentValue: true };
+    return params.value === "default"
+      ? line({
+          method: "session/update",
+          params: {
+            sessionId: "a1",
+            update: { sessionUpdate: "config_option_update", configOptions: [policy] },
+          },
+        }) + refused(id)
+      : grant("unsafe") +
+          response(id, { configOptions: [...config("accept-edits").configOptions, policy] });
+  });
+  await run.session.startTurn("work", []);
+  expect(await run.session.setMode("ask")).toMatchObject({ outcome: "refused" });
+  expect(
+    run.sent.filter((m) => m.method === "session/set_config_option").map((m) => m.params.value),
+  ).toEqual(["default", "accept-edits"]);
+  expect(run.sent.some((m) => JSON.stringify(m.result)?.includes("selected"))).toBe(false);
+  expect(run.events).toContainEqual(
+    expect.objectContaining({ type: "turn-ended", outcome: "failed" }),
+  );
+  await run.session.close();
+});
+
+test("the agent's opening error is limited to 2,000 characters", async () => {
+  const run = await peer(config("default"), ({ method, id }) =>
+    method === "session/new"
+      ? line({ id, error: { code: -32602, message: "a".repeat(2001) } })
+      : "",
+  );
+  await expect(run.session.startTurn("never", [])).rejects.toMatchObject({
+    message: "a".repeat(1999) + "…",
+  });
+  expect(run.count("session/prompt")).toBe(0);
   await run.session.close();
 });

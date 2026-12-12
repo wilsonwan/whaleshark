@@ -213,6 +213,7 @@ class AcpSession implements AdapterSession {
   #deliberate = false;
   #cancelling?: Promise<void>;
   #closing: Promise<void> | undefined;
+  #outputEnded = false;
   #exit: ProcessExit | undefined;
   #exitReported = false;
   #exited: Promise<void>;
@@ -389,7 +390,7 @@ class AcpSession implements AdapterSession {
     this.#requests.end();
     this.#modes.close();
     this.#mapping.close();
-    if (!this.#exit && link) await Promise.all([link.repliesWritten(), this.#cancelling]);
+    if (!this.#exit && link) await Promise.all([link.repliesQueued(), this.#cancelling]);
     if (sendClose) {
       try {
         await link.request("session/close", { sessionId }, closeMs);
@@ -452,8 +453,9 @@ class AcpSession implements AdapterSession {
   #startProcess(): AcpLink {
     const open = this.#open;
     const link = new AcpLink({
-      write: (text) => {
-        if (!this.#exit) this.#agent?.write(text);
+      write: (text, written) => {
+        if (this.#outputEnded || this.#exit || !this.#agent) written();
+        else this.#agent.write(text, written);
       },
       pauseOutput: () => this.#agent?.pauseOutput(),
       resumeOutput: () => this.#agent?.resumeOutput(),
@@ -478,6 +480,12 @@ class AcpSession implements AdapterSession {
         rawLog: (text) => link.writeRaw(text),
         processes: open.processes,
         onOutput: (text) => link.push(text),
+        onOutputEnd: () => {
+          this.#outputEnded = true;
+          this.#requests.end();
+          this.#modes.close();
+          void this.#agent?.close();
+        },
         onExit: (exit) => this.#processEnded(exit),
       });
     } catch {
@@ -584,7 +592,11 @@ class AcpSession implements AdapterSession {
       )
         this.#requests.child(update.sessionId);
     }
-    if (this.#phase.type !== "opening") this.#mapping.update(params);
+    if (this.#phase.type !== "opening")
+      this.#mapping.update(
+        params,
+        typeof sessionId === "string" && this.#requests.hasChild(sessionId),
+      );
   }
 
   #prompt(text: string): void {
@@ -637,7 +649,7 @@ class AcpSession implements AdapterSession {
   }
 
   #scope(session: unknown, request: unknown) {
-    if (this.#ended() || this.#stopAsked) return;
+    if (this.#ended() || this.#stopAsked || this.#outputEnded) return;
     const method = this.#link?.outstanding(request);
     if (this.#phase.type === "opening") {
       if (

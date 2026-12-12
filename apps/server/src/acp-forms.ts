@@ -2,11 +2,13 @@ import type { CreateElicitationResponse, ElicitationContentValue } from "@agentc
 import {
   maxOptions,
   maxQuestions,
+  maxWrittenLength,
   maxQuestionHeaderLength,
   questionsSchema,
   type Question,
   type QuestionAnswer,
 } from "@whaleshark/protocol";
+import { markedText } from "./acp-texts.ts";
 import { isObject, type Fields } from "./acp-updates.ts";
 import { cutString } from "./item-size.ts";
 
@@ -19,10 +21,26 @@ export interface Field {
 export function sensitive(value: unknown): boolean {
   return (
     typeof value === "string" &&
-    /password|passphrase|secret|(?:^|[^a-z])(?:access[ _-]?)?token(?:$|[^a-z])|api[ _-]?key|private[ _-]?key|credential/iu.test(
+    /password|passphrase|secret|\bpin\b|(?:^|[^a-z])(?:access[ _-]?)?token(?![ _-]?(?:budget|count|limit|usage|size)\b)(?:$|[^a-z])|api[ _-]?key|private[ _-]?key|credential/iu.test(
       value,
     )
   );
+}
+
+export function markedSecret(fields: Fields): boolean {
+  const meta = isObject(fields._meta) ? fields._meta : {};
+  return [fields, meta].some(
+    (part) =>
+      part.writeOnly === true ||
+      part.secret === true ||
+      part.sensitive === true ||
+      sensitive(part.kind) ||
+      sensitive(part.type),
+  );
+}
+
+function formText(value: string) {
+  return /\p{Cc}/u.test(value.replace(/\r\n|\n|\t/gu, "")) ? undefined : markedText(value);
 }
 
 function choices(schema: Fields, array: boolean): Field["options"] | undefined {
@@ -39,12 +57,12 @@ function choices(schema: Fields, array: boolean): Field["options"] | undefined {
       typeof value !== "string" ||
       typeof label !== "string" ||
       !label.trim() ||
-      /[\p{Cc}\p{Cf}]/u.test(label) ||
+      formText(label) === undefined ||
       cutString(value) !== value ||
       options.some((option) => option.value === value)
     )
       return;
-    options.push({ value, label });
+    options.push({ value, label: markedText(label) });
   }
   return options;
 }
@@ -55,9 +73,7 @@ function fieldOf(key: string, property: Fields): Field | undefined {
     !key ||
     cutString(key) !== key ||
     [key, property.title, property.description, property.format].some(sensitive) ||
-    property.writeOnly === true ||
-    property.secret === true ||
-    property.sensitive === true ||
+    markedSecret(property) ||
     property.anyOf != null
   )
     return;
@@ -94,10 +110,11 @@ export function formOf(params: Fields) {
     mode !== "form" ||
     typeof message !== "string" ||
     sensitive(message) ||
-    params.secret === true ||
-    params.sensitive === true ||
+    markedSecret(params) ||
+    formText(message) === undefined ||
     !isObject(schema) ||
     (schema.type !== undefined && schema.type !== "object") ||
+    markedSecret(schema) ||
     sensitive(schema.title) ||
     sensitive(schema.description) ||
     !isObject(schema.properties)
@@ -113,10 +130,12 @@ export function formOf(params: Fields) {
     const description = property.description;
     if (typeof title !== "string" || (description != null && typeof description !== "string"))
       return;
-    if (!title.trim() || /[\p{Cc}\p{Cf}]/u.test(title)) return;
+    const text = formText(description ? `${title}\n${description}` : title);
+    if (!title.trim() || text === undefined) return;
     questions.push({
-      text: description ? `${title}\n${description}` : title,
-      header: !fields.length && message ? cutString(message, maxQuestionHeaderLength) : null,
+      text,
+      header:
+        !fields.length && message ? cutString(markedText(message), maxQuestionHeaderLength) : null,
       multiple: field.type === "array",
       written: !field.options.length,
       options: field.options.map(({ label }) => ({ label, description: null })),
@@ -149,6 +168,8 @@ export function formResponse(
     answers.length !== fields.length ||
     fields.some((field, i) => {
       const answer = answers[i]!;
+      if (answer.written !== null && cutString(answer.written, maxWrittenLength) !== answer.written)
+        return true;
       return field.options.length === 0
         ? answer.written === null
         : !answer.chosen.length ||

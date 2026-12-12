@@ -43,3 +43,10 @@ export const acpTexts = {
   unknownSignIn: (name: string, program: string, check: AcpSignInCheck) =>
     `Whaleshark could not tell whether you are signed in to ${name}. Check that \`${[program, ...check.args].join(" ")}\` runs, then check again.`,
 };
+
+export function markedText(text: string): string {
+  return text.replace(
+    /(?!\r\n|\n|\t)[\p{Cc}\p{Cf}]/gu,
+    (character) => `[U+${character.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}]`,
+  );
+}

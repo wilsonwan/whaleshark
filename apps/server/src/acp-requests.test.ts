@@ -173,17 +173,22 @@ test("command details use the hook and preserve the whole command or cancel", as
 });
 
 test("the request envelope fits with a large edit and distinct choices", async () => {
-  const { requests, approval } = harness();
+  const { requests, approval, mapping } = harness();
   const content = Array.from({ length: 3 }, (_, i) => ({
     type: "diff",
     path: String(i),
-    newText: "é".repeat(280000),
+    newText: ("é".repeat(99) + "\n").repeat(2800),
   }));
   const choices = Array.from({ length: 8 }, (_, i) => ({
     optionId: String(i),
     kind: i ? "allow_once" : "reject_once",
     name: "x".repeat(200),
   }));
+  const original = mapping.permission(
+    { toolCallId: "tool", kind: "edit", content },
+    false,
+  )?.subject;
+  expect(original?.kind).toBe("edit");
   const reply = requests.permission(
     1,
     ask({ kind: "edit", content }, choices),
@@ -193,6 +198,14 @@ test("the request envelope fits with a large edit and distinct choices", async (
   );
   const details = approval();
   expect(new Set(details.choices.map((c) => c.label)).size).toBe(8);
+  expect(
+    jsonBytes({
+      kind: "request",
+      details: { ...details, subject: original },
+      outcome: "open",
+      request: "x".repeat(64),
+    }),
+  ).toBeGreaterThan(maxContentBytes);
   expect(
     jsonBytes({ kind: "request", details, outcome: "open", request: "x".repeat(64) }),
   ).toBeLessThanOrEqual(maxContentBytes);
@@ -208,7 +221,7 @@ test("child, tool and option ids have separate limits", async () => {
   for (const size of [0, 256, 257]) {
     const response = await requests.permission(
       1,
-      ask({ toolCallId: "t".repeat(size), title: "run" }),
+      ask({ toolCallId: "t".repeat(size), title: "run", kind: "execute" }),
       false,
       false,
       true,
@@ -362,4 +375,132 @@ test("the maximum form accepts exact labels, properties and written answers", ()
     content: { "0": values[15], text: written },
   });
   expect(formResponse(shown.fields, answers.slice(1))).toBeUndefined();
+});
+
+test.each([{ status: "completed" }, { status: "failed" }, { rawInput: { command: "pwd" } }])(
+  "a pending grant cannot outlive the action after %o",
+  async (change) => {
+    for (const deferred of [false, true]) {
+      const { requests, events, update, sink } = harness();
+      update({ kind: "execute", rawInput: { command: "ls" } });
+      const reply = requests.permission(0, ask(), false, false, false);
+      const key = events.find((e) => e.type === "request")!.key;
+      const approve = () => requests.answer(key, { kind: "approval", choice: "0" });
+      if (deferred) {
+        sink.verified = () => false;
+        approve();
+      }
+      update({ sessionUpdate: "tool_call_update", ...change });
+      if (deferred) {
+        sink.verified = () => true;
+        requests.verified();
+      } else approve();
+      expect(await reply).toEqual(cancelled);
+    }
+  },
+);
+
+test("choice effects, whitespace and hidden characters stay visible", () => {
+  const { requests, approval } = harness();
+  const choices = [
+    { kind: "allow_once", optionId: "a", name: "Deny\u202e" },
+    { kind: "allow_unknown", optionId: "u", name: "Not a choice" },
+    { kind: "reject_once", optionId: "b", name: "Allow\u200b" },
+  ];
+  void requests.permission(
+    0,
+    ask({ title: "  Save\u202E here\r\n ", kind: "edit" }, choices),
+    false,
+    false,
+    false,
+  );
+  expect(approval().title).toBe("  Save[U+202E] here\r\n ");
+  expect(approval().choices.map((c) => c.label)).toEqual([
+    "Allow — Deny[U+202E]",
+    "Deny — Allow[U+200B]",
+  ]);
+  requests.end();
+});
+
+test.each([
+  { kind: "other", title: "Confirm", _meta: { kind: "trust" } },
+  { name: "workspaceTrust", title: "Confirm" },
+  { kind: "switch_mode", title: "Switch to plan" },
+  { kind: "something_new", title: "Run this" },
+  { kind: "other", title: "Unknown action" },
+])("full access leaves %o with the person", (fields) => {
+  const { requests, events } = harness();
+  void requests.permission(0, ask(fields), false, false, true);
+  expect(events.some((e) => e.type === "request")).toBe(true);
+  requests.end();
+});
+
+test.each([
+  {},
+  { title: "", kind: "execute" },
+  { kind: "execute", title: "Run", _meta: { secret: true } },
+  { kind: "execute", title: "Run", _meta: { sensitive: true } },
+  { title: "Password" },
+])("full access never pre-approves an empty or secret action %o", async (fields) => {
+  const { requests, events } = harness();
+  const reply = requests.permission(0, ask(fields), false, false, true);
+  requests.end();
+  expect(await reply).toEqual(cancelled);
+  expect(events.some((e) => e.type === "request")).toBe(false);
+});
+
+test.each(["pnpm test secret-store.test.ts", "Run tests in trust folder", "Read trust report"])(
+  "a command named %s is still a command",
+  async (title) => {
+    const fields = { title, kind: "execute", rawInput: { command: title } };
+    const { requests, events, update } = harness();
+    const reply = requests.permission(0, ask(fields), false, false, true);
+    expect(reply).toMatchObject({ outcome: { optionId: "allow_once" } });
+    const manual = requests.permission(1, ask(fields), false, false, false);
+    requests.answer(events.findLast((e) => e.type === "request")!.key, {
+      kind: "approval",
+      choice: "1",
+    });
+    expect(await manual).toMatchObject({ outcome: { optionId: "reject_once" } });
+    update({ sessionUpdate: "tool_call_update", status: "failed" });
+    expect(events.at(-1)).toMatchObject({ content: { status: "declined" } });
+  },
+);
+
+test.each([
+  { writeOnly: true },
+  { secret: true },
+  { sensitive: true },
+  { _meta: { secret: true } },
+  { _meta: { sensitive: true } },
+  { title: "Enter your PIN" },
+  { title: "Answer\u0001here" },
+])("one field marker %o rules out the form", (marker) => {
+  expect(formOf(form({ q: { type: "string", ...marker } }))).toBeUndefined();
+});
+
+test.each([
+  { secret: true },
+  { sensitive: true },
+  { _meta: { secret: true } },
+  { _meta: { sensitive: true } },
+  { message: "Enter your PIN" },
+])("one form marker %o rules out the form", (marker) => {
+  expect(formOf({ ...form({ q: { type: "string" } }), ...marker })).toBeUndefined();
+});
+
+test("ordinary multiline questions can ask about the token budget", () => {
+  const text = "What is the token budget?\r\nGive a number.";
+  expect(formOf(form({ q: { type: "integer", title: text } }))?.details.questions[0]?.text).toBe(
+    text,
+  );
+  expect(
+    formOf(form({ q: { type: "string", title: "Line one\nLine two" } }))?.details.questions[0]
+      ?.text,
+  ).toBe("Line one\nLine two");
+});
+
+test("the adapter rejects an overlong written answer even before serialising it", () => {
+  const shown = formOf(form({ q: { type: "string" } }))!;
+  expect(formResponse(shown.fields, [{ chosen: [], written: "x".repeat(10001) }])).toBeUndefined();
 });

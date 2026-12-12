@@ -15,10 +15,10 @@ import {
 } from "@whaleshark/protocol";
 import type { AdapterEvent } from "./adapter.ts";
 import { readId } from "./acp-answers.ts";
-import { formOf, formResponse, sensitive, type Field } from "./acp-forms.ts";
+import { formOf, formResponse, markedSecret, sensitive, type Field } from "./acp-forms.ts";
 import { AcpMapping, toolId } from "./acp-mapping.ts";
 import type { RpcId } from "./acp-stream.ts";
-import { acpTexts } from "./acp-texts.ts";
+import { acpTexts, markedText } from "./acp-texts.ts";
 import { isObject, type Fields } from "./acp-updates.ts";
 import { cutString, fitContent, jsonBytes } from "./item-size.ts";
 import { maxOpenRequests } from "./requests.ts";
@@ -26,6 +26,13 @@ import { maxOpenRequests } from "./requests.ts";
 const cancelled = { outcome: { outcome: "cancelled" } } as const;
 const cancel = { action: "cancel" } as const;
 const selected = (optionId: string) => ({ outcome: { outcome: "selected", optionId } }) as const;
+const ordinaryKinds = new Set(["execute", "edit", "read", "delete", "move", "search", "fetch"]);
+const trustName = (value: unknown) =>
+  typeof value === "string" &&
+  /^(?:trust(?:workspace|folder|project|directory)?|(?:workspace|folder|project|directory)trust)$/iu.test(
+    value.replace(/[ _-]/gu, ""),
+  );
+
 const kinds = new Set(["allow_once", "reject_once", "allow_always", "reject_always"]);
 
 function usable(options: unknown[]) {
@@ -71,7 +78,7 @@ function choicesOf(options: ReturnType<typeof usable>) {
     const { name, allows, always, optionId } = option;
     const warning = always ? " (the agent will remember this)" : "";
     const effect = allows ? "Allow" : "Deny";
-    const text = name.replace(/\p{Cc}/gu, " ").trim();
+    const text = markedText(name);
     let label = "";
     for (let n = 1; ; n++) {
       const suffix = (n === 1 ? "" : ` (${n})`) + warning;
@@ -92,8 +99,11 @@ type Pending = { key: string } & (
       kind: "approval";
       ids: string[];
       allows: boolean[];
-      tool?: string;
+      tool: string;
+      version: number;
+      childSession?: string;
       trust: boolean;
+      opening: boolean;
       grant?: number;
       resolve: (reply: RequestPermissionResponse) => void;
     }
@@ -144,26 +154,37 @@ export class AcpRequests {
     if (!isObject(toolCall) || !toolId(toolCall.toolCallId) || !Array.isArray(options))
       return cancelled;
     const tool = toolCall.toolCallId;
-    const merged = this.#mapping.permission(toolCall, child);
+    const merged = this.#mapping.permission(toolCall, child, params.sessionId);
     if (!merged) return cancelled;
-    const { call, subject } = merged;
-    const meta = isObject(params._meta) ? params._meta : {};
-    const trust = [call.name, call.title, toolCall.kind, meta.kind, meta.type].some(
-      (value) =>
-        typeof value === "string" &&
-        /(?:^|[^a-z])trust(?:ed|workspace|folder|project|directory)?(?:$|[^a-z])/iu.test(value),
+    const { call, subject, meta } = merged;
+    const requestMeta = isObject(params._meta) ? params._meta : {};
+    const kinds = [meta.kind, meta.type, requestMeta.kind, requestMeta.type].filter(
+      (value) => value !== undefined,
     );
+    const ordinary =
+      call.kind !== null &&
+      ordinaryKinds.has(call.kind) &&
+      kinds.every((value) => value === call.kind);
+    const trust =
+      [call.name, ...kinds].some(trustName) ||
+      (!ordinary &&
+        /^trust (?:this |the )?(?:folder|workspace|project|directory)\??$/iu.test(
+          call.title.trim(),
+        ));
     if (opening && (!trust || (call.kind !== null && call.kind !== "other"))) return cancelled;
     if (
-      [call.name, call.title, toolCall.kind, call.input.json, meta.kind, meta.type].some(
-        sensitive,
-      ) ||
-      meta.secret === true ||
-      params.secret === true
+      markedSecret(params) ||
+      markedSecret(meta) ||
+      markedSecret(toolCall) ||
+      (!ordinary && [call.name, call.title, call.input.json].some(sensitive))
     )
       return cancelled;
+    if (!subject) {
+      this.#unshown();
+      return cancelled;
+    }
     const eligible = usable(options);
-    if (advance && !trust) {
+    if (advance && ordinary && !trust) {
       const allow = eligible.find((option) => option.kind === "allow_once");
       if (allow) return selected(allow.optionId);
       this.#sink.log("asked for a permission with no allow-once option");
@@ -177,10 +198,7 @@ export class AcpRequests {
       return selected(deny.optionId);
     }
     const choices = choicesOf(eligible);
-    const title = cutString(
-      call.title.replace(/[\p{Cc}\p{Cf}]/gu, " ").trim() || "Run a tool",
-      maxRequestTitleLength,
-    );
+    const title = cutString(markedText(call.title) || "Run a tool", maxRequestTitleLength);
     const parsed = approvalSchema.safeParse({
       kind: "approval",
       title,
@@ -192,15 +210,23 @@ export class AcpRequests {
       this.#unshown();
       return cancelled;
     }
-    if (!child && !trust) this.#mapping.notePermission(tool, toolCall);
+    const childSession = child ? readId(params.sessionId) : undefined;
+    const version = this.#mapping.notePermission(tool, toolCall, childSession, trust);
+    if (version === undefined) {
+      this.#unshown();
+      return cancelled;
+    }
     return new Promise<RequestPermissionResponse>((resolve) => {
       this.#hold(
         id,
         {
           key: this.#key(),
           kind: "approval",
-          tool: child || trust ? undefined : tool,
+          tool,
+          version,
+          childSession,
           trust,
+          opening,
           ids: choices.ids,
           allows: choices.choices.map((choice) => choice.allows),
           resolve,
@@ -264,8 +290,13 @@ export class AcpRequests {
         const option = pending.ids[index];
         if (!option || String(index) !== answer.choice) return;
         const allows = pending.allows[index];
-        if (!allows && pending.tool) this.#mapping.deny(pending.tool);
-        if (allows && !pending.trust && !this.#sink.verified()) {
+        if (!this.#mapping.current(pending.tool, pending.version, pending.childSession)) {
+          this.#pending.delete(id);
+          this.#cancel(pending);
+          return;
+        }
+        if (!allows && !pending.trust && !pending.childSession) this.#mapping.deny(pending.tool);
+        if (allows && !pending.opening && !this.#sink.verified()) {
           pending.grant = index;
           return;
         }
@@ -284,7 +315,9 @@ export class AcpRequests {
     for (const [id, pending] of this.#pending) {
       if (pending.kind === "approval" && pending.grant !== undefined) {
         this.#pending.delete(id);
-        pending.resolve(selected(pending.ids[pending.grant]!));
+        if (this.#mapping.current(pending.tool, pending.version, pending.childSession))
+          pending.resolve(selected(pending.ids[pending.grant]!));
+        else this.#cancel(pending);
       }
     }
   }
