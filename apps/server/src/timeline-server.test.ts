@@ -1,15 +1,16 @@
-import { mkdirSync, realpathSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   maxTimelineEventBytes,
   maxTimelineSubscriptions,
   type Cursor,
+  type KnownEvent,
   type TimelineChanged,
   type TimelineItem,
   type TimelineSubscribeResult,
 } from "@whaleshark/protocol";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { states } from "./test-session-server.ts";
+import { states, turn, withoutTitleChanges } from "./test-session-server.ts";
 import { maxHeldOutputBytes } from "./connection.ts";
 import { maxTotalHeldBytes } from "./connections.ts";
 import { largeMessageText, scripts } from "./fake-scripts.ts";
@@ -58,9 +59,8 @@ afterEach(async () => {
   await removeRoot();
 });
 
-/** Starts a server through the test entry, with the fake agent, and waits until it listens. */
-async function start(): Promise<ServerProcess> {
-  const server = startTestServer("sessions", ["run", "--data-dir", dataDir], {
+async function start(setup = "sessions"): Promise<ServerProcess> {
+  const server = startTestServer(setup, ["run", "--data-dir", dataDir], {
     env: { HOME: home },
   });
   await server.waitForLog(/^Listening on /m);
@@ -122,13 +122,14 @@ async function settledAnswering(
   }
 }
 
-/** The `timeline.changed` events of a session a client received, from its `from`-th event on. */
+function timelineChanges(events: KnownEvent[], session: string): TimelineChanged[] {
+  return events.flatMap((event) =>
+    event.name === "timeline.changed" && event.data.session === session ? [event.data] : [],
+  );
+}
+
 function changes(client: ProtocolClient, session: string, from = 0): TimelineChanged[] {
-  return client.events
-    .slice(from)
-    .flatMap((event) =>
-      event.name === "timeline.changed" && event.data.session === session ? [event.data] : [],
-    );
+  return timelineChanges(client.events.slice(from), session);
 }
 
 /** Every item of a session's timeline, read page by page: the truth. */
@@ -287,6 +288,26 @@ describe("live", () => {
 });
 
 describe("before the state", () => {
+  function turnChanges(client: ProtocolClient, session: string, from: number, script: string) {
+    const events = withoutTitleChanges(client, from);
+    const ended = events.findIndex(
+      (event) =>
+        event.name === "directory.changed" &&
+        event.data.entities.some(
+          (entity) =>
+            entity.kind === "session" &&
+            entity.id === session &&
+            entity.data.state !== "working" &&
+            entity.data.state !== "needs-you",
+        ),
+    );
+    expect(ended, script).toBeGreaterThan(-1);
+    return {
+      before: timelineChanges(events.slice(0, ended), session),
+      after: timelineChanges(events.slice(ended + 1), session),
+    };
+  }
+
   test("for every turn in the scripts, its last items arrive before the directory change of its state", async () => {
     await start();
     const client = await connect();
@@ -327,33 +348,46 @@ describe("before the state", () => {
       await settledAnswering(client, session, from);
       const final = await fetchAll(client, session);
       const seq = Math.max(...final.map((item) => item.rev));
-      // The index, among this turn's events, of the change that ended the turn's `working`.
-      const turnEvents = client.events.slice(from);
-      const ended = turnEvents.findIndex(
-        (event) =>
-          event.name === "directory.changed" &&
-          event.data.entities.some(
-            (entity) =>
-              entity.kind === "session" &&
-              entity.id === session &&
-              entity.data.state !== "working" &&
-              entity.data.state !== "needs-you",
-          ),
-      );
-      expect(ended, script).toBeGreaterThan(-1);
-      const before = turnEvents
-        .slice(0, ended)
-        .flatMap((event) =>
-          event.name === "timeline.changed" && event.data.session === session ? [event.data] : [],
-        );
+      const { before, after } = turnChanges(client, session, from, script);
       held = followOn(held, before);
       expect(held, script).toBe(seq);
-      // Nothing of the turn arrives after its state.
-      expect(changes(client, session, from + ended + 1), script).toEqual([]);
+      expect(after, script).toEqual([]);
     }
     expect(merge(...changes(client, session).map((event) => event.items))).toEqual(
       await fetchAll(client, session),
     );
+  });
+
+  test("a title change between turns does not end the third turn", async () => {
+    await start("titles-held");
+    const client = await connect();
+    const [session = ""] = await startSessions(client);
+    await client.client.call("timeline.subscribe", { session });
+    expect(await turn(client, session, "usage")).toBe("done");
+    expect(await turn(client, session, "usage-many-models")).toBe("done");
+
+    const from = client.events.length;
+    writeFileSync(join(home, "release-title"), "");
+    const title = await client.waitForEvent(
+      (event) =>
+        event.name === "directory.changed" &&
+        event.data.entities.some(
+          (entity) =>
+            entity.kind === "session" &&
+            entity.id === session &&
+            entity.data.title === "Task usage",
+        ),
+      10_000,
+    );
+    expect(client.events.slice(from)).toContain(title);
+
+    const script = "usage-bad-model";
+    expect(await turn(client, session, script)).toBe("done");
+    const { before, after } = turnChanges(client, session, from, script);
+    expect(before.flatMap((change) => change.items)).toMatchObject([
+      { kind: "user", text: script },
+    ]);
+    expect(after).toEqual([]);
   });
 });
 
