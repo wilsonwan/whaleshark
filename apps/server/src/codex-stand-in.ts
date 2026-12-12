@@ -5,6 +5,8 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
+  statSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -190,6 +192,8 @@ const methodNotFound = -32601;
 const internalError = -32603;
 const notInitialized = -32002;
 
+const history: string[] = [];
+let initialCapabilities: unknown;
 let initializeAnswered = false;
 let ready = false;
 let client: { name: unknown; title: unknown; experimental: unknown } = {
@@ -215,6 +219,14 @@ let askCount = 0;
 const asked = new Map<unknown, (answer: ClientAnswer) => void>();
 
 function initialize(id: unknown, params: Fields): void {
+  initialCapabilities = params.capabilities;
+  if (
+    process.env.CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED === "1" &&
+    existsSync(join(stateFolder, "hang-initialise"))
+  ) {
+    accountRecord({});
+    return;
+  }
   startMode = takeStartMode((params.capabilities as Fields | null)?.requiredHumanApproval === true);
   if (startMode === "startup") {
     void fail(id, internalError, startupError).then(() => process.exit(1));
@@ -540,13 +552,71 @@ function steer(id: unknown, params: Fields): void {
   });
 }
 
+function accountRecord(params: Fields) {
+  const folder = process.cwd();
+  appendFileSync(
+    join(stateFolder, "accounts"),
+    JSON.stringify({
+      pid: process.pid,
+      folder,
+      permissions: statSync(folder).mode & 0o777,
+      files: readdirSync(folder),
+      programArguments,
+      history,
+      capabilities: initialCapabilities,
+      params,
+      disabled: process.env.CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED,
+    }) + "\n",
+  );
+}
+
+async function account(id: unknown, method: string, params: Fields) {
+  accountRecord(params);
+  const path = join(stateFolder, "account");
+  const mode = existsSync(path) ? readFileSync(path, "utf8") : "";
+  if (mode === "hang") return;
+  if (mode === "prompt")
+    return write({ id: "request", method: "item/tool/requestUserInput", params: {} });
+  if (mode === "fail") return fail(id, internalError, "private account failure");
+  if (mode === "malformed") return respond(id, { rateLimits: [] });
+  if (mode === "empty") return respond(id, { rateLimits: { credits: { balance: "400" } } });
+  if (mode.endsWith("started") || mode === "mcpServer/startupStatus/updated")
+    await write({ method: mode, params: {} });
+  if (method === "account/rateLimitResetCredit/consume") {
+    if (!mode) writeFileSync(join(stateFolder, "spent"), "");
+    return respond(id, { outcome: mode || "reset" });
+  }
+  const spent = existsSync(join(stateFolder, "spent"));
+  const rateLimits = {
+    limitId: "codex",
+    planType: "plus",
+    primary: { usedPercent: spent ? 0 : 80, windowDurationMins: 300, resetsAt: 1800000000 },
+    secondary: { usedPercent: 20 },
+    credits: { balance: "400" },
+  };
+  return respond(id, {
+    rateLimits,
+    rateLimitsByLimitId: {
+      codex: rateLimits,
+      extra: { limitId: "extra", primary: { usedPercent: 30 } },
+    },
+    rateLimitResetCredits: { availableCount: spent ? 0 : 1 },
+    accountId: "private account identifier",
+  });
+}
+
 function request(id: unknown, method: string, params: Fields): void {
   if (method === "initialize") {
     if (initializeAnswered) void fail(id, invalidRequest, "Already initialized");
     else initialize(id, params);
   } else if (!ready) {
     void fail(id, notInitialized, notInitializedText);
-  } else if (method === "thread/unsubscribe") void respond(id, { status: "unsubscribed" });
+  } else if (
+    method === "account/rateLimits/read" ||
+    method === "account/rateLimitResetCredit/consume"
+  )
+    void account(id, method, params);
+  else if (method === "thread/unsubscribe") void respond(id, { status: "unsubscribed" });
   else if (method === "model/list") listModels(id, params);
   else if (method === "config/read") {
     if (params.cwd !== process.cwd() || params.includeLayers !== true)
@@ -661,6 +731,7 @@ input.on("line", (line) => {
     return;
   }
   const { id, method } = message;
+  if (typeof method === "string" && history.length < 8) history.push(method);
   const params = (message.params ?? {}) as Fields;
   if (method === "initialized" && id === undefined) ready = true;
   else if (typeof method === "string" && id !== undefined) request(id, method, params);

@@ -1,3 +1,4 @@
+import { checkUsage } from "./codex-usage-check.ts";
 import { checkTools, CodexToolsLog } from "./codex-tools-check.ts";
 import { checkApprovals } from "./codex-approvals-check.ts";
 import { supportedRequests } from "../apps/server/src/codex-rpc.ts";
@@ -808,6 +809,8 @@ export interface CodexCheckOptions {
   conversation?: boolean;
   approvals?: boolean;
   tools?: boolean;
+  usage?: boolean;
+  proc?: string;
   ask?: (signal: AbortSignal) => Promise<string>;
 }
 
@@ -816,7 +819,7 @@ export interface CodexCheckOptions {
  * run, 128 plus the signal's number when interrupted.
  */
 export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<number> {
-  const privateCheck = options.approvals || options.tools;
+  const privateCheck = options.approvals || options.tools || options.usage;
   const print = options.out ?? ((line: string) => console.log(line));
   const out = (line: string) =>
     print(privateCheck ? cut(line.replace(/\p{Cc}/gu, " "), 2000) : line);
@@ -857,9 +860,11 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
     if (interrupted) return interruptedCode();
     if (privateCheck) {
       out(
-        options.tools
-          ? "The tools check could not start or finish."
-          : "The approvals check could not start or finish.",
+        options.usage
+          ? "The usage check could not start or finish."
+          : options.tools
+            ? "The tools check could not start or finish."
+            : "The approvals check could not start or finish.",
       );
       return 1;
     }
@@ -873,7 +878,8 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
     await mkdir(dataDir);
     await mkdir(project);
     if (Buffer.byteLength(socketPathFor(dataDir)) > maxSocketPathBytes) {
-      if (options.tools) out("The socket path is too long. Run the check with a shorter TMPDIR.");
+      if (options.tools || options.usage)
+        out("The socket path is too long. Run the check with a shorter TMPDIR.");
       else
         out(
           `The socket path ${socketPathFor(dataDir)} is too long. Run the check with a shorter TMPDIR.`,
@@ -912,7 +918,18 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
         return connect();
       };
       try {
-        if (options.tools)
+        if (options.usage)
+          await checkUsage({
+            ...(await connect()),
+            proc: options.proc,
+            env,
+            signal: stop.signal,
+            project,
+            read,
+            out,
+            timing: options.timing,
+          });
+        else if (options.tools)
           await checkTools({
             ...(await connect()),
             restart,
@@ -946,7 +963,13 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
         if (options.tools && !toolsLog.resumed)
           out("Unverified resume. The resumed conversation was not confirmed.");
         results.push({
-          name: options.tools ? "tools" : options.approvals ? "approvals" : "conversation",
+          name: options.usage
+            ? "usage"
+            : options.tools
+              ? "tools"
+              : options.approvals
+                ? "approvals"
+                : "conversation",
           passed: false,
           reason: privateCheck
             ? "a step failed or was interrupted"
@@ -970,7 +993,10 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
       }
       const after = await hashConfig(configPath, privateCheck);
       const same = checkConfigUnchanged(configPath, configBefore, after);
-      if (options.tools && [configBefore, after].some((hash) => hash.startsWith("unchecked")))
+      if (
+        (options.usage || options.tools) &&
+        [configBefore, after].some((hash) => hash.startsWith("unchecked"))
+      )
         out("Unverified configuration. File exceeds 1 MiB.");
       else if (same.passed && after.startsWith("unchecked"))
         out(`Skip configuration comparison, ${after}.`);
@@ -978,9 +1004,9 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
       reported = true;
       for (const result of results)
         out(
-          `${result.passed ? "Pass" : "FAIL"} ${result.name}, ${options.tools && !result.passed ? "check failed" : result.reason}`,
+          `${result.passed ? "Pass" : "FAIL"} ${result.name}, ${(options.tools || options.usage) && !result.passed ? "check failed" : result.reason}`,
         );
-      if (options.tools)
+      if (options.tools || options.usage)
         return interrupted ? interruptedCode() : results.every((result) => result.passed) ? 0 : 1;
       const tally = tallyCodexDropped(await read());
       if (options.approvals) {
@@ -1084,6 +1110,7 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
     if (!reported) {
       const configAfter = await hashConfig(configPath, privateCheck);
       if (options.tools) out("Unverified configuration and resume. The check did not finish.");
+      else if (options.usage) out("Unverified configuration. The usage check did not finish.");
       else if (options.approvals)
         out(
           configAfter === configBefore

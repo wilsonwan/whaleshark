@@ -1,3 +1,5 @@
+import { judgeUsage, codexProcesses } from "./codex-usage-check.ts";
+import { codexStandIn, codexStandInVersion } from "../apps/server/src/test-setups.ts";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { CodexToolsLog, checkResume, checkSecretReply } from "./codex-tools-check.ts";
@@ -29,6 +31,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type {
+  Result,
   ClientConnection,
   Entity,
   ItemContent,
@@ -1653,5 +1656,154 @@ describe("the tools check", () => {
     checkSecretReply([...calls, agent("4")], "abc🐋");
     for (const items of [[agent("4")], [...calls, agent("5")], [...calls, agent("4 letters")]])
       expect(() => checkSecretReply(items, "abc🐋")).toThrow();
+  });
+});
+
+describe("the usage check", () => {
+  test.each(["ready", "signed-out", "fail"] as const)(
+    "one private reading, at most one turn and no resets when %s",
+    async (state) => {
+      const run = setup();
+      const program = codexStandIn(codexStandInVersion, state === "signed-out" ? state : undefined);
+      writeFileSync(
+        join(run.programs, "codex"),
+        `#!/bin/sh\nexec "${program.command}" ${program.args.map((a) => JSON.stringify(a)).join(" ")} "$@"\n`,
+      );
+      const dir = join(run.home, ".codex-stand-in");
+      mkdirSync(dir);
+      if (state === "fail") writeFileSync(join(dir, "account"), "fail");
+      mkdirSync(join(run.home, ".codex"));
+      writeFileSync(run.config, "x".repeat(1024 * 1024 + 1));
+      const lines: string[] = [];
+      const result = await runCodexCheck({
+        usage: true,
+        proc: root,
+        env: run.env,
+        root: run.base,
+        timing,
+        out: (line) => lines.push(line),
+      });
+      expect(lines.every((line) => line.length <= 2000)).toBe(true);
+      const report = lines.join("\n");
+      expect(report).not.toMatch(
+        /Bearer|stand-in-secret|private account|codex-stand-in|Reply with|threadId|probe/u,
+      );
+      expect(report).toContain("Unverified configuration");
+      expect(result, report).toBe(state === "ready" ? 0 : 1);
+      if (state === "signed-out") {
+        expect(report).toContain("Skipped limits");
+        expect(existsSync(join(dir, "accounts"))).toBe(false);
+      } else {
+        const accounts = readFileSync(join(dir, "accounts"), "utf8").trim().split("\n");
+        expect(accounts).toHaveLength(1);
+        expect(accounts[0]).toContain("account/rateLimits/read");
+        const threads = join(dir, "threads");
+        expect(readdirSync(threads)).toHaveLength(state === "ready" ? 1 : 0);
+        if (state === "ready") {
+          expect(report).toContain("Pass fresh plan window");
+          expect(report).toContain("Pass session and model reports");
+          expect(report).toContain("Skipped spending a reset");
+          expect(JSON.parse(readFileSync(join(threads, readdirSync(threads)[0]!), "utf8"))).toEqual(
+            { turns: 1 },
+          );
+        }
+      }
+      expect(readdirSync(run.base)).toEqual([]);
+    },
+    30000,
+  );
+
+  test("counts Codex processes without reading their arguments", async () => {
+    for (const [id, name] of [
+      ["1", "codex"],
+      ["2", "codex-daemon"],
+      ["3", "node"],
+      ["self", "codex"],
+      ["4", ""],
+    ] as const) {
+      mkdirSync(join(root, id));
+      if (name) writeFileSync(join(root, id, "comm"), name + "\n");
+    }
+    expect(await codexProcesses(root)).toEqual(new Set(["1", "2"]));
+  });
+
+  test("requires the matching completed turn and whole totals in both reports", () => {
+    const entry = (message: Record<string, unknown>, fromAdapter = false): CodexLogEntry => ({
+      session: "s",
+      fromAdapter,
+      message,
+    });
+    const total = {
+      inputTokens: 12,
+      cachedInputTokens: 3,
+      cacheWriteInputTokens: 2,
+      outputTokens: 5,
+      totalTokens: 17,
+      reasoningOutputTokens: 3,
+    };
+    const scope = { threadId: "t", turnId: "a" };
+    const sample = (params: object) =>
+      entry({
+        method: "thread/tokenUsage/updated",
+        params: { ...scope, tokenUsage: { total, last: { totalTokens: 1 } }, ...params },
+      });
+    const log = [
+      entry({ id: 1, method: "turn/start", params: { threadId: "t", model: "m" } }, true),
+      entry({ method: "model/rerouted", params: { ...scope, toModel: "rerouted" } }),
+      sample({}),
+      entry({ id: 1, result: { turn: { id: "a" } } }),
+      sample({ threadId: "child", tokenUsage: {} }),
+      sample({ turnId: "other", tokenUsage: {} }),
+      entry({
+        method: "turn/completed",
+        params: { threadId: "t", turn: { id: "a", status: "completed" } },
+      }),
+      sample({ tokenUsage: {} }),
+    ];
+    const figures = {
+      input: 7,
+      cacheRead: 3,
+      cacheWrite: 2,
+      output: 5,
+      turns: 1,
+      reportedCostMicros: 0,
+      estimatedCostMicros: 0,
+      priced: "unpriced" as const,
+      unpricedTokens: 17,
+      cacheHitRate: 0.3,
+    };
+    const sessions: Result<"usage.report"> = {
+      totals: figures,
+      rows: [{ ...figures, session: "s", title: "", agent: "codex" }],
+      next: null,
+      pricesAsOf: null,
+      overridden: 0,
+    };
+    const models = { ...sessions, rows: [{ ...figures, model: "rerouted", agent: "codex" }] };
+    expect(judgeUsage(log, "s", sessions, models)).toBe(true);
+    for (const broken of [
+      log.slice(0, -2),
+      log.slice(1),
+      [...log, ...log],
+      log.filter((e) => e !== log[2]),
+      log.filter((e) => e !== log[3]),
+    ])
+      expect(judgeUsage(broken, "s", sessions, models)).toBe(false);
+    for (const field of [
+      "input",
+      "cacheRead",
+      "output",
+      "cacheWrite",
+      "turns",
+      "reportedCostMicros",
+    ]) {
+      const totals = { ...figures, [field]: 1_000 };
+      expect(judgeUsage(log, "s", { ...sessions, totals }, models)).toBe(false);
+      expect(judgeUsage(log, "s", sessions, { ...models, totals })).toBe(false);
+    }
+    expect(
+      judgeUsage(log, "s", sessions, { ...models, rows: [{ ...models.rows[0]!, model: "m" }] }),
+    ).toBe(false);
+    expect(judgeUsage(log, "s", { ...sessions, rows: [] }, models)).toBe(false);
   });
 });
