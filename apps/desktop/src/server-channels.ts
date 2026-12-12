@@ -29,3 +29,10 @@ export const machinesChannels = {
   describe: "machines:describe",
   storeProblem: "machines:store-problem",
 } as const;
+
+export const promptChannels = {
+  changed: "prompts:changed",
+  answer: "prompts:answer",
+  cancel: "prompts:cancel",
+  open: "prompts:open",
+} as const;

@@ -39,13 +39,13 @@ export interface DesktopMachines {
   /** This computer first, then the saved connections in the order saved. */
   list(): Promise<MachineSummary[]>;
   onChange(listener: (machines: MachineSummary[]) => void): () => void;
-  /** A new connection connects in the background and becomes the chosen machine. */
+  /** A new connection starts immediately and becomes the chosen machine. */
   save(entry: MachineEntryInput): Promise<MachineResult>;
   remove(id: string): Promise<MachineResult>;
   connect(id: string): void;
   disconnect(id: string): void;
   retry(id: string): void;
-  /** Also connects an inactive machine. */
+  /** Also connects an inactive machine or retries one that needs a person. */
   choose(id: string): void;
   chosen(): Promise<string>;
   describe(id: string): Promise<MachineView>;

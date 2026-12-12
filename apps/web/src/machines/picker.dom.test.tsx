@@ -123,7 +123,7 @@ describe("the machine picker", () => {
         .map((item) => item.getAttribute("aria-label") ?? item.textContent),
     ).toEqual([
       "Machine: This computer, Connected",
-      "Machine: Forge, Host key changed",
+      "Machine: Forge, Needs you",
       "Machine: Anvil, Not connected",
       "Add a connection…",
       "Manage connections…",
@@ -135,7 +135,7 @@ describe("the machine picker", () => {
       menu.getByRole("menuitem", { name: /^Machine: Forge/ }).getAttribute("aria-current"),
     ).toBeNull();
     expect(menu.getByRole("menuitem", { name: /^Machine: Forge/ }).textContent).toContain(
-      "Host key changed",
+      "Needs you",
     );
   });
 
@@ -144,7 +144,7 @@ describe("the machine picker", () => {
       [sshState("a00000000001", { state: "connecting" }), "Connecting"],
       [
         sshState("a00000000002", { state: "needs-person", reason: "auth", message: "m" }),
-        "Sign-in needed",
+        "Needs you",
       ],
       [
         sshState("a00000000003", {
@@ -152,7 +152,7 @@ describe("the machine picker", () => {
           reason: "host-key-unknown",
           message: "m",
         }),
-        "Host key not known",
+        "Needs you",
       ],
       [
         sshState("a00000000004", { state: "not-installed", reason: "missing" }),
@@ -278,7 +278,7 @@ describe("choosing a machine", () => {
     expect(notice.getByText("The host key of Forge has changed.")).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Connections: Host key changed$/ })).toBeTruthy();
     act(() => machines.set([localSummary(), sshSummary(forgeId, "Forge", hostKeyChanged)]));
-    expect(pickerButton("Machine: Forge, Host key changed").textContent).toBe("Forge");
+    expect(pickerButton("Machine: Forge, Needs you").textContent).toBe("Forge");
   });
 
   test("closes the open conversation, and opens it again when the machine is chosen again", async () => {
