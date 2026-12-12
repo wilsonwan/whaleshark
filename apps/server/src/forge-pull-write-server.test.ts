@@ -274,3 +274,14 @@ test("review, resolve and squash refresh both linked directory rows inside the o
   );
   expect(gh.api().filter((c) => c.args[1] === path)).toHaveLength(2);
 });
+
+test("thread writes reject ids that would be redacted before starting gh", async () => {
+  const { gh, client, params } = await setup();
+  const thread = "thread_GHP_ExampleOnly";
+  const replies = await Promise.all([
+    refusal(client.call("forge.reply", { ...params, thread, body: "Thanks" })),
+    refusal(client.call("forge.resolveThread", { ...params, thread, resolved: true })),
+  ]);
+  expect.soft(replies.map((reply) => reply.code)).toEqual(["invalid_params", "invalid_params"]);
+  expect(gh.calls().length).toBe(0);
+});

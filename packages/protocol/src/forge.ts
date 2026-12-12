@@ -33,7 +33,12 @@ const milestone = z.object({
 
 const times = { createdAt: safeCount(), updatedAt: safeCount() };
 const body = { body: codePointsUpTo(65_536), cut: z.boolean() };
+export function redactForgeTokens(text: string) {
+  return text.replace(/(?:gh[pousr]_|github_pat_)[\w.-]+/gi, "***");
+}
+
 const commentId = z.string().regex(/^[A-Za-z0-9_=-]{1,200}$/);
+const threadId = commentId.refine((id) => redactForgeTokens(id) === id);
 const comment = z.object({
   id: commentId,
   author,
@@ -337,7 +342,7 @@ export const forgeMethods = {
     z.object({ comment }),
   ),
   "forge.reply": write(
-    existing.extend({ thread: commentId, body: commentText }),
+    existing.extend({ thread: threadId, body: commentText }),
     z.object({ comment }),
   ),
   "forge.review": write(
@@ -353,7 +358,7 @@ export const forgeMethods = {
     14,
   ),
   "forge.resolveThread": write(
-    existing.extend({ thread: commentId, resolved: z.boolean() }),
+    existing.extend({ thread: threadId, resolved: z.boolean() }),
     z.object({ thread: z.object({ id: commentId, resolved: z.boolean() }) }),
   ),
   "forge.editPullRequest": write(

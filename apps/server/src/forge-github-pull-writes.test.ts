@@ -376,3 +376,95 @@ test("a changed sign-in while reading the target blocks dispatch", async () => {
   await result;
   expect(changes(gh)).toEqual([]);
 });
+
+test("automatic merging keeps the cleaned permission reason and falls back only without one", async () => {
+  const prefix = "Automatic merging is disabled \u202e*** ";
+  for (const [message, expected] of [
+    [
+      "Automatic merging is disabled\u0001 \u202e" + token + " " + "🌊".repeat(500),
+      prefix + "🌊".repeat(500 - Array.from(prefix).length),
+    ],
+    ["\u0001\t", "This GitHub sign-in may not do that in this repository."],
+    [undefined, "This GitHub sign-in may not do that in this repository."],
+  ]) {
+    gh.answer(
+      {},
+      {
+        ...answers,
+        EnablePullRequestAutoMerge: {
+          status: 200,
+          json: { data: null, errors: [{ type: "FORBIDDEN", path: [field], message }] },
+        },
+      },
+    );
+    await expect(enable()).rejects.toMatchObject({
+      code: "forge_no_permission",
+      message: expected,
+    });
+  }
+});
+
+test.each([
+  [
+    403,
+    { type: "FORBIDDEN", path: [field] },
+    "forge_no_permission",
+    "This GitHub sign-in may not do that in this repository.",
+  ],
+  [
+    429,
+    { extensions: { code: "RATE_LIMITED" }, path: [field] },
+    "forge_rate_limited",
+    "GitHub's rate limit for this sign-in is used up. Try again in a few minutes.",
+  ],
+] as const)(
+  "an explicit HTTP %i refusal without data keeps the cache",
+  async (status, error, code, message) => {
+    const invalidate = vi.spyOn(gh.forge.cache, "invalidate");
+    gh.answer(
+      {},
+      {
+        ...answers,
+        EnablePullRequestAutoMerge: {
+          status,
+          json: { data: status === 403 ? null : undefined, errors: [error] },
+        },
+      },
+    );
+    await expect.soft(enable()).rejects.toMatchObject({ code, message });
+    expect(invalidate).not.toHaveBeenCalled();
+    expect(changes(gh)).toHaveLength(1);
+  },
+);
+
+test.each([
+  [403, { data: { [field]: null }, errors: [{ type: "FORBIDDEN", path: [field] }] }],
+  [429, { errors: [{ type: "RATE_LIMITED", path: [field, "pullRequest"] }] }],
+  [403, { errors: [{ type: "FORBIDDEN", path: ["other"] }] }],
+  [403, { data: null, errors: [{ type: "FORBIDDEN" }, { type: "INTERNAL" }] }],
+  [500, { errors: [{ type: "FORBIDDEN", path: [field] }] }],
+] as const)(
+  "partial or ambiguous GraphQL failures on HTTP %i stay uncertain",
+  async (status, json) => {
+    const invalidate = vi.spyOn(gh.forge.cache, "invalidate");
+    gh.answer({}, { ...answers, EnablePullRequestAutoMerge: { status, json } });
+    await expect(enable()).rejects.toMatchObject({
+      message: expect.stringContaining("may have happened"),
+    });
+    expect(invalidate).toHaveBeenCalledExactlyOnceWith(repository);
+    expect(changes(gh)).toHaveLength(1);
+  },
+);
+
+test("a posted line comment must read back from the same pull request", async () => {
+  for (const pullRequest of [{ number: 43 }, null, { number: 42 }]) {
+    const json = answer({ node: { ...posted, pullRequest } }).json;
+    const stdout = JSON.stringify(json).replace('"number":42', '"number":42.0000000000000001');
+    gh.answer({}, { ...answers, Comment: { status: 200, stdout } });
+    await expect(comment()).rejects.toMatchObject({
+      message: expect.stringContaining("Posted the line comment. Load the pull request again."),
+    });
+  }
+  expect(changes(gh)).toHaveLength(3);
+  expect(JSON.parse(gh.api().at(-1)!.input).query).toMatch(/pullRequest\s*\{\s*number\s*\}/);
+});

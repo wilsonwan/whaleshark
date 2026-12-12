@@ -1,4 +1,4 @@
-import { errorCode } from "@whaleshark/protocol";
+import { errorCode, redactForgeTokens as redact } from "@whaleshark/protocol";
 import { isUtf8 } from "node:buffer";
 import { spawn } from "node:child_process";
 import type { AgentEnvironment, EnvironmentReader } from "./agent-environment.ts";
@@ -452,9 +452,7 @@ function execute(
   });
 }
 
-export function redact(text: string) {
-  return text.replace(/(?:gh[pousr]_|github_pat_)[\w.-]+/gi, "***");
-}
+export { redact };
 
 export class ExistingPullRequest extends MethodError {}
 
@@ -509,6 +507,7 @@ function response(stdout: Buffer, operation: Operation) {
       decodeLine(stdout) ?? "",
       operation === "readRun" ||
         operation === "listRuns" ||
+        operation === "readComment" ||
         pullWrites.some((reply) => reply === operation) ||
         issueReplies.some((reply) => reply === operation)
         ? exactId
@@ -555,13 +554,15 @@ function missingMessage(operation: Operation, mutation?: Mutation) {
   return "GitHub has no such pull request, or this sign-in cannot see it.";
 }
 
-function refusedMutation(detail: unknown, field = "addComment") {
+function refusedMutation(detail: unknown, http: string | undefined, field = "addComment") {
   const item = record(detail);
   const path = item?.path;
   if (path !== undefined && !(Array.isArray(path) && path.length === 1 && path[0] === field))
     return false;
   const code = item?.type ?? record(item?.extensions)?.code;
-  return code === "FORBIDDEN" || code === "NOT_FOUND" || code === "RATE_LIMITED";
+  return (
+    code === "FORBIDDEN" || (http === "200" && code === "NOT_FOUND") || code === "RATE_LIMITED"
+  );
 }
 
 function apiReply(
@@ -603,11 +604,12 @@ function apiReply(
     return json;
   }
   const details: unknown[] = Array.isArray(errors) ? errors : [];
+  const restricted = http === "403" || http === "429";
   const graphRefusal =
     graphError &&
-    http === "200" &&
+    (http === "200" || restricted) &&
     details.length > 0 &&
-    details.every((detail) => refusedMutation(detail, mutation?.field));
+    details.every((detail) => refusedMutation(detail, http, mutation?.field));
   const clientError = http?.startsWith("4") && http !== "408";
   const refused = negative || code === 4 || clientError;
   if (graphError) {
@@ -629,7 +631,6 @@ function apiReply(
       const text = record(detail)?.message ?? detail;
       return typeof text === "string" && pattern.test(text);
     });
-  const restricted = http === "403" || http === "429";
   const exhausted = headers.get("x-ratelimit-remaining") === "0";
   const reason = message + "\n" + stderr;
   const limited = /rate limit|too many requests|abuse detection/i;
@@ -649,11 +650,13 @@ function apiReply(
         : milliseconds(headers.get("x-ratelimit-reset")),
     );
   }
-  if (http === "403" || hasGraphError("FORBIDDEN"))
+  if (http === "403" || hasGraphError("FORBIDDEN")) {
+    const fallback = "This GitHub sign-in may not do that in this repository.";
     throw new MethodError(
       errorCode.forgeNoPermission,
-      "This GitHub sign-in may not do that in this repository.",
+      operation === "setAutoMerge" ? diagnosticText(message, folders, fallback) : fallback,
     );
+  }
   if (operation === "issueLabels" && hasGraphError("NOT_FOUND"))
     throw diagnostic(message || "A selected label does not exist in this repository.", folders);
   if ((http === "404" && operation !== "account") || hasGraphError("NOT_FOUND"))
@@ -680,11 +683,15 @@ function apiReply(
 }
 
 function diagnostic(text: string, folders: string[]) {
+  return new MethodError(
+    errorCode.forgeFailed,
+    diagnosticText(text, folders, "GitHub failed without giving a reason."),
+  );
+}
+
+function diagnosticText(text: string, folders: string[], fallback: string) {
   const cleaned = redact(text.replace(/\t/g, " ").replace(/(?!\n)\p{Cc}/gu, ""))
     .replace(/((?:proxy-)?authorization *[:=])[^\n]*(?:\n [^\n]*)*/gi, "$1 ***")
     .replace(/((?:basic|bearer|token|gh_token|github_token)[ :=]+)\S+/gi, "$1***");
-  const message = cleaned.trim()
-    ? gitMessage(cleaned, [], folders)
-    : "GitHub failed without giving a reason.";
-  return new MethodError(errorCode.forgeFailed, message);
+  return cleaned.trim() ? gitMessage(cleaned, [], folders) : fallback;
 }

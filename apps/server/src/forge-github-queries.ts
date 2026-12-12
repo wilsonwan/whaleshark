@@ -109,6 +109,11 @@ export const queries = {
   bodies: `query Bodies($ids:[ID!]!) {
     nodes(ids:$ids) { id ... on IssueComment { body } ... on PullRequestReviewComment { body } }
   }`,
+  postedComment: `query Comment($id:ID!) {
+    node(id:$id) {
+      ... on PullRequestReviewComment { ${metadata} body ${repo} pullRequest { number } }
+    }
+  }`,
   comment: `query Comment($id:ID!) {
     node(id:$id) {
       ... on IssueComment { ${metadata} body ${repo} }

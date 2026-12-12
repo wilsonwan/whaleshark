@@ -193,7 +193,7 @@ export abstract class GitHubPullWrites extends GitHubWrites {
       this.mutation(repo, request, "POST", 201),
     );
     try {
-      return await this.readComment(repo, commentId, request);
+      return await this.readCommentNode(repo, commentId, n, request);
     } catch (error) {
       afterChange(error, "Posted the line comment. Load the pull request again.");
     }

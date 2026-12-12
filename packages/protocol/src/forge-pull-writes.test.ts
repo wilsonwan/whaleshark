@@ -265,3 +265,21 @@ test("edits and merges count raw titles and preserve descriptions", () => {
     expect(combine.safeParse({ ...merge, message: body }).success).toBe(false);
   }
 });
+
+test("thread writes reject redacted ids without changing comment reads", () => {
+  for (const thread of [
+    "ghp_example",
+    "gho_example",
+    "ghu_example",
+    "ghs_example",
+    "ghr_example",
+    "node_GitHub_PAT_example",
+  ]) {
+    const params = { ...item, thread, body: "Note", resolved: true };
+    expect(methods["forge.reply"].params.safeParse(params).success).toBe(false);
+    expect(methods["forge.resolveThread"].params.safeParse(params).success).toBe(false);
+    expect(
+      methods["forge.comment"].params.safeParse({ target: item.target, id: thread }).success,
+    ).toBe(true);
+  }
+});
