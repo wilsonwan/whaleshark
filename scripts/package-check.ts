@@ -50,7 +50,10 @@ function checkLayout(app: string) {
   if (readdirSync(join(app, "locales")).join() !== "en-US.pak")
     throw new Error("Expected only en-US");
   checkEntry(readFileSync(join(app, "whaleshark.desktop"), "utf8"));
-  const folder = join(resources, "server");
+  return checkExtractedServer(join(resources, "server"));
+}
+
+export function checkExtractedServer(folder: string) {
   const manifest = readManifest(folder);
   const problem = verifyBundle(folder, manifest);
   if (problem) throw new Error(problem);

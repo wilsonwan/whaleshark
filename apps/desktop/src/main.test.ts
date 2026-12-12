@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { instanceFor } from "./instance";
 import { setStandIn, standInReady, writeStandInSsh } from "./ssh/stand-in";
 import { MachineStore } from "./ssh/store";
@@ -20,18 +20,37 @@ const app = Object.assign(new EventEmitter(), {
   },
   getVersion: () => "0.0.0",
   getPath: (key: string) => (key === "appData" ? join(root, "app") : userData),
+  isPackaged: false,
   isReady: () => false,
   whenReady: () => new Promise<void>(() => {}),
   exit: () => {},
   quit: () => {},
 });
+const menu = vi.fn<typeof import("./desktop-entry").desktopEntry>();
+const installer = vi.fn<typeof import("./carried-server").installer>();
+vi.mock("./desktop-entry", () => ({ desktopEntry: menu }));
+vi.mock("./carried-server", async (original) => ({
+  ...(await original<typeof import("./carried-server")>()),
+  installer,
+}));
+const windowEvents = new EventEmitter();
+const loadFile = vi.fn();
 vi.mock("electron", () => ({
   app,
-  BrowserWindow: class {},
-  ipcMain: {},
+  BrowserWindow: class {
+    on = windowEvents.on.bind(windowEvents);
+    isDestroyed = () => false;
+    webContents = Object.assign(new EventEmitter(), {
+      setWindowOpenHandler: vi.fn(),
+      isDestroyed: () => false,
+      send: vi.fn(),
+    });
+    loadFile = loadFile;
+  },
+  ipcMain: { on: vi.fn(), handle: vi.fn() },
   nativeTheme: {},
   net: {},
-  screen: {},
+  screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 1440, height: 900 } }) },
   session: {},
   shell: {},
 }));
@@ -54,6 +73,8 @@ beforeEach(async () => {
   });
   vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
   vi.stubEnv("HOME", root);
+  vi.stubEnv("XDG_DATA_HOME", join(root, "share"));
+  vi.stubEnv("XDG_CONFIG_HOME", join(root, "config"));
   vi.stubEnv("XDG_RUNTIME_DIR", join(root, "run"));
   vi.spyOn(console, "error").mockImplementation(() => {});
   process.argv.push(`--data-dir=${join(root, "data")}`);
@@ -63,6 +84,9 @@ afterEach(async () => {
   app.emit("will-quit");
   endProcess();
   app.removeAllListeners();
+  app.isPackaged = false;
+  windowEvents.removeAllListeners();
+  vi.clearAllMocks();
   for (const listener of exitListeners()) {
     if (!before.has(listener)) process.off("exit", listener);
   }
@@ -97,4 +121,46 @@ test("the end of the process kills an ssh that ignores SIGTERM", async () => {
   const pid = await startApp();
   endProcess();
   await until(() => !isAlive(pid), "the ssh to be killed");
+});
+
+async function startPackaged() {
+  app.isPackaged = true;
+  process.argv[process.argv.length - 1] = `--data-dir=${join(root, ".whaleshark")}`;
+  const folder = join(process.resourcesPath, "server");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(
+    join(folder, "bundle.json"),
+    JSON.stringify({ version: "1.0.0", entry: "lib/main.js" }),
+  );
+  await import("./main");
+}
+
+test("the packaged default instance refreshes its menu entry on startup", async () => {
+  await startPackaged();
+  expect(menu).toHaveBeenCalledExactlyOnceWith(
+    "refresh",
+    root,
+    process.env,
+    join(process.resourcesPath, "icon.png"),
+  );
+});
+
+test("successful installation retries the local connection and returns the menu result", async () => {
+  const { ServerConnection } = await import("./server-connection");
+  const retry = vi.spyOn(ServerConnection.prototype, "retry");
+  await startPackaged();
+  expect(retry).not.toHaveBeenCalled();
+  menu.mockReturnValueOnce("Menu entry skipped");
+  const onSuccess = installer.mock.calls[0]![3];
+  expect(onSuccess()).toBe("Menu entry skipped");
+  expect(retry).toHaveBeenCalledOnce();
+});
+
+test("the page cannot replace the instance title", async () => {
+  vi.spyOn(app, "whenReady").mockResolvedValue();
+  await startPackaged();
+  expect(loadFile).toHaveBeenCalledOnce();
+  const preventDefault = vi.fn();
+  windowEvents.emit("page-title-updated", { preventDefault }, "Another title");
+  expect(preventDefault).toHaveBeenCalledOnce();
 });

@@ -2,8 +2,15 @@ import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
+import { writeManifest } from "./server-bundle.ts";
 import { checkSize, fromDesktop } from "./desktop-package.ts";
-import { checkArchive, checkEntry, newestImage, packageEnv } from "./package-check.ts";
+import {
+  checkArchive,
+  checkEntry,
+  checkExtractedServer,
+  newestImage,
+  packageEnv,
+} from "./package-check.ts";
 
 test("the desktop version follows the server version", () => {
   const version = (path: string) => (fromDesktop(path) as { version: string }).version;
@@ -64,4 +71,15 @@ test("package processes inherit the display but have fresh storage and runtime f
     "XDG_DATA_HOME",
   ])
     expect(env[key]?.startsWith(root + "/")).toBe(true);
+});
+
+test("a damaged server in the extraction fails the package check", ({ onTestFinished }) => {
+  const folder = mkdtempSync(join(tmpdir(), "ws-"));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  const entry = "main.js";
+  writeFileSync(join(folder, entry), "original");
+  writeManifest(folder, { version: "1.0.0", arch: "x64", node: "26.15.0", protocol: 1, entry });
+  expect(checkExtractedServer(folder).version).toBe("1.0.0");
+  writeFileSync(join(folder, entry), "tampered");
+  expect(() => checkExtractedServer(folder)).toThrow(/main.js.*SHA-256/);
 });

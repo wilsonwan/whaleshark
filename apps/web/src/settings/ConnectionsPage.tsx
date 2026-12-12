@@ -1,6 +1,6 @@
 import { protocolMajor } from "@whaleshark/protocol";
 import { useEffect, useState, type ReactNode } from "react";
-import { ServerSetup, useDesktop } from "../connection/ServerSetup";
+import { ServerSetup, SetupMessage, useDesktop } from "../connection/ServerSetup";
 import { connectionSummary, machineSummary, type Summary } from "../connection/status";
 import type { ServerState } from "../desktop/server";
 import { ConnectionDialog } from "../machines/ConnectionDialog";
@@ -152,7 +152,12 @@ function MachineRow({
           </Detail>
         ) : null}
       </dl>
-      {!entry ? <ServerSetup state={state} /> : null}
+      {!entry ? (
+        <>
+          <ServerSetup state={state} />
+          <SetupMessage />
+        </>
+      ) : null}
     </div>
   );
 }

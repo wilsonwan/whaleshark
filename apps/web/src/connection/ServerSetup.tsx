@@ -5,7 +5,12 @@ import { localMachine, type InstallResult, type ServerState } from "../desktop/s
 import { useSourceState, useConnection } from "../sessions/data";
 import { Button } from "../ui/Button";
 
-type Setup = { desktop: Desktop; result?: InstallResult | "installing"; install?: () => void };
+type Setup = {
+  desktop: Desktop;
+  result?: InstallResult | "installing";
+  install?: () => void;
+  dismiss?: () => void;
+};
 const Context = createContext<Setup>({ desktop: {} });
 export function SetupProvider({ desktop, children }: { desktop: Desktop; children: ReactNode }) {
   const [result, setResult] = useState<Setup["result"]>();
@@ -16,11 +21,40 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
       setResult("installing");
       void run().then(setResult);
     });
-  return <Context.Provider value={{ desktop, result, install }}>{children}</Context.Provider>;
+  return (
+    <Context.Provider value={{ desktop, result, install, dismiss: () => setResult(undefined) }}>
+      {children}
+    </Context.Provider>
+  );
 }
 
 export function useDesktop() {
   return useContext(Context).desktop;
+}
+
+export function useSetupResult() {
+  const { result } = useContext(Context);
+  return result !== "installing" && result?.message ? result : undefined;
+}
+
+export function SetupMessage({ children }: { children?: ReactNode }) {
+  const { dismiss } = useContext(Context);
+  const result = useSetupResult();
+  if (!result) return null;
+  return (
+    <div className="flex flex-col gap-1.5 text-small">
+      <p
+        role={result.ok ? "status" : "alert"}
+        className="whitespace-pre-line [overflow-wrap:anywhere]"
+      >
+        {result.message}
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        {children}
+        <Button onClick={dismiss}>Dismiss</Button>
+      </div>
+    </div>
+  );
 }
 
 function action(state: ServerState, version: string) {
@@ -48,29 +82,19 @@ export function ServerSetup({ state, children }: { state: ServerState; children?
     else if (state.state === "connected" && !status.live && !status.tooOld)
       hold = "Checking for working sessions…";
   }
-  if (!label && !busy && !result?.message) return children;
+  if (!label && !busy) return children;
   return (
     <div className="flex flex-col gap-1.5 text-small">
       <div className="flex flex-wrap items-center gap-2">
-        {label || busy ? (
-          <Button variant="primary" disabled={busy || !!hold} onClick={install}>
-            {busy ? "Installing…" : label}
-          </Button>
-        ) : null}
+        <Button variant="primary" disabled={busy || !!hold} onClick={install}>
+          {busy ? "Installing…" : label}
+        </Button>
         {children}
       </div>
       {label && state.state === "not-running" ? (
         <p className="text-muted">Installs a user service that starts with the computer.</p>
       ) : null}
       {hold ? <p className="text-muted">{hold}</p> : null}
-      {!busy && result?.message ? (
-        <p
-          role={result.ok ? "status" : "alert"}
-          className="whitespace-pre-line [overflow-wrap:anywhere]"
-        >
-          {result.message}
-        </p>
-      ) : null}
     </div>
   );
 }

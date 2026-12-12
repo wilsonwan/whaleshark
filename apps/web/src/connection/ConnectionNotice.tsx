@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
-import { useNoticeMachine } from "../machines/context";
+import { localMachine, type ServerState } from "../desktop/server";
+import { useMachinesStore, useNoticeMachine } from "../machines/context";
 import { useConnection, useSource } from "../sessions/data";
 import { Button } from "../ui/Button";
-import { ServerSetup } from "./ServerSetup";
-import { noticeText, sideToUpdate } from "./status";
+import { ServerSetup, SetupMessage, useSetupResult } from "./ServerSetup";
+import { noticeText, sideToUpdate, type NoticeText } from "./status";
 
 function TryAgain() {
   const source = useSource();
@@ -26,32 +27,48 @@ function Notice({ title, children }: { title: string; children?: ReactNode }) {
   );
 }
 
-/**
-  What the sidebar's list area shows in place of "No sessions yet" while the source holds no
-  data: why there is no data, and a way to try again. Nothing while the first attempt runs, or
-  once connected to a server that knows the directory.
-*/
-export function ConnectionNotice() {
+export function ConnectionNotice({ hasData }: { hasData: boolean }) {
   const status = useConnection();
   const machine = useNoticeMachine(status.source === "server" ? status.state : undefined);
+  const result = useSetupResult();
+  const store = useMachinesStore();
+  const source = useSource();
   if (status.source !== "server") return null;
   const { state } = status;
-  const text = noticeText(state, machine, status.tooOld);
-  if (!text) return null;
-  const { title } = text;
+  const text = hasData ? undefined : noticeText(state, machine, status.tooOld);
+  if (!text && !result) return null;
+  const localRetry = text && machine.local && state.state !== "connected";
+  return (
+    <Notice title={text?.title ?? "Server setup on this computer"}>
+      {text ? <ConnectionDetails state={state} text={text} /> : null}
+      {text && !machine.local && result ? <p>Server setup on this computer</p> : null}
+      <SetupMessage>
+        {result && !result.ok && !localRetry ? (
+          <Button
+            onClick={() => (store ? store.desktop.retry(localMachine) : source.retryConnection())}
+          >
+            {machine.local ? "Try again" : "Try again on this computer"}
+          </Button>
+        ) : null}
+      </SetupMessage>
+    </Notice>
+  );
+}
+
+function ConnectionDetails({ state, text }: { state: ServerState; text: NoticeText }) {
   switch (state.state) {
     case "connecting":
       return null;
     case "connected":
       return (
-        <Notice title={title}>
+        <>
           <p className="text-muted">Server version {state.server.version}</p>
           <ServerSetup state={state} />
-        </Notice>
+        </>
       );
     case "not-running":
       return (
-        <Notice title={title}>
+        <>
           <p className="text-muted">
             The app connects when the server starts. A server that is updating its database also
             refuses connections until it finishes.
@@ -59,18 +76,18 @@ export function ConnectionNotice() {
           <ServerSetup state={state}>
             <TryAgain />
           </ServerSetup>
-        </Notice>
+        </>
       );
     case "unavailable":
       return (
-        <Notice title={title}>
+        <>
           <p className="text-muted [overflow-wrap:anywhere] whitespace-pre-line">{state.message}</p>
           <TryAgain />
-        </Notice>
+        </>
       );
     case "incompatible":
       return (
-        <Notice title={title}>
+        <>
           <p className="text-primary">
             {sideToUpdate(state.serverProtocol, state.appProtocol) === "server"
               ? "Update the server"
@@ -87,22 +104,22 @@ export function ConnectionNotice() {
           ) : (
             <TryAgain />
           )}
-        </Notice>
+        </>
       );
     case "needs-person":
       return (
-        <Notice title={title}>
+        <>
           <p className="text-muted [overflow-wrap:anywhere] whitespace-pre-line">{state.message}</p>
           <p className="text-muted">{text.advice}</p>
           <TryAgain />
-        </Notice>
+        </>
       );
     case "not-installed":
       return (
-        <Notice title={title}>
+        <>
           <p className="text-muted">{text.advice}</p>
           <TryAgain />
-        </Notice>
+        </>
       );
   }
 }

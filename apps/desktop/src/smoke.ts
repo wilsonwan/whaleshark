@@ -1,4 +1,5 @@
-import { ipcMain, nativeTheme, session, type BrowserWindow } from "electron";
+import { ipcMain, nativeTheme, session, type BrowserWindow, type IpcMainEvent } from "electron";
+import { fromOwnPage } from "./window-controls";
 
 /** True for a request the smoke check allows: the app's own files and nothing remote. */
 export function isLocalRequest(url: string) {
@@ -25,18 +26,25 @@ export function installSmokeChecks(
       fail(`Request left the app: ${details.url}`);
     }
   });
-  ipcMain.on("csp-violation", (_event, directive, uri) =>
-    fail(`CSP violation: ${directive} ${uri}`),
-  );
-  ipcMain.handle("smoke-color-scheme", (_event, scheme: unknown) => {
+  const own = (event: Pick<IpcMainEvent, "sender" | "senderFrame">) =>
+    !window.isDestroyed() && fromOwnPage(window, event);
+  ipcMain.on("csp-violation", (event, directive, uri) => {
+    if (own(event)) fail(`CSP violation: ${directive} ${uri}`);
+  });
+  ipcMain.handle("smoke-color-scheme", (event, scheme: unknown) => {
+    if (!own(event)) return;
     if (scheme !== "light" && scheme !== "dark") throw new Error("Unknown colour scheme");
     nativeTheme.themeSource = scheme;
   });
-  ipcMain.handle("smoke-project", () => project);
-  ipcMain.once("smoke-failed", (_event, reason: string) => fail(`Smoke check failed: ${reason}`));
-  ipcMain.once("smoke-passed", (_event, badge: unknown) =>
-    badge === label ? pass() : fail("Wrong instance badge"),
-  );
+  ipcMain.handle("smoke-project", (event) => (own(event) ? project : undefined));
+  ipcMain.on("smoke-failed", (event, reason: string) => {
+    if (own(event)) fail(`Smoke check failed: ${reason}`);
+  });
+  ipcMain.on("smoke-passed", (event, badge: unknown) => {
+    if (!own(event)) return;
+    if (badge === label) pass();
+    else fail("Wrong instance badge");
+  });
   const contents = window.webContents;
   contents.on("preload-error", (_event, path, error) =>
     fail(`Preload failed: ${path}: ${error.message}`),
