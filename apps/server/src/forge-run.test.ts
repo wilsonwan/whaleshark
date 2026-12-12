@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { errorCode } from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { GhRunner, MinuteCache } from "./forge-run.ts";
 import { fixed, removed, repository, standIn, token } from "./forge-test-support.ts";
 import { root, useSessionServers } from "./test-session-server.ts";
 
@@ -111,7 +112,7 @@ test("version and user run on the isolated agent PATH with no prompt, pager, or 
   const calls = gh.calls();
   expect(calls.map(({ args, input }) => ({ args, input }))).toEqual([
     { args: ["--version"], input: "" },
-    { args: ["api", "user", "--hostname", "github.com"], input: "" },
+    { args: ["api", "user", "--hostname", "github.com", "--include"], input: "" },
   ]);
   for (const call of calls) {
     expect(call.fixed).toEqual(fixed);
@@ -342,4 +343,297 @@ test("the sign-in login can include an underscore", async () => {
   gh.install();
   gh.answer({ json: { login: "example_corp" } });
   expect(await account()).toEqual({ state: "signed-in", login: "example_corp" });
+});
+
+const limitMessage = "GitHub's rate limit for this sign-in is used up. Try again in a few minutes.";
+
+function until(time: number) {
+  const reset = new Date(time);
+  const hour = String(reset.getHours()).padStart(2, "0");
+  const minute = String(reset.getMinutes()).padStart(2, "0");
+  return `GitHub's rate limit for this sign-in is used up until ${hour}:${minute}. Try again then.`;
+}
+
+test.each([
+  { status: 403, reset: 1200, seconds: 1200 },
+  { status: 429, reset: 90, seconds: 90 },
+  { status: 429, reset: 5 * 3600, seconds: 3600 },
+  { status: 403, reset: 0, seconds: 60 },
+  { status: 403, reset: -1, seconds: 60 },
+  { status: 429, reset: "invalid", seconds: 60 },
+  { status: 429, reset: undefined, seconds: 60 },
+])(
+  "HTTP $status blocks even cached and forced reads until reset ($reset)",
+  async ({ status, reset, seconds }) => {
+    gh.install();
+    gh.answer({ ...success, status: 200, headers: { "X-RateLimit-Remaining": "0" } });
+    expect(await account()).toMatchObject({ state: "signed-in" });
+    const now = gh.clock.now();
+    const time = typeof reset === "number" ? String(now / 1000 + reset) : reset;
+    gh.answer({
+      code: 1,
+      status,
+      headers: {
+        "X-Ratelimit-Remaining": "0",
+        ...(time ? { "x-RATELIMIT-reset": time } : {}),
+      },
+      json: { status: "401" },
+    });
+    const error = {
+      code: "forge_rate_limited",
+      message: typeof reset === "number" && reset > 0 ? until(now + seconds * 1000) : limitMessage,
+    };
+    await expect(branch()).rejects.toMatchObject(error);
+    gh.answer(success);
+    await expect(account()).rejects.toMatchObject(error);
+    gh.clock.advance(seconds * 1000 - 1);
+    await expect(account(true)).rejects.toMatchObject(error);
+    await Promise.all(
+      Array.from({ length: 100 }, () => expect(branch()).rejects.toMatchObject(error)),
+    );
+    expect(gh.calls().map(({ args }) => args[1])).toEqual([undefined, "user", "repos/acme/widget"]);
+    expect(gh.logs).toEqual([
+      "gh version ended with ok after 0 ms",
+      "gh account ended with ok after 0 ms",
+      "gh defaultBranch ended with forge_rate_limited after 0 ms",
+    ]);
+    gh.clock.advance(1);
+    expect(await branch()).toBe("main");
+  },
+);
+
+test.each([
+  { status: 429, retry: "33", seconds: 33 },
+  { status: 403, retry: undefined, seconds: 60 },
+  { status: 403, retry: "-10", seconds: 60 },
+])(
+  "secondary limits honour Retry-After ($retry), independently of the primary reset",
+  async ({ status, retry, seconds }) => {
+    gh.install();
+    gh.answer({
+      status,
+      code: 1,
+      headers: {
+        "x-ratelimit-remaining": "175",
+        "x-ratelimit-reset": String(gh.clock.now() / 1000 + 300),
+        ...(retry ? { "Retry-After": retry } : {}),
+      },
+      json: { message: "You have exceeded a secondary rate limit." },
+    });
+    const error = {
+      code: "forge_rate_limited",
+      message: retry === "33" ? until(gh.clock.now() + 33_000) : limitMessage,
+    };
+    await expect(branch()).rejects.toMatchObject(error);
+    gh.answer(success);
+    gh.clock.advance(seconds * 1000 - 1);
+    await expect(branch()).rejects.toMatchObject(error);
+    expect(gh.api()).toHaveLength(1);
+    gh.clock.advance(1);
+    expect(await branch()).toBe("main");
+  },
+);
+
+test("a shorter limit arriving last cannot shorten the cooldown", async () => {
+  gh.install();
+  const limit = (seconds: number) => ({
+    status: 403,
+    code: 1,
+    headers: {
+      "X-RateLimit-Remaining": "0",
+      "X-RateLimit-Reset": String(gh.clock.now() / 1000 + seconds),
+    },
+  });
+  gh.answer(success, { "repos/acme/widget": { ...limit(31), wait: "file" }, user: limit(120) });
+  const shorter = expect(branch()).rejects.toMatchObject({ code: "forge_rate_limited" });
+  await gh.waitFor(1);
+  const error = { code: "forge_rate_limited", message: until(gh.clock.now() + 120_000) };
+  await expect(account()).rejects.toMatchObject(error);
+  gh.release();
+  await shorter;
+  gh.answer(success);
+  gh.clock.advance(119_999);
+  await expect(branch()).rejects.toMatchObject(error);
+  expect(gh.api()).toHaveLength(2);
+  gh.clock.advance(1);
+  expect(await branch()).toBe("main");
+});
+
+test("a limit reached while calls wait drains the queue without launching a probe or API call", async () => {
+  gh.install();
+  gh.answer({ status: 403, headers: { "x-ratelimit-remaining": "0" }, code: 1, wait: "file" });
+  const requests = Array.from({ length: 36 }, () =>
+    expect(branch()).rejects.toMatchObject({
+      code: "forge_rate_limited",
+      message: limitMessage,
+    }),
+  );
+  await gh.waitFor(4);
+  gh.release();
+  await Promise.all(requests);
+  expect(gh.calls()).toHaveLength(5);
+  expect(gh.clock.pending).toBe(0);
+});
+
+test("an ordinary 403 denies only this call, and headers stay out of errors and logs", async () => {
+  gh.install();
+  gh.answer({ code: 1, status: 403, json: { message: "Resource not accessible by integration" } });
+  await expect(branch()).rejects.toMatchObject({
+    code: "forge_no_permission",
+    message: "This GitHub sign-in may not do that in this repository.",
+  });
+  gh.answer({ status: 502, headers: { "X-Trace": "private" }, stderr: "gh: unavailable" });
+  await expect(branch()).rejects.toMatchObject({
+    code: "forge_failed",
+    message: "gh: unavailable",
+  });
+  gh.answer({ stdout: 'HTTP/1.1 200 OK\nX-Trace: private\n\n{"default_branch":"main"}' });
+  expect(await branch()).toBe("main");
+  expect(gh.logs.join("\n")).not.toContain("private");
+});
+
+test("response status overrides body and stderr, while an account 404 remains a failure", async () => {
+  gh.install();
+  gh.answer({ status: 401, code: 1, json: { status: "404" }, stderr: "gh: Not Found (HTTP 404)" });
+  expect(await account()).toMatchObject({ state: "signed-out" });
+  gh.answer({ status: 404, code: 1, json: { status: "401" }, stderr: "gh: Not found" });
+  await expect(account(true)).rejects.toMatchObject({ code: "forge_failed" });
+  await expect(branch()).rejects.toMatchObject({ code: "not_found" });
+});
+
+test("a 401 on a repository call invalidates the previous login", async () => {
+  gh.install();
+  gh.answer({ json: { login: "first-user" } });
+  expect(await account()).toEqual({ state: "signed-in", login: "first-user" });
+  gh.answer({ status: 401, code: 1 });
+  await expect(branch()).rejects.toMatchObject({ code: "forge_signed_out" });
+  gh.answer({ json: { login: "next-user" } });
+  expect(await account()).toEqual({ state: "signed-in", login: "next-user" });
+});
+
+test("the 4 MiB stdout limit includes the status line and headers", async () => {
+  gh.install();
+  const header = "HTTP/2.0 200\r\nX-Key: value\r\n\r\n";
+  const bytes = 4 * 1024 * 1024 - Buffer.byteLength(header);
+  const answer = { ...success, status: 200, headers: { "X-Key": "value" } };
+  gh.answer({ ...answer, bytes });
+  expect(await branch()).toBe("main");
+  gh.answer({ ...answer, bytes: bytes + 1 });
+  await expect(branch()).rejects.toMatchObject({ code: "too_large" });
+});
+
+function graphql() {
+  const runner = new GhRunner({
+    clock: gh.clock,
+    environment: async () => gh.env,
+    log: (line) => gh.logs.push(line),
+  });
+  return (request = gh.request()) =>
+    runner.api(request, "readIssue", "graphql", (reply) => reply, {
+      query: "query Item($id: ID!) { node(id: $id) { id } }",
+      variables: { id: "madeUp" },
+    });
+}
+
+test.each([
+  { code: 0, detail: { type: "RATE_LIMITED" } },
+  { code: 1, detail: { extensions: { code: "RATE_LIMITED" } } },
+  { code: 0, detail: { message: "API rate limit exceeded" } },
+])("GraphQL rate errors in an HTTP 200 block the next call ($detail)", async ({ code, detail }) => {
+  gh.install();
+  const read = graphql();
+  const reset = gh.clock.now() + 120_000;
+  gh.answer({
+    code,
+    status: 200,
+    headers: { "x-ratelimit-reset": String(reset / 1000) },
+    json: { data: {}, errors: [{ type: "OTHER" }, detail] },
+  });
+  const error = { code: "forge_rate_limited", message: until(reset) };
+  await expect(read()).rejects.toMatchObject(error);
+  gh.clock.advance(119_999);
+  await expect(read()).rejects.toMatchObject(error);
+  expect(gh.api()).toHaveLength(1);
+  gh.clock.advance(1);
+  gh.answer({ json: { data: {} } });
+  expect(await read()).toEqual({ data: {} });
+});
+
+test.each([0, 1])("a secondary limit at GraphQL error index %i uses Retry-After", async (index) => {
+  gh.install();
+  const read = graphql();
+  const errors = [{ message: "Unrelated error" }];
+  errors.splice(index, 0, { message: "You have exceeded a secondary rate limit." });
+  gh.answer({
+    status: 200,
+    headers: {
+      "Retry-After": "31",
+      "X-RateLimit-Remaining": "10",
+      "X-RateLimit-Reset": String(gh.clock.now() / 1000 + 1200),
+    },
+    json: { data: {}, errors },
+  });
+  const error = { code: "forge_rate_limited", message: until(gh.clock.now() + 31_000) };
+  await expect(read()).rejects.toMatchObject(error);
+  gh.clock.advance(30_999);
+  await expect(read()).rejects.toMatchObject(error);
+  expect(gh.api()).toHaveLength(1);
+  gh.clock.advance(1);
+  gh.answer({ json: { data: {} } });
+  expect(await read()).toEqual({ data: {} });
+});
+
+test("GraphQL errors reject partial answers and translate a missing item", async () => {
+  gh.install();
+  const read = graphql();
+  for (const errors of [[{ message: `bad ${token}` }], "wrong shape", [null]]) {
+    gh.answer({ status: 200, json: { data: { node: {} }, errors } });
+    await expect(read()).rejects.toMatchObject({
+      code: "forge_failed",
+      message: expect.not.stringContaining(token),
+    });
+  }
+  for (const answer of [
+    { status: 404 },
+    { status: 200, json: { errors: [{ type: "NOT_FOUND" }] } },
+  ]) {
+    gh.answer(answer);
+    await expect(read()).rejects.toMatchObject({
+      code: "not_found",
+      message: "GitHub has no such issue or pull request, or this sign-in cannot see it.",
+    });
+  }
+});
+
+test("a second GraphQL page has only the time left from the first one", async () => {
+  gh.install();
+  const read = graphql();
+  const request = gh.request();
+  gh.answer({}, { Item: [{ json: { data: {} } }, { wait: "forever" }] });
+  expect(await read(request)).toEqual({ data: {} });
+  gh.clock.advance(29_999);
+  const second = read(request);
+  await gh.waitFor(2);
+  gh.clock.advance(1);
+  await expect(second).rejects.toMatchObject(timeout);
+  await expect(read(request)).rejects.toMatchObject(timeout);
+  expect(gh.api()).toHaveLength(2);
+});
+
+test("clearing the account prevents a late reading from replacing its successor", async () => {
+  const cache = new MinuteCache<string>();
+  let resolve!: (value: string) => void;
+  const old = new Promise<string>((done) => {
+    resolve = done;
+  });
+  const stored: string[] = [];
+  const get = (read: () => Promise<string>) =>
+    cache.get(gh.clock, gh.request().signal, read, false, (value) => stored.push(value));
+  const earlier = get(() => old);
+  cache.clear();
+  expect(await get(async () => "current")).toBe("current");
+  resolve("previous");
+  await earlier;
+  expect(await get(async () => "another")).toBe("current");
+  expect(stored).toEqual(["current"]);
 });

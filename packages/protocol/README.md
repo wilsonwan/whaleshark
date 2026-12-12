@@ -1106,6 +1106,27 @@ Messages have at most 500 code points. A network or other API failure gives `for
 
 Other forge operations use `forge_unavailable` and `forge_signed_out` when the program or sign-in is missing. A push remote outside the supported forge gives `not_on_forge`.
 
+### Forge browser
+
+Every read takes a Git `target` with either `project` or `session`. It uses the push remote of that folder on the machine that owns it. The lists and individual issues and pull requests include the `repository` as `{ forge, owner, name }`. Item numbers range from 1 to 2,147,483,647. No text parameter accepts NUL.
+
+- `forge.issues` and `forge.pullRequests` take optional `filter`, `cursor`, `limit` and `refresh`. They return summaries in `items`, the forge's `total`, the count of skipped `unreadable` items, `next` and `capped`. The default limit is 30, with a range of 1 to 50. Only the first 1,000 search results are reachable. When the cap cuts the list short, `capped` is true and `next` is null.
+- `forge.issue` takes `number` and optional `refresh`. The `issue` includes its body, parent, sub-issue counts, up to 50 sub-issues, the first `commentPage`, `locked` and the viewer's permissions.
+- `forge.pullRequest` takes `number` and optional `refresh`. The `pullRequest` adds the description, full check counts and up to 100 checks, the last 100 commits, the latest review per reviewer up to 50, and up to 20 requested reviewers. It includes up to 100 review threads, unresolved first, each with its first 10 comments. It also gives the first `commentPage`, allowed `mergeMethods`, `locked` and the viewer's permissions. Both summaries and details include up to 10 linked `sessions` on this machine, most recently linked first.
+- `forge.comments` takes `number` and optional `cursor`. Each page gives `items` and `next`, with up to 50 conversation comments in oldest-first order. Comments have no search cap.
+- `forge.comment` takes a comment `id` of 1 to 200 ASCII letters, digits, underscores, hyphens or equals signs. It returns one `comment`, including for a review thread.
+- `forge.choices` takes optional `refresh`. It returns `labels` and `assignable` people, up to 500 each, and `milestones`, up to 100 open and 100 closed. Each has `items` and a `more` flag.
+
+All filter fields are optional. The default list shows open items sorted by most recently updated. Set `state` to `open`, `closed` or `all` and `sort` to `updated`, `created` or `comments` in descending order. The server searches `query` as literal words on one line of up to 256 code points. Use a login or `@me` for `author` or `assignee`, or `none` for unassigned items. All `labels` must match, up to five names. Give a milestone title in `milestone`, or `none` for issues without one.
+
+Pull requests also accept `state: "merged"`, a boolean `draft`, `review` (`required`, `approved`, `changes-requested` or `requested-from-me`) and `checks` (`passed`, `failed` or `pending`).
+
+Pass a non-null `next` as the next `cursor` with the same method, repository, filters and page size. For a conversation, use `forge.comments` with the same item number. A changed list or server restart invalidates the cursor. On `invalid_params` for a stale cursor, start again without it.
+
+Treat all text as untrusted, including invisible and directional characters. A deleted author is null. Bodies have at most 65,536 code points. Each result stays below 4 MiB of UTF-8 JSON, including at most 2 MiB of body text. If a comment has `cut: true`, use its `id` with `forge.comment` to read it separately.
+
+The server caches lists for 30 seconds, details and comments for 15 seconds, and choices for five minutes. Pass `refresh: true` where available to read again, including the sign-in. Concurrent requests share a read. A missing item or a number of the wrong kind gives `not_found`. A refused operation gives `forge_no_permission`. During a rate limit, even cached reads and refreshes fail with `forge_rate_limited`. The server does not retry.
+
 ## Pull requests
 
 Each session can link to one pull request. In the directory, `session.data.pullRequest` is either `null` or a summary with `number`, `state` (open, draft, merged or closed), `checks` (none, pending, passed or failed), and the counts `failed` and `pending` capped at 99,999 each. Treat an absent field as `null`. Only a change to this summary produces a directory change.
