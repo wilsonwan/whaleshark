@@ -16,6 +16,8 @@ import {
 import { publishSample, readingOf, refreshSample, summaryOf } from "./mock-pull-requests";
 import type {
   Account,
+  Comparison,
+  Suggestion,
   PublishFields,
   CommitResult,
   DiffRequest,
@@ -34,6 +36,7 @@ export type GitAction =
   | "account"
   | "getPullRequest"
   | "refreshPullRequest"
+  | "generate"
   | "publish"
   | "status"
   | "diff"
@@ -51,6 +54,7 @@ export type GitCall =
       session: string;
       params: { force?: boolean };
     }
+  | { action: "generate"; session: string; params: Comparison }
   | { action: "publish"; session: string; params: PublishFields }
   | { action: "status" | "fetch" | "pull" | "push"; session: string; params: Record<string, never> }
   | { action: "diff"; session: string; params: DiffRequest }
@@ -74,6 +78,7 @@ export interface MockGitOptions {
   hold?: boolean | readonly GitAction[];
   connected?: boolean;
   account?: Account;
+  suggestion?: Suggestion;
   onPullRequest?: (session: string, summary: PullRequestSummary | null) => void;
 }
 
@@ -213,6 +218,18 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
         if (force) report(session, repo);
         return ok(readingOf(repo));
       }),
+    generate: (session, params) =>
+      run({ action: "generate", session, params }, (repo) =>
+        ok(
+          options.suggestion ?? {
+            title: "Update the project",
+            body: "Revise the examples and their tests.",
+            base: params.base ?? repo.suggestedBase ?? "develop",
+            generated: true,
+            cut: false,
+          },
+        ),
+      ),
     publish: (session, fields) =>
       run({ action: "publish", session, params: fields }, (repo) => {
         const result = publishSample(repo, fields, nextNumber++);
