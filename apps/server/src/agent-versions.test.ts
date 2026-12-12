@@ -151,10 +151,10 @@ describe("readExitCode", () => {
     const outputs = join(folder, "outputs");
     expect(
       await run(
-        `readlink /proc/$$/fd/1 > ${outputs}; readlink /proc/$$/fd/2 >> ${outputs}; echo name; exit 3`,
+        `out=$(readlink /proc/$$/fd/1); err=$(readlink /proc/$$/fd/2); echo "$out $err" > ${outputs}; echo name; exit 3`,
       ),
     ).toBe(3);
-    expect(readFileSync(outputs, "utf8")).toBe("/dev/null\n/dev/null\n");
+    expect(readFileSync(outputs, "utf8")).toBe("/dev/null /dev/null\n");
     expect(await run("exit 0")).toBe(0);
   });
 
