@@ -181,10 +181,19 @@ test("a required link lost during discovery stops the install before spawn", asy
 });
 
 test("a link exit closes inherited pipes and reports the loss only once", async () => {
-  const { spawned, events } = await fixture(true);
+  const { spawned, events, link } = await fixture(true);
   const child = spawned[0]!.child;
   child.exitCode = 255;
   child.emit("exit", 255, null);
+  expect(events.closed).not.toHaveBeenCalled();
+  link!.write(Buffer.from("late"));
+  expect(child.written).toHaveLength(1);
+  const tail = Buffer.from([1, 2, 3, 4]);
+  child.out(tail);
+  expect(events.data).toHaveBeenLastCalledWith(tail);
+  await vi.advanceTimersByTimeAsync(1999);
+  expect(events.closed).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
   expect(child.stdin.destroyed).toBe(true);
   expect(events.closed).toHaveBeenCalledOnce();
   child.emit("close", 255, null);
@@ -237,4 +246,43 @@ test("the next command waits for the stopped child to exit, not for its descenda
   spawned[1]!.child.end(0);
   expect((await next).code).toBe(0);
   expect(child.signals).toEqual(["SIGKILL"]);
+});
+
+test("a disconnect during discovery stops the next person sign-in before launch", async () => {
+  const { run, spawned, openssh, program } = await fixture(false);
+  const disconnect = new AbortController();
+  let release!: () => void;
+  openssh.mockReturnValueOnce(
+    new Promise((resolve) => {
+      release = () => resolve({ ok: true, program });
+    }),
+  );
+  const pending = run({ signInSignal: disconnect.signal });
+  await advance();
+  disconnect.abort();
+  release();
+  await expect(pending).rejects.toThrow("cancelled");
+  expect(spawned).toHaveLength(0);
+});
+
+test("disconnect after the setup marker leaves the running command to report its result", async () => {
+  const { run, spawned } = await fixture(false);
+  const disconnect = new AbortController();
+  const pending = run({ signInSignal: disconnect.signal, action: "install" });
+  await advance();
+  const child = spawned[0]!.child;
+  child.out("WHALESHARK-SETUP\n");
+  disconnect.abort();
+  expect(child.signals).toEqual([]);
+  child.end(0);
+  expect((await pending).code).toBe(0);
+});
+
+test("disconnect from the first progress notification ends sign-in before sending a script", async () => {
+  const { run, spawned } = await fixture(false);
+  const disconnect = new AbortController();
+  await expect(
+    run({ signInSignal: disconnect.signal, progress: () => disconnect.abort() }),
+  ).rejects.toThrow("cancelled");
+  expect(spawned[0]!.child.written).toEqual([]);
 });

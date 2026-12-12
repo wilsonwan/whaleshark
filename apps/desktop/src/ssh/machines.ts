@@ -71,6 +71,7 @@ export interface RegistryOptions {
 
 interface Link {
   route: AbortController;
+  signIn: AbortController;
   id: string;
   entry?: MachineEntry;
   connection: ServerConnection;
@@ -99,12 +100,13 @@ export class MachineRegistry {
     this.#current = this.#links.get(read.data.chosen ?? "") ?? this.#current;
   }
 
-  #addLink(link: Omit<Link, "off" | "route">): Link {
+  #addLink(link: Omit<Link, "off" | "route" | "signIn">): Link {
     const offState = link.connection.onStateChange(() => this.#changed());
     const offActivity = link.connection.directory.onChange(() => this.#changed());
     const full: Link = {
       ...link,
       route: new AbortController(),
+      signIn: new AbortController(),
       off: () => {
         offState();
         offActivity();
@@ -278,6 +280,8 @@ export class MachineRegistry {
     const link = this.#link(id);
     if (!link?.entry || !link.active) return;
     link.active = false;
+    link.signIn.abort();
+    link.signIn = new AbortController();
     link.connection.stop();
     this.#changed();
   }
@@ -318,6 +322,7 @@ export class MachineRegistry {
       name: link.entry?.name ?? localName,
       connection: link.connection,
       signal: link.route.signal,
+      signInSignal: link.signIn.signal,
     };
   }
 

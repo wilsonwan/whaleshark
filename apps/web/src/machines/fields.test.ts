@@ -213,3 +213,18 @@ test("Windows drive and home identities use the saved byte limit", () => {
   ])
     expect(identity(value).errors.identityFile).toBe(messages.windowsIdentity);
 });
+
+test.each([
+  "C:\\NUL",
+  "C:/keys/COM1.key",
+  "~\\CON",
+  "D:/aux.txt",
+  "~/lpt².bin",
+  "c:/PRN /id",
+  "~/com³",
+  "C:/keys/conout$.txt",
+])("Windows refuses the device %s as an identity", (identityFile) => {
+  expect(checkDraft(draft({ identityFile }), [], undefined, false).errors.identityFile).toBe(
+    messages.windowsIdentity,
+  );
+});

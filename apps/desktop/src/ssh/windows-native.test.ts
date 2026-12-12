@@ -10,7 +10,7 @@ import { platformFor } from "../platform";
 import { prefix } from "../setup/run";
 import { AskpassServer, type Prompt } from "./askpass-server";
 import { remoteCommand, sshArguments, sshSpawnOptions, type Askpass } from "./command";
-import { opensshVersionOk } from "./openssh";
+import { OpenSshGate, opensshVersionOk } from "./openssh";
 import { entry, temporaryFolder } from "./test-support";
 
 const windows = platformFor("win32");
@@ -118,6 +118,10 @@ describe.runIf(process.platform === "win32")("Windows OpenSSH", () => {
     const refused = { code: 1, out: Buffer.alloc(0), err: "" };
     expect(await call({ ...a.askpass, socket: b.askpass.socket })).toEqual(refused);
     expect(second.shown).toEqual([]);
+    const extra = await run(program, [question, "extra"], Buffer.alloc(0), a.askpass);
+    expect(extra.code).toBe(1);
+    expect(extra.out.length).toBe(0);
+    expect(first.shown).toEqual([]);
     const result = await call(a.askpass);
     expect(result.code).toBe(0);
     expect(result.err).toBe("");
@@ -133,6 +137,10 @@ describe.runIf(process.platform === "win32")("Windows OpenSSH", () => {
   }) => {
     const { path, run, env, listen } = await fixture(onTestFinished);
     const ssh = join(env.SystemRoot, "System32", "OpenSSH", "ssh.exe");
+    expect(await new OpenSshGate(env, spawn, windows).current()).toEqual({
+      ok: true,
+      program: ssh,
+    });
     const version = await run(ssh, ["-V"], Buffer.alloc(0));
     const line = (version.err + version.out.toString()).trim();
     console.log("ssh.exe -V", line);

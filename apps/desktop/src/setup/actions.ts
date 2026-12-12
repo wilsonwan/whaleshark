@@ -212,6 +212,7 @@ export class Setup {
       runRemote(deps, connected, {
         ...options,
         liveOnly: options.liveOnly || live,
+        signInSignal: job.target.signInSignal,
         signal,
         guard: () => {
           if (job.cancelled) throw new SetupError("Update cancelled.");

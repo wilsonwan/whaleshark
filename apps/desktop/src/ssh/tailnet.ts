@@ -128,7 +128,14 @@ export async function tailnetHint(
     });
   const status = platform.sshMultiplexing
     ? await query("tailscale", deps.signal)
-    : await platform.search(deps.env, "tailscale", tailscaleTimeoutMs, deps.signal, query);
+    : await platform.search(
+        deps.env,
+        "tailscale",
+        tailscaleTimeoutMs,
+        deps.signal,
+        query,
+        deps.spawn,
+      );
   if (status?.kind === "done") {
     const state = /"BackendState"\s*:\s*"([A-Za-z]*)"/.exec(status.output)?.[1];
     if (state === "Stopped" || state === "NeedsLogin") return tailscaleOffMessage;

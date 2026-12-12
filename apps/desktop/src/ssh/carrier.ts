@@ -18,6 +18,7 @@ export const maxStatusLineBytes = 128;
 export const statusDeadlineMs = 30_000;
 export const maxStderrBytes = 16 * 1024;
 export const killAfterMs = 2_000;
+const drainAfterExitMs = 2_000;
 
 const marker = Buffer.from(statusPrefix);
 const errorCode = /^[A-Z0-9_]{1,32}$/;
@@ -178,6 +179,7 @@ class SshRun implements Carrier {
   #events: CarrierEvents;
   #phase: Phase = "waiting";
   #closed = false;
+  #draining = false;
   #child: ChildProcess | undefined;
   #entry: MachineEntry | undefined;
   #reader = new StatusReader();
@@ -305,12 +307,13 @@ class SshRun implements Carrier {
     });
     child.once("exit", () => {
       this.#revokeSignIn();
-      if (this.#deps.platform?.sshMultiplexing === false) {
-        if (this.#phase === "pipe") {
+      if (!this.#closed && this.#deps.platform?.sshMultiplexing === false) {
+        this.#draining = true;
+        clearTimeout(this.#deadline);
+        this.#deadline = setTimeout(() => {
           stopChild(child);
           void this.#onClose(child.exitCode, child.signalCode);
-        } else if (this.#phase === "status" && !this.#closed && this.#deadline === undefined)
-          this.#resume();
+        }, drainAfterExitMs);
       }
       running.delete(child);
       removeSocket(control.path);
@@ -378,6 +381,7 @@ class SshRun implements Carrier {
     const status = parseStatus(scan.text);
     switch (status.kind) {
       case "ok":
+        if (this.#draining) return;
         this.#phase = "pipe";
         this.#endSignIn();
         this.#ready();
@@ -407,6 +411,7 @@ class SshRun implements Carrier {
 
   async #onClose(code: number | null, signal: NodeJS.Signals | null): Promise<void> {
     if (this.#phase === "pipe") {
+      clearTimeout(this.#deadline);
       this.#phase = "done";
       if (!this.#closed) this.#events.closed();
       return;
@@ -468,7 +473,7 @@ class SshRun implements Carrier {
   }
 
   write(bytes: Uint8Array): void {
-    if (this.#phase !== "pipe" || this.#closed) return;
+    if (this.#phase !== "pipe" || this.#closed || this.#draining) return;
     const stdin = this.#child?.stdin;
     if (stdin && !stdin.destroyed) stdin.write(bytes);
   }

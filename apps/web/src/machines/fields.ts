@@ -1,3 +1,7 @@
+import {
+  windowsIdentityPath,
+  windowsIdentityMessage,
+} from "../../../../packages/ssh-identity/windows";
 import type { EntryField, MachineEntryInput } from "./interface";
 
 // The desktop app's `checkEntry` has the same rules and messages.
@@ -19,8 +23,7 @@ export const messages = {
   user: "Use at most 32 letters, digits, dots, underscores and dashes, not starting with a dash.",
   port: "Use a port from 1 to 65535.",
   identityFile: "Use an absolute path or one starting with ~/, at most 1,024 bytes.",
-  windowsIdentity:
-    "Use a drive path such as C:\\Users\\me\\.ssh\\id_ed25519 or a path starting with ~\\ or ~/, at most 1,024 bytes.",
+  windowsIdentity: windowsIdentityMessage,
   tooMany: "At most 32 connections can be saved.",
 } as const;
 
@@ -109,7 +112,7 @@ const rules: Record<EntryField, (value: string, others: Others) => string | unde
     value === "" ||
     ((sshMultiplexing
       ? value.startsWith("/") || value.startsWith("~/")
-      : /^(?:[a-z]:|~)[\\/]/i.test(value)) &&
+      : windowsIdentityPath(value)) &&
       byteLength(value) <= maxIdentityFileBytes &&
       !controlCharacter.test(value))
       ? undefined

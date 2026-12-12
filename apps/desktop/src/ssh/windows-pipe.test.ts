@@ -44,7 +44,7 @@ test("missing helpers and other listen errors stop immediately", async () => {
   });
   const server = new AskpassServer();
   for (const program of ["relative.exe", "C:/file.cmd", helper]) {
-    const platform = platformFor("win32", { file: () => false, listen });
+    const platform = platformFor("win32", { file: () => program !== helper, listen });
     expect(await server.listen("", "", program, platform)).toBe(false);
   }
   expect(listen).not.toHaveBeenCalled();
@@ -205,6 +205,7 @@ test("the helper refuses invalid replies and expires without an answer", async (
     '{"answer":"a"}\nextra',
     "x".repeat(4096),
     JSON.stringify({ answer: "é".repeat(512) }) + "\n",
+    JSON.stringify({ answer: "x".repeat(1023) }) + "\n",
     undefined,
   ]) {
     const [client, peer] = duplexPair();
@@ -250,7 +251,14 @@ test("the encoded request and reply include their final line ends", async () => 
   expect(prompt().text).toBe(text);
   const answer = "\x01".repeat(612) + "a".repeat(410);
   expect(Buffer.byteLength(JSON.stringify({ answer }) + "\n")).toBe(4096);
-  for (const invalid of [answer + "b", answer.replace("a", "\x02"), "x\n", "x\r", "\0"]) {
+  for (const invalid of [
+    "x".repeat(1023),
+    answer + "b",
+    answer.replace("a", "\x02"),
+    "x\n",
+    "x\r",
+    "\0",
+  ]) {
     reply(invalid);
     expect(prompt().text).toBe(text);
   }
@@ -260,5 +268,40 @@ test("the encoded request and reply include their final line ends", async () => 
     expect(await request(invalid)).toBeUndefined();
   }
   expect(connect).toHaveBeenCalledOnce();
+  server.close();
+});
+
+test("only one helper argument is allowed", async () => {
+  const { env, server } = await fixture();
+  const connect = vi.fn(() => {
+    throw new Error("unexpected connection");
+  });
+  for (const args of [[], ["Password:", "extra"]])
+    expect(await ask(env, args, "win32", connect)).toBeUndefined();
+  expect(connect).not.toHaveBeenCalled();
+  server.close();
+});
+
+test("a non-UTF-8 request cannot ask a question", async () => {
+  const { attempt, page, server, listener } = await fixture();
+  const [client, peer] = duplexPair();
+  listener.emit("connection", peer);
+  const line = Buffer.from(JSON.stringify({ token: attempt.askpass.token, prompt: "!" }) + "\n");
+  line[line.indexOf(33)] = 255;
+  client.write(line);
+  await advance();
+  expect(page.show).not.toHaveBeenCalled();
+  expect(peer.destroyed).toBe(true);
+  client.destroy();
+  server.close();
+});
+
+test("a prompt shows direction controls as text", async () => {
+  const { request, prompt, reply, server } = await fixture();
+  const pending = request("name\u202efile\u2066:");
+  await advance();
+  expect(prompt().text).toBe("name[U+202E]file[U+2066]:");
+  reply("");
+  expect(await pending).toBe("");
   server.close();
 });

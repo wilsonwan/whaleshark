@@ -3,9 +3,12 @@ import { once } from "node:events";
 import { stat } from "node:fs/promises";
 import type { Server } from "node:net";
 import { win32, posix } from "node:path";
+import { windowsIdentityPath } from "../../../packages/ssh-identity/windows";
 import { pipePrefix } from "./ssh/askpass-protocol.ts";
+import { linuxChild, runLimited, type Spawn } from "./ssh/run-limited";
 
 interface Operations {
+  localDrives(signal: AbortSignal): ReadonlySet<string> | Promise<ReadonlySet<string>>;
   cwd: string;
   file(path: string): boolean | Promise<boolean>;
   listen(server: Server, path: string): Promise<void>;
@@ -14,10 +17,10 @@ interface Operations {
 export const linux = {
   sshMultiplexing: true,
   paths: posix,
-  identity: /^(?:~)?\//,
+  isIdentityPath: (path: string) => /^(?:~)?\//.test(path),
   directoryMode: 0o700,
   fileMode: 0o600,
-  child: { detached: true },
+  child: linuxChild,
 } as const;
 
 export function platformFor(os: NodeJS.Platform, operations: Partial<Operations> = {}) {
@@ -37,7 +40,7 @@ export function platformFor(os: NodeJS.Platform, operations: Partial<Operations>
   return {
     sshMultiplexing: false,
     paths: win32,
-    identity: /^(?:[a-z]:|~)[\\/]/i,
+    isIdentityPath: windowsIdentityPath,
     directoryMode: undefined,
     fileMode: undefined,
     async search<T>(
@@ -46,6 +49,7 @@ export function platformFor(os: NodeJS.Platform, operations: Partial<Operations>
       timeoutMs: number,
       quit: AbortSignal | undefined,
       probe: (path: string, signal: AbortSignal) => Promise<T | undefined>,
+      spawn?: Spawn,
     ): Promise<T | undefined> {
       const controller = new AbortController();
       const signal = quit ? AbortSignal.any([controller.signal, quit]) : controller.signal;
@@ -55,7 +59,14 @@ export function platformFor(os: NodeJS.Platform, operations: Partial<Operations>
       );
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
-        for (const path of windowsCandidates(env, name, operations.cwd ?? process.cwd())) {
+        const drives = await Promise.race([
+          operations.localDrives
+            ? operations.localDrives(signal)
+            : localDriveLetters(this, env, signal, timeoutMs, spawn),
+          timeout,
+        ]);
+        if (!drives || signal.aborted) return;
+        for (const path of windowsCandidates(env, name, operations.cwd ?? process.cwd(), drives)) {
           const found = await Promise.race([file(path), timeout]);
           if (signal.aborted) return;
           if (!found) continue;
@@ -85,12 +96,45 @@ export function platformFor(os: NodeJS.Platform, operations: Partial<Operations>
 
 export type Platform = ReturnType<typeof platformFor>;
 
-function windowsCandidates(env: NodeJS.ProcessEnv, name: "ssh" | "tailscale", cwd: string) {
-  function value(name: string) {
-    const key = Object.keys(env).find((key) => key.toLowerCase() === name);
-    const text = key && env[key];
-    return text && text.length <= 32767 ? text : "";
+function value(env: NodeJS.ProcessEnv, name: string) {
+  const key = Object.keys(env).find((key) => key.toLowerCase() === name);
+  const text = key && env[key];
+  return text && text.length <= 32767 ? text : "";
+}
+
+async function localDriveLetters(
+  platform: Platform,
+  env: NodeJS.ProcessEnv,
+  signal: AbortSignal,
+  timeoutMs: number,
+  spawn?: Spawn,
+) {
+  const root = value(env, "systemroot") || value(env, "windir");
+  if (!/^[a-z]:[\\/]/i.test(root) || /[\p{Cc}"<>|*?:]/u.test(root.slice(2))) return;
+  const program = win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const query =
+    "foreach ($d in [IO.DriveInfo]::GetDrives()) { [Console]::WriteLine($d.Name[0].ToString() + ' ' + $d.DriveType) }";
+  const run = await runLimited(
+    program,
+    ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", query],
+    { env, platform, signal, spawn, timeoutMs, maxBytes: 1024, requireCompleteOutput: true },
+  );
+  if (run.kind !== "done" || run.exitCode !== 0) return;
+  const drives = new Set<string>();
+  for (const line of run.output.trimEnd().split(/\r?\n/)) {
+    const item = /^([A-Z]) (Fixed|Removable|CDRom|Ram|Network|NoRootDirectory|Unknown)$/.exec(line);
+    if (!item) return;
+    if (["Fixed", "Removable", "CDRom", "Ram"].includes(item[2])) drives.add(item[1]);
   }
+  return drives;
+}
+
+function windowsCandidates(
+  env: NodeJS.ProcessEnv,
+  name: "ssh" | "tailscale",
+  cwd: string,
+  drives: ReadonlySet<string>,
+) {
   const paths = new Map<string, string>();
   const fold = (path: string) =>
     win32
@@ -100,6 +144,7 @@ function windowsCandidates(env: NodeJS.ProcessEnv, name: "ssh" | "tailscale", cw
   const current = fold(cwd);
   function add(root: string, ...parts: string[]) {
     if (!/^[a-z]:[\\/]/i.test(root) || /[\p{Cc}"<>|*?:]/u.test(root.slice(2))) return;
+    if (!drives.has(root[0].toUpperCase())) return;
     if (root.split(/[\\/]/).some((part) => part !== "." && part !== ".." && /[. ]$/.test(part)))
       return;
     const folder = win32.join(root, ...parts);
@@ -109,10 +154,10 @@ function windowsCandidates(env: NodeJS.ProcessEnv, name: "ssh" | "tailscale", cw
     if (!paths.has(key)) paths.set(key, path);
   }
   if (name === "ssh") {
-    add(value("systemroot"), "System32", "OpenSSH");
-    add(value("programfiles"), "OpenSSH");
+    add(value(env, "systemroot"), "System32", "OpenSSH");
+    add(value(env, "programfiles"), "OpenSSH");
   }
-  for (const entry of value("path").split(";")) {
+  for (const entry of value(env, "path").split(";")) {
     if (paths.size === 64) break;
     add(entry);
   }

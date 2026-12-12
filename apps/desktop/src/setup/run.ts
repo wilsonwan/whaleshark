@@ -42,7 +42,12 @@ export interface Run {
   progress(step: Step): void;
   guard?(): void;
 }
-export type RemoteRun = Run & { script: string; kind: AttemptKind; liveOnly?: boolean };
+export type RemoteRun = Run & {
+  script: string;
+  kind: AttemptKind;
+  signInSignal?: AbortSignal;
+  liveOnly?: boolean;
+};
 export interface Local {
   home: string;
   env: NodeJS.ProcessEnv;
@@ -154,7 +159,13 @@ export class Output {
 }
 
 export type Result = { output: Output; code: number };
-type Remote = { deps: SshCarrierDeps; person: boolean; socket?: string; script: string };
+type Remote = {
+  deps: SshCarrierDeps;
+  person: boolean;
+  signInSignal?: AbortSignal;
+  socket?: string;
+  script: string;
+};
 
 function collect(
   run: Run,
@@ -177,6 +188,7 @@ function collect(
     function end() {
       const attempt = signIn;
       signIn = undefined;
+      remote?.signInSignal?.removeEventListener("abort", abort);
       attempt?.end();
     }
     function stop(message: string) {
@@ -202,6 +214,7 @@ function collect(
       } else if (!paused && timer === undefined) resume();
     }
     if (remote?.person) {
+      if (remote.signInSignal?.aborted) throw new SetupError("Setup was cancelled.");
       signIn = remote.deps.prompts?.begin(remote.deps.entry(), pause, stop);
       if (!signIn) throw new SetupError("Whaleshark could not prepare the SSH prompts.");
     }
@@ -214,9 +227,9 @@ function collect(
       throw error;
     }
     trackSetup(child, remote?.socket);
-    run.progress(output.step);
     resume();
     run.signal.addEventListener("abort", abort, { once: true });
+    if (signIn) remote?.signInSignal?.addEventListener("abort", abort, { once: true });
     function read(chunk: Buffer, error: boolean) {
       if (failure || settled) return;
       try {
@@ -291,7 +304,8 @@ function collect(
         return reject(new SetupError(`${output.step} was interrupted. The result is unknown.`));
       resolve({ code, output });
     }
-    if (remote) child.stdin?.end(prefix + remote.script + "\n");
+    run.progress(output.step);
+    if (remote && !failure) child.stdin?.end(prefix + remote.script + "\n");
   });
 }
 
@@ -331,7 +345,13 @@ export async function runRemote(deps: SshCarrierDeps, live: boolean, run: Remote
         throw new SetupError("Could not start the setup command.");
       }
     },
-    { deps, person, socket: client ? undefined : control.path, script: run.script },
+    {
+      deps,
+      person,
+      signInSignal: run.signInSignal,
+      socket: client ? undefined : control.path,
+      script: run.script,
+    },
   );
 }
 

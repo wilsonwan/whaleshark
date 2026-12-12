@@ -1,6 +1,7 @@
-import { linux, type Platform } from "../platform";
+import type { Platform } from "../platform";
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 
+export const linuxChild = { detached: true } as const;
 export type Spawn = typeof nodeSpawn;
 
 export type LimitedRun =
@@ -31,7 +32,7 @@ export function runLimited(
     let child: ChildProcess;
     try {
       child = (options.spawn ?? nodeSpawn)(command, [...args], {
-        ...(options.platform ?? linux).child,
+        ...(options.platform?.child ?? linuxChild),
         stdio: ["ignore", "pipe", options.stdout ? "ignore" : "pipe"],
         env: options.env,
       });

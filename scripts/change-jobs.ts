@@ -63,6 +63,8 @@ function affectsWindows(path: string) {
     path.startsWith("apps/desktop/") ||
     /^apps\/web\/src\/(desktop|connection|machines|settings)\//.test(path) ||
     path === "apps/web/src/App.tsx" ||
+    path === "apps/web/package.json" ||
+    path === "apps/web/src/test/dom-setup.ts" ||
     path.startsWith("packages/") ||
     path.startsWith(".github/") ||
     /^(scripts|tests)\/.*(windows|askpass|desktop-setup|change-jobs|changed-paths|changes)/.test(

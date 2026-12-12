@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { platformFor } from "../platform";
-import { AskpassServer } from "../ssh/askpass-server";
+import { duplexPair } from "node:stream";
+import type { Server } from "node:net";
+import { ask } from "../ssh/askpass-client";
+import { AskpassServer, type Prompt } from "../ssh/askpass-server";
 import { FakeSocket } from "../fake-socket";
 import { ServerConnection } from "../server-connection";
 import { serverReleaseFileName } from "@whaleshark/server-release";
@@ -279,9 +282,12 @@ test("a page joining after a held event gets a new snapshot on the same connecti
 });
 
 async function remoteSetup(windows = false) {
+  let listener: Server;
   const platform = platformFor(windows ? "win32" : "linux", {
     file: () => true,
-    listen: async () => {},
+    listen: async (server) => {
+      listener = server;
+    },
   });
   const prompts = new AskpassServer();
   if (windows) {
@@ -347,7 +353,7 @@ async function remoteSetup(windows = false) {
   await reply();
   await finish(facts);
   expect((await probe).ok).toBe(true);
-  return { setup, spawned, remote, reply, finish, facts, deps, prompts };
+  return { setup, spawned, remote, reply, finish, facts, deps, prompts, listener: listener! };
 }
 test.each(["idle", "busy", "lost"] as const)(
   "the live setup client stages for the unchosen directory and handles %s",
@@ -703,6 +709,39 @@ test.each(["elapsed", "wake", "fresh"] as const)("Windows update sign-in for %s"
     });
   expect(f.registry.target(entry.id)?.connection.state.state).toBe("connected");
   expect(spawned[0]!.child.signals).toEqual([]);
+  spawned[0]!.child.end(0);
+  prompts.close();
+});
+
+test("disconnect dismisses a Windows setup question and ends its process before another probe", async () => {
+  const { setup, spawned, prompts, listener, finish, facts } = await remoteSetup(true);
+  const page = { show: vi.fn<(prompt: Prompt | null) => void>(), open: vi.fn() };
+  prompts.attach(page);
+  const probe = setup.invoke("probe", entry.id);
+  await advance();
+  const { child, options } = spawned.at(-1)!;
+  const answer = ask(options.env!, ["Password:"], "win32", () => {
+    const [client, peer] = duplexPair();
+    listener.emit("connection", peer);
+    return client;
+  });
+  await advance();
+  const shown = page.show.mock.calls.at(-1)![0]!;
+  expect(shown.kind).toBe("password");
+  const old = f.registry.target(entry.id)!.signInSignal;
+  f.registry.machines.disconnect(entry.id);
+  prompts.respond(page, "answer", entry.id, shown.id, "late");
+  expect((await answer) === undefined).toBe(true);
+  expect(page.show).toHaveBeenLastCalledWith(null);
+  expect(child.signals).toEqual(["SIGKILL"]);
+  expect(await probe).toMatchObject({ ok: false, message: "Setup was cancelled." });
+  expect(old.aborted).toBe(true);
+  expect(f.registry.target(entry.id)!.signInSignal.aborted).toBe(false);
+  f.registry.machines.connect(entry.id);
+  const again = setup.invoke("probe", entry.id);
+  await advance();
+  await finish(facts);
+  expect((await again).ok).toBe(true);
   spawned[0]!.child.end(0);
   prompts.close();
 });

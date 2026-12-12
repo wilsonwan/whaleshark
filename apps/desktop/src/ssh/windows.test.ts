@@ -1,11 +1,20 @@
-import { tailnetHint } from "./tailnet";
+import {
+  spawn as spawnNode,
+  type ChildProcess,
+  type ChildProcessWithoutNullStreams,
+} from "node:child_process";
+import { once } from "node:events";
 import { writeFileSync } from "node:fs";
+import { encodeMessage, preamble, protocolMajor } from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { platformFor } from "../platform";
+import { sshCarrier } from "./carrier";
 import { checkEntry } from "./entry";
 import { sshArguments, sshEnvironment, remoteCommand } from "./command";
 import { sshLinks } from "./link";
 import { OpenSshGate } from "./openssh";
+import type { Spawn } from "./run-limited";
+import { tailnetHint } from "./tailnet";
 import { MachineStore, maxStoreBytes } from "./store";
 import { entry, fakeSpawn, temporaryFolder, type Spawned } from "./test-support";
 
@@ -24,6 +33,7 @@ const env = {
   Display: "old",
   Wayland_Display: "old",
 };
+const localDrives = () => new Set(["C", "D", "E"]);
 const advance = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 beforeEach(() => {
   vi.useFakeTimers();
@@ -52,7 +62,7 @@ function checkChild(call: Spawned, person = false) {
 function fixture(values: NodeJS.ProcessEnv = env, file = (path: string) => !!path) {
   const { spawn, spawned } = fakeSpawn();
   const exists = vi.fn(file);
-  const platform = platformFor("win32", { cwd: "c:\\here", file: exists });
+  const platform = platformFor("win32", { localDrives, cwd: "c:\\here", file: exists });
   const gate = new OpenSshGate(values, spawn, platform);
   async function version(line: string, code = 0) {
     await advance();
@@ -107,21 +117,25 @@ test("the environment bound counts UTF-16 units", async () => {
   });
   expect(tooLong.exists).not.toHaveBeenCalled();
 });
-test.each(["OpenSSH_for_Windows_8.1", "OpenSSH_9.5", "bad\x07" + "é".repeat(140) + "\nsecond", ""])(
-  "unusable version %s gives bounded guidance",
-  async (line) => {
-    const { gate, version } = fixture({ SystemRoot: "C:/Windows" });
-    await version(line);
-    const cleaned = Array.from(line.replace("\x07", "?")).slice(0, 120).join("");
-    expect(await gate.current()).toEqual({
-      ok: false,
-      message:
-        "Whaleshark needs OpenSSH 8.4 or newer. This computer has " +
-        (cleaned || "no version to report") +
-        ". Install a newer OpenSSH for Windows, then press Try again.",
-    });
-  },
-);
+test.each([
+  "OpenSSH_for_Windows_8.3p1",
+  "junk OpenSSH_for_Windows_9.5p1",
+  "OpenSSH_for_Windows_8.1",
+  "OpenSSH_9.5",
+  "bad\x07" + "é".repeat(140) + "\nsecond",
+  "",
+])("unusable version %s gives bounded guidance", async (line) => {
+  const { gate, version } = fixture({ SystemRoot: "C:/Windows" });
+  await version(line);
+  const cleaned = Array.from(line.replace("\x07", "?")).slice(0, 120).join("");
+  expect(await gate.current()).toEqual({
+    ok: false,
+    message:
+      "Whaleshark needs OpenSSH 8.4 or newer. This computer has " +
+      (cleaned || "no version to report") +
+      ". Install a newer OpenSSH for Windows, then press Try again.",
+  });
+});
 test("the first hung child cannot consume another five seconds per candidate", async () => {
   const { gate, spawned, version } = fixture();
   await advance(2500);
@@ -172,6 +186,7 @@ test("version output is limited to 1024 bytes across both streams", async () => 
 test("both config queries and the link reuse the gate, and Tailscale only comes from safe PATH entries", async () => {
   const { spawn, spawned } = fakeSpawn();
   const platform = platformFor("win32", {
+    localDrives,
     cwd: "c:/here",
     file: (path) => path === fallback || path === "E:\\bin\\tailscale.exe",
   });
@@ -249,6 +264,10 @@ test("Windows identities round-trip, and only a leading tilde expands", async ({
   const home = "D:\\Users\\Test User";
   for (const identityFile of [
     "C:/my key",
+    "C:/com10.key",
+    "C:/CONSOLE",
+    "~/null",
+    "~/LPT1x",
     "c:\\my key",
     "~/some key",
     "~\\some key",
@@ -257,7 +276,9 @@ test("Windows identities round-trip, and only a leading tilde expands", async ({
     const machine = { ...entry, identityFile };
     store.write({ machines: [machine] });
     expect(store.read()).toEqual({ problem: false, data: { machines: [machine] } });
-    const identity = identityFile.startsWith("~") ? home + "\\some key" : identityFile;
+    const identity = identityFile.startsWith("~")
+      ? home + "\\" + identityFile.slice(2)
+      : identityFile;
     const result = sshArguments(machine, undefined, { platform, home });
     if (!result.ok) throw new Error(result.message);
     expect(result.args.slice(-5)).toEqual(["-i", identity, "--", entry.host, remoteCommand]);
@@ -284,7 +305,10 @@ test("Windows identities round-trip, and only a leading tilde expands", async ({
 });
 test("a stalled file probe times out before a child starts", async () => {
   const { spawn, spawned } = fakeSpawn();
-  const platform = platformFor("win32", { file: () => new Promise<boolean>(() => {}) });
+  const platform = platformFor("win32", {
+    localDrives,
+    file: () => new Promise<boolean>(() => {}),
+  });
   const gate = new OpenSshGate(env, spawn, platform);
   await advance(5000);
   expect(await gate.current()).toMatchObject({
@@ -297,7 +321,7 @@ test.each(["version", "description"] as const)(
   "quit ends an outstanding %s query by handle",
   async (stage) => {
     const { spawn, spawned } = fakeSpawn();
-    const platform = platformFor("win32", { file: () => true });
+    const platform = platformFor("win32", { localDrives, file: () => true });
     const links = sshLinks({
       app: { name: "app", version: "1.0.0" },
       env,
@@ -322,7 +346,7 @@ test.each(["missing", "timeout", "overflow"])(
   "optional Tailscale status is bounded when %s",
   async (mode) => {
     const { spawn, spawned } = fakeSpawn();
-    const platform = platformFor("win32", { file: () => mode !== "missing" });
+    const platform = platformFor("win32", { localDrives, file: () => mode !== "missing" });
     const hint = tailnetHint({ host: "box.ts.net" }, { env, platform, spawn });
     await advance();
     if (mode === "missing") expect(spawned).toHaveLength(0);
@@ -342,3 +366,210 @@ test.each(["missing", "timeout", "overflow"])(
     expect(await hint).toContain("is a Tailscale address");
   },
 );
+
+test("discovery checks only local drives before looking for either executable", async () => {
+  const { spawn, spawned } = fakeSpawn();
+  const file = vi.fn(() => true);
+  const classified = vi.fn(() => new Set(["E"]));
+  const platform = platformFor("win32", { cwd: "C:/here", file, localDrives: classified });
+  const gate = new OpenSshGate(env, spawn, platform);
+  await advance();
+  expect(file.mock.calls.flat()).toEqual(["E:\\bin\\ssh.exe"]);
+  spawned[0]!.child.err("OpenSSH_for_Windows_9.5p1");
+  spawned[0]!.child.end(0);
+  expect(await gate.current()).toEqual({ ok: true, program: "E:\\bin\\ssh.exe" });
+  const status = tailnetHint({ host: "box.ts.net" }, { env, spawn, platform });
+  await advance();
+  expect(file.mock.calls.flat()).toEqual(["E:\\bin\\ssh.exe", "E:\\bin\\tailscale.exe"]);
+  spawned[1]!.child.end(0);
+  await status;
+  classified.mockReturnValue(new Set());
+  const retry = gate.refresh();
+  await advance(5000);
+  expect(await retry).toMatchObject({ ok: false });
+  expect(file).toHaveBeenCalledTimes(2);
+});
+
+test.each([
+  "C:\\NUL",
+  "C:/keys/COM1.key",
+  "~\\CON",
+  "D:/aux.txt",
+  "~/lpt².bin",
+  "c:/PRN /id",
+  "~/com³",
+  "C:/keys/conout$.txt",
+])("device %s is refused when saving, loading and launching", async (identityFile) => {
+  const { path, remove } = await temporaryFolder();
+  try {
+    const store = new MachineStore(path, Date.now, platform);
+    const bad = { ...entry, identityFile };
+    writeFileSync(store.path, JSON.stringify({ machines: [bad] }));
+    expect.soft(store.read().problem).toBe(true);
+    expect.soft(checkEntry(bad, [], undefined, platform)).toMatchObject({ field: "identityFile" });
+    expect.soft(sshArguments(bad, undefined, { platform }).ok).toBe(false);
+  } finally {
+    await remove();
+  }
+});
+
+test.each(["status", "hello"])(
+  "a late %s cannot connect after exit and held pipes cannot block retry",
+  async (order) => {
+    const { spawn, spawned } = fakeSpawn();
+    const platform = platformFor("win32", { file: () => true, localDrives: () => new Set(["C"]) });
+    const links = sshLinks({
+      app: { name: "test", version: "1.0.0" },
+      env,
+      platform,
+      spawn,
+      log: vi.fn(),
+      random: () => 0,
+    });
+    const connection = links.connect({ id: entry.id, socket: "test", entry: () => entry });
+    const states: string[] = [];
+    connection.onStateChange((s) => states.push(s.state));
+    connection.start();
+    await advance();
+    spawned[0]!.child.err("OpenSSH_for_Windows_9.5p1");
+    spawned[0]!.child.end(0);
+    await advance();
+    const child = spawned[1]!.child;
+    const status = "WHALESHARK-ATTACH 1 ok\n";
+    if (order === "hello") child.out(status);
+    child.exitCode = 255;
+    child.emit("exit", 255, null);
+    if (order === "status") child.out(status);
+    child.out(
+      preamble,
+      encodeMessage({
+        type: "hello",
+        protocol: protocolMajor,
+        features: [],
+        app: { name: "server", version: "1.0.0" },
+      }),
+    );
+    await advance(4000);
+    expect(states).not.toContain("connected");
+    expect(spawned).toHaveLength(3);
+    expect(child.stdin.destroyed).toBe(true);
+    connection.close();
+    links.close();
+  },
+);
+
+test("Windows delivers buffered bytes from a real child before closing the link", async ({
+  onTestFinished,
+}) => {
+  const { path, remove } = await temporaryFolder();
+  let child!: ChildProcessWithoutNullStreams;
+  const platform = platformFor("win32");
+  let done!: Promise<unknown>;
+  const start = ((): ChildProcess => {
+    child = spawnNode(
+      process.execPath,
+      [
+        "-e",
+        String.raw`process.stdout.write("WHALESHARK-ATTACH 1 ok\n");process.stdin.once("data",()=>{process.stdout.end(Buffer.from([0,1,2,255]));process.stdin.destroy()})`,
+      ],
+      {
+        ...platform.child,
+        cwd: path,
+        env: {
+          SystemRoot: process.env.SystemRoot,
+          HOME: path,
+          USERPROFILE: path,
+          TEMP: path,
+          TMP: path,
+        },
+      },
+    );
+    done = once(child, "close");
+    child.once("exit", () => queueMicrotask(() => child.stdout.resume()));
+    return child;
+  }) as Spawn;
+  const open = sshCarrier({
+    platform,
+    entry: () => entry,
+    spawn: start,
+    env: {},
+    openssh: async () => ({ ok: true, program: system }),
+    control: () => {
+      throw new Error();
+    },
+    log: vi.fn(),
+    hint: async () => undefined,
+  });
+  const data: Buffer[] = [];
+  const closed = vi.fn();
+  const link = open({
+    connected() {
+      child.stdout.pause();
+      child.stdin.end("send");
+    },
+    failed: vi.fn(),
+    data: (bytes) => data.push(Buffer.from(bytes)),
+    closed,
+  });
+  onTestFinished(async () => {
+    link.close();
+    await remove();
+  });
+  await advance();
+  await done;
+  expect(Buffer.concat(data)).toEqual(Buffer.from([0, 1, 2, 255]));
+  expect(closed).toHaveBeenCalledOnce();
+});
+
+test.each(["types", "timeout", "missing", "unreadable", "overflow", "error"])(
+  "drive discovery handles %s within the search budget",
+  async (mode) => {
+    const { spawn, spawned } = fakeSpawn();
+    const file = vi.fn(() => false);
+    const platform = platformFor("win32", { file, cwd: "C:/here" });
+    const gate = new OpenSshGate(env, spawn, platform);
+    await advance();
+    const query = spawned[0]!;
+    checkChild(query);
+    expect(query.command).toBe("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+    expect(query.args.slice(0, -1)).toEqual([
+      "-NoLogo",
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+    ]);
+    expect(query.args.at(-1)).toContain("DriveInfo");
+    const child = query.child;
+    if (mode === "timeout") await advance(5000);
+    else if (mode === "missing")
+      child.emit("error", Object.assign(new Error(), { code: "ENOENT" }));
+    else {
+      child.out(
+        mode === "unreadable"
+          ? "C Fixed\nE bad\n"
+          : mode === "overflow"
+            ? "C Fixed\n" + " ".repeat(1024)
+            : "C Network\r\nD Unknown\r\nE Fixed\r\n",
+      );
+      child.end(mode === "error" ? 1 : 0);
+    }
+    expect(await gate.current()).toMatchObject({ ok: false });
+    expect(file.mock.calls.flat()).toEqual(mode === "types" ? ["E:\\bin\\ssh.exe"] : []);
+    if (mode === "timeout" || mode === "overflow") expect(child.signals).toEqual(["SIGKILL"]);
+    expect(spawned).toHaveLength(1);
+  },
+);
+
+test.each([
+  {},
+  { SystemRoot: "relative" },
+  { SystemRoot: "\\\\machine\\folder" },
+  { SystemRoot: "C:/invalid?" },
+])("drive classification needs an absolute system directory in %j", async (roots) => {
+  const { spawn, spawned } = fakeSpawn();
+  const file = vi.fn(() => true);
+  const gate = new OpenSshGate({ ...roots, Path: "D:/bin" }, spawn, platformFor("win32", { file }));
+  expect(await gate.current()).toMatchObject({ ok: false });
+  expect(spawned).toHaveLength(0);
+  expect(file).not.toHaveBeenCalled();
+});

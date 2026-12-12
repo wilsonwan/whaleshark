@@ -29,7 +29,7 @@ test("web styling runs lint and build", () => {
   expect(jobsForPaths(["apps/web/src/style.css"])).toEqual({ ...all, windows: false, test: false });
 });
 test("the server and the shared packages run the bundle job", () => {
-  expect(jobsForPaths(["apps/server/src/main.ts"]).bundle).toBe(true);
+  expect(jobsForPaths(["apps/server/src/main.ts"])).toEqual({ ...all, windows: false });
   expect(jobsForPaths(["apps/server/node-runtime.json"]).bundle).toBe(true);
   expect(jobsForPaths(["packages/protocol/src/index.ts"]).bundle).toBe(true);
   expect(jobsForPaths(["scripts/bundle-server.ts"]).bundle).toBe(true);
@@ -114,6 +114,8 @@ test.each(["scripts/dev-server.ts", "apps/web/src/App.tsx", "packages/protocol/p
 
 test.each([
   "apps/web/src/desktop/bridge.ts",
+  "apps/web/src/test/dom-setup.ts",
+  "apps/web/package.json",
   "apps/web/src/connection/state.ts",
   "apps/web/src/machines/fields.ts",
   "apps/web/src/settings/Connections.tsx",
@@ -151,4 +153,21 @@ test("gate depends on every job, including Windows", () => {
       .split(", ")
       .sort(),
   ).toEqual(jobs.sort());
+});
+
+test("Windows uses the path decision and the read-only pull request workflow", () => {
+  const workflow = readFileSync(".github/workflows/check.yml", "utf8").replaceAll("\r\n", "\n");
+  expect(workflow.split("concurrency:")[0]).toBe(
+    "name: check\non:\n  pull_request:\n  push:\n    branches: [main]\npermissions:\n  contents: read\n",
+  );
+  expect(workflow.match(/^\s*permissions:/gm)).toHaveLength(1);
+  expect(workflow).toContain("      windows: ${{ steps.paths.outputs.windows }}");
+  const job = workflow.split("\n  windows:\n")[1]!.split(/\n  [\w-]+:/)[0];
+  expect(job).toContain(
+    "    needs: changes\n    if: needs.changes.outputs.windows == 'true'\n    runs-on: windows-latest\n    timeout-minutes: 15",
+  );
+  expect(job).toContain(
+    "persist-credentials: false\n      - uses: ./.github/actions/install\n      - run: pnpm test:windows",
+  );
+  expect(workflow.split("\n  gate:\n")[1]).toContain("    if: always()\n");
 });

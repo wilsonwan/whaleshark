@@ -1,3 +1,4 @@
+import { windowsIdentityMessage } from "../../../../packages/ssh-identity/windows";
 import { randomBytes } from "node:crypto";
 import { linux, type Platform } from "../platform";
 import { isIPv6 } from "node:net";
@@ -40,8 +41,7 @@ export const messages = {
   user: "Use at most 32 letters, digits, dots, underscores and dashes, not starting with a dash.",
   port: "Use a port from 1 to 65535.",
   identityFile: "Use an absolute path or one starting with ~/, at most 1,024 bytes.",
-  windowsIdentity:
-    "Use a drive path such as C:\\Users\\me\\.ssh\\id_ed25519 or a path starting with ~\\ or ~/, at most 1,024 bytes.",
+  windowsIdentity: windowsIdentityMessage,
   tooMany: "At most 32 connections can be saved.",
   notAnEntry: "The connection is not valid.",
 } as const;
@@ -115,7 +115,7 @@ export function checkEntry(
       typeof identityFile !== "string" ||
       Buffer.byteLength(identityFile) > maxIdentityFileBytes ||
       controlCharacter.test(identityFile) ||
-      !platform.identity.test(identityFile)
+      !platform.isIdentityPath(identityFile)
     ) {
       return {
         ok: false,

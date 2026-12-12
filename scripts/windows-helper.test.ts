@@ -21,6 +21,12 @@ test("the helper build changes only a PE console subsystem", ({ onTestFinished }
   image.write("PE", 128);
   reject();
   image.writeUInt16LE(3, 220);
+  image.write("NZ");
+  reject();
+  image.write("MZ");
+  image.write("PX", 128);
+  reject();
+  image.write("PE", 128);
   writeFileSync(path, image);
   useWindowlessSubsystem(path);
   image.writeUInt16LE(2, 220);

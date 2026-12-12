@@ -96,7 +96,7 @@ async function checkWindows(
   let result: OpenSshCheck = { ok: false, message: windowsMissingMessage };
 
   const found = await platform.search(
-    env,
+    clean,
     "ssh",
     opensshTimeoutMs,
     quit,
@@ -116,6 +116,7 @@ async function checkWindows(
         return program;
       result = incompatible(output, platform);
     },
+    spawn,
   );
   return found ? { ok: true, program: found } : result;
 }
