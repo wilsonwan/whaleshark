@@ -5,14 +5,28 @@ import { openCodeModelId } from "./opencode-models.ts";
 import type { Fields } from "./opencode-tools.ts";
 
 const count = z.int().nonnegative();
-const tokens = z.object({
+export const openCodeTokens = z.object({
   input: count,
   output: count,
   reasoning: count.optional(),
   cache: z.object({ read: count, write: count }),
 });
 const maxCost = 1_000_000_000_000;
-type Message = { model: string | null; figures?: Usage<number> };
+type Source = "history" | "live" | "buffered";
+type Order = { source: Source; seq?: number; at?: number };
+type Message = { model: string | null; figures?: Usage<number>; order?: Order };
+
+function stamp(value: unknown) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+function older(next: Order, previous: Order) {
+  if (next.seq !== undefined && previous.seq !== undefined && next.seq !== previous.seq)
+    return next.seq < previous.seq;
+  if (next.at !== undefined && previous.at !== undefined && next.at !== previous.at)
+    return next.at < previous.at;
+  return next.source === "buffered" && previous.source === "history" && previous.at !== undefined;
+}
 
 function sum(a: number | null, b: number | null) {
   return a === null || b === null ? null : a + b;
@@ -26,19 +40,25 @@ export class OpenCodeUsage {
     this.#sink = sink;
   }
 
-  record(id: string, data: Fields) {
+  record(id: string, data: Fields, source: Source, seq: unknown, at: unknown) {
     let message = this.#messages.get(id);
     if (!message) {
       if (this.#messages.size >= 1000) return this.#sink.drop("too many OpenCode usage messages");
       message = { model: null };
       this.#messages.set(id, message);
     }
-    if (data.model !== undefined) {
+    const order = { source, seq: stamp(seq), at: stamp(at) };
+    const stale = message.order && older(order, message.order);
+    if (data.model !== undefined && (!stale || message.model === null)) {
       message.model = openCodeModelId(data.model) ?? null;
       if (!message.model) this.#sink.drop("an invalid OpenCode usage model");
     }
-    if (data.tokens === undefined && data.cost === undefined) return;
-    const parsed = tokens.safeParse(data.tokens);
+    if (stale || (data.tokens === undefined && data.cost === undefined)) return;
+    const parsed = openCodeTokens.safeParse(
+      data.tokens === undefined
+        ? { input: 0, output: 0, cache: { read: 0, write: 0 } }
+        : data.tokens,
+    );
     if (!parsed.success) return this.#sink.drop("invalid OpenCode token counts");
     const { input, output, reasoning, cache } = parsed.data;
     // TokenUsage.Info counts reasoning separately from output.
@@ -54,6 +74,8 @@ export class OpenCodeUsage {
         cost = null;
       }
     }
+    if (data.tokens === undefined && cost === null) return;
+    message.order = order;
     message.figures = {
       input,
       output: total,

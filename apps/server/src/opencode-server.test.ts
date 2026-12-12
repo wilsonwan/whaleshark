@@ -1296,11 +1296,49 @@ test("usage reports only this session's assistant messages across restart and st
   expect(await turn(resumed, session, "usage replay")).toBe("done");
   expect((await resumed.client.call("usage.report", range)).totals).toMatchObject({
     turns: 2,
-    input: 50,
+    input: 61,
     output: 25,
     reportedCostMicros: 12,
   });
 });
+
+test.each([
+  { script: "usage idle", state: "error", input: 20, cost: 6 },
+  { script: "usage cost", state: "error", input: 0, cost: 250000 },
+])("$script keeps the last figures before settlement", async ({ script, state, input, cost }) => {
+  const { client, session } = await conversation();
+  expect(await turn(client, session, script)).toBe(state);
+  const report = await client.client.call("usage.report", {
+    by: "session",
+    agent: "opencode",
+    since: Date.now() - 86400000,
+    until: Date.now() + 1,
+  });
+  expect(report.rows).toMatchObject([
+    { session, input, reportedCostMicros: cost, priced: "reported" },
+  ]);
+});
+
+test.each(["compact-quota", "compact-quota-replay"])(
+  "manual compaction preserves a limit stop during %s",
+  async (script) => {
+    const { client, session } = await conversation();
+    expect(await turn(client, session, script)).toBe("done");
+    const from = client.events.length;
+    const start = Date.now();
+    await client.client.call("sessions.compact", { session });
+    await waitForState(client, session, "error", from);
+    const end = (await timeline(client, session)).findLast((item) => item.kind === "turn-end");
+    const { limitWait } = await entityData(client, "session", session);
+    expect(end).toMatchObject({
+      outcome: "failed",
+      error: "Usage limit reached.",
+      limit: { resetsAt: limitWait?.resetsAt },
+    });
+    expect(limitWait?.resetsAt).toBeGreaterThanOrEqual(start + 600_000);
+    expect(limitWait?.resetsAt).toBeLessThanOrEqual(Date.now() + 600_000);
+  },
+);
 
 test("a stopped turn keeps zero cost and a failed turn without cost stays unpriced", async () => {
   const { client, session } = await conversation();

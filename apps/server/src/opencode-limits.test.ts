@@ -143,6 +143,39 @@ test("the reader drops invalid and duplicate windows, caps the rest and keeps st
   cleaned();
 });
 
+test("the reader itself returns at most sixteen windows before caching", async () => {
+  const { adapter, env } = setup();
+  reply({
+    workspace: plan.workspace,
+    budgets: Array.from({ length: 17 }, (_, i) => ({ ...budget, id: String(i) })),
+  });
+  const result = await adapter.readLimits!({ env, signal: new AbortController().signal });
+  expect(result.windows).toHaveLength(16);
+  cleaned();
+});
+
+test("the reader waits for the process group to disappear before removing the folder", async () => {
+  const { adapter, env } = setup();
+  reply(plan);
+  const kill = process.kill.bind(process);
+  const folders: boolean[] = [];
+  const probe = vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
+    if (signal !== 0 || pid >= 0) return kill(pid, signal);
+    const [read] = reads();
+    if (pid !== -read.pid) return kill(pid, signal);
+    folders.push(existsSync(read.folder));
+    if (folders.length === 1) return true;
+    throw Object.assign(new Error(), { code: "ESRCH" });
+  });
+  try {
+    await adapter.readLimits!({ env, signal: new AbortController().signal });
+    expect(folders).toEqual([true, true]);
+    cleaned();
+  } finally {
+    probe.mockRestore();
+  }
+});
+
 test("a failed refresh keeps the last good windows", async () => {
   const { clock, cache } = setup();
   reply(plan);

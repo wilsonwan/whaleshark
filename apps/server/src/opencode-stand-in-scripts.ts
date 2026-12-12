@@ -55,11 +55,12 @@ export class OpenCodeScripts {
     await new Promise<void>((resolve) => stream.write(`data: ${line}\n\n`, () => resolve()));
   }
 
-  #send(type: string, data: Fields = {}) {
+  #send(type: string, data: Fields = {}, sequence?: number) {
     const seq = ++this.#seq;
     return this.#write(
       JSON.stringify({
         id: `evt_${seq}`,
+        durable: sequence === undefined ? undefined : { seq: sequence },
         created: Date.now(),
         type,
         data: { sessionID: this.#sessionID, ...data },
@@ -177,7 +178,7 @@ export class OpenCodeScripts {
     if (this.#continuing) {
       this.#continuing = false;
       if (this.script === "usage")
-        await this.#send("session.step.ended", { assistantMessageID: this.#message, ...usage });
+        await this.#send("session.step.ended", { assistantMessageID: this.#message, ...usage }, 5);
       else await this.#text("Last");
       await this.#send("session.execution.succeeded");
     }
@@ -298,6 +299,19 @@ export class OpenCodeScripts {
     await this.#send("session.execution.started");
     await this.#send("session.compaction.started", { reason, inputID: id });
     if (this.script === "compact-hold") return;
+    if (this.script === "compact-quota" || this.script === "compact-quota-replay") {
+      const error = {
+        type: "provider.quota",
+        message: "Usage limit reached.",
+        retryAfterMs: 600_000,
+      };
+      if (this.script === "compact-quota") return this.#send("session.execution.failed", { error });
+      this.#messages = [
+        { type: "idle", outcome: "failed", error, time: { created: Date.now() } },
+        { type: "compaction", id, status: "failed", reason, error },
+      ];
+      return this.stream?.end();
+    }
     if (this.script === "compact-replay") {
       this.#messages = [
         { type: "idle", outcome: "succeeded" },
@@ -414,18 +428,36 @@ export class OpenCodeScripts {
           await this.#send("session.step.ended", { ...step, cost: 0 });
           return this.#text("Working");
         }
-        if (arg === "fail") {
+        if (arg === "fail" || arg === "cost") {
           const error = { type: "provider", message: "No provider available." };
-          await this.#send("session.step.failed", { ...step, error, cost: undefined });
+          await this.#send("session.step.failed", {
+            assistantMessageID: this.#message,
+            error,
+            ...(arg === "cost" ? { cost: 0.25 } : { tokens: usage.tokens }),
+          });
           return this.#send("session.execution.failed", { error });
         }
-        await this.#send("session.step.ended", { ...step, cost: 1 });
-        await this.#send("session.step.ended", step);
+        await this.#send("session.step.ended", { ...step, cost: 1 }, 2);
+        await this.#send("session.step.ended", step, 3);
         const assistant = { type: "assistant", time, content: [], model, ...usage };
-        if (arg === "replay") {
+        if (arg === "replay" || arg === "idle") {
           this.#continuing = true;
           this.#messages = [
-            { ...assistant, id: this.#message },
+            ...(arg === "idle"
+              ? [
+                  {
+                    type: "idle",
+                    outcome: "failed",
+                    error: { type: "provider", message: "No provider available." },
+                  },
+                ]
+              : []),
+            {
+              ...assistant,
+              id: this.#message,
+              tokens: { ...usage.tokens, input: 21 },
+              durable: { seq: arg === "idle" ? 4 : 6 },
+            },
             { ...assistant, id: "msg_child", sessionID: "ses_child" },
             { ...assistant, id: "msg_recovered" },
             ...this.#messages,

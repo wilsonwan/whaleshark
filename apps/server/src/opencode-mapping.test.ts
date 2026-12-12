@@ -636,6 +636,89 @@ test("step figures replace recovered and live copies by message before the turn 
   expect(drops).toEqual([]);
 });
 
+test.each([
+  { seq: 4, created: 3, expected: 21 },
+  { seq: 6, created: 1, expected: 10 },
+  { seq: undefined, created: 1, expected: 21 },
+  { seq: undefined, created: 3, expected: 10 },
+  { seq: undefined, created: undefined, expected: 21 },
+])(
+  "buffered figures with sequence $seq and time $created count once",
+  ({ seq, created, expected }) => {
+    const { turn, send, events } = run();
+    turn.rebuild([{ ...snapshot([]), durable: { seq: 5 }, tokens: { ...tokens, input: 21 } }]);
+    turn.event(
+      "session.step.ended",
+      { ...message, tokens: { ...tokens, input: 10 } },
+      true,
+      seq,
+      created,
+    );
+    send("idle");
+    expect(events).toEqual([{ ...usage, input: expected, cost: null }, done]);
+  },
+);
+
+test("an unstamped step can finish incomplete history", () => {
+  const { turn, send, events } = run();
+  turn.rebuild([{ ...snapshot([], { created: 1 }), tokens: { ...tokens, input: 1 } }]);
+  turn.event("session.step.ended", { ...message, ...figures }, true);
+  send("idle");
+  expect(events).toEqual([usage, done]);
+});
+
+test("an older buffered step cannot change the recovered model or price", () => {
+  const { turn, send, events } = run();
+  turn.rebuild([{ ...snapshot([]), seq: 4, ...figures }]);
+  turn.event("session.step.started", { ...message, model: { ...model, id: "other" } }, true, 3, 4);
+  turn.event("session.step.failed", { ...message, cost: 1 }, true, -1, 1);
+  send("idle");
+  expect(events).toEqual([usage, done]);
+});
+
+test("an invalid price alone supplies no figures", () => {
+  const { send, events, drops } = run();
+  send("step.failed", { ...message, cost: -1 });
+  send("idle");
+  expect(events).toEqual([done]);
+  expect(drops).toEqual(["invalid OpenCode cost"]);
+});
+
+test("older history and late live steps cannot replace newer figures", () => {
+  const { turn, send, events } = run();
+  turn.event("session.step.ended", { ...message, ...figures }, false, 5, 3);
+  turn.rebuild([{ ...snapshot([]), seq: 4, tokens: { ...tokens, input: 21 } }]);
+  turn.event("session.step.failed", { ...message, tokens }, false, 3, 4);
+  send("idle");
+  expect(events).toEqual([usage, done]);
+});
+
+test("an assistant without token counts can still report its cost", () => {
+  const { turn, events, drops } = run();
+  turn.rebuild([{ ...snapshot([]), cost: 0.25 }, idle]);
+  expect(events).toEqual([
+    { ...usage, input: 0, output: 0, reasoning: null, cacheRead: 0, cacheWrite: 0, cost: 250000 },
+    done,
+  ]);
+  expect(drops).toEqual([]);
+});
+
+test("a second report after settlement has no messages left to count", () => {
+  const { turn, send, events } = run();
+  send("step.ended", { ...message, ...figures });
+  send("idle");
+  turn.usage.report();
+  expect(events).toEqual([{ ...usage, model: null }, done]);
+});
+
+test("one message cannot overflow the output count or exceed the price cap", () => {
+  const { send, drops } = run();
+  send("step.ended", { ...message, tokens: { ...tokens, output: Number.MAX_SAFE_INTEGER } });
+  expect(drops).toEqual(["invalid OpenCode output count"]);
+  send("step.ended", { ...message, tokens, cost: 1_000_000.000001 });
+  expect(drops).toEqual(["invalid OpenCode output count", "invalid OpenCode cost"]);
+});
+
 test("missing figures, unknown models, zero and incomplete costs remain distinct", () => {
   const { turn, send, events, drops } = run();
   send("step.failed", { ...message, error });

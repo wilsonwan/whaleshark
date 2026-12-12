@@ -175,7 +175,13 @@ export class OpenCodeTurn {
           return;
         case "session.step.started":
           this.#step = { id: messageID(data.assistantMessageID), model: modelName(data.model) };
-          this.usage.record(this.#step.id, { model: data.model });
+          this.usage.record(
+            this.#step.id,
+            { model: data.model },
+            buffered ? "buffered" : "live",
+            seq,
+            created,
+          );
           return;
         case "session.text.started":
         case "session.text.delta":
@@ -196,7 +202,13 @@ export class OpenCodeTurn {
         case "session.step.ended":
         case "session.step.failed":
           if (data.tokens !== undefined || data.cost !== undefined)
-            this.usage.record(messageID(data.assistantMessageID), data);
+            this.usage.record(
+              messageID(data.assistantMessageID),
+              data,
+              buffered ? "buffered" : "live",
+              seq,
+              created,
+            );
           return;
         case "session.step.streamed":
         case "session.step.first-token":
@@ -362,7 +374,13 @@ export class OpenCodeTurn {
         }
         if (message.type !== "assistant") continue;
         const messageId = messageID(message.id);
-        this.usage.record(messageId, message);
+        this.usage.record(
+          messageId,
+          message,
+          "history",
+          isObject(message.durable) ? message.durable.seq : message.seq,
+          isObject(message.time) ? message.time.completed : undefined,
+        );
         const model = modelName(message.model);
         const completed = typeof fields(message.time).completed === "number";
         if (!Array.isArray(message.content)) throw new Error("Invalid OpenCode message");

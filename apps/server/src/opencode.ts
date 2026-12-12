@@ -718,13 +718,13 @@ export class OpenCodeSession {
     }
   }
 
-  #flush(turn: Turn, recovery: Recovery): void {
+  #flush(turn: Turn, recovery: Recovery, replay: "steps" | "all" = "all"): void {
     this.#clock.clearTimeout(recovery.timer);
     if (turn.recovery !== recovery || this.#turn !== turn) return;
     turn.recovery = undefined;
     for (const text of recovery.buffered) {
       if (this.#turn !== turn) break;
-      this.#event(text, true);
+      this.#event(text, replay);
     }
   }
 
@@ -819,7 +819,12 @@ export class OpenCodeSession {
             )
           )
             this.#context(turn);
-          turn.mapping.rebuild(messages);
+          const last = messages.at(-1);
+          if (fields(last) && last.type === "idle" && recovery.buffered.length) {
+            turn.mapping.rebuild(messages.slice(0, -1));
+            this.#flush(turn, recovery, "steps");
+            turn.mapping.rebuild([last]);
+          } else turn.mapping.rebuild(messages);
           return;
         }
         messages.push(message);
@@ -857,7 +862,7 @@ export class OpenCodeSession {
     return false;
   }
 
-  #event(text: string, replay = false): void {
+  #event(text: string, replay?: "steps" | "all"): void {
     if (this.#closed) return;
     const { http } = this.#server;
     const value = http.parse(text);
@@ -908,6 +913,7 @@ export class OpenCodeSession {
     if (!fields(value) || typeof value.type !== "string" || !fields(value.data))
       return this.#open.drop("an invalid OpenCode event");
     const { type, data } = value;
+    if (replay === "steps" && !type.startsWith("session.step.")) return;
     this.#type = /^[a-z.-]{1,64}$/.test(type) ? type : "unknown";
     if (
       type === "server.connected" ||
@@ -1008,8 +1014,8 @@ export class OpenCodeSession {
     turn.mapping.event(
       type,
       data,
-      replay,
-      fields(value.durable) ? value.durable.seq : undefined,
+      replay !== undefined,
+      fields(value.durable) ? value.durable.seq : value.seq,
       value.created,
     );
   }
