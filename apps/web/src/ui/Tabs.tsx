@@ -1,5 +1,5 @@
 import { Tabs as BaseTabs } from "@base-ui/react/tabs";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { cx, disabledLook, inlineIcon } from "./classes";
 
 export interface TabItem<Value extends string> {
@@ -8,6 +8,8 @@ export interface TabItem<Value extends string> {
   icon?: ReactNode;
   disabled?: boolean;
   panel?: ReactNode;
+  name?: string;
+  after?: ReactNode;
 }
 
 export interface TabsProps<Value extends string> {
@@ -39,22 +41,25 @@ export function Tabs<Value extends string>({
     >
       <BaseTabs.List {...aria} className="flex max-w-full min-w-0 items-center gap-1">
         {tabs.map((tab) => (
-          <BaseTabs.Tab
-            key={tab.value}
-            value={tab.value}
-            disabled={tab.disabled}
-            className={cx(
-              "inline-flex h-7 max-w-60 min-w-0 items-center gap-1.5 rounded-md border border-transparent px-2.5",
-              "text-small font-medium whitespace-nowrap text-muted transition-colors select-none",
-              "not-data-disabled:hover:text-primary",
-              "data-active:border-line data-active:bg-active data-active:text-primary",
-              inlineIcon,
-              disabledLook,
-            )}
-          >
-            {tab.icon}
-            <span className="min-w-0 truncate">{tab.label}</span>
-          </BaseTabs.Tab>
+          <Fragment key={tab.value}>
+            <BaseTabs.Tab
+              aria-label={tab.name}
+              value={tab.value}
+              disabled={tab.disabled}
+              className={cx(
+                "inline-flex h-7 max-w-60 min-w-0 items-center gap-1.5 rounded-md border border-transparent px-2.5",
+                "text-small font-medium whitespace-nowrap text-muted transition-colors select-none",
+                "not-data-disabled:hover:text-primary",
+                "data-active:border-line data-active:bg-active data-active:text-primary",
+                inlineIcon,
+                disabledLook,
+              )}
+            >
+              {tab.icon}
+              <span className="min-w-0 truncate">{tab.label}</span>
+            </BaseTabs.Tab>
+            {tab.after}
+          </Fragment>
         ))}
       </BaseTabs.List>
       {tabs.map((tab) =>

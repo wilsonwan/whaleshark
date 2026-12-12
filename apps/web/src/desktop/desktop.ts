@@ -1,3 +1,4 @@
+import { readPages, type DesktopPages } from "../pages/desktop";
 import { parseVersion } from "@whaleshark/protocol";
 import { readMachines, type DesktopMachines } from "../machines/interface";
 import { readServer, type DesktopServer } from "./server";
@@ -28,6 +29,7 @@ export interface Desktop {
   /** Speaks to the chosen machine's server. */
   server?: DesktopServer;
   machines?: DesktopMachines;
+  pages?: DesktopPages;
   prompts?: DesktopPrompts;
 }
 
@@ -104,6 +106,7 @@ export function readDesktop(source: unknown): Desktop {
   const carriedServer =
     instance?.kind === "default" ? part(readVersion, "carriedServer") : undefined;
   const server = part((value) => readServer(value, !!carriedServer), "server");
+  const pages = part(readPages, "pages");
   const prompts = part(readPrompts, "prompts");
   const machines = part(readMachines, "machines");
   return {
@@ -112,6 +115,7 @@ export function readDesktop(source: unknown): Desktop {
     ...(carriedServer ? { carriedServer } : {}),
     ...(window ? { window } : {}),
     ...(server ? { server } : {}),
+    ...(pages ? { pages } : {}),
     ...(prompts ? { prompts } : {}),
     ...(machines ? { machines } : {}),
   };

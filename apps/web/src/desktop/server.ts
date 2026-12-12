@@ -373,7 +373,7 @@ export function readServer(value: unknown, canInstall = false): DesktopServer | 
       }
     },
     request: async (method, params, options) => {
-      if (!isMethodName(method)) return invalidOutcome;
+      if (method === "pages.read" || !isMethodName(method)) return invalidOutcome;
       try {
         const reply = await raw.request!(method, params, options, chosen);
         if (!fromChosen(reply)) return { outcome: "failure", reason: "connection_lost" };

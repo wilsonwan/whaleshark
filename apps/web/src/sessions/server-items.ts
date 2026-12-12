@@ -69,6 +69,14 @@ export function timelineItem(item: ServerItem): TimelineItem {
         : { ...compaction, status: item.status };
     }
     case "page":
+      return {
+        ...fields,
+        kind: "page",
+        page: item.page,
+        title: item.title,
+        size: item.size,
+        removed: item.removed,
+      };
     case "notice":
     case "unknown":
       return { ...fields, kind: "unknown" };

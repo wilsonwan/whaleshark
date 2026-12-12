@@ -1,4 +1,11 @@
-import { useEffect, useLayoutEffect, type ReactNode } from "react";
+import { X } from "lucide-react";
+import { plainText } from "../git/paths";
+import { PagePanel } from "../pages/PagePanel";
+import { usePageTabs } from "../pages/PageProvider";
+import type { PageTab } from "../pages/tabs";
+import { IconButton } from "../ui/IconButton";
+import { Revealed } from "../ui/Revealed";
+import { useSyncExternalStore, useEffect, useLayoutEffect, type ReactNode } from "react";
 import { GitView } from "../git/GitView";
 import { retireGitStore, setGitCommandSource } from "../git/holder";
 import { useGitSource } from "../git/source";
@@ -27,9 +34,15 @@ const toolsTabs: readonly ToolsTabEntry[] = [
   },
 ];
 
+const none: PageTab[] = [];
+const empty = () => none;
+const skip = () => () => {};
+
 export function ToolsPane({ session, shown }: { session: Session | null; shown: boolean }) {
   const source = useGitSource();
   const tab = useToolsTab();
+  const book = usePageTabs();
+  const pages = useSyncExternalStore(book?.subscribe ?? skip, book?.snapshot ?? empty, empty);
   const open = session !== null;
   useLayoutEffect(() => {
     setGitCommandSource(source);
@@ -43,15 +56,36 @@ export function ToolsPane({ session, shown }: { session: Session | null; shown: 
     label: entry.label,
     panel: shown ? entry.panel(session) : null,
   }));
+  if (book)
+    for (const page of pages) {
+      const title = plainText(page.title);
+      items.push({
+        value: page.value,
+        name: "Page: " + title,
+        label: (
+          <>
+            Page: <Revealed text={page.title} />
+          </>
+        ),
+        after: (
+          <IconButton label={"Close page " + title} icon={<X />} onClick={() => book.close(page)} />
+        ),
+        panel:
+          shown && tab === page.value ? (
+            <PagePanel key={page.value} book={book} tab={page} />
+          ) : null,
+      });
+    }
   return (
     <Tabs
       aria-label="Tool tabs"
       tabs={items}
-      value={tab}
+      value={items.some((t) => t.value === tab) ? tab : "git"}
       onValueChange={showToolsTab}
       className={[
         "min-h-0 flex-1 bg-canvas pt-2",
         "[&>[role=tablist]]:px-3",
+        pages.length ? "[&>[role=tablist]]:overflow-x-auto [&_[role=tab]]:shrink-0" : "",
         "[&>[role=tabpanel]]:flex [&>[role=tabpanel]]:min-h-0 [&>[role=tabpanel]]:flex-1 [&>[role=tabpanel]]:flex-col",
       ].join(" ")}
     />
