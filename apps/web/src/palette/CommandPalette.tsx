@@ -1,4 +1,8 @@
 import { Autocomplete } from "@base-ui/react/autocomplete";
+import { useFileMatches } from "../files/finder";
+import { openFile, viewerTarget } from "../files/context";
+import { plainText, splitPath } from "../git/paths";
+import { PathText } from "../git/PathText";
 import { Search } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { commandMatches, commands, runCommand, type Command } from "../commands/registry";
@@ -13,7 +17,10 @@ import { cx } from "../ui/classes";
 import { DialogFrame } from "../ui/Dialog";
 import { KeyHint } from "../ui/KeyHint";
 
-type PaletteItem = { kind: "command"; command: Command } | ({ kind: "session" } & SessionMatch);
+type PaletteItem =
+  | { kind: "file"; path: string }
+  | { kind: "command"; command: Command }
+  | ({ kind: "session" } & SessionMatch);
 
 interface PaletteGroup {
   value: string;
@@ -21,17 +28,17 @@ interface PaletteGroup {
 }
 
 function itemKey(item: PaletteItem) {
+  if (item.kind === "file") return "file:" + item.path;
   return item.kind === "command" ? `command:${item.command.id}` : `session:${item.session.id}`;
 }
 
 function itemText(item: PaletteItem) {
+  if (item.kind === "file") return item.path;
   return item.kind === "command" ? item.command.title : item.session.title || newSessionTitle;
 }
 
 function runFromPalette(command: Command) {
-  // A command that opens another layer closes the palette as it opens. Every other command
-  // runs and then the palette closes. A command no longer available does not run.
-  runCommand(command);
+  if (runCommand(command) && command.id === "files.go") return;
   closePalette({ focus: command.focusAfter });
 }
 
@@ -45,6 +52,19 @@ function Hint({ keys, children }: { keys: string; children: ReactNode }) {
 }
 
 function ItemContent({ item }: { item: PaletteItem }) {
+  if (item.kind === "file") {
+    const { name, folder } = splitPath(item.path);
+    return (
+      <>
+        <span className="truncate">
+          <PathText text={name} />
+        </span>
+        <span className="truncate text-muted">
+          <PathText text={folder || "/"} />
+        </span>
+      </>
+    );
+  }
   if (item.kind === "command") {
     return (
       <>
@@ -103,19 +123,24 @@ function useKeptHighlight(list: React.RefObject<HTMLDivElement | null>, query: s
 }
 
 export function CommandPalette() {
-  const { palette } = useOverlays();
+  const { palette, fileMode } = useOverlays();
   const source = useSource();
   const state = useSourceState();
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const list = useRef<HTMLDivElement>(null);
-  useArchivedSearch(source, palette, query);
+  useArchivedSearch(source, palette && !fileMode, query);
+  const files = useFileMatches(palette, fileMode, query);
+  useLayoutEffect(() => {
+    if (palette && fileMode) input.current?.focus();
+  }, [palette, fileMode]);
   const highlighted = useKeptHighlight(list, query);
   // The commands are taken when the palette opens, and kept while it closes.
-  const [openedFor, setOpenedFor] = useState(false);
+  const [openedFor, setOpenedFor] = useState("");
+  const mode = palette ? (fileMode ? "files" : "commands") : "";
   const [available, setAvailable] = useState<Command[]>([]);
-  if (palette !== openedFor) {
-    setOpenedFor(palette);
+  if (mode !== openedFor) {
+    setOpenedFor(mode);
     if (palette) {
       setAvailable(commands.filter((command) => command.available()));
       setQuery("");
@@ -123,7 +148,7 @@ export function CommandPalette() {
   }
   const groups: PaletteGroup[] = [];
   // Sessions show only while the field has text, above the commands.
-  const sessions = query.trim() ? matchingSessions(state, query, Date.now()) : [];
+  const sessions = !fileMode && query.trim() ? matchingSessions(state, query, Date.now()) : [];
   if (sessions.length > 0) {
     groups.push({
       value: "Sessions",
@@ -131,13 +156,23 @@ export function CommandPalette() {
     });
   }
   const matched = available.filter((command) => commandMatches(command, query));
-  if (matched.length > 0) {
+  if (!fileMode && matched.length > 0) {
     groups.push({
       value: "Commands",
       items: matched.map((command) => ({ kind: "command", command })),
     });
   }
+  if (files?.paths?.length)
+    groups.push({
+      value: "Files in this session's folder",
+      items: files.paths.map((path) => ({ kind: "file", path })),
+    });
   const choose = (item: PaletteItem) => {
+    if (item.kind === "file") {
+      openFile(item.path);
+      closePalette({ focus: viewerTarget });
+      return;
+    }
     if (item.kind === "command") {
       runFromPalette(item.command);
     } else {
@@ -177,17 +212,19 @@ export function CommandPalette() {
           <Search aria-hidden className="size-4 shrink-0 text-muted" strokeWidth={1.75} />
           <Autocomplete.Input
             ref={input}
-            aria-label="Search commands and sessions"
-            placeholder="Search"
+            aria-label={fileMode ? "Go to file" : "Search commands and sessions"}
+            placeholder={fileMode ? "Go to file" : "Search"}
             className="h-full min-w-0 flex-1 bg-transparent text-ui text-primary outline-none placeholder:text-subtle"
           />
           <KeyHint>Esc</KeyHint>
         </div>
         <div ref={list} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5">
-          <Autocomplete.Empty className="px-2.5 py-6 text-center text-muted empty:hidden">
-            No matches
-          </Autocomplete.Empty>
-          <Autocomplete.List>
+          {!files ? (
+            <Autocomplete.Empty className="px-2.5 py-6 text-center text-muted empty:hidden">
+              No matches
+            </Autocomplete.Empty>
+          ) : null}
+          <Autocomplete.List aria-label={fileMode ? "Files" : undefined}>
             {(group: PaletteGroup) => (
               <Autocomplete.Group key={group.value} items={group.items}>
                 <Autocomplete.GroupLabel className="px-2.5 pt-1.5 pb-1 text-micro text-subtle uppercase">
@@ -198,6 +235,7 @@ export function CommandPalette() {
                     <Autocomplete.Item
                       key={itemKey(item)}
                       data-key={itemKey(item)}
+                      aria-label={item.kind === "file" ? plainText(item.path) : undefined}
                       value={item}
                       onClick={() => choose(item)}
                       className="flex h-8 cursor-default items-center gap-3 rounded-md px-2.5 text-ui outline-none select-none data-highlighted:bg-hover"
@@ -209,6 +247,12 @@ export function CommandPalette() {
               </Autocomplete.Group>
             )}
           </Autocomplete.List>
+          {files ? (
+            <div role="status" className="px-2.5 text-small text-muted">
+              {files.message}
+              {files.incomplete ? <p>Not every file was searched.</p> : null}
+            </div>
+          ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-4 border-t border-line bg-surface px-3.5 py-2 text-small text-muted">
           <Hint keys="↑↓">Navigate</Hint>

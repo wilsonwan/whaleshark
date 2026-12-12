@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { updateLayout, withTools } from "../layout/layout";
 
-export type ToolsTab = "git" | `page:${string}`;
+export type ToolsTab = "git" | "files" | `page:${string}`;
 
 let current: ToolsTab = "git";
 const listeners = new Set<() => void>();
