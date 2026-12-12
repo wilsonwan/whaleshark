@@ -4,7 +4,7 @@ import { plainText } from "../git/paths";
 import { FolderDialog } from "../projects/AddProjectDialog";
 import { useConnection, useSource, useSourceState } from "../sessions/data";
 import { Button } from "../ui/Button";
-import { Input } from "../ui/Input";
+import { WorktreeInput } from "../worktrees/WorktreeInput";
 import { SettingsGroup, SettingsRow } from "./SettingsGroup";
 
 export function MachineWorktrees() {
@@ -87,9 +87,8 @@ function MachineFields() {
             : "Applies only to automatic branch names. Leave empty for no prefix."
         }
         control={(id) => (
-          <Input
+          <WorktreeInput
             aria-labelledby={id}
-            mono
             disabled={branchPrefix === undefined}
             readOnly={saving}
             value={editing ?? branchPrefix ?? ""}

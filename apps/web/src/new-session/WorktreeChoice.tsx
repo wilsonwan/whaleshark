@@ -1,11 +1,11 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { machineOf } from "../composer/drafts";
 import { plainText } from "../git/paths";
 import { useSource, useConnection } from "../sessions/data";
 import { startFailure } from "../sessions/worktree-actions";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
-import { Input } from "../ui/Input";
+import { WorktreeInput } from "../worktrees/WorktreeInput";
 import { BasePicker, BasesStatus, basesFailure, useBases } from "../worktrees/Bases";
 
 import { remember, useMemory, type WorktreeChoice } from "./memory";
@@ -14,13 +14,31 @@ export function useWorktreeChoice(project: string | null, starting: boolean) {
   const source = useSource();
   const connection = useConnection();
   const machine = machineOf(connection);
-  const { bases, failure, reload } = useBases(project, true);
+  const { bases, failure, reload } = useBases(project, "new-session");
   const { choice: stored } = useMemory();
   const choice =
     stored?.source === source && stored.project === project && stored.machine === machine
       ? stored
       : undefined;
-  const checked = choice?.checked ?? bases?.defaults.worktreeByDefault ?? false;
+  const byDefault = bases?.defaults.worktreeByDefault;
+  useEffect(() => {
+    if (byDefault && !choice) {
+      remember({
+        choice: {
+          source,
+          machine,
+          project,
+          checked: true,
+          fromDefault: true,
+          base: null,
+          branch: "",
+        },
+      });
+    } else if (byDefault === false && choice?.fromDefault) {
+      remember({ choice: undefined });
+    }
+  }, [byDefault, choice, source, machine, project]);
+  const checked = choice?.checked ?? byDefault ?? false;
   const selected = choice?.base ?? bases?.default;
   const base =
     selected?.kind === "remote" ? { ...selected, fetch: selected.fetch !== false } : selected;
@@ -77,9 +95,8 @@ export function useWorktreeChoice(project: string | null, starting: boolean) {
             />
           )}
           <div className="flex w-56 max-w-full flex-col">
-            <Input
+            <WorktreeInput
               ref={field}
-              mono
               aria-label="Branch"
               placeholder="Named from your message"
               value={name}

@@ -212,7 +212,13 @@ export function Removal({
           <Button ref={cancel} disabled={pending} onClick={() => close()}>
             Cancel
           </Button>
-          <Button variant="primary" disabled={disabled} onClick={() => void remove()}>
+          <Button
+            variant="primary"
+            disabled={disabled}
+            onClick={(event) => {
+              if (event.detail <= 1) void remove();
+            }}
+          >
             {check && losesWork(check, deleting)
               ? "Remove and lose these changes"
               : "Remove worktree"}

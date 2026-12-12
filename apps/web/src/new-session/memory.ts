@@ -9,6 +9,7 @@ export interface WorktreeChoice {
   machine: string;
   project: string | null;
   checked: boolean;
+  fromDefault?: boolean;
   base: Base | null;
   branch: string;
 }

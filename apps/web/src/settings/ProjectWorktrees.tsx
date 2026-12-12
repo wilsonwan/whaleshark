@@ -3,7 +3,7 @@ import { PathText } from "../git/PathText";
 import { useSource, type Bases, type WorktreeDefaults } from "../sessions/data";
 import { maxCopyIgnoredEntries } from "../sessions/worktree-actions";
 import { Button } from "../ui/Button";
-import { Input } from "../ui/Input";
+import { WorktreeInput } from "../worktrees/WorktreeInput";
 import { Switch } from "../ui/Switch";
 import { BasePicker, BasesStatus, defaultsChanged, useBases } from "../worktrees/Bases";
 
@@ -21,7 +21,7 @@ export function ProjectWorktrees({ project, nameId }: { project: string; nameId:
 }
 
 function OpenedGroup({ project }: { project: string }) {
-  const { bases, failure, reload } = useBases(project);
+  const { bases, failure, reload } = useBases(project, "settings");
   return bases ? (
     <WorktreeFields project={project} bases={bases} />
   ) : (
@@ -31,8 +31,9 @@ function OpenedGroup({ project }: { project: string }) {
 
 function WorktreeFields({ project, bases }: { project: string; bases: Bases }) {
   const source = useSource();
-  const [saved, setSaved] = useState(bases.defaults);
-  const [entries, setEntries] = useState(saved.copyIgnored);
+  const saved = bases.defaults;
+  const [draft, setEntries] = useState<string[]>();
+  const entries = draft ?? saved.copyIgnored;
   const [pending, setPending] = useState<Partial<Record<keyof WorktreeDefaults, boolean>>>({});
   const [errors, setErrors] = useState<Partial<Record<keyof WorktreeDefaults, string>>>({});
   const [invalid, setInvalid] = useState<number>();
@@ -49,20 +50,20 @@ function WorktreeFields({ project, bases }: { project: string; bases: Bases }) {
       setErrors((current) => ({ ...current, [field]: result.failure.message }));
       return;
     }
-    setSaved((current) => ({ ...current, ...change }));
-    defaultsChanged(source, project);
+    if (field === "copyIgnored" && !entries.includes("")) setEntries(undefined);
+    defaultsChanged(source, project, change);
   }
   function saveEntries(next: string[], index: number) {
     setInvalid(index);
-    if (next.includes("")) return;
+    const complete = next.filter((entry) => entry !== "");
     if (
-      next.length === saved.copyIgnored.length &&
-      next.every((entry, i) => entry === saved.copyIgnored[i])
+      complete.length === saved.copyIgnored.length &&
+      complete.every((entry, i) => entry === saved.copyIgnored[i])
     ) {
       setErrors((current) => ({ ...current, copyIgnored: undefined }));
       return;
     }
-    void save("copyIgnored", next);
+    void save("copyIgnored", complete);
   }
   const error = (field: keyof WorktreeDefaults) =>
     errors[field] && (
@@ -80,8 +81,7 @@ function WorktreeFields({ project, bases }: { project: string; bases: Bases }) {
         </p>
         {entries.map((entry, index) => (
           <div key={index} className="flex items-center gap-2">
-            <Input
-              mono
+            <WorktreeInput
               aria-label={"Ignored path " + (index + 1)}
               value={entry}
               readOnly={pending.copyIgnored}

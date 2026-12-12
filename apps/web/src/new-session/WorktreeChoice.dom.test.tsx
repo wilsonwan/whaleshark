@@ -285,3 +285,64 @@ test("a reconnect drops an old list and a late start reply without replaying it"
   expect(screen.queryByText("Start without fetching")).toBeNull();
   expect(await screen.findByText(/Check the session list/)).toBeTruthy();
 });
+
+test("a checked project default keeps a draft out of the project folder after a failed reload", async () => {
+  const source = createAgentSource({ sessions: [] });
+  vi.spyOn(source, "listBases")
+    .mockResolvedValueOnce(ok(enabled()))
+    .mockResolvedValueOnce(failed("Timed out"));
+  const start = vi
+    .spyOn(source, "startSession")
+    .mockResolvedValue({ outcome: "not-started", failure: { message: "Refused" } });
+  const { user } = renderApp({ source });
+  await user.type(message(), "first");
+  expect(checkbox().getAttribute("aria-checked")).toBe("true");
+  act(() => source.reconnect());
+  await screen.findByText("Timed out");
+  await user.type(message(), "{Enter}");
+  expect(start).not.toHaveBeenCalled();
+  expect(checkbox().getAttribute("aria-checked")).toBe("true");
+  expect(send().disabled).toBe(true);
+  await user.click(screen.getByText("Use project folder"));
+  await user.click(send());
+  expect(start.mock.calls[0]![0].worktree).toBeUndefined();
+});
+
+test("the latest project's base remains usable when the previous list arrives last", async () => {
+  const source = setup();
+  const first = deferred<Outcome<Bases>>();
+  const second = enabled();
+  second.default = { kind: "local", branch: "release" };
+  vi.spyOn(source, "listBases")
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValueOnce(ok(second));
+  const start = vi
+    .spyOn(source, "startSession")
+    .mockResolvedValue({ outcome: "not-started", failure: { message: "Refused" } });
+  const { user } = renderApp({ source });
+  await user.click(picker("Project"));
+  await user.click(await screen.findByRole("option", { name: "p2" }));
+  expect(picker().textContent).toBe("release");
+  await act(async () => first.resolve(ok(enabled())));
+  expect(picker().textContent).toBe("release");
+  await user.type(message(), "go{Enter}");
+  expect(start.mock.calls[0]?.[0]).toMatchObject({
+    project: "p2",
+    worktree: { base: second.default },
+  });
+});
+
+test("a branch reveals hidden characters while sending the original name", async () => {
+  const source = setup(enabled());
+  const start = vi
+    .spyOn(source, "startSession")
+    .mockResolvedValue({ outcome: "not-started", failure: { message: "Refused" } });
+  const { user } = renderApp({ source });
+  await user.type(message(), "hello");
+  const name = "my\u200bbranch";
+  fireEvent.change(branch(), { target: { value: name } });
+  expect(branch().getAttribute("aria-description")).toBe("my[U+200B]branch");
+  expect(document.querySelector('[data-hidden-character="U+200B"]')).toBeTruthy();
+  await user.click(send());
+  expect(start.mock.calls[0]?.[0].worktree?.branch).toBe(name);
+});

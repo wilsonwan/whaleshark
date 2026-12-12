@@ -1,10 +1,12 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
+import type { Bases } from "../sessions/data";
 import { createMockSource } from "../sessions/mock";
 import { folder } from "../sessions/mock-folders";
 import { sampleBases } from "../sessions/mock-worktrees";
-import { failed } from "../sessions/project-actions";
+import { failed, ok, type Outcome } from "../sessions/project-actions";
 import { openSettings } from "../shell/overlays";
+import { deferred } from "../test/agents";
 import { renderApp } from "../test/app";
 import { project } from "../test/sessions";
 
@@ -32,8 +34,11 @@ test("a project loads its saved base on demand, offers automatic and reflects sa
   await user.click(button("Worktrees"));
   expect(await screen.findByText("Try later")).toBeTruthy();
   await user.click(button("Try again"));
-  expect(base().textContent).toContain("gone");
+  expect(base().textContent).toBe("gone");
   await user.click(base());
+  const missing = await screen.findByRole("option", { name: "gone" });
+  expect(missing.textContent).toBe("gone");
+  expect(missing.getAttribute("aria-disabled")).not.toBe("true");
   await user.click(await screen.findByRole("option", { name: "Automatic" }));
   expect(save).toHaveBeenCalledWith("p1", { defaultBase: null });
   await user.click(base());
@@ -153,4 +158,122 @@ test("older servers explain both unavailable settings", async () => {
   await open("general");
   expect(screen.getAllByText(/setting is unavailable/)).toHaveLength(2);
   expect(input("Branch name prefix").disabled).toBe(true);
+});
+
+test("a blank entry stays local while finished entries and removals are saved", async () => {
+  const source = createMockSource({ projects: [project("p1")], sessions: [] });
+  const save = vi.spyOn(source, "setWorktreeSettings");
+  const { user } = renderApp({ source });
+  await open("projects");
+  await user.click(button("Worktrees"));
+  await user.click(button("Add"));
+  await user.click(button("Remove ignored path 1"));
+  expect(save).toHaveBeenCalledExactlyOnceWith("p1", { copyIgnored: [".env.*"] });
+  expect(path(2).value).toBe("");
+  await user.type(path(1), ".local");
+  await user.tab();
+  expect(save).toHaveBeenLastCalledWith("p1", { copyIgnored: [".env.*.local"] });
+  expect(path(2).value).toBe("");
+  await user.click(button("Worktrees"));
+  await user.click(button("Worktrees"));
+  expect(path(1).value).toBe(".env.*.local");
+  expect(screen.queryByRole("textbox", { name: "Ignored path 2" })).toBeNull();
+});
+test("a delayed switch save reaches a reopened group without losing an edit", async () => {
+  const source = createMockSource({ projects: [project("p1")], sessions: [] });
+  const pending = deferred<void>();
+  const save = source.setWorktreeSettings;
+  vi.spyOn(source, "setWorktreeSettings").mockImplementationOnce(async (...args) => {
+    await pending.promise;
+    return save(...args);
+  });
+  const { user } = renderApp({ source });
+  const toggle = () => screen.getByRole("switch", { name: "Start new sessions in a worktree" });
+  await open("projects");
+  await user.click(button("Worktrees"));
+  await user.click(toggle());
+  await user.click(button("Worktrees"));
+  await user.click(button("Worktrees"));
+  expect(toggle().getAttribute("aria-checked")).toBe("false");
+  await user.click(button("Add"));
+  await user.type(path(3), "draft");
+  await act(async () => pending.resolve());
+  expect(toggle().getAttribute("aria-checked")).toBe("true");
+  expect(path(3).value).toBe("draft");
+  expect(document.activeElement).toBe(path(3));
+});
+
+test("saved ignored paths reveal hidden characters and keep the original on edit", async () => {
+  const bases = sampleBases();
+  bases.defaults.copyIgnored = ["file\u202ename"];
+  const source = createMockSource({
+    projects: [project("p1")],
+    sessions: [],
+    bases: { p1: bases },
+  });
+  const save = vi.spyOn(source, "setWorktreeSettings");
+  const { user } = renderApp({ source });
+  await open("projects");
+  await user.click(button("Worktrees"));
+  expect(path(1).getAttribute("aria-description")).toBe("file[U+202E]name");
+  expect(document.querySelector('[data-hidden-character="U+202E"]')).toBeTruthy();
+  await user.type(path(1), "x");
+  await user.tab();
+  expect(save).toHaveBeenCalledWith("p1", { copyIgnored: ["file\u202enamex"] });
+});
+
+test("a saved branch prefix reveals hidden characters and keeps the original on edit", async () => {
+  const source = createMockSource({
+    projects: [],
+    sessions: [],
+    settings: {
+      defaultProjectTrust: "ask",
+      defaultPermissionMode: "auto",
+      branchPrefix: "w\u200bs/",
+    },
+  });
+  const save = vi.spyOn(source, "updateSettings");
+  const { user } = renderApp({ source });
+  await open("general");
+  const prefix = input("Branch name prefix");
+  expect(prefix.getAttribute("aria-description")).toBe("w[U+200B]s/");
+  expect(document.querySelector('[data-hidden-character="U+200B"]')).toBeTruthy();
+  await user.type(prefix, "x");
+  await user.tab();
+  expect(save).toHaveBeenCalledWith({ branchPrefix: "w\u200bs/x" });
+});
+
+test("a save during reopening supersedes an older list and refreshes the project default", async () => {
+  const bases = sampleBases();
+  bases.defaults.worktreeByDefault = true;
+  const source = createMockSource({
+    projects: [project("p1")],
+    sessions: [],
+    bases: { p1: bases },
+  });
+  const saving = deferred<void>();
+  const save = source.setWorktreeSettings;
+  vi.spyOn(source, "setWorktreeSettings").mockImplementationOnce(async (...args) => {
+    await saving.promise;
+    return save(...args);
+  });
+  const { user } = renderApp({ source });
+  await screen.findByRole("combobox", { name: "Base" });
+  await open("projects");
+  await user.click(button("Worktrees"));
+  const toggle = () => screen.getByRole("switch", { name: "Start new sessions in a worktree" });
+  await user.click(toggle());
+  await user.click(button("Worktrees"));
+  const stale = deferred<Outcome<Bases>>();
+  vi.spyOn(source, "listBases").mockReturnValueOnce(stale.promise);
+  await user.click(button("Worktrees"));
+  expect(screen.getByText("Loading worktree bases…")).toBeTruthy();
+  await act(async () => saving.resolve());
+  expect(toggle().getAttribute("aria-checked")).toBe("false");
+  await act(async () => stale.resolve(ok(bases)));
+  expect(toggle().getAttribute("aria-checked")).toBe("false");
+  await user.keyboard("{Escape}");
+  const choice = await screen.findByRole("checkbox", { name: "Worktree" });
+  expect(choice.getAttribute("aria-checked")).toBe("false");
+  expect(choice.hasAttribute("data-disabled")).toBe(false);
 });

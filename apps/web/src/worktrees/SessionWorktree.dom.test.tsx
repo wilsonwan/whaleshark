@@ -161,3 +161,20 @@ test("a row action in flight disables both menus and the missing notice", async 
   ).toBe("true");
   await act(async () => held.resolve(ok(undefined)));
 });
+
+test.each(["missing", "removed"] as const)(
+  "Send now checks for a %s worktree before taking a queued message from a stale view",
+  async (state) => {
+    const source = createAgentSource({ sessions: [task("ready")] });
+    source.setQueue("a", [queueEntry("one")]);
+    renderApp({ source });
+    await openSession();
+    const now = await screen.findByRole("button", { name: "Send now" });
+    expect(now.getAttribute("aria-disabled")).not.toBe("true");
+    const current = source.getState()!;
+    vi.spyOn(source, "getState").mockReturnValue({ ...current, sessions: [task(state)] });
+    fireEvent.click(now);
+    expect(source.unqueue).not.toHaveBeenCalled();
+    expect(source.send).not.toHaveBeenCalled();
+  },
+);

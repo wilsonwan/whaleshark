@@ -263,3 +263,29 @@ test("an archived row opens the same dialog and reports leftover files over anot
   expect(await screen.findByText(/Files remain at the worktree path/)).toBeTruthy();
   expect(screen.getByRole("main").textContent).toContain("Session b");
 });
+
+test.each([remove, lose])(
+  "a double-click on %s cannot confirm a replacement report",
+  async (label) => {
+    const original =
+      label === lose ? report({ changed: { count: 1, paths: ["before"] } }) : report();
+    const { start, user, removes } = await setup(original);
+    const replacement = report({
+      fingerprint: second,
+      changed: { count: 1, paths: ["after"] },
+    });
+    removes
+      .mockResolvedValueOnce(ok({ removed: false, check: replacement }))
+      .mockResolvedValueOnce(ok({ removed: true }));
+    await start();
+    await user.dblClick(button(label));
+    expect(removes).toHaveBeenCalledExactlyOnceWith("a", first, false);
+    expect(await screen.findByText("after")).toBeTruthy();
+    if (label === lose) {
+      button(lose).focus();
+      await user.keyboard("{Enter}");
+    } else await user.click(button(lose));
+    expect(removes).toHaveBeenCalledTimes(2);
+    expect(removes).toHaveBeenLastCalledWith("a", second, false);
+  },
+);

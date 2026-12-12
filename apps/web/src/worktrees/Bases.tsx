@@ -7,18 +7,24 @@ import {
   type Base,
   type Bases,
   type SessionSource,
+  type WorktreeDefaults,
 } from "../sessions/data";
-import type { Failure, Outcome } from "../sessions/project-actions";
+import { ok, type Failure, type Outcome } from "../sessions/project-actions";
 import { Button } from "../ui/Button";
 import { Select, type SelectItem } from "../ui/Select";
 
-const changes = new Set<(source: SessionSource, project: string) => void>();
+type DefaultsListener = (
+  source: SessionSource,
+  project: string,
+  change: Partial<WorktreeDefaults>,
+) => void;
+const changes = new Set<DefaultsListener>();
 
-export function defaultsChanged(source: SessionSource, project: string) {
-  for (const notify of changes) notify(source, project);
+export function defaultsChanged(...args: Parameters<DefaultsListener>) {
+  for (const notify of changes) notify(...args);
 }
 
-export function useBases(project: string | null, watchDefaults = false) {
+export function useBases(project: string | null, view: "settings" | "new-session") {
   const source = useSource();
   const connection = useConnection();
   const [attempt, retry] = useState(0);
@@ -29,16 +35,25 @@ export function useBases(project: string | null, watchDefaults = false) {
     attempt: number;
     result: Outcome<Bases>;
   }>();
+  const editing = view === "settings" && listed?.result.ok;
   useEffect(() => {
-    if (!watchDefaults) return;
-    const changed = (from: SessionSource, id: string) => {
-      if (source === from && project === id) retry((n) => n + 1);
+    const changed: DefaultsListener = (from, id, change) => {
+      if (source !== from || project !== id) return;
+      if (!editing) {
+        retry((n) => n + 1);
+        return;
+      }
+      setListed((current) => {
+        if (!current?.result.ok) return current;
+        const bases = current.result.value;
+        return { ...current, result: ok({ ...bases, defaults: { ...bases.defaults, ...change } }) };
+      });
     };
     changes.add(changed);
     return () => {
       changes.delete(changed);
     };
-  }, [source, project, watchDefaults]);
+  }, [source, project, editing]);
   useEffect(() => {
     if (!project || (connection.source === "server" && !connection.live)) return;
     let active = true;

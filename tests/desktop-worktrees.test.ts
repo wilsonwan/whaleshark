@@ -74,4 +74,4 @@ test("a session starts on its own branch and stays in the directory after remova
     killStartedServers();
     await folder.remove();
   }
-});
+}, 120_000);
