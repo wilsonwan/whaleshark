@@ -10,6 +10,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineConnection
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.machines.Machines
 import io.github.wilsonwan.whaleshark.sessions.ConnectionLink
+import io.github.wilsonwan.whaleshark.setup.MachineSetup
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -83,6 +84,7 @@ internal data class Machine(
     val connection: MachineConnection?,
     val project: MutableStateFlow<String?>,
     val sessions: MachineSessions?,
+    val setup: MachineSetup?,
 )
 
 internal sealed interface AddState {
@@ -138,8 +140,11 @@ internal class Shell(
         val permission = allowed()
         connections.update(all.mapNotNull { it.reachable(Build.VERSION.SDK_INT, permission) })
         val previous = machines.value.orEmpty().associateBy { it.entry.id }
+        val entries = all.associateBy { it.id }
         for ((id, machine) in previous) {
-            if (machine.connection !== connections.get(id)) machine.sessions?.cancel()
+            val replaced = machine.connection !== connections.get(id)
+            if (replaced) machine.sessions?.cancel()
+            if (replaced || machine.entry != entries[id]) machine.setup?.cancel()
         }
         machines.value =
             all.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name }).map { entry ->
@@ -149,7 +154,16 @@ internal class Shell(
                 val sessions =
                     if (connection === old?.connection) old?.sessions
                     else connection?.let { createSessions(it, project) }
-                Machine(entry, connection, project, sessions)
+                val setup =
+                    if (connection === old?.connection && entry == old?.entry) old.setup
+                    else
+                        connection?.let { link ->
+                            MachineSetup(link, scope) { target ->
+                                val allowedEntry = entry.reachable(Build.VERSION.SDK_INT, allowed())
+                                target.address in allowedEntry?.addresses.orEmpty()
+                            }
+                        }
+                Machine(entry, connection, project, sessions, setup)
             }
     }
 

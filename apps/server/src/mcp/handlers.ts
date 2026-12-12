@@ -45,14 +45,21 @@ export function createMcpHandlers(
   adapters: readonly AgentAdapter[],
   clock: SessionClock,
 ) {
-  const list = new McpList(parts);
+  const list = new McpList(parts, clock);
   const stopPrune = list.startPruning(clock, parts.fail);
-  parts.onStop(async () => stopPrune());
+  parts.onStop(async () => {
+    list.oauth.stop();
+    stopPrune();
+  });
   const imports = new Imports(parts.home, adapters, () => clock.now());
   function checkProject(id: string) {
     if (!projects.get(id)) throw new MethodError(errorCode.notFound, "No project has this id.");
   }
   const handlers: McpHandlers = {
+    "mcp.signInStart": (params, call) => list.oauth.start(params, call.transfers),
+    "mcp.signInFinish": (params, call) => list.oauth.finish(params, call.transfers),
+    "mcp.signInCancel": ({ server }, call) => list.oauth.cancel(server, call.transfers),
+    "mcp.signOut": ({ server }) => list.oauth.signOut(server),
     "mcp.add": (params) => ({ server: list.add(params) }),
     "mcp.update": (params) => ({ server: list.update(params) }),
     "mcp.remove": ({ id }) => {

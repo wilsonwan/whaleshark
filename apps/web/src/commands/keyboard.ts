@@ -44,7 +44,7 @@ export function handleShortcut(event: KeyboardEvent) {
     if (command.id === "palette.open") closePalette();
     return;
   }
-  if (overlays.settings !== null || overlays.addProject !== null) return;
+  if (overlays.cleanup || overlays.settings !== null || overlays.addProject !== null) return;
   runCommand(command);
 }
 
