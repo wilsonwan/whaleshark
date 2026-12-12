@@ -1,10 +1,10 @@
 package io.github.wilsonwan.whaleshark.connection
 
 import com.google.crypto.tink.subtle.Ed25519Sign
+import com.google.crypto.tink.subtle.Random
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
-import java.security.SecureRandom
 import java.util.Base64
 
 const val SSH_KEY_TYPE = "ssh-ed25519"
@@ -63,7 +63,7 @@ class PhoneKeys(
     private val folder: File,
     private val sealer: KeySealer,
     private val deviceModel: String,
-    private val random: SecureRandom = SecureRandom(),
+    private val makeSeed: () -> ByteArray = { Random.randBytes(SEED_BYTES) },
 ) {
     private val lock = Any()
     private val publicFile = folder.resolve(PUBLIC_FILE)
@@ -150,9 +150,8 @@ class PhoneKeys(
     }
 
     private fun make(): PhoneKey {
-        val seed = ByteArray(SEED_BYTES)
+        val seed = makeSeed()
         try {
-            random.nextBytes(seed)
             val publicKey = Ed25519Sign.KeyPair.newKeyPairFromSeed(seed).publicKey
             val sealed =
                 try {

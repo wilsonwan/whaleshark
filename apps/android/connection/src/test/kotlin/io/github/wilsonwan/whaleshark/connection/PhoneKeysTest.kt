@@ -7,7 +7,6 @@ import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermission
 import java.security.KeyFactory
 import java.security.MessageDigest
-import java.security.SecureRandom
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
@@ -545,27 +544,21 @@ class PhoneKeysTest {
 
     @Test
     fun theGeneratedSeedIsTheOneSealedAndItsArrayIsCleared() {
-        val arrays = mutableListOf<ByteArray>()
-        val seeds = mutableListOf<ByteArray>()
-        val random =
-            object : SecureRandom() {
-                override fun nextBytes(bytes: ByteArray) {
-                    super.nextBytes(bytes)
-                    arrays += bytes
-                    seeds += bytes.copyOf()
-                }
-            }
-        val keys = PhoneKeys(folder, sealer, "Pixel 9", random)
-        keys.getOrMake()
-        assertArrayEquals(seeds.single(), seedOf())
-        keys.makeNew()
-        assertArrayEquals(seeds.last(), seedOf())
-        assertEquals(2, arrays.size)
-        for (array in arrays) assertArrayEquals(ByteArray(32), array)
-        thrown<KeyUnreadableException> {
-            PhoneKeys(folder, FailingSealer(sealing = true), "Pixel 9", random).makeNew()
+        val made = mutableListOf<ByteArray>()
+        fun nextSeed() = ByteArray(32) { (it + made.size).toByte() }
+        val makeSeed = { nextSeed().also { made += it } }
+        val keys = PhoneKeys(folder, sealer, "Pixel 9", makeSeed)
+        for (make in listOf(keys::getOrMake, keys::makeNew)) {
+            val seed = nextSeed()
+            val key = make()
+            assertArrayEquals(seed, seedOf())
+            assertEquals(key, keys.getOrMake())
         }
-        assertArrayEquals(ByteArray(32), arrays.last())
+        thrown<KeyUnreadableException> {
+            PhoneKeys(folder, FailingSealer(sealing = true), "Pixel 9", makeSeed).makeNew()
+        }
+        assertEquals(3, made.size)
+        for (array in made) assertArrayEquals(ByteArray(32), array)
     }
 
     @Test
