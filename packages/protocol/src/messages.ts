@@ -165,6 +165,7 @@ export const errorCode = {
   forgeFailed: "forge_failed",
   forgeRateLimited: "forge_rate_limited",
   forgeNoPermission: "forge_no_permission",
+  generationBusy: "generation_busy",
   sameBranch: "same_branch",
   notOnForge: "not_on_forge",
   /** Git is missing, older than the oldest version the server works with, or unreadable. */

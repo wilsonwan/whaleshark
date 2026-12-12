@@ -105,6 +105,7 @@ describe("examples", () => {
       "forge_failed",
       "forge_rate_limited",
       "forge_no_permission",
+      "generation_busy",
       "same_branch",
       "not_on_forge",
       "git_unavailable",
