@@ -54,6 +54,33 @@ export class McpList {
   #directory: Directory;
   #secrets: Secrets;
   #servers = new Map<string, Stored>();
+  #switches: McpSwitch[] = [];
+  changed?: (credential?: string) => void;
+
+  commands(project: string, agent: string) {
+    return Array.from(this.#servers.values()).flatMap((server) =>
+      server.transport.kind === "command" && enabledFor(server, this.#switches, project, agent)
+        ? [{ id: server.id, name: server.name, command: server.transport }]
+        : [],
+    );
+  }
+
+  hasShortCredential(id: string) {
+    const { transport } = this.#get(id);
+    return (
+      transport.kind === "command" && this.#secrets.hasShortCredential(id, transport.secretEnv)
+    );
+  }
+
+  environment(id: string) {
+    const { transport } = this.#get(id);
+    if (transport.kind === "command") {
+      const env = this.#secrets.environment(id, transport);
+      if (!env) this.refresh();
+      return env;
+    }
+    return;
+  }
 
   constructor({
     db,
@@ -109,7 +136,7 @@ export class McpList {
     this.refresh();
   }
 
-  refresh() {
+  refresh(credential?: string) {
     const servers = Array.from(this.#servers.values(), (server) => this.#listed(server));
     const switches = this.#db
       .prepare("SELECT * FROM mcp_switches ORDER BY rowid")
@@ -120,6 +147,8 @@ export class McpList {
         id: String(row.id),
         on: row.switched_on === 1,
       }));
+    this.#switches = switches;
+    this.changed?.(credential);
     const data = { servers, switches };
     if (!isDeepStrictEqual(this.#directory.get("mcp", "machine")?.data, data))
       this.#directory.put({ kind: "mcp", id: "machine", data });
@@ -193,7 +222,7 @@ export class McpList {
     if (target.kind !== kind || !target.names.includes(name))
       throw new MethodError(errorCode.invalidParams, "This server has no such secret.");
     this.#secrets.set(id, kind, name, value);
-    this.refresh();
+    this.refresh(id);
   }
 
   setSwitch({ server, scope, id, on }: ParsedParams<"mcp.setSwitch">) {

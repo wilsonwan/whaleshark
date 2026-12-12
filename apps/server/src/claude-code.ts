@@ -70,7 +70,13 @@ import {
 } from "./claude-code-permissions.ts";
 import { maxLine, SdkProcess } from "./claude-code-process.ts";
 import { HandedSteers, type HandedSteer } from "./claude-code-steers.ts";
-import { initializationLine, preAllowed, toolFailure, toolOptions } from "./claude-code-tools.ts";
+import {
+  ClaudeServers,
+  initializationLine,
+  preAllowed,
+  toolFailure,
+  toolOptions,
+} from "./claude-code-tools.ts";
 import { cutString } from "./item-size.ts";
 import { quote } from "./log.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
@@ -181,6 +187,7 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
       spendReset: false,
       subagents: true,
       stopSubagent: true,
+      relayedServers: true,
       get steer() {
         return cancelsQueued;
       },
@@ -302,6 +309,7 @@ class ClaudeCodeSession implements AdapterSession {
   #clock: SessionClock;
   #learnCancels: (advertised: boolean) => void;
   #input = new UserMessages();
+  #servers?: ClaudeServers;
   #writes: Promise<void> = Promise.resolve();
   #limits: ClaudeLimits;
   #mapping: ClaudeCodeMapping;
@@ -395,6 +403,23 @@ class ClaudeCodeSession implements AdapterSession {
       spawnClaudeCodeProcess: (spawn) => this.#spawn(program, environment, spawn),
     };
     this.#query = query({ prompt: this.#input, options });
+    const host = options.mcpServers?.whaleshark;
+    if (tools?.servers.length && tools.confirmServers && host?.type === "http" && host.headers) {
+      this.#servers = new ClaudeServers(tools.confirmServers, (name) =>
+        this.#report({
+          type: "item-added",
+          key: "mcp-" + name,
+          content: {
+            kind: "notice",
+            text:
+              "Claude Code skipped the MCP server " +
+              name +
+              ". The name is already in use or the server could not be added.",
+          },
+        }),
+      );
+      this.#writes = this.#servers.deliver(this.#query, tools.servers, host.headers, clock);
+    }
     this.#context = new ContextReader({
       read: () => this.#query.getContextUsage({ detail: "summary" }),
       alive: () => this.#alive(),
@@ -743,6 +768,7 @@ class ClaudeCodeSession implements AdapterSession {
   async #close(): Promise<void> {
     this.#mapping.tasks.close();
     this.#closed = true;
+    this.#servers?.cancel();
     this.#limits.close();
     this.#endPending();
     this.#input.end();
@@ -788,6 +814,7 @@ class ClaudeCodeSession implements AdapterSession {
     this.#lines.end();
     this.#output.flush();
     this.#exit = exit;
+    this.#servers?.cancel();
     this.#endPending();
     this.#process?.end(exit);
     const timer = this.#clock.setTimeout(() => {
@@ -804,6 +831,8 @@ class ClaudeCodeSession implements AdapterSession {
       let checkTools = this.#preAllowed !== undefined;
       for await (const message of this.#query) {
         if (this.#abandoned || this.#turnEndAtExit !== undefined) break;
+        if (message.type === "system" && message.subtype === "init")
+          this.#servers?.check(message.mcp_servers);
         if (checkTools && message.type === "system" && message.subtype === "init") {
           const init = await this.#query.initializationResult();
           const reason = toolFailure(init.mcp_servers_applied, message.mcp_servers);
@@ -886,11 +915,20 @@ class ClaudeCodeSession implements AdapterSession {
     try {
       parsed = JSON.parse(line);
     } catch {
-      this.#output.raw(line);
+      if (!this.#servers) this.#output.raw(line);
       this.#drop("a line from Claude Code that is not JSON");
       return;
     }
-    this.#output.raw(line, parsed);
+    if (
+      !this.#servers ||
+      !(
+        typeof parsed === "object" &&
+        parsed !== null &&
+        "type" in parsed &&
+        parsed.type === "control_response"
+      )
+    )
+      this.#output.raw(line, parsed);
     this.#process?.writeLine(this.#preAllowed ? initializationLine(parsed, line) : line);
   }
 }

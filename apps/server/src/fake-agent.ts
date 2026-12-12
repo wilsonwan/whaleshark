@@ -109,6 +109,7 @@ export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
       spendReset: true,
       subagents: true,
       stopSubagent: true,
+      relayedServers: true,
       steer: true,
       images: true,
       files: true,
@@ -257,7 +258,10 @@ export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
         },
       });
       if (tools !== undefined) {
-        agent.write(`${JSON.stringify({ type: "tools", url: tools.url, token: tools.token })}\n`);
+        tools.confirmServers?.(tools.servers.map((server) => server.name));
+        agent.write(
+          `${JSON.stringify({ type: "tools", url: tools.url, token: tools.token, servers: tools.servers })}\n`,
+        );
       }
       return {
         startTurn: (text, attachments) =>

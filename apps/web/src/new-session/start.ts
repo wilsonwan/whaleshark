@@ -66,10 +66,11 @@ export async function startNewSession(
 ): Promise<StartOutcome | null> {
   if (getMemory().starting) return null;
   const mine = ++attempt;
-  const machine = machineOf(source.getConnection());
+  const connection = source.getConnection();
+  const machine = machineOf(connection);
   const draft = draftFor(newSessionKey, machine);
   const files = readyFiles(draft.read().chips);
-  remember({ starting: true });
+  remember({ starting: true, creating: !!request.worktree });
   let outcome: StartOutcome;
   try {
     outcome = await source.startSession(request);
@@ -78,6 +79,13 @@ export async function startNewSession(
     throw error;
   }
   if (mine !== attempt) return outcome;
+  if (request.worktree && connection !== source.getConnection()) {
+    remember({ starting: false });
+    draft.update({
+      failure: "The connection changed. Check the session list before starting again.",
+    });
+    return outcome;
+  }
   if (outcome.outcome === "not-started") {
     remember({ starting: false });
     draft.update({ failure: outcome.failure.message });
@@ -91,6 +99,9 @@ export async function startNewSession(
     id,
     (session) => {
       stopWaiting = () => {};
+      if (outcome.copied && (outcome.copied.skippedCount > 0 || outcome.copied.limit !== null)) {
+        draftFor(id, machine).update({ copied: outcome.copied });
+      }
       if (failure !== null) {
         const destination = draftFor(id, machine);
         if (destination.occupied) {
@@ -107,7 +118,7 @@ export async function startNewSession(
         });
       }
       clearNewSessionAttachments();
-      remember({ starting: false, draft: "" });
+      remember({ starting: false, draft: "", choice: undefined });
       if (currentView(getHistory()).kind !== "new") return;
       openSession(source, session);
       focusComposer(id);
