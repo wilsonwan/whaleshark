@@ -1,0 +1,191 @@
+import { useState, useSyncExternalStore } from "react";
+import { useMachines } from "../machines/context";
+import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
+import { useConnection, useSource, type Agent, type SessionSource } from "../sessions/data";
+import { SettingsGroup, SettingsPageBody } from "../settings/SettingsGroup";
+import { Badge } from "../ui/Badge";
+import { Button } from "../ui/Button";
+import { Menu, MenuItem } from "../ui/Menu";
+import { SetupDialog, type Selection } from "./SetupDialog";
+import { Setups } from "./runs";
+import { offers, states, titleFor, type Action } from "./setup";
+
+const stores = new WeakMap<SessionSource, Setups>();
+
+export function AgentsPage() {
+  useListAgentsWhenShown(useSource(), "agents");
+  return (
+    <SettingsPageBody>
+      <Agents />
+    </SettingsPageBody>
+  );
+}
+
+export function Agents({ compact = false }: { compact?: boolean }) {
+  const source = useSource();
+  const connection = useConnection();
+  const server = connection.source === "server" ? connection : null;
+  const { machines } = useMachines();
+  const machine = server?.state.machine ?? "";
+  let setups = stores.get(source);
+  if (!setups || setups.machine !== machine) {
+    setups = new Setups(source, machine);
+    stores.set(source, setups);
+  }
+  return (
+    <AgentList
+      key={machine}
+      setups={setups}
+      compact={compact}
+      name={
+        machines.find((item) => item.id === machine)?.name ??
+        server?.machine ??
+        (machine && machine !== "local" ? machine : "This computer")
+      }
+    />
+  );
+}
+
+function AgentList({ setups, compact, name }: { setups: Setups; compact: boolean; name: string }) {
+  useSyncExternalStore(setups.subscribe, setups.snapshot, setups.snapshot);
+  const { list, reload } = useAgentList(setups.source);
+  const [selection, select] = useState<Selection | null>(null);
+  const active = setups.active();
+  function actions(agent: Agent) {
+    const check = agent.state === "unknown" && (
+      <Button onClick={reload}>{compact ? `Check ${agent.name} again` : "Check again"}</Button>
+    );
+    if (setups.status === "unsupported") return check;
+    const run = active.find((item) => item.summary.agent === agent.id);
+    if (run) {
+      const { action } = run.summary;
+      const label = action === "install" ? "Installing…" : "Signing in…";
+      return (
+        <Button onClick={() => select({ agent, action, run })}>
+          {compact ? agent.name + " · " : null}
+          {label}
+        </Button>
+      );
+    }
+    const { install, signIn } = offers(agent);
+    function start(action: Action) {
+      const reason = setups.reason(agent.id, action);
+      const open = () => select({ agent, action });
+      const title = titleFor(agent, action);
+      return (
+        <div className="flex flex-col items-start gap-1">
+          {agent.state === "ready" ? (
+            <Menu
+              align="end"
+              trigger={<Button aria-label={`Actions for ${agent.name}`}>Actions</Button>}
+            >
+              <MenuItem disabled={!!reason} onClick={open}>
+                Sign in again
+              </MenuItem>
+            </Menu>
+          ) : (
+            <Button disabled={!!reason} onClick={open}>
+              {compact
+                ? title
+                : action === "signIn"
+                  ? "Sign in"
+                  : agent.state === "outdated"
+                    ? "Update"
+                    : "Install"}
+            </Button>
+          )}
+          {reason && <span className="text-small text-muted">{reason}</span>}
+        </div>
+      );
+    }
+    return (
+      <>
+        {check}
+        {install &&
+          (install.command ? (
+            start("install")
+          ) : (
+            <a
+              className="text-small underline"
+              href={install.docs}
+              target="_blank"
+              rel="noreferrer"
+            >
+              How to install {agent.name}
+            </a>
+          ))}
+        {signIn && start("signIn")}
+      </>
+    );
+  }
+  const agents = list.status === "listed" ? list.agents : [];
+  const offline = setups.status === "offline";
+  return (
+    <>
+      {!offline && setups.error && !selection && (
+        <div role="alert" className="flex items-center gap-2 text-small text-error wrap-anywhere">
+          {setups.error}
+          <Button onClick={setups.refresh}>Try again</Button>
+        </div>
+      )}
+      {offline ? (
+        !compact && <p>Connect to {name} to see its agents.</p>
+      ) : compact ? (
+        <div className="flex max-h-36 flex-wrap items-start gap-2 overflow-y-auto empty:hidden">
+          {agents
+            .filter(
+              (agent) =>
+                agent.state !== "ready" || active.some((run) => run.summary.agent === agent.id),
+            )
+            .map((agent) => (
+              <div className="flex flex-wrap items-start gap-2 empty:hidden" key={agent.id}>
+                {actions(agent)}
+              </div>
+            ))}
+        </div>
+      ) : list.status === "loading" ? (
+        <p role="status">Loading agents…</p>
+      ) : list.status === "failed" ? (
+        <div role="alert">
+          {list.message} <Button onClick={reload}>Try again</Button>
+        </div>
+      ) : (
+        <SettingsGroup title={name}>
+          {agents.map((agent) => (
+            <div
+              key={agent.id}
+              role="group"
+              aria-label={agent.name}
+              className="flex flex-wrap items-center gap-3 px-3.5 py-2.5"
+            >
+              <div className="min-w-0 flex-1 basis-48 wrap-anywhere">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-ui font-medium">{agent.name}</span>
+                  <Badge variant={agent.state === "ready" ? "accent" : "neutral"}>
+                    {states[agent.state]}
+                  </Badge>
+                  {agent.version && (
+                    <span className="font-code text-small text-muted">{agent.version}</span>
+                  )}
+                </div>
+                {agent.message && <p className="mt-1 text-small text-muted">{agent.message}</p>}
+              </div>
+              {actions(agent)}
+            </div>
+          ))}
+        </SettingsGroup>
+      )}
+      {selection && (
+        <SetupDialog
+          key={selection.action}
+          setups={setups}
+          selection={selection}
+          machine={name}
+          select={select}
+          list={list}
+          reload={reload}
+        />
+      )}
+    </>
+  );
+}

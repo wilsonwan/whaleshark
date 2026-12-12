@@ -8,6 +8,7 @@ import {
   useOverlays,
   type SettingsPage,
 } from "../shell/overlays";
+import { AgentsPage } from "../agents/Agents";
 import { cx } from "../ui/classes";
 import { DialogCloseButton, DialogFrame, DialogTitle } from "../ui/Dialog";
 import { ConnectionsPage } from "./ConnectionsPage";
@@ -45,6 +46,7 @@ export const settingsCategories: readonly Category[] = [
     pages: [
       { id: "projects", title: "Projects", render: () => <ProjectsPage /> },
       { id: "connections", title: "Connections", render: () => <ConnectionsPage /> },
+      { id: "agents", title: "Agents", render: () => <AgentsPage /> },
     ],
   },
   { title: "Activity", pages: [] },
