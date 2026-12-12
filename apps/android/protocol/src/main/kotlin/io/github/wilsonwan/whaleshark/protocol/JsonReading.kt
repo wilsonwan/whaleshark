@@ -19,7 +19,7 @@ private val jsonNumber = Regex("-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-
  * control character written raw inside a string. Also the nesting depth, which the parser has no
  * bound for. Returns the problem, or null.
  */
-internal fun jsonTextProblem(text: String): String? {
+fun jsonTextProblem(text: String): String? {
     var depth = 0
     var inString = false
     var escaped = false

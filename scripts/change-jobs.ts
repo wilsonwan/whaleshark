@@ -48,6 +48,7 @@ const androidScripts = new Set([
 function affectsAndroid(path: string) {
   return (
     path.startsWith("packages/protocol/src/") ||
+    path.startsWith("packages/server-release/src/") ||
     path === "apps/web/src/theme/tokens.css" ||
     path === ".node-version" ||
     path === ".github/workflows/check.yml" ||
