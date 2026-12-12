@@ -20,14 +20,19 @@ initAppearance();
 initLayout();
 // The server in the desktop app, and sample data in a plain browser. The mock source delivers
 // its first state as it is made, before the first render.
-const source = chooseSource(startupDesktop, () => createMockSource(sampleSet(Date.now())));
-const git = chooseGitSource(startupDesktop, () =>
-  createMockGitSource({
-    repositories: sampleGitRepositories(
-      sampleSet(Date.now()).sessions.map((session) => session.id),
-    ),
-  }),
-);
+function sampleSources() {
+  const sample = sampleSet(Date.now());
+  const source = createMockSource(sample);
+  const git = createMockGitSource({
+    onPullRequest: (id, summary) => source.setPullRequest(id, summary),
+    repositories: sampleGitRepositories(sample.sessions.map((session) => session.id)),
+  });
+  return { source, git };
+}
+let samples: ReturnType<typeof sampleSources> | undefined;
+const mock = () => (samples ??= sampleSources());
+const source = chooseSource(startupDesktop, () => mock().source);
+const git = chooseGitSource(startupDesktop, () => mock().git);
 const dictation = chooseDictationSource(startupDesktop, () =>
   createMockDictationSource({ ticker: intervalTicker(400) }),
 );

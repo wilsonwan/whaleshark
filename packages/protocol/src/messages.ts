@@ -113,6 +113,7 @@ export const messageSchemas = {
 
 /** The error codes of this version. The set is open: a reader treats any other code as a failure. */
 export const errorCode = {
+  setupBusy: "setup_busy",
   /** The method is not in the server's method table. */
   unknownMethod: "unknown_method",
   /** The params do not match the method's schema. */

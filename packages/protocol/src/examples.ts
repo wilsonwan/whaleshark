@@ -666,6 +666,48 @@ const projectsRename = {
   result: [{ project: { id: apiId, name: "API server", path: "/home/ada/code/api" } }],
 };
 
+const setupId = "f0fb9148-d51b-4b92-bb22-3b87c61ad80a";
+const setupRun = {
+  id: setupId,
+  agent: "example",
+  action: "install",
+  state: "running",
+  started: 1770000000000,
+  ended: null,
+  exitCode: null,
+  check: null,
+};
+const finishedSetup = {
+  ...setupRun,
+  state: "succeeded",
+  ended: 1770000002000,
+  exitCode: 0,
+  check: "signed-out",
+};
+const setupStart = {
+  params: [
+    { agent: "example", action: "install" },
+    { agent: "example", action: "signIn", provider: "studio" },
+  ],
+  result: [{ run: setupRun }],
+};
+const setupInput = { params: [{ run: setupId, text: "yes" }], result: [{}] };
+const setupStop = { params: [{ run: setupId }], result: [{}] };
+const setupRuns = {
+  params: [{}],
+  result: [{ runs: [{ ...setupRun, text: "Installing…" }] }, { runs: [finishedSetup] }],
+};
+const setupChanged = [{ run: setupRun }, { run: finishedSetup }];
+const setupOutput = [
+  { run: setupId, text: "Installing…" },
+  { run: setupId, text: "Installed.\n", replace: true },
+  {
+    run: "d3318434-ed0d-488d-a23a-b56c42e7e03a",
+    text: "https://example.org/login\n",
+    link: "https://example.org/login",
+  },
+];
+
 const agentsList = {
   params: [{}],
   result: [
@@ -693,6 +735,17 @@ const agentsList = {
           state: "signed-out",
           version: "1.2.0",
           message: "No one is signed in to OpenCode. Sign in to OpenCode, then try again.",
+          setup: {
+            install: {
+              command: "curl -fsSL https://opencode.ai/v2/install | bash",
+              docs: "https://opencode.ai/docs",
+            },
+            signIn: {
+              command: "opencode auth login <provider>",
+              docs: "https://opencode.ai/docs",
+              provider: true,
+            },
+          },
         },
         {
           id: "fake",
@@ -2963,6 +3016,10 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("folders.list", 200, foldersList.params),
     ...requests("projects.add", 220, projectsAdd.params),
     ...requests("projects.rename", 240, projectsRename.params),
+    ...requests("agents.setupStart", 6900, setupStart.params),
+    ...requests("agents.setupInput", 6910, setupInput.params),
+    ...requests("agents.setupStop", 6920, setupStop.params),
+    ...requests("agents.setupRuns", 6930, setupRuns.params),
     ...requests("agents.list", 250, agentsList.params),
     ...requests("sessions.start", 260, sessionsStart.params),
     ...requests("sessions.send", 270, sessionsSend.params),
@@ -3040,6 +3097,10 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(200, foldersList.result),
     ...replies(220, projectsAdd.result),
     ...replies(240, projectsRename.result),
+    ...replies(6900, setupStart.result),
+    ...replies(6910, setupInput.result),
+    ...replies(6920, setupStop.result),
+    ...replies(6930, setupRuns.result),
     ...replies(250, agentsList.result),
     ...replies(260, sessionsStart.result),
     ...replies(270, sessionsSend.result),
@@ -3116,6 +3177,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(1100, sessionsWorktree.result),
     ...replies(1110, worktreesCheck.result),
     ...replies(1120, worktreesRemove.result),
+    refusal(6940, "setup_busy", "Too many setups are running."),
     ...terminalRefusals,
     ...dictationRefusals,
     ...projectRefusals,
@@ -3160,6 +3222,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...dictationPreview.map((data) => ({ type: "event", name: "dictation.preview", data })),
     ...dictationNotice.map((data) => ({ type: "event", name: "dictation.notice", data })),
     ...dictationEnded.map((data) => ({ type: "event", name: "dictation.ended", data })),
+    ...setupChanged.map((data) => ({ type: "event", name: "agents.setupChanged", data })),
+    ...setupOutput.map((data) => ({ type: "event", name: "agents.setupOutput", data })),
     ...terminalsChanged.map((data) => ({ type: "event", name: "terminals.changed", data })),
     ...terminalsRemoved.map((data) => ({ type: "event", name: "terminals.removed", data })),
     ...terminalsResync.map((data) => ({ type: "event", name: "terminals.resync", data })),
@@ -3875,6 +3939,10 @@ export const methodExamples: Record<
   "folders.list": foldersList,
   "projects.add": projectsAdd,
   "projects.rename": projectsRename,
+  "agents.setupStart": setupStart,
+  "agents.setupInput": setupInput,
+  "agents.setupStop": setupStop,
+  "agents.setupRuns": setupRuns,
   "agents.list": agentsList,
   "agents.models": agentsModels,
   "sessions.start": sessionsStart,
@@ -3966,6 +4034,8 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "dictation.preview": dictationPreview,
   "dictation.notice": dictationNotice,
   "dictation.ended": dictationEnded,
+  "agents.setupChanged": setupChanged,
+  "agents.setupOutput": setupOutput,
   "terminals.changed": terminalsChanged,
   "terminals.removed": terminalsRemoved,
   "terminals.resync": terminalsResync,

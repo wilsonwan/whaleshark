@@ -1,4 +1,5 @@
 export * from "./agents.ts";
+export * from "./agent-setup.ts";
 export * from "./attachments.ts";
 export * from "./client.ts";
 export * from "./commands.ts";

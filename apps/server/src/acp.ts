@@ -109,6 +109,12 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
   const readVersion = hooks.readVersion ?? readProgramVersion;
   return {
     id: hooks.id,
+    ...(hooks.setup && {
+      setup: {
+        install: hooks.setup.install,
+        ...(hooks.setup.signIn && { signIn: { program: locate, args: hooks.setup.signIn.args } }),
+      },
+    }),
     name,
     permissionModes: [{ mode: "full-access", enforcedBy: "app" }],
     capabilities: {

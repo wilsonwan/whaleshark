@@ -75,6 +75,7 @@ describe("examples", () => {
 
   test("the error codes and bye reasons are the ones this version defines", () => {
     expect(Object.values(errorCode)).toEqual([
+      "setup_busy",
       "unknown_method",
       "invalid_params",
       "internal",

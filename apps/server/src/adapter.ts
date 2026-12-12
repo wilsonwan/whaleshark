@@ -18,6 +18,13 @@ import type { AgentProcessRecorder } from "./agent-records.ts";
 
 /** An agent the server offers, described by its adapter. */
 export interface AgentAdapter {
+  readonly setup?: {
+    install?: { command: string | null; docs: string };
+    signIn?: {
+      program(env: AgentEnvironment): { command: string; args: readonly string[] } | undefined;
+      args: readonly string[];
+    };
+  };
   /** The agent's id: a lowercase ASCII word of 1 to 64 characters. */
   readonly id: string;
   /** The agent's name, for people. */

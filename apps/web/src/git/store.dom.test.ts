@@ -230,13 +230,18 @@ describe("the order of answers", () => {
   });
 });
 
+const writesOf = (source: ReturnType<typeof setup>["source"]) =>
+  source.calls.filter(
+    (c) => !["status", "account", "getPullRequest", "refreshPullRequest"].includes(c.action),
+  );
+
 describe("writes", () => {
   test("stage and unstage send a row's path, and a staged rename's both paths", async () => {
     const { source, store } = await started();
     await store.stage(rowOf(store, "changes", "b.txt"));
     await store.unstage(rowOf(store, "staged", "new.txt"));
     await store.unstage(rowOf(store, "staged", "c.txt"));
-    expect(source.calls.filter((call) => call.action !== "status")).toEqual([
+    expect(writesOf(source)).toEqual([
       { action: "stage", session: "s1", params: { paths: ["b.txt"] } },
       { action: "unstage", session: "s1", params: { paths: ["new.txt", "old.txt"] } },
       { action: "unstage", session: "s1", params: { paths: ["c.txt"] } },
@@ -284,7 +289,7 @@ describe("writes", () => {
     source.pending()[0]!.release();
     await first;
     expect(store.getSnapshot().running).toBeNull();
-    expect(source.calls.filter((call) => call.action !== "status")).toHaveLength(1);
+    expect(writesOf(source)).toHaveLength(1);
   });
 
   test("no write is sent while the app is not connected", async () => {
@@ -293,7 +298,7 @@ describe("writes", () => {
     await store.stage(rowOf(store, "changes", "b.txt"));
     await store.fetch();
     await store.push();
-    expect(source.calls.filter((call) => call.action !== "status")).toEqual([]);
+    expect(writesOf(source)).toEqual([]);
   });
 
   test("a write that the status rules out is not sent", async () => {
@@ -302,7 +307,7 @@ describe("writes", () => {
     await store.commit();
     await store.pull();
     await store.push();
-    expect(source.calls.filter((call) => call.action !== "status")).toEqual([]);
+    expect(writesOf(source)).toEqual([]);
   });
 
   test("no write is sent before a status has been read", async () => {
