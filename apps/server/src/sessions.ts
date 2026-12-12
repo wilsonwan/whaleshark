@@ -604,6 +604,7 @@ export class Sessions implements ToolSessions {
       let returned: string[] = [];
       inTransaction(this.#options.db, () => {
         this.usage.settle(record.id, now);
+        this.#store.endWorktreeTurn(record, now);
         let seq = record.seq;
         for (const item of this.#store.openItems(record.id)) {
           const closedItem = closeStored(item, ++seq);
@@ -2650,6 +2651,7 @@ export class Sessions implements ToolSessions {
         }
       }
       const used = this.usage.settle(live.record.id, now);
+      this.#store.endWorktreeTurn(live.record, now);
       if (used && live.usageTurn && live.timeline.seq < live.usageTurn.seq) {
         const content = {
           kind: "compaction",
@@ -3216,17 +3218,15 @@ export class Sessions implements ToolSessions {
    * Removes a session's worktree with `remove`, once the session runs no turn and is not held
    * working. While it runs, sends, draining and the session's working folder wait for it. `remove`
    * calls `close` once nothing refuses the removal: the agent's process ends, then the session's
-   * terminals close. When `remove` reports the worktree removed, it is marked so; when it fails,
-   * the worktree's state stays.
+   * terminals close unless preserved. Only a successful removal changes the worktree's state.
    */
   async removeWorktree<T extends { removed: boolean }>(
     sessionId: string,
     remove: (project: string, worktree: SessionWorktree, close: () => Promise<void>) => Promise<T>,
+    terminals: "close" | "preserve" = "close",
   ): Promise<T> {
     const { project, worktree } = this.worktreeOf(sessionId, "refused");
-    const users = [...this.#tree(sessionId)].filter(
-      (id) => this.#owner(id).record.id === sessionId,
-    );
+    const users = [...this.#store.worktreeUsers(sessionId)];
     if (users.some((id) => turnRuns(this.#data(this.#get(id)).state))) {
       throw new MethodError(
         errorCode.sessionBusy,
@@ -3242,12 +3242,12 @@ export class Sessions implements ToolSessions {
       const result = await remove(project, worktree, async () => {
         for (const id of users) {
           await this.#closeAgent(this.#get(id), "its worktree is being removed");
-          await this.#options.closeTerminals?.(id);
+          if (terminals === "close") await this.#options.closeTerminals?.(id);
         }
       });
       if (result.removed) {
         this.#setWorktreeState(this.#get(sessionId), "removed");
-        for (const id of users) await this.#options.closeTerminals?.(id);
+        for (const id of users) if (terminals === "close") await this.#options.closeTerminals?.(id);
       }
       return result;
     } finally {

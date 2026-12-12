@@ -15,6 +15,8 @@ export type SettingsValues = {
   subagentFailures?: number;
   continueAfterLimit?: boolean;
   snoozeUntilLimit?: boolean;
+  worktreeSweep?: boolean;
+  worktreeIdleDays?: number;
   priceOverrides?: PriceRow[];
 };
 
@@ -32,6 +34,8 @@ export const settingsUpdateParamsSchema = z
     subagentFailures: subagentSettings.subagentFailures.optional(),
     continueAfterLimit: z.boolean().optional(),
     snoozeUntilLimit: z.boolean().optional(),
+    worktreeSweep: z.boolean().optional(),
+    worktreeIdleDays: z.int().min(1).max(365).optional(),
   })
   .refine(
     (params) =>
@@ -43,6 +47,8 @@ export const settingsUpdateParamsSchema = z
       params.subagentFailures !== undefined ||
       params.continueAfterLimit !== undefined ||
       params.snoozeUntilLimit !== undefined ||
+      params.worktreeSweep !== undefined ||
+      params.worktreeIdleDays !== undefined ||
       params.priceOverrides !== undefined ||
       params.branchPrefix !== undefined,
     "expected at least one setting",

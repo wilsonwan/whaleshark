@@ -26,6 +26,8 @@ export const defaultSettings: SettingsValues = {
   ...defaultSubagentSettings,
   continueAfterLimit: false,
   snoozeUntilLimit: false,
+  worktreeSweep: false,
+  worktreeIdleDays: 14,
   defaultPermissionMode: "full-access",
   defaultProjectTrust: "ask",
   worktreeFolder: null,
@@ -45,6 +47,8 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
   ...subagentSettings,
   continueAfterLimit: z.boolean(),
   snoozeUntilLimit: z.boolean(),
+  worktreeSweep: z.boolean(),
+  worktreeIdleDays: z.int().min(1).max(365),
 };
 
 const unloggedValues: ReadonlySet<keyof SettingsValues> = new Set([

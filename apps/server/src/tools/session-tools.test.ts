@@ -848,7 +848,7 @@ describe("reading other sessions", () => {
     const value = randomUUID();
     const branch = "topic/" + value;
     db.prepare(
-      "INSERT INTO worktrees VALUES ('tree', ?, NULL, '/repo', '/tree', '/tree', ?, '{}', 'head', 'creating', 0, NULL)",
+      "INSERT INTO worktrees VALUES ('tree', ?, NULL, '/repo', '/tree', '/tree', ?, '{}', 'head', 'creating', 0, NULL, NULL)",
     ).run(project, branch);
     const session = sessions.start(
       { project, agent: "test", model: value },

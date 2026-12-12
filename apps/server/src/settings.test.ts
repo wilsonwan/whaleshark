@@ -35,6 +35,8 @@ describe("the defaults", () => {
       subagentFailures: 3,
       continueAfterLimit: false,
       snoozeUntilLimit: false,
+      worktreeSweep: false,
+      worktreeIdleDays: 14,
     });
     expect(defaultSettings).toEqual(settings.values);
     expect(directory.get("settings", settingsEntityId)?.data).toEqual(settings.values);
@@ -66,6 +68,8 @@ describe("an update", () => {
       subagentFailures: 3,
       continueAfterLimit: false,
       snoozeUntilLimit: false,
+      worktreeSweep: false,
+      worktreeIdleDays: 14,
     });
     expect(stored(db)).toEqual([
       { name: "defaultPermissionMode", value: '"accept-edits"' },
@@ -87,6 +91,8 @@ describe("an update", () => {
           subagentFailures: 3,
           continueAfterLimit: false,
           snoozeUntilLimit: false,
+          worktreeSweep: false,
+          worktreeIdleDays: 14,
         },
       },
     ]);
@@ -110,6 +116,8 @@ describe("an update", () => {
       subagentFailures: 3,
       continueAfterLimit: false,
       snoozeUntilLimit: false,
+      worktreeSweep: false,
+      worktreeIdleDays: 14,
     });
     expect(logs).toEqual(["Set the setting defaultProjectTrust to untrusted"]);
     settings.update({ defaultProjectTrust: "ask" });
@@ -149,6 +157,8 @@ describe("an update", () => {
       subagentFailures: 3,
       continueAfterLimit: false,
       snoozeUntilLimit: false,
+      worktreeSweep: false,
+      worktreeIdleDays: 14,
     });
     expect(next.logs).toEqual([]);
   });
@@ -232,6 +242,23 @@ test("an oversized stored override is ignored without logging its contents", () 
   expect(settings.values.priceOverrides).toBeUndefined();
   expect(logs).toHaveLength(1);
   expect(logs[0]).not.toContain(price.model);
+});
+
+test("cleanup settings persist, reach the directory together and survive a failed update", () => {
+  const { settings, changes, db } = setup();
+  settings.load();
+  const values = { worktreeIdleDays: 365, worktreeSweep: true };
+  settings.update(values);
+  expect(changes.at(-1)?.entities).toMatchObject([{ kind: "settings", data: values }]);
+  const again = setup(db).settings;
+  again.load();
+  expect(again.values).toMatchObject(values);
+  db.exec(
+    "CREATE TEMP TRIGGER reject_change BEFORE UPDATE ON settings BEGIN SELECT RAISE(ABORT, 'refused'); END",
+  );
+  expect(() => settings.update({ worktreeSweep: false })).toThrow("refused");
+  expect(settings.values).toMatchObject(values);
+  expect(changes).toHaveLength(2);
 });
 
 test.each([

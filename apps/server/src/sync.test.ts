@@ -111,6 +111,8 @@ describe("on the real server", () => {
           subagentFailures: 3,
           continueAfterLimit: false,
           snoozeUntilLimit: false,
+          worktreeSweep: false,
+          worktreeIdleDays: 14,
         },
       },
       {

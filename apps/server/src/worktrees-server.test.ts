@@ -360,6 +360,8 @@ describe("settings.update with the worktree settings", () => {
     subagentFailures: 3,
     continueAfterLimit: false,
     snoozeUntilLimit: false,
+    worktreeSweep: false,
+    worktreeIdleDays: 14,
     defaultPermissionMode: "full-access",
     defaultProjectTrust: "ask",
   };
