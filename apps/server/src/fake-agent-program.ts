@@ -173,11 +173,16 @@ async function play(
 }
 
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
-if (sessionId === "--title") {
+if (sessionId === "--title" || sessionId === "--pull-request") {
   const [line] = await once(input, "line");
   const text: unknown = JSON.parse(line);
   if (typeof text !== "string") process.exit(1);
-  const title = await testTitle(process.argv[3], text, { model: process.argv[4] });
+  const title = await testTitle(
+    process.argv[3],
+    text,
+    { model: process.argv[4] },
+    sessionId === "--pull-request",
+  );
   await new Promise<void>((resolve) => process.stdout.write(title, () => resolve()));
   process.exit(0);
 }

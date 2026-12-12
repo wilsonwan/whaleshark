@@ -43,13 +43,13 @@ const shapeOptions = [
   "--find-renames",
 ];
 const prefixOptions = ["--src-prefix=a/", "--dst-prefix=b/"];
-const summaryOptions = [...shapeOptions, ...prefixOptions];
+export const summaryOptions = [...shapeOptions, ...prefixOptions];
 
 // `--unified` and `--submodule` make Git write the patch as well, so the summary commands go without them.
-const patchOptions = [...shapeOptions, "--unified=3", ...prefixOptions, "--submodule=short"];
+export const patchOptions = [...shapeOptions, "--unified=3", ...prefixOptions, "--submodule=short"];
 
 // Git refreshes and rewrites the index in `git diff`, and runs its hooks, whatever `--no-optional-locks` says, unless this is off.
-const diffCommand = ["-c", "diff.autoRefreshIndex=false", "diff"];
+export const diffCommand = ["-c", "diff.autoRefreshIndex=false", "diff"];
 
 export interface GitReaderOptions {
   runGit: RunGit;
@@ -201,13 +201,9 @@ export class GitReader {
 
   async #untrackedDiff(git: GitRun, file: string, path: string): Promise<Result<"git.diff">> {
     const change = { change: "added" as const, path };
-    const info = await lstat(file).catch(() => undefined);
-    if (info === undefined) {
-      throw new MethodError(errorCode.notFound, "The working folder holds no such file.");
-    }
-    if (info.isSymbolicLink()) {
-      const target = await readlink(file, { encoding: "buffer" });
-      const text = decodeLine(target);
+    const info = await untrackedFile(file);
+    if (info.kind === "link") {
+      const { text } = info;
       return result(
         change,
         text === undefined
@@ -219,7 +215,7 @@ export class GitReader {
         { added: 1, removed: 0 },
       );
     }
-    if (info.size > maxUntrackedFileBytes) return result(change, { shown: "too-large" }, null);
+    if (info.kind === "too-large") return result(change, { shown: "too-large" }, null);
     const paths = ["--", "/dev/null", path];
     const patch = await git(
       ["diff", "--no-index", ...patchOptions, ...paths],
@@ -237,6 +233,19 @@ export class GitReader {
     );
     return result(change, parsePatch(patch.stdout, patch.cut), summary.counts);
   }
+}
+
+export async function untrackedFile(file: string) {
+  const info = await lstat(file).catch(() => undefined);
+  if (info === undefined) {
+    throw new MethodError(errorCode.notFound, "The working folder holds no such file.");
+  }
+  if (info.isSymbolicLink()) {
+    const target = await readlink(file, { encoding: "buffer" });
+    return { kind: "link" as const, text: decodeLine(target) };
+  }
+  if (info.size > maxUntrackedFileBytes || !info.isFile()) return { kind: "too-large" as const };
+  return { kind: "file" as const };
 }
 
 type GitRun = (

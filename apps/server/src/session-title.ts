@@ -1,5 +1,9 @@
 import { maxTitleLength } from "@whaleshark/protocol";
 
+export function shortTextPrompt(message: string) {
+  return JSON.stringify({ message });
+}
+
 export function prefix(text: string, limit: number): string {
   let end = 0;
   for (const point of text) {
