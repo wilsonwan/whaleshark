@@ -162,6 +162,8 @@ const settings = (seq: number, defaultPermissionMode: string, defaultProjectTrus
     defaultProjectTrust,
     continueAfterLimit: true,
     snoozeUntilLimit: false,
+    worktreeSweep: false,
+    worktreeIdleDays: 14,
     priceOverrides,
   },
 });
@@ -1179,6 +1181,7 @@ const settingsUpdate = {
     { worktreeFolder: null },
     { branchPrefix: "" },
     { continueAfterLimit: true, snoozeUntilLimit: true },
+    { worktreeSweep: true, worktreeIdleDays: 30 },
     { priceOverrides },
     { priceOverrides: [] },
   ],
@@ -2829,6 +2832,72 @@ const worktreesRemove = {
   ],
 };
 
+const cleanupRow = {
+  session: sessionId,
+  folder: "/work/fix-login",
+  branch: "ws/fix-login",
+  present: true,
+  branchKept: false,
+};
+const cleanupPlan = {
+  params: [{}],
+  result: [
+    {
+      plan: "review",
+      idleDays: 14,
+      forge: "unreachable",
+      forgeMessage: "The forge did not answer.",
+      proposed: [
+        {
+          ...cleanupRow,
+          why: "merged",
+          evidence: { kind: "git", ref: "refs/remotes/origin/main" },
+        },
+        {
+          ...cleanupRow,
+          session: "docs",
+          branch: "docs",
+          folder: "/work/docs",
+          why: "merged",
+          evidence: { kind: "pullRequest", number: 23 },
+          branchKept: true,
+          unpushed: lossyCheck.unpushed,
+        },
+        {
+          ...cleanupRow,
+          session: "idle",
+          branch: "idle",
+          folder: "/work/idle",
+          why: "idle",
+          evidence: { lastUsed: 1700000000000 },
+        },
+      ],
+      skipped: [
+        { session: "busy", branch: "busy", reason: "working", message: "The session is working." },
+      ],
+      skippedCount: 1,
+    },
+  ],
+};
+const cleanUp = {
+  params: [{ plan: "review", remove: [sessionId, "docs", "idle"], deleteBranches: ["docs"] }],
+  result: [
+    {
+      results: [
+        { session: sessionId, outcome: "removed", branchDeleted: true, folderLeft: false },
+        { session: "docs", outcome: "changed" },
+        {
+          session: "idle",
+          outcome: "refused",
+          code: "session_busy",
+          message: "The session is working.",
+        },
+      ],
+    },
+    { results: [{ session: sessionId, outcome: "not_started" }] },
+  ],
+};
+
 const worktreeRefusals = [
   refusal(901, "fetch_failed", "The fetch did not finish within 2 minutes and was stopped."),
   refusal(902, "invalid_branch", "fatal: 'bad..name' is not a valid branch name"),
@@ -3557,6 +3626,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.worktree", 1100, sessionsWorktree.params),
     ...requests("worktrees.check", 1110, worktreesCheck.params),
     ...requests("worktrees.remove", 1120, worktreesRemove.params),
+    ...requests("worktrees.cleanupPlan", 1125, cleanupPlan.params),
+    ...requests("worktrees.cleanUp", 1126, cleanUp.params),
     ...requests("mcp.add", 1502, [registration]),
     ...requests("mcp.setSecret", 1542, [manualSecret]),
     ...Object.entries(oauthExamples).flatMap(([name, examples], index) =>
@@ -3678,6 +3749,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(1100, sessionsWorktree.result),
     ...replies(1110, worktreesCheck.result),
     ...replies(1120, worktreesRemove.result),
+    ...replies(1125, cleanupPlan.result),
+    ...replies(1126, cleanUp.result),
     refusal(6940, "setup_busy", "Too many setups are running."),
     ...terminalRefusals,
     ...dictationRefusals,
@@ -4529,6 +4602,8 @@ export const methodExamples: Record<
   "sessions.worktree": sessionsWorktree,
   "worktrees.check": worktreesCheck,
   "worktrees.remove": worktreesRemove,
+  "worktrees.cleanupPlan": cleanupPlan,
+  "worktrees.cleanUp": cleanUp,
   "terminals.list": terminalsList,
   "terminals.create": terminalsCreate,
   "terminals.attach": terminalsAttach,

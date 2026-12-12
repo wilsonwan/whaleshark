@@ -33,10 +33,11 @@ export class WorktreeTurns {
     deadline: number,
     timedOut: () => Error,
     work: () => Promise<T>,
+    signal?: AbortSignal,
   ): Promise<T> {
     const queue = this.#queues.get(repository);
     if (queue === undefined) this.#queues.set(repository, []);
-    else await this.#wait(queue, deadline, timedOut);
+    else await this.#wait(queue, deadline, timedOut, signal);
     try {
       return await work();
     } finally {
@@ -44,7 +45,12 @@ export class WorktreeTurns {
     }
   }
 
-  #wait(queue: Waiter[], deadline: number, timedOut: () => Error): Promise<void> {
+  #wait(
+    queue: Waiter[],
+    deadline: number,
+    timedOut: () => Error,
+    signal?: AbortSignal,
+  ): Promise<void> {
     if (this.#waiting >= maxWaitingWorktreeChanges) {
       return Promise.reject(new MethodError(errorCode.gitBusy, worktreeBusyMessage));
     }
@@ -55,16 +61,22 @@ export class WorktreeTurns {
       const waiter: Waiter = {
         wake: () => {
           this.#clock.clearTimeout(timer);
+          signal?.removeEventListener("abort", cancel);
           this.#waiting--;
           resolve();
         },
       };
-      const timer = this.#clock.setTimeout(() => {
+      const cancel = () => {
+        this.#clock.clearTimeout(timer);
+        signal?.removeEventListener("abort", cancel);
         queue.splice(queue.indexOf(waiter), 1);
         this.#waiting--;
         reject(timedOut());
-      }, remaining);
+      };
+      const timer = this.#clock.setTimeout(cancel, remaining);
       queue.push(waiter);
+      signal?.addEventListener("abort", cancel, { once: true });
+      if (signal?.aborted) cancel();
     });
   }
 

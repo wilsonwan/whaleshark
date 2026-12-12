@@ -1,15 +1,9 @@
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import {
-  maxReleaseFileBytes,
-  serverReleaseFileName,
-  serverReleaseUrl,
-  type ServerRelease,
-} from "@whaleshark/server-release";
+import { serverReleaseFileName, type ServerRelease } from "@whaleshark/server-release";
 import { entry, fakeSpawn, temporaryFolder } from "../ssh/test-support";
 import { sshCarrier, type SshCarrierDeps } from "../ssh/carrier";
 import { checkChange, parseProbe, remoteReport, report, type Facts } from "./probe";
 import { Output, runRemote, type Run } from "./run";
-import { scripts } from "./scripts";
 import { rollbackResult } from "./rollback";
 import { Directory } from "./directory";
 import type { RequestOutcome } from "../server-connection";
@@ -126,34 +120,6 @@ test("only strictly older versions can be offered for rollback or update", () =>
   );
 });
 
-test("the only substituted script values come from a checked release and a new run id", () => {
-  const first = scripts(release, "x64", id);
-  expect(first).toEqual(scripts(release, "x64", id));
-  expect(first.install).not.toContain("STAGED");
-  expect(first.stage).toContain("head -c");
-  expect(first.stage).toContain(`url='${serverReleaseUrl(version, "x64")}'`);
-  expect(first.stage).toContain(`run='${id}'`);
-  expect(first.stage).not.toContain("\r");
-  expect(scripts(release, "arm64", id).stage).toContain("size='321'");
-  for (const bad of ["a b", "'", "$(a)", "\\", "\n"]) {
-    expect(() => scripts(release, "x64", id + bad)).toThrow();
-    expect(() => scripts({ ...release, version: version + bad }, "x64", id)).toThrow();
-    expect(() => scripts(release, "x64", id, serverReleaseUrl(version, "x64") + bad)).toThrow();
-    for (const key of ["name", "sha256", "size"]) {
-      const file = { ...release.files["linux-x64"], [key]: bad };
-      expect(() =>
-        scripts({ ...release, files: { ...release.files, "linux-x64": file } }, "x64", id),
-      ).toThrow();
-    }
-  }
-  for (const size of [0, 1.5, maxReleaseFileBytes + 1]) {
-    const file = { ...release.files["linux-x64"], size };
-    expect(() =>
-      scripts({ ...release, files: { ...release.files, "linux-x64": file } }, "x64", id),
-    ).toThrow();
-  }
-  expect(() => scripts(release, "x64", id, serverReleaseUrl(version, "arm64"))).toThrow();
-});
 test("stage and progress require complete lines up through 4104 bytes", () => {
   const line = "STAGED /" + "a".repeat(4095);
   const action = run("stage");

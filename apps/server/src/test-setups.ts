@@ -1,4 +1,5 @@
 import { setupAdapter } from "./agent-setup/test-adapter.ts";
+import { TestClock } from "./test-sessions.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -241,6 +242,8 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "sessions.worktree": noSessions,
     "worktrees.check": noSessions,
     "worktrees.remove": noSessions,
+    "worktrees.cleanupPlan": noSessions,
+    "worktrees.cleanUp": noSessions,
     "sessions.get": noSessions,
     "timeline.fetch": noSessions,
     "timeline.subscribe": noSessions,
@@ -618,6 +621,32 @@ export function piStandIn(version = "1.10.0", auth = 0, script = "normal") {
 }
 
 export const testSetups: Record<string, ServerSetup> = {
+  "worktree-cleanup": {
+    migrations,
+    hostName: systemHostName,
+    handlers(parts) {
+      const sessionClock = new TestClock();
+      const handlers = createHandlers(parts, {
+        maxProjects,
+        maxSessions,
+        idleCloseMs,
+        checkCacheMs,
+        adapters: [fakeAdapter],
+        environment: serverEnvironmentReader,
+        dictation: fakeDictation,
+        tools: firstTools(),
+        sessionClock,
+      });
+      return {
+        ...handlers,
+        ping: () => {
+          const elapsed = Number(readFileSync(join(parts.home, "advance"), "utf8"));
+          sessionClock.advance(elapsed);
+          return {};
+        },
+      };
+    },
+  },
   ...Object.fromEntries(
     titleAnswers.map((answer) => [
       "titles-" + answer,

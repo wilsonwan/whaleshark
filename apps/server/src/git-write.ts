@@ -521,10 +521,14 @@ class FolderFinder {
 export async function refCommit(
   scene: Pick<Scene, "run" | "repository">,
   ref: string,
+  lookup: "revision" | "exact" = "revision",
 ): Promise<string | null> {
   const output = await scene.run({
     cwd: scene.repository.root,
-    args: ["rev-parse", "--verify", "-q", ref],
+    args:
+      lookup === "exact"
+        ? ["show-ref", "--verify", "--hash", ref]
+        : ["rev-parse", "--verify", "-q", ref],
     maxStdout: maxSmallOutputBytes,
     overflow: "fail",
   });

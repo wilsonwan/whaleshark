@@ -279,6 +279,8 @@ export const entityKinds = {
       priceOverrides: priceOverridesSchema.optional(),
       continueAfterLimit: z.boolean().optional(),
       snoozeUntilLimit: z.boolean().optional(),
+      worktreeSweep: z.boolean().optional(),
+      worktreeIdleDays: z.int().min(1).max(365).optional(),
     }),
   },
   mcp: { data: mcpDirectorySchema },

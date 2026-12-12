@@ -1,0 +1,557 @@
+import { randomUUID } from "node:crypto";
+import {
+  errorCode,
+  type ParsedParams,
+  type Result,
+  type SettingsValues,
+} from "@whaleshark/protocol";
+import {
+  cleanupFailure,
+  owned,
+  safeMessage,
+  type Candidate,
+  type CleanupChecks,
+  type Merge,
+  type Plan,
+  type Proposal,
+  type Skip,
+} from "./cleanup-check.ts";
+import { CleanupWindow, cleanupTimeout } from "./cleanup-window.ts";
+import { MethodError } from "./method-error.ts";
+import type { PullRequests } from "./pull-requests.ts";
+import type { SessionStore } from "./session-store.ts";
+import type { Sessions } from "./sessions.ts";
+import { fingerprintKeptMs, type SessionWorktrees } from "./session-worktrees.ts";
+import type { Terminals } from "./terminals/terminals.ts";
+import type { SessionClock } from "./timeline.ts";
+import {
+  checkTimeLimitMs,
+  removeTimeLimitMs,
+  type WorktreeCheck,
+  type Worktrees,
+} from "./worktrees.ts";
+
+const minute = 60_000;
+const hour = 60 * minute;
+const day = 24 * hour;
+
+type Outcome = Result<"worktrees.cleanUp">["results"][number];
+type Choice = { record: Candidate; item: Proposal; fingerprint: string };
+type Kept = { at: number; choices: Map<string, Choice> };
+type Match = Awaited<ReturnType<CleanupChecks["merged"]>>;
+type Decision = { skip: Skip } | { choice: Choice } | { match: Match } | null;
+
+interface Options {
+  clock: SessionClock;
+  store: Pick<SessionStore, "worktreesIn" | "worktree" | "session">;
+  sessions: Pick<Sessions, "read" | "pullRequest" | "addNotice">;
+  terminals: Pick<Terminals, "settleSession" | "list" | "opening">;
+  sessionWorktrees: Pick<SessionWorktrees, "starting" | "removeChecked">;
+  worktrees: Pick<Worktrees, "check">;
+  checks: Pick<CleanupChecks, "merged" | "inspect">;
+  pullRequests: Pick<PullRequests, "refresh">;
+  settings: () => Pick<SettingsValues, "worktreeIdleDays" | "worktreeSweep">;
+  log: (line: string) => void;
+  fail: (error: unknown) => void;
+}
+
+const unchecked: Skip = {
+  reason: "not_checked",
+  message: "The plan reached its check or time limit.",
+};
+const terminal: Skip = {
+  reason: "terminal",
+  message: "The session has an open or opening terminal.",
+};
+const changed: Skip = { reason: "check_failed", message: "The worktree changed during the check." };
+
+function failed(error: unknown): Skip {
+  return { reason: "check_failed", message: safeMessage(cleanupFailure(error).message) };
+}
+
+function invalid() {
+  return new MethodError(errorCode.invalidParams, "Make the cleanup plan again");
+}
+
+async function fourAtOnce<T>(
+  rows: readonly T[],
+  window: CleanupWindow,
+  work: (row: T, index: number) => Promise<void>,
+) {
+  const entries = rows.entries();
+  async function worker() {
+    for (const [index, row] of entries) {
+      if (window.expired) return;
+      await work(row, index);
+    }
+  }
+  const workers = await Promise.allSettled(
+    Array.from({ length: Math.min(rows.length, 4) }, worker),
+  );
+  for (const result of workers) if (result.status === "rejected") throw result.reason;
+}
+
+function sweepable(check: WorktreeCheck) {
+  return check.present && check.branch.delete && check.unpushed.count === 0 && !check.unpushed.more;
+}
+
+function notice(
+  record: Candidate,
+  evidence: Merge,
+  result: Extract<Outcome, { outcome: "removed" }>,
+) {
+  const branch = result.branchDeleted
+    ? "and its branch " + record.branch
+    : "but kept its branch " + record.branch;
+  const why =
+    evidence.kind === "git"
+      ? "it was merged into " + evidence.ref
+      : `its pull request #${evidence.number} was merged`;
+  return `The automatic cleanup removed this worktree ${branch}: ${why}${result.folderLeft ? ". The folder was left in place." : ""}`;
+}
+
+export class WorktreeCleanup {
+  #options: Options;
+  #plans = new Map<string, Kept>();
+  #building: Promise<Plan> | undefined;
+  #tail = Promise.resolve();
+  #stop = new AbortController();
+  #timer: unknown;
+  #due = 0;
+  #enabled = false;
+  #started = false;
+  #generation = 0;
+
+  constructor(options: Options) {
+    this.#options = options;
+  }
+
+  start() {
+    if (this.#started || this.#stop.signal.aborted) return;
+    this.#started = true;
+    if (this.#enabled) this.#schedule(this.#generation);
+    else this.settingsChanged(true);
+  }
+
+  settingsChanged(startup = false) {
+    const { clock, settings } = this.#options;
+    const enabled = settings().worktreeSweep === true;
+    if (this.#stop.signal.aborted || this.#enabled === enabled) return;
+    this.#enabled = enabled;
+    this.#generation++;
+    clock.clearTimeout(this.#timer);
+    if (enabled) this.#due = clock.now() + (startup ? 10 : 1) * minute;
+    if (this.#started && enabled) this.#schedule(this.#generation);
+  }
+
+  #active(generation: number) {
+    return (
+      !this.#stop.signal.aborted &&
+      this.#generation === generation &&
+      this.#options.settings().worktreeSweep === true
+    );
+  }
+
+  #schedule(generation: number) {
+    const { clock, fail } = this.#options;
+    if (!this.#active(generation)) return;
+    this.#timer = clock.setTimeout(
+      () => {
+        if (!this.#active(generation)) return;
+        if (clock.now() < this.#due) return this.#schedule(generation);
+        const run = this.#tail.then(async () => {
+          if (!this.#active(generation)) return;
+          const window = new CleanupWindow(clock, 30 * minute, this.#stop.signal);
+          try {
+            await this.#sweep(window, generation);
+          } finally {
+            window.close();
+          }
+        });
+        this.#tail = run.catch(fail).then(() => {
+          if (!this.#active(generation)) return;
+          this.#due = clock.now() + day;
+          this.#schedule(generation);
+        });
+      },
+      Math.max(0, Math.min(minute, this.#due - clock.now())),
+    );
+  }
+
+  async close() {
+    this.#options.clock.clearTimeout(this.#timer);
+    this.#stop.abort(cleanupTimeout());
+    this.#plans.clear();
+    await this.#tail;
+  }
+
+  #exclusive<T>(
+    ms: number,
+    work: (window: CleanupWindow) => Promise<T>,
+    late: () => T,
+  ): Promise<T> {
+    const window = new CleanupWindow(this.#options.clock, ms, this.#stop.signal);
+    const before = this.#tail;
+    const run = async () => {
+      try {
+        try {
+          await window.read(before);
+        } catch {
+          return late();
+        }
+        return await work(window);
+      } finally {
+        window.close();
+      }
+    };
+    const result = run();
+    this.#tail = Promise.allSettled([before, result]).then(() => {});
+    return result;
+  }
+
+  plan(): Promise<Plan> {
+    this.#building ??= this.#exclusive(
+      300_000,
+      (window) => this.#build(window),
+      () => {
+        throw cleanupTimeout();
+      },
+    ).finally(() => {
+      this.#building = undefined;
+    });
+    return this.#building;
+  }
+
+  #records(sweep: boolean) {
+    const { store, sessions } = this.#options;
+    const rows: Candidate[] = [];
+    for (const row of store.worktreesIn(sweep ? ["ready"] : ["ready", "missing"])) {
+      const { session } = row;
+      if (!session || store.session(session)?.worktree?.id !== row.id) continue;
+      const data = sessions.read({ sessions: [session] }).sessions[0]?.data;
+      if (data && data.project === row.project)
+        rows.push({
+          ...row,
+          session,
+          lastUsed: Math.max(data.lastActivity, row.created, row.lastTurnEnd ?? 0),
+        });
+    }
+    return rows.sort((a, b) => a.lastUsed - b.lastUsed);
+  }
+
+  #excluded(record: Candidate): Skip | undefined {
+    const { sessions, store, sessionWorktrees, clock } = this.#options;
+    const { session } = record;
+    const data = sessions.read({ sessions: [session] }).sessions[0]?.data;
+    if (!data?.worktree || data.worktree.state !== record.state) return changed;
+    if (data.state === "working" || data.state === "needs-you")
+      return { reason: "working", message: "The session is working or needs you." };
+    if (sessionWorktrees.starting(record.id))
+      return { reason: "starting", message: "The session is starting." };
+    const row = store.worktree(record.id);
+    if (
+      !row ||
+      row.session !== session ||
+      row.project !== record.project ||
+      store.session(session)?.worktree?.id !== record.id ||
+      row.state !== record.state ||
+      row.folder !== record.folder ||
+      row.branch !== record.branch ||
+      row.repository !== record.repository
+    )
+      return changed;
+    const used = Math.max(row.lastTurnEnd ?? 0, row.created, data.lastActivity);
+    if (clock.now() - used < hour)
+      return { reason: "recent", message: "The session was used in the last hour." };
+    if (used !== record.lastUsed) return changed;
+  }
+
+  #terminal(session: string) {
+    const { terminals } = this.#options;
+    return terminals.opening(session) || terminals.list({ session }).length !== 0;
+  }
+
+  async #eligible(record: Candidate, window: CleanupWindow) {
+    const skip = this.#excluded(record);
+    if (skip) return skip;
+    await window.read(this.#options.terminals.settleSession(record.session));
+    return this.#excluded(record) ?? (this.#terminal(record.session) ? terminal : undefined);
+  }
+
+  async #refresh(record: Candidate, window: CleanupWindow, plan: Plan) {
+    const { sessions, pullRequests } = this.#options;
+    const { session } = record;
+    if (sessions.pullRequest(session) && plan.forge === "none") plan.forge = "ok";
+    if (record.state === "missing" || !(await window.read(owned(record)))) return;
+    try {
+      const reading = await window.read(pullRequests.refresh({ session }));
+      if (plan.forge === "none" && (reading.pullRequest || (reading.repository && reading.branch)))
+        plan.forge = "ok";
+    } catch (error) {
+      const problem = cleanupFailure(error);
+      if (window.expired) throw problem;
+      if (problem.code === errorCode.gitUnavailable) throw problem;
+      if (
+        problem.code === errorCode.worktreeMissing ||
+        problem.code === errorCode.notFound ||
+        problem.code === errorCode.notOnForge ||
+        problem.code === errorCode.noRemote
+      )
+        return;
+      plan.forge = "unreachable";
+      plan.forgeMessage ??= safeMessage(problem.message, 500);
+    }
+  }
+
+  #idle(record: Candidate, days: number) {
+    return this.#options.clock.now() - record.lastUsed > days * day;
+  }
+
+  async #check(
+    record: Candidate,
+    match: Match,
+    outer: CleanupWindow,
+    sweep: boolean,
+  ): Promise<Decision> {
+    const { clock, checks, worktrees } = this.#options;
+    const { session, folder, branch } = record;
+    const skip = this.#excluded(record);
+    if (skip) return { skip };
+    if (this.#terminal(session)) return { skip: terminal };
+    const window = new CleanupWindow(clock, checkTimeLimitMs, outer.signal, outer.end);
+    let check: WorktreeCheck;
+    try {
+      check = await window.read(worktrees.check(record.project, record, window));
+    } finally {
+      window.close();
+    }
+    if (sweep && !sweepable(check)) return null;
+    const blocked = await outer.read(checks.inspect(record, check, outer));
+    if (blocked) return { skip: blocked };
+    if (match && check.branch.tip !== match.tip) return { skip: changed };
+    const late = this.#excluded(record);
+    if (late) return { skip: late };
+    if (this.#terminal(session)) return { skip: terminal };
+    const branchKept =
+      check.branch.tip !== null && (check.unpushed.count > 0 || check.unpushed.more);
+    const item: Proposal = {
+      session,
+      folder,
+      branch,
+      present: check.present,
+      branchKept,
+      ...(branchKept && { unpushed: check.unpushed }),
+      ...(match
+        ? { why: "merged", evidence: match.evidence }
+        : { why: "idle", evidence: { lastUsed: record.lastUsed } }),
+    };
+    return { choice: { record, item, fingerprint: check.fingerprint } };
+  }
+
+  async #build(window: CleanupWindow) {
+    const { clock, settings, checks } = this.#options;
+    const idleDays = settings().worktreeIdleDays ?? 14;
+    const plan: Plan = {
+      plan: randomUUID(),
+      proposed: [],
+      skipped: [],
+      skippedCount: 0,
+      forge: "none",
+      idleDays,
+    };
+    const records = this.#records(false);
+    const decisions = new Map<Candidate, Decision>();
+    await fourAtOnce(records, window, async (record) => {
+      try {
+        const skip = await this.#eligible(record, window);
+        if (skip) {
+          decisions.set(record, { skip });
+          return;
+        }
+        await this.#refresh(record, window, plan);
+        const match = await window.read(checks.merged(record, window));
+        decisions.set(record, match || this.#idle(record, idleDays) ? { match } : null);
+      } catch (error) {
+        const skip = failed(error);
+        if (!window.expired) decisions.set(record, { skip });
+      }
+    });
+    const candidates = records.filter((record) => {
+      const result = decisions.get(record);
+      return result && "match" in result;
+    });
+    await fourAtOnce(candidates.slice(0, 100), window, async (record) => {
+      const decision = decisions.get(record);
+      if (!decision || !("match" in decision)) return;
+      try {
+        const result = await this.#check(record, decision.match, window, false);
+        if (!window.expired) decisions.set(record, result);
+      } catch (error) {
+        const skip = failed(error);
+        if (!window.expired) decisions.set(record, { skip });
+      }
+    });
+    if (this.#stop.signal.aborted) throw cleanupTimeout();
+    const choices = new Map<string, Choice>();
+    for (const record of records) {
+      const result = decisions.get(record);
+      if (result === null) continue;
+      if (result && "choice" in result) {
+        plan.proposed.push(result.choice.item);
+        choices.set(record.session, result.choice);
+      } else {
+        plan.skippedCount++;
+        if (plan.skipped.length < 500)
+          plan.skipped.push({
+            session: record.session,
+            branch: record.branch,
+            ...(result && "skip" in result ? result.skip : unchecked),
+          });
+      }
+    }
+    this.#plans.set(plan.plan, { at: clock.now(), choices });
+    for (const [id, kept] of this.#plans) {
+      if (this.#plans.size <= 4 && clock.now() - kept.at <= fingerprintKeptMs) break;
+      this.#plans.delete(id);
+    }
+    return plan;
+  }
+
+  async cleanUp({
+    plan,
+    remove,
+    deleteBranches,
+  }: ParsedParams<"worktrees.cleanUp">): Promise<Result<"worktrees.cleanUp">> {
+    const kept = this.#plans.get(plan);
+    const { clock } = this.#options;
+    if (
+      !kept ||
+      clock.now() - kept.at > fingerprintKeptMs ||
+      new Set(remove).size !== remove.length ||
+      new Set(deleteBranches).size !== deleteBranches.length ||
+      deleteBranches.some((id) => !remove.includes(id) || !kept.choices.get(id)?.item.branchKept)
+    )
+      throw invalid();
+    const choices = remove.map((id) => {
+      const choice = kept.choices.get(id);
+      if (!choice) throw invalid();
+      return choice;
+    });
+    this.#plans.delete(plan);
+    const results: Outcome[] = remove.map((session) => ({ session, outcome: "not_started" }));
+    return this.#exclusive(
+      570_000,
+      async (window) => {
+        if (clock.now() - kept.at > fingerprintKeptMs) throw invalid();
+        await fourAtOnce(choices, window, async (choice, index) => {
+          results[index] = await this.#remove(
+            choice,
+            deleteBranches.includes(choice.record.session),
+            window,
+          );
+        });
+        return { results };
+      },
+      () => ({ results }),
+    );
+  }
+
+  async #remove(
+    choice: Choice,
+    deleteUnpushed: boolean,
+    outer: CleanupWindow,
+    generation?: number,
+  ): Promise<Outcome> {
+    const { record, item, fingerprint } = choice;
+    const { session } = record;
+    const { clock, settings, checks, sessionWorktrees } = this.#options;
+    const window =
+      generation === undefined
+        ? new CleanupWindow(clock, removeTimeLimitMs, outer.signal, outer.end)
+        : new CleanupWindow(clock, removeTimeLimitMs, this.#stop.signal);
+    let enteredRemover = false;
+    const ready = () => {
+      window.check();
+      const skip = this.#excluded(record) ?? (this.#terminal(session) ? terminal : undefined);
+      if (skip?.reason === "check_failed") return false;
+      if (skip) throw new MethodError(errorCode.sessionBusy, skip.message);
+      if (generation !== undefined && !this.#active(generation)) return false;
+      return item.why !== "idle" || this.#idle(record, settings().worktreeIdleDays ?? 14);
+    };
+    try {
+      if (!ready()) return { session, outcome: "changed" };
+      await window.read(this.#options.terminals.settleSession(session));
+      if (!ready()) return { session, outcome: "changed" };
+      const result = await sessionWorktrees.removeChecked(session, record.id, {
+        fingerprint,
+        deleteUnpushed,
+        cleanup: {
+          window,
+          started: () => {
+            enteredRemover = true;
+          },
+          ready,
+          confirm: async (check) => {
+            if (!ready() || (generation !== undefined && !sweepable(check))) return false;
+            if (await window.read(checks.inspect(record, check, window))) return false;
+            if (item.why === "merged") {
+              const match = await window.read(checks.merged(record, window));
+              if (!match || match.tip !== check.branch.tip) return false;
+              if (generation !== undefined) item.evidence = match.evidence;
+            }
+            return ready();
+          },
+        },
+      });
+      if (!result.removed) return { session, outcome: "changed" };
+      return {
+        session,
+        outcome: "removed",
+        branchDeleted: result.branchDeleted,
+        folderLeft: result.folderLeft,
+      };
+    } catch (error) {
+      const problem = cleanupFailure(error);
+      if (generation !== undefined && !enteredRemover)
+        this.#options.log("Automatic worktree removal failed with " + problem.code);
+      return {
+        session,
+        outcome: "refused",
+        code: problem.code,
+        message: safeMessage(problem.message, 500),
+      };
+    } finally {
+      window.close();
+    }
+  }
+
+  async #sweep(window: CleanupWindow, generation: number) {
+    const { sessions, checks, log } = this.#options;
+    let removed = 0,
+      changes = 0,
+      failures = 0;
+    for (const record of this.#records(true)) {
+      if (removed >= 50 || window.expired || !this.#active(generation)) break;
+      try {
+        if ((await this.#eligible(record, window)) || !this.#active(generation)) continue;
+        const match = await window.read(checks.merged(record, window));
+        if (!match || !this.#active(generation)) continue;
+        const decision = await this.#check(record, match, window, true);
+        if (!decision || !("choice" in decision) || window.expired || !this.#active(generation))
+          continue;
+        const { choice } = decision;
+        const outcome = await this.#remove(choice, false, window, generation);
+        if (outcome.outcome === "removed" && choice.item.why === "merged") {
+          removed++;
+          sessions.addNotice(record.session, notice(record, choice.item.evidence, outcome));
+        } else if (outcome.outcome === "changed") changes++;
+        else if (outcome.outcome === "refused") failures++;
+      } catch (error) {
+        const failure = cleanupFailure(error);
+        failures++;
+        log("Automatic worktree check failed with " + failure.code);
+      }
+    }
+    log(`Automatic worktree cleanup removed ${removed}, changed ${changes}, failed ${failures}`);
+  }
+}

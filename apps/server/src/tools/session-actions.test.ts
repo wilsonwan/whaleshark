@@ -869,7 +869,7 @@ test.each(["cancel", "revoke", "mode", "secret"])(
     await tick();
     h.db
       .prepare(
-        "INSERT INTO worktrees VALUES ('tree', ?, NULL, '/repo', '/tree', '/tree', 'topic', '{}', 'head', 'creating', 0, NULL)",
+        "INSERT INTO worktrees VALUES ('tree', ?, NULL, '/repo', '/tree', '/tree', 'topic', '{}', 'head', 'creating', 0, NULL, NULL)",
       )
       .run(project);
     const session = h.sessions.start(

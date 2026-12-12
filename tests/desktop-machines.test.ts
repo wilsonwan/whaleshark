@@ -111,7 +111,7 @@ function startApp(local: Machine, remote: Machine) {
     store,
     ...sshLinks({ app, env, spawn: processes.spawn, log: () => {}, nextConnection }),
   });
-  page = connectPage(registry.server);
+  page = connectPage(registry.server, registry.machines);
   registry.start();
   return { machines: registry.machines, page };
 }
