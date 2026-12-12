@@ -2,7 +2,12 @@ import { fields } from "./pi-rpc.ts";
 import type { AdapterEvent, AdapterOpenOptions } from "./adapter.ts";
 import { GivenSecrets, secretMark } from "./given-secrets.ts";
 
+function copyTail(text: string, length: number) {
+  return Buffer.from(text.slice(-length), "ascii").toString("ascii");
+}
+
 export class PiOutput {
+  #stderr = "";
   #secret = new GivenSecrets();
   #tails = new Map<string, string>();
   #send: AdapterOpenOptions["report"];
@@ -19,6 +24,22 @@ export class PiOutput {
       String.fromCharCode(parseInt(hex, 16)),
     );
     return decoded === this.#secret.scrub(decoded) ? safe : secretMark;
+  }
+
+  stderr(line: string) {
+    const previous = this.#stderr;
+    const text = this.scrub(previous + line.replace(/\r$/u, ""));
+    const held = this.#secret.heldTail(text);
+    this.#stderr = held ? copyTail(text, held) : "";
+    const safe = text.slice(0, text.length - held);
+    if (previous && safe.startsWith(previous)) return [previous, safe.slice(previous.length)];
+    return [safe];
+  }
+
+  endStderr() {
+    const last = this.#stderr;
+    this.#stderr = "";
+    return last;
   }
 
   record(value: unknown) {
@@ -38,7 +59,7 @@ export class PiOutput {
     if (!held) return text;
     const safe = text.slice(0, -held);
     if (this.#tails.size >= 2000) return safe + secretMark;
-    this.#tails.set(key, text.slice(-held));
+    this.#tails.set(key, copyTail(text, held));
     return safe;
   }
 

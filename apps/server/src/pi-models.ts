@@ -201,6 +201,8 @@ export function titleModel(state: Fields, rows: unknown[]) {
   let best: { id: string; output: number; input: number } | undefined;
   for (const row of rows) {
     if (!fields(row) || row.provider !== provider || !fields(row.cost)) continue;
+    if (row.input !== undefined && (!Array.isArray(row.input) || !row.input.includes("text")))
+      continue;
     const model = identity(row);
     if (!model) continue;
     const { output, input } = row.cost;

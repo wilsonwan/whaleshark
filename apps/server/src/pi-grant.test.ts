@@ -3,7 +3,10 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { Duplex } from "node:stream";
 import { expect, test, vi, afterEach } from "vite-plus/test";
-import type { AdapterEvent } from "./adapter.ts";
+import { ToolsEndpoint } from "./tools/endpoint.ts";
+import { catalogueOf } from "./tools/find-tools.ts";
+import { firstTools } from "./tools/first-tools.ts";
+import type { AdapterEvent, AdapterTools } from "./adapter.ts";
 import { piAdapter } from "./pi.ts";
 import * as grants from "./pi-grant.ts";
 import { TestClock } from "./test-sessions.ts";
@@ -59,7 +62,8 @@ test.each([false, true])(
   },
 );
 
-async function open(script: string, grant = true) {
+async function open(script: string, grant: AdapterTools | boolean = true) {
+  const release = vi.fn();
   const events: AdapterEvent[] = [];
   const raw: string[] = [];
   const clock = new TestClock();
@@ -72,7 +76,7 @@ async function open(script: string, grant = true) {
     model: null,
     thinkingLevel: null,
     reference: undefined,
-    tools: grant ? tools : undefined,
+    tools: typeof grant === "boolean" ? (grant ? { ...tools, release } : undefined) : grant,
     processes: { add() {}, remove() {} },
     report: (e) => events.push(e),
     rawLog: (line) => raw.push(line),
@@ -88,7 +92,7 @@ async function open(script: string, grant = true) {
     );
   const notices = () =>
     events.filter((e) => e.type === "item-added" && e.content.kind === "notice").length;
-  return { pi, events, raw, clock, wait, ready, notices };
+  return { pi, events, raw, clock, wait, ready, notices, release };
 }
 
 test.each([false, true])(
@@ -97,7 +101,7 @@ test.each([false, true])(
     expect(grants.extensionExists(join(home, "missing"))).toBe(false);
     expect(grants.extensionExists(home)).toBe(false);
     if (grant) vi.spyOn(grants, "extensionExists").mockReturnValue(false);
-    const { pi, events, wait, notices } = await open("normal", grant);
+    const { pi, events, wait, notices, release } = await open("normal", grant);
     try {
       await pi.startTurn("mcp-info", []);
       await wait("turn-ended");
@@ -105,6 +109,7 @@ test.each([false, true])(
         events.some((e) => e.type === "item-changed" && e.content.text === '{"pipe":false}'),
       ).toBe(true);
       expect(notices()).toBe(grant ? 1 : 0);
+      expect(release).toHaveBeenCalledTimes(grant ? 1 : 0);
     } finally {
       await pi.close();
     }
@@ -114,7 +119,7 @@ test.each([false, true])(
 test.each(["prompt", "compact", "stop", "close"])(
   "a stalled pipe gates %s and releases cleanly",
   async (action) => {
-    const { pi, wait, clock, ready, notices, events } = await open("stall");
+    const { pi, wait, clock, ready, notices, events, release } = await open("stall");
     try {
       if (action === "compact") await pi.compact!();
       else await pi.startTurn("history", []);
@@ -137,13 +142,14 @@ test.each(["prompt", "compact", "stop", "close"])(
       await pi.close();
     }
     expect(clock.pending).toBe(0);
+    expect(release).toHaveBeenCalledTimes(1);
   },
 );
 
-test.each(["early-close", "exit-pipe"])(
+test.each(["early-close", "exit-pipe", "tools-refused"])(
   "handing over to a child during %s does not hang",
   async (scenario) => {
-    const { pi, clock, wait, notices } = await open(scenario);
+    const { pi, clock, wait, notices, release } = await open(scenario);
     try {
       await pi.startTurn("history", []);
       if (scenario === "exit-pipe") {
@@ -157,17 +163,19 @@ test.each(["early-close", "exit-pipe"])(
       await pi.close();
     }
     expect(clock.pending).toBe(0);
+    expect(release).toHaveBeenCalledTimes(1);
   },
 );
 
-test.each(["late-read", "disabled"])(
+test.each(["late-read", "disabled", "other-extension"])(
   "the extension reports %s after the opening state",
   async (scenario) => {
-    const { pi, events, notices, wait } = await open(scenario);
+    const { pi, events, notices, wait, release } = await open(scenario);
     try {
       await pi.startTurn("mcp-info", []);
       await wait("turn-ended");
       expect(notices()).toBe(scenario === "disabled" ? 1 : 0);
+      expect(release).toHaveBeenCalledTimes(scenario === "disabled" ? 1 : 0);
       expect(
         events.some(
           (event) =>
@@ -179,3 +187,65 @@ test.each(["late-read", "disabled"])(
     }
   },
 );
+
+test("late registration cannot call show_message, while a neighbour and a reopened session can", async () => {
+  const endpoint = await ToolsEndpoint.open({ version: "1", log() {} });
+  const shown: string[] = [];
+  const service = endpoint.serve({
+    clock: new TestClock(),
+    catalogue: catalogueOf(firstTools()),
+    sessions: () => ({
+      addNotice: (session, text) => shown.push(session + " " + text),
+      turnRunning: () => true,
+      setHold() {},
+      showPage: vi.fn(),
+      askForSecret: vi.fn(),
+    }),
+  });
+  const first = service.grant("one");
+  const other = service.grant("two");
+  const call = async (grant: AdapterTools, late = false) => {
+    const { pi, wait, clock, ready, notices, raw } = await open(
+      late ? "after-deadline" : "normal",
+      grant,
+    );
+    try {
+      await pi.startTurn("mcp-message", []);
+      if (late) {
+        await ready();
+        clock.advance(30000);
+      }
+      await wait("turn-ended");
+      expect(notices()).toBe(late ? 1 : 0);
+      expect(
+        raw.some(
+          (line) =>
+            line.includes("tool_execution_end") &&
+            line.includes("show_message") &&
+            line.includes('"isError":' + late),
+        ),
+      ).toBe(true);
+      if (late) {
+        const response = await fetch(grant.url, {
+          method: "POST",
+          headers: { Authorization: "Bearer " + grant.token },
+        });
+        expect(response.status).toBe(401);
+      }
+    } finally {
+      await pi.close();
+    }
+  };
+  try {
+    await call(first.tools, true);
+    expect(shown).toEqual([]);
+    await call(other.tools);
+    const reopened = service.grant("one");
+    first.revoke();
+    expect(reopened.tools.token === first.tools.token).toBe(false);
+    await call(reopened.tools);
+    expect(shown).toEqual(["two tools check", "one tools check"]);
+  } finally {
+    await endpoint.stop();
+  }
+}, 20000);

@@ -57,6 +57,7 @@ test.each(["pi", "pi-old", "pi-missing", "collision", "disabled"])(
       await stop(server);
       log.push(server.stderr() + server.stdout());
       await inspect();
+      expect(lines.join(" ")).toMatch(/heuristic.*standalone/iu);
       expect(lines).toContain("Passed session count, storage, logs and configuration checks");
       expect(lines.join("").includes(dummy)).toBe(false);
       await writeFile(join(dataDir, "marker"), dummy);

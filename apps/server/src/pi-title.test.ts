@@ -31,7 +31,12 @@ test("prices use output, input, then Pi order on the initial provider", () => {
   });
   const rows = [row("high", 2, 0), row("cheaper", 1, 8), row("first", 1, 2), row("tie", 1, 2)];
   expect(titleModel({ model }, rows)).toBe("p/first");
+  const image = { ...row("picture", 0, 0), input: ["image"] };
+  expect(titleModel({ model }, [image, { ...rows[0], input: ["image", "text"] }])).toBe("p/high");
   const invalid: unknown[] = [
+    image,
+    { ...image, input: [] },
+    { ...image, input: "text" },
     null,
     model,
     { ...row("free", 0, 0), provider: "other" },
@@ -57,8 +62,8 @@ function calls(): { pid: number; folder: string }[] {
         .map((line) => JSON.parse(line))
     : [];
 }
-function write(scenario: string) {
-  return adapter(scenario).title!({
+function write(scenario: string, version?: string) {
+  return piAdapter(() => piStandIn(version, 0, scenario)).title!({
     text: "🐋".repeat(2000) + "!",
     env: { HOME: home },
     folder: root,
@@ -66,6 +71,11 @@ function write(scenario: string) {
     processes: { add() {}, remove() {} },
   });
 }
+
+test("a Pi below the minimum version never starts a title", async () => {
+  await expect(write("normal", "1.8.0")).rejects.toThrow("older than 1.10.0");
+  expect(calls()).toHaveLength(0);
+});
 
 test.each(["early", "unicode"])(
   "a started title accepts %s output and counts code points",
@@ -78,6 +88,11 @@ test.each(["early", "unicode"])(
 
 test.each([
   "unconfirmed",
+  "level-change",
+  "late-dialog",
+  "late-bad-dialog",
+  "late-retry",
+  "late-level",
   "unpriced",
   "no-default",
   "bad-text",
@@ -90,8 +105,9 @@ test.each([
   "error",
 ])("title fails on %s", async (scenario) => {
   await expect(write(scenario)).rejects.toThrow();
+  if (scenario === "late-dialog") expect(existsSync(join(home, "title-cancelled"))).toBe(true);
   expect(calls()).toHaveLength(
-    ["unconfirmed", "unpriced", "no-default"].includes(scenario) ? 0 : 1,
+    ["unconfirmed", "unpriced", "no-default", "level-change"].includes(scenario) ? 0 : 1,
   );
 });
 

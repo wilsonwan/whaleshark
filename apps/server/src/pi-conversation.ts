@@ -47,6 +47,7 @@ const toolsUnavailable = "Pi could not load Whaleshark's tools for this session.
 export class PiConversation {
   #privacy?: PiOutput;
   #handover?: Promise<void>;
+  #release?: () => void;
   #toolsNotice: "pending" | "shown" | undefined;
   #output: Output;
   #rpc: PiRpc;
@@ -78,7 +79,7 @@ export class PiConversation {
     clock: SessionClock,
     shutdown: () => void,
     defaults?: (model: string | null) => Promise<Selection>,
-    tools?: { output: PiOutput; handover: Promise<boolean> },
+    tools?: { output: PiOutput; handover: Promise<boolean>; release?: () => void },
   ) {
     this.#output = output;
     this.#shutdown = shutdown;
@@ -86,13 +87,16 @@ export class PiConversation {
     this.#selection = new PiSelection(this.#rpc, (error) => this.#fail(error));
     this.#defaults = defaults;
     this.#privacy = tools?.output;
+    this.#release = tools?.release;
     this.#handover = tools?.handover.then((accepted) => {
-      if (!accepted && !this.#closed) this.#toolsFailed();
+      if (!accepted) this.#toolsFailed();
     });
   }
 
   #toolsFailed() {
     if (!this.#toolsNotice) {
+      this.#release?.();
+      if (this.#closed) return;
       this.#output.log(toolsUnavailable);
       this.#toolsNotice = "pending";
     }
@@ -490,8 +494,7 @@ export class PiConversation {
     if (
       this.#privacy &&
       record.type === "extension_error" &&
-      (record.extensionPath === piExtension ||
-        (typeof record.error === "string" && /\bwhaleshark\b/iu.test(record.error)))
+      record.extensionPath === piExtension
     ) {
       this.#toolsFailed();
       return true;

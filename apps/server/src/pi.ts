@@ -30,9 +30,9 @@ export function piAdapter(
       commands: true,
     },
     async title(options) {
-      const program = locate(options.env);
-      if (!program) throw new Error("Pi is not installed.");
-      return piTitle(program, options, clock);
+      const checked = await piVersion(locate(options.env), options.env, clock, options.signal);
+      if (checked.state !== "ready") throw new Error(checked.message);
+      return piTitle(checked.program, options, clock);
     },
     async listModels(options) {
       const program = locate(options.env);
@@ -70,16 +70,26 @@ async function startPi(
       open.drop("a Pi record over 16 MiB");
     },
   );
+  function stderr(line: string) {
+    open.rawLog("stderr: " + line);
+    conversation.stderr(line);
+  }
   const process = await startAgentProcess({
     ...open,
     command: program.command,
     args: [...program.args, ...piArguments(open), ...(extension ? ["--extension", extension] : [])],
     extraPipe: !!extension,
-    rawLog: (line) => open.rawLog(output?.scrub(line) ?? line),
+    rawLog: (line) => {
+      if (output && line.startsWith("stderr: ")) {
+        for (const part of output.stderr(line.slice("stderr: ".length))) stderr(part);
+      } else open.rawLog(output?.scrub(line) ?? line);
+    },
     onOutput: (text) => lines.push(text),
-    onStderr: (line) => conversation.stderr(output?.scrub(line) ?? line),
+    onStderr: output ? undefined : (line) => conversation.stderr(line),
     onExit: (exit) => {
       lines.end();
+      const tail = output?.endStderr();
+      if (tail) stderr(tail);
       conversation.exited(exit);
       end();
     },
@@ -94,6 +104,7 @@ async function startPi(
     (model) => piDefaults(program, { env: open.env, signal: controller.signal }, clock, model),
     tools && {
       output: output!,
+      release: tools.release,
       handover: process.extraPipe
         ? giveTools(process.extraPipe, tools, clock)
         : Promise.resolve(false),

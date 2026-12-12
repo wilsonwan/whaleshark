@@ -263,6 +263,9 @@ export async function exercisePiTools(
     );
   });
   check(Date.now() <= deadline, "The title arrived late.");
+  out(
+    "The token search in files, storage and logs uses a heuristic for standalone 43-character values.",
+  );
   await processes(data);
   out("Passed title and session process checks");
   return async () => {

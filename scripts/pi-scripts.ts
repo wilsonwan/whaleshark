@@ -248,7 +248,7 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
   if (path && scenario === "early-close") closeSync(3);
   if (path && scenario === "exit-pipe") return;
   let access =
-    path && scenario !== "stall" && scenario !== "early-close" && scenario !== "late-read"
+    path && !["stall", "early-close", "late-read", "after-deadline"].includes(scenario!)
       ? await loadExtension(path, scenario!)
       : undefined;
   let tools: FakeTools | undefined;
@@ -372,6 +372,7 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
         const escaped = token.replace(/./gu, (c) => "\\u00" + c.charCodeAt(0).toString(16));
         process.stderr.write(token.slice(0, 21));
         process.stderr.write(token.slice(21) + "\n");
+        process.stderr.write(token.slice(0, 21) + "\n" + token.slice(21) + "\n");
         process.stdout.write("malformed " + token + "\n");
         process.stdout.write(
           JSON.stringify({ type: token, toolName: token }).replaceAll(token, escaped) + "\n",
@@ -390,12 +391,17 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
       case "mcp-find-secret":
       case "mcp-length":
       case "mcp-hold": {
+        if (scenario === "after-deadline" && path && !access)
+          access = await loadExtension(path, scenario);
         if (!access) throw new Error("Missing grant");
         const { FakeTools } = await import("../apps/server/src/fake-tool-scripts.ts");
         tools ??= new FakeTools(access);
         toolRun = playTools(tools, script, tool).then((answer) => {
           if (answer !== undefined) {
             message(answer);
+            settle();
+          } else if (scenario === "after-deadline") {
+            tools = undefined;
             settle();
           }
         });
@@ -451,8 +457,27 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
   }
   async function handle(record: RecordData) {
     const { id, type } = record;
-    const respond = (data?: RecordData) =>
-      send("response", { id, command: type, success: true, data });
+    const respond = (data?: RecordData) => {
+      const response = { type: "response", id, command: type, success: true, data };
+      let event: RecordData | undefined;
+      if (title && type === "get_state" && scenario === "level-change" && thinkingLevel === "off") {
+        thinkingLevel = "high";
+        event = { type: "thinking_level_changed", level: thinkingLevel };
+      }
+      if (type === "get_last_assistant_text") {
+        if (scenario === "late-dialog" || scenario === "late-bad-dialog")
+          event = {
+            type: "extension_ui_request",
+            method: "confirm",
+            id: scenario === "late-dialog" ? "q" : null,
+          };
+        if (scenario === "late-retry") event = { type: "auto_retry_start" };
+        if (scenario === "late-level") event = { type: "thinking_level_changed", level: "high" };
+      }
+      process.stdout.write(
+        JSON.stringify(response) + "\n" + (event ? JSON.stringify(event) + "\n" : ""),
+      );
+    };
     switch (type) {
       case "get_state":
         respond({
@@ -464,6 +489,11 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
         });
         if (scenario === "late-read" && path && !access)
           access = await loadExtension(path, scenario);
+        if (scenario === "other-extension")
+          send("extension_error", {
+            extensionPath: "/tmp/other.ts",
+            error: "Failed to read /tmp/whaleshark/sample",
+          });
         if (scenario === "disabled" && path)
           send("extension_error", {
             extensionPath: path,
