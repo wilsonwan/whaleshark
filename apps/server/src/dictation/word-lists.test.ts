@@ -15,26 +15,26 @@ function project(db: DatabaseSync) {
   db.exec("INSERT INTO projects (id,name,path) VALUES ('p','Example','/project')");
 }
 
-test("migration 15 backs up the previous database, preserves data and indexes both kinds of list", async () => {
+test("migration 16 backs up the previous database, preserves data and indexes both kinds of list", async () => {
   const options = {
     dataDir: temporaryFolder(),
     uid: process.getuid!(),
     stopRequested: () => false,
   };
-  const previous = await openStorage({ ...options, migrations: migrations.slice(0, 14) });
+  const previous = await openStorage({ ...options, migrations: migrations.slice(0, 15) });
   project(previous.db);
   previous.db.close();
   const { db, backupsFolder } = await openStorage({
     ...options,
-    migrations: migrations.slice(0, 15),
+    migrations: migrations.slice(0, 16),
   });
   const backup = new DatabaseSync(join(backupsFolder, readdirSync(backupsFolder)[0]), {
     readOnly: true,
   });
   try {
-    expect(backup.prepare("PRAGMA user_version").get()?.user_version).toBe(14);
+    expect(backup.prepare("PRAGMA user_version").get()?.user_version).toBe(15);
     expect(() => backup.prepare("SELECT * FROM word_list_terms")).toThrow();
-    expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(15);
+    expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(16);
     expect(db.prepare("SELECT id FROM projects").get()?.id).toBe("p");
     expect(db.prepare("PRAGMA index_list(word_list_terms)").all()).toEqual(
       expect.arrayContaining([

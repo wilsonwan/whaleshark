@@ -12,6 +12,7 @@ import { checkCacheMs } from "./agent-checks.ts";
 import { serverEnvironmentReader } from "./agent-environment.ts";
 import { claudeCodeAdapter, type ClaudeCodeProgram } from "./claude-code.ts";
 import { codexAdapter, type CodexProgram } from "./codex.ts";
+import { openCodeAdapter } from "./opencode.ts";
 import { piAdapter } from "./pi.ts";
 import { createDictationHandlers } from "./dictation/handlers.ts";
 import { fakeDictation, testDictation } from "./dictation/test-dictation.ts";
@@ -225,6 +226,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "git.fetch": noProjects,
     "git.pull": noProjects,
     "git.push": noProjects,
+    "forge.account": noProjects,
     "files.list": noProjects,
     "files.read": noProjects,
     "worktrees.bases": noProjects,
@@ -239,6 +241,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "files.search": noProjects,
     "pages.read": noSessions,
     "pages.list": noSessions,
+    "usage.report": noSessions,
     "attachments.upload": noAttachments,
     "files.find": noProjects,
   };
@@ -399,6 +402,26 @@ function withAdapters(adapters: readonly AgentAdapter[]): ServerSetup {
       }),
     hostName: systemHostName,
   };
+}
+
+export function openCodeStandIn(scenario = "normal", version = "2.5.1") {
+  return {
+    command: process.execPath,
+    args: [
+      "--disable-sigusr1",
+      fileURLToPath(new URL("./opencode-stand-in.ts", import.meta.url)),
+      version,
+      scenario,
+    ],
+  };
+}
+
+function onlyOpenCode(scenario = "normal", version = "2.5.1"): ServerSetup {
+  return withAdapters([
+    openCodeAdapter({
+      locate: () => (scenario === "missing" ? undefined : openCodeStandIn(scenario, version)),
+    }),
+  ]);
 }
 
 function diskFull(): number {
@@ -675,6 +698,7 @@ export const testSetups: Record<string, ServerSetup> = {
   "real-ten": withMigrations(migrations.slice(0, 10)),
   "real-eleven": withMigrations(migrations.slice(0, 11)),
   "real-twelve": withMigrations(migrations.slice(0, 12)),
+  "real-fourteen": withMigrations(migrations.slice(0, 14)),
   // The same, on a database that can grow by only 64 pages: a disk that fills while a turn runs.
   "full-disk": {
     migrations,
@@ -784,6 +808,16 @@ export const testSetups: Record<string, ServerSetup> = {
   "acp-old-later": onlyAcpChanging(() => acpStandIn({ version: acpOldStandInVersion })),
   "acp-unreadable-later": onlyAcpChanging(() => acpStandIn({ version: "unreadable" })),
   "acp-hanging-version-later": onlyAcpChanging(() => acpStandIn({ version: "hang" })),
+  opencode: onlyOpenCode(),
+  "opencode-old": onlyOpenCode("normal", "1.9.0"),
+  "opencode-unknown": onlyOpenCode("normal", "unreadable"),
+  "opencode-missing": onlyOpenCode("missing"),
+  "opencode-nonloopback": onlyOpenCode("nonloopback"),
+  "opencode-unprotected": onlyOpenCode("unprotected"),
+  "opencode-never": onlyOpenCode("never"),
+  "opencode-foreground": onlyOpenCode("foreground"),
+  "opencode-starting": onlyOpenCode("starting"),
+  "opencode-taken": onlyOpenCode("taken"),
   "claude-code-missing": onlyClaudeCode(() => () => undefined),
   "claude-code-old": onlyClaudeCode(() => () => standIn(oldStandInVersion)),
   "claude-code-unreadable": onlyClaudeCode(() => () => standIn("unreadable")),

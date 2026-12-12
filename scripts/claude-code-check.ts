@@ -3,6 +3,8 @@ import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promise
 import { connect } from "node:net";
 import { constants, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { dollarMicros } from "../apps/server/src/claude-code-usage.ts";
 import { ClaudeCodeMapping } from "../apps/server/src/claude-code-mapping.ts";
 import { serverArgs, socketPathFor } from "../apps/server/src/paths.ts";
 import {
@@ -415,6 +417,70 @@ export function failedCheck(name: string, error: unknown): CheckResult {
 
 export function agentTextLength(items: readonly TimelineItem[]): number {
   return Math.max(0, ...items.map((item) => (item.kind === "agent" ? item.text.length : 0)));
+}
+
+export function checkUsage(
+  db: DatabaseSync,
+  session: string,
+  messages: readonly LoggedMessage[],
+): CheckResult {
+  const name = "Claude Code usage before and after resume";
+  const results = messages.filter(
+    (entry) => entry.session === session && entry.message.type === "result",
+  );
+  const rows = db.prepare("SELECT * FROM usage WHERE session_id=? ORDER BY turn_seq").all(session);
+  if (results.length !== 2 || rows.length !== 2 || rows[0].turn_seq === rows[1].turn_seq) {
+    return {
+      name,
+      passed: false,
+      reason: "Expected one result and one usage row for each of two turns.",
+    };
+  }
+  const fields = {
+    input: "inputTokens",
+    output: "outputTokens",
+    cache_read: "cacheReadInputTokens",
+    cache_write: "cacheCreationInputTokens",
+  };
+  const previous = new Map<string, bigint>();
+  let cost = 0n;
+  for (const [index, { message }] of results.entries()) {
+    const row = rows[index];
+    const model = String(row.model);
+    const figures = isFields(message.modelUsage) && message.modelUsage[model];
+    if (
+      !isFields(figures) ||
+      typeof message.total_cost_usd !== "number" ||
+      row.at === null ||
+      row.cost_micros === null ||
+      dollarMicros(message.total_cost_usd) - cost !== BigInt(String(row.cost_micros))
+    ) {
+      return {
+        name,
+        passed: false,
+        reason: "The recorded cost or model differs from the SDK result.",
+      };
+    }
+    cost = dollarMicros(message.total_cost_usd);
+    let tokens = 0n;
+    for (const [column, field] of Object.entries(fields)) {
+      const key = model + ":" + field;
+      const value = figures[field];
+      const total = typeof value === "number" && Number.isSafeInteger(value) ? BigInt(value) : -1n;
+      const count = BigInt(String(row[column]));
+      if (total - (previous.get(key) ?? 0n) !== count) {
+        return {
+          name,
+          passed: false,
+          reason: "The recorded token counts differ from the SDK result.",
+        };
+      }
+      previous.set(key, total);
+      tokens += count;
+    }
+    if (!tokens) return { name, passed: false, reason: "A turn recorded no tokens." };
+  }
+  return { name, passed: true, reason: "Both turns match the SDK increments." };
 }
 
 export function checkReply(
@@ -836,6 +902,7 @@ export class CheckView {
 }
 
 export interface RunOptions {
+  usageOnly?: boolean;
   timing?: Timing;
   /** Called with each check's name as it starts. */
   announce?: (name: string) => void;
@@ -1009,6 +1076,7 @@ export async function runChecks(
 
   const results: CheckResult[] = [];
   results.push(await plain("turn 1: a reply", prompts.reply, checkReply));
+  if (options.usageOnly) return { results, session: sessionId, project: project.id };
   results.push(await plain("turn 2: read and command", prompts.tools, checkTools));
   results.push(await stopTurn());
   results.push(await plain("turn 4: an edit", prompts.edit, checkEdit));
@@ -1268,6 +1336,7 @@ async function writeTrustProject(fixture: TrustFixture): Promise<void> {
 }
 
 export interface CheckOptions {
+  usageOnly?: boolean;
   /** The environment the server runs in. The current one when missing. */
   env?: NodeJS.ProcessEnv;
   out?: (line: string) => void;
@@ -1440,36 +1509,39 @@ export async function runClaudeCodeCheck(options: CheckOptions = {}): Promise<nu
     let session: string;
     try {
       const run = await runChecks(connection.client, view, project, {
+        usageOnly: options.usageOnly,
         timing: options.timing,
         announce: (name) => out(`Running ${name}`),
       });
       results.push(...run.results);
       session = run.session;
-      const announce = (name: string) => out(`Running ${name}`);
-      results.push(
-        ...(await runModeChecks(connection.client, view, run.project, {
-          timing: options.timing,
-          announce,
-        })),
-      );
-      const trust = await runTrustCheck(
-        connection.client,
-        view,
-        fixture,
-        { exists: fileExists, rawLog: rawLogFiles },
-        { timing: options.timing, announce },
-      );
-      results.push(...trust.results);
-      notes.push(...trust.notes);
-      const conversationRun = await runConversationChecks(
-        connection.client,
-        view,
-        { project: conversationProject },
-        { sessionFiles: () => countSessionFiles(claudeProjectsFolder(env)) },
-        { timing: options.timing, announce },
-      );
-      results.push(...conversationRun.results);
-      conversation.push(...conversationRun.notes);
+      if (!options.usageOnly) {
+        const announce = (name: string) => out(`Running ${name}`);
+        results.push(
+          ...(await runModeChecks(connection.client, view, run.project, {
+            timing: options.timing,
+            announce,
+          })),
+        );
+        const trust = await runTrustCheck(
+          connection.client,
+          view,
+          fixture,
+          { exists: fileExists, rawLog: rawLogFiles },
+          { timing: options.timing, announce },
+        );
+        results.push(...trust.results);
+        notes.push(...trust.notes);
+        const conversationRun = await runConversationChecks(
+          connection.client,
+          view,
+          { project: conversationProject },
+          { sessionFiles: () => countSessionFiles(claudeProjectsFolder(env)) },
+          { timing: options.timing, announce },
+        );
+        results.push(...conversationRun.results);
+        conversation.push(...conversationRun.notes);
+      }
     } catch (error) {
       if (interrupted) return interruptedCode();
       out(
@@ -1514,6 +1586,14 @@ export async function runClaudeCodeCheck(options: CheckOptions = {}): Promise<nu
     addCounts(settingSources, log.settingSources);
 
     const reading = readRawLog(await rawLogFiles());
+    if (options.usageOnly) {
+      const db = new DatabaseSync(join(dataDir, "server.db"), { readOnly: true });
+      try {
+        results.push(checkUsage(db, session, reading.messages));
+      } finally {
+        db.close();
+      }
+    }
     const sdkVersion = sdkVersionFrom((await readOptional(sdkPackagePath)) ?? "");
     for (const line of formatReport({
       claudeCodeVersion,
