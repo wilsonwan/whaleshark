@@ -32,6 +32,7 @@ async function fixture(cleanup: (fn: () => Promise<void>) => void) {
     TMP: path,
     HOME: path,
     USERPROFILE: path,
+    ProgramData: path,
   };
   async function run(command: string, args: string[], input: Buffer, askpass?: Askpass) {
     const child = spawn(command, args, {
