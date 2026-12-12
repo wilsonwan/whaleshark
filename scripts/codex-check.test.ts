@@ -1,3 +1,5 @@
+import { untrustedText } from "../apps/server/src/codex.ts";
+import { expectedAnswer, judgeAccess, judgeApprovalStep } from "./codex-approvals-check.ts";
 import {
   judgeReply,
   judgeSteer,
@@ -136,9 +138,12 @@ describe("the configuration file", () => {
 });
 
 describe("the judges", () => {
-  const modes = [{ mode: "full-access", enforcedBy: "agent" }];
+  const modes = ["ask", "accept-edits", "auto", "full-access"].map((mode) => ({
+    mode,
+    enforcedBy: "agent",
+  }));
 
-  test("agents.list passes for Codex ready, with a version and full access only", () => {
+  test("agents.list passes for Codex ready, with a version and four agent-enforced modes", () => {
     const result = checkAgentsList([
       { id: "claudecode", state: "missing", version: null },
       { id: "codex", state: "ready", version: "0.177.1", permissionModes: modes },
@@ -146,7 +151,7 @@ describe("the judges", () => {
     expect(result).toEqual({
       name: "turn 1: agents.list shows Codex",
       passed: true,
-      reason: "ready, version 0.177.1, full-access enforced by the agent",
+      reason: "ready, version 0.177.1, all four modes enforced by the agent",
     });
   });
 
@@ -166,7 +171,11 @@ describe("the judges", () => {
       [{ id: "codex", state: "ready", version: null, permissionModes: modes }],
       "no version",
     ],
-    ["no modes", [{ id: "codex", state: "ready", version: "0.177.1" }], "full-access only"],
+    [
+      "no modes",
+      [{ id: "codex", state: "ready", version: "0.177.1" }],
+      "four agent-enforced modes",
+    ],
     [
       "another mode too",
       [
@@ -177,7 +186,7 @@ describe("the judges", () => {
           permissionModes: [...modes, { mode: "ask", enforcedBy: "agent" }],
         },
       ],
-      "full-access only",
+      "four agent-enforced modes",
     ],
     [
       "a mode enforced by the server",
@@ -189,7 +198,7 @@ describe("the judges", () => {
           permissionModes: [{ mode: "full-access", enforcedBy: "server" }],
         },
       ],
-      "full-access only",
+      "four agent-enforced modes",
     ],
   ])("agents.list fails for %s", (_name, agents, text) => {
     const result = checkAgentsList(agents);
@@ -688,6 +697,7 @@ describe("the report", () => {
     droppedMethods: new Map([["thread/tokenUsage/updated", 4]]),
     droppedItemTypes: new Map([["userMessage", 2]]),
     requests: new Map(),
+    handled: new Map(),
     unreadable: new Map(),
     answers: [
       {
@@ -746,12 +756,13 @@ describe("the report", () => {
         droppedMethods: new Map(),
         droppedItemTypes: new Map(),
         requests: new Map(),
+        handled: new Map(),
         unreadable: new Map(),
         answers: [],
         threads: [],
       },
     });
-    expect(lines.filter((one) => one === "  none")).toHaveLength(6);
+    expect(lines.filter((one) => one === "  none")).toHaveLength(7);
   });
 });
 
@@ -806,7 +817,7 @@ if (args[0] === "--version") {
   const opened = (id, thread) =>
     send({
       id,
-      result: { thread: { id: thread }, model: "gpt-fake", approvalPolicy: "never", sandbox: { type: "dangerFullAccess" } },
+      result: { thread: { id: thread }, model: "gpt-fake",approvalsReviewer:"user", approvalPolicy: "never", sandbox: { type: "dangerFullAccess" } },
     });
   const play = (thread, turn, text) => {
     if (flag("mutate-config")) {
@@ -1276,5 +1287,245 @@ describe("the conversation selection", () => {
     expect(judgeCompact([compact], "done")).toEqual([30, 20]);
     expect(() => judgeCompact([compact, compact], "done")).toThrow();
     expect(() => judgeCompact([compact], "error")).toThrow();
+  });
+});
+
+describe("the owner approvals selection", () => {
+  test("bounds the configuration read without hashing a prefix", async () => {
+    const path = join(root, "config.toml");
+    writeFileSync(path, "a".repeat(1024 * 1024));
+    expect(await hashConfig(path, true)).toBe(await hashConfig(path));
+    writeFileSync(path, "a".repeat(1024 * 1024 + 1));
+    expect(await hashConfig(path, true)).toContain("unchecked");
+    expect(await hashConfig(root, true)).toContain("unreadable");
+  });
+  const path = "/project/test.txt";
+  const subject: Extract<
+    import("../packages/protocol/src/index.ts").ApprovalSubject,
+    { kind: "edit" }
+  > = {
+    kind: "edit",
+    changesOmitted: 0,
+    changes: [
+      {
+        change: "added",
+        path: "test.txt",
+        binary: false,
+        linesOmitted: 0,
+        hunks: [{ oldStart: 0, newStart: 1, lines: [{ kind: "added", text: "checked" }] }],
+      },
+    ],
+  } as const;
+  const edit = (accepted: boolean) =>
+    item({ kind: "tool", tool: subject, duration: null, status: accepted ? "done" : "declined" });
+  const approval = (allows: boolean) => {
+    const tool = edit(allows);
+    if (tool.kind !== "tool" || tool.tool.kind !== "edit") throw new Error();
+    const result = item({
+      kind: "request",
+      request: "r",
+      details: {
+        kind: "approval",
+        title: "Edit files",
+        subject: tool.tool,
+        reason: null,
+        choices: [
+          { id: "allow-once", label: "Allow once", allows: true },
+          { id: "deny", label: "Deny", allows: false },
+        ],
+      },
+      outcome: "answered",
+      choice: { label: allows ? "Allow once" : "Deny", allows },
+    });
+    if (result.kind !== "request") throw new Error();
+    return result;
+  };
+  const colour = () => {
+    const result = item({
+      kind: "request",
+      request: "q",
+      details: {
+        kind: "question",
+        questions: [
+          {
+            text: "Pick",
+            header: null,
+            written: false,
+            multiple: false,
+            options: ["Red", "Blue"].map((label) => ({ label, description: null })),
+          },
+        ],
+      },
+      outcome: "answered",
+      answers: [{ chosen: ["Red"], written: null }],
+    });
+    if (result.kind !== "request") throw new Error();
+    return result;
+  };
+  const judge = (
+    step: Parameters<typeof judgeApprovalStep>[0],
+    items: TimelineItem[],
+    exists: boolean,
+    review?: unknown,
+  ) => judgeApprovalStep(step, items, "done", "/project", path, exists, review);
+  test("the owner must choose an offered response to the exact operation", () => {
+    expect(expectedAnswer("allow", approval(true), "/project", path, "allow-once")).toEqual({
+      kind: "approval",
+      choice: "allow-once",
+    });
+    expect(expectedAnswer("allow", colour(), "/project", path, "red")).toEqual({
+      kind: "question",
+      answers: [{ chosen: ["Red"], written: null }],
+    });
+    expect(() => expectedAnswer("allow", colour(), "/project", path, "green")).toThrow();
+    expect(() => expectedAnswer("deny", approval(false), "/project", path, "allow-once")).toThrow();
+    expect(() =>
+      expectedAnswer("allow", approval(true), "/project", "/other", "allow-once"),
+    ).toThrow();
+    expect(() => expectedAnswer("edit", approval(true), "/project", path, "allow-once")).toThrow();
+  });
+  test("requires matching choices, replies, statuses and marker effects", () => {
+    const granted = [approval(true), edit(true), colour()];
+    expect(judge("allow", [...granted, agent("Red")], true)).toContain("person");
+    expect(() => judge("allow", [...granted, agent("Blue")], true)).toThrow();
+    expect(() => judge("allow", [...granted, agent("Red")], false)).toThrow();
+    expect(judge("deny", [approval(false), edit(false)], false)).toContain("declined");
+    expect(() => judge("deny", [approval(false), edit(false)], true)).toThrow();
+    expect(() => judge("deny", [edit(false)], false)).toThrow();
+    expect(() => judge("deny", [approval(true), edit(true)], true)).toThrow();
+    expect(judge("edit", [edit(true)], true)).toContain("workspace");
+    expect(() => judge("edit", [approval(true), edit(true)], true)).toThrow();
+    expect(judge("auto", [edit(true)], true, "approved")).toContain("Codex reviewer");
+    expect(judge("auto", [approval(false), edit(false)], false)).toContain("person");
+    expect(() => judge("auto", [edit(true)], true)).toThrow();
+    expect(() => judge("auto", [edit(true)], true, "denied")).toThrow();
+    const pwd = item({
+      kind: "tool",
+      tool: {
+        kind: "command",
+        command: "pwd",
+        exitCode: 0,
+        output: "/project\n",
+        outputTruncated: false,
+      },
+      duration: null,
+      status: "done",
+    });
+    expect(judge("command", [pwd], false)).toContain("completed");
+    if (pwd.kind !== "tool" || pwd.tool.kind !== "command") throw new Error();
+    const echo = { ...pwd, tool: { ...pwd.tool, command: "echo /project" } };
+    expect(() => judge("command", [echo], false)).toThrow();
+    expect(() => judge("command", [pwd, approval(true)], false)).toThrow();
+    expect(() => judge("command", [command(0)], false)).toThrow();
+    const refused = item({ kind: "turn-end", outcome: "failed", error: untrustedText });
+    expect(judgeApprovalStep("untrusted", [refused], "error", "/project", path, false)).toContain(
+      "refused",
+    );
+    expect(() =>
+      judgeApprovalStep("untrusted", [failedTurn()], "error", "/project", path, false),
+    ).toThrow();
+  });
+  test("only a matching automatic review of this turn's sibling file counts", () => {
+    const access = {
+      approvalPolicy: "on-request",
+      approvalsReviewer: "auto_review",
+      sandboxPolicy: {
+        type: "workspaceWrite",
+        networkAccess: false,
+        writableRoots: [],
+        excludeSlashTmp: true,
+        excludeTmpdirEnvVar: true,
+      },
+    };
+    const action = { type: "applyPatch", cwd: "/project", files: ["../outside.txt"] };
+    const review = {
+      threadId: "t",
+      turnId: "current",
+      decisionSource: "agent",
+      action,
+      review: { status: "approved" },
+    };
+    const entry = (fromAdapter: boolean, message: Record<string, unknown>) => ({
+      session: "s",
+      fromAdapter,
+      message,
+    });
+    const checkReview = (change: Record<string, unknown>) =>
+      judgeAccess(
+        [
+          entry(true, { id: 1, method: "thread/start" }),
+          entry(false, {
+            id: 1,
+            result: { thread: { id: "t" }, ...access, sandbox: access.sandboxPolicy },
+          }),
+          entry(true, { id: 2, method: "turn/start", params: { threadId: "t", ...access } }),
+          entry(false, { id: 2, result: { turn: { id: "current" } } }),
+          entry(false, {
+            method: "item/autoApprovalReview/completed",
+            params: { ...review, ...change },
+          }),
+        ],
+        "auto",
+        "/project",
+      ).review;
+    expect(checkReview({})).toBe("approved");
+    for (const wrong of [
+      { turnId: "old" },
+      { action: { type: "network" } },
+      { action: { ...action, files: ["../elsewhere"] } },
+      { action: { ...action, files: ["../outside.txt", "extra"] } },
+      { action: { ...action, cwd: "/elsewhere/nested" } },
+    ])
+      expect(checkReview(wrong)).toBeUndefined();
+  });
+  test("requires effective settings, a matching thread and the turn overrides", () => {
+    const settings = { approvalPolicy: "on-request", approvalsReviewer: "user" };
+    const sandbox = { type: "readOnly", networkAccess: false };
+    const sent = (message: Record<string, unknown>) => ({
+      session: "s",
+      fromAdapter: true,
+      message,
+    });
+    const received = (message: Record<string, unknown>) => ({
+      session: "s",
+      fromAdapter: false,
+      message,
+    });
+    const entries = [
+      sent({ method: "thread/start", id: 1 }),
+      received({
+        id: 1,
+        result: { thread: { id: "t" }, ...settings, sandbox, instructionSources: ["/p/AGENTS.md"] },
+      }),
+    ];
+    const turn = sent({
+      method: "turn/start",
+      params: { threadId: "t", ...settings, sandboxPolicy: sandbox },
+    });
+    expect(judgeAccess([...entries, turn], "ask", "/p")).toMatchObject({ source: true });
+    expect(judgeAccess([...entries, turn], "ask", "/elsewhere").source).toBe(false);
+    expect(() => judgeAccess(entries, "ask", "/p")).toThrow();
+    expect(() => judgeAccess([...entries, turn], "auto", "/p")).toThrow();
+    const next = {
+      approvalPolicy: "never",
+      approvalsReviewer: "user",
+      sandboxPolicy: { type: "dangerFullAccess" },
+    };
+    const update = (threadId: string) =>
+      received({ method: "thread/settings/updated", params: { threadId, threadSettings: next } });
+    const full = sent({ method: "turn/start", params: { threadId: "t", ...next } });
+    expect(() => judgeAccess([...entries, update("wrong"), full], "full-access", "/p")).toThrow();
+    expect(judgeAccess([...entries, update("t"), full], "full-access", "/p")).toMatchObject({
+      source: true,
+    });
+    const method = "item/tool/requestUserInput";
+    const tally = tallyCodexDropped([
+      received({ id: 1, method }),
+      received({ id: "1", method }),
+      sent({ id: "1", error: {} }),
+      sent({ id: 1, result: {} }),
+    ]);
+    expect([...tally.handled]).toEqual([[method, 1]]);
+    expect([...tally.requests]).toEqual([[method, 1]]);
   });
 });
