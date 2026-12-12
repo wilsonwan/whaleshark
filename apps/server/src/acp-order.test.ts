@@ -1119,6 +1119,23 @@ test("the latest commands between turns replace authority, while late and unrela
   await run.session.close();
 });
 
+test("twenty steers waiting for preparation fill the session queue", async () => {
+  const run = await peer(optionState("one"), () => "", "session/new", conversationHooks);
+  try {
+    await run.session.startTurn("work", []);
+    for (let i = 1; i < 20; i++) run.session.steer(String(i), "/plan", []);
+    run.session.steer("twentieth", "last", []);
+    run.session.steer("overflow", "too many", []);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(run.events.filter((event) => event.type === "message-pending")).toEqual([
+      { type: "message-pending", key: "twentieth", pending: true },
+    ]);
+    expect(run.count("session/prompt")).toBe(2);
+  } finally {
+    await run.session.close();
+  }
+});
+
 test("twenty unresolved receipts fill the session queue even when the link has answered", async () => {
   const run = await peer(
     optionState("one"),
