@@ -248,6 +248,11 @@ function initialize(id: unknown, params: Fields): void {
 type Server = { url: string; http_headers: { Authorization: string } };
 let servers: Record<string, Server> = {};
 function startup(threadId: string) {
+  if (startMode === "limit-windows")
+    void write({
+      method: "account/rateLimits/updated",
+      params: { rateLimits: { primary: { usedPercent: 25 } } },
+    });
   for (const name of Object.keys(servers)) {
     const status =
       startMode === "mcp-failed"
@@ -579,7 +584,10 @@ async function account(id: unknown, method: string, params: Fields) {
     return write({ id: "request", method: "item/tool/requestUserInput", params: {} });
   if (mode === "fail") return fail(id, internalError, "private account failure");
   if (mode === "malformed") return respond(id, { rateLimits: [] });
-  if (mode === "empty") return respond(id, { rateLimits: { credits: { balance: "400" } } });
+  if (mode === "empty")
+    return respond(id, {
+      rateLimits: { credits: { hasCredits: true, unlimited: false, balance: "400" } },
+    });
   if (mode.endsWith("started") || mode === "mcpServer/startupStatus/updated")
     await write({ method: mode, params: {} });
   if (method === "account/rateLimitResetCredit/consume") {
@@ -592,7 +600,7 @@ async function account(id: unknown, method: string, params: Fields) {
     planType: "plus",
     primary: { usedPercent: spent ? 0 : 80, windowDurationMins: 300, resetsAt: 1800000000 },
     secondary: { usedPercent: 20 },
-    credits: { balance: "400" },
+    credits: { hasCredits: true, unlimited: false, balance: "400" },
   };
   return respond(id, {
     rateLimits,

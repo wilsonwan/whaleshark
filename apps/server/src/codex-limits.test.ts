@@ -5,11 +5,18 @@ import type { ReportedLimits } from "./adapter.ts";
 import { codexAdapter } from "./codex.ts";
 import { codexLimits, CodexLimits } from "./codex-limits.ts";
 import { codexStandIn, codexStandInVersion } from "./test-setups.ts";
-import { TestClock } from "./test-sessions.ts";
+import { AgentModels } from "./agent-models.ts";
+import { AgentModes } from "./agent-modes.ts";
+import { AgentProcess } from "./agent-process.ts";
+import { Directory } from "./directory.ts";
+import { Sessions, idleCloseMs, maxSessions, maxQueued } from "./sessions.ts";
+import { memoryDatabase } from "./test-connection.ts";
+import { TestClock, MemoryProcesses, testAttachments, testPages } from "./test-sessions.ts";
 import { PlanLimits, normaliseLimits, nextLimitObservation } from "./usage/limits.ts";
 import {
   connect,
   dataDir,
+  folder,
   home,
   isRunning,
   refusal,
@@ -220,6 +227,7 @@ test.each(["initialise", "read", "abort", "spend"])(
     if (stage === "abort") controller.abort();
     else {
       clock.advance(stage === "initialise" ? 9999 : 29999);
+      if (stage === "initialise") expect(clock.pending).toBe(1);
       expect(isRunning(calls()[0]!.pid)).toBe(true);
       clock.advance(1);
     }
@@ -383,4 +391,144 @@ test("two sessions merge sparse updates by arrival and a delayed window cannot u
   clock.advance(10000);
   expect(events).toHaveLength(4);
   await cache.close();
+});
+
+test("the read is stamped at receipt before process cleanup", async () => {
+  const { adapter, env } = setup();
+  let cleanup = 0;
+  const spy = vi.spyOn(AgentProcess.prototype, "close").mockImplementation(function (
+    this: AgentProcess,
+  ) {
+    cleanup = nextLimitObservation();
+    spy.mockRestore();
+    return this.close();
+  });
+  try {
+    const start = nextLimitObservation();
+    const read = await adapter.readLimits!({ env, signal: new AbortController().signal });
+    expect(read.observed).toBeGreaterThan(start);
+    expect(read.observed).toBeLessThan(cleanup);
+    cleaned();
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test("a sparse update retains pending figures and a window arriving exactly at ten seconds is immediate", async () => {
+  const { clock, cache } = setup();
+  const live = new CodexLimits(clock, {
+    latestLimits: () => cache.latest("codex"),
+    report(event) {
+      if (event.type === "limits") cache.merge("codex", event.limits);
+    },
+  });
+  const send = (primary: object) => live.update({ rateLimits: { primary } });
+  const now = clock.now();
+  send({ usedPercent: 25, windowDurationMins: 60, resetsAt: now / 1000 + 600 });
+  send({ usedPercent: 75, windowDurationMins: 300, resetsAt: now / 1000 + 2400 });
+  send({ usedPercent: 100 });
+  clock.advance(9999);
+  expect(cache.latest("codex")?.windows[0]?.percentUsed).toBe(25);
+  clock.advance(1);
+  expect(cache.latest("codex")?.windows[0]).toMatchObject({
+    percentUsed: 100,
+    lengthMs: 18_000_000,
+    resetsAt: now + 2_400_000,
+  });
+  clock.advance(10_000);
+  send({ usedPercent: 0 });
+  expect(cache.latest("codex")?.windows[0]?.percentUsed).toBe(0);
+  expect(clock.pending).toBe(0);
+  send({ usedPercent: 100, resetsAt: now / 1000 + 900 });
+  expect(live.pendingReset()).toBe(now + 900_000);
+  cache.merge(
+    "codex",
+    codexLimits({ rateLimits: { primary: { usedPercent: 20, resetsAt: now / 1000 + 1800 } } }),
+  );
+  expect(live.pendingReset()).toBeNull();
+  send({ usedPercent: 100 });
+  expect(live.pendingReset()).toBe(now + 1_800_000);
+  clock.advance(10_000);
+  expect(cache.latest("codex")?.windows[0]?.resetsAt).toBe(now + 1_800_000);
+  live.close();
+  await cache.close();
+});
+
+test("a pending full window schedules snooze and continuation at settlement without publishing twice", async () => {
+  const { clock, cache, adapter, env } = setup();
+  const directory = new Directory();
+  const db = memoryDatabase();
+  const project = "3b9e1f4a-62c8-4d0e-a7b5-8c1d2e3f4a5b";
+  db.prepare("INSERT INTO projects (id,name,path,trust) VALUES (?,?,?,'trusted')").run(
+    project,
+    "Codex",
+    folder,
+  );
+  const log = vi.fn();
+  const raw = vi.fn();
+  const environment = async () => env;
+  const sessions = new Sessions({
+    clock,
+    db,
+    directory,
+    log,
+    environment,
+    limits: cache,
+    limitSettings: () => ({ snoozeUntilLimit: true, continueAfterLimit: true }),
+    adapters: [adapter],
+    modes: new AgentModes([adapter], log),
+    defaultMode: () => "ask",
+    projects: {
+      get: () => ({ path: folder, trust: "trusted" }),
+      writeTrust() {},
+      trustStored: () => true,
+    },
+    models: new AgentModels({
+      clock,
+      log,
+      environment,
+      check: async () => ({ state: "ready", version: codexStandInVersion }),
+    }),
+    attachments: testAttachments(db, clock),
+    pages: testPages,
+    processes: new MemoryProcesses(),
+    rawLog: { write: raw },
+    fail: (e) => {
+      throw e;
+    },
+    limit: maxSessions,
+    idleCloseMs,
+    maxQueued,
+  });
+  try {
+    sessions.recover();
+    sessions.load();
+    mkdirSync(state(""), { recursive: true });
+    writeFileSync(state("start"), "limit-windows");
+    const session = sessions.start({ project, agent: "codex" }).session.id;
+    const data = () => directory.get("session", session)?.data;
+    sessions.send({ session, text: "limit-stop" });
+    await vi.waitFor(() => expect(data()?.state).toBe("error"), { timeout: 10000 });
+    const resetsAt = clock.now() + 2_400_000;
+    expect(cache.latest("codex")?.windows[0]?.percentUsed).toBe(25);
+    expect(data()).toMatchObject({
+      snoozedUntil: resetsAt,
+      limitWait: { resetsAt, action: "continue" },
+    });
+    expect(sessions.fetch({ session }).items.at(-1)).toMatchObject({
+      outcome: "failed",
+      error: "Allowance exhausted",
+      limit: { resetsAt },
+    });
+    clock.advance(10_000);
+    expect(cache.latest("codex")?.windows[0]?.percentUsed).toBe(100);
+    expect(data()?.limitWait).toEqual({ resetsAt, action: "continue" });
+    expect(JSON.stringify([raw.mock.calls, log.mock.calls]).includes("private account")).toBe(
+      false,
+    );
+  } finally {
+    await sessions.close();
+    await cache.close();
+    db.close();
+  }
 });

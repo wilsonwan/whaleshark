@@ -6,7 +6,8 @@ import { isolatedCodex, requestTimeoutMs } from "./codex-models.ts";
 import { isFields, type Fields } from "./codex-rpc.ts";
 import { cutString } from "./item-size.ts";
 import type { SessionClock } from "./timeline.ts";
-import { nextLimitObservation } from "./usage/limits.ts";
+import { resolveReset } from "./usage/continuations.ts";
+import { nextLimitObservation, normaliseLimits } from "./usage/limits.ts";
 
 function display(value: unknown) {
   return typeof value === "string" && value.trim()
@@ -123,10 +124,20 @@ export function codexAccount(locate: CodexOptions["locate"], clock: SessionClock
   };
 }
 
+function fill(window: LimitWindow, previous?: LimitWindow): LimitWindow {
+  return {
+    ...window,
+    scope: window.scope ?? previous?.scope ?? null,
+    percentUsed: window.percentUsed ?? previous?.percentUsed ?? null,
+    resetsAt: window.resetsAt ?? previous?.resetsAt ?? null,
+    lengthMs: window.lengthMs ?? previous?.lengthMs ?? null,
+  };
+}
+
 export class CodexLimits {
   #clock: SessionClock;
   #sink: Pick<AdapterOpenOptions, "report" | "latestLimits">;
-  #pending = new Map<string, { window: LimitWindow; order: number }>();
+  #pending = new Map<string, { window: LimitWindow; order: number; published?: LimitWindow }>();
   #timer?: unknown;
   #next = 0;
 
@@ -139,9 +150,16 @@ export class CodexLimits {
     if (!isFields(params) || !isFields(params.rateLimits)) return;
     const windows = windowsOf(params.rateLimits);
     if (!windows.length) return;
+    const latest = this.#sink.latestLimits?.();
     for (const window of windows) {
       if (this.#pending.size === maxLimitWindows && !this.#pending.has(window.id)) continue;
-      this.#pending.set(window.id, { window, order: nextLimitObservation() });
+      const published = latest?.windows.find((w) => w.id === window.id);
+      const pending = this.#pending.get(window.id);
+      this.#pending.set(window.id, {
+        window: fill(window, pending?.published === published ? pending?.window : undefined),
+        order: nextLimitObservation(),
+        published,
+      });
     }
     if (this.#timer !== undefined) return;
     const delay = this.#next - this.#clock.now();
@@ -158,16 +176,25 @@ export class CodexLimits {
     for (const [id, { window, order }] of this.#pending) {
       const old = latest?.windows.find((candidate) => candidate.id === id);
       observations.set(id, order);
-      windows.push({
-        ...window,
-        scope: window.scope ?? old?.scope ?? null,
-        percentUsed: window.percentUsed ?? old?.percentUsed ?? null,
-        resetsAt: window.resetsAt ?? old?.resetsAt ?? null,
-        lengthMs: window.lengthMs ?? old?.lengthMs ?? null,
-      });
+      windows.push(fill(window, old));
     }
     this.#pending.clear();
     this.#sink.report({ type: "limits", limits: { plan, banked: null, windows, observations } });
+  }
+
+  pendingReset() {
+    if (!this.#pending.size) return null;
+    const latest = this.#sink.latestLimits?.();
+    const windows = new Map(latest?.windows.map((window) => [window.id, window]));
+    for (const [id, { window, published }] of this.#pending) {
+      // PlanLimits replaces a published window on a fresh read or another session's update.
+      if (windows.get(id) === published) windows.set(id, fill(window, published));
+    }
+    const reading = normaliseLimits(
+      { plan: null, banked: null, windows: [...windows.values()] },
+      () => {},
+    );
+    return resolveReset(null, this.#clock.now(), reading);
   }
 
   close() {

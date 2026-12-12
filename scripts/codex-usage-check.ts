@@ -16,6 +16,22 @@ import type { CodexLogEntry } from "./codex-check.ts";
 
 type Report = Result<"usage.report">;
 
+const empty = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+type Tokens = typeof empty;
+
+function matches(row: Report["totals"], expected: Tokens) {
+  const requests = expected.input + expected.cacheRead;
+  return (
+    row.turns === 1 &&
+    row.reportedCostMicros === 0 &&
+    row.input === expected.input &&
+    row.output === expected.output &&
+    row.cacheRead === expected.cacheRead &&
+    row.cacheWrite === expected.cacheWrite &&
+    row.cacheHitRate === (requests ? expected.cacheRead / requests : null)
+  );
+}
+
 export function judgeUsage(
   entries: CodexLogEntry[],
   session: string,
@@ -36,7 +52,8 @@ export function judgeUsage(
     return false;
   const turn = answer.turn.id;
   let selected = model;
-  let total: ReturnType<typeof codexCounts>;
+  let total = { ...empty, reasoning: 0 };
+  const expected = new Map<string, Tokens>();
   let completed = false;
   for (const { fromAdapter, message } of log.slice(log.indexOf(requests[0]!) + 1)) {
     const p = message.params;
@@ -47,35 +64,64 @@ export function judgeUsage(
     }
     if (p.turnId !== turn) continue;
     if (message.method === "model/rerouted" && typeof p.toModel === "string") selected = p.toModel;
-    if (message.method === "thread/tokenUsage/updated" && isFields(p.tokenUsage))
-      total = codexCounts(p.tokenUsage.total);
+    if (message.method !== "thread/tokenUsage/updated") continue;
+    const next = isFields(p.tokenUsage) && codexCounts(p.tokenUsage.total);
+    if (!next) return false;
+    const input = next.input - total.input;
+    const output = next.output - total.output;
+    const cacheRead = next.cacheRead - total.cacheRead;
+    const cacheWrite = next.cacheWrite - total.cacheWrite;
+    const reasoning = next.reasoning - total.reasoning;
+    if (Math.min(input, output, cacheRead, cacheWrite, reasoning) < 0 || reasoning > output)
+      return false;
+    if (input + output + cacheRead + cacheWrite === 0) continue;
+    const group = expected.get(selected) ?? { ...empty };
+    group.input += input;
+    group.output += output;
+    group.cacheRead += cacheRead;
+    group.cacheWrite += cacheWrite;
+    expected.set(selected, group);
+    total = next;
   }
-  if (!completed || !total || !(total.input + total.cacheRead + total.cacheWrite + total.output))
-    return false;
   const row = sessions.rows[0];
-  const group = models.rows[0];
   if (
+    !completed ||
+    !expected.size ||
+    sessions.next ||
+    models.next ||
     sessions.rows.length !== 1 ||
     !row ||
     !("session" in row) ||
     row.session !== session ||
-    models.rows.length !== 1 ||
-    !group ||
-    !("model" in group) ||
-    group.model !== selected ||
     row.agent !== "codex" ||
-    group.agent !== "codex"
+    models.rows.length !== expected.size
   )
     return false;
-  return [row, group, models.totals, sessions.totals].every(
+  let estimated = 0n;
+  let unpriced = 0;
+  const prices = new Set<Report["totals"]["priced"]>();
+  for (const group of models.rows) {
+    if (!("model" in group) || !group.model || group.agent !== "codex") return false;
+    const tokens = expected.get(group.model);
+    if (!tokens || !matches(group, tokens)) return false;
+    expected.delete(group.model);
+    prices.add(group.priced);
+    if (group.priced === "estimated") {
+      if (group.unpricedTokens !== 0) return false;
+      estimated += BigInt(group.estimatedCostMicros);
+    } else if (group.priced === "unpriced") {
+      const size = tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite;
+      if (group.estimatedCostMicros !== 0 || group.unpricedTokens !== size) return false;
+      unpriced += size;
+    } else return false;
+  }
+  const priced = prices.size > 1 ? "mixed" : prices.has("estimated") ? "estimated" : "unpriced";
+  return [row, models.totals, sessions.totals].every(
     (figures) =>
-      figures.turns === 1 &&
-      figures.input === total.input &&
-      figures.output === total.output &&
-      figures.cacheRead === total.cacheRead &&
-      figures.cacheWrite === total.cacheWrite &&
-      figures.reportedCostMicros === 0 &&
-      (figures.priced === "estimated" || figures.priced === "unpriced"),
+      matches(figures, total) &&
+      figures.priced === priced &&
+      BigInt(figures.estimatedCostMicros) === estimated &&
+      figures.unpricedTokens === unpriced,
   );
 }
 

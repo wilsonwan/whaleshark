@@ -1,10 +1,11 @@
-import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent, UsageSoFar } from "./adapter.ts";
 import { CodexMapping } from "./codex-mapping.ts";
 import { standInModel } from "./codex-stand-in-scripts.ts";
+import { TestClock } from "./test-sessions.ts";
 import { CodexSteers } from "./codex-steers.ts";
 import {
   connect,
@@ -89,6 +90,29 @@ test("ordered snapshots separate models without charging duplicates, child threa
   expect(drops).toEqual([]);
 });
 
+test("a completed reply keeps its model when the switch precedes its first snapshot", () => {
+  const { mapping, events, note, sample, end } = run();
+  mapping.turnStarted("turn");
+  const item = { type: "agentMessage", id: "r", text: "" };
+  note("item/started", { item });
+  note("item/agentMessage/delta", { itemId: "r", delta: "Answer" });
+  note("item/completed", { item: { ...item, text: "Answer" } });
+  const clock = new TestClock();
+  clock.setTimeout(() => sample(counts(1)), 1000);
+  mapping.setModel("second");
+  sample(counts(0));
+  clock.advance(1000);
+  sample(counts(2));
+  end();
+  expect(events.filter((e) => e.type === "item-changed")).toMatchObject([
+    { content: { model: "first", text: "Answer" } },
+  ]);
+  expect(events.filter((e) => e.type === "usage")).toMatchObject([
+    { model: "first", input: 3 },
+    { model: "second", input: 3 },
+  ]);
+});
+
 test("a switch while a reply streams does not relabel earlier usage or guess the overlapping call", () => {
   const { mapping, events, note, sample, end } = run();
   mapping.turnStarted("turn");
@@ -171,21 +195,49 @@ test("invalid, overflowing and regressing counts leave the context, outcome and 
   ]);
 });
 
-test("a malformed snapshot across a reroute leaves the inseparable difference unattributed", () => {
-  const { mapping, events, sample, end, note } = run();
-  mapping.turnStarted("turn");
-  sample(counts(1));
-  sample({ ...counts(2), inputTokens: -1 });
-  note("model/rerouted", { toModel: "second" });
-  sample(counts(3));
-  sample(counts(4));
-  end();
-  expect(events.slice(0, 3)).toEqual([
-    { type: "usage", model: "first", ...figures(1), more: true },
-    { type: "usage", model: null, ...figures(2), more: true },
-    { type: "usage", model: "second", ...figures(1), totals: totals(4) },
-  ]);
-});
+test.each([
+  ["malformed", { ...counts(2), inputTokens: -1 }],
+  ["missing", undefined],
+  ["inconsistent with earlier reasoning", { ...counts(2), reasoningOutputTokens: 8 }],
+] as const)(
+  "a reroute after a snapshot that is %s leaves the inseparable difference unattributed",
+  (_, invalid) => {
+    const { mapping, events, sample, end, note } = run();
+    mapping.turnStarted("turn");
+    sample(counts(1));
+    const clock = new TestClock();
+    note("item/completed", { item: { type: "agentMessage", id: "a", text: "First" } });
+    sample(invalid, {}, { last: { totalTokens: 10 } });
+    clock.setTimeout(() => sample(counts(3)), 1000);
+    note("model/rerouted", { toModel: "second" });
+    clock.advance(1000);
+    sample(counts(4));
+    end();
+    expect(events.filter((e) => e.type === "usage")).toEqual([
+      { type: "usage", model: "first", ...figures(1), more: true },
+      { type: "usage", model: null, ...figures(2), more: true },
+      { type: "usage", model: "second", ...figures(1), totals: totals(4) },
+    ]);
+  },
+);
+
+test.each([
+  [Number.MAX_SAFE_INTEGER, 0, true],
+  [Number.MAX_SAFE_INTEGER - 1, 1, true],
+  [Number.MAX_SAFE_INTEGER, 1, false],
+  [2 ** 53, 0, false],
+  [0.5, 0.5, false],
+] as const)(
+  "validates input %d and output %d even with a consistent total",
+  (inputTokens, outputTokens, valid) => {
+    const { mapping, events, drops, sample, end } = run();
+    mapping.turnStarted("turn");
+    sample({ ...counts(0), inputTokens, outputTokens, totalTokens: inputTokens + outputTokens });
+    end();
+    expect(drops).toHaveLength(valid ? 0 : 1);
+    expect(events.filter((e) => e.type === "usage")).toHaveLength(valid ? 1 : 0);
+  },
+);
 
 test("safe maximum, absent cache counts and no figures", () => {
   const { mapping, events, sample, end } = run();
@@ -250,6 +302,20 @@ const limit = {
   codexErrorInfo: "usageLimitExceeded",
   resetsAt: 2200000000,
 };
+test("an untyped failed turn cannot inherit an earlier limit", () => {
+  const { mapping, note, events, end } = run();
+  mapping.turnStarted("turn");
+  note("error", { willRetry: false, error: limit });
+  end("failed");
+  expect(events[0]).toHaveProperty("limit");
+  mapping.turnStarting();
+  mapping.turnStarted("next");
+  note("turn/completed", {
+    turn: { id: "next", status: "failed", error: { message: "Unrelated" } },
+  });
+  expect(events[1]).toEqual({ type: "turn-ended", outcome: "failed", error: "Unrelated" });
+});
+
 test("typed stops are current, non-retrying and failed, with no invented reset or carry-over", () => {
   for (const [params, status, info, limited] of [
     [{}, "failed", null, true],
@@ -439,25 +505,6 @@ test("a baseline survives trimming and an old session without one skips its firs
   peer = await connect();
   await turn(peer, session, "usage");
   expect((await report(peer, "session")).totals).toMatchObject({ input: 60, turns: 2 });
-});
-
-test("the server resolves a typed stop from a full window without logging account data", async () => {
-  await start("codex");
-  const peer = await connect();
-  const session = await startSession(peer, "codex");
-  const now = Date.now();
-  expect(await turn(peer, session, "limit-stop")).toBe("error");
-  const reset = (await entityData(peer, "session", session)).limitWait?.resetsAt;
-  expect(reset).toBeGreaterThanOrEqual(now + 2399000);
-  expect(reset).toBeLessThanOrEqual(Date.now() + 2400000);
-  expect((await timeline(peer, session)).at(-1)).toMatchObject({
-    outcome: "failed",
-    error: "Allowance exhausted",
-    limit: { resetsAt: reset },
-  });
-  expect(
-    readFileSync(join(dataDir, "logs", "agents.log"), "utf8").includes("private account"),
-  ).toBe(false);
 });
 
 test.each(["limit-compact", "stop-compact"])("usage survives %s", async (mode) => {

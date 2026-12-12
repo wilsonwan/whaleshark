@@ -191,7 +191,7 @@ export class CodexMapping {
   #limited = false;
   #usage: CodexUsage;
   #usageModel: string | null = null;
-  #overlap = false;
+  #captured: string | null | undefined;
   #threadModel: string | null = null;
   #manual = false;
   #used: number | null = null;
@@ -218,7 +218,7 @@ export class CodexMapping {
     const streaming = [...this.#open.values()].some(
       (item) => item.type === "agentMessage" || item.type === "reasoning",
     );
-    if (streaming && model !== this.#model) this.#overlap = true;
+    if (streaming && model !== this.#model) this.#captured = null;
     this.#usageModel = this.#threadModel = this.#model = model;
   }
 
@@ -354,7 +354,7 @@ export class CodexMapping {
     this.#earlyLength = 0;
     this.#error = undefined;
     this.#limited = false;
-    this.#overlap = false;
+    this.#captured = undefined;
     this.#used = null;
     this.#compaction = undefined;
     this.#finishedCompactions.clear();
@@ -437,6 +437,12 @@ export class CodexMapping {
     if (read === undefined)
       return this.#sink.drop("an item from Codex that does not match its schema");
     if (read === "nothing") return;
+    if ((type === "agentMessage" || type === "reasoning") && !open) {
+      this.#captured =
+        this.#captured === undefined || this.#captured === this.#usageModel
+          ? this.#usageModel
+          : null;
+    }
     if (phase === "started") this.#started(key, type, read);
     else this.#completed(key, type, read);
   }
@@ -456,13 +462,10 @@ export class CodexMapping {
       return;
     }
     const usage = params.tokenUsage;
-    if (!isFields(usage)) return;
-    if (
-      usage.total !== undefined &&
-      this.#usage.record(usage.total, this.#overlap ? null : this.#usageModel)
-    )
-      this.#overlap = false;
-    if (!isFields(usage.last)) return;
+    const model = this.#captured === undefined ? this.#usageModel : this.#captured;
+    if (this.#usage.record(isFields(usage) ? usage.total : undefined, model) !== "duplicate")
+      this.#captured = undefined;
+    if (!isFields(usage) || !isFields(usage.last)) return;
     const used = usage.last.totalTokens;
     const limit = usage.modelContextWindow;
     if (!isInteger(used) || used < 0 || !isInteger(limit) || limit < 1) return;

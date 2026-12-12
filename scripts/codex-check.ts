@@ -799,6 +799,10 @@ async function initRepository(folder: string, root: string, env: NodeJS.ProcessE
   });
 }
 
+export function privateCheckLine(line: string) {
+  return cut(line.replace(/\p{Cc}/gu, " "), 2000);
+}
+
 export interface CodexCheckOptions {
   env?: NodeJS.ProcessEnv;
   out?: (line: string) => void;
@@ -821,8 +825,7 @@ export interface CodexCheckOptions {
 export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<number> {
   const privateCheck = options.approvals || options.tools || options.usage;
   const print = options.out ?? ((line: string) => console.log(line));
-  const out = (line: string) =>
-    print(privateCheck ? cut(line.replace(/\p{Cc}/gu, " "), 2000) : line);
+  const out = (line: string) => print(privateCheck ? privateCheckLine(line) : line);
   const signals = options.signals ?? process;
   const env = options.env ?? process.env;
   const serverEnv = { ...env, WHALESHARK_TERMINAL_HOST: "detached" };

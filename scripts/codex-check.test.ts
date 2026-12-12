@@ -1,4 +1,5 @@
 import { judgeUsage, codexProcesses } from "./codex-usage-check.ts";
+import { TestClock } from "../apps/server/src/test-sessions.ts";
 import { codexStandIn, codexStandInVersion } from "../apps/server/src/test-setups.ts";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -55,6 +56,7 @@ import {
   prompts,
   readCodexRawLog,
   runCodexCheck,
+  privateCheckLine,
   runCodexChecks,
   runProbe,
   tallyCodexDropped,
@@ -1660,6 +1662,11 @@ describe("the tools check", () => {
 });
 
 describe("the usage check", () => {
+  test("private output is one line capped exactly at 2,000 characters", () => {
+    expect(privateCheckLine("a".repeat(2000))).toBe("a".repeat(2000));
+    expect(privateCheckLine("a\n" + "b".repeat(1999))).toBe("a " + "b".repeat(1997) + "…");
+  });
+
   test.each(["ready", "signed-out", "fail"] as const)(
     "one private reading, at most one turn and no resets when %s",
     async (state) => {
@@ -1781,6 +1788,92 @@ describe("the usage check", () => {
     };
     const models = { ...sessions, rows: [{ ...figures, model: "rerouted", agent: "codex" }] };
     expect(judgeUsage(log, "s", sessions, models)).toBe(true);
+    const earlier = sample({
+      tokenUsage: { total: { ...total, inputTokens: 22, totalTokens: 27 } },
+    });
+    const clock = new TestClock();
+    const delayed = [...log.slice(0, 2), earlier];
+    clock.setTimeout(() => delayed.push(...log.slice(2)), 1000);
+    clock.advance(1000);
+    expect.soft(judgeUsage(delayed, "s", sessions, models)).toBe(false);
+    for (const invalid of [
+      { estimatedCostMicros: 123456 },
+      { priced: "reported" as const },
+      { priced: "estimated" as const },
+      { unpricedTokens: 16 },
+      { cacheHitRate: 0 },
+    ]) {
+      const inconsistent = { ...figures, ...invalid };
+      expect.soft(judgeUsage(log, "s", { ...sessions, totals: inconsistent }, models)).toBe(false);
+      expect.soft(judgeUsage(log, "s", sessions, { ...models, totals: inconsistent })).toBe(false);
+      expect
+        .soft(
+          judgeUsage(log, "s", sessions, {
+            ...models,
+            rows: [{ ...models.rows[0]!, ...inconsistent }],
+          }),
+        )
+        .toBe(false);
+    }
+
+    const start = sample({
+      tokenUsage: {
+        total: {
+          inputTokens: 4,
+          outputTokens: 1,
+          reasoningOutputTokens: 1,
+          totalTokens: 5,
+          cachedInputTokens: 0,
+        },
+      },
+    });
+    const multiple = [log[0]!, start, ...log.slice(1)];
+    const first = {
+      ...figures,
+      input: 4,
+      output: 1,
+      cacheRead: 0,
+      cacheWrite: 0,
+      cacheHitRate: 0,
+      priced: "estimated" as const,
+      estimatedCostMicros: 7,
+      unpricedTokens: 0,
+      model: "m",
+      agent: "codex",
+    };
+    const second = {
+      ...figures,
+      input: 3,
+      output: 4,
+      cacheHitRate: 0.5,
+      unpricedTokens: 12,
+      model: "rerouted",
+      agent: "codex",
+    };
+    const combined = {
+      ...figures,
+      priced: "mixed" as const,
+      estimatedCostMicros: 7,
+      unpricedTokens: 12,
+    };
+    const bySession = {
+      ...sessions,
+      totals: combined,
+      rows: [{ ...sessions.rows[0]!, ...combined }],
+    };
+    const byModel = { ...models, totals: combined, rows: [second, first] };
+    expect.soft(judgeUsage(multiple, "s", bySession, byModel)).toBe(true);
+    for (const wrong of [
+      [
+        { ...second, input: 4 },
+        { ...first, input: 3 },
+      ],
+      [second, { ...first, estimatedCostMicros: 6 }],
+      [second, { ...first, model: "rerouted" }],
+      [second, { ...first, priced: "mixed" as const }],
+      [second, { ...first, turns: 2 }],
+    ])
+      expect(judgeUsage(multiple, "s", bySession, { ...byModel, rows: wrong })).toBe(false);
     for (const broken of [
       log.slice(0, -2),
       log.slice(1),

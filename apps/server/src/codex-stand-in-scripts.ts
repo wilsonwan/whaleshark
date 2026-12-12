@@ -64,6 +64,7 @@ export const startModes = [
   "stop-compact",
   "fail-compact",
   "limit-compact",
+  "limit-windows",
   "early-compact",
   "hang-compact",
   "startup",
@@ -81,6 +82,8 @@ export const startModes = [
 export type StartMode = (typeof startModes)[number];
 
 export const releaseFileName = "release";
+
+const limitResetSeconds = 1_765_453_200;
 
 export const standInModel = "codex-stand-in";
 
@@ -538,8 +541,8 @@ async function limitStop(player: StandInPlayer, update: boolean) {
   if (update) {
     await player.notify("account/rateLimits/updated", {
       rateLimits: {
-        primary: { usedPercent: 100, resetsAt: Math.floor(Date.now() / 1000) + 2400 },
-        credits: { balance: "private account data" },
+        primary: { usedPercent: 100, resetsAt: limitResetSeconds },
+        credits: { hasCredits: true, unlimited: false, balance: "private account data" },
       },
     });
     return finish(player, "failed", error);
@@ -813,9 +816,16 @@ export const standInScripts: Record<string, StandInScript> = {
     await player.notify("model/rerouted", {
       threadId: player.thread,
       turnId: player.turn,
+      fromModel: player.params.model,
+      reason: "highRiskCyberActivity",
       toModel: "large",
     });
     await say(player, ["Rerouted"], true);
+    await finish(player);
+  },
+  async "usage-check"(player) {
+    await begin(player, "usage-check");
+    await usage(player, 1);
     await finish(player);
   },
   async usage(player) {
@@ -831,13 +841,15 @@ export const standInScripts: Record<string, StandInScript> = {
   },
   async "usage-switch"(player) {
     await begin(player, "usage-switch");
-    await usage(player, 1);
     await say(player, ["First call"], false);
     await player.waitForFile("release");
+    await usage(player, 1);
     await usage(player, 2);
     await player.notify("model/rerouted", {
       threadId: player.thread,
       turnId: player.turn,
+      fromModel: "large",
+      reason: "highRiskCyberActivity",
       toModel: "gpt-5.3-codex",
     });
     await finish(player);
@@ -1340,7 +1352,7 @@ export const standInScripts: Record<string, StandInScript> = {
 export const deafScripts: ReadonlySet<string> = new Set(["deaf"]);
 
 export function standInScriptName(text: string): string {
-  if (text === "Reply with just OK. Do not use tools.") return "usage";
+  if (text === "Reply with just OK. Do not use tools.") return "usage-check";
   if (text.startsWith("Call Whaleshark show_message")) return "mcp-message";
   if (text.startsWith("Call Whaleshark find_tools")) return "mcp-length";
   if (text.startsWith("Call Whaleshark keep_working with minutes 1")) return "mcp-hold";

@@ -87,7 +87,7 @@ export class CodexUsage {
     model = modelIdSchema.safeParse(model).data ?? null;
     if (this.#unmeasured !== undefined && this.#unmeasured !== model) model = null;
     const next = codexCounts(value);
-    if (!next) return this.#invalid(model);
+    if (!next) return this.#invalid(model, value !== undefined);
     const prev = this.#previous;
     if (prev) {
       const delta = {
@@ -98,19 +98,19 @@ export class CodexUsage {
         reasoning: next.reasoning - prev.reasoning,
         cost: null,
       };
-      if (!valid(delta)) return this.#sink.drop(invalid);
-      if (!delta.input && !delta.output && !delta.cacheRead && !delta.cacheWrite) return;
+      if (!valid(delta)) return this.#invalid(model);
+      if (!delta.input && !delta.output && !delta.cacheRead && !delta.cacheWrite)
+        return "duplicate";
       this.#accumulate(model, delta);
     }
     this.#unmeasured = undefined;
     this.#previous = next;
     this.#changed = true;
-    return true;
   }
 
-  #invalid(model: string | null) {
+  #invalid(model: string | null, drop = true) {
     this.#unmeasured = model;
-    this.#sink.drop(invalid);
+    if (drop) this.#sink.drop(invalid);
   }
 
   #accumulate(model: string | null, delta: Counts) {

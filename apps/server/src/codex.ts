@@ -911,7 +911,12 @@ class CodexSession implements AdapterSession {
 
   #report(event: AdapterEvent): void {
     if (this.#over) return;
-    if (event.type === "turn-ended") this.#clearTurn();
+    if (event.type === "turn-ended") {
+      if (event.outcome === "failed" && event.limit?.resetsAt === null) {
+        event = { ...event, limit: { resetsAt: this.#limits.pendingReset() } };
+      }
+      this.#clearTurn();
+    }
     if (this.#tools?.output) this.#tools.output.report(event, this.#open.report);
     else this.#open.report(event);
   }
