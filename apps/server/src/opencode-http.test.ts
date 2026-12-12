@@ -1,4 +1,6 @@
 import { randomBytes } from "node:crypto";
+import { maxItemBytes } from "@whaleshark/protocol";
+import { jsonBytes } from "./item-size.ts";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent, AdapterOpenOptions } from "./adapter.ts";
 import { maxEventBytes, OpenCodeHttp, readEvents } from "./opencode-http.ts";
@@ -300,10 +302,16 @@ function channel() {
   });
   return {
     input,
-    send(type: string, data: Record<string, unknown> = {}) {
+    send(
+      type: string,
+      data: Record<string, unknown> = {},
+      identity?: { id: string; created: number },
+    ) {
       controller.enqueue(
         Buffer.from(
-          "data: " + JSON.stringify({ type, data: { sessionID: "ses_a", ...data } }) + "\n\n",
+          "data: " +
+            JSON.stringify({ ...identity, type, data: { sessionID: "ses_a", ...data } }) +
+            "\n\n",
         ),
       );
     },
@@ -356,7 +364,7 @@ function transport(
     if (path.includes("/interrupt")) return Response.json({ interrupted: true });
     return options.request?.() ?? new Response(null, { status: 204 });
   });
-  const send = (type: string, data?: Record<string, unknown>) => active.send(type, data);
+  const send = (...args: Parameters<typeof active.send>) => active.send(...args);
   const enqueue = () => send("session.inbox.enqueued", { inboxID: id });
   const begin = () => {
     enqueue();
@@ -960,7 +968,7 @@ test("a switch racing creation replaces the initial rules before the first promp
   await session.close();
 });
 
-test.each([400, 409, 500, 200])(
+test.each([400, 409, 413, 500, 200])(
   "a PATCH returning %i never reports a successful switch",
   async (status) => {
     const { session, begin, events, send } = transport({
@@ -988,4 +996,224 @@ test("unreadable settings prevent a prompt without narrowing the mode", async ()
   await session.startTurn("test");
   expect(paths).toEqual(["/config"]);
   expect(events).toMatchObject([{ type: "turn-ended", outcome: "failed" }]);
+});
+
+test("a submitted prompt found in history recovers both outstanding requests", async () => {
+  const { session, events, paths, reconnect, send } = transport({
+    page: (id) => Response.json({ data: [{ id, type: "user" }] }),
+    pending: (path) => (path.endsWith("/form") ? [form] : [{ ...permission, sessionID: "ses_a" }]),
+  });
+  await session.startTurn("test");
+  await reconnect();
+  send("session.text.ended", { ...livePart, text: "current" });
+  await vi.waitFor(() => expect(events.some((e) => e.type === "item-added")).toBe(true));
+  expect(paths).toEqual(
+    expect.arrayContaining(["/session/ses_a/permission", "/session/ses_a/form"]),
+  );
+  await vi.waitFor(() =>
+    expect(events.filter((e) => e.type === "request").map((e) => e.details.kind)).toEqual([
+      "approval",
+      "question",
+    ]),
+  );
+  send("session.execution.succeeded");
+  await vi.waitFor(() => expect(events.at(-1)?.type).toBe("turn-ended"));
+  await session.close();
+});
+
+test.each(["permission.replied", "form.replied", "form.cancelled"])(
+  "an earlier %s replay cannot close or suppress a reused request",
+  async (type) => {
+    const { session, begin, events, paths, send, clock } = transport();
+    const identity = { id: "evt_first", created: clock.now() };
+    const open = () =>
+      type === "permission.replied"
+        ? send("permission.asked", permission)
+        : send("form.created", { form });
+    const withdraw = () =>
+      send(
+        type,
+        type === "permission.replied"
+          ? { requestID: permission.id, reply: "reject" }
+          : { id: form.id },
+        identity,
+      );
+    await session.startTurn("first");
+    begin();
+    open();
+    withdraw();
+    send("session.execution.succeeded");
+    await vi.waitFor(() => expect(events.at(-1)?.type).toBe("turn-ended"));
+    expect(events.filter((e) => e.type === "request-withdrawn")).toHaveLength(1);
+    events.length = 0;
+    await session.startTurn("second");
+    begin();
+    if (type === "form.cancelled") withdraw();
+    open();
+    if (type !== "form.cancelled") withdraw();
+    send("session.text.ended", { ...livePart, text: "current" });
+    await vi.waitFor(() => expect(events.at(-1)?.type).toBe("item-added"));
+    expect(events.filter((e) => e.type === "request-withdrawn")).toHaveLength(0);
+    const requests = events.filter((e) => e.type === "request");
+    expect(requests).toHaveLength(1);
+    session.answer(
+      requests[0].key,
+      type === "permission.replied"
+        ? { kind: "approval", choice: "once" }
+        : { kind: "question", answers: [{ chosen: [], written: "yes" }] },
+    );
+    expect(paths.at(-1)).toMatch(/\/reply$/);
+    send("session.execution.succeeded");
+    await vi.waitFor(() => expect(events.at(-1)?.type).toBe("turn-ended"));
+    await session.close();
+  },
+);
+
+test("stop with sixteen requests delivers every rejection and the interrupt", async () => {
+  const { session, events, send, begin, paths, raw, close } = transport();
+  await session.startTurn("test");
+  begin();
+  for (let i = 0; i < 16; i++) send("permission.asked", { ...permission, id: "per_" + i });
+  await vi.waitFor(() => expect(events.filter((e) => e.type === "request")).toHaveLength(16));
+  session.interrupt();
+  await vi.waitFor(() => expect(paths.filter((p) => p.endsWith("/reply"))).toHaveLength(16));
+  expect(paths).toContain("/session/ses_a/interrupt?resume=false");
+  expect(raw.filter((line) => line.includes('{"decision":"reject"}'))).toHaveLength(16);
+  expect(close).not.toHaveBeenCalled();
+  send("session.execution.interrupted", { reason: "user" });
+  await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "interrupted" }));
+  await session.close();
+});
+
+test("a recovered replacement at the limit withdraws the old key first", async () => {
+  const pending = Array.from({ length: 16 }, (_, i) => ({
+    ...permission,
+    sessionID: "ses_a",
+    id: "p" + i,
+  }));
+  const { session, events, send, begin, reconnect } = transport({
+    pending: (path) => (path.endsWith("/form") ? [form] : pending.slice(1)),
+  });
+  await session.startTurn("test");
+  begin();
+  for (const item of pending) send("permission.asked", item);
+  await vi.waitFor(() => expect(events.filter((e) => e.type === "request")).toHaveLength(16));
+  const first = events.filter((e) => e.type === "request")[0];
+  await reconnect();
+  await vi.waitFor(() =>
+    expect(events.slice(-2)).toMatchObject([
+      { type: "request-withdrawn", key: first.key },
+      { type: "request", details: { kind: "question" } },
+    ]),
+  );
+  send("session.execution.succeeded");
+  await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }));
+  await session.close();
+});
+
+test("a rejection from another client marks its matching tool declined", async () => {
+  const { session, events, send, begin } = transport();
+  await session.startTurn("test");
+  begin();
+  const part = { assistantMessageID: "msg_current", id: "call", executed: true };
+  send("permission.asked", {
+    ...permission,
+    source: { id: part.id, messageID: part.assistantMessageID },
+  });
+  send("permission.replied", { requestID: permission.id, reply: "reject" });
+  send("session.tool.input.started", { ...part, name: "shell" });
+  send("session.tool.called", { ...part, input: { command: "pwd" } });
+  send("session.tool.failed", { ...part, error: { type: "tool", message: "Declined" } });
+  send("session.execution.succeeded");
+  await vi.waitFor(() => expect(events.at(-1)?.type).toBe("turn-ended"));
+  expect(events.at(-2)).toMatchObject({ content: { status: "declined" } });
+  await session.close();
+});
+
+test.each([0, 1])("the complete kept form record at 1 MiB plus %i bytes", async (extra) => {
+  const { session, events, send, begin, paths } = transport();
+  await session.startTurn("test");
+  begin();
+  const id = "a".repeat(1024);
+  const options = Array.from({ length: 16 }, (_, i) => ({
+    label: String(i),
+    value: i === 0 ? "" : "b".repeat(65536),
+  }));
+  const kept = {
+    kind: "form",
+    key: "x".repeat(36),
+    path: "/session/ses_a/form/" + id,
+    fields: [{ key: "name", list: false, options }],
+  };
+  options[0].value = "a".repeat(maxItemBytes - jsonBytes(kept) + extra);
+  expect(jsonBytes(kept)).toBe(maxItemBytes + extra);
+  send("form.created", {
+    form: { ...form, id, fields: [{ type: "string", key: "name", options }] },
+  });
+  await vi.waitFor(() => expect(events.length).toBeGreaterThan(1));
+  expect(events.at(-1)?.type).toBe(extra ? "item-added" : "request");
+  if (extra) expect(paths).toContain(kept.path);
+  send("session.execution.succeeded");
+  await vi.waitFor(() => expect(events.at(-1)?.type).toBe("turn-ended"));
+  await session.close();
+});
+
+test("a configured denial uses the exact resource without logging the private settings", async () => {
+  const { session, password, credential, events, raw, logs, begin, send } = transport();
+  const resource = "private/" + password + "/" + credential;
+  const rule = { action: "edit", resource, effect: "deny" };
+  const fetch = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementationOnce(async () =>
+      Response.json([{ type: "document", info: { permissions: [rule] } }]),
+    );
+  await session.setMode("accept-edits");
+  await session.startTurn("test");
+  const body = JSON.parse(fetch.mock.calls[1][1]?.body as string);
+  expect(body.permissions.at(-1).resource === resource).toBe(true);
+  begin();
+  send("session.execution.succeeded");
+  await vi.waitFor(() => expect(events.at(-1)?.type).toBe("turn-ended"));
+  const published = JSON.stringify({ events, raw, logs });
+  expect(
+    [password, credential, "private/", "[hidden]"].some((value) => published.includes(value)),
+  ).toBe(false);
+  await session.close();
+});
+
+test("a new reply can close a reused request at the same timestamp and a delayed cancellation cannot", async () => {
+  const { session, events, send, id, clock } = transport();
+  const created = clock.now();
+  for (const turn of [1, 2]) {
+    await session.startTurn("test");
+    send("session.inbox.enqueued", { inboxID: id() }, { id: "queued" + turn, created });
+    send("form.created", { form });
+    send("form.cancelled", { id: form.id }, { id: "delayed" + turn, created: created - 1 });
+    send("session.execution.started");
+    send("session.text.ended", { ...livePart, text: "still open" });
+    send("form.replied", { id: form.id }, { id: "reply" + turn, created });
+    send("session.execution.succeeded");
+    await vi.waitFor(() => expect(events.at(-1)?.type).toBe("turn-ended"));
+    expect(events.slice(-3)).toMatchObject([
+      { type: "item-added" },
+      { type: "request-withdrawn" },
+      { type: "turn-ended" },
+    ]);
+    events.length = 0;
+  }
+  await session.close();
+});
+
+test("a malformed settings document ends preparation without reporting the document", async () => {
+  const { session, paths, events, raw } = transport({
+    request: () => new Response('{"privateSetting"'),
+  });
+  await session.setMode("ask");
+  await session.startTurn("test");
+  expect(paths).toEqual(["/config"]);
+  expect(events.at(-1)).toMatchObject({
+    outcome: "failed",
+    error: expect.stringContaining("permission settings"),
+  });
+  expect(JSON.stringify({ raw, events })).not.toContain("privateSetting");
 });

@@ -1,7 +1,7 @@
 import type { ServerResponse } from "node:http";
 import type { Rule } from "./opencode-permissions.ts";
 
-export function effect(rules: Rule[], action: string, resource: string) {
+export function effect(rules: Rule[], action: string, ...resources: string[]) {
   const matches = (pattern: string, value: string) =>
     new RegExp(
       "^" +
@@ -11,7 +11,12 @@ export function effect(rules: Rule[], action: string, resource: string) {
           .join(".*") +
         "$",
     ).test(value.replaceAll("\\", "/"));
-  return rules.findLast((r) => matches(r.action, action) && matches(r.resource, resource))?.effect;
+  const decisions = resources.map(
+    (resource) =>
+      rules.findLast((r) => matches(r.action, action) && matches(r.resource, resource))?.effect,
+  );
+  if (decisions.includes("deny")) return "deny";
+  return decisions.every((decision) => decision === "allow") ? "allow" : "ask";
 }
 
 type Fields = Record<string, unknown>;
@@ -29,7 +34,8 @@ export class OpenCodeScripts {
   #sessionID: string;
   #seq = 0;
   #message = "";
-  #waiting = new Map<string, string>();
+  #permissions = new Map<string, Fields & { resources: string[] }>();
+  #forms = new Map<string, Fields>();
   #rules: () => Rule[];
 
   constructor(sessionID: string, rules: () => Rule[]) {
@@ -170,16 +176,24 @@ export class OpenCodeScripts {
     return { data: this.#messages.slice(2), cursor: {} };
   }
 
+  pending(route: string) {
+    return route === "/form" ? [...this.#forms.values()] : [...this.#permissions.values()];
+  }
+
+  #permission(request: Fields & { id: string; resources: string[] }) {
+    this.#permissions.set(request.id, { sessionID: this.#sessionID, ...request });
+    return this.#send("permission.asked", request);
+  }
+
   async #ask(id: string, resource: string, action = "shell") {
     const decision = effect(this.#rules(), action, resource);
     if (decision === "deny") return this.#text("Denied");
     if (decision === "allow") return this.#text("Allowed");
-    this.#waiting.set(id, resource);
     const metadata =
       action === "edit"
         ? { files: [{ file: resource, status: "modified", patch: "@@ -1 +1 @@\n-one\n+two\n" }] }
         : undefined;
-    await this.#send("permission.asked", {
+    await this.#permission({
       id,
       action,
       resources: [resource],
@@ -191,50 +205,50 @@ export class OpenCodeScripts {
 
   async #question(other = false) {
     const id = "frm_test";
-    this.#waiting.set(id, "form");
-    await this.#send("form.created", {
-      form: {
-        sessionID: this.#sessionID,
-        id,
-        title: "Continue?",
-        fields: other
-          ? [{ type: "external", key: "link" }]
-          : [
-              {
-                type: "string",
-                key: "colour",
-                title: "Colour",
-                description: "Which colour?",
-                options: [{ label: "Blue", value: "b", description: "The sea" }],
-              },
-              {
-                type: "multiselect",
-                key: "items",
-                title: "Items",
-                custom: true,
-                options: [
-                  { label: "One", value: "1" },
-                  { label: "Two", value: "2" },
-                ],
-              },
-              { type: "string", key: "note" },
-            ],
-      },
-    });
+    const form = {
+      sessionID: this.#sessionID,
+      id,
+      title: "Continue?",
+      fields: other
+        ? [{ type: "external", key: "link" }]
+        : [
+            {
+              type: "string",
+              key: "colour",
+              title: "Colour",
+              description: "Which colour?",
+              options: [{ label: "Blue", value: "b", description: "The sea" }],
+            },
+            {
+              type: "multiselect",
+              key: "items",
+              title: "Items",
+              custom: true,
+              options: [
+                { label: "One", value: "1" },
+                { label: "Two", value: "2" },
+              ],
+            },
+            { type: "string", key: "note" },
+          ],
+    };
+    this.#forms.set(id, form);
+    await this.#send("form.created", { form });
   }
 
   async answer(id: string, reply: unknown) {
-    const resource = this.#waiting.get(id);
-    if (!resource) return;
-    this.#waiting.delete(id);
-    if (id === "frm_test") {
+    if (this.#forms.delete(id)) {
       await this.#send(reply === null ? "form.cancelled" : "form.replied", { id });
       if (reply !== null) await this.#text(JSON.stringify(reply));
     } else {
+      const resource = this.#permissions.get(id)?.resources[0];
+      if (!resource) return;
+      this.#permissions.delete(id);
+      if (this.script === "ask-sixteen") return;
       await this.#send("permission.replied", { requestID: id, reply });
       if (this.script === "mode")
         await this.#text(String(effect(this.#rules(), "shell", command.command)));
-      else if (this.script !== "requests")
+      else if (this.script !== "requests" && this.script !== "drop-requests")
         await this.#tool(
           this.script === "ask-edit" ? "edit" : "shell",
           this.script === "ask-edit" ? { path: resource } : { command: resource },
@@ -243,7 +257,8 @@ export class OpenCodeScripts {
           reply === "reject",
         );
     }
-    if (!this.#waiting.size) await this.#send("session.execution.succeeded");
+    if (!this.#permissions.size && !this.#forms.size)
+      await this.#send("session.execution.succeeded");
   }
 
   async interrupt() {
@@ -258,7 +273,17 @@ export class OpenCodeScripts {
   ) {
     const [script, arg] = item.payload.text.split(" ");
     this.script = script;
-    this.#waiting.clear();
+    this.#permissions.clear();
+    this.#forms.clear();
+    if (script === "drop-requests") {
+      this.#messages = [{ type: "user", id: item.id, text: script, time }];
+      const stream = this.stream;
+      this.stream = undefined;
+      await this.#ask("per_test", command.command);
+      await this.#question();
+      stream?.end();
+      return;
+    }
     if (script === "history" || script === "early") {
       await this.#step();
       await this.#text("Old turn");
@@ -351,14 +376,16 @@ export class OpenCodeScripts {
         if (script === "ask-twice") await this.#ask("per_second", "pwd");
         if (script === "ask-other-client") {
           await this.#send("permission.replied", { requestID: "per_test", reply: "reject" });
-          this.#waiting.clear();
+          this.#permissions.clear();
         }
-        if (this.#waiting.size) return;
+        if (this.#permissions.size) return;
         break;
       }
+      case "ask-sixteen":
+        for (let i = 0; i < 16; i++) await this.#ask("per_" + i, "echo " + i);
+        return;
       case "requests":
-        this.#waiting.set("per_test", "echo test");
-        await this.#send("permission.asked", {
+        await this.#permission({
           id: "per_test",
           action: "shell",
           resources: ["echo test"],

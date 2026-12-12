@@ -419,18 +419,22 @@ test("a question sends underlying values and written text and an external form i
       { text: "note", header: null, options: [], written: true },
     ],
   });
-  await answer(client, session, question.request, {
-    kind: "question",
-    answers: [
-      { chosen: ["Blue"], written: null },
-      { chosen: ["Two", "One"], written: "extra" },
-      { chosen: [], written: "keep this" },
-    ],
-  });
+  const submit = (written: string) =>
+    answer(client, session, question.request, {
+      kind: "question",
+      answers: [
+        { chosen: ["Blue"], written: null },
+        { chosen: ["Two", "One"], written: "extra" },
+        { chosen: [], written },
+      ],
+    });
+  expect(await refusal(submit("w".repeat(10001)))).toMatchObject({ code: "invalid_params" });
+  const note = "w".repeat(10000);
+  await submit(note);
   await waitForState(client, session, "done");
   expect(await turn(client, session, "question-other")).toBe("done");
   expect(replies(session)).toEqual([
-    { id: "frm_test", reply: { colour: "b", items: ["2", "1", "extra"], note: "keep this" } },
+    { id: "frm_test", reply: { colour: "b", items: ["2", "1", "extra"], note } },
     { id: "frm_test", reply: null },
   ]);
   const text = "OpenCode asked a question Whaleshark cannot show.";
@@ -902,3 +906,71 @@ test.each(["ask", "accept-edits"] as const)(
     }
   },
 );
+
+test("the server times out a silent OpenCode prompt in each mode", async () => {
+  await launch();
+  const client = await connect();
+  const project = await addProject(client);
+  const sessions = [];
+  for (const mode of modes) {
+    const session = await startSession(client, "opencode", project, mode);
+    sessions.push(session);
+    await client.client.call("sessions.send", { session, text: "silent" });
+  }
+  for (const session of sessions) {
+    await waitForState(client, session, "error", 0, 50000);
+    expect((await timeline(client, session)).at(-1)).toMatchObject({
+      kind: "turn-end",
+      outcome: "failed",
+      error: "OpenCode did not answer within 30 seconds.",
+    });
+  }
+});
+
+test("a large set of denials is applied at creation and on a switch", async () => {
+  const { client, session } = await conversation("accept-edits");
+  const permissions = Array.from({ length: 10000 }, (_, i) => ({
+    action: "edit",
+    resource: "note-" + i,
+    effect: "deny",
+  }));
+  writeFileSync(join(folder, "opencode.json"), JSON.stringify({ permissions }));
+  expect(await turn(client, session, "ask-edit note-9999")).toBe("done");
+  expect((await timeline(client, session)).at(-1)).toMatchObject({ text: "Denied" });
+  await client.client.call("sessions.setMode", { session, mode: "ask" });
+  const saved = JSON.parse(
+    readFileSync(join(home, ".opencode-stand-in", reference(session) as string), "utf8"),
+  );
+  expect(saved.permissions).toHaveLength(10001);
+  expect(saved.permissions.at(-1)).toEqual(permissions.at(-1));
+});
+
+test("a dropped stream after submission restores the pending approval and form", async () => {
+  const { client, session } = await conversation("ask");
+  const [permission, question] = await ask(client, session, "drop-requests", 2);
+  expect(permission.details.kind).toBe("approval");
+  expect(question.details.kind).toBe("question");
+  await answer(client, session, permission.request, deny);
+  await answer(client, session, question.request, dismiss);
+  await waitForState(client, session, "done");
+  expect(replies(session)).toEqual([
+    { id: "per_test", reply: "reject" },
+    { id: "frm_test", reply: null },
+  ]);
+});
+
+test("stopping a turn with sixteen approvals delivers the interrupt and every rejection", async () => {
+  const { client, session } = await conversation("ask");
+  await ask(client, session, "ask-sixteen", 16);
+  await client.client.call("sessions.stop", { session });
+  await waitForState(client, session, "stopped");
+  await vi.waitFor(
+    () => {
+      const received = replies(session);
+      expect(received).toHaveLength(16);
+      expect(received.every((r) => r.reply === "reject")).toBe(true);
+      expect(new Set(received.map((r) => r.id)).size).toBe(16);
+    },
+    { timeout: 5000 },
+  );
+});

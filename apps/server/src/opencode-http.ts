@@ -220,6 +220,13 @@ export class OpenCodeHttp {
         text = read.bytes.toString("utf8");
       }
       if (response.status === 204 && expected === 204) return;
+      if (path === "/config" && response.status === expected) {
+        try {
+          return JSON.parse(text) as unknown;
+        } catch {
+          throw new OpenCodeError("Whaleshark could not read OpenCode's permission settings.");
+        }
+      }
       const value = this.parse(text);
       if (!privateBody)
         this.#open.rawLog(
@@ -233,7 +240,7 @@ export class OpenCodeHttp {
           return;
         }
         throw new OpenCodeError(
-          path !== "/config" &&
+          (!privateBody || (kind === "GET" && path !== "/config")) &&
             fields(value) &&
             typeof value.message === "string" &&
             value.message.trim()

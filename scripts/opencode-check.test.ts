@@ -180,6 +180,15 @@ test("the approval check requires the requested decision, edit, question and tru
       approvalResult(3, [{ ...request, details: { kind: "question", questions: [] } }], "", false),
     ).toBe(true);
     expect(approvalResult(4, [tool], "", false)).toBe(true);
+    expect(
+      approvalResult(
+        3,
+        [{ ...request, outcome: "dismissed", details: { kind: "question", questions: [] } }],
+        "",
+        false,
+      ),
+    ).toBe(false);
+    expect(approvalResult(5, [], "", false)).toBe(false);
     expect(approvalResult(5, [reply], "", false)).toBe(false);
     expect(
       approvalResult(

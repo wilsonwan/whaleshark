@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { Answer, PermissionMode } from "@whaleshark/protocol";
-import { OpenCodeRequests } from "./opencode-requests.ts";
+import { maxTurnRequests, OpenCodeRequests } from "./opencode-requests.ts";
 import { permissions } from "./opencode-permissions.ts";
 import type {
   AdapterOpenOptions,
@@ -129,9 +129,11 @@ type Turn = {
   stopping: boolean;
   interruptSent?: boolean;
   submittedAt?: number;
+  enqueuedAt?: number;
   acknowledged?: boolean;
   requests?: OpenCodeRequests;
   recovery?: Recovery;
+  recoverRequests?: boolean;
 };
 
 type Recovery = {
@@ -171,6 +173,7 @@ export class OpenCodeSession {
   #turn: Turn | undefined;
   #closed = false;
   #late = 0;
+  #replyEvents = new Map<string, number>();
   #mode: PermissionMode;
   #released?: Promise<void>;
   #preparing?: Promise<void>;
@@ -282,7 +285,7 @@ export class OpenCodeSession {
           if (event.type === "turn-ended") {
             this.#released = turn.requests?.release();
             this.#turn = undefined;
-            this.#settled?.();
+            if (this.#settled) void this.#released?.then(this.#settled);
           }
           this.#server.http.report(event);
         },
@@ -350,7 +353,7 @@ export class OpenCodeSession {
   }
 
   answer(key: string, answer: Answer) {
-    if (!this.closed) this.#turn?.requests?.answer(key, answer);
+    if (!this.closed && !this.#turn?.stopping) this.#turn?.requests?.answer(key, answer);
   }
 
   #sendInterrupt(turn: Turn): void {
@@ -409,16 +412,22 @@ export class OpenCodeSession {
     if (turn !== this.#turn) return;
     const recovery: Recovery = { buffered: [], bytes: 0 };
     turn.recovery = recovery;
-    if (this.#id && turn.phase !== "submitted" && !turn.stopping)
-      void turn.requests
-        ?.recover(this.#id, () => this.#turn === turn && !this.#closed && !turn.stopping)
-        .catch((error: unknown) => this.#fail(error, turn));
+    turn.recoverRequests = true;
+    this.#recoverRequests(turn);
     void this.#rebuild(turn, recovery)
       .catch((error: unknown) => {
         if (turn.recovery === recovery || (error instanceof OpenCodeError && error.status === 401))
           this.#fail(error, turn);
       })
       .finally(() => this.#flush(turn, recovery));
+  }
+
+  #recoverRequests(turn: Turn) {
+    if (!turn.recoverRequests || !this.#id || turn.phase === "submitted" || turn.stopping) return;
+    turn.recoverRequests = false;
+    void turn.requests
+      ?.recover(this.#id, () => this.#turn === turn && !this.#closed && !turn.stopping)
+      .catch((error: unknown) => this.#fail(error, turn));
   }
 
   async #rebuild(turn: Turn, recovery: Recovery): Promise<void> {
@@ -456,7 +465,7 @@ export class OpenCodeSession {
             if (interrupted) turn.mapping.end({ outcome: "interrupted" });
             return;
           }
-          this.#advance(turn, "running");
+          this.#advance(turn, "running", fields(message.time) ? message.time.created : undefined);
           turn.mapping.rebuild(messages.reverse());
           return;
         }
@@ -477,9 +486,22 @@ export class OpenCodeSession {
     this.#open.drop(reason);
   }
 
-  #advance(turn: Turn, phase: "enqueued" | "running") {
+  #advance(turn: Turn, phase: "enqueued" | "running", created?: unknown) {
+    if (typeof created === "number") turn.enqueuedAt ??= created;
     turn.phase = phase;
+    this.#recoverRequests(turn);
     if (turn.stopping) this.#sendInterrupt(turn);
+  }
+
+  #replayedReply(id: unknown, created: unknown) {
+    if (!validId(id) || typeof created !== "number") return false;
+    if (this.#replyEvents.get(id) === created) return true;
+    if (this.#replyEvents.size >= maxTurnRequests) {
+      const oldest = this.#replyEvents.keys().next().value;
+      if (oldest !== undefined) this.#replyEvents.delete(oldest);
+    }
+    this.#replyEvents.set(id, created);
+    return false;
   }
 
   #event(text: string, replay = false): void {
@@ -520,9 +542,9 @@ export class OpenCodeSession {
     }
     if (turn.phase === "submitted" || turn.phase === "enqueued") {
       if (type === "session.inbox.enqueued" && data.inboxID === turn.id)
-        return this.#advance(turn, "enqueued");
+        return this.#advance(turn, "enqueued", value.created);
       if (type === "session.inbox.delivered" && data.inboxID === turn.id)
-        return this.#advance(turn, "running");
+        return this.#advance(turn, "running", value.created);
       if (type === "session.execution.started" && turn.phase === "enqueued")
         return this.#advance(turn, "running");
     }
@@ -536,6 +558,18 @@ export class OpenCodeSession {
         "form.cancelled",
       ].includes(type)
     ) {
+      if (
+        turn.enqueuedAt !== undefined &&
+        typeof value.created === "number" &&
+        value.created < turn.enqueuedAt
+      )
+        return;
+      if (
+        type !== "permission.asked" &&
+        type !== "form.created" &&
+        this.#replayedReply(value.id, value.created)
+      )
+        return;
       return turn.requests?.event(type, payload, this.#id, turn.stopping);
     }
     if (turn.recovery) {

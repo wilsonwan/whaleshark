@@ -183,7 +183,9 @@ export function approvalResult(
     return (
       !plugin &&
       !word &&
-      (!failed || (failed.kind === "turn-end" && failed.error?.includes("not trusted") === true))
+      (failed
+        ? failed.kind === "turn-end" && failed.error?.includes("not trusted") === true
+        : items.some((item) => item.kind === "agent" && item.text.trim()))
     );
   if (failed) return false;
   switch (index) {
@@ -200,8 +202,8 @@ export function approvalResult(
     case 2:
       return !requests.length && file.trim() === "ok";
     case 3:
-      return requests.some((r) => r.details.kind === "question" && r.outcome === "answered")
-        ? true
+      return requests.some((r) => r.details.kind === "question")
+        ? requests.some((r) => r.details.kind === "question" && r.outcome === "answered")
         : undefined;
     case 4:
       return (

@@ -17,6 +17,8 @@ import type { OpenCodeTurn } from "./opencode-mapping.ts";
 import { toolResult, type Fields } from "./opencode-tools.ts";
 import { maxOpenRequests } from "./requests.ts";
 
+export const maxTurnRequests = 1000;
+
 type Field = {
   key: string;
   list: boolean;
@@ -47,7 +49,7 @@ function fit(details: RequestDetails) {
   if (content.kind === "request") return content.details;
 }
 
-export function formDetails(form: Fields) {
+export function formDetails(form: Fields, record: { kind: "form"; key: string; path: string }) {
   if (!Array.isArray(form.fields) || !form.fields.length || form.fields.length > maxQuestions)
     return;
   const questions = [];
@@ -111,7 +113,7 @@ export function formDetails(form: Fields) {
     });
     retained.push({ key: field.key, list, minItems, maxItems, options: values });
   }
-  if (jsonBytes(retained) > maxItemBytes) return;
+  if (jsonBytes({ ...record, fields: retained }) > maxItemBytes) return;
   const details = fit({ kind: "question", questions });
   if (details) return { details, fields: retained };
 }
@@ -147,7 +149,7 @@ export function approval(data: Fields, log: (line: string) => void) {
     return;
   let subject: ApprovalSubject | undefined;
   if (action === "shell" || action === "bash") {
-    if (resources.some((r) => display(r) !== r)) return;
+    if (resources.some((r) => /[^\P{Cc}\n]/u.test(r))) return;
     const command = resources.join("\n");
     if (!exact(command)) return;
     subject = { kind: "command", command };
@@ -213,25 +215,30 @@ export class OpenCodeRequests {
       ["permission", "form"].map((kind) => this.#http.get(`/session/${session}/${kind}`)),
     );
     if (!active() || generation !== this.#recovery) return;
-    for (const [kind, reply] of [
-      ["permission", permissions],
-      ["form", forms],
-    ] as const) {
-      if (!fields(reply) || !Array.isArray(reply.data))
-        throw new OpenCodeError("Whaleshark could not recover OpenCode's requests.");
-      for (const item of reply.data) {
-        if (!fields(item) || item.sessionID !== session) continue;
-        if (!active()) return;
-        if (typeof item.id === "string") previous.delete(kind + "/" + item.id);
-        this.event(
-          kind === "permission" ? "permission.asked" : "form.created",
-          item,
-          session,
-          false,
-        );
+    if (
+      !fields(permissions) ||
+      !Array.isArray(permissions.data) ||
+      !fields(forms) ||
+      !Array.isArray(forms.data)
+    )
+      throw new OpenCodeError("Whaleshark could not recover OpenCode's requests.");
+    const lists = [
+      ["permission", permissions.data, "permission.asked"],
+      ["form", forms.data, "form.created"],
+    ] as const;
+    for (const [kind, items] of lists) {
+      for (const item of items) {
+        if (fields(item) && item.sessionID === session && typeof item.id === "string")
+          previous.delete(kind + "/" + item.id);
       }
     }
     for (const token of previous) this.#withdraw(token, false);
+    for (const [, items, type] of lists) {
+      for (const item of items) {
+        if (!active()) return;
+        if (fields(item) && item.sessionID === session) this.event(type, item, session, false);
+      }
+    }
   }
 
   #withdraw(token: string, denied: boolean) {
@@ -251,11 +258,11 @@ export class OpenCodeRequests {
     }
     const token = kind + "/" + id;
     if (type !== "permission.asked" && type !== "form.created") {
-      if (!this.#seen.has(token) && this.#seen.size < 1000) this.#seen.add(token);
+      if (!this.#seen.has(token) && this.#seen.size < maxTurnRequests) this.#seen.add(token);
       return this.#withdraw(token, data.reply === "reject");
     }
     if (this.#seen.has(token)) return;
-    if (this.#seen.size >= 1000 || this.#open.size >= maxOpenRequests) {
+    if (this.#seen.size >= maxTurnRequests || this.#open.size >= maxOpenRequests) {
       this.#sink.drop("too many OpenCode requests");
       return this.#failed(new OpenCodeError("OpenCode sent too many requests."));
     }
@@ -264,7 +271,7 @@ export class OpenCodeRequests {
     const path = `/session/${session}/${token}`;
     let details: RequestDetails | undefined;
     if (kind === "form") {
-      const form = formDetails(data);
+      const form = formDetails(data, { kind, key, path });
       if (!form && !stopping) this.#notice();
       details = form?.details;
       this.#open.set(token, { kind, key, path, fields: form?.fields ?? [] });
@@ -300,7 +307,10 @@ export class OpenCodeRequests {
   }
 
   async release() {
-    for (const token of this.#open.keys()) this.#reply(token);
+    for (const token of this.#open.keys()) {
+      while (this.#deliveries.size >= maxOpenRequests / 2) await Promise.race(this.#deliveries);
+      this.#reply(token);
+    }
     await Promise.all(this.#deliveries);
   }
 

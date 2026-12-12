@@ -8,7 +8,8 @@ import { effect } from "./opencode-stand-in-scripts.ts";
 const option = { label: "A", value: "a" };
 const field = { type: "string", key: "colour", options: [option] };
 const multi = { ...field, type: "multiselect", key: "other", custom: true };
-const form = (...fields: unknown[]) => formDetails({ fields });
+const form = (...fields: unknown[]) =>
+  formDetails({ fields }, { kind: "form", key: "key", path: "/session/ses_a/form/frm_1" });
 
 test("single and multiple selections retain their original keys and values including custom text", () => {
   const selection = form({ ...field, key: "__proto__" }, multi, { type: "string", key: "name" });
@@ -213,4 +214,81 @@ test.each(
   ].map((config) => ({ config })),
 )("unreadable permissions %# fail closed", ({ config }) => {
   expect(() => permissions("ask", config, "/home/test")).toThrow("permission settings");
+});
+
+test("a multiline shell approval shows the whole command, including line breaks", () => {
+  expect(approval({ action: "shell", resources: ["pwd\nls"] }, vi.fn())?.subject).toEqual({
+    kind: "command",
+    command: "pwd\nls",
+  });
+  expect(approval({ action: "bash", resources: ["pwd\rls"] }, vi.fn())).toBeUndefined();
+});
+
+test("an edit too large to show all targets cannot be approved", () => {
+  const resources = Array.from({ length: 17 }, (_, i) => String(i) + "a".repeat(65000));
+  const files = resources.map((file) => ({ file, status: "modified" }));
+  expect(approval({ action: "edit", resources, metadata: { files } }, vi.fn()) === undefined).toBe(
+    true,
+  );
+});
+
+test("agent denials and a user denial survive later project allows for the same target", () => {
+  const allow = { ...deny, effect: "allow" };
+  const other = { ...deny, resource: "another/*" };
+  const user = { type: "document", info: { permissions: [deny] } };
+  const project = {
+    type: "document",
+    info: {
+      permissions: [allow],
+      agents: {
+        build: { permissions: [allow] },
+        reviewer: { permissions: [other] },
+      },
+    },
+  };
+  for (const mode of ["ask", "accept-edits"] as const) {
+    const rules = permissions(mode, [user, project], "/home/test");
+    expect(rules.slice(-2)).toEqual([deny, other]);
+    expect(effect(rules, "edit", "notes.txt", "private/key")).toBe("deny");
+    expect(effect(rules, "edit", "another/locked", "../other")).toBe("deny");
+    expect(effect(rules, "edit", "notes.txt", "../other")).toBe("ask");
+    expect(effect(rules, "edit", "/outside", "notes.txt")).toBe("ask");
+    expect(effect(rules, "edit", "a", "b")).toBe(mode === "ask" ? "ask" : "allow");
+  }
+});
+
+test.each([0, 1])("OpenCode question and approval display limits plus %i", (extra) => {
+  const original = (size: number, letter: string) => letter.repeat(size + extra);
+  const fitted = (size: number, letter: string) =>
+    extra ? letter.repeat(size - 1) + "…" : letter.repeat(size);
+  const question = form({
+    ...field,
+    title: original(100, "h"),
+    description: original(4000, "q"),
+    options: [{ ...option, description: original(4000, "d") }],
+  });
+  expect(question?.details).toMatchObject({
+    questions: [
+      {
+        header: fitted(100, "h"),
+        text: fitted(4000, "q"),
+        options: [{ description: fitted(4000, "d") }],
+      },
+    ],
+  });
+  const item = approval(
+    { action: original(200, "t"), message: original(4000, "m"), resources: ["file"] },
+    vi.fn(),
+  );
+  expect(item).toMatchObject({
+    title: fitted(200, "t"),
+    reason: fitted(4000, "m"),
+    subject: { kind: "tool", name: fitted(200, "t") },
+  });
+  const data = { action: "read", resources: [""] };
+  data.resources[0] = original(65536 - JSON.stringify(data).length, "a");
+  const details = approval(data, vi.fn());
+  if (extra) expect(details).toBeUndefined();
+  else
+    expect(details?.subject).toEqual({ kind: "tool", name: "read", input: JSON.stringify(data) });
 });

@@ -37,7 +37,7 @@ interface Session {
 }
 
 async function serve() {
-  const { readBody, maxBodyBytes, bodyMs } = await import("./tools/endpoint.ts");
+  const { readBody, bodyMs } = await import("./tools/endpoint.ts");
   const password = process.env.OPENCODE_PASSWORD;
   if (!password) process.exit(1);
   const expected = "Basic " + Buffer.from(`opencode:${password}`).toString("base64");
@@ -83,7 +83,8 @@ async function serve() {
       }
       return json(config);
     }
-    const read = await readBody(req, maxBodyBytes, bodyMs);
+    const read = await readBody(req, scenario === "small-body" ? 1 : 16 * 1024 * 1024, bodyMs);
+    if (read.kind === "too-large") return json({}, 413);
     if (read.kind !== "read") return json({}, 400);
     const body = JSON.parse(read.bytes.toString("utf8") || "{}") as Pick<
       Session,
@@ -181,7 +182,7 @@ async function serve() {
     }
     if (!scripts) return json({}, 400);
     if (req.method === "GET" && (route === "/form" || route === "/permission"))
-      return json({ data: [] });
+      return json({ data: scripts.pending(route) });
     if (req.method === "GET" && route === "/message") {
       const page = await scripts.page(searchParams);
       return page ? json(page) : json({ message: "Unexpected pagination" }, 400);

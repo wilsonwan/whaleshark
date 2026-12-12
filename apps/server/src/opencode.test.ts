@@ -292,3 +292,18 @@ test("refusal of a stored mode fails creation before any prompt", async () => {
     await session.close();
   }
 });
+
+test("a body over the stand-in limit fails without refusing the stored mode", async () => {
+  const { adapter, options, events, raw } = setup("small-body");
+  const session = await adapter.open({ ...options, mode: "ask" });
+  try {
+    await session.startTurn("test", []);
+    await vi.waitFor(() =>
+      expect(events.some((e) => e.type === "turn-ended" && e.outcome === "failed")).toBe(true),
+    );
+    expect(events.some((e) => e.type === "mode-refused")).toBe(false);
+    expect(raw.join(" ")).not.toContain("/prompt");
+  } finally {
+    await session.close();
+  }
+});
