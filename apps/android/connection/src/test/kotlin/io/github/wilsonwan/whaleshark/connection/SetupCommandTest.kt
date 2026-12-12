@@ -8,6 +8,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -398,6 +399,39 @@ class SetupCommandTest {
             setup.step(),
         )
         assertEquals(1, link.writes.size)
+    }
+
+    @Test fun cancellingTheConsumerBeforeLaunchStopsTheCommand() = cancelOnOutput(false)
+
+    @Test fun cancellingTheCallerBeforeLaunchStopsTheCommand() = cancelOnOutput(true)
+
+    private fun cancelOnOutput(cancelCaller: Boolean) = runTest {
+        val link = Link(stall = Stage.Status)
+        val setup = setup(link)
+        link.stdout.send(byteArrayOf(9))
+        var launches = 0
+        val result = async {
+            val caller = coroutineContext.job
+            setup.run(
+                byteArrayOf(1),
+                1.seconds,
+                { launches++ },
+                {
+                    if (cancelCaller) caller.cancel()
+                    else throw CancellationException("stop reading")
+                },
+                {},
+            )
+        }
+        testScheduler.runCurrent()
+        assertEquals(0, launches)
+        assertTrue(result.isCancelled)
+        assertTrue(result.isCompleted)
+        assertTrue(link.writes.isEmpty())
+        assertEquals(0, link.ends)
+        assertEquals(1, link.releases)
+        assertTrue(link.aborted.isCompleted)
+        assertEquals(CommandResult.Closed, setup.step())
     }
 
     @Test

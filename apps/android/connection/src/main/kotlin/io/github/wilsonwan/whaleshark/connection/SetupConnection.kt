@@ -5,10 +5,12 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
@@ -139,9 +141,8 @@ internal constructor(
                             connection.run("sh -s")
                                 ?: return@abortOnCancellation CommandResult.CouldNotStart
                         channel = opened
-                        ensureActive()
-                        val out = async { drain(opened.stdout, stdout) }
-                        val err = async { drain(opened.stderr, stderr) }
+                        val out = drain(opened.stdout, stdout)
+                        val err = drain(opened.stderr, stderr)
                         val status = async { opened.exitStatus() ?: throw IOException() }
                         sendInput(opened)
                         val code = status.await()
@@ -192,18 +193,23 @@ internal constructor(
                 opened.finishInput()
             }
 
-        private suspend fun drain(
+        private fun CoroutineScope.drain(
             source: ReceiveChannel<ByteArray>,
             consume: suspend (ByteArray) -> Unit,
-        ) {
-            for (bytes in source) {
-                var start = 0
-                while (start < bytes.size) {
-                    currentCoroutineContext().ensureActive()
-                    val end = start + minOf(MAX_SLICE, bytes.size - start)
-                    callback { consume(bytes.copyOfRange(start, end)) }
-                    start = end
+        ) = async {
+            try {
+                for (bytes in source) {
+                    var start = 0
+                    while (start < bytes.size) {
+                        ensureActive()
+                        val end = start + minOf(MAX_SLICE, bytes.size - start)
+                        callback { consume(bytes.copyOfRange(start, end)) }
+                        start = end
+                    }
                 }
+            } catch (e: CancellationException) {
+                this@drain.cancel(e)
+                throw e
             }
         }
 
