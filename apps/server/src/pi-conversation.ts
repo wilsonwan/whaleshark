@@ -7,7 +7,8 @@ import type {
   ModelSwitch,
   ReportedTurnEnd,
 } from "./adapter.ts";
-import { thinkingLevelIdSchema } from "@whaleshark/protocol";
+import { PiDialogs } from "./pi-dialogs.ts";
+import { thinkingLevelIdSchema, type Answer } from "@whaleshark/protocol";
 import { piCommands } from "./pi-commands.ts";
 import { piInput } from "./pi-input.ts";
 import { PiSelection, selection, type Selection } from "./pi-models.ts";
@@ -51,6 +52,8 @@ export class PiConversation {
   #toolsNotice: "pending" | "shown" | undefined;
   #output: Output;
   #rpc: PiRpc;
+  #dialogs: PiDialogs;
+  #clock: SessionClock;
   #shutdown: () => void;
   #active?: Active;
   #number = 0;
@@ -84,6 +87,8 @@ export class PiConversation {
     this.#output = output;
     this.#shutdown = shutdown;
     this.#rpc = new PiRpc(input, clock, () => this.#fail(unanswered));
+    this.#clock = clock;
+    this.#dialogs = new PiDialogs(this.#rpc, clock, output);
     this.#selection = new PiSelection(this.#rpc, (error) => this.#fail(error));
     this.#defaults = defaults;
     this.#privacy = tools?.output;
@@ -268,10 +273,15 @@ export class PiConversation {
     else active.steering.start();
   }
 
+  answer(key: string, answer: Answer) {
+    this.#dialogs.answer(key, answer);
+  }
+
   interrupt() {
     const active = this.#active;
     if (!active) return;
     active.stopped = true;
+    this.#dialogs.clear(true);
     active.steering.stop();
     if (active.ending) return this.#finish(active);
     if (active.phase === "starting") {
@@ -343,6 +353,7 @@ export class PiConversation {
 
   #complete(active: Active, result: ReportedTurnEnd) {
     active.ending = result;
+    this.#dialogs.clear(true);
     if (!active.manual) this.#readCommands();
     this.#finish(active);
   }
@@ -401,6 +412,7 @@ export class PiConversation {
     if (!this.#active) return;
     this.#active.steering.stop();
     this.#active = undefined;
+    this.#dialogs.clear(true);
     this.#rpc.finishTurn();
     this.#saveReference();
     if (this.#asked && !this.#reported && result.outcome === "done") {
@@ -445,6 +457,7 @@ export class PiConversation {
       line.startsWith("Session found in different project: ")
     )
       return this.#fail(moved);
+    const arrived = this.#clock.now();
     let record: unknown;
     try {
       record = JSON.parse(line);
@@ -465,7 +478,7 @@ export class PiConversation {
         }
       }
       this.#output.rawLog(line);
-      if (fields(record) && this.#handle(record)) return;
+      if (fields(record) && this.#handle(record, arrived)) return;
     } catch {
       if (record === undefined) this.#output.rawLog(this.#privacy?.scrub(line) ?? line);
       this.#output.drop("an unreadable Pi record");
@@ -488,7 +501,7 @@ export class PiConversation {
     );
   }
 
-  #handle(record: Fields): boolean {
+  #handle(record: Fields, arrived: number): boolean {
     if (record.type === "response") return this.#rpc.receive(record);
     const active = this.#active;
     if (
@@ -506,16 +519,20 @@ export class PiConversation {
       return true;
     }
     if (dialog(record)) {
-      if (typeof record.id !== "string" || !record.id || record.id.length > 1024) {
+      const allowed =
+        !!active &&
+        !active.stopped &&
+        !active.ending &&
+        active.early === undefined &&
+        !active.checkId;
+      const result = this.#dialogs.receive(record, allowed, arrived);
+      if (result === "invalid") {
         this.#fail("Whaleshark could not cancel a Pi extension question.");
         return false;
       }
-      this.#rpc.cancel(record.id);
-      if (this.#closed) return false;
-      this.#output.log("Cancelled a Pi extension question");
-      return (
-        active?.turn.notice("A Pi extension asked something Whaleshark cannot show yet.") ?? true
-      );
+      if (result === "cancelled" && !this.#closed)
+        active?.turn.notice("Whaleshark could not show a Pi extension question and cancelled it.");
+      return true;
     }
     if (!active || active.ending) {
       if (!this.#number) return false;
@@ -586,6 +603,7 @@ export class PiConversation {
   }
 
   exited(exit: ProcessExit) {
+    this.#dialogs.clear(false);
     this.#saveReference();
     if (!this.#ready && this.#diagnostic)
       this.#end({ outcome: "failed", error: piError(this.#diagnostic) });
@@ -595,6 +613,7 @@ export class PiConversation {
 
   close() {
     this.#closed = true;
+    this.#dialogs.clear(true);
     this.#opened(false);
     this.#active = undefined;
     this.#logLate();

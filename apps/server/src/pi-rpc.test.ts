@@ -188,3 +188,32 @@ test("settlement preserves blocked session writes and drops a steer that never r
   expect(clock.pending).toBe(0);
   sink.destroy();
 });
+
+test("an answer cannot outlive its dialog while waiting for drain", async () => {
+  const clock = new TestClock();
+  const writes: string[] = [];
+  const complete: (() => void)[] = [];
+  const sink = new Writable({
+    highWaterMark: 1,
+    write(chunk: Buffer, _, done) {
+      writes.push(chunk.toString());
+      complete.push(done);
+    },
+  });
+  const rpc = new PiRpc(sink, clock, () => {
+    throw new Error("unexpected timeout");
+  });
+  rpc.cancel("first");
+  rpc.respond("expired", { value: "late" }, clock.now() + 100);
+  rpc.respond("live", { confirmed: false }, clock.now() + 101);
+  clock.advance(100);
+  const drained = once(sink, "drain");
+  complete[0]!();
+  await drained;
+  expect(writes.map((line) => JSON.parse(line) as unknown)).toEqual([
+    { type: "extension_ui_response", id: "first", cancelled: true },
+    { type: "extension_ui_response", id: "live", confirmed: false },
+  ]);
+  complete[1]!();
+  rpc.close();
+});

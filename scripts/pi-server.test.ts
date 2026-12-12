@@ -24,6 +24,7 @@ import {
   turn,
   useSessionServers,
   waitForAgentItem,
+  waitForOpenRequests,
   waitForState,
   waitUntilGone,
 } from "../apps/server/src/test-session-server.ts";
@@ -160,10 +161,19 @@ test("one Pi serves messages, all built-ins, failed tools and extension UI", asy
     { status: "failed", tool: { name: "extension", input: '{"x":1}', output: "error" } },
     { text: "finished" },
   ]);
-  expect(await turn(client, session, "ui")).toBe("done");
+  const from = client.events.length;
+  await client.client.call("sessions.send", { session, text: "ui" });
+  const [request] = await waitForOpenRequests(client, session);
+  expect(request?.details).toMatchObject({ kind: "question", questions: [{ text: "Continue?" }] });
+  await client.client.call("sessions.answer", {
+    session,
+    request: request!.id,
+    answer: { kind: "question", answers: null },
+  });
+  await waitForState(client, session, "done", from);
   expect(known(await timeline(client, session)).slice(-3)).toMatchObject([
     { kind: "notice", text: "Notice" },
-    { kind: "notice", text: expect.stringContaining("cannot show") },
+    { kind: "request", outcome: "dismissed" },
     { text: "cancelled" },
   ]);
   expect(agentPids(server, session)).toHaveLength(1);

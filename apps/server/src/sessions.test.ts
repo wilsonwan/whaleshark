@@ -33,7 +33,8 @@ import {
   type SessionState,
   type TimelineItem,
 } from "@whaleshark/protocol";
-import { afterAll, describe, expect, test } from "vite-plus/test";
+import { afterAll, describe, expect, test, vi } from "vite-plus/test";
+import { fixture as piFixture } from "./pi-fixture.ts";
 import type { AdapterEvent } from "./adapter.ts";
 import { AgentModels } from "./agent-models.ts";
 import { AgentModes } from "./agent-modes.ts";
@@ -1655,6 +1656,56 @@ describe("requests", () => {
       >[0]);
     return { ...context, id, requestItems, requestId, data, answer };
   }
+
+  test("only Pi questions stay person-only across timeline subscriptions, in memory alone", async () => {
+    const { sessions, id, db, report, requestItems, answer } = await asking({});
+    const pi = piFixture();
+    pi.running();
+    for (const method of ["select", "confirm", "input", "editor"])
+      pi.send({
+        type: "extension_ui_request",
+        method,
+        id: method,
+        title: method,
+        options: ["One"],
+      });
+    const events = pi.events.filter((event) => event.type === "request");
+    expect(events).toHaveLength(4);
+    const first = sessions.subscribe({ session: id }, () => {});
+    const writes = vi.spyOn(Map.prototype, "set");
+    let open: Map<string, unknown> | undefined;
+    try {
+      for (const event of events) report(event);
+      report({ type: "request", key: "ordinary", details: questions });
+      const index = writes.mock.calls.findIndex(([, value]) => value?.key === "ordinary");
+      open = writes.mock.contexts[index] as Map<string, unknown>;
+    } finally {
+      writes.mockRestore();
+    }
+    const requests = requestItems();
+    expect(requests).toHaveLength(5);
+    function checkOpen() {
+      expect(open?.size).toBe(5);
+      for (const item of requests.slice(0, 4))
+        expect(open?.get(item.id)).toMatchObject({ kind: "question", personOnly: true });
+      expect(open?.get(requests[4]!.id)).not.toHaveProperty("personOnly");
+    }
+    const stored = () =>
+      db
+        .prepare("SELECT body FROM timeline_items WHERE json_extract(body, '$.kind') = 'request'")
+        .all();
+    checkOpen();
+    first.unsubscribe();
+    const second = sessions.subscribe({ session: id }, () => {});
+    checkOpen();
+    expect(stored()).toHaveLength(5);
+    expect(JSON.stringify(stored())).not.toContain("personOnly");
+    for (const item of requests) answer(item.id, { kind: "question", answers: null });
+    expect(open?.size).toBe(0);
+    expect(stored()).toHaveLength(5);
+    expect(JSON.stringify(stored())).not.toContain("personOnly");
+    second.unsubscribe();
+  });
 
   test("a request is added open, and makes the session needs-you with its summary", async () => {
     const { id, requestItems, data, sessions, clock, logs, state } = await asking({

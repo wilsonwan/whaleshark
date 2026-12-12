@@ -386,3 +386,228 @@ test("the manual reply keeps figures, failure details and cancellation supplied 
     { outcome: "interrupted" },
   ]);
 });
+
+const input = {
+  type: "extension_ui_request",
+  method: "input",
+  id: "q",
+  title: "Name",
+  timeout: 1000,
+};
+const written = { chosen: [], written: "blue" };
+const cancellation = { type: "extension_ui_response", id: "q", cancelled: true };
+
+function ask(f: Run, fields: Record<string, unknown> = {}) {
+  f.send({ ...input, ...fields });
+  const request = f.events.at(-1);
+  if (request?.type !== "request") throw new Error("Expected a question");
+  return request;
+}
+
+test.each([
+  {
+    fields: { method: "select", options: ["Blue", "Green"] },
+    text: "Name",
+    labels: ["Blue", "Green"],
+    chosen: "Green",
+    response: { value: "Green" },
+  },
+  {
+    fields: { method: "confirm", message: "Continue?" },
+    text: "Name\nContinue?",
+    labels: ["Yes", "No"],
+    chosen: "Yes",
+    response: { confirmed: true },
+  },
+  {
+    fields: { method: "confirm" },
+    text: "Name",
+    labels: ["Yes", "No"],
+    chosen: "No",
+    response: { confirmed: false },
+  },
+  {
+    fields: { method: "input", placeholder: "Ignored" },
+    text: "Name",
+    labels: [],
+    response: { value: "blue" },
+  },
+  {
+    fields: { method: "editor", prefill: "Old text", timeout: undefined },
+    text: "Name\nOld text",
+    labels: [],
+    response: { value: "blue" },
+  },
+])(
+  "a person can answer or dismiss $fields.method",
+  ({ fields, text, labels, chosen, response }) => {
+    const f = running();
+    const request = ask(f, fields);
+    expect(request).toEqual({
+      type: "request",
+      key: expect.any(String),
+      personOnly: true,
+      details: {
+        kind: "question",
+        questions: [
+          {
+            text,
+            header: null,
+            options: labels.map((label) => ({ label, description: null })),
+            multiple: false,
+            written: !chosen,
+          },
+        ],
+      },
+    });
+    expect(f.commands).toHaveLength(3);
+    const answer = chosen ? { chosen: [chosen], written: null } : written;
+    f.pi.answer(request.key, { kind: "question", answers: [answer] });
+    const second = ask(f, fields);
+    expect(second.key).not.toBe(request.key);
+    f.pi.answer(request.key, { kind: "question", answers: [answer] });
+    f.pi.answer(second.key, { kind: "question", answers: null });
+    expect(f.commands.slice(3)).toEqual([
+      { type: "extension_ui_response", id: "q", ...response },
+      cancellation,
+    ]);
+    expect(f.clock.pending).toBe(0);
+  },
+);
+
+test("cuts count code points and a selected label goes back intact", () => {
+  const f = running();
+  const full = "🐋".repeat(201);
+  const label = "🐋".repeat(199) + "…";
+  const options = Array.from({ length: 14 }, (_, i) => String(i)).concat("🐋".repeat(200), full);
+  const id = "🐋".repeat(512);
+  const request = ask(f, { id, method: "select", title: "🐋".repeat(5000), options });
+  expect(request.details.questions).toMatchObject([
+    {
+      text: "🐋".repeat(3999) + "…",
+      options: [...options.slice(0, -1), label].map((label) => ({ label })),
+    },
+  ]);
+  expect(f.logs).toHaveLength(2);
+  expect(f.logs.join("")).not.toContain("🐋");
+  f.pi.answer(request.key, { kind: "question", answers: [{ chosen: [label], written: null }] });
+  expect(f.commands.slice(3)).toEqual([{ type: "extension_ui_response", id, value: full }]);
+});
+
+test("sixteen dialogs can wait together and a slot is freed by dismissal", () => {
+  const f = running();
+  const requests = Array.from({ length: 16 }, (_, i) => ask(f, { id: String(i) }));
+  expect(new Set(requests.map((r) => r.key)).size).toBe(16);
+  f.send(input);
+  expect(f.events.at(-1)).toMatchObject({ content: { kind: "notice" } });
+  expect(f.commands.slice(3)).toEqual([cancellation]);
+  f.pi.answer(requests[0]!.key, { kind: "question", answers: null });
+  ask(f);
+  expect(f.clock.pending).toBe(16);
+  f.pi.interrupt();
+  expect(f.commands.filter((c) => c.cancelled)).toHaveLength(18);
+  expect(f.commands.at(-1)?.type).toBe("clear_queue");
+});
+
+test.each([1000, 86400000, 86400001])(
+  "timeout %i withdraws once, cancelling only beyond a day",
+  (timeout) => {
+    const f = running();
+    const { key } = ask(f, { timeout, method: "select", options: ["Yes"] });
+    f.clock.advance(Math.min(timeout, 86400000) - 1);
+    expect(f.events.at(-1)?.type).toBe("request");
+    f.clock.advance(1);
+    expect(f.events.at(-1)).toEqual({ type: "request-withdrawn", key });
+    f.pi.answer(key, { kind: "question", answers: [{ chosen: ["Yes"], written: null }] });
+    expect(f.commands.slice(3)).toEqual(timeout > 86400000 ? [cancellation] : []);
+    expect(f.clock.pending).toBe(0);
+  },
+);
+
+test.each([0, undefined])("timeout %s holds no timer", (timeout) => {
+  const f = running();
+  const { key } = ask(f, { timeout });
+  expect(f.clock.pending).toBe(0);
+  f.clock.advance(86400001);
+  f.pi.answer(key, { kind: "question", answers: [written] });
+  expect(f.commands.at(-1)).toEqual({ type: "extension_ui_response", id: "q", value: "blue" });
+});
+
+test.each(["stop", "settle", "close", "exit"])(
+  "%s clears the timer and ignores late answers",
+  (action) => {
+    const f = running();
+    const { key } = ask(f);
+    if (action === "stop") {
+      f.pi.interrupt();
+      f.send({ ...input, id: "stopping" });
+      expect(f.events.at(-1)).toMatchObject({ content: { kind: "notice" } });
+      f.reply(4);
+      expect(f.commands.slice(3)).toMatchObject([
+        cancellation,
+        { type: "clear_queue" },
+        { ...cancellation, id: "stopping" },
+        { type: "abort" },
+      ]);
+      f.settle(true);
+    } else if (action === "settle") {
+      f.send({ type: "turn_end" });
+      f.settle();
+      f.send({ ...input, id: "settling" });
+      expect(f.events.at(-1)).toMatchObject({ content: { kind: "notice" } });
+      f.reply(3, {});
+      expect(f.events.at(-1)?.type).toBe("turn-ended");
+      f.send({ ...input, id: "between" });
+      expect(f.events.at(-1)?.type).toBe("turn-ended");
+      expect(f.commands.slice(4)).toEqual([
+        cancellation,
+        { ...cancellation, id: "settling" },
+        { ...cancellation, id: "between" },
+      ]);
+      expect(f.logs.filter((line) => line.includes("Cancelled"))).toHaveLength(2);
+    } else if (action === "close") f.pi.close();
+    else f.pi.exited({ code: 1, signal: null });
+    expect(f.clock.pending).toBe(0);
+    expect(f.commands.filter((c) => c.id === "q")).toEqual(action === "exit" ? [] : [cancellation]);
+    if (action === "stop" || action === "settle") {
+      f.pi.start("next");
+      f.reply(f.commands.length - 1, { disposition: "started" });
+      ask(f, { timeout: 0 });
+    }
+    const count = f.commands.length;
+    f.clock.advance(1000);
+    f.pi.answer(key, { kind: "question", answers: [written] });
+    expect(f.commands).toHaveLength(count);
+    expect(f.events.some((e) => e.type === "request-withdrawn")).toBe(false);
+  },
+);
+
+test("a dialog sharing a command id neither consumes the reply nor takes a command number", () => {
+  const f = fixture();
+  f.pi.start("first");
+  const { key } = ask(f, { id: "1" });
+  f.pi.answer(key, { kind: "question", answers: [written] });
+  f.reply(0, initial);
+  expect(f.commands.slice(1)).toMatchObject([
+    { id: "1", type: "extension_ui_response", value: "blue" },
+    { id: "3", type: "prompt" },
+  ]);
+  f.reply(2, { disposition: "started" });
+  f.reply(3, initial);
+  f.clock.advance(30001);
+  expect(f.closed()).toBe(0);
+});
+
+test("control characters in a choice are hidden but its original value goes back to Pi", () => {
+  const f = running();
+  const { key, details } = ask(f, { method: "select", title: "A\0B", options: ["one\ttwo"] });
+  expect(details.questions).toMatchObject([{ text: "A B", options: [{ label: "one two" }] }]);
+  f.pi.answer(key, { kind: "approval", choice: "one two" });
+  f.pi.answer(key, { kind: "question", answers: [] });
+  f.pi.answer(key, { kind: "question", answers: [{ chosen: ["other"], written: null }] });
+  expect(f.commands).toHaveLength(3);
+  f.pi.answer(key, { kind: "question", answers: [{ chosen: ["one two"], written: null }] });
+  expect(f.commands.slice(3)).toEqual([
+    { type: "extension_ui_response", id: "q", value: "one\ttwo" },
+  ]);
+});

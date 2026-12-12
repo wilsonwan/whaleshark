@@ -134,7 +134,7 @@ export class PiRpc {
   #failed: () => void;
   #pending = new Map<string, Pending>();
   #next = 0;
-  #queue: { line: string; id?: string }[] = [];
+  #queue: { line: string; id?: string; expires?: number }[] = [];
   #blocked = false;
   #drainTimer?: unknown;
   #closed = false;
@@ -184,14 +184,22 @@ export class PiRpc {
     }
   }
 
-  cancel(id: string) {
-    this.#write({ id, type: "extension_ui_response", cancelled: true });
+  cancel(id: string, expires?: number) {
+    this.respond(id, { cancelled: true }, expires);
   }
 
-  #write(value: Fields, id?: string) {
+  respond(
+    id: string,
+    response: { cancelled: true } | { confirmed: boolean } | { value: string },
+    expires?: number,
+  ) {
+    this.#write({ id, type: "extension_ui_response", ...response }, undefined, expires);
+  }
+
+  #write(value: Fields, id?: string, expires?: number) {
     if (this.#closed) return;
     if (this.#queue.length >= 16) return this.#fail();
-    this.#queue.push({ line: JSON.stringify(value) + "\n", id });
+    this.#queue.push({ line: JSON.stringify(value) + "\n", id, expires });
     this.#flush();
   }
 
@@ -199,8 +207,10 @@ export class PiRpc {
     if (this.#blocked && this.#drainTimer === undefined)
       this.#drainTimer = this.#clock.setTimeout(() => this.#fail(), 30000);
     while (!this.#blocked && this.#queue.length) {
+      const { line, expires } = this.#queue.shift()!;
+      if (expires !== undefined && this.#clock.now() >= expires) continue;
       if (!this.#input.writable) return this.#fail();
-      if (!this.#input.write(this.#queue.shift()!.line)) {
+      if (!this.#input.write(line)) {
         this.#blocked = true;
         this.#drainTimer = this.#clock.setTimeout(() => this.#fail(), 30000);
         this.#input.once("drain", () => {

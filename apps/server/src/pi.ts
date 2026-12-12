@@ -143,7 +143,7 @@ async function startPi(
     startTurn: (text, attachments) => conversation.start(text, attachments),
     interrupt: () => conversation.interrupt(),
     steer: (key, text, attachments) => conversation.steer(key, text, attachments),
-    answer() {},
+    answer: (key, answer) => conversation.answer(key, answer),
     compact: () => conversation.compact(),
     setMode: async () => ({ outcome: "switched" }),
     setModel: (model, level) => conversation.setModel(model, level),
