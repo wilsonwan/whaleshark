@@ -2,6 +2,29 @@
 
 Work in progress.
 
+## Linux app
+
+On x64 Linux with glibc and FUSE, download the `whaleshark-linux-x64` artefact from a
+successful GitHub Actions run. Unzip it, move the AppImage where you want to keep it,
+run `chmod +x Whaleshark-*-x86_64.AppImage` in that folder and open the file.
+Whaleshark needs user namespaces for its sandbox.
+
+Choose **Install the server** to start a systemd user service at boot and add Whaleshark
+to the applications menu. **Settings → Connections → This computer** shows both versions
+and offers an update when the app carries a newer server. Wait for working sessions to finish.
+
+To remove the app, close it and uninstall the service first.
+
+```sh
+share="${XDG_DATA_HOME:-$HOME/.local/share}"
+server="$share/whaleshark/server/current"
+"$server/node" --disable-sigusr1 "$server/lib/main.js" uninstall
+```
+
+Then delete `$share/whaleshark/`, the generated `$share/applications/whaleshark.desktop`,
+`$share/icons/hicolor/512x512/apps/whaleshark.png` and the AppImage.
+Your server data stays in `~/.whaleshark`.
+
 ## Requirements
 
 Use the Node.js LTS version in `.node-version` and the pnpm version in the root

@@ -17,6 +17,7 @@ jobs:
       test: ${{ steps.paths.outputs.test }}
       build: ${{ steps.paths.outputs.build }}
       bundle: ${{ steps.paths.outputs.bundle }}
+      package: ${{ steps.paths.outputs.package }}
       android: ${{ steps.paths.outputs.android }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -69,16 +70,43 @@ jobs:
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/package.json') }}
       - run: pnpm build
       - name: Allow the Electron sandbox to create user namespaces
-        run: |
-          electron="$(realpath apps/desktop/node_modules/electron)/dist/electron"
-          sudo apparmor_parser -r <<EOF
-          abi <abi/4.0>,
-          include <tunables/global>
-          profile whaleshark-electron "$electron" flags=(unconfined) {
-            userns,
-          }
-          EOF
+        run: node scripts/allow-electron-userns.ts apps/desktop/node_modules/electron/dist/electron
       - run: pnpm smoke
+  package:
+    needs: changes
+    if: needs.changes.outputs.package == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      WHALESHARK_PACKAGE_CHECK_DIR: /tmp/whaleshark-package-check
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/electron
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/package.json') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/whaleshark-build/node
+          key: node-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/server/node-runtime.json') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/electron-builder
+          key: electron-builder-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/package.json') }}
+      - env:
+          BUILD_ID: ${{ github.sha }}
+        run: pnpm package --build "${BUILD_ID:0:12}"
+      - run: node scripts/allow-electron-userns.ts "$WHALESHARK_PACKAGE_CHECK_DIR/squashfs-root/whaleshark"
+      - run: pnpm check:package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: whaleshark-linux-x64
+          path: apps/desktop/dist/package/Whaleshark-*-x86_64.AppImage
+          retention-days: 7
+          if-no-files-found: error
   bundle:
     needs: changes
     if: needs.changes.outputs.bundle == 'true'
@@ -152,7 +180,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
   gate:
-    needs: [changes, lint, test, build, bundle, bundle-arm64, android]
+    needs: [changes, lint, test, build, package, bundle, bundle-arm64, android]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
