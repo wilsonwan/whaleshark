@@ -584,7 +584,7 @@ describe("migration 8", () => {
     const data: SessionEntity["data"] = await sessionData(client, session);
     expect(data).toMatchObject({ state: "done", model: null, thinkingLevel: null, context: null });
     const migrated = new DatabaseSync(dbPath, { readOnly: true });
-    expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(11);
+    expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(12);
     migrated.close();
   });
 });

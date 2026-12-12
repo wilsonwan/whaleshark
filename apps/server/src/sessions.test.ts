@@ -16,6 +16,7 @@ import {
   maxSessionQueue,
   maxSettingsBytes,
   maxTitleLength,
+  maxWorktreeBranchBytes,
   settingsEntityId,
   type AgentCapabilities,
   type Attachment,
@@ -238,6 +239,7 @@ describe("starting and sending", () => {
       pinnedAt: null,
       snoozedUntil: null,
       archivedAt: null,
+      worktree: null,
     });
     expect(directory.get("session", session.id)?.data).toEqual(session.data);
     // No process starts with the session.
@@ -887,6 +889,7 @@ describe("the directory's snapshot", () => {
             pinnedAt: max,
             snoozedUntil: max,
             archivedAt: max,
+            worktree: { branch: '"'.repeat(maxWorktreeBranchBytes), state: "missing" },
           },
         });
         const entities: unknown[] = [

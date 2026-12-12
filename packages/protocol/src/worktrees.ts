@@ -1,7 +1,8 @@
 import { z } from "zod";
-import { entityIdSchema } from "./directory.ts";
-import { safeCount } from "./messages.ts";
-import { maxPathLength } from "./paths.ts";
+import { entityIdSchema, worktreeBranchSchema, worktreeStateSchema } from "./directory.ts";
+import { gitCommitIdSchema, gitOperations } from "./git.ts";
+import { boundedText, safeCount } from "./messages.ts";
+import { maxPathLength, realPathSchema } from "./paths.ts";
 
 export const maxBaseNameBytes = 255;
 export const maxLocalBases = 200;
@@ -178,3 +179,134 @@ export const worktreeFolderSchema = bytesBetween(1, maxPathLength)
 export const branchPrefixSchema = z
   .string()
   .refine(isBranchPrefix, "expected at most 50 bytes that form a valid branch name with a slug");
+
+function codePointsUpTo(max: number) {
+  return z.string().refine((text) => {
+    let count = 0;
+    for (const _ of text) {
+      if (++count > max) return false;
+    }
+    return true;
+  }, `expected at most ${max} characters`);
+}
+
+/**
+ * A new worktree for a session to start in. A `branch` is used as it is, and checked as Git checks
+ * a new branch's name; without one, the name is formed from `hint`, or is `session`.
+ */
+export const sessionWorktreeStartSchema = z.object({
+  base: worktreeBaseSchema,
+  branch: codePointsUpTo(maxBranchHintCharacters).optional(),
+  /** Ignored when `branch` is given. */
+  hint: codePointsUpTo(maxBranchHintCharacters).optional(),
+});
+
+export const maxListedSkips = 20;
+
+/** What was copied of the project's listed ignored files into a new worktree. */
+export const copyResultSchema = z.object({
+  files: safeCount(),
+  bytes: safeCount(),
+  /**
+   * At most 20, relative to the session's folder. `reason` is an open set: `link`, `outside`,
+   * `exists`, `not_ignored` or `unreadable` in this version.
+   */
+  skipped: z
+    .array(z.object({ path: z.string().max(maxPathLength), reason: boundedText(64) }))
+    .max(maxListedSkips),
+  skippedCount: safeCount(),
+  /** The limit that stopped the copy, or null. An open set: `files`, `bytes` or `time` in this version. */
+  limit: boundedText(64).nullable(),
+});
+
+export const maxCheckPaths = 20;
+export const maxUnpushedCounted = 1000;
+export const maxUnpushedListed = 10;
+
+const listedPathsSchema = z.object({
+  count: safeCount(),
+  /** At most 20, relative to the worktree's top folder. */
+  paths: z.array(z.string().max(maxPathLength)).max(maxCheckPaths),
+});
+
+export const worktreeFingerprintSchema = z
+  .string()
+  .regex(/^[0-9a-f]{64}$/, "expected a fingerprint from worktrees.check");
+
+/** What removing a session's worktree would lose. */
+export const worktreeCheckSchema = z.object({
+  /** Whether the folder exists and is still a linked worktree of its repository. */
+  present: z.boolean(),
+  changed: listedPathsSchema,
+  untracked: listedPathsSchema,
+  /** The listed ignored files that differ from the project's copies. */
+  ignoredChanged: listedPathsSchema,
+  /** The commits on no remote-tracking branch and no other local branch. */
+  unpushed: z.object({
+    count: z.int().min(0).max(maxUnpushedCounted),
+    /** Whether there are more than 1,000. */
+    more: z.boolean(),
+    /** The newest 10. */
+    commits: z
+      .array(z.object({ id: shortCommitIdSchema, subject: codePointsUpTo(200) }))
+      .max(maxUnpushedListed),
+  }),
+  operation: z.enum(gitOperations).nullable(),
+  /** Git keeps the worktree locked: removal is then refused. */
+  locked: z.object({ reason: codePointsUpTo(200) }).nullable(),
+  /** Whether a submodule is checked out in the worktree: removal is then refused. */
+  submodules: z.boolean(),
+  branch: z.object({
+    name: worktreeBranchSchema,
+    /** Null when the branch no longer exists. */
+    tip: gitCommitIdSchema.nullable(),
+    /**
+     * Whether a removal deletes it: when it exists, nothing is unpushed, and no other session or
+     * worktree uses it.
+     */
+    delete: z.boolean(),
+  }),
+  head: gitCommitIdSchema.nullable(),
+  /** The same for two checks that see the same state. */
+  fingerprint: worktreeFingerprintSchema,
+});
+
+export const sessionsWorktreeParamsSchema = z.object({ session: entityIdSchema });
+
+export const sessionsWorktreeResultSchema = z.object({
+  /** The worktree's top folder. */
+  folder: realPathSchema,
+  /** The folder the session works in: the worktree's folder plus the project's path in its repository. */
+  sessionFolder: realPathSchema,
+  branch: worktreeBranchSchema,
+  base: z.object({
+    /** As `sessions.start` was given it. */
+    given: baseReadSchema,
+    commit: gitCommitIdSchema,
+  }),
+  state: worktreeStateSchema,
+  /** In milliseconds since the epoch. */
+  created: safeCount(),
+});
+
+export const worktreesCheckParamsSchema = z.object({ session: entityIdSchema });
+
+export const worktreesCheckResultSchema = worktreeCheckSchema;
+
+export const worktreesRemoveParamsSchema = z.object({
+  session: entityIdSchema,
+  /** From a `worktrees.check` of the same session within the last 10 minutes. */
+  fingerprint: worktreeFingerprintSchema,
+  /** Deletes the branch even when it holds unpushed commits. False when absent. */
+  deleteUnpushedBranch: z.boolean().optional(),
+});
+
+/** When the worktree changed since the fingerprint's check, nothing is removed and `check` is a newer one. */
+export const worktreesRemoveResultSchema = z.discriminatedUnion("removed", [
+  z.object({
+    removed: z.literal(true),
+    /** True when files are still at the worktree's path; they were not the server's to remove. */
+    folderLeft: z.boolean().optional(),
+  }),
+  z.object({ removed: z.literal(false), check: worktreeCheckSchema }),
+]);
