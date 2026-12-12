@@ -5,19 +5,35 @@ import { PiConversation } from "./pi-conversation.ts";
 import { TestClock } from "./test-sessions.ts";
 import type { Fields } from "./pi-rpc.ts";
 
-function fixture(reference?: string) {
+function fixture(
+  reference?: string,
+  includeCommands = false,
+  choice?: { model: string; thinkingLevel: string },
+) {
   const events: AdapterEvent[] = [];
   const commands: Fields[] = [];
   const drops: string[] = [];
   const logs: string[] = [];
   const raw: string[] = [];
   const input = new PassThrough();
-  input.on("data", (data: Buffer) => commands.push(JSON.parse(data.toString()) as Fields));
+  input.on("data", (data: Buffer) => {
+    const command = JSON.parse(data.toString()) as Fields;
+    if (command.type === "get_commands" && !includeCommands)
+      send({
+        type: "response",
+        id: command.id,
+        command: command.type,
+        success: false,
+        error: "Unavailable",
+      });
+    else commands.push(command);
+  });
   const clock = new TestClock();
   let closes = 0;
   const pi = new PiConversation(
     {
       reference,
+      ...choice,
       report: (event) => events.push(event),
       log: (line) => logs.push(line),
       rawLog: (line) => raw.push(line),
@@ -266,7 +282,7 @@ test("a malformed response cannot clear a stop or abort the next turn", () => {
   const { running, send, reply, settle, commands, pi, events } = fixture();
   running();
   pi.interrupt();
-  send({ type: "response", id: "4", command: "clear_queue", success: 1 });
+  send({ type: "response", id: commands[3]?.id, command: "clear_queue", success: 1 });
   settle(true);
   pi.start("next");
   reply(4, { disposition: "started" });
@@ -453,6 +469,298 @@ test("no usable state at settlement fails clearly instead of losing the conversa
   settle();
   expect(events).toMatchObject([
     { outcome: "failed", error: expect.stringContaining("session id") },
+  ]);
+  expect(closed()).toBe(1);
+});
+
+const firstModel = { provider: "example", id: "one", name: "First", input: ["image"] };
+const secondModel = { provider: "other", id: "two/b", name: "Second" };
+const initialState = { sessionId: "ref", model: firstModel, thinkingLevel: "medium" };
+const nextState = { sessionId: "ref", model: secondModel, thinkingLevel: "high" };
+
+test("a switch can finish after settlement without changing an earlier assistant message", async () => {
+  const { pi, commands, reply, send, events, settle } = fixture();
+  pi.start("one");
+  reply(0, initialState);
+  reply(1, { disposition: "started" });
+  reply(2, initialState);
+  send(delta);
+  const switched = pi.setModel("other/two/b", "high");
+  expect(commands[3]).toMatchObject({ type: "set_model", provider: "other", modelId: "two/b" });
+  reply(3, secondModel);
+  await Promise.resolve();
+  send({
+    type: "message_end",
+    message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "full" }] },
+  });
+  settle();
+  expect(events.slice(1)).toMatchObject([
+    { content: { model: "First" } },
+    { content: { model: "First", text: "full" } },
+    { outcome: "done" },
+  ]);
+  expect(commands[4]).toMatchObject({ type: "set_thinking_level", level: "high" });
+  reply(4);
+  await Promise.resolve();
+  reply(5, nextState);
+  expect(await switched).toEqual({ outcome: "switched" });
+  pi.start("two");
+  reply(6, { disposition: "started" });
+  send(delta);
+  expect(events.at(-1)).toMatchObject({ content: { model: "Second" } });
+  const pending = pi.setModel("example/one", "off");
+  pi.close();
+  expect(await pending).toMatchObject({ outcome: "failed" });
+});
+
+test.each([true, false])(
+  "a refused level restores the last effective pair or closes Pi (restore %s)",
+  async (restore) => {
+    const { pi, commands, reply, send, events, closed } = fixture();
+    pi.start("first");
+    reply(0, initialState);
+    reply(1, { disposition: "started" });
+    reply(2, initialState);
+    send({ type: "thinking_level_changed", level: "low" });
+    const result = pi.setModel("other/two/b", "high");
+    send({ type: "thinking_level_changed", level: "off" });
+    reply(3, secondModel);
+    await Promise.resolve();
+    reply(4, {}, { success: false, error: "x".repeat(2001) });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(commands[5]).toMatchObject({ type: "set_model", provider: "example", modelId: "one" });
+    if (restore) {
+      reply(5, firstModel);
+      await Promise.resolve();
+      expect(commands[6]).toMatchObject({ type: "set_thinking_level", level: "low" });
+      reply(6);
+      await Promise.resolve();
+      reply(7, { ...initialState, thinkingLevel: "low" });
+    } else reply(5, {}, { success: false, error: "gone" });
+    expect(await result).toEqual({ outcome: "refused", text: "x".repeat(1023) + "…" });
+    expect(closed()).toBe(restore ? 0 : 1);
+    if (!restore)
+      expect(events.at(-1)).toMatchObject({
+        outcome: "failed",
+        error: expect.stringContaining("restore"),
+      });
+  },
+);
+
+test("early steers wait for acceptance and only taken messages release the next steer", () => {
+  const { pi, commands, reply, send, events, settle } = fixture();
+  pi.start("same");
+  pi.steer("a", "same", []);
+  pi.steer("b", "also", []);
+  pi.steer("c", "last", []);
+  reply(0);
+  expect(commands).toHaveLength(2);
+  reply(1, { disposition: "started" });
+  reply(2);
+  const user = (content: string) =>
+    send({ type: "message_start", message: { role: "user", content } });
+  expect(commands[3]).toMatchObject({ type: "steer", message: "same" });
+  user("same");
+  send({ type: "queue_update", steering: ["expanded"] });
+  user("expanded");
+  send({ type: "queue_update", steering: [] });
+  user("unrelated");
+  user("expanded");
+  expect(events).toHaveLength(1);
+  reply(3, { disposition: "queued" });
+  user("expanded");
+  expect(commands[4]).toMatchObject({ type: "steer", message: "also" });
+  reply(4, {}, { success: false, error: "refused" });
+  expect(commands[5]).toMatchObject({ type: "steer", message: "last" });
+  settle();
+  expect(events.slice(1)).toEqual([{ type: "message-taken", key: "a" }]);
+  reply(5, { disposition: "handled" });
+  expect(events.slice(2)).toEqual([
+    { type: "message-taken", key: "c" },
+    { type: "turn-ended", outcome: "done" },
+  ]);
+});
+
+test("a queued steer without a matching user message cannot escape into the next run", () => {
+  const { running, send, pi, reply, events, settle, closed } = fixture();
+  running();
+  pi.steer("key", "word", []);
+  reply(3, { disposition: "queued" });
+  send({ type: "queue_update", steering: [] });
+  settle();
+  expect(events.slice(1)).toMatchObject([{ type: "turn-ended", outcome: "failed" }]);
+  expect(closed()).toBe(1);
+});
+
+test("at most twenty steers wait, and stopping before a receipt closes the process", () => {
+  const { running, pi, commands, reply, settle, closed } = fixture();
+  running();
+  for (let i = 0; i < 21; i++) pi.steer(String(i), String(i), []);
+  for (let i = 0; i < 20; i++) reply(3 + i, { disposition: "handled" });
+  expect(commands.filter((c) => c.type === "steer")).toHaveLength(20);
+  pi.steer("last", "last", []);
+  pi.interrupt();
+  settle(true);
+  expect(closed()).toBe(1);
+});
+
+test("commands survive settlement, ignore invalid or unchanged lists, and leave extension steers untaken", () => {
+  const { pi, reply, events, settle, commands, send } = fixture(undefined, true);
+  pi.start("first");
+  reply(0);
+  const list = { commands: [{ name: "start", source: "extension" }] };
+  reply(1, list);
+  reply(2, { disposition: "started" });
+  reply(3);
+  pi.steer("a", "/start args", []);
+  expect(commands).toHaveLength(4);
+  settle();
+  expect(commands[4]?.type).toBe("get_commands");
+  reply(4, list);
+  for (const data of [{ commands: null }, { commands: [] }]) {
+    pi.start("again");
+    reply(commands.length - 1, { disposition: "started" });
+    send(delta);
+    settle();
+    reply(commands.length - 1, data);
+  }
+  expect(events.filter((e) => e.type === "commands")).toEqual([
+    { type: "commands", commands: [{ name: "start", description: null, hint: null }] },
+    { type: "commands", commands: [] },
+  ]);
+});
+
+test("only the latest valid context is reported, before the final settlement", () => {
+  const { running, send, reply, events, settle } = fixture();
+  running();
+  for (const [i, tokens] of [null, -1, 0, 2.5, Number.MAX_SAFE_INTEGER + 1].entries()) {
+    send({ type: "turn_end" });
+    reply(3 + i, { contextUsage: { tokens, contextWindow: tokens === 0 ? 0 : 1 } });
+  }
+  send({ type: "turn_end" });
+  send({ type: "turn_end" });
+  settle();
+  reply(8, { contextUsage: { tokens: 1, contextWindow: 2 } });
+  expect(events).toHaveLength(1);
+  reply(9, { contextUsage: { tokens: 3, contextWindow: 2 } });
+  expect(events.slice(1)).toEqual([
+    { type: "context", used: 3, limit: 2 },
+    { type: "turn-ended", outcome: "done" },
+  ]);
+});
+
+test("manual compaction joins events to a single reply and hides both summaries", () => {
+  const { pi, send, reply, events, raw, settle } = fixture();
+  pi.compact();
+  reply(0);
+  send({ type: "compaction_start", reason: "manual" });
+  const result = { summary: "secret", tokensBefore: -1, estimatedTokensAfter: 0 };
+  send({ type: "compaction_end", reason: "manual", result });
+  settle();
+  reply(1, result);
+  expect(events).toHaveLength(2);
+  reply(2, { contextUsage: null });
+  expect(events).toMatchObject([
+    { type: "item-added", key: "1/compact/1", content: { status: "running", tokensBefore: null } },
+    {
+      type: "item-changed",
+      key: "1/compact/1",
+      content: { status: "done", tokensBefore: null, tokensAfter: 0 },
+    },
+    { outcome: "done" },
+  ]);
+  expect(raw.join("")).not.toContain("secret");
+  expect(raw.filter((line) => line.includes('"summary":6'))).toHaveLength(2);
+});
+
+test("a refusal fails manual compaction, a stop leaves the unfinished item for cancellation", () => {
+  const { pi, reply, events, send } = fixture();
+  pi.compact();
+  reply(0);
+  reply(1, {}, { success: false, error: "refused" });
+  expect(events.slice(1)).toMatchObject([
+    { content: { status: "failed", error: "refused" } },
+    { outcome: "failed" },
+  ]);
+  pi.compact();
+  send({ type: "compaction_start", reason: "manual" });
+  pi.interrupt();
+  reply(3);
+  reply(4);
+  reply(2, {}, { success: false, error: "aborted" });
+  expect(events.slice(3)).toMatchObject([
+    { content: { status: "running" } },
+    { outcome: "interrupted" },
+  ]);
+});
+
+test("unreadable and oversized attachments fail starts and leave steers untaken", () => {
+  const { pi, reply, events, commands, logs } = fixture();
+  const image = {
+    kind: "image",
+    name: "n",
+    mediaType: "image/png",
+    path: "/missing",
+    size: 5 * 1024 * 1024,
+  } as const;
+  pi.start("one", [image]);
+  reply(0, initialState);
+  pi.start("two", [image, image, image]);
+  expect(events).toMatchObject([
+    { outcome: "failed", error: expect.stringContaining("read") },
+    { outcome: "failed", error: expect.stringContaining("too large") },
+  ]);
+  pi.start("third");
+  reply(1, { disposition: "started" });
+  pi.steer("a", "", [image]);
+  pi.steer("b", "", [image, image, image]);
+  expect(logs).toEqual([expect.stringContaining("read"), expect.stringContaining("too large")]);
+  expect(commands.map((c) => c.type)).toEqual(["get_state", "prompt", "get_state"]);
+});
+
+test("a reply alone completes manual compaction exactly once even with a late event", () => {
+  const { pi, reply, events, send } = fixture();
+  pi.compact();
+  reply(0);
+  reply(1, { tokensBefore: 300, estimatedTokensAfter: 100 });
+  send({ type: "compaction_end", reason: "manual", result: { tokensBefore: 200 } });
+  expect(events).toMatchObject([
+    { content: { status: "running" } },
+    { content: { status: "done", tokensBefore: 300, tokensAfter: 100 } },
+    { outcome: "done" },
+  ]);
+});
+
+test("a late command list cannot replace a newer one", () => {
+  const { pi, commands, events, reply, settle } = fixture(undefined, true);
+  pi.start("first");
+  reply(0);
+  reply(2, { disposition: "started" });
+  reply(3);
+  settle();
+  reply(4, { commands: [] });
+  reply(1, { commands: [{ name: "obsolete" }] });
+  expect(commands.map((c) => c.type)).toEqual([
+    "get_state",
+    "get_commands",
+    "prompt",
+    "get_state",
+    "get_commands",
+  ]);
+  expect(events.filter((e) => e.type === "commands")).toEqual([{ type: "commands", commands: [] }]);
+});
+
+test("a clamped thinking level fails before sending the prompt", () => {
+  const { pi, commands, events, reply, closed } = fixture(undefined, false, {
+    model: "example/one",
+    thinkingLevel: "high",
+  });
+  pi.start("do not send");
+  reply(0, initialState);
+  expect(commands.map((c) => c.type)).toEqual(["get_state"]);
+  expect(events).toMatchObject([
+    { outcome: "failed", error: expect.stringContaining("thinking level") },
   ]);
   expect(closed()).toBe(1);
 });
