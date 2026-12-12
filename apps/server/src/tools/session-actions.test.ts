@@ -153,6 +153,7 @@ test("only the read joins the pre-allowed tools and no input carries internal fi
     ["queue", { offset: 21 }],
     ["queue", { offset: -1 }],
     ["update", { title: " ".repeat(1000) + "x" }],
+    ["update", { snoozeMinutes: -1 }],
     ["update", { snoozeMinutes: 527041 }],
     ["update", { snoozeMinutes: 0.5 }],
     ["set_model", { model: "x".repeat(101) }],
@@ -852,8 +853,8 @@ test.each(["session_start", "session_send"])(
   },
 );
 
-test.each(["cancel", "revoke", "mode"])(
-  "%s while a send waits for a worktree leaves no committed message",
+test.each(["cancel", "revoke", "mode", "secret"])(
+  "%s while a send waits for a worktree is respected before delivery",
   async (reason) => {
     const controller = new AbortController();
     const entered = barrier();
@@ -862,7 +863,7 @@ test.each(["cancel", "revoke", "mode"])(
       isFolder: async () => {
         entered.resolve();
         await resume.promise;
-        return false;
+        return reason === "secret";
       },
     });
     await tick();
@@ -882,11 +883,31 @@ test.each(["cancel", "revoke", "mode"])(
         repository: "/repo",
       },
     ).session.id;
-    const pending = h.call("session_send", { session, ...h.attached }, h.caller, controller.signal);
+    const text = randomUUID();
+    h.sessions.send({ session: h.caller, ...input });
+    await tick();
+    const pending = h.call(
+      "session_send",
+      { session, ...h.attached, text },
+      h.caller,
+      controller.signal,
+    );
     await entered.promise;
+    expect(h.db.prepare("SELECT state FROM attachments").all()).toEqual([{ state: "pending" }]);
+    if (reason === "secret") {
+      await secret(h, h.caller, text);
+      resume.resolve();
+      expect(await pending).toHaveProperty("text");
+      await tick();
+      expect(h.agent.last().turns).toEqual(["[secret]"]);
+      expect(items(h, session)[0]).toMatchObject({ text: "[secret]" });
+      expect(h.data(session).title).toBe("[secret]");
+      return;
+    }
     if (reason === "cancel") controller.abort();
     if (reason === "revoke") endCalls(h.grant(h.caller), agentClosedText);
     if (reason === "mode") await h.sessions.setMode({ session: h.caller, mode: "ask" });
+    if (reason !== "mode") expect(h.db.prepare("SELECT state FROM attachments").all()).toEqual([]);
     resume.resolve();
     expect(await pending).toEqual(
       reason === "mode" ? high : { error: reason === "cancel" ? cancelledText : agentClosedText },
@@ -1270,4 +1291,167 @@ test.each(mutations)("%s does no work after cancellation before entry", async (n
   expect(h.logs.filter((line) => line.includes(name))).toEqual([
     expect.stringContaining("cancelled"),
   ]);
+});
+
+test("a title and first message use secrets given during the model listing", async () => {
+  const h = setup();
+  h.sessions.send({ session: h.caller, ...input });
+  await tick();
+  const gate = barrier();
+  h.agent.listing.hold = gate.promise;
+  const value = randomUUID();
+  const pending = h.launch({ title: value, text: value, model: "small" });
+  await tick();
+  expect(h.agent.listings).toHaveLength(1);
+  await secret(h, h.caller, value);
+  gate.resolve();
+  const { session } = await pending;
+  expect(h.data(session.id).title).toBe("[secret]");
+  expect(items(h, session.id)[0]).toMatchObject({ text: "[secret]" });
+});
+
+test("a given value in a session id leaves question, steer and follow-up attribution intact", async () => {
+  const h = setup();
+  const session = (await h.launch()).session.id;
+  await tick();
+  const text = h.caller.slice(0, 6);
+  await secret(h, session, text);
+  ask(h, "q");
+  const request = h.data(session).request!.id;
+  await h.result("session_answer", { session, request, answers });
+  const { entry } = await h.result<{ entry: string }>("session_send", {
+    session,
+    text,
+    delivery: "steer",
+  });
+  h.agent.report({ type: "message-taken", key: entry });
+  await h.result("session_send", { session, text });
+  h.agent.report(done);
+  await tick();
+  const timeline = items(h, session);
+  expect(timeline.find((item) => item.id === request)).toMatchObject({
+    answeredBy: { session: h.caller },
+  });
+  expect(timeline.filter((item) => item.kind === "user").slice(1)).toMatchObject([
+    { from: { session: h.caller }, text: "[secret]" },
+    { from: { session: h.caller }, text: "[secret]" },
+  ]);
+});
+
+test("a failed steer and answer log the error kind and keep the arguments private", async () => {
+  const h = setup();
+  const open = h.agent.adapter.open.bind(h.agent.adapter);
+  vi.spyOn(h.agent.adapter, "open").mockImplementationOnce(async (options) => ({
+    ...(await open(options)),
+    steer(_key, text) {
+      throw new TypeError(text);
+    },
+    answer(_key, answer) {
+      throw new RangeError(JSON.stringify(answer));
+    },
+  }));
+  const session = (await h.launch()).session.id;
+  await tick();
+  const text = randomUUID();
+  const written = randomUUID();
+  await h.result("session_send", { session, text, delivery: "steer" });
+  ask(h, "q");
+  await h.result("session_answer", {
+    session,
+    request: h.data(session).request!.id,
+    answers: [{ chosen: [], written }, answers[1]],
+  });
+  await tick();
+  const logs = h.logs.join("\n");
+  expect(logs).not.toContain(text);
+  expect(logs).not.toContain(written);
+  expect(logs).toMatch(/queued message .*TypeError/);
+  expect(logs).toMatch(/answer .*RangeError/);
+});
+
+test.each(["session_send", "session_start"])(
+  "%s logs the attachment count limit without any input",
+  async (tool) => {
+    const h = setup();
+    const path = "/" + randomUUID();
+    const target = tool === "session_send" ? { session: another(h) } : {};
+    expect(
+      await h.call(tool, { ...target, ...input, attachments: Array(11).fill(path) }),
+    ).toHaveProperty("error");
+    const lines = h.logs.filter((line) => line.includes(tool));
+    expect(lines).toEqual([expect.stringMatching(/invalid_params.*attachments.*10\b/)]);
+    expect(lines[0]).not.toContain(path);
+  },
+);
+
+test.each([
+  ["session_send", { text: "🐋".repeat(20_001) }, "text", "20000"],
+  ["session_update", { snoozeMinutes: -1 }, "snoozeMinutes", "0"],
+  [
+    "session_answer",
+    { request: "a", answers: [{ chosen: Array(17).fill("x"), written: null }] },
+    "chosen",
+    "16",
+  ],
+] as const)("%s logs the field and its schema bound", async (tool, args, field, limit) => {
+  const h = setup();
+  expect(await h.call(tool, { session: another(h), ...args })).toHaveProperty("error");
+  expect(h.logs.at(-1)).toContain(field + " " + limit);
+});
+
+test.each(["session_send", "session_start"])(
+  "%s allows exactly 60 seconds from arrival for copying",
+  async (tool) => {
+    const h = files();
+    const target = tool === "session_send" ? { session: another(h) } : {};
+    const pending = h.call(tool, { ...target, ...h.attached });
+    h.clock.advance(60_000);
+    expect(await pending).toEqual(refusal("timed_out"));
+    expect(h.db.prepare("SELECT * FROM attachments").all()).toEqual([]);
+    expect(h.agent.opened).toHaveLength(0);
+    const allowed = h.call(tool, { ...target, ...h.attached });
+    h.clock.advance(59_999);
+    expect(await allowed).toHaveProperty("text");
+  },
+);
+
+test("cancellation during adapter opening prevents the model switch", async () => {
+  const h = setup();
+  const session = another(h);
+  const gate = barrier();
+  h.agent.failures.hold = gate.promise;
+  h.sessions.send({ session, ...input });
+  await tick();
+  const controller = new AbortController();
+  const pending = h.call(
+    "session_set_model",
+    { session, model: "small" },
+    h.caller,
+    controller.signal,
+  );
+  await tick();
+  expect(h.agent.listings).toHaveLength(1);
+  expect(h.agent.opened).toHaveLength(0);
+  controller.abort();
+  expect(await pending).toEqual({ error: cancelledText });
+  gate.resolve();
+  await tick();
+  expect(h.agent.last().modelSwitches).toEqual([]);
+  expect(h.data(session).model).toBeNull();
+});
+
+test("the archived session cache returns to its limit as soon as switches finish", async () => {
+  const h = setup();
+  const gate = barrier();
+  h.agent.listing.hold = gate.promise;
+  const switches = [];
+  for (let n = 0; n < 104; n++) {
+    const session = another(h);
+    await h.sessions.archive({ session, archived: true });
+    switches.push(h.sessions.setModel({ session, model: "small", thinkingLevel: null }));
+  }
+  expect(h.sessions.held - h.sessions.size).toBe(104);
+  gate.resolve();
+  await Promise.all(switches);
+  expect(h.sessions.held - h.sessions.size).toBe(100);
 });

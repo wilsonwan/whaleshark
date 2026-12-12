@@ -92,7 +92,7 @@ import {
   tooManyOpenRequestsText,
   tooManySecretsText,
 } from "./tools/ask-for-secret.ts";
-import type { ToolOutcome, ToolSessions } from "./tools/catalogue.ts";
+import { characters, type ToolOutcome, type ToolSessions } from "./tools/catalogue.ts";
 import type { PlanLimits } from "./usage/limits.ts";
 import {
   ContinueTimer,
@@ -113,6 +113,7 @@ export const maxSessions = 2000;
 
 /** The most archived sessions held in memory that no timeline subscriber follows. */
 export const maxHeldArchived = 100;
+export const maxForwardedMessageLength = 20_000;
 
 const maxPageCallsPerMinute = 10;
 const pageCallWindowMs = 60_000;
@@ -379,12 +380,24 @@ export class Sessions implements ToolSessions {
     return { session: caller, ceiling, hops };
   }
 
+  #forwarded(caller: string, text: string, limit: number) {
+    const clean = this.#get(caller).secrets.scrub(text);
+    if (characters(clean) > limit)
+      throw new ActionError(
+        "invalid_input",
+        `The text exceeds ${limit} characters after secrets are removed`,
+      );
+    return clean;
+  }
+
   conversation() {
     return {
       clock: this.#clock,
       modes: this.#options.modes,
       adapter: (agent: string) => this.adapter(agent),
       starts: this.#starts,
+      forwarded: (caller: string, text: string, limit = maxForwardedMessageLength) =>
+        this.#forwarded(caller, text, limit),
       checkMode: (caller: string, target: string) =>
         this.#ceiling(caller, this.#mode(this.#get(target))),
       checkMessage: (caller: string, target: { mode: PermissionMode } | { session: string }) =>
@@ -731,6 +744,7 @@ export class Sessions implements ToolSessions {
       return {};
     } finally {
       live.switching.delete("mode");
+      this.#trimArchived();
     }
   }
 
@@ -767,6 +781,7 @@ export class Sessions implements ToolSessions {
       return {};
     } finally {
       live.switching.delete("model");
+      this.#trimArchived();
     }
   }
 
@@ -828,6 +843,9 @@ export class Sessions implements ToolSessions {
     const live = this.#get(params.session);
     const source = activeSender(params);
     const origin = source && this.#message(source.session, this.#mode(live));
+    const text = source
+      ? this.#forwarded(source.session, params.text, maxForwardedMessageLength)
+      : params.text;
     this.#refuseWorktree(live);
     const adapter = this.adapter(live.record.agent);
     const attachments = this.#options.attachments.check(
@@ -850,14 +868,14 @@ export class Sessions implements ToolSessions {
       this.#startTurn(
         live,
         adapter,
-        { kind: "message", text: params.text, attachments, origin },
+        { kind: "message", text, attachments, origin },
         {
           ...written,
-          ...(automatic && { title: firstTitle(params.text) }),
+          ...(automatic && { title: firstTitle(text) }),
         },
       );
       if (source) source.delivery = { delivery: "started" };
-      if (automatic) this.#titles.add(params.session, params.text, now, adapter);
+      if (automatic) this.#titles.add(params.session, text, now, adapter);
       if (archived) this.#unarchived(live);
       return {};
     }
@@ -877,7 +895,7 @@ export class Sessions implements ToolSessions {
     this.#checkRoom(live);
     const entry: QueuedEntry = { id: randomUUID(), kind, at: now, origin };
     inTransaction(this.#options.db, () => {
-      this.#store.appendEntry(live.record.id, { ...entry, text: params.text });
+      this.#store.appendEntry(live.record.id, { ...entry, text });
       this.#options.attachments.queue(ids(attachments), live.record.id, entry.id, now);
       this.#store.updateSession({ ...live.record, ...written });
     });
@@ -890,7 +908,7 @@ export class Sessions implements ToolSessions {
     );
     if (source)
       source.delivery = { delivery: kind === "steer" ? "steered" : "queued", entry: entry.id };
-    if (kind === "steer") this.#handSteer(live, live.turn, entry.id, params.text, attachments);
+    if (kind === "steer") this.#handSteer(live, live.turn, entry.id, text, attachments);
     return {};
   }
 
@@ -1179,7 +1197,7 @@ export class Sessions implements ToolSessions {
         live.adapter?.answer(key, params.answer);
       } catch (error) {
         this.#options.log(
-          `Cannot hand the answer to request ${request.id} of session ${live.record.id} to its agent: ${describe(error)}`,
+          `Cannot hand the answer to request ${request.id} of session ${live.record.id} to its agent: ${errorKind(error)}`,
         );
       }
     });
@@ -1328,9 +1346,13 @@ export class Sessions implements ToolSessions {
     const { id } = live.record;
     this.#heldArchived.delete(id);
     this.#heldArchived.set(id, live);
+    this.#trimArchived(live);
+  }
+
+  #trimArchived(keep?: Live): void {
     for (const [other, held] of this.#heldArchived) {
       if (this.#heldArchived.size <= maxHeldArchived) return;
-      if (held === live || held.feed.subscribers > 0 || held.switching.size) continue;
+      if (held === keep || held.feed.subscribers > 0 || held.switching.size) continue;
       this.#dispose(held);
       this.#heldArchived.delete(other);
     }
@@ -2490,7 +2512,7 @@ export class Sessions implements ToolSessions {
       );
     } catch (error) {
       this.#options.log(
-        `Cannot hand the queued message ${id} of session ${live.record.id} to its agent: ${describe(error)}`,
+        `Cannot hand the queued message ${id} of session ${live.record.id} to its agent: ${errorKind(error)}`,
       );
     }
   }
@@ -3082,6 +3104,20 @@ function closeStored(
   return data.kind === "compaction"
     ? { item: closedItem, compaction: data.trigger }
     : { item: closedItem };
+}
+
+function errorKind(error: unknown): string {
+  for (const kind of [
+    TypeError,
+    RangeError,
+    ReferenceError,
+    SyntaxError,
+    URIError,
+    EvalError,
+    Error,
+  ])
+    if (error instanceof kind) return kind.name;
+  return typeof error;
 }
 
 function describe(error: unknown): string {

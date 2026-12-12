@@ -103,13 +103,15 @@ export interface ListedTool {
   inputSchema: Record<string, unknown>;
 }
 
-/** A string of 1 to `max` characters, counted as code points, that JSON Schema states the same way. */
-export function textInput(max: number) {
+/** The length bounds count code points, as in JSON Schema. */
+export function textInput(max: number, min: 0 | 1 = 1) {
   return z
     .string()
-    .min(1)
-    .max(2 * max)
-    .refine((text) => characters(text) <= max, `expected at most ${max} characters`)
+    .min(min)
+    .superRefine((text, context) => {
+      if (text.length > 2 * max || characters(text) > max)
+        context.addIssue({ code: "too_big", origin: "string", maximum: max, inclusive: true });
+    })
     .meta({ maxLength: max });
 }
 

@@ -748,9 +748,9 @@ describe("attachments copied on the machine", () => {
     const file = h.file("file", "x".repeat(20));
     const image = h.file("image", png);
     for (const [paths, limit] of [
-      [[h.file("large", "x".repeat(50))], 20],
-      [[h.file("large-image", Buffer.concat([png, png]).subarray(0, 20))], 12],
-      [[image, file], 24],
+      [[h.file("large", "x".repeat(21))], 20],
+      [[h.file("large-image", Buffer.concat([png, png]).subarray(0, 13))], 12],
+      [[image, h.file("second", "x".repeat(13))], 24],
     ] as const) {
       bytes = 0;
       await expect(h.attachments.copy([...paths], h.args)).rejects.toMatchObject({
@@ -842,7 +842,7 @@ describe("attachments copied on the machine", () => {
       },
     });
     const source = h.file("a", "1234");
-    const pending = h.upload({ name: "client", size: 5, transfer: 1 });
+    const pending = h.upload({ name: "client", size: 4, transfer: 1 });
     const second = h.upload({ name: "client", size: 1, transfer: 2 });
     await expect(h.attachments.copy([source], h.args)).rejects.toMatchObject({
       code: "too_many_uploads",
@@ -854,9 +854,9 @@ describe("attachments copied on the machine", () => {
       code: "storage_full",
       message: expect.stringContaining("8 bytes"),
     });
-    h.client.send(1, new Uint8Array(5));
-    const five = await stored(pending.outcome, pending.settled);
-    h.attachments.send([five.id], h.clock.now());
+    h.client.send(1, new Uint8Array(4));
+    const four = await stored(pending.outcome, pending.settled);
+    h.attachments.send([four.id], h.clock.now());
     const [copy] = await h.attachments.copy([source], h.args);
     expect(blocked?.code).toBe("storage_full");
     expect(h.entries()).toEqual([copy!.id, one.id].sort());

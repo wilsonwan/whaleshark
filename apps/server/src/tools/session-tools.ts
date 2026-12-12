@@ -39,9 +39,15 @@ import { cutString } from "../item-size.ts";
 import { MethodError } from "../method-error.ts";
 import type { Projects } from "../projects.ts";
 import { CopyError, type Attachments } from "../attachments/attachments.ts";
-import { ActionError, activeSender, sender, type SentBy, type Sessions } from "../sessions.ts";
 import {
-  characters,
+  ActionError,
+  activeSender,
+  maxForwardedMessageLength,
+  sender,
+  type SentBy,
+  type Sessions,
+} from "../sessions.ts";
+import {
   defineTool,
   encodedBytes,
   maxResultBytes,
@@ -211,16 +217,6 @@ function scrub(server: Conversation, caller: string, target: string | undefined,
   return server.scrub(caller, target ? server.scrub(target, value) : value);
 }
 
-function forwarded(server: Conversation, caller: string, text: string, limit: number) {
-  const clean = server.scrub(caller, text);
-  if (characters(clean) > limit)
-    throw new ActionError(
-      "invalid_input",
-      `The text exceeds ${limit} characters after secrets are removed`,
-    );
-  return clean;
-}
-
 function checkValues(server: Conversation, caller: string, values: (string | null | undefined)[]) {
   if (values.some((value) => value != null && server.scrub(caller, value) !== value))
     throw new ActionError("invalid_input", "Give a different identifier or choice");
@@ -249,9 +245,12 @@ const branchName = (bytes: number) =>
     .string()
     .min(1)
     .max(bytes)
-    .refine((value) => Buffer.byteLength(value) <= bytes);
+    .superRefine((value, context) => {
+      if (Buffer.byteLength(value) > bytes)
+        context.addIssue({ code: "too_big", origin: "string", maximum: bytes, inclusive: true });
+    });
 const startInput = z.strictObject({
-  text: textInput(20_000).regex(/\S/u),
+  text: textInput(maxForwardedMessageLength).regex(/\S/u),
   attachments: paths,
   project: id.optional(),
   agent: agentIdSchema.optional(),
@@ -406,7 +405,7 @@ async function startSession(
       : { kind: "local" as const, branch: baseBranch };
   if (!worktreeBaseSchema.safeParse(base).success)
     throw new ActionError("invalid_input", "Give a valid local base branch");
-  const text = forwarded(server, caller, input.text, 20_000);
+  const text = server.forwarded(caller, input.text);
   if (
     (branch !== undefined && server.scrub(caller, branch) !== branch) ||
     (baseBranch !== undefined && server.scrub(caller, baseBranch) !== baseBranch)
@@ -446,12 +445,16 @@ async function startSession(
       let delivery: { sent: true } | { sent: false; code: string; message: string };
       try {
         activeSender(from);
-        if (title !== undefined) server.rename({ session: id, title });
+        if (title !== undefined)
+          server.rename({
+            session: id,
+            title: cutString(server.scrub(caller, title), maxTitleLength),
+          });
         activeSender(from);
         sending(id);
         await server.send({
           session: id,
-          text: forwarded(server, caller, text, 20_000),
+          text,
           attachments,
           ...from,
         });
@@ -484,11 +487,7 @@ async function startSession(
 const sendInput = z
   .strictObject({
     session: id,
-    text: z
-      .string()
-      .max(40_000)
-      .refine((text) => characters(text) <= 20_000)
-      .meta({ maxLength: 20_000 }),
+    text: textInput(maxForwardedMessageLength, 0),
     delivery: z.enum(deliveries).meta({ maxLength: 5 }).optional(),
     attachments: paths,
   })
@@ -516,7 +515,7 @@ async function sendMessage(
     started,
     session,
     async (attachments, sending) => {
-      const text = forwarded(server, caller, input.text, 20_000);
+      const text = server.forwarded(caller, input.text);
       sending(session);
       await server.send({ session, delivery, text, attachments, ...from });
       return from[sender].delivery!;
@@ -866,7 +865,7 @@ export const sessionTools = [
           checkValues(server, caller, chosen);
           return {
             chosen,
-            written: written === null ? null : forwarded(server, caller, written, maxWrittenLength),
+            written: written === null ? null : server.forwarded(caller, written, maxWrittenLength),
           };
         }) ?? null;
       server.answer({
