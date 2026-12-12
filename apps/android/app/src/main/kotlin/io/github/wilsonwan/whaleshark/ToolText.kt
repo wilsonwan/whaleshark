@@ -1,0 +1,147 @@
+package io.github.wilsonwan.whaleshark
+
+import io.github.wilsonwan.whaleshark.protocol.*
+import java.text.NumberFormat
+import java.util.Locale
+
+internal fun duration(ms: Long): String {
+    val seconds = ms / 1000
+    return when {
+        seconds < 10 -> "$seconds.${ms % 1000 / 100}s"
+        seconds < 60 -> "${seconds}s"
+        else -> "${seconds / 60}m ${(seconds % 60).toString().padStart(2, '0')}s"
+    }
+}
+
+internal val FileChange.subject
+    get() = if (oldPath != null) "$oldPath → $path" else path
+
+internal fun Tool.subject(display: (String) -> String = { it }): String =
+    when (this) {
+        is Tool.Command -> display(command)
+        is Tool.Edit -> changes.singleOrNull()?.subject ?: "${changes.size} files"
+        is Tool.Fetch -> display(url)
+        is Tool.Read -> display(path) + (lines?.let { " lines ${it.first}–${it.last}" } ?: "")
+        is Tool.Search -> display(query) + (path?.let { " in ${display(it)}" } ?: "")
+        is Tool.Other -> display(summary.orEmpty())
+    }
+
+internal data class ToolLine(val title: String, val status: String, val end: String) {
+    val name
+        get() = listOf(title, status, end).filter(String::isNotEmpty).joinToString(", ")
+}
+
+internal fun ItemContent.ToolRun.line(): ToolLine {
+    fun verb(running: String, past: String) = if (status == ToolStatus.RUNNING) running else past
+    val word =
+        when (val value = tool) {
+            is Tool.Command -> verb("Running", "Ran")
+            is Tool.Edit ->
+                when (value.changes.singleOrNull()?.change) {
+                    ChangeKind.ADDED -> verb("Creating", "Created")
+                    ChangeKind.DELETED -> verb("Deleting", "Deleted")
+                    ChangeKind.RENAMED -> verb("Renaming", "Renamed")
+                    else -> verb("Editing", "Edited")
+                }
+            is Tool.Read -> verb("Reading", "Read")
+            is Tool.Search -> verb("Searching", "Searched")
+            is Tool.Fetch -> verb("Fetching", "Fetched")
+            is Tool.Other -> value.name
+        }
+    val end = buildList {
+        (tool as? Tool.Command)?.exitCode?.takeIf { it != 0L }?.let { add("Exit $it") }
+        (tool as? Tool.Search)?.results?.let {
+            add(
+                when (it) {
+                    0L -> "No results"
+                    1L -> "1 result"
+                    else -> "${NumberFormat.getIntegerInstance(Locale.UK).format(it)} results"
+                }
+            )
+        }
+        if (status != ToolStatus.RUNNING) duration?.let { add(duration(it)) }
+    }
+    val title =
+        listOf(word, tool.subject { it.substringBefore('\n').removeSuffix("\r") })
+            .filter(String::isNotEmpty)
+            .joinToString(" ")
+    return ToolLine(title, status.name.lowercase(), end.joinToString(", "))
+}
+
+internal data class OutputLines(val text: String, val hidden: Int)
+
+private fun String.afterEscape(start: Int): Int {
+    var i = start
+    val esc = this[i++] == '\u001b'
+    if (esc && i == length) return i
+    val code = if (esc) this[i++] else this[start]
+    val csi = if (esc) code == '[' else code == '\u009b'
+    if (if (esc) code in "]PX^_" else code in "\u0090\u0098\u009d\u009e\u009f") {
+        while (i < length) {
+            when (this[i++]) {
+                '\u0007',
+                '\u009c' -> break
+                '\u001b' -> if (getOrNull(i) == '\\') return i + 1
+            }
+        }
+        return i
+    }
+    if (!csi) i--
+    val last = if (csi) '?' else '/'
+    while (i < length && this[i] in ' '..last) i++
+    return (i + 1).coerceAtMost(length)
+}
+
+internal fun cleanOutput(raw: String): OutputLines {
+    val lines = ArrayDeque<String>()
+    var hidden = 0
+    var overwritten = ""
+    val line = StringBuilder()
+    val boundaries = if ('\b' in raw) IntArray(raw.length) else null
+    val graphemes = boundaries?.let {
+        java.text.BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(raw) }
+    }
+    var written = 0
+    fun finish() {
+        if (lines.size == 2000) {
+            lines.removeFirst()
+            hidden++
+        }
+        lines.add(if (line.isEmpty()) overwritten else line.toString())
+        line.clear()
+        written = 0
+        overwritten = ""
+    }
+    var i = 0
+    while (i < raw.length) {
+        when (val c = raw[i++]) {
+            '\u001b',
+            '\u009b',
+            '\u0090',
+            '\u0098',
+            '\u009d',
+            '\u009e',
+            '\u009f' -> i = raw.afterEscape(i - 1)
+            '\n' -> finish()
+            '\r' ->
+                if (raw.getOrNull(i) != '\n' && line.isNotEmpty()) {
+                    overwritten = line.toString()
+                    line.clear()
+                    written = 0
+                }
+            '\b' -> if (written > 0) line.setLength(checkNotNull(boundaries)[--written])
+            else ->
+                if (c == '\t' || !c.isISOControl()) {
+                    if (boundaries == null) line.append(c)
+                    else {
+                        boundaries[written++] = line.length
+                        val start = i - 1
+                        i = checkNotNull(graphemes).following(start)
+                        line.append(raw, start, i)
+                    }
+                }
+        }
+    }
+    if (line.isNotEmpty() || overwritten.isNotEmpty()) finish()
+    return OutputLines(lines.joinToString("\n"), hidden)
+}

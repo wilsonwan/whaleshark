@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -23,13 +24,21 @@ internal class MachineSessions(
     worker: CoroutineDispatcher = Dispatchers.Default,
 ) {
     private val scope = parent + SupervisorJob(parent.coroutineContext.job)
-    private val actions = SessionActions(link, name, scope, worker)
+    val actions = SessionActions(link, name, scope, worker)
     val selected = MutableStateFlow<String?>(null)
+
+    private val opened = MutableStateFlow<TimelineStore?>(null)
+    val timeline = opened.asStateFlow()
+    private val retryStore = MutableStateFlow<TimelineStore?>(null)
+
+    fun reopen(store: TimelineStore) {
+        if (store === opened.value) retryStore.value = store
+    }
 
     init {
         scope.launch {
-            var store: TimelineStore? = null
-            selected.combine(link.directory.snapshot, ::Pair).collect { (id, directory) ->
+            combine(selected, link.directory.snapshot, retryStore, ::Triple).collect {
+                (id, directory, retry) ->
                 val filter = project.value
                 if (
                     filter != null &&
@@ -38,9 +47,12 @@ internal class MachineSessions(
                 ) {
                     project.compareAndSet(filter, null)
                 }
-                if (store?.session == id) return@collect
+                val store = opened.value
+                if (store?.session == id && (store == null || retry !== store)) return@collect
+                retryStore.compareAndSet(retry, null)
+                opened.value = null
                 store?.close()
-                store =
+                opened.value =
                     if (id != null && EntityKey("session", id) in directory.entities)
                         actions.open(id)
                     else null
