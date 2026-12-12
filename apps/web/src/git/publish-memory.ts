@@ -3,9 +3,21 @@ import type { PublishDraft } from "./publish";
 import type { GitSource, Published } from "./source";
 import type { WriteAction } from "./store";
 
+export type PublishEdits = Partial<Record<"title" | "body" | "message", symbol>>;
+export interface SavedDraft extends PublishDraft {
+  edits: PublishEdits;
+}
+
+export function editDraft(form: SavedDraft, fields: Partial<PublishDraft>): SavedDraft {
+  const edits = { ...form.edits };
+  for (const field of ["title", "body", "message"] as const)
+    if (field in fields) edits[field] = Symbol();
+  return { ...form, ...fields, edits };
+}
+
 interface PublishMemory {
-  draft: PublishDraft | null;
-  open: boolean;
+  draft: SavedDraft | null;
+  formState: "closed" | "open" | "unsupported";
   pending: { action: WriteAction; done: Promise<unknown> } | null;
   result: Outcome<Published> | null;
 }
@@ -21,7 +33,7 @@ export function publishMemory(source: GitSource, session: string) {
   const key = JSON.stringify([source.machine(), session]);
   const memory: PublishMemory = records.get(key) ?? {
     draft: null,
-    open: false,
+    formState: "closed",
     pending: null,
     result: null,
   };
