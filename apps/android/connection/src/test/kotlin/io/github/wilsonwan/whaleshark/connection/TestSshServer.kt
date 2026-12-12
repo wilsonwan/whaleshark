@@ -8,6 +8,7 @@ import java.security.KeyPair
 import java.security.PublicKey
 import java.util.Collections
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -135,6 +136,7 @@ class TestSshServer(
     private val openSessions = Counter()
 
     val authCalls = AtomicInteger()
+    val users = CopyOnWriteArraySet<String>()
     val keyboardAnswers = CopyOnWriteArrayList<List<String>>()
     val channelRequests: MutableList<String> = Collections.synchronizedList(mutableListOf())
     val probes = Counter()
@@ -162,11 +164,13 @@ class TestSshServer(
         }
         if (rekeyBytes != null) CoreModuleProperties.REKEY_BYTES_LIMIT.set(server, rekeyBytes)
         server.userAuthFactories = authFactories()
-        server.publickeyAuthenticator = PublickeyAuthenticator { _, key, _ ->
+        server.publickeyAuthenticator = PublickeyAuthenticator { user, key, _ ->
+            users.add(user)
             authCalls.incrementAndGet()
             auth.publicKeys.any { it.contentEquals(sshBlob(key)) }
         }
-        server.passwordAuthenticator = PasswordAuthenticator { _, password, _ ->
+        server.passwordAuthenticator = PasswordAuthenticator { user, password, _ ->
+            users.add(user)
             authCalls.incrementAndGet()
             if (auth.stallPassword) throw AsyncAuthException()
             password == auth.password
@@ -231,6 +235,7 @@ class TestSshServer(
                 subMethods: String,
             ): InteractiveChallenge {
                 authCalls.incrementAndGet()
+                users.add(username)
                 val keyboard = checkNotNull(auth.keyboard)
                 return InteractiveChallenge().apply {
                     interactionName = keyboard.name
@@ -254,6 +259,7 @@ class TestSshServer(
             object : AbstractUserAuth("none") {
                 override fun doAuth(buffer: Buffer, init: Boolean): Boolean? {
                     authCalls.incrementAndGet()
+                    users.add(username)
                     for (text in auth.banners) {
                         val banner = session.createBuffer(SshConstants.SSH_MSG_USERAUTH_BANNER)
                         banner.putString(text)

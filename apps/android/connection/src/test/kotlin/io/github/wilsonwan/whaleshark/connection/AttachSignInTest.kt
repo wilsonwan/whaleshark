@@ -54,6 +54,7 @@ class AttachSignInTest {
             result.carrier.awaitEnd()
         }
         server.awaitNoSessions()
+        assertEquals(setOf("me"), server.users)
         return result
     }
 
