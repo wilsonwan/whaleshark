@@ -64,6 +64,7 @@ class SshlibClient : SshClient {
             hostKeyAlgorithms = algorithmsFor(hostKeyType, hostKeyAlgorithms)
             handshakeTimeoutMs = 0
             keepAliveIntervalMs = 0
+            autoDisconnectOnLastChannelClose = false
         }
         val client = LibraryClient(config)
         return when (val result = client.connect()) {
@@ -283,6 +284,10 @@ private class SshlibCommand(private val session: SshSession) : SshCommand {
     override suspend fun write(bytes: ByteArray) {
         session.write(bytes)
     }
+
+    override suspend fun finishInput() = session.sendEof()
+
+    override fun release() = session.close()
 
     override suspend fun probe() {
         try {

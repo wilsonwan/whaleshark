@@ -31,6 +31,10 @@ class FakeSshLink(server: ScriptedServer) : SshConnection, SshCommand {
 
     override suspend fun write(bytes: ByteArray) = server.receive(bytes)
 
+    override suspend fun finishInput(): Unit = error("Unexpected EOF")
+
+    override fun release(): Unit = error("Unexpected channel release")
+
     override suspend fun probe() = Unit
 
     override suspend fun exitStatus() = 0

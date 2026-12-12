@@ -40,7 +40,7 @@ sealed interface SshConnectResult {
     data object Failed : SshConnectResult
 }
 
-/** One connection, used for one command. */
+/** Each successive command uses a fresh channel on the signed-in connection. */
 interface SshConnection {
     /**
      * Offers "none", then [SignInHandler.publicKey], keyboard-interactive and password, in that
@@ -96,6 +96,12 @@ interface SshCommand {
 
     /** Suspends until the server's window takes [bytes]. Throws when the channel is gone. */
     suspend fun write(bytes: ByteArray)
+
+    /** Ends input once, leaving both streams and the exit status readable. */
+    suspend fun finishInput()
+
+    /** Releases just this channel. Unread output can be lost. */
+    fun release()
 
     /** Sends a request the server must answer. Returns when it did, or when the channel ended. */
     suspend fun probe()

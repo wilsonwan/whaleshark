@@ -70,6 +70,10 @@ class AttachLimitsTest {
 
         override suspend fun write(bytes: ByteArray): Unit = stop()
 
+        override suspend fun finishInput(): Unit = error("Unexpected EOF")
+
+        override fun release(): Unit = error("Unexpected channel release")
+
         override suspend fun probe(): Unit = stop()
 
         override suspend fun exitStatus(): Int? = stop()
