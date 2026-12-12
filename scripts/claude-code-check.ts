@@ -903,6 +903,7 @@ export class CheckView {
 
 export interface RunOptions {
   usageOnly?: boolean;
+  subagentsOnly?: boolean;
   timing?: Timing;
   /** Called with each check's name as it starts. */
   announce?: (name: string) => void;
@@ -1075,6 +1076,37 @@ export async function runChecks(
   );
 
   const results: CheckResult[] = [];
+  if (options.subagentsOnly) {
+    for (const stop of [false, true]) {
+      const name = stop ? "stop one subagent" : "read a subagent report";
+      const prompt = stop
+        ? "Start one foreground subagent to review notes.txt in detail. Do not restart it if stopped. Reply OK afterwards."
+        : "Start one foreground subagent with the one-line task 'Count the lines of notes.txt and report the number'. Reply OK afterwards.";
+      const { since, seq } = await begin(name, prompt);
+      const running = () =>
+        view
+          .itemsAfter(since)
+          .find((item) => item.kind === "subagent" && item.status === "running");
+      const settled = settledAfter(seq);
+      await view.waitFor("a running subagent", timing.turnMs, () => !!running() || settled());
+      const task = running();
+      if (!task) throw new Error("Claude Code did not show a running subagent");
+      if (stop) await client.call("sessions.stopSubagent", { session: sessionId, item: task.id });
+      await view.waitFor("the main turn to end", timing.turnMs, settled);
+      const final = view.items.get(task.id);
+      const passed =
+        final?.kind === "subagent" &&
+        (stop ? final.status === "stopped" : final.status === "done" && !!final.result);
+      results.push(
+        result(
+          name,
+          passed ? [] : ["The expected subagent outcome was missing"],
+          "The subagent reported the expected outcome",
+        ),
+      );
+    }
+    return { results, session: sessionId, project: project.id };
+  }
   results.push(await plain("turn 1: a reply", prompts.reply, checkReply));
   if (options.usageOnly) return { results, session: sessionId, project: project.id };
   results.push(await plain("turn 2: read and command", prompts.tools, checkTools));
@@ -1337,6 +1369,7 @@ async function writeTrustProject(fixture: TrustFixture): Promise<void> {
 
 export interface CheckOptions {
   usageOnly?: boolean;
+  subagentsOnly?: boolean;
   /** The environment the server runs in. The current one when missing. */
   env?: NodeJS.ProcessEnv;
   out?: (line: string) => void;
@@ -1510,12 +1543,13 @@ export async function runClaudeCodeCheck(options: CheckOptions = {}): Promise<nu
     try {
       const run = await runChecks(connection.client, view, project, {
         usageOnly: options.usageOnly,
+        subagentsOnly: options.subagentsOnly,
         timing: options.timing,
         announce: (name) => out(`Running ${name}`),
       });
       results.push(...run.results);
       session = run.session;
-      if (!options.usageOnly) {
+      if (!options.usageOnly && !options.subagentsOnly) {
         const announce = (name: string) => out(`Running ${name}`);
         results.push(
           ...(await runModeChecks(connection.client, view, run.project, {
@@ -1553,6 +1587,10 @@ export async function runClaudeCodeCheck(options: CheckOptions = {}): Promise<nu
     connection = undefined;
 
     results.push(await stopServer(first, "the server stops on SIGTERM"));
+    if (options.subagentsOnly) {
+      for (const check of results) out(check.name + " — " + check.reason);
+      return results.every((check) => check.passed) ? 0 : 1;
+    }
     if (interrupted) return interruptedCode();
     claudeCodeVersion = log.claudeCodeVersion;
     addCounts(settingSources, log.settingSources);

@@ -13,6 +13,8 @@ const noCapabilities = {
   models: false,
   compact: false,
   contextUsage: false,
+  subagents: false,
+  stopSubagent: false,
   steer: false,
   images: false,
   files: false,

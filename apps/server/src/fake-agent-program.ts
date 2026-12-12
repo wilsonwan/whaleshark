@@ -58,6 +58,7 @@ let items = 0;
 let keys = 0;
 let started = false;
 let running: { controller: AbortController; deaf: boolean; name: string } | undefined;
+let stopping: { key: string; resolve: () => void } | undefined;
 const waiting = new Map<string, (answer: Answer) => void>();
 const answered = new Map<string, Answer>();
 let kept: { key: string; text: string; attachments: readonly FakeAttachment[] }[] = [];
@@ -108,6 +109,11 @@ async function play(
       process.exit(code);
     },
     key: () => `${process.pid}-${++keys}`,
+    waitForStop: (key) =>
+      new Promise((resolve, reject) => {
+        stopping = { key, resolve };
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      }),
     answer: (key) =>
       new Promise((resolve, reject) => {
         const early = answered.get(key);
@@ -160,6 +166,7 @@ async function play(
     running = undefined;
     kept = [];
     waiting.clear();
+    stopping = undefined;
     answered.clear();
   }
 }
@@ -230,6 +237,12 @@ input.on("line", (line) => {
     const switched = !next.model?.startsWith(refusedModelPrefix);
     if (switched) model = next;
     void write({ type: "model-reply", switched });
+  } else if (
+    command.type === "stop-subagent" &&
+    typeof command.key === "string" &&
+    running?.name === "own-subagent-stop"
+  ) {
+    if (stopping?.key === command.key) stopping.resolve();
   } else if (command.type === "answer" && typeof command.key === "string") {
     const resolve = waiting.get(command.key);
     waiting.delete(command.key);

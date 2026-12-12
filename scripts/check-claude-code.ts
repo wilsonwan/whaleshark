@@ -8,6 +8,7 @@ if (process.argv[2] === "--tools") {
 } else {
   process.exitCode = await runClaudeCodeCheck({
     usageOnly: process.argv.includes("--usage"),
+    subagentsOnly: process.argv.includes("--subagents"),
     adapter: { steerPriority, interruptOptions },
   });
 }

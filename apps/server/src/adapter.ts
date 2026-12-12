@@ -164,6 +164,8 @@ export interface AdapterSession {
    * makes sure that the agent never acts later on a steered message it has not taken.
    */
   interrupt(): void;
+  /** For agents with stopSubagent. Resolves only on confirmation or failure, never rejects. */
+  stopSubagent?(key: string): Promise<SubagentStop>;
   /**
    * Hands the user's text and the message's attachments, as `startTurn` takes them, to the
    * agent, to be taken into the running turn, and reports
@@ -219,6 +221,8 @@ export interface AdapterAttachment {
   /** The absolute path of its stored file. */
   path: string;
 }
+
+export type SubagentStop = { outcome: "stopped" } | { outcome: "failed"; text: string };
 
 export type ModeSwitch =
   | { outcome: "switched" }

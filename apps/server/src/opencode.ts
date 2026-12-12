@@ -61,6 +61,8 @@ export function openCodeAdapter({ locate, clock = systemSessionClock }: Options)
       models: false,
       compact: false,
       contextUsage: false,
+      subagents: false,
+      stopSubagent: false,
       commands: false,
       images: false,
       files: false,

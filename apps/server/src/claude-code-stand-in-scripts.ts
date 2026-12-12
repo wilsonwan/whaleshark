@@ -73,6 +73,7 @@ export interface StandInPlayer {
   readonly stamped: Set<string>;
   /** Throws as `sleep` does. */
   waitForSteer(): Promise<void>;
+  waitForTaskStop(): Promise<void>;
   readonly content: unknown;
   model(): string;
   effort(): string | undefined;
@@ -600,8 +601,11 @@ class Assistant {
     await this.#stream({ type: "content_block_stop", index });
   }
 
-  async tool(name: string, input: Record<string, unknown>): Promise<string> {
-    const id = this.#player.next("toolu");
+  async tool(
+    name: string,
+    input: Record<string, unknown>,
+    id = this.#player.next("toolu"),
+  ): Promise<string> {
     const index = this.#index++;
     await this.#stream({
       type: "content_block_start",
@@ -939,7 +943,135 @@ function singleUsage(input: number, total_cost_usd: number, thinkingTokens = inp
   return (player) => success(player, "ok", false, { total_cost_usd, modelUsage });
 }
 
+function task(
+  player: StandInPlayer,
+  subtype: string,
+  task_id: string,
+  fields: Record<string, unknown> = {},
+) {
+  return player.write({
+    type: "system",
+    subtype,
+    task_id,
+    uuid: player.uuid(),
+    session_id: player.conversation,
+    ...fields,
+  });
+}
+
+function stoppableTask(id: string): StandInScript {
+  return async (player) => {
+    const token = id === "refuse-task" ? (await player.tools()).token : "review";
+    await task(player, "task_started", id, {
+      task_type: "local_agent",
+      subagent_type: token,
+      description: token,
+    });
+    await task(player, "task_progress", id, {
+      usage: { total_tokens: 50, tool_uses: 1, duration_ms: 100 },
+      last_tool_name: token,
+      summary: token,
+    });
+    if (id === "refuse-task") {
+      const message = new Assistant(player, { partial: true });
+      await message.text([token.slice(0, 21), token.slice(21)]);
+      await message.end();
+    }
+    await player.waitForTaskStop();
+    await task(player, "task_notification", id, {
+      status: "stopped",
+      summary: "Stopped",
+      output_file: "private-output",
+    });
+    await closeWith(player, "The main turn continued.");
+  };
+}
+
 export const standInScripts: Record<string, StandInScript> = {
+  "task-stop": stoppableTask("stop-task"),
+  "task-refuse": stoppableTask("refuse-task"),
+  "task-timeout": stoppableTask("timeout-task"),
+  async "task-late"(player) {
+    const id = "late";
+    await task(player, "task_started", id, {
+      description: "Check",
+      task_type: "local_agent",
+      run_id: "a",
+      is_backgrounded: true,
+    });
+    await task(player, "task_progress", id, {
+      usage: { total_tokens: 500, tool_uses: 2, duration_ms: 2 },
+    });
+    await singleUsage(2, 0.000002)(player);
+    await task(player, "task_notification", id, {
+      status: "completed",
+      summary: "First",
+      run_id: "a",
+      output_file: "unused",
+    });
+    await task(player, "task_started", id, {
+      description: "Again",
+      task_type: "local_agent",
+      run_id: "b",
+      is_backgrounded: true,
+    });
+    await task(player, "task_notification", id, {
+      status: "failed",
+      summary: "Stale",
+      run_id: "a",
+      output_file: "unused",
+    });
+    await task(player, "task_progress", id, {
+      run_id: "b",
+      usage: { total_tokens: -1, tool_uses: 3 },
+    });
+    await task(player, "task_notification", id, {
+      status: "completed",
+      summary: "Second",
+      run_id: "b",
+      output_file: "unused",
+      usage: { total_tokens: 999, tool_uses: 3, duration_ms: 10 },
+    });
+  },
+  async "task-nested"(player) {
+    const main = new Assistant(player, { partial: true });
+    const id = player.next("toolu");
+    await task(player, "task_started", "outer", {
+      task_type: "local_agent",
+      tool_use_id: id,
+      spawn_depth: 1,
+      description: "Check",
+    });
+    await main.tool("Agent", { description: "Check" }, id);
+    await main.end();
+    await task(player, "task_started", "shell", { task_type: "local_bash", description: "Shell" });
+    await task(player, "task_started", "inner", {
+      subagent_type: "reviewer",
+      spawn_depth: 2,
+      description: "Inspect",
+      parent_tool_use_id: id,
+    });
+    await task(player, "task_progress", "inner", {
+      usage: { total_tokens: 100, tool_uses: 3, duration_ms: 20 },
+      last_tool_name: "Read",
+    });
+    await task(player, "task_updated", "inner", {
+      patch: { status: "failed", error: "Missing file" },
+    });
+    await task(player, "task_notification", "inner", {
+      status: "failed",
+      summary: "No report",
+      output_file: "private-output",
+    });
+    await task(player, "task_updated", "outer", { patch: { status: "completed" } });
+    await toolResult(player, id, { text: "Complete" });
+    await singleUsage(2, 0.000002)(player);
+  },
+  async "task-interrupt"(player) {
+    for (const id of ["a", "b"])
+      await task(player, "task_started", id, { task_type: "local_agent", description: "Check" });
+    await player.waitForTaskStop();
+  },
   "usage-2": singleUsage(2, 0.000002),
   "usage-3": singleUsage(3, 0.000003),
   "usage-10": singleUsage(10, 0.00001),
@@ -1317,6 +1449,11 @@ export const standInScripts: Record<string, StandInScript> = {
       description: "Look around",
       prompt: "Look around the folder",
       subagent_type: "general-purpose",
+    });
+    await task(player, "task_started", "asking", {
+      task_type: "local_agent",
+      description: "Look around",
+      tool_use_id: parent,
     });
     await main.end();
     const inner: AssistantOptions = { partial: true, parent };

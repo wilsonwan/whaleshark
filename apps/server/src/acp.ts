@@ -115,6 +115,8 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
       models: false,
       compact: false,
       contextUsage: false,
+      subagents: false,
+      stopSubagent: false,
       steer: false,
       commands: false,
       images: false,

@@ -127,6 +127,8 @@ describe("the adapter's members", () => {
         models: false,
         compact: false,
         contextUsage: false,
+        subagents: false,
+        stopSubagent: false,
         steer: false,
         commands: false,
         images: false,

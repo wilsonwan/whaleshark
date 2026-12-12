@@ -251,6 +251,8 @@ function applyModeUpdates(response: StandInResponse): void {
   }
 }
 
+let stoppedTask: (() => void) | undefined;
+
 async function play(message: Incoming): Promise<void> {
   const name = standInScriptName(message.text);
   const controller = new AbortController();
@@ -332,6 +334,11 @@ async function play(message: Incoming): Promise<void> {
       return takeSteers();
     },
     stamped,
+    waitForTaskStop: () =>
+      new Promise((resolve, reject) => {
+        stoppedTask = resolve;
+        controller.signal.addEventListener("abort", () => reject(abortError()), { once: true });
+      }),
     waitForSteer: async () => {
       while (turn.steered.length === 0) await pause(20);
     },
@@ -448,6 +455,13 @@ function control(requestId: unknown, request: Record<string, unknown>): void {
       models: standInModels,
       account: {},
     });
+  } else if (request.subtype === "stop_task") {
+    if (request.task_id === "refuse-task")
+      return fail(requestId, "refuse-task private-output " + server?.token);
+    if (request.task_id === "timeout-task") return answer(requestId, {});
+    if (request.task_id !== "stop-task") return fail(requestId, "Unexpected task");
+    answer(requestId, {});
+    stoppedTask?.();
   } else if (request.subtype === "interrupt") {
     interrupt(requestId, request.cancel_queued === true);
   } else if (request.subtype === "set_model") {

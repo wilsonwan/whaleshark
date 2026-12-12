@@ -544,6 +544,14 @@ function fakeServer(turns: readonly Turn[], earlier?: Earlier, extras: Extras = 
         if (extras.setModeFails) throw new Error("The agent did not switch");
         modes.push(String(params.mode));
         return {};
+      case "sessions.stopSubagent": {
+        const item = view.items.get(String(params.item));
+        if (item?.kind !== "subagent" || item.status !== "running")
+          throw new Error("Expected the running subagent");
+        add({ ...item, status: "stopped", rev: item.rev + 1 });
+        setState("done");
+        return {};
+      }
       case "sessions.stop": {
         const text = [...view.items.values()].map((held) =>
           held.kind === "agent" ? held.text : "",
@@ -1329,6 +1337,38 @@ describe("runTrustCheck", () => {
     expect(stuck.sent).toEqual([prompts.reply, prompts.reply]);
     expect(stuck.stops).toHaveLength(1);
   });
+});
+
+test("the manual subagent check observes a report and stops the second run alone", async () => {
+  const task = {
+    id: "a",
+    seq: 1,
+    rev: 1,
+    time: 1,
+    kind: "subagent",
+    name: null,
+    description: "Count",
+    status: "running",
+    result: null,
+    resultCut: false,
+    duration: null,
+    depth: 1,
+    progress: null,
+  } as const;
+  const fake = fakeServer([
+    ({ add, setState }) => {
+      add(task);
+      setImmediate(() => {
+        add({ ...task, status: "done", result: "Three", rev: 2 });
+        setState("done");
+      });
+    },
+    ({ add }) => add({ ...task, id: "b", seq: 3, rev: 3 }),
+  ]);
+  const run = await runChecks(fake.client, fake.view, "/p", { timing: fast, subagentsOnly: true });
+  expect(run.results).toMatchObject([{ passed: true }, { passed: true }]);
+  expect(fake.sent).toHaveLength(2);
+  expect(fake.stops).toEqual([]);
 });
 
 test("the opt-in usage check asks for only the short reply before restart", async () => {

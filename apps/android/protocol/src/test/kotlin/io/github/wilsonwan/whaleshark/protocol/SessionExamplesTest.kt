@@ -41,7 +41,7 @@ internal val itemExamples
     get() = ExportedExamples.root.objects("items")
 
 class SessionExamplesTest {
-    private val deferred = setOf("notice", "compaction", "page", "secret")
+    private val deferred = setOf("notice", "compaction", "page", "secret", "subagent")
 
     private fun compareItem(raw: JsonObject, item: TimelineItem) {
         assertEquals(raw.str("id"), item.id)

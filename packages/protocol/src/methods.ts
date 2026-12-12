@@ -119,6 +119,8 @@ import {
   sessionsStartResultSchema,
   sessionsStopParamsSchema,
   sessionsStopResultSchema,
+  sessionsStopSubagentParamsSchema,
+  sessionsStopSubagentResultSchema,
   sessionsUnqueueParamsSchema,
   sessionsUnqueueResultSchema,
   timelineFetchParamsSchema,
@@ -229,6 +231,10 @@ export const methods = {
   "sessions.answer": { params: sessionsAnswerParamsSchema, result: sessionsAnswerResultSchema },
   /** Stops a session's running turn. */
   "sessions.stop": { params: sessionsStopParamsSchema, result: sessionsStopResultSchema },
+  "sessions.stopSubagent": {
+    params: sessionsStopSubagentParamsSchema,
+    result: sessionsStopSubagentResultSchema,
+  },
   /** Reads a session's follow-up queue. */
   "sessions.queue": { params: sessionsQueueParamsSchema, result: sessionsQueueResultSchema },
   /** Removes a follow-up from a session's queue. */

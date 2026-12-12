@@ -1,3 +1,5 @@
+import { maxSubagents, omittedSubagents, SubagentProgress } from "./subagent-progress.ts";
+import { systemSessionClock, type SessionClock } from "./timeline.ts";
 import { fileURLToPath } from "node:url";
 import type { PermissionMode } from "@whaleshark/protocol";
 import type {
@@ -7,6 +9,7 @@ import type {
   ModeSwitch,
   ModelSwitch,
   ReportedModel,
+  SubagentStop,
 } from "./adapter.ts";
 import { LineSplitter, startAgentProcess } from "./agent-process.ts";
 import { fakeAuthor, fakeModels, fakeModes } from "./fake-scripts.ts";
@@ -33,6 +36,7 @@ const eventTypes = new Set([
 ]);
 
 export interface FakeOptions {
+  clock?: SessionClock;
   /** The models it lists. The fake's own two when absent. */
   models?: readonly ReportedModel[];
   /** Runs before each listing returns, to make it slow or make it fail. */
@@ -53,6 +57,8 @@ export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
       models: true,
       compact: true,
       contextUsage: true,
+      subagents: true,
+      stopSubagent: true,
       steer: true,
       images: true,
       files: true,
@@ -82,6 +88,38 @@ export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
     }) {
       let switching: ((result: ModeSwitch) => void) | undefined;
       let switchingModel: ((result: ModelSwitch) => void) | undefined;
+      let started = 0;
+      const running = new Map<string, SubagentProgress>();
+      const stopping = new Map<string, (result: SubagentStop) => void>();
+      function play(event: AdapterEvent) {
+        if (event.type === "turn-ended") {
+          if (started > maxSubagents) report(omittedSubagents(started - maxSubagents));
+          started = 0;
+          for (const progress of running.values()) progress.cancel();
+          running.clear();
+          for (const resolve of stopping.values())
+            resolve({ outcome: "failed", text: "The turn ended" });
+          stopping.clear();
+        }
+        if (
+          (event.type === "item-added" || event.type === "item-changed") &&
+          event.content.kind === "subagent"
+        ) {
+          if (event.type === "item-added") {
+            if (++started > maxSubagents) return;
+            running.set(event.key, new SubagentProgress(options.clock ?? systemSessionClock));
+          } else {
+            const progress = running.get(event.key);
+            if (!progress) return;
+            if (event.content.status === "running") return progress.update(() => report(event));
+            progress.cancel();
+            running.delete(event.key);
+            stopping.get(event.key)?.({ outcome: "stopped" });
+            stopping.delete(event.key);
+          }
+        }
+        report(event);
+      }
       const lines = new LineSplitter(
         maxLine,
         (line) => {
@@ -110,7 +148,7 @@ export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
             return;
           }
           const event = parseEvent(line);
-          if (event) report(event);
+          if (event) play(event);
           else drop("a line from the fake agent that is not an event");
         },
         () => {
@@ -139,6 +177,9 @@ export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
         onOutput: (text) => lines.push(text),
         onExit: (exit) => {
           lines.end();
+          for (const progress of running.values()) progress.cancel();
+          for (const resolve of stopping.values())
+            resolve({ outcome: "failed", text: "The fake agent exited" });
           switching?.({ outcome: "failed", text: "The fake agent ended before it switched" });
           switching = undefined;
           switchingModel?.({ outcome: "failed", text: "The fake agent ended before it switched" });
@@ -153,6 +194,13 @@ export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
         startTurn: (text, attachments) =>
           agent.write(`${JSON.stringify({ type: "turn", text, attachments })}\n`),
         compact: () => agent.write(`${JSON.stringify({ type: "compact" })}\n`),
+        stopSubagent: (key) =>
+          new Promise((resolve) => {
+            if (!running.has(key))
+              return resolve({ outcome: "failed", text: "The subagent ended" });
+            stopping.set(key, resolve);
+            agent.write(JSON.stringify({ type: "stop-subagent", key }) + "\n");
+          }),
         interrupt: () => agent.write(`${JSON.stringify({ type: "interrupt" })}\n`),
         steer: (key, text, attachments) =>
           agent.write(`${JSON.stringify({ type: "steer", key, text, attachments })}\n`),

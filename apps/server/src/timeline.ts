@@ -1,3 +1,4 @@
+import { maxSubagents } from "./subagent-progress.ts";
 import { randomUUID } from "node:crypto";
 import { itemContentSchema, type Attachment, type ItemContent } from "@whaleshark/protocol";
 import type { ReportedContent } from "./adapter.ts";
@@ -37,7 +38,7 @@ export function userContent(text: string, attachments: readonly Attachment[]): I
 /** Whether an item is still streaming or running, so that it can change. */
 export function isOpen(content: ItemContent): boolean {
   if (content.kind === "agent" || content.kind === "thinking") return content.streaming;
-  if (content.kind === "tool") return content.status === "running";
+  if (content.kind === "tool" || content.kind === "subagent") return content.status === "running";
   if (content.kind === "request") return content.outcome === "open";
   if (content.kind === "compaction") return content.status === "running";
   return false;
@@ -47,6 +48,9 @@ export function isOpen(content: ItemContent): boolean {
 export function closed(content: ItemContent, duration: number | null): ItemContent {
   if (content.kind === "agent" || content.kind === "thinking") {
     return content.streaming ? { ...content, streaming: false } : content;
+  }
+  if (content.kind === "subagent" && content.status === "running") {
+    return { ...content, status: "stopped", duration };
   }
   if (content.kind === "tool" && content.status === "running") {
     return { ...content, status: "cancelled", duration: content.duration ?? duration };
@@ -139,6 +143,7 @@ export class Timeline {
   #seq: number;
   /** The items of the running turn, by the adapter's key. */
   #keys = new Map<string, Entry | typeof finished>();
+  #subagents = new Map<string, Entry>();
   /** The items with a version to write, in the order of their first report since the last write. */
   #pending = new Set<Entry>();
   #waitingBytes = 0;
@@ -195,7 +200,8 @@ export class Timeline {
 
   /** A new item reported by the adapter. Returns why it was dropped, if it was. */
   add(key: string, reported: ReportedContent, now: number): string | undefined {
-    if (this.#keys.has(key)) return "an item added with a key already in use";
+    if (this.#keys.has(key) || this.#subagents.has(key))
+      return "an item added with a key already in use";
     const parsed = itemContentSchema.safeParse(reported);
     if (!parsed.success) return "an item that fails its schema";
     const content = parsed.data;
@@ -208,6 +214,14 @@ export class Timeline {
       return `an item of the kind ${content.kind}, which only the server adds`;
     }
     const entry = this.#entry(key, this.#withDuration(content, now, now), now);
+    if (content.kind === "subagent") {
+      if (this.#subagents.size >= maxSubagents) {
+        const ended = [...this.#subagents].find(([, item]) => !item.open);
+        if (!ended) return "too many running subagents";
+        this.#subagents.delete(ended[0]);
+      }
+      this.#subagents.set(key, entry);
+    }
     this.#keys.set(key, entry);
     this.#mark(entry, now);
     return undefined;
@@ -223,9 +237,10 @@ export class Timeline {
     now: number,
     keepOutput = false,
   ): string | undefined {
-    const entry = this.#keys.get(key);
+    const tracked = this.#subagents.get(key);
+    const entry = tracked ?? this.#keys.get(key);
     if (entry === undefined) return "a change for a key it does not know";
-    if (entry === finished || !entry.open) {
+    if (entry === finished || (!entry.open && !tracked)) {
       return "a change to an item that is no longer running or streaming";
     }
     const parsed = itemContentSchema.safeParse(reported);
@@ -258,8 +273,37 @@ export class Timeline {
     entry.content = this.#withDuration(content, entry.time, now);
     entry.open = isOpen(entry.content);
     entry.size = jsonBytes(entry.content);
+    if (tracked && !this.#keys.has(key) && tracked.seq !== undefined) {
+      const item = { id: tracked.id, seq: tracked.seq, time: tracked.time };
+      this.commit(() => this.rewrite(item, entry.content, now));
+      return undefined;
+    }
     this.#mark(entry, now);
     return undefined;
+  }
+
+  runningSubagent(id: string): string | undefined {
+    for (const [key, entry] of this.#subagents) {
+      if (entry.id === id && entry.open) return key;
+    }
+    return undefined;
+  }
+
+  forgetSubagents(now: number): void {
+    if (!this.#subagents.size) return;
+    this.commit(() => this.stopSubagents(now));
+    this.#subagents.clear();
+  }
+
+  stopSubagents(now: number): void {
+    for (const [key, entry] of this.#subagents) {
+      if (!entry.open) continue;
+      entry.content = closed(entry.content, Math.max(0, now - entry.time));
+      entry.open = false;
+      if (this.#keys.has(key)) this.#mark(entry, now, false);
+      else if (entry.seq !== undefined)
+        this.rewrite({ id: entry.id, seq: entry.seq, time: entry.time }, entry.content, now);
+    }
   }
 
   /** Text added to the end of an item's growing text. Returns why it was dropped, if it was. */
@@ -352,7 +396,7 @@ export class Timeline {
     this.#clearTimer();
     const ended: ItemContent[] = [];
     for (const entry of this.#keys.values()) {
-      if (entry === finished || !entry.open) continue;
+      if (entry === finished || !entry.open || entry.content.kind === "subagent") continue;
       entry.content = closed(entry.content, Math.max(now - entry.time, 0));
       entry.open = false;
       ended.push(entry.content);

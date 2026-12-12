@@ -49,6 +49,8 @@ const noCapabilities = {
   models: false,
   compact: false,
   contextUsage: false,
+  subagents: false,
+  stopSubagent: false,
   commands: false,
   images: false,
   files: false,

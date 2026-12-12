@@ -68,6 +68,7 @@ export function timelineItem(item: ServerItem): TimelineItem {
         ? { ...compaction, status: "failed", error: item.error ?? "" }
         : { ...compaction, status: item.status };
     }
+    case "subagent":
     case "page":
     case "notice":
     case "unknown":

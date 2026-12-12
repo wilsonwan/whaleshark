@@ -12,6 +12,7 @@ import type {
   AgentAdapter,
   CheckOptions,
   ModeSwitch,
+  SubagentStop,
   ReportedModel,
 } from "./adapter.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
@@ -169,6 +170,7 @@ export function testAdapter(
   capabilities: Partial<AgentCapabilities> = {},
 ) {
   const opened: Opened[] = [];
+  const stops: { key: string; resolve: (result: SubagentStop) => void }[] = [];
   const pending: PendingSwitch[] = [];
   const pendingModels: PendingModelSwitch[] = [];
   const manual = { switches: false, modelSwitches: false };
@@ -196,6 +198,8 @@ export function testAdapter(
       models: true,
       compact: true,
       contextUsage: true,
+      subagents: false,
+      stopSubagent: false,
       images: true,
       files: true,
       commands: false,
@@ -232,6 +236,7 @@ export function testAdapter(
           record.turnAttachments.push(attachments);
           return failures.holdTurn;
         },
+        stopSubagent: (key) => new Promise((resolve) => stops.push({ key, resolve })),
         interrupt() {
           record.interrupts++;
         },
@@ -277,6 +282,7 @@ export function testAdapter(
     failures,
     pending,
     pendingModels,
+    stops,
     manual,
     listings,
     listing,

@@ -64,6 +64,8 @@ test.each([
         steer: true,
         compact: true,
         contextUsage: true,
+        subagents: false,
+        stopSubagent: false,
         commands: true,
         images: true,
         files: true,

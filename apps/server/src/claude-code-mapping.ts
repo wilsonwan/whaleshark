@@ -1,3 +1,5 @@
+import { boundedId, ClaudeCodeTasks } from "./claude-code-tasks.ts";
+import type { SessionClock } from "./timeline.ts";
 import { ClaudeCodeUsage } from "./claude-code-usage.ts";
 import type { AdapterEvent, ReportedTurnEnd, UsageSoFar } from "./adapter.ts";
 import {
@@ -13,6 +15,8 @@ import { cutString, fitContent } from "./item-size.ts";
 export const claudeCodeAuthor = "Claude Code";
 
 export interface MappingSink {
+  clock?: SessionClock;
+  inTurn?(): boolean;
   usageSoFar?: UsageSoFar;
   report(event: AdapterEvent): void;
   /** Something unreadable: counted and logged by the server as a dropped event. */
@@ -50,12 +54,11 @@ interface MessageState {
 }
 
 interface ToolCall {
+  shown?: boolean;
   name: string;
   tool: Tool;
   finished: boolean;
 }
-
-const maxIdLength = 256;
 
 const maxRefusedCalls = 1024;
 
@@ -91,11 +94,11 @@ const silentTypes = new Set([
 
 /**
  * Turns the messages the Claude Agent SDK yields into the adapter's events. It holds the state of
- * one session's stream, runs no process and never throws. It reports no change to an item it
- * reported as finished.
+ * one session's stream, runs no process and never throws.
  */
 export class ClaudeCodeMapping {
   #sink: MappingSink;
+  readonly tasks: ClaudeCodeTasks;
   #usage: ClaudeCodeUsage;
   #messages = new Map<string, MessageState>();
   #streamingMessage: string | null = null;
@@ -111,6 +114,7 @@ export class ClaudeCodeMapping {
 
   constructor(sink: MappingSink) {
     this.#sink = sink;
+    this.tasks = new ClaudeCodeTasks((event) => sink.report(event), sink.clock);
     this.#usage = new ClaudeCodeUsage(sink.usageSoFar);
   }
 
@@ -152,6 +156,18 @@ export class ClaudeCodeMapping {
   #map(message: unknown): void {
     if (!isObject(message)) return this.#sink.drop("a message that is not an object");
     if (this.#discarding) return this.#discard(message);
+    if (
+      message.type === "system" &&
+      typeof message.subtype === "string" &&
+      message.subtype.startsWith("task_")
+    ) {
+      const tool = toolId(message.tool_use_id);
+      return this.tasks.message(
+        message,
+        this.#sink.inTurn?.() ?? true,
+        !!tool && this.#tools.get(tool)?.shown === true,
+      );
+    }
     if (message.parent_tool_use_id !== undefined && message.parent_tool_use_id !== null) return;
     const type = message.type;
     if (type === "stream_event" || type === "assistant" || type === "result") this.#echoed(message);
@@ -172,6 +188,7 @@ export class ClaudeCodeMapping {
   }
 
   #reset(): void {
+    this.tasks.endTurn(this.#interrupted);
     this.#messages.clear();
     this.#streamingMessage = null;
     this.#textItems.clear();
@@ -386,11 +403,12 @@ export class ClaudeCodeMapping {
       finished: false,
     };
     this.#tools.set(id, call);
-    this.#sink.report({
-      type: "item-added",
-      key: toolKey(id),
-      content: toolContent(call.tool, "running"),
-    });
+    const content = toolContent(call.tool, "running");
+    const show = () => {
+      call.shown = true;
+      this.#sink.report({ type: "item-added", key: toolKey(id), content });
+    };
+    if (call.name !== "Agent" || !this.tasks.hold(id, show)) show();
   }
 
   #user(message: Fields): void {
@@ -411,15 +429,12 @@ export class ClaudeCodeMapping {
     if (!call) return this.#sink.drop("a tool result for a tool call never seen");
     if (call.finished) return;
     const failed = block.is_error === true;
-    const applied = applyResult(call, resultText(block.content), failed ? undefined : structured);
+    const text = resultText(block.content);
+    const applied = applyResult(call, text, failed ? undefined : structured);
     call.tool = fitTool(applied.tool);
     call.finished = true;
     const refused = failed && this.#refused.has(id);
-    this.#sink.report({
-      type: "item-changed",
-      key: toolKey(id),
-      content: toolContent(call.tool, refused ? "declined" : failed ? "failed" : "done"),
-    });
+    this.#finishTool(id, call, refused ? "declined" : failed ? "failed" : "done", text);
     if (applied.mismatch) {
       this.#sink.drop(`a structured result of ${call.name} that does not match its schema`);
     }
@@ -541,11 +556,19 @@ export class ClaudeCodeMapping {
       "output" in call.tool ? { ...call.tool, output: message.message } : call.tool,
     );
     call.finished = true;
-    this.#sink.report({
-      type: "item-changed",
-      key: toolKey(id),
-      content: toolContent(call.tool, "declined"),
-    });
+    this.#finishTool(id, call, "declined", message.message);
+  }
+
+  #finishTool(id: string, call: ToolCall, status: ToolStatus, text: string): void {
+    const show = () =>
+      this.#sink.report({
+        type: "item-changed",
+        key: toolKey(id),
+        content: toolContent(call.tool, status),
+      });
+    if (call.name === "Agent" && !call.shown)
+      this.tasks.toolResult(id, text, status !== "done", show);
+    else show();
   }
 
   #result(message: Fields): void {
@@ -586,12 +609,6 @@ function count(value: unknown): number | undefined {
 
 function absent(value: unknown): boolean {
   return value === undefined || value === null;
-}
-
-function boundedId(value: unknown): string | undefined {
-  return typeof value === "string" && value.length > 0 && value.length <= maxIdLength
-    ? value
-    : undefined;
 }
 
 const messageId = boundedId;

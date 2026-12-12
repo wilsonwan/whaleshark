@@ -45,6 +45,7 @@ import {
   steerReply,
 } from "./claude-code-stand-in-scripts.ts";
 import { entryText, maxEntryTextBytes } from "./raw-log.ts";
+import { TestClock } from "./test-sessions.ts";
 import { standIn, standInVersion, type StandInFlag } from "./test-setups.ts";
 
 vi.mock(import("@anthropic-ai/claude-agent-sdk"), async (load) => ({ ...(await load()) }));
@@ -731,6 +732,8 @@ describe("steering", () => {
       models: true,
       compact: true,
       contextUsage: true,
+      subagents: true,
+      stopSubagent: true,
       images: true,
       files: true,
       commands: true,
@@ -1372,6 +1375,56 @@ describe("attachments", () => {
     await ended(run, since);
     expect(compactionItems(run).map((item) => item.trigger)).toEqual(["auto", "auto"]);
   });
+});
+
+test("a late notification and resumed run leave the turn usage counted once", async () => {
+  const run = await openSession("full-access");
+  expect(await turn(run, "task-late")).toMatchObject({ outcome: "done" });
+  const versions = () =>
+    run.events.flatMap((event) =>
+      (event.type === "item-added" || event.type === "item-changed") &&
+      event.content.kind === "subagent"
+        ? [event.content]
+        : [],
+    );
+  await vi.waitFor(() => expect(versions().at(-1)).toMatchObject({ result: "Second" }), wait);
+  expect(versions()).toMatchObject([
+    { status: "running" },
+    { progress: { tokens: 500 } },
+    { result: "First" },
+    { status: "running" },
+    { result: "Second", progress: { tokens: 999 } },
+  ]);
+  expect(run.events.filter((event) => event.type === "usage")).toMatchObject([
+    { model: "m", input: 2, output: 2, cost: 2 },
+  ]);
+});
+
+test("a stop_task reply without a notification never confirms a stop", async () => {
+  const clock = new TestClock();
+  const adapter = claudeCodeAdapter({ locate: () => standIn(standInVersion), clock });
+  const run = await openSession("full-access", true, { adapter });
+  await run.session.startTurn("task-timeout", []);
+  const key = await vi.waitFor(() => {
+    const event = run.events.find((event) => event.type === "item-added");
+    if (!event) throw new Error("Waiting for a task");
+    return event.key;
+  }, wait);
+  const before = run.raw.length;
+  const stopped = run.session.stopSubagent!(key);
+  await vi.waitFor(
+    () =>
+      expect(
+        run.raw
+          .slice(before)
+          .some((line) => line.includes('"control_response"') && line.includes('"response":{}')),
+      ).toBe(true),
+    wait,
+  );
+  clock.advance(10_000);
+  await expect(stopped).resolves.toMatchObject({ outcome: "failed" });
+  run.session.interrupt();
+  expect(await ended(run)).toMatchObject({ outcome: "interrupted" });
 });
 
 test("Claude Code reports only each turn's increments and gives the rounding remainder to the largest share", async () => {

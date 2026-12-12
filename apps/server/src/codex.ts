@@ -118,6 +118,8 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
       models: true,
       compact: true,
       contextUsage: true,
+      subagents: false,
+      stopSubagent: false,
       steer: true,
       images: true,
       files: true,

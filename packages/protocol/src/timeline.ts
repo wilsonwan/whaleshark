@@ -382,6 +382,49 @@ export const requestItemSchema = z
   })
   .pipe(z.object(requestItemFields));
 
+export const subagentLimits = {
+  name: 100,
+  description: 1000,
+  lastTool: 200,
+  summary: 400,
+  result: 16_000,
+  error: 1000,
+  depth: 16,
+} as const;
+
+function displayText(max: number) {
+  return z.union([z.literal(""), boundedText(max)]);
+}
+
+export const subagentSchema = z
+  .object({
+    kind: z.literal("subagent"),
+    name: boundedText(subagentLimits.name).nullable(),
+    description: displayText(subagentLimits.description),
+    status: z.enum(["running", "done", "failed", "stopped"]),
+    progress: z
+      .object({
+        tokens: safeCount(),
+        toolUses: safeCount(),
+        lastTool: displayText(subagentLimits.lastTool).nullable(),
+        summary: displayText(subagentLimits.summary).nullable(),
+      })
+      .nullable(),
+    result: displayText(subagentLimits.result).nullable(),
+    resultCut: z.boolean(),
+    error: displayText(subagentLimits.error).optional(),
+    duration: safeCount().nullable(),
+    depth: z.int().min(1).max(subagentLimits.depth).nullable(),
+  })
+  .refine(
+    (item) =>
+      (item.status === "failed") === (item.error !== undefined) &&
+      (item.status !== "running" || (item.result === null && item.duration === null)) &&
+      (!item.resultCut || item.result !== null),
+  );
+
+export type Subagent = z.output<typeof subagentSchema>;
+
 /**
  * The item kinds: an item's content, without `id`, `seq`, `rev` and `time`. A later version adds
  * a kind, or a value such as a tool status, by growth.
@@ -405,6 +448,7 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("thinking"), text: z.string(), streaming: z.boolean() }),
   z.object({ kind: z.literal("notice"), text: boundedText(maxNoticeLength) }),
   pageItemSchema,
+  subagentSchema,
   z.object({
     kind: z.literal("tool"),
     tool: toolSchema,
