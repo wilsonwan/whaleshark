@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, renameSync } from "node:fs";
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  readFileSync,
+  renameSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, expect, vi } from "vite-plus/test";
@@ -21,6 +29,11 @@ import {
   windowsVersion,
 } from "./package-check.ts";
 import { writeServerRelease } from "./server-release.ts";
+
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
+  return { ...fs, lstatSync: vi.fn(fs.lstatSync) };
+});
 
 function folder(cleanup: (fn: () => void) => void) {
   const root = mkdtempSync(join(tmpdir(), "ws-"));
@@ -84,6 +97,35 @@ test("the exact checked installer carries the build suffix and is a nonempty reg
   expect(checkInstaller(path, 3)).toBe(3);
   expect(() => checkInstaller(path, 2)).toThrow();
   expect(() => windowsInstaller(root, "1.0.0", path)).toThrow();
+});
+
+test("the installer accepts 160 MiB and rejects one more byte", ({ onTestFinished }) => {
+  const path = join(folder(onTestFinished), "installer.exe");
+  writeFileSync(path, "installer");
+  const stat = lstatSync(path);
+  stat.size = 160 * 1024 * 1024;
+  vi.mocked(lstatSync).mockReturnValueOnce(stat);
+  expect(checkInstaller(path)).toBe(stat.size);
+  stat.size++;
+  vi.mocked(lstatSync).mockReturnValueOnce(stat);
+  expect(() => checkInstaller(path)).toThrow(/installer size/);
+});
+
+test("the helper accepts 256 MiB and rejects one more byte", async ({ onTestFinished }) => {
+  const root = folder(onTestFinished);
+  const resources = join(root, "resources");
+  mkdirSync(resources);
+  const built = join(root, helperName);
+  writeFileSync(built, "helper");
+  writeFileSync(join(resources, helperName), "helper");
+  writeFileSync(join(resources, "app.asar"), "");
+  const stat = lstatSync(built);
+  stat.size = 256 * 1024 * 1024;
+  vi.mocked(lstatSync).mockReturnValueOnce(stat);
+  await checkWindowsResources(resources, built, "1.0.0");
+  stat.size++;
+  vi.mocked(lstatSync).mockReturnValueOnce(stat);
+  await expect(checkWindowsResources(resources, built, "1.0.0")).rejects.toThrow(/helper size/);
 });
 
 test("Windows archive paths, contents and bounded manifest", () => {

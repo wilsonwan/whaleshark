@@ -168,6 +168,7 @@ async function openWindow() {
     },
     badge: (count) => !smoke && app.setBadgeCount(count),
     linux: platform.name === "linux",
+    localServer: platform.localServer,
     ...(app.isPackaged && platform.localServer && { icon }),
     log,
   });

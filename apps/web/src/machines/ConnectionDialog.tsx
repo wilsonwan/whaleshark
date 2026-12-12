@@ -1,5 +1,6 @@
 import { useId, useRef, useLayoutEffect, useState, type ReactNode } from "react";
 import { useDesktop } from "../connection/ServerSetup";
+import { focusWhenUncovered } from "../shell/overlays";
 import { Button } from "../ui/Button";
 import { Dialog, DialogClose } from "../ui/Dialog";
 import { Input } from "../ui/Input";
@@ -105,7 +106,7 @@ export function ConnectionDialog({
   const problem = formError ?? refused.form;
   const name = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
-    if (inline && !document.querySelector('[role="dialog"]')) name.current?.focus();
+    if (inline && name.current) focusWhenUncovered(name.current);
   }, [inline]);
   const form = (
     <form

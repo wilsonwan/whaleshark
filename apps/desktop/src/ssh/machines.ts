@@ -92,6 +92,7 @@ export class MachineRegistry {
     if (options.local) this.#addLink({ id: localMachine, connection: options.local, active: true });
     for (const entry of read.data.machines) this.#addEntry(entry, entry.connectAtStart);
     this.#current = this.#links.get(read.data.chosen ?? "") ?? this.#links.values().next().value;
+    if (!this.#current && read.data.chosen !== undefined) this.#persist([], undefined);
   }
 
   #addLink(link: Omit<Link, "off" | "route" | "routeNumber" | "signIn">): Link {

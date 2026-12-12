@@ -1,4 +1,4 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { readDesktop } from "../desktop/desktop";
 import { noMachine } from "../desktop/server";
@@ -65,6 +65,39 @@ test("waits for the first list, keeps the store warning and lets the person add,
   await user.click(button("Choose a machine"));
   expect(await screen.findByRole("menuitem", { name: "Add a connection…" })).toBeTruthy();
   await user.keyboard("{Escape}");
+});
+
+test("removing the last connection in Settings focuses Name when Settings closes", async () => {
+  const forge = sshSummary(forgeId, "Forge", undefined, { selection: 1, route: 1 });
+  const machines = fakeMachines([forge]);
+  machines.mocks.remove.mockImplementationOnce(async (id) => {
+    machines.set([]);
+    return { ok: true, id };
+  });
+  const desktop = readDesktop({
+    platform: "windows",
+    localServer: false,
+    server: { ...fakeServer(forge.state).server, dropUpload: vi.fn() },
+    machines: machines.part,
+  });
+  const source = chooseSource(desktop, () => {
+    throw Error("sample");
+  });
+  const { user } = renderApp({ desktop, source });
+  await screen.findByRole("button", { name: "Machine: Forge, Connecting" });
+  await user.click(button("Settings"));
+  await user.click(button("Connections"));
+  await user.click(button("Remove…"));
+  const confirm = within(await screen.findByRole("dialog", { name: "Remove Forge?" }));
+  await user.click(confirm.getByRole("button", { name: "Remove" }));
+  expect(machines.mocks.remove).toHaveBeenCalledExactlyOnceWith(forgeId);
+  const settings = await screen.findByRole("dialog", { name: "Connections" });
+  await user.click(within(settings).getByRole("button", { name: "Close" }));
+  await screen.findByRole("heading", { name: heading });
+  await waitFor(() => expect(document.activeElement).toBe(name()));
+  await user.click(button("Settings"));
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(button("Settings")));
 });
 
 test.each([true, false])("General and Connections with local server %s", async (localServer) => {

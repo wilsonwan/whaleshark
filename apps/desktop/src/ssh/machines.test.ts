@@ -1141,6 +1141,15 @@ test("a reloaded page can reuse an upload id before the old call settles", async
 
 describe("a client without a local server", () => {
   const platform = platformFor("win32");
+  test.each(["local", id(1), ""])(
+    "clears stale choice %s on disk when there are no entries",
+    (chosen) => {
+      const t = setup({ platform, entries: [], chosen });
+      expect(t.machines.chosen()).toBeNull();
+      expect(t.saved()).toEqual({ machines: [] });
+      expect(t.sockets.size).toBe(0);
+    },
+  );
   test.each([
     ["local", 1],
     ["missing", 1],
