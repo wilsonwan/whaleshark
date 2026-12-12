@@ -347,3 +347,33 @@ test("a malformed final block publishes nothing and preserves the provider failu
   expect(events).toEqual([]);
   expect(turn.end(false)).toEqual({ outcome: "failed", error: "provider" });
 });
+
+test("aborted and failed compactions never invent figures or disclose summaries", () => {
+  const { turn, events } = fixture();
+  turn.compactStart("auto");
+  turn.compactEnd("auto", undefined, true, "aborted");
+  turn.compactEnd("auto", undefined, false, "");
+  turn.compactEnd(
+    "manual",
+    {
+      tokensBefore: Number.MAX_SAFE_INTEGER,
+      estimatedTokensAfter: Number.MAX_SAFE_INTEGER + 1,
+      summary: "hidden",
+    },
+    false,
+    undefined,
+  );
+  expect(events.filter((e) => e.type === "item-changed")).toMatchObject([
+    { content: { trigger: "auto", status: "cancelled", tokensBefore: null, tokensAfter: null } },
+    { content: { trigger: "auto", status: "failed", error: "Compaction failed" } },
+    {
+      content: {
+        trigger: "manual",
+        status: "done",
+        tokensBefore: Number.MAX_SAFE_INTEGER,
+        tokensAfter: null,
+      },
+    },
+  ]);
+  expect(JSON.stringify(events)).not.toContain("hidden");
+});

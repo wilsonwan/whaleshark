@@ -1,9 +1,17 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { piFolder } from "../apps/server/src/pi-program.ts";
+import { piImageModels } from "../apps/server/src/pi-models.ts";
+import { systemSessionClock } from "../apps/server/src/timeline.ts";
+import { redPng } from "./claude-code-conversation-check.ts";
+import {
+  installedPi,
+  piFolder,
+  piSessionFolder,
+  type PiProgram,
+} from "../apps/server/src/pi-program.ts";
 import { socketPathFor } from "../apps/server/src/paths.ts";
 import {
   logsFolderName,
@@ -91,6 +99,11 @@ export function piHistory(files: string[], out: Out) {
 
 function requireResult(ok: boolean, message: string): asserts ok {
   if (!ok) throw new Error(message);
+}
+
+function repliesOk(items: TimelineItem[]) {
+  const replies = items.filter((item) => item.kind === "agent");
+  return replies.length === 1 && replies[0]!.text.trim().toLowerCase() === "ok";
 }
 
 function says(items: TimelineItem[], word: string) {
@@ -193,7 +206,7 @@ export async function exercisePi(root: string, connect: () => Promise<Connection
   out(`Pi ${pi.version} ready with full access enforced by the agent`);
   const run = turns(first, id, out);
   const reply = "Reply with the single word ok.";
-  await run.check("reply", reply, (items) => says(items, "ok"));
+  await run.check("reply", reply, (items) => repliesOk(items));
   await run.check(
     "command",
     "Run `cat notes.txt` in this folder, then reply with its first word.",
@@ -234,13 +247,174 @@ export async function exercisePi(root: string, connect: () => Promise<Connection
   await turns(second, other, out).check(
     "untrusted context",
     reply,
-    (items) => says(items, "ok") && !says(items, marker),
+    (items) => repliesOk(items) && !says(items, marker),
   );
   requireResult(!(await fileExists(store)), "The project session folder was used");
   out("Passed untrusted session storage");
 }
 
-export async function runPiCheck() {
+async function history(store: string) {
+  try {
+    return (await readdir(store, { recursive: true })).sort();
+  } catch (error) {
+    if (isFields(error) && error.code === "ENOENT") return [];
+    throw error;
+  }
+}
+
+export async function exercisePiConversation(
+  root: string,
+  { client, view }: Connection,
+  out: Out,
+  { program, env, store }: { program: PiProgram; env: Record<string, string>; store: string },
+) {
+  const { agents } = await client.call("agents.list", {});
+  const pi = agents.find((a) => a.id === "pi");
+  requireResult(
+    pi?.state === "ready",
+    `Skipped the conversation check. Pi is ${pi?.state ?? "missing"}.`,
+  );
+  const before = await history(store);
+  const settingsFile = join(piFolder(env), "settings.json");
+  const settings = await fingerprint(settingsFile);
+  const { models } = await client.call("agents.models", { agent: "pi" });
+  const [first, second] = models;
+  requireResult(!!first, "Pi listed no models.");
+  const images = await piImageModels(
+    program,
+    { env, signal: AbortSignal.timeout(30000) },
+    systemSessionClock,
+  );
+  requireResult(
+    JSON.stringify(before) === JSON.stringify(await history(store)),
+    "Listing changed the Pi session store.",
+  );
+  requireResult(
+    settings !== undefined && settings === (await fingerprint(settingsFile)),
+    "Listing changed Pi settings.",
+  );
+  out(`Listed ${models.length} models without changing history or settings`);
+  const path = join(root, "conversation");
+  await mkdir(path);
+  const { project } = await client.call("projects.add", { path });
+  await client.call("projects.setTrust", { project: project.id, trust: "trusted" });
+  const session = await openSession(client, view, project.id, "full-access", defaultTiming, "pi", {
+    model: first.id,
+    thinkingLevel: first.thinkingLevels[0]?.id,
+  });
+  const tools = turnTools(client, view, session, defaultTiming, undefined);
+  async function answer(text: string) {
+    const result = await tools.observed("model", text);
+    requireResult(
+      "items" in result && result.state === "done" && repliesOk(result.items),
+      "Pi did not reply ok.",
+    );
+    for (const item of result.items)
+      if (item.kind === "agent") out(`Reply model ${item.model ?? "unknown"}`);
+  }
+  const reply = "Reply with the single word ok.";
+  await answer(reply);
+  if (second) {
+    await client.call("sessions.setModel", { session, model: second.id, thinkingLevel: null });
+    await answer(reply);
+  } else out("Switch unavailable. Pi listed only one model.");
+
+  async function steer(prompt: string, text: string, stop: boolean) {
+    const { since, seq } = await tools.begin("steer", prompt);
+    const done = tools.settledAfter(seq);
+    await view.waitFor(
+      "the first tool",
+      defaultTiming.turnMs,
+      () => done() || view.itemsAfter(since).some((i) => i.kind === "tool"),
+    );
+    requireResult(!done(), "Pi ended before the steer.");
+    await client.call("sessions.send", { session, text, delivery: "steer" });
+    if (stop) await client.call("sessions.stop", { session });
+    await view.waitFor("settlement", defaultTiming.turnMs, done);
+    const items = view.itemsAfter(since);
+    const users = items.filter((i) => i.kind === "user");
+    if (!stop) {
+      const index = items.findIndex((i) => i.kind === "user" && i.text === text);
+      requireResult(
+        view.state === "done" &&
+          users.length === 2 &&
+          index > 0 &&
+          items.slice(0, index).some((i) => i.kind === "tool") &&
+          items.slice(index + 1).some((i) => i.kind === "tool") &&
+          says(items, "blue"),
+        "Pi did not take the steer between tools.",
+      );
+      out("Passed steering between tools");
+      return;
+    }
+    const { entries } = await client.call("sessions.queue", { session });
+    const [entry] = entries;
+    requireResult(
+      view.state === "stopped" &&
+        users.length === 1 &&
+        entries.length === 1 &&
+        entry?.kind === "follow-up" &&
+        entry.text === text,
+      "Stopping did not return exactly one follow-up.",
+    );
+    await client.call("sessions.unqueue", { session, entry: entry.id });
+    out("Passed stop with an untaken steer");
+  }
+  await steer(
+    "Perform three separate shell commands, one at a time. Run sleep 3, then pwd, then ls. Reply briefly.",
+    "Also reply with the word blue.",
+    false,
+  );
+  await steer(
+    "Wait for the shell command sleep 8 to finish and then reply ok.",
+    "Also reply with the word orange.",
+    true,
+  );
+  const { since, seq } = await tools.begun("compact", () =>
+    client.call("sessions.compact", { session }),
+  );
+  await view.waitFor("compaction", defaultTiming.turnMs, tools.settledAfter(seq));
+  const compactions = view.itemsAfter(since).filter((i) => i.kind === "compaction");
+  const item = compactions[0];
+  requireResult(
+    view.state === "done" &&
+      compactions.length === 1 &&
+      item?.kind === "compaction" &&
+      item.status === "done" &&
+      item.trigger === "manual" &&
+      item.tokensBefore !== null &&
+      item.tokensAfter !== null,
+    "Manual compaction failed.",
+  );
+  out(`Compacted ${item.tokensBefore} to ${item.tokensAfter} tokens`);
+  await answer("Answer with just ok.");
+  const context = view.session?.data.context;
+  requireResult(!!context, "Pi reported no context.");
+  out(`Context ${context.used} of ${context.limit}`);
+  const { known, commands } = await client.call("sessions.commands", { session });
+  requireResult(known, "No command list.");
+  out("Commands " + (commands.map((c) => c.name).join(", ") || "none"));
+  const image = models.find((m) => images.has(m.id));
+  if (!image) return out("Attachments unavailable. No image model.");
+  await client.call("sessions.setModel", { session, model: image.id, thinkingLevel: null });
+  const png = await client.upload({ name: "colour.png", bytes: redPng() });
+  const file = await client.upload({ name: "word.txt", bytes: Buffer.from("oyster shell\n") });
+  const result = await tools.observed(
+    "attachments",
+    "Identify the image colour and the first word of the attached file. Reply with both words.",
+    [png.attachment.id, file.attachment.id],
+  );
+  requireResult(
+    "items" in result &&
+      result.state === "done" &&
+      says(result.items, "red") &&
+      says(result.items, "oyster"),
+    "Pi did not identify both attachments.",
+  );
+  out("Passed image and file");
+}
+
+export async function runPiCheck(conversation = false) {
   const out: Out = (text) => console.log(text);
   const folder = piFolder(process.env as Record<string, string>);
   const before = await piHashes(folder);
@@ -279,7 +453,16 @@ export async function runPiCheck() {
     return { client: connection.client, view };
   }
   try {
-    await exercisePi(root, connect, out);
+    if (conversation) {
+      const env = process.env as Record<string, string>;
+      const program = installedPi(env);
+      requireResult(!!program, "Pi is missing. Skipped the conversation check.");
+      await exercisePiConversation(root, await connect(), out, {
+        program,
+        env,
+        store: piSessionFolder(env),
+      });
+    } else await exercisePi(root, connect, out);
     await stop();
     passed = true;
   } catch (error) {

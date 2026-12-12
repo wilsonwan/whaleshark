@@ -1,4 +1,12 @@
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readFileSync,
+  mkdtempSync,
+  mkdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
@@ -219,3 +227,34 @@ test("the first kill at the EOF deadline targets the entire Pi group", async () 
     await session.close();
   }
 }, 12000);
+
+test("aborting a listing removes the working folder and ends the child", async () => {
+  const controller = new AbortController();
+  const pi = piAdapter(() => piStandIn("hang-listing"));
+  const listing = pi.listModels({ env: { HOME: home }, signal: controller.signal });
+  try {
+    const trace = await vi.waitFor(
+      () =>
+        JSON.parse(readFileSync(join(home, "pi-listings"), "utf8")) as {
+          folder: string;
+          pid: number;
+        },
+      { timeout: 5000 },
+    );
+    expect(existsSync(trace.folder)).toBe(true);
+    controller.abort();
+    await expect(listing).rejects.toThrow();
+    expect(existsSync(trace.folder)).toBe(false);
+    expect(() => process.kill(trace.pid, 0)).toThrow();
+  } finally {
+    controller.abort();
+    await listing.catch(() => {});
+  }
+});
+
+test("Pi never receives an option in place of a model or level", () => {
+  const open = { trusted: true, reference: undefined, env: { HOME: home } };
+  expect(() => piArguments({ ...open, model: "-option/name" })).toThrow();
+  expect(() => piArguments({ ...open, model: "ok/name", thinkingLevel: "-option" })).toThrow();
+  expect(() => piArguments({ ...open, thinkingLevel: "x".repeat(33) })).toThrow();
+});

@@ -1,3 +1,4 @@
+import { listPiModels, piDefaults } from "./pi-models.ts";
 import type { AgentAdapter, AdapterOpenOptions, AdapterSession } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { killGraceMs, killProcessGroup, startAgentProcess } from "./agent-process.ts";
@@ -23,15 +24,19 @@ export function piAdapter(
     },
     permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],
     capabilities: {
-      models: false,
-      compact: false,
-      contextUsage: false,
-      steer: false,
-      images: false,
-      files: false,
-      commands: false,
+      models: true,
+      compact: true,
+      contextUsage: true,
+      steer: true,
+      images: true,
+      files: true,
+      commands: true,
     },
-    listModels: async () => [],
+    async listModels(options) {
+      const program = locate(options.env);
+      if (!program) throw new Error("Pi is not installed.");
+      return listPiModels(program, options, clock);
+    },
     check: (options) => checkPi(locate(options.env), options, clock),
     async open(open) {
       const checked = await piVersion(locate(open.env), open.env, clock);
@@ -74,7 +79,14 @@ async function startPi(
     },
   });
   let closing: Promise<void> | undefined;
-  const conversation = new PiConversation(open, process.stdin, clock, () => void close());
+  const controller = new AbortController();
+  const conversation = new PiConversation(
+    open,
+    process.stdin,
+    clock,
+    () => void close(),
+    (model) => piDefaults(program, { env: open.env, signal: controller.signal }, clock, model),
+  );
 
   function close() {
     closing ??= shutdown();
@@ -82,6 +94,7 @@ async function startPi(
   }
 
   async function shutdown() {
+    controller.abort();
     conversation.close();
     process.stdin.end();
     const timer = setTimeout(() => {
@@ -93,16 +106,13 @@ async function startPi(
   }
 
   return {
-    startTurn: (text) => conversation.start(text),
+    startTurn: (text, attachments) => conversation.start(text, attachments),
     interrupt: () => conversation.interrupt(),
-    steer() {},
+    steer: (key, text, attachments) => conversation.steer(key, text, attachments),
     answer() {},
-    compact() {},
+    compact: () => conversation.compact(),
     setMode: async () => ({ outcome: "switched" }),
-    setModel: async () => ({
-      outcome: "refused",
-      text: "Pi does not switch its model through Whaleshark yet.",
-    }),
+    setModel: (model, level) => conversation.setModel(model, level),
     close,
   };
 }
