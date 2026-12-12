@@ -4,6 +4,7 @@ import {
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
+  useReducer,
   useRef,
   useState,
   type Ref,
@@ -53,19 +54,16 @@ function useFeed(session: string) {
   return { view, said, loadOlder };
 }
 
-/**
-  The time now, taken again when the local day changes, so a time from today reads as the clock
-  and one from yesterday as a date, however long the view stays open.
-*/
-function useNow() {
-  const [now, setNow] = useState(() => Date.now());
+function useToday() {
+  const today = new Date().setHours(0, 0, 0, 0);
+  const [, refresh] = useReducer((tick: number) => tick + 1, 0);
   useEffect(() => {
-    const date = new Date(now);
-    const midnight = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1).getTime();
-    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, midnight - Date.now()));
+    const tomorrow = new Date(today);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const timer = setTimeout(refresh, Math.max(0, tomorrow.getTime() - Date.now()));
     return () => clearTimeout(timer);
-  }, [now]);
-  return now;
+  }, [today]);
+  return today;
 }
 
 /**
@@ -98,8 +96,8 @@ export interface TimelineHandle {
 export function Timeline({ session, handle }: { session: Session; handle?: Ref<TimelineHandle> }) {
   const { view, said, loadOlder } = useFeed(session.id);
   const { items, loaded } = view.timeline;
-  const now = useNow();
-  const working = session.state === "working";
+  const now = useToday();
+  const working = session.state === "working" || session.hold !== null;
   const empty = loaded && items.length === 0 && !view.loadingOlder;
 
   const scroller = useRef<HTMLElement>(null);
@@ -332,6 +330,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
     [follow],
   );
 
+  const indicator = working ? <WorkingIndicator hold={session.hold} now={now} /> : null;
   const dot = newestAtStop !== null && newest > newestAtStop;
 
   return (
@@ -348,7 +347,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
             className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center"
           >
             <p className="text-muted">No messages yet</p>
-            {working ? <WorkingIndicator /> : null}
+            {indicator}
           </div>
         ) : (
           <div
@@ -376,7 +375,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
                 ))}
               </ScrollRootContext.Provider>
             </KeepInPlaceContext.Provider>
-            {working ? <WorkingIndicator /> : null}
+            {indicator}
           </div>
         )}
       </section>

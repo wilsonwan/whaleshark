@@ -41,7 +41,7 @@ internal val itemExamples
     get() = ExportedExamples.root.objects("items")
 
 class SessionExamplesTest {
-    private val deferred = setOf("compaction", "page", "secret", "subagent")
+    private val deferred = setOf("compaction", "secret", "subagent")
 
     @Test
     fun noticesCountUnicodeCodePoints() {
@@ -64,6 +64,7 @@ class SessionExamplesTest {
         assertEquals(raw.str("id"), later, item.content == ItemContent.Unknown)
         when (val c = item.content) {
             ItemContent.Unknown -> Unit
+            is ItemContent.Page -> compareFields(raw, c)
             is ItemContent.Notice -> assertEquals(ItemContent.Notice(raw.str("text")), c)
             is ItemContent.User -> {
                 assertEquals("user", kind)
@@ -163,6 +164,8 @@ class SessionExamplesTest {
         fun mode() = PermissionMode.entries.single { it.wire == p.str("mode") }
         return when (name) {
             "agents.list" -> listAgents()
+            "pages.list" -> listPages(session())
+            "pages.read" -> readPage(session(), p.str("page"))
             "sessions.start" ->
                 if ("model" in p || "worktree" in p) null
                 else
@@ -217,6 +220,8 @@ class SessionExamplesTest {
         val expected =
             setOf(
                 "agents.list",
+                "pages.list",
+                "pages.read",
                 "sessions.start",
                 "sessions.send",
                 "sessions.answer",
@@ -251,7 +256,12 @@ class SessionExamplesTest {
                         assertEquals(raw.flag("older"), result.older)
                     }
                     is StartedSession -> compareFields(raw["session"], result)
+                    is PageRead -> compareFields(raw, result)
                     is List<*> -> {
+                        if (method == SessionMethods.pages) {
+                            compareFields(raw["pages"], result)
+                            continue
+                        }
                         val agents = raw.getValue("agents").jsonArray
                         assertEquals(agents.size, result.size)
                         result.forEachIndexed { i, entry ->
@@ -276,7 +286,14 @@ class SessionExamplesTest {
     fun badResultsAndEventsEndOnlyTheirOwnConnection() = runTest {
         val other = FakeServer().apply { accept() }
         for (method in
-            listOf("timeline.fetch", "timeline.subscribe", "sessions.start", "agents.list")) {
+            listOf(
+                "timeline.fetch",
+                "timeline.subscribe",
+                "sessions.start",
+                "agents.list",
+                "pages.list",
+                "pages.read",
+            )) {
             val server = FakeServer().apply { accept() }
             val call =
                 async(start = CoroutineStart.UNDISPATCHED) {
