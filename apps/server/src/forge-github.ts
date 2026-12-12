@@ -1,4 +1,14 @@
-import { boundedText, errorCode, isBranchName } from "@whaleshark/protocol";
+import { ForgeCache } from "./forge-cache.ts";
+import { GitHubReads } from "./forge-github-reads.ts";
+import {
+  address,
+  loginSchema,
+  pullRequest,
+  record,
+  text,
+  unreadable,
+} from "./forge-github-fields.ts";
+import { errorCode, isBranchName } from "@whaleshark/protocol";
 import type {
   Account,
   Check,
@@ -29,69 +39,6 @@ function pathOf({ host, owner, name }: ForgeRepository) {
     throw new MethodError(errorCode.invalidParams, "This is not a GitHub repository.");
   }
   return `repos/${owner}/${name}`;
-}
-
-function unreadable() {
-  return new MethodError(
-    errorCode.forgeFailed,
-    "GitHub gave a pull request the server cannot read.",
-  );
-}
-
-function record(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw unreadable();
-  return value as Record<string, unknown>;
-}
-
-function text(value: unknown, limit: number, bytes = false) {
-  if (typeof value !== "string") throw unreadable();
-  let result = "";
-  let size = 0;
-  for (const point of redact(value.replace(/\p{Cc}/gu, ""))) {
-    size += bytes ? Buffer.byteLength(point) : 1;
-    if (size > limit) break;
-    result += point;
-  }
-  return result;
-}
-
-function address(value: unknown) {
-  if (
-    typeof value !== "string" ||
-    value.length > 4000 ||
-    !/^https:\/\/[^/]/.test(value) ||
-    /[\s\\\p{Cc}]/u.test(value) ||
-    Array.from(value).length > 2000 ||
-    redact(value) !== value
-  )
-    return null;
-  const url = URL.parse(value);
-  return url && !url.username && !url.password ? value : null;
-}
-
-function pullRequest(value: unknown): Omit<PullRequest, "checks"> {
-  const { number, state, draft, merged_at, head, base, title, html_url } = record(value);
-  const { sha, ref } = record(head);
-  if (
-    typeof number !== "number" ||
-    !Number.isSafeInteger(number) ||
-    number < 1 ||
-    (state !== "open" && state !== "closed") ||
-    typeof draft !== "boolean" ||
-    (merged_at !== null && typeof merged_at !== "string") ||
-    typeof sha !== "string" ||
-    !/^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$/.test(sha)
-  )
-    throw unreadable();
-  return {
-    number,
-    state: state === "open" ? (draft ? "draft" : "open") : merged_at ? "merged" : "closed",
-    url: address(html_url),
-    title: text(title, 300),
-    head: text(ref, 255, true),
-    base: text(record(base).ref, 255, true),
-    headCommit: sha,
-  };
 }
 
 function checkRun(value: unknown): Check {
@@ -138,10 +85,6 @@ function checkPage(json: unknown, runs: boolean, page: number) {
   };
 }
 
-const loginSchema = boundedText(39).refine(
-  (login) => !/\p{Cc}/u.test(login) && redact(login) === login,
-);
-
 function account(json: unknown): Account {
   const login = loginSchema.safeParse(record(json).login);
   if (!login.success) {
@@ -156,14 +99,24 @@ function checkBranch(branch: string) {
   }
 }
 
-export class GitHub implements Forge {
+export class GitHub extends GitHubReads implements Forge {
+  readonly cache: ForgeCache;
   readonly id = "github";
-  #runner: GhRunner;
+
   #clock: GhOptions["clock"];
   #account = new MinuteCache<Account>();
 
   constructor(options: GhOptions) {
-    this.#runner = new GhRunner(options);
+    super(
+      new GhRunner({
+        ...options,
+        onSignedOut: () => {
+          this.#account.clear();
+          this.cache.signedInAs();
+        },
+      }),
+    );
+    this.cache = new ForgeCache(options.clock);
     this.#clock = options.clock;
   }
 
@@ -178,19 +131,20 @@ export class GitHub implements Forge {
   }
 
   account(request: ForgeRequest, refresh = false): Promise<Account> {
-    return this.#runner.withinDeadline(request, (signal) =>
+    return this.runner.withinDeadline(request, (signal) =>
       this.#account.get(
         this.#clock,
         signal,
         (shared) => this.#readAccount({ ...request, signal: shared }),
         refresh,
+        (value) => this.cache.signedInAs(value.state === "signed-in" ? value.login : undefined),
       ),
     );
   }
 
   async #readAccount(request: ForgeRequest): Promise<Account> {
     try {
-      return await this.#runner.api(request, "account", "user", account);
+      return await this.runner.api(request, "account", "user", account);
     } catch (error) {
       if (error instanceof MethodError) {
         if (error.code === errorCode.forgeUnavailable)
@@ -203,7 +157,7 @@ export class GitHub implements Forge {
   }
 
   defaultBranch(repository: ForgeRepository, request: ForgeRequest) {
-    return this.#runner.api(request, "defaultBranch", pathOf(repository), (json) => {
+    return this.runner.api(request, "defaultBranch", pathOf(repository), (json) => {
       const branch = record(json).default_branch;
       if (
         typeof branch !== "string" ||
@@ -225,7 +179,7 @@ export class GitHub implements Forge {
     if (!Number.isSafeInteger(number) || number < 1)
       throw new MethodError(errorCode.invalidParams, "Use a positive pull request number.");
     const path = pathOf(repository);
-    const pull = await this.#runner.api(
+    const pull = await this.runner.api(
       request,
       "readPullRequest",
       `${path}/pulls/${number}`,
@@ -254,7 +208,7 @@ export class GitHub implements Forge {
         per_page: String(remaining),
       });
       if (base !== undefined) query.set("base", base);
-      const match = await this.#runner.api(
+      const match = await this.runner.api(
         request,
         "findPullRequest",
         `${path}/pulls?${query}`,
@@ -302,7 +256,7 @@ export class GitHub implements Forge {
     const path = pathOf(repository);
     let pull;
     try {
-      pull = await this.#runner.api(request, "createPullRequest", `${path}/pulls`, pullRequest, {
+      pull = await this.runner.api(request, "createPullRequest", `${path}/pulls`, pullRequest, {
         head,
         base,
         title,
@@ -316,7 +270,16 @@ export class GitHub implements Forge {
       }
       throw error;
     }
+    this.cache.invalidate(repository);
     return { ...(await this.#withChecks(request, path, pull)), existing: false };
+  }
+
+  protected async fullChecks(
+    repository: ForgeRepository,
+    request: ForgeRequest,
+    pull: Omit<PullRequest, "checks">,
+  ) {
+    return (await this.#withChecks(request, pathOf(repository), pull)).checks;
   }
 
   async #withChecks(
@@ -333,7 +296,7 @@ export class GitHub implements Forge {
       const runs = operation === "checks";
       const endpoint = `${path}/commits/${pull.headCommit}/${runs ? "check-runs" : "status"}`;
       for (let page = 1; ; page++) {
-        const { checks, more } = await this.#runner.api(
+        const { checks, more } = await this.runner.api(
           request,
           operation,
           `${endpoint}?per_page=100&page=${page}`,

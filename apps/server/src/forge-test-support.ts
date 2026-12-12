@@ -31,6 +31,8 @@ export const removed = [
 ];
 
 interface Answer {
+  status?: number;
+  headers?: Record<string, string>;
   json?: unknown;
   stdout?: string;
   stderr?: string;
@@ -58,7 +60,21 @@ const fixed = Object.fromEntries(${JSON.stringify(Object.keys(fixed))}.map(key =
 const call = {pid: process.pid, args, input, names: Object.keys(process.env), fixed};
 fs.appendFileSync(root + "/calls",JSON.stringify(call)+"\\n");
 const script = JSON.parse(fs.readFileSync(root + "/answers","utf8"));
-const answer = version ? script.version : script.answers[args[1]] ?? script.fallback;
+const operation = args[1] === "graphql" ? /\\bquery\\s+(\\w+)/.exec(JSON.parse(input).query)?.[1] : undefined;
+const key = operation ?? args[1];
+let answer = version ? script.version : script.answers[key] ?? script.answers[args[1]] ?? script.fallback;
+if (Array.isArray(answer)) {
+  const prefix = root + "/page-" + script.generation + "-" + encodeURIComponent(key) + "-";
+  answer = answer.find((_, index) => {
+    try {
+      fs.writeFileSync(prefix + index, "", { flag: "wx" });
+      return true;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      return false;
+    }
+  });
+}
 if (!answer) throw Error("Unexpected call");
 function reply() {
   if (answer.child) {
@@ -68,6 +84,11 @@ function reply() {
   }
   let output = answer.stdout ?? JSON.stringify(answer.json);
   if (answer.bytes) output = output.padEnd(answer.bytes);
+  if (answer.status || answer.headers) {
+    const lines = ["HTTP/2.0 " + (answer.status ?? 200)];
+    for (const [name, value] of Object.entries(answer.headers ?? {})) lines.push(name + ": " + value);
+    process.stdout.write(lines.join("\\r\\n") + "\\r\\n\\r\\n");
+  }
   if (output) process.stdout.write(output);
   if (answer.stderr) process.stderr.write(answer.stderr.replaceAll("<token>",process.env.GH_TOKEN));
   process.exitCode = answer.code ?? 0;
@@ -110,11 +131,16 @@ export function standIn(root: string, installed = true) {
     signal,
     startedAt: clock.now(),
   });
+  let generation = 0;
   const answer = (
     fallback: Answer,
-    answers: Record<string, Answer> = {},
+    answers: Record<string, Answer | Answer[]> = {},
     version: Answer = { stdout: "gh version 2.45.0" },
-  ) => writeFileSync(join(config, "answers"), JSON.stringify({ fallback, answers, version }));
+  ) =>
+    writeFileSync(
+      join(config, "answers"),
+      JSON.stringify({ fallback, answers, version, generation: ++generation }),
+    );
   const file = join(config, "calls");
   const calls = (): Call[] =>
     existsSync(file)
