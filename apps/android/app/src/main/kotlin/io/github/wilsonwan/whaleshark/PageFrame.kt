@@ -126,7 +126,12 @@ private class PageClient(
         request: WebResourceRequest,
     ): WebResourceResponse? {
         if (request.url.scheme.equals("data", ignoreCase = true)) return null
-        if (request.isForMainFrame && request.url.toString() == address) {
+        if (
+            request.isForMainFrame &&
+                request.method == "GET" &&
+                !request.isRedirect &&
+                request.url.toString() == address
+        ) {
             val body = pending.getAndSet(null)
             if (body != null && current())
                 return WebResourceResponse(

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.PackageInfo
 import android.net.Uri
 import android.os.Message
+import android.view.View
 import android.webkit.*
 import java.security.Principal
 import java.security.PrivateKey
@@ -23,17 +24,21 @@ import org.robolectric.shadows.ShadowWebView
 internal fun provider(version: String? = "152.0.1234.5") =
     ShadowWebView.setCurrentWebViewPackage(PackageInfo().apply { versionName = version })
 
-internal class Resource(private val address: String, private val main: Boolean = true) :
-    WebResourceRequest {
+internal class Resource(
+    private val address: String,
+    private val main: Boolean = true,
+    private val verb: String = "GET",
+    private val redirect: Boolean = false,
+) : WebResourceRequest {
     override fun getUrl(): Uri = Uri.parse(address)
 
     override fun isForMainFrame() = main
 
-    override fun isRedirect() = false
+    override fun isRedirect() = redirect
 
     override fun hasGesture() = true
 
-    override fun getMethod() = "GET"
+    override fun getMethod() = verb
 
     override fun getRequestHeaders() = emptyMap<String, String>()
 }
@@ -87,7 +92,8 @@ internal class AuthCalls {
     }
 }
 
-private class RecordingView(context: Context) : WebView(context) {
+private class RecordingView(context: Context, private val atLoad: (RecordingView) -> Unit) :
+    WebView(context) {
     private val options =
         object : RoboWebSettings() {
                 var safe = true
@@ -113,6 +119,11 @@ private class RecordingView(context: Context) : WebView(context) {
                 builtInZoomControls = false
                 displayZoomControls = true
             }
+
+    override fun loadUrl(url: String) {
+        atLoad(this)
+        super.loadUrl(url)
+    }
 
     override fun getSettings(): RoboWebSettings = options
 
@@ -164,8 +175,12 @@ class PageFrameTest {
     }
 
     @Test
-    fun eachSettingOverridesAnUnsafeDefault() {
-        val view = load(::RecordingView) as RecordingView
+    fun settingsAndClientsAreInPlaceBeforeLoading() {
+        val view = load { RecordingView(it, ::checkSettings) }!!
+        assertNotNull(shadowOf(view).lastLoadedUrl)
+    }
+
+    private fun checkSettings(view: RecordingView) {
         with(view.settings) {
             assertFalse(javaScriptEnabled)
             assertTrue(blockNetworkLoads)
@@ -184,7 +199,10 @@ class PageFrameTest {
         }
         assertFalse(view.isSaveEnabled)
         assertFalse(view.isSaveFromParentEnabled)
+        assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS, view.importantForAutofill)
         assertEquals(view to false, CookieCalls.setting)
+        assertNotNull(shadowOf(view).webViewClient)
+        assertNotNull(shadowOf(view).webChromeClient)
         shadowOf(view).downloadListener.onDownloadStart("https://example.invalid", "", "", "", 1)
     }
 
@@ -199,12 +217,22 @@ class PageFrameTest {
             assertEquals(-1, response.data.read())
         }
         forbidden(view.request(url, false))
+        val client = shadowOf(view).webViewClient
+        forbidden(client.shouldInterceptRequest(view, Resource(url, verb = "POST")))
+        forbidden(client.shouldInterceptRequest(view, Resource(url, redirect = true)))
         for (address in
             listOf(
                 "https://page.invalid/other",
                 "https://else.invalid",
                 "http://else.invalid",
                 "ws://else.invalid",
+                "wss://else.invalid",
+                "intent://else.invalid#Intent;end",
+                "javascript:void(0)",
+                "blob:https://else.invalid/id",
+                "custom:example",
+                "file:///android_asset/a",
+                "file:///android_res/raw/a",
                 "file:///tmp/a",
                 "content://x/a",
             )) {
