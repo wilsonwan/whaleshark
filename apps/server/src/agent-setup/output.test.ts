@@ -66,3 +66,29 @@ test("a dropped tab still terminates a link, even in a separate read", () => {
   expect(latest()).toBe("https://example.org/auth");
   expect(output.text).not.toContain("\t");
 });
+
+test("replacements work across reads and split CRLF retains the preceding line", () => {
+  let live = "";
+  const replacements: (true | undefined)[] = [];
+  const output = new SetupOutput(false, (text, _link, replace) => {
+    replacements.push(replace);
+    if (replace) live = live.slice(0, live.lastIndexOf("\n") + 1);
+    live += text;
+  });
+  for (const chunk of ["begin\r", "\nold", "\r", "new\r", "\n10%", "\r20%", "\r30%\n"]) {
+    output.push(chunk);
+    expect(live).toBe(output.text);
+  }
+  expect(live).toBe("begin\nnew\n30%\n");
+  expect(replacements).toEqual([undefined, undefined, true, undefined, true, true]);
+  output.push("old\rnew");
+  expect(replacements.at(-1)).toBeUndefined();
+});
+
+test.each(['"', "'", "<", ">", "\r"])("a link ends at %j even when replaced", (end) => {
+  const { output, latest } = stream();
+  output.push('visit "https://example.org/b' + end);
+  expect(latest()).toBe("https://example.org/b");
+  output.push("progress ");
+  expect(latest()).toBe("https://example.org/b");
+});

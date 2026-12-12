@@ -1,18 +1,28 @@
-import { basename } from "node:path";
+import { basename, isAbsolute } from "node:path";
 import {
   agentSetupSchema,
   errorCode,
+  maxAgentTextLength,
   setupCommandSchema,
   type ParsedParams,
 } from "@whaleshark/protocol";
 import type { AgentAdapter } from "../adapter.ts";
 import type { AgentEnvironment } from "../agent-environment.ts";
+import { cutString } from "../item-size.ts";
 import { MethodError } from "../method-error.ts";
 
 type Setup = NonNullable<AgentAdapter["setup"]>;
 type Program = { command: string; args: readonly string[] };
 
 const placeholder = "{provider}";
+
+export function setupMessage(name: string, before: string, after: string) {
+  return before + cutString(name, maxAgentTextLength - before.length - after.length) + after;
+}
+
+function usable(program: Program, args: readonly string[]) {
+  return isAbsolute(program.command) && args.indexOf(placeholder) === args.lastIndexOf(placeholder);
+}
 
 function display(program: Program, args: readonly string[]) {
   return [basename(program.command), ...program.args, ...args].join(" ");
@@ -24,7 +34,7 @@ export function setupOffer(setup: Setup, env: AgentEnvironment) {
   return agentSetupSchema.parse({
     install: install ?? null,
     signIn:
-      signIn && program
+      signIn && program && usable(program, signIn.args)
         ? {
             command: display(
               program,
@@ -68,9 +78,14 @@ export function setupProgram(
     return { command: "bash", args: ["-c", install.command] };
   if (!signIn) throw unsupported(action);
   const program = signIn.program(env);
-  if (!program) throw new MethodError(errorCode.agentUnavailable, `Install ${adapter.name} first.`);
+  if (!program)
+    throw new MethodError(
+      errorCode.agentUnavailable,
+      setupMessage(adapter.name, "Install ", " first."),
+    );
   const args = signIn.args.map((arg) => (arg === placeholder ? provider! : arg));
   if (
+    !usable(program, signIn.args) ||
     !setupCommandSchema.safeParse(display(program, signIn.args)).success ||
     !setupCommandSchema.safeParse(display(program, args)).success
   )

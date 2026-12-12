@@ -687,6 +687,7 @@ const setupRuns = {
 const setupChanged = [{ run: setupRun }, { run: finishedSetup }];
 const setupOutput = [
   { run: setupId, text: "Installing…" },
+  { run: setupId, text: "Installed.\n", replace: true },
   {
     run: "d3318434-ed0d-488d-a23a-b56c42e7e03a",
     text: "https://example.org/login\n",

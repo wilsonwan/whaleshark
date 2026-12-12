@@ -23,9 +23,11 @@ class Tail {
   }
 
   replaceLine() {
+    if (!this.#line) return false;
     this.#end = (this.#end + this.#bytes.length - this.#line) % this.#bytes.length;
     this.#size -= this.#line;
     this.#line = 0;
+    return true;
   }
 
   read() {
@@ -47,7 +49,7 @@ class Addresses {
   #length = 0;
 
   read(char: string) {
-    if (/\s/u.test(char)) {
+    if (/[\s"'<>]/u.test(char)) {
       if (this.#candidate && setupLinkSchema.safeParse(this.#candidate).success)
         this.latest = this.#candidate;
       this.reset();
@@ -76,9 +78,9 @@ export class SetupOutput {
   #addresses?: Addresses;
   #escape?: Escape;
   #cr = false;
-  #emit: (text: string, link?: string) => void;
+  #emit: (text: string, link?: string, replace?: true) => void;
 
-  constructor(signIn: boolean, emit: (text: string, link?: string) => void) {
+  constructor(signIn: boolean, emit: (text: string, link?: string, replace?: true) => void) {
     if (signIn) this.#addresses = new Addresses();
     this.#emit = emit;
   }
@@ -92,12 +94,14 @@ export class SetupOutput {
     let bytes = 0;
     let line = 0;
     let lineBytes = 0;
+    let replace: true | undefined;
     let sentLink = this.#addresses?.latest;
     const flush = () => {
-      if (!text && sentLink === this.#addresses?.latest) return;
+      if (!replace && !text && sentLink === this.#addresses?.latest) return;
       this.#tail.add(text);
       sentLink = this.#addresses?.latest;
-      this.#emit(text, sentLink);
+      this.#emit(text, sentLink, replace);
+      replace = undefined;
       text = "";
       bytes = line = lineBytes = 0;
     };
@@ -107,13 +111,15 @@ export class SetupOutput {
         continue;
       }
       if (this.#cr && char !== "\n") {
-        if (line === 0) this.#tail.replaceLine();
+        if (line === 0 && this.#tail.replaceLine()) replace = true;
         text = text.slice(0, line);
         bytes = lineBytes;
-        this.#addresses?.reset();
       }
       this.#cr = char === "\r";
-      if (this.#cr) continue;
+      if (this.#cr) {
+        this.#addresses?.read(char);
+        continue;
+      }
       const length = Buffer.byteLength(char);
       if (bytes + length > maxSetupOutputBytes) flush();
       this.#addresses?.read(char);

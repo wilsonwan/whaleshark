@@ -166,3 +166,50 @@ test.each([false, true])(
     });
   },
 );
+
+test.each([
+  ["", ["login"]],
+  ["bin/agent", ["login"]],
+  ["/bin/agent", ["{provider}", "{provider}"]],
+] as const)(
+  "only absolute programs and one provider slot can be offered and run (%s)",
+  (command, args) => {
+    const setup = { signIn: { program: () => ({ command, args: [] }), args } };
+    expect(setupOffer(setup, {}).signIn).toBeNull();
+    expect(() =>
+      setupProgram(
+        { ...setupAdapter, setup },
+        {
+          agent: "a",
+          action: "signIn",
+          ...(args.length === 2 && { provider: "test" }),
+        },
+        {},
+      ),
+    ).toThrow(/cannot sign in/);
+  },
+);
+
+test("each installer and its documentation match the vendor page", () => {
+  expect(
+    agents.map(({ id, setup }) => [id, setup?.install?.command, setup?.install?.docs]),
+  ).toEqual([
+    [
+      "claudecode",
+      "curl -fsSL https://claude.ai/install.sh | bash",
+      "https://code.claude.com/docs/en/setup",
+    ],
+    [
+      "codex",
+      "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+      "https://developers.openai.com/codex/cli/",
+    ],
+    [
+      "antigravity",
+      "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+      "https://antigravity.google/docs/cli/tutorial",
+    ],
+    ["pi", "curl -fsSL https://pi.dev/install.sh | sh", "https://docs.pi.dev/latest/quickstart"],
+    ["opencode", "curl -fsSL https://opencode.ai/v2/install | bash", "https://opencode.ai/docs"],
+  ]);
+});

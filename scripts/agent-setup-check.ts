@@ -1,8 +1,10 @@
 import { mkdtemp, rm } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import type { Agent, KnownEvent, Params, SetupRun } from "../packages/protocol/src/index.ts";
+import { checkCacheMs } from "../apps/server/src/agent-checks.ts";
 import { socketPathFor } from "../apps/server/src/paths.ts";
 import {
   CheckView,
@@ -18,6 +20,7 @@ export async function chooseSetup(
   install: boolean,
   ask: (prompt: string) => Promise<string>,
   show: (line: string) => void,
+  refresh: () => Promise<Agent | undefined>,
 ): Promise<Params<"agents.setupStart"> | undefined> {
   const data = agent.setup;
   show(`Install ${data?.install?.command ?? "unavailable"}`);
@@ -25,7 +28,14 @@ export async function chooseSetup(
   if (data?.install) show(data.install.docs);
   if (install) {
     if (agent.state !== "missing" || !data?.install?.command) return;
-    if ((await ask(`Type install to install ${agent.name} on this machine. `)) === "install")
+    if ((await ask(`Type install to install ${agent.name} on this machine. `)) !== "install")
+      return;
+    const current = await refresh();
+    if (
+      current?.id === agent.id &&
+      current.state === "missing" &&
+      current.setup?.install?.command === data.install.command
+    )
       return { agent: agent.id, action: "install" };
     return;
   }
@@ -42,7 +52,7 @@ class SetupView extends CheckView {
     if (event.name === "agents.setupChanged" && event.data.run.state === "running")
       this.id ??= event.data.run.id;
     if (event.name === "agents.setupOutput" && event.data.run === this.id)
-      process.stdout.write(event.data.text);
+      process.stdout.write((event.data.replace ? "\r\x1b[2K" : "") + event.data.text);
     if (
       event.name === "agents.setupChanged" &&
       event.data.run.id === this.id &&
@@ -85,7 +95,10 @@ export async function runSetupCheck(args: string[]) {
     const connection = await connectToServer(socketPathFor(dir), view, "whaleshark-setup-check");
     close = connection.close;
     const { client } = connection;
-    const agent = (await client.call("agents.list", {})).agents.find((a) => a.id === name);
+    const readAgent = async () =>
+      (await client.call("agents.list", {})).agents.find((a) => a.id === name);
+    const agent = await readAgent();
+    const firstRead = performance.now();
     if (!agent) {
       console.error("This server does not offer that agent.");
       return 1;
@@ -95,6 +108,14 @@ export async function runSetupCheck(args: string[]) {
       flag === "--install",
       (prompt) => terminal.question(prompt, { signal: abort.signal }),
       console.log,
+      async () => {
+        const expires = firstRead + checkCacheMs;
+        if (performance.now() < expires) console.log("Waiting for the cached check to expire…");
+        while (performance.now() < expires) {
+          await delay(Math.ceil(expires - performance.now()), undefined, { signal: abort.signal });
+        }
+        return readAgent();
+      },
     );
     if (!choice) {
       console.log("No setup started.");

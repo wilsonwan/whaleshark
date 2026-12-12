@@ -93,7 +93,7 @@ test("four active runs and eight ended summaries including one escaped install t
     expect(list.safeParse({ runs: invalid }).success).toBe(false);
   for (const result of [{ run }, { run: ended }, {}])
     expect(frame(result)).toBeLessThan(maxFrameLength);
-  const data = { run: run.id, text: "\0".repeat(65536), link: link(2048) };
+  const data = { run: run.id, text: "\0".repeat(65536), link: link(2048), replace: true };
   expect(
     encodeMessage({ type: "event", name: "agents.setupOutput", data: output.parse(data) }).length,
   ).toBeLessThan(maxFrameLength);
@@ -147,4 +147,12 @@ test("64 fully populated agents fit a frame, old rows and documentation-only ins
         agentSchema.safeParse({ ...row, setup: { ...setup, [key]: { ...setup[key], ...bad } } })
           .success,
       ).toBe(false);
+});
+
+test("a replacement is explicit and links exclude quotation marks and brackets", () => {
+  const event = { run: run.id, text: "progress", replace: true };
+  expect(output.parse(event)).toEqual(event);
+  expect(output.safeParse({ ...event, replace: false }).success).toBe(false);
+  for (const end of ['"', "'", "<", ">", "\r"])
+    expect(output.safeParse({ ...event, link: "https://example.org/b" + end }).success).toBe(false);
 });

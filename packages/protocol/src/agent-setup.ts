@@ -79,6 +79,11 @@ export const setupMethods = {
 export const setupEvents = {
   "agents.setupChanged": { data: changed },
   "agents.setupOutput": {
-    data: z.object({ run, text: bytes(maxSetupOutputBytes), link: setupLinkSchema.optional() }),
+    data: z.object({
+      run,
+      text: bytes(maxSetupOutputBytes),
+      link: setupLinkSchema.optional(),
+      replace: z.literal(true).optional(),
+    }),
   },
 };

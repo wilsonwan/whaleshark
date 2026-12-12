@@ -224,7 +224,12 @@ console.log("waiting");`,
 });
 
 test.each(["disconnect", "shutdown", "crash"])("sign-in stops on %s", async (mode) => {
-  script("agent", 'trap "exit 0" HUP\necho "$$"\nread -r answer');
+  script(
+    "agent",
+    mode === "shutdown"
+      ? 'trap "" TERM HUP; echo "$$"; exec /bin/sleep 90'
+      : 'trap "exit 0" HUP\necho "$$"\nread -r answer',
+  );
   const server = await launch();
   const owner = await connect();
   const observer = await connect();
@@ -286,5 +291,34 @@ printf '\x90\x8b'`,
   await owner.client.call("agents.setupInput", { run: run.id, text: "continue" });
   await finished(owner, run.id);
   expect(output(owner).at(-1)?.link).toBe("https://example.org/🐋");
+  await stop(server);
+});
+
+test("a live install replaces the same unfinished line as a reconnect sees", async () => {
+  script(
+    "install",
+    String.raw`stty -echo
+printf 'begin\nold'
+read -r line
+printf '\rnew\n'
+read -r line`,
+  );
+  const server = await launch();
+  const owner = await connect();
+  const { run } = await owner.client.call("agents.setupStart", install);
+  const live = () =>
+    output(owner).reduce(
+      (text, piece) =>
+        (piece.replace ? text.slice(0, text.lastIndexOf("\n") + 1) : text) + piece.text,
+      "",
+    );
+  await owner.waitForEvent(() => live().endsWith("old"));
+  await owner.client.call("agents.setupInput", { run: run.id, text: "continue" });
+  await owner.waitForEvent(() => live().endsWith("new\n"));
+  const later = await connect();
+  expect((await later.client.call("agents.setupRuns", {})).runs[0].text).toBe("begin\nnew\n");
+  expect(live()).toBe("begin\nnew\n");
+  await owner.client.call("agents.setupInput", { run: run.id, text: "finish" });
+  await finished(owner, run.id);
   await stop(server);
 });

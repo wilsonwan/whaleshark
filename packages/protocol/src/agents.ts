@@ -48,7 +48,7 @@ export type AgentCapabilities = z.output<typeof agentCapabilitiesSchema>;
 
 export function httpsAddress(limit: number) {
   return boundedText(limit).refine(
-    (address) => /^https:\/\/[^/\s\\?#][^\s\\]*$/iu.test(address) && URL.canParse(address),
+    (address) => /^https:\/\/[^/\s\\?#"'<>][^\s\\"'<>]*$/iu.test(address) && URL.canParse(address),
   );
 }
 

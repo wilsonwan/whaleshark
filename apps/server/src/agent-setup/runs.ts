@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { basename, dirname } from "node:path";
 import { spawn } from "node-pty";
 import {
   errorCode,
@@ -11,14 +12,15 @@ import {
 import type { AgentAdapter } from "../adapter.ts";
 import type { AgentChecks } from "../agent-checks.ts";
 import type { AgentEnvironments } from "../agent-environment.ts";
-import { killProcessGroup } from "../agent-process.ts";
+import { findProgram, pathFolders } from "../agent-program.ts";
 import type { Transfers } from "../connection.ts";
 import { MethodError } from "../method-error.ts";
 import type { Call } from "../methods.ts";
 import type { Sessions } from "../sessions.ts";
 import { PtyInput } from "../terminals/pty-input.ts";
 import type { SessionClock } from "../timeline.ts";
-import { setupEnvironment, setupProgram, unsupported } from "./commands.ts";
+import { setupEnvironment, setupMessage, setupProgram, unsupported } from "./commands.ts";
+import { SetupGroup } from "./group.ts";
 import { SetupOutput } from "./output.ts";
 
 const stopGraceMs = 5000;
@@ -40,7 +42,7 @@ interface Active {
   owner?: Transfers;
   output?: SetupOutput;
   input?: PtyInput;
-  pid?: number;
+  group?: SetupGroup;
   killAt?: number;
   timer?: unknown;
   outcome?: "stopped" | "timed-out";
@@ -48,15 +50,6 @@ interface Active {
 
 function busy(message: string) {
   return new MethodError(errorCode.setupBusy, message);
-}
-
-function signal(pid: number, value: "SIGTERM" | 0) {
-  try {
-    process.kill(-pid, value);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 export class AgentSetups {
@@ -92,22 +85,28 @@ export class AgentSetups {
       throw unsupported(action);
     const [{ state }, environment] = await Promise.all([checks.get(adapter), environments.get()]);
     if (install && (state === "ready" || state === "signed-out"))
-      throw new MethodError(errorCode.invalidParams, `${adapter.name} is already installed.`);
+      throw new MethodError(
+        errorCode.invalidParams,
+        setupMessage(adapter.name, "", " is already installed."),
+      );
     if (!install && (state === "missing" || state === "outdated"))
-      throw new MethodError(errorCode.agentUnavailable, `Install ${adapter.name} first.`);
+      throw new MethodError(
+        errorCode.agentUnavailable,
+        setupMessage(adapter.name, "Install ", " first."),
+      );
     const program = setupProgram(adapter, params, environment);
     const env = setupEnvironment(environment, home);
     if (this.#closed || !this.#peers.has(call.transfers))
       throw new MethodError(errorCode.notAllowed, "The connection has closed.");
     const others = [...this.#active.values()];
     if (others.some(({ run }) => run.agent === agent))
-      throw busy(`${adapter.name} is already being set up.`);
+      throw busy(setupMessage(adapter.name, "", " is already being set up."));
     if (install && others.some(({ run }) => run.action === "install"))
       throw busy("Another agent is being installed. Wait for it to finish.");
     if (install && state !== "missing" && sessions.hasRunningTurn(agent))
       throw new MethodError(
         errorCode.sessionBusy,
-        `A session of ${adapter.name} is working. Wait for it to finish.`,
+        setupMessage(adapter.name, "A session of ", " is working. Wait for it to finish."),
       );
     if (others.length >= maxActiveSetups) throw busy("Too many setups are running.");
 
@@ -131,8 +130,8 @@ export class AgentSetups {
     const { run } = active;
     const { home, log, clock } = this.#options;
     log(`Started setup ${run.id} ${run.agent} ${run.action}`);
-    const output = new SetupOutput(run.action === "signIn", (text, link) => {
-      const data = { run: run.id, text, ...(link && { link }) };
+    const output = new SetupOutput(run.action === "signIn", (text, link, replace) => {
+      const data = { run: run.id, text, ...(link && { link }), ...(replace && { replace }) };
       for (const [peer, send] of this.#peers) {
         if (run.action === "install" || peer === active.owner) send("agents.setupOutput", data);
       }
@@ -140,7 +139,12 @@ export class AgentSetups {
     active.output = output;
     let pty;
     try {
-      pty = spawn(program.command, [...program.args], {
+      const command =
+        run.action === "install"
+          ? findProgram("bash", pathFolders(env.PATH))
+          : findProgram(basename(program.command), [dirname(program.command)]) && program.command;
+      if (!command) throw new Error("No executable");
+      pty = spawn(command, [...program.args], {
         name: env.TERM,
         cols: 100,
         rows: 30,
@@ -153,13 +157,13 @@ export class AgentSetups {
       void this.#finish(active, null);
       return;
     }
-    const pid = pty.pid;
-    active.pid = pid;
+    const group = new SetupGroup(pty.pid);
+    active.group = group;
     // node-pty hides its input queue. Use the same descriptor writer as the terminal host.
     active.input = new PtyInput((pty as unknown as { _fd: number })._fd, clock);
     active.timer = clock.setTimeout(() => {
       active.outcome = "timed-out";
-      killProcessGroup(pid);
+      group.kill();
     }, 15 * 60_000);
     pty.onData((text) => output.push(text));
     pty.onExit(({ exitCode, signal: killed }) => {
@@ -167,10 +171,16 @@ export class AgentSetups {
       active.input?.close();
       active.input = undefined;
       clock.clearTimeout(active.timer);
-      const remaining = (active.killAt ?? 0) - clock.now();
-      if (remaining > 0 && signal(pid, 0)) {
+      if (this.#closed) return;
+      const remaining = active.killAt === undefined ? stopGraceMs : active.killAt - clock.now();
+      if (
+        active.outcome !== "timed-out" &&
+        remaining > 0 &&
+        group.afterExit() &&
+        (active.outcome === "stopped" || group.terminate())
+      ) {
         active.timer = clock.setTimeout(() => {
-          killProcessGroup(pid);
+          group.kill();
           void this.#finish(active, code);
         }, remaining);
       } else void this.#finish(active, code);
@@ -210,21 +220,21 @@ export class AgentSetups {
   }
 
   #stop(active: Active) {
-    const { pid } = active;
-    if (pid === undefined || active.outcome) return;
+    const { group } = active;
+    if (!group || !active.input || active.outcome) return;
     const { clock } = this.#options;
     clock.clearTimeout(active.timer);
     active.outcome = "stopped";
-    signal(pid, "SIGTERM");
+    group.terminate();
     active.killAt = clock.now() + stopGraceMs;
-    active.timer = clock.setTimeout(() => killProcessGroup(pid), stopGraceMs);
+    active.timer = clock.setTimeout(() => group.kill(), stopGraceMs);
   }
 
   async #finish(active: Active, exitCode: number | null) {
     if (this.#closed) return;
     const { checks, log, clock } = this.#options;
     const { adapter, run } = active;
-    active.pid = undefined;
+    active.group = undefined;
     active.output?.end();
     checks.forget(adapter.id);
     const check = await checks.get(adapter);
@@ -265,7 +275,7 @@ export class AgentSetups {
     for (const active of this.#active.values()) {
       this.#options.clock.clearTimeout(active.timer);
       active.input?.close();
-      if (active.pid !== undefined) killProcessGroup(active.pid);
+      active.group?.kill();
     }
     for (const entry of this.#ended.values()) this.#options.clock.clearTimeout(entry.timer);
     this.#active.clear();

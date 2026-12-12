@@ -1,8 +1,17 @@
+import { MessageReader } from "@whaleshark/protocol";
 import * as pty from "node-pty";
 import { Sessions } from "../sessions.ts";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  renameSync,
+  unlinkSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
@@ -193,7 +202,13 @@ test.each([signIn, install])(
       call(peer, "Input", { run, text: "more" }),
     ]);
     expect(second.error?.code).toBe("setup_busy");
-    clock.advance(899999);
+    const signals = vi.spyOn(process, "kill");
+    try {
+      clock.advance(899999);
+      expect(signals).not.toHaveBeenCalledWith(expect.any(Number), "SIGKILL");
+    } finally {
+      signals.mockRestore();
+    }
     expect((await runs(peer))[0].state).toBe("running");
     clock.advance(1);
     expect(await done(peer, run)).toMatchObject({
@@ -315,3 +330,128 @@ test("spawn failures get a fixed error and one checked summary", async () => {
     failure.mockRestore();
   }
 });
+
+test.each([install, signIn])(
+  "an unavailable executable gives a fixed $action failure",
+  async (params) => {
+    if (params.action === "install") unlinkSync(join(home, "bash"));
+    else chmodSync(join(home, "agent"), 0o600);
+    const peer = connect();
+    const run = await begin(peer, params);
+    expect(await done(peer, run)).toMatchObject({ state: "failed", check: "unknown" });
+    expect(output(peer)).toBe("Whaleshark could not start the setup command.\n");
+  },
+);
+
+test("failure text includes the whole reason within 1024 code points", async () => {
+  adapters[0] = { ...adapters[0], name: "🐋".repeat(1024) };
+  state = "ready";
+  const peer = connect();
+  const message = (await call(peer, "Start", install)).error!.message;
+  expect(Array.from(message)).toHaveLength(1024);
+  expect(message).toMatch(/ is already installed\.$/);
+});
+
+test("the executable path and arguments with spaces stay intact", async () => {
+  program('[[ "$#" == 3 && "$1" == "one argument" && "$2" == "two words" && "$3" == "abc" ]]');
+  const command = join(home, "a program");
+  renameSync(join(home, "agent"), command);
+  adapters[0] = {
+    ...adapters[0],
+    setup: {
+      signIn: {
+        program: () => ({ command, args: ["one argument"] }),
+        args: ["two words", "{provider}"],
+      },
+    },
+  };
+  const peer = connect();
+  expect(await done(peer, await begin(peer))).toMatchObject({ state: "succeeded" });
+});
+
+test("a failed start reply frees the reservation before any program launches", async () => {
+  const handlers = setupHandlers({
+    adapters,
+    home,
+    dataDir: join(home, "data"),
+    sessionClock: clock,
+    environment: async () => ({ HOME: home, PATH: home }),
+    log: (line) => logs.push(line),
+  });
+  let fail = false;
+  const first = setupConnection({ handlers, failWrites: () => fail });
+  first.hello();
+  const peer = connect(handlers);
+  fail = true;
+  first.request(++id, "agents.setupStart", install);
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(await runs(peer)).toEqual([]);
+  expect(logs.some((line) => line.startsWith("Started setup"))).toBe(false);
+  program("exit 0");
+  expect(await done(peer, await begin(peer, install))).toMatchObject({ state: "succeeded" });
+});
+
+test("the wire carries exactly two changes containing only the start and end summaries", async () => {
+  const peer = connect();
+  const frames = vi.spyOn(MessageReader.prototype, "push");
+  try {
+    program("echo output; exit 0");
+    const started = (await call(peer, "Start", signIn)).result!.run as SetupRun;
+    const ended = await done(peer, started.id);
+    const changes = frames.mock.calls.flatMap(([bytes]) => {
+      const frame = JSON.parse(Buffer.from(bytes.subarray(5)).toString("utf8"));
+      return frame.name === "agents.setupChanged" ? [frame] : [];
+    });
+    expect(changes).toEqual(
+      [started, ended!].map(({ id, agent, action, state, started, ended, exitCode, check }) => ({
+        type: "event",
+        name: "agents.setupChanged",
+        data: { run: { id, agent, action, state, started, ended, exitCode, check } },
+      })),
+    );
+  } finally {
+    frames.mockRestore();
+  }
+});
+
+test.each([0, 7])(
+  "the install slot lasts until the group of a leader exiting %i is ended",
+  async (code) => {
+    program(`trap '' TERM HUP
+/bin/sleep 90 &
+echo "$$ $!"
+read -r finish
+exit ${code}`);
+    const adapter = adapters[0];
+    const check = vi.fn<AgentAdapter["check"]>((options) => adapter.check(options));
+    adapters[0] = { ...adapters[0], check };
+    const peer = connect();
+    const run = await begin(peer, install);
+    await vi.waitFor(() => expect(output(peer)).toMatch(/^\d+ \d+\n/));
+    const [leader, worker] = output(peer).trim().split(" ").map(Number);
+    const signals = vi.spyOn(process, "kill");
+    try {
+      await call(peer, "Input", { run, text: "finish" });
+      await vi.waitFor(() => expect(signals).toHaveBeenCalledWith(-leader, "SIGTERM"), {
+        timeout: 3000,
+      });
+      clock.advance(4999);
+      expect(check).toHaveBeenCalledTimes(1);
+      expect(isRunning(worker)).toBe(true);
+      expect((await call(peer, "Start", { ...install, agent: "b" })).error?.code).toBe(
+        "setup_busy",
+      );
+      clock.advance(1);
+      expect(signals).toHaveBeenCalledWith(-leader, "SIGKILL");
+      await waitUntilGone(worker);
+      expect(await done(peer, run)).toMatchObject({
+        state: code === 0 ? "succeeded" : "failed",
+        exitCode: code,
+      });
+      expect(check).toHaveBeenCalledTimes(2);
+    } finally {
+      signals.mockRestore();
+      if (isRunning(worker)) process.kill(worker, "SIGKILL");
+    }
+  },
+);
