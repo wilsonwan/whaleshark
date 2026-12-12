@@ -64,6 +64,20 @@ class MachineCallsTest {
     }
 
     @Test
+    fun aCallBoundToAnEarlierConnectionNeverReachesItsReplacement() = phoneTest { phone ->
+        val machine = phone.machine()
+        val first = phone.connected(machine)
+        phone.links.last().stdout.close()
+        machine.reaches<MachineState.Reconnecting>()
+        val current = phone.connected(machine)
+        val before = phone.server.requests.size
+        thrown<NotConnectedException> { machine.call("folders.list", params, first) }
+        assertEquals(before, phone.server.requests.size)
+        phone.server.answer = { Reply.Success(it.id, params) }
+        assertEquals(params, machine.call("folders.list", params, current))
+    }
+
+    @Test
     fun aCallWithoutAConnectionFailsAtOnceAndSendsNothing() = phoneTest { phone ->
         val machine = phone.machine()
         suspend fun notConnected() {
