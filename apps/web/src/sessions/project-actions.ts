@@ -21,6 +21,7 @@ export type { FolderEntry };
 export interface Failure {
   message: string;
   code?: string;
+  attachment?: string;
 }
 
 /** The outcome of a project action. */
@@ -51,10 +52,16 @@ export const queueFullText = "The queue is full. Wait for a reply, or remove a q
 export const alreadySentText = "That message was already sent to the agent.";
 export const unsupportedText = "The agent does not offer this.";
 
+export const expiredAttachmentText = "An attachment has expired. Attach it again.";
+export const tooManyUploadsText = "Too many uploads at once. Try again when one finishes.";
+export const storageFullText = "The machine has no room for this attachment.";
+
 export const failureTexts: Readonly<Record<string, string>> = {
   [errorCode.queueFull]: queueFullText,
   [errorCode.alreadySent]: alreadySentText,
   [errorCode.unsupported]: unsupportedText,
+  [errorCode.tooManyUploads]: tooManyUploadsText,
+  [errorCode.storageFull]: storageFullText,
 };
 
 export const titleRule = "A session's title is 1 to 100 characters, with no control characters";

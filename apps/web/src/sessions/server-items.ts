@@ -12,7 +12,12 @@ export function timelineItem(item: ServerItem): TimelineItem {
   const fields = { id: item.id, seq: item.seq, rev: item.rev, time: item.time };
   switch (item.kind) {
     case "user":
-      return { ...fields, kind: "user", text: item.text };
+      return {
+        ...fields,
+        kind: "user",
+        text: item.text,
+        ...(item.attachments && { attachments: item.attachments }),
+      };
     case "agent":
       return {
         ...fields,
