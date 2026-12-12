@@ -1,3 +1,4 @@
+import { setupAdapter } from "./agent-setup/test-adapter.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -197,6 +198,10 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "mcp.importServers": noSettings,
     "mcp.repoFiles": noSettings,
     "agents.list": noAgents,
+    "agents.setupStart": noAgents,
+    "agents.setupInput": noAgents,
+    "agents.setupStop": noAgents,
+    "agents.setupRuns": noAgents,
     "agents.models": noAgents,
     "sessions.start": noSessions,
     "sessions.setMode": noSessions,
@@ -631,6 +636,7 @@ export const testSetups: Record<string, ServerSetup> = {
     hostName: systemHostName,
   },
   two: withMigrations(migrations.slice(0, 2)),
+  "agent-setup": withAdapters([setupAdapter]),
   // The real migrations and handlers, offering the fake agent and the test adapters.
   sessions: {
     migrations,

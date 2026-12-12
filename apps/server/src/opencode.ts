@@ -48,6 +48,13 @@ export function openCodeAdapter({ locate, clock = systemSessionClock }: Options)
   return {
     id: "opencode",
     name: "OpenCode",
+    setup: {
+      install: {
+        command: "curl -fsSL https://opencode.ai/v2/install | bash",
+        docs: "https://opencode.ai/docs",
+      },
+      signIn: { program: locate, args: ["auth", "login", "{provider}"] },
+    },
     permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],
     capabilities: {
       steer: false,

@@ -1,0 +1,168 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "vite-plus/test";
+import { agentSetupSchema } from "@whaleshark/protocol";
+import type { AgentAdapter } from "../adapter.ts";
+import { agents } from "../agents.ts";
+import { hookSets } from "../acp-server-support.ts";
+import { acpAdapter } from "../acp.ts";
+import { antigravity } from "../antigravity.ts";
+import { AgentEnvironments, inheritedAgentVariables } from "../agent-environment.ts";
+import { TestClock } from "../test-sessions.ts";
+import { setupEnvironment, setupOffer, setupProgram } from "./commands.ts";
+import { setupAdapter } from "./test-adapter.ts";
+
+type Data = {
+  install?: { command: string | null; docs: string };
+  signIn?: { args: readonly string[] };
+};
+
+function checked(setup: Data | undefined) {
+  if (!setup) return true;
+  const { install, signIn } = setup;
+  if (!agentSetupSchema.safeParse({ install: install ?? null, signIn: null }).success) return false;
+  if (install?.command) {
+    const match = /^curl -fsSL (https:\/\/[a-zA-Z0-9./_-]+) \| (?:bash|sh)$/.exec(install.command);
+    if (
+      !match ||
+      !URL.canParse(match[1]) ||
+      /\b(?:sudo|su|doas|pkexec|runas)\b/i.test(install.command)
+    )
+      return false;
+  }
+  return (
+    !signIn ||
+    signIn.args.every(
+      (arg) =>
+        !arg.startsWith("-") || ["--no-browser", "--device-auth", "--device-code"].includes(arg),
+    )
+  );
+}
+
+test("each production row and hook uses a literal HTTPS installer and reviewed login flags", () => {
+  for (const entry of [...agents, ...hookSets]) expect(checked(entry.setup), entry.id).toBe(true);
+  const home = mkdtempSync(join(tmpdir(), "locate-"));
+  try {
+    const env = { HOME: home, PATH: home };
+    const commands = [
+      "claude auth login",
+      "codex login --device-auth",
+      null,
+      "pi auth login <provider> --no-browser",
+      "opencode auth login <provider>",
+    ];
+    expect(agents.map((a) => a.id)).toEqual([
+      "claudecode",
+      "codex",
+      "antigravity",
+      "pi",
+      "opencode",
+    ]);
+    for (const adapter of agents) {
+      expect(setupOffer(adapter.setup!, env).signIn).toBeNull();
+      expect(adapter.setup?.install?.command).toMatch(/^curl /);
+    }
+    for (const file of ["claude", "codex", "agy", "pi", "opencode"])
+      writeFileSync(join(home, file), "#!/bin/bash\nexit 1", { mode: 0o700 });
+    expect(agents.map((a) => setupOffer(a.setup!, env).signIn?.command ?? null)).toEqual(commands);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("unsafe commands, computed addresses and credential flags fail the same check", () => {
+  const docs = "https://example.org";
+  const valid = "curl -fsSL https://example.org/install | sh";
+  const unsafe = (data: Data) => {
+    const adapter: AgentAdapter = {
+      ...setupAdapter,
+      setup: {
+        install: data.install,
+        ...(data.signIn && { signIn: { ...data.signIn, program: () => undefined } }),
+      },
+    };
+    expect(checked(adapter.setup)).toBe(false);
+  };
+  for (const command of [
+    ...["sudo", "su", "doas", "pkexec", "runas"].map((word) => valid + " | " + word),
+    valid + " >/tmp/out",
+    valid.replace("https", "http"),
+    valid.replace("example.org", "$HOST"),
+    "curl -fsSL $(address) | sh",
+  ])
+    unsafe({ install: { command, docs } });
+  unsafe({ install: { command: valid, docs: "http://example.org" } });
+  for (const flag of ["--print-token", "--show-credentials", "--token", "--print-access-token"])
+    unsafe({ signIn: { args: [flag] } });
+  expect(checked({ install: { command: null, docs } })).toBe(true);
+});
+
+test("only declared ACP setup arguments follow the locator's own arguments", () => {
+  const locate = () => ({ command: "/stand/in", args: ["prefix"] });
+  const hooks = { ...antigravity, setup: { signIn: { args: ["login"] } } };
+  const adapter = acpAdapter(hooks, { locate });
+  const params = { agent: adapter.id, action: "signIn" } as const;
+  expect(setupOffer(adapter.setup!, {})).toEqual({
+    install: null,
+    signIn: { command: "in prefix login", docs: null, provider: false },
+  });
+  expect(setupProgram(adapter, params, {})).toEqual({
+    command: "/stand/in",
+    args: ["prefix", "login"],
+  });
+  expect(acpAdapter({ ...hooks, setup: undefined }, { locate }).setup).toBeUndefined();
+});
+
+test("the provider is a single argument and neither displayed nor expanded commands are cut", () => {
+  const params = { agent: "test", action: "signIn", provider: "0._-" + "A".repeat(60) } as const;
+  const setup = {
+    signIn: {
+      program: () => ({ command: "/program", args: [] }),
+      args: ["{provider}", "x".repeat(427)],
+    },
+  };
+  const adapter = { ...setupAdapter, setup };
+  expect(setupProgram(adapter, params, {}).args).toEqual([params.provider, "x".repeat(427)]);
+  setup.signIn.args[1] += "a";
+  expect(() => setupProgram(adapter, params, {})).toThrow(/cannot sign in/);
+  setup.signIn.args[1] = "a".repeat(490);
+  expect(() => setupOffer(setup, {})).toThrow();
+  expect(() => setupProgram(adapter, { ...params, provider: "a" }, {})).toThrow(/cannot sign in/);
+  const install = { command: "x".repeat(501), docs: "https://example.org" };
+  expect(() =>
+    setupProgram({ ...adapter, setup: { install } }, { agent: "test", action: "install" }, {}),
+  ).toThrow(/cannot install/);
+});
+
+test.each([false, true])(
+  "neither source hands setup an inherited secret (fallback %s)",
+  async (fallback) => {
+    const env = {
+      PATH: "/stand",
+      HOME: "/temp",
+      TERM: "old",
+      WHALESHARK_DATA: "private",
+      WHALESHARK_SESSION: "private",
+      TOOLS_TOKEN: "private",
+      PASSWORD: "private",
+      SESSION_ID: "private",
+      BASH_ENV: "private",
+      ...Object.fromEntries(inheritedAgentVariables.map((key) => [key, "private"])),
+    };
+    const environments = new AgentEnvironments({
+      clock: new TestClock(),
+      read: async () => {
+        if (fallback) throw new Error("failed");
+        return env;
+      },
+      fallback: () => env,
+      log: () => {},
+    });
+    expect(setupEnvironment(await environments.get(), "/home/test")).toEqual({
+      HOME: "/home/test",
+      TERM: "xterm-256color",
+      PATH: "/stand",
+    });
+  },
+);

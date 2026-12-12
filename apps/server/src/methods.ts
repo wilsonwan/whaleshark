@@ -11,6 +11,7 @@ import {
 import { userInfo } from "node:os";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAdapter } from "./adapter.ts";
+import { AgentSetups } from "./agent-setup/runs.ts";
 import { AgentChecks } from "./agent-checks.ts";
 import { AgentModels } from "./agent-models.ts";
 import { AgentModes, checkAdapterModes } from "./agent-modes.ts";
@@ -75,6 +76,8 @@ export interface Call {
 
 /** A handler for each method in the protocol's method table, given its parsed params. */
 export type Handlers = {
+  connected?: (peer: Pick<Call, "transfers" | "sendEvent">) => () => void;
+} & {
   [M in MethodName]: (params: ParsedParams<M>, call: Call) => Result<M> | Promise<Result<M>>;
 };
 
@@ -357,6 +360,15 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     await sessions.close();
     rawLog.close();
   });
+  const setups = new AgentSetups({
+    checks,
+    environments,
+    sessions,
+    clock: sessionClock,
+    home: parts.home,
+    log: parts.log,
+  });
+  parts.onStop(async () => setups.shutdown());
   const mcp = createMcpHandlers(parts, projects, files, options.adapters, sessionClock);
   parts.directory.beforeSubscribe = mcp.refresh;
   const dictation = createDictationHandlers(parts, options.dictation);
@@ -367,6 +379,11 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     ...mcp.handlers,
     ...dictation.handlers,
     ...createTerminalHandlers(terminals),
+    connected: (peer) => setups.connect(peer),
+    "agents.setupStart": (params, call) => setups.start(params, call),
+    "agents.setupInput": ({ run, text }, call) => setups.input(run, text, call),
+    "agents.setupStop": ({ run }, call) => setups.stop(run, call),
+    "agents.setupRuns": () => setups.list(),
     "agents.list": async () => ({ agents: await checks.list() }),
     "agents.models": async (params) => ({
       models: await models.list(sessions.adapter(params.agent)),
