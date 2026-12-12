@@ -1,7 +1,9 @@
 package io.github.wilsonwan.whaleshark.protocol
 
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -38,6 +40,8 @@ data class Agent(
     val models: Boolean = false,
     val contextUsage: Boolean = false,
     val compact: Boolean = false,
+    val images: Boolean = false,
+    val files: Boolean = false,
 )
 
 data class StartedSession(val id: String, val data: EntityData.Session)
@@ -79,6 +83,8 @@ private fun readAgent(f: Fields): Agent {
         offers("models"),
         offers("contextUsage"),
         offers("compact"),
+        offers("images"),
+        offers("files"),
     )
 }
 
@@ -108,6 +114,8 @@ object SessionMethods {
             )
         }
     val send = SessionMethod("sessions.send") { Unit }
+    val queue = SessionMethod("sessions.queue") { it.list("entries", read = ::readQueueEntry) }
+    val unqueue = SessionMethod("sessions.unqueue") { Unit }
     val stop = SessionMethod("sessions.stop") { Unit }
     val setMode = SessionMethod("sessions.setMode") { Unit }
     val answer = SessionMethod("sessions.answer") { Unit }
@@ -137,6 +145,8 @@ object SessionMethods {
                 compact,
                 start,
                 send,
+                queue,
+                unqueue,
                 stop,
                 setMode,
                 answer,
@@ -201,15 +211,38 @@ fun startSession(
 
 private val nonWhitespace = Regex("""[^\t-\r\p{Z}\uFEFF]""")
 
-fun validMessage(text: String) =
+fun validMessage(text: String, hasAttachments: Boolean = false) =
     text.codePointCount(0, text.length) <= Limits.MAX_MESSAGE_LENGTH &&
-        nonWhitespace.containsMatchIn(text)
+        (hasAttachments || nonWhitespace.containsMatchIn(text))
 
-fun sendMessage(session: String, text: String) =
+fun readQueue(session: String) =
+    SessionCall(SessionMethods.queue, buildJsonObject { put("session", entityId(session)) })
+
+fun unqueueMessage(session: String, entry: String) =
+    SessionCall(
+        SessionMethods.unqueue,
+        buildJsonObject {
+            require(queueId.matches(entry))
+            put("session", entityId(session))
+            put("entry", entry)
+        },
+    )
+
+fun sendMessage(
+    session: String,
+    text: String,
+    delivery: Delivery? = null,
+    attachments: List<String>? = null,
+) =
     SessionCall(
         SessionMethods.send,
         buildJsonObject {
-            require(validMessage(text))
+            require(validMessage(text, !attachments.isNullOrEmpty()))
+            if (delivery != null) put("delivery", delivery.wire)
+            if (attachments != null) {
+                require(validAttachmentIds(attachments))
+                put("attachments", JsonArray(attachments.map(::JsonPrimitive)))
+            }
             put("session", entityId(session))
             put("text", text)
         },

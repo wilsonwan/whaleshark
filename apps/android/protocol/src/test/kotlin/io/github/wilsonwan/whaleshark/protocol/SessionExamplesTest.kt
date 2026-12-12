@@ -70,6 +70,7 @@ class SessionExamplesTest {
             is ItemContent.User -> {
                 assertEquals("user", kind)
                 assertEquals(raw.str("text"), c.text)
+                compareFields(raw["attachments"] ?: JsonArray(emptyList()), c.attachments)
             }
             is ItemContent.Thinking ->
                 assertEquals(ItemContent.Thinking(raw.str("text"), raw.flag("streaming")), c)
@@ -188,8 +189,16 @@ class SessionExamplesTest {
             "sessions.stop" -> stopSession(session())
             "sessions.setMode" -> setMode(session(), mode())
             "sessions.send" ->
-                if ("delivery" in p || "attachments" in p) null
-                else sendMessage(session(), p.str("text"))
+                sendMessage(
+                    session(),
+                    p.str("text"),
+                    p["delivery"]?.let { d ->
+                        Delivery.entries.single { it.wire == d.jsonPrimitive.content }
+                    },
+                    p["attachments"]?.jsonArray?.map { it.jsonPrimitive.content },
+                )
+            "sessions.queue" -> readQueue(session())
+            "sessions.unqueue" -> unqueueMessage(session(), p.str("entry"))
             "sessions.answer" -> {
                 val a = p.obj("answer")
                 val answer =
@@ -238,6 +247,8 @@ class SessionExamplesTest {
                 "pages.read",
                 "sessions.start",
                 "sessions.send",
+                "sessions.queue",
+                "sessions.unqueue",
                 "sessions.answer",
                 "sessions.stop",
                 "sessions.setMode",
@@ -272,6 +283,17 @@ class SessionExamplesTest {
                     is StartedSession -> compareFields(raw["session"], result)
                     is PageRead -> compareFields(raw, result)
                     is List<*> -> {
+                        if (method == SessionMethods.queue) {
+                            val entries =
+                                raw.getValue("entries").jsonArray.map {
+                                    it.jsonObject.with(
+                                        "attachments",
+                                        it.jsonObject["attachments"] ?: JsonArray(emptyList()),
+                                    )
+                                }
+                            compareFields(JsonArray(entries), result)
+                            continue
+                        }
                         if (method == SessionMethods.pages) {
                             compareFields(raw["pages"], result)
                             continue
@@ -287,14 +309,20 @@ class SessionExamplesTest {
                             val modes = agent["permissionModes"] ?: JsonArray(emptyList())
                             val capabilities = agent["capabilities"]?.jsonObject
                             val fields =
-                                listOf("steer", "models", "compact", "contextUsage").fold(
-                                    agent.with("permissionModes", modes)
-                                ) { fields, key ->
-                                    fields.with(
-                                        key,
-                                        capabilities?.get(key) ?: JsonPrimitive(false),
+                                listOf(
+                                        "steer",
+                                        "models",
+                                        "compact",
+                                        "contextUsage",
+                                        "images",
+                                        "files",
                                     )
-                                }
+                                    .fold(agent.with("permissionModes", modes)) { fields, key ->
+                                        fields.with(
+                                            key,
+                                            capabilities?.get(key) ?: JsonPrimitive(false),
+                                        )
+                                    }
                             compareFields(fields, entry)
                         }
                     }
@@ -309,6 +337,7 @@ class SessionExamplesTest {
         val other = FakeServer().apply { accept() }
         for (method in
             listOf(
+                "sessions.queue",
                 "timeline.fetch",
                 "timeline.subscribe",
                 "sessions.start",
