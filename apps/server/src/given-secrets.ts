@@ -13,6 +13,7 @@ const structural: ReadonlySet<string> = new Set([
   "change",
   "request",
   "id",
+  "page",
 ]);
 
 /**

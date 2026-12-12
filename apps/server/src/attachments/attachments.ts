@@ -1,19 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
-  chmodSync,
-  closeSync,
-  constants,
-  fchmodSync,
-  fstatSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  readdirSync,
-  renameSync,
-  rmSync,
-  unlinkSync,
-  writeSync,
-} from "node:fs";
+import { closeSync, lstatSync, readdirSync, unlinkSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import {
@@ -36,6 +22,14 @@ import { isSystemError, osReason } from "../exit.ts";
 import { quote } from "../log.ts";
 import { MethodError } from "../method-error.ts";
 import { inTransaction } from "../session-store.ts";
+import {
+  createPartial,
+  finishPartial,
+  prepareIfPresent,
+  pruneHourly,
+  removeStored,
+  writeBytes,
+} from "../stored-files.ts";
 import type { SessionClock } from "../timeline.ts";
 import { kindOf, signatureLength } from "./kinds.ts";
 import { attachmentName, fileNameOf } from "./names.ts";
@@ -47,7 +41,6 @@ export const attachmentsFolderName = "attachments";
 export const pendingKeepMs = 60 * 60_000;
 /** How long a sent attachment is kept from its sending, unless its room is needed. */
 export const sentKeepMs = 30 * 24 * 60 * 60_000;
-export const pruneIntervalMs = 60 * 60_000;
 
 export interface AttachmentLimits {
   imageBytes: number;
@@ -153,8 +146,7 @@ export class Attachments implements SessionAttachments {
   #perConnection = new Map<Transfers, number>();
   #heldBy = new Map<object, readonly string[]>();
   #held = new Map<string, number>();
-  #pruneTimer: unknown;
-  #stopped = false;
+  #stopPrune?: () => void;
 
   constructor(options: AttachmentsOptions) {
     this.#options = options;
@@ -166,13 +158,11 @@ export class Attachments implements SessionAttachments {
 
   /** Prunes, and prunes again every hour until `stop`. */
   start(): void {
-    this.prune();
-    this.#schedulePrune();
+    this.#stopPrune = pruneHourly(this.#options, () => this.prune());
   }
 
   stop(): void {
-    this.#stopped = true;
-    this.#options.clock.clearTimeout(this.#pruneTimer);
+    this.#stopPrune?.();
   }
 
   /**
@@ -351,7 +341,7 @@ export class Attachments implements SessionAttachments {
    * upload names.
    */
   prune(): void {
-    const folderMade = this.#prepareFolderIfPresent();
+    const folderMade = prepareIfPresent(this.#folder, this.#options.uid, "attachments folder");
     const now = this.#options.clock.now();
     const rows = this.#store.all();
     const reasons = new Map<string, { attachment: StoredAttachment; reason: PruneReason }>();
@@ -398,18 +388,6 @@ export class Attachments implements SessionAttachments {
     );
   }
 
-  #schedulePrune(): void {
-    if (this.#stopped) return;
-    this.#pruneTimer = this.#options.clock.setTimeout(() => {
-      try {
-        this.prune();
-      } catch (error) {
-        this.#options.fail(error);
-      }
-      this.#schedulePrune();
-    }, pruneIntervalMs);
-  }
-
   #makeRoom(size: number): void {
     const inProgress = [...this.#uploads].reduce((sum, upload) => sum + upload.size, 0);
     const over = this.#store.storedBytes() + inProgress + size - this.#limits.storeBytes;
@@ -441,23 +419,9 @@ export class Attachments implements SessionAttachments {
   }
 
   #removePath(path: string): boolean {
-    try {
-      rmSync(path, { recursive: true, force: true });
-      return true;
-    } catch (error) {
-      this.#options.log(`Cannot remove an attachment's file: ${osReason(error)}`);
-      return false;
-    }
-  }
-
-  #prepareFolderIfPresent(): boolean {
-    try {
-      lstatSync(this.#folder);
-    } catch (error) {
-      if (isSystemError(error) && error.code === "ENOENT") return false;
-    }
-    preparePrivateFolder(this.#folder, this.#options.uid, "attachments folder");
-    return true;
+    return removeStored(path, (reason) =>
+      this.#options.log(`Cannot remove an attachment's file: ${reason}`),
+    );
   }
 
   #entries(): string[] {
@@ -477,6 +441,14 @@ export class Attachments implements SessionAttachments {
     }
   }
 
+  #createPartial(path: string): number {
+    try {
+      return createPartial(path);
+    } catch (error) {
+      throw this.#writeError(error);
+    }
+  }
+
   #prepareFolder(): void {
     try {
       preparePrivateFolder(this.#folder, this.#options.uid, "attachments folder");
@@ -486,27 +458,6 @@ export class Attachments implements SessionAttachments {
       );
       throw new MethodError(errorCode.internal, "The attachment could not be written");
     }
-  }
-
-  #createPartial(path: string): number {
-    let fd: number;
-    try {
-      fd = openSync(
-        path,
-        constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-        0o600,
-      );
-    } catch (error) {
-      throw this.#writeError(error);
-    }
-    try {
-      fchmodSync(fd, 0o600);
-    } catch (error) {
-      closeSync(fd);
-      unlinkSync(path);
-      throw this.#writeError(error);
-    }
-    return fd;
   }
 
   #receive(upload: Upload, data: Uint8Array): void {
@@ -519,9 +470,7 @@ export class Attachments implements SessionAttachments {
       );
     }
     try {
-      for (let offset = 0; offset < data.length;) {
-        offset += this.#write(upload.fd as number, data.subarray(offset));
-      }
+      writeBytes(upload.fd as number, data, this.#write);
     } catch (error) {
       return this.#fail(
         upload,
@@ -563,13 +512,8 @@ export class Attachments implements SessionAttachments {
     const folder = join(this.#folder, upload.id);
     try {
       const fd = upload.fd as number;
-      const { size } = fstatSync(fd);
-      if (size !== upload.size) throw new Error(`its file holds ${size} bytes, not ${upload.size}`);
       upload.fd = undefined;
-      closeSync(fd);
-      mkdirSync(folder, { mode: 0o700 });
-      chmodSync(folder, 0o700);
-      renameSync(upload.partial, join(folder, file));
+      finishPartial(fd, upload.size, upload.partial, join(folder, file), folder);
     } catch (error) {
       this.#removePath(folder);
       return this.#fail(

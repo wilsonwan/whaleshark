@@ -40,6 +40,7 @@ function setup() {
     addNotice: (_, text) => notices.push(text),
     setHold: (_, hold) => holds.push(hold),
     turnRunning: () => turn.running,
+    showPage: () => Promise.reject(new Error("These tests show no page")),
     askForSecret: () => Promise.reject(new Error("These tests ask for no secret")),
   };
   const calls = new ToolCalls({
@@ -269,7 +270,7 @@ describe("find_tools", () => {
 
   test("names the catalogue's areas in its description", () => {
     expect(catalogueOf(testTools()).entries.get("find_tools")?.description).toContain(
-      "The catalogue has tools for: secrets, tests.",
+      "The catalogue has tools for: secrets, messages, tests.",
     );
     expect(catalogueOf(testTools()).entries.get("find_tools")?.description).toContain(
       `Returns up to ${maxMatches} matches`,
