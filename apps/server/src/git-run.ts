@@ -1,5 +1,7 @@
 import { errorCode } from "@whaleshark/protocol";
 import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
+import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { killProcessGroup } from "./agent-process.ts";
 import {
@@ -147,6 +149,7 @@ export interface GitCommand {
    * process group gets `SIGKILL`.
    */
   signal?: AbortSignal;
+  clone?: { processes: AgentProcessRecorder; onStderr: (text: string) => void };
 }
 
 export interface GitOutput {
@@ -372,12 +375,12 @@ function runGit(
   return new Promise<GitOutput>((resolve, reject) => {
     const child = spawn("git", [...gitOptions, ...command.args], {
       cwd: command.cwd,
-      env,
+      env: command.clone ? { ...env, GIT_ALLOW_PROTOCOL: "https:ssh" } : env,
       detached: true,
       shell: false,
       stdio: ["pipe", "pipe", "pipe"],
     });
-    let ending: "timeout" | "cut" | "overflow" | undefined;
+    let ending: "timeout" | "cut" | "overflow" | "unrecorded" | undefined;
     let done = false;
     const finish = (settle: () => void) => {
       if (done) return;
@@ -385,7 +388,7 @@ function runGit(
       signal.removeEventListener("abort", onAbort);
       settle();
     };
-    const end = (reason: "timeout" | "cut" | "overflow") => {
+    const end = (reason: NonNullable<typeof ending>) => {
       if (ending !== undefined) return;
       ending = reason;
       if (child.pid !== undefined) killProcessGroup(child.pid);
@@ -419,13 +422,38 @@ function runGit(
       if (command.overflow === "drop") return;
       end(command.overflow === "cut" ? "cut" : "overflow");
     });
-    child.stderr?.on("data", (chunk: Buffer) => stderr.write(chunk));
+    const clone = command.clone;
+    const decoder = clone && new StringDecoder("utf8");
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderr.write(chunk);
+      if (!decoder || !clone) return;
+      // Each invalid byte can become three UTF-8 bytes, plus one buffered character.
+      const step = Math.floor((4096 - 4) / 3);
+      for (let offset = 0; offset < chunk.length; offset += step) {
+        const text = decoder.write(chunk.subarray(offset, offset + step));
+        if (text) clone.onStderr(text);
+      }
+    });
     child.stdout?.on("error", () => {});
     child.stderr?.on("error", () => {});
-    child.once("exit", () => killProcessGroup(pid));
+    if (clone) {
+      try {
+        clone.processes.add(pid);
+      } catch {
+        end("unrecorded");
+      }
+    }
+    child.once("exit", () => {
+      killProcessGroup(pid);
+      clone?.processes.remove(pid);
+    });
     child.once("close", (code) => {
       finish(() => {
-        if (ending === "timeout") reject(ended());
+        const last = decoder?.end();
+        if (last) clone?.onStderr(last);
+        if (ending === "unrecorded")
+          reject(new MethodError(errorCode.failed, "Could not record the clone process."));
+        else if (ending === "timeout") reject(ended());
         else if (ending === "overflow")
           reject(new MethodError(errorCode.tooLarge, tooLargeMessage));
         else
