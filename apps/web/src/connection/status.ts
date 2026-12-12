@@ -17,6 +17,8 @@ const needsPersonText = {
 
 export function stateSummary(state: ServerState): Summary {
   switch (state.state) {
+    case "no-machine":
+      return { text: "No machine", tone: "off" };
     case "connecting":
       return { text: "Connecting", tone: "trying" };
     case "connected":

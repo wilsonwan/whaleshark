@@ -1,11 +1,11 @@
-import { useId, useState, type ReactNode } from "react";
+import { useId, useRef, useLayoutEffect, useState, type ReactNode } from "react";
 import { useDesktop } from "../connection/ServerSetup";
 import { Button } from "../ui/Button";
 import { Dialog, DialogClose } from "../ui/Dialog";
 import { Input } from "../ui/Input";
 import { Switch } from "../ui/Switch";
 import { checkDraft, type EntryDraft, type FieldErrors } from "./fields";
-import { useMachinesStore } from "./context";
+import { useMachines, useMachinesStore } from "./context";
 import type { EntryField, MachineSummary } from "./interface";
 
 const fromConfiguration = "From your SSH configuration";
@@ -57,10 +57,12 @@ function Field({
 
 export function ConnectionDialog({
   machine,
+  inline = false,
   otherNames,
   onClose,
 }: {
   machine?: MachineSummary;
+  inline?: boolean;
   otherNames: readonly string[];
   onClose: () => void;
 }) {
@@ -101,6 +103,110 @@ export function ConnectionDialog({
   };
 
   const problem = formError ?? refused.form;
+  const name = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (inline && !document.querySelector('[role="dialog"]')) name.current?.focus();
+  }, [inline]);
+  const form = (
+    <form
+      id={formId}
+      className="flex flex-col gap-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save();
+      }}
+    >
+      {problem ? (
+        <p role="alert" className="text-small text-error wrap-anywhere">
+          {problem}
+        </p>
+      ) : null}
+      <Field label="Name" error={shown("name")}>
+        {(props) => (
+          <Input
+            {...props}
+            ref={name}
+            value={draft.name}
+            placeholder={draft.host.trim() || undefined}
+            onChange={(event) => change("name", event.target.value)}
+          />
+        )}
+      </Field>
+      <Field label="Host" error={shown("host")}>
+        {(props) => (
+          <Input
+            {...props}
+            mono
+            value={draft.host}
+            onChange={(event) => change("host", event.target.value)}
+          />
+        )}
+      </Field>
+      <Field label="User" error={shown("user")}>
+        {(props) => (
+          <Input
+            {...props}
+            mono
+            value={draft.user}
+            placeholder={fromConfiguration}
+            onChange={(event) => change("user", event.target.value)}
+          />
+        )}
+      </Field>
+      <Field label="Port" error={shown("port")}>
+        {(props) => (
+          <Input
+            {...props}
+            mono
+            inputMode="numeric"
+            value={draft.port}
+            placeholder={fromConfiguration}
+            onChange={(event) => change("port", event.target.value)}
+          />
+        )}
+      </Field>
+      <Field label="Identity file" error={shown("identityFile")}>
+        {(props) => (
+          <Input
+            {...props}
+            mono
+            value={draft.identityFile}
+            placeholder={
+              sshMultiplexing === false ? "C:\\Users\\me\\.ssh\\id_ed25519" : fromConfiguration
+            }
+            onChange={(event) => change("identityFile", event.target.value)}
+          />
+        )}
+      </Field>
+      <Switch
+        label="Connect when Whaleshark starts"
+        checked={draft.connectAtStart}
+        onCheckedChange={(checked) =>
+          setDraft((current) => ({ ...current, connectAtStart: checked }))
+        }
+      />
+    </form>
+  );
+  const submit = (
+    <Button variant="primary" type="submit" form={formId} disabled={!entry || saving}>
+      Save
+    </Button>
+  );
+  if (inline)
+    return (
+      <div
+        className="flex flex-col gap-4"
+        onKeyDown={(event) => {
+          if (event.key === "Escape") onClose();
+        }}
+      >
+        {form}
+        <div className="flex justify-end gap-2">
+          <Button onClick={onClose}>Cancel</Button>
+          {submit}
+        </div>
+      </div>
+    );
   return (
     <Dialog
       open
@@ -113,89 +219,42 @@ export function ConnectionDialog({
           <DialogClose>
             <Button>Cancel</Button>
           </DialogClose>
-          <Button variant="primary" type="submit" form={formId} disabled={!entry || saving}>
-            Save
-          </Button>
+          {submit}
         </>
       }
     >
-      <form
-        id={formId}
-        className="flex flex-col gap-3"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void save();
-        }}
-      >
-        {problem ? (
-          <p role="alert" className="text-small text-error wrap-anywhere">
-            {problem}
-          </p>
-        ) : null}
-        <Field label="Name" error={shown("name")}>
-          {(props) => (
-            <Input
-              {...props}
-              value={draft.name}
-              placeholder={draft.host.trim() || undefined}
-              onChange={(event) => change("name", event.target.value)}
-            />
-          )}
-        </Field>
-        <Field label="Host" error={shown("host")}>
-          {(props) => (
-            <Input
-              {...props}
-              mono
-              value={draft.host}
-              onChange={(event) => change("host", event.target.value)}
-            />
-          )}
-        </Field>
-        <Field label="User" error={shown("user")}>
-          {(props) => (
-            <Input
-              {...props}
-              mono
-              value={draft.user}
-              placeholder={fromConfiguration}
-              onChange={(event) => change("user", event.target.value)}
-            />
-          )}
-        </Field>
-        <Field label="Port" error={shown("port")}>
-          {(props) => (
-            <Input
-              {...props}
-              mono
-              inputMode="numeric"
-              value={draft.port}
-              placeholder={fromConfiguration}
-              onChange={(event) => change("port", event.target.value)}
-            />
-          )}
-        </Field>
-        <Field label="Identity file" error={shown("identityFile")}>
-          {(props) => (
-            <Input
-              {...props}
-              mono
-              value={draft.identityFile}
-              placeholder={
-                sshMultiplexing === false ? "C:\\Users\\me\\.ssh\\id_ed25519" : fromConfiguration
-              }
-              onChange={(event) => change("identityFile", event.target.value)}
-            />
-          )}
-        </Field>
-        <Switch
-          label="Connect when Whaleshark starts"
-          checked={draft.connectAtStart}
-          onCheckedChange={(checked) =>
-            setDraft((current) => ({ ...current, connectAtStart: checked }))
-          }
-        />
-      </form>
+      {form}
     </Dialog>
+  );
+}
+
+export function FirstConnection() {
+  const { storeProblem } = useMachines();
+  const [open, setOpen] = useState(true);
+  const add = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (!open) add.current?.focus();
+  }, [open]);
+  return (
+    <div className="min-h-0 overflow-y-auto px-5 py-4">
+      <section className="mx-auto flex max-w-110 flex-col gap-4">
+        <h1 className="text-title font-semibold">Connect to a machine</h1>
+        <p className="text-muted">
+          Whaleshark on Windows works with servers on your other machines over SSH.
+        </p>
+        {storeProblem && (
+          <p role="status" className="text-error">
+            {storeProblem}
+          </p>
+        )}
+        {open ? (
+          <ConnectionDialog inline otherNames={[]} onClose={() => setOpen(false)} />
+        ) : (
+          <Button ref={add} variant="primary" onClick={() => setOpen(true)}>
+            Add a connection…
+          </Button>
+        )}
+      </section>
+    </div>
   );
 }

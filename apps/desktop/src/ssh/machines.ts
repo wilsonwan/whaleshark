@@ -41,7 +41,7 @@ export interface Machines {
   disconnect(id: unknown): void;
   retry(id: unknown): Promise<void>;
   choose(id: unknown): void;
-  chosen(): string;
+  chosen(): string | null;
   describe(id: unknown): Promise<MachineView>;
   storeProblem(): string | null;
 }
@@ -49,7 +49,7 @@ export interface Machines {
 export type MachineServers = MachineRegistry["server"];
 
 export interface RegistryOptions {
-  local: ServerConnection;
+  local?: ServerConnection;
   store: MachineStore;
   gate: Pick<OpenSshGate, "refresh">;
   /** Returns a connection that is not started. */
@@ -74,7 +74,7 @@ interface Link {
 export class MachineRegistry {
   #options: RegistryOptions;
   #links = new Map<string, Link>();
-  #current: Link;
+  #current: Link | undefined;
   #page: PageSink | undefined;
   #listeners = new Set<(machines: MachineSummary[]) => void>();
   #problem: boolean;
@@ -89,9 +89,9 @@ export class MachineRegistry {
     this.#options = options;
     const read = options.store.read();
     this.#problem = read.problem;
-    this.#current = this.#addLink({ id: localMachine, connection: options.local, active: true });
+    if (options.local) this.#addLink({ id: localMachine, connection: options.local, active: true });
     for (const entry of read.data.machines) this.#addEntry(entry, entry.connectAtStart);
-    this.#current = this.#links.get(read.data.chosen ?? "") ?? this.#current;
+    this.#current = this.#links.get(read.data.chosen ?? "") ?? this.#links.values().next().value;
   }
 
   #addLink(link: Omit<Link, "off" | "route" | "routeNumber" | "signIn">): Link {
@@ -167,7 +167,7 @@ export class MachineRegistry {
     for (const listener of this.#listeners) listener(list);
   }
 
-  #persist(machines: MachineEntry[], chosen: string): boolean {
+  #persist(machines: MachineEntry[], chosen: string | undefined): boolean {
     try {
       this.#options.store.write({ machines, chosen });
       return true;
@@ -188,9 +188,9 @@ export class MachineRegistry {
     this.#changed();
   }
 
-  #select(next: Link): void {
+  #select(next: Link | undefined): void {
     if (next === this.#current) return;
-    this.#current.connection.cancelTransfers();
+    this.#current?.connection.cancelTransfers();
     this.#selection++;
     this.#current = next;
     this.#changed();
@@ -232,7 +232,7 @@ export class MachineRegistry {
     const entries = editing
       ? this.#entries().map((saved) => (saved.id === entry.id ? entry : saved))
       : [...this.#entries(), entry];
-    if (!this.#persist(entries, editing ? this.#current.id : entry.id)) {
+    if (!this.#persist(entries, editing ? this.#current?.id : entry.id)) {
       return { ok: false, message: saveFailedMessage };
     }
     if (editing?.entry) {
@@ -258,12 +258,15 @@ export class MachineRegistry {
     const link = this.#link(id);
     if (!link?.entry) return { ok: false, message: gone };
     const entries = this.#entries().filter((entry) => entry.id !== link.id);
-    const chosen = this.#current === link ? localMachine : this.#current.id;
-    if (!this.#persist(entries, chosen)) return { ok: false, message: saveFailedMessage };
-    if (this.#current === link) this.#select(this.#links.get(localMachine)!);
-    link.route.abort();
+    const next =
+      this.#current === link
+        ? [...this.#links.values()].find((other) => other !== link)
+        : this.#current;
+    if (!this.#persist(entries, next?.id)) return { ok: false, message: saveFailedMessage };
     this.#links.delete(link.id);
     link.off();
+    this.#select(next);
+    link.route.abort();
     link.connection.close();
     this.#changed();
     return { ok: true, id: link.id };
@@ -307,7 +310,13 @@ export class MachineRegistry {
     const page = this.#pageNumber;
     const state = link.connection.state;
     if (link.entry) await this.#options.gate.refresh();
-    if (page === this.#pageNumber && state === link.connection.state && current())
+    if (
+      !this.#closed &&
+      this.#link(id) === link &&
+      page === this.#pageNumber &&
+      state === link.connection.state &&
+      current()
+    )
       link.connection.retry(kind);
   }
 
@@ -354,7 +363,7 @@ export class MachineRegistry {
     selection: unknown,
     run: (connection: ServerConnection) => Promise<RequestOutcome>,
   ): Promise<RequestOutcome & { connection?: number }> {
-    if (typeof number !== "number" || !Number.isSafeInteger(number) || number < 1)
+    if (!this.#current || typeof number !== "number" || !Number.isSafeInteger(number) || number < 1)
       return {
         outcome: "failure",
         machine: this.#link(machine)?.id ?? "",
@@ -436,7 +445,7 @@ export class MachineRegistry {
       disconnect: (id) => this.disconnect(id),
       retry: (id) => this.retry(id),
       choose: (id) => this.choose(id),
-      chosen: () => this.#current.id,
+      chosen: () => this.#current?.id ?? null,
       describe: (id) => this.describe(id),
       storeProblem: () => (this.#problem ? storeProblemMessage : null),
     };

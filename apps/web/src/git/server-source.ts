@@ -45,7 +45,7 @@ type GitMethod =
   | "git.push";
 
 export function createGitServerSource(server: DesktopServer): GitServerSource {
-  let machine = "local";
+  let machine = "";
   let connection: number | null = null;
   let stateSeen = false;
   const listeners = new Set<() => void>();
@@ -53,7 +53,7 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
   function applyState(state: ServerState) {
     const next = state.state === "connected" ? state.connection : null;
     if (next === connection && machine === state.machine) return;
-    machine = state.machine;
+    machine = state.machine ?? "";
     connection = next;
     for (const listener of listeners) listener();
   }

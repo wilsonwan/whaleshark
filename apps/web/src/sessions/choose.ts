@@ -8,5 +8,5 @@ import { createServerSource } from "./server-source";
   used. There is no setting that chooses.
 */
 export function chooseSource(desktop: Desktop, mock: () => SessionSource): SessionSource {
-  return desktop.server ? createServerSource(desktop.server) : mock();
+  return desktop.server ? createServerSource(desktop.server, desktop.localServer) : mock();
 }

@@ -286,7 +286,7 @@ export function ServerSetup({
 }) {
   const { desktop, rows, run, ready } = useContext(Context);
   const status = useConnection();
-  const id = state.machine;
+  const id = state.machine ?? "";
   const local = id === localMachine;
   const machine = useMachines().machines.find((m) => m.id === id);
   const name = machine?.name ?? (local ? "This computer" : state.socket);
@@ -294,7 +294,7 @@ export function ServerSetup({
   const { progress, result, info: checked } = rows[id] ?? {};
   const [dialog, setDialog] = useState<Change>();
   const key = machine ? route(machine) : "";
-  const allowed = !!setup && (!local || (!!carriedServer && !!desktop.server?.install));
+  const allowed = !!id && !!setup && (!local || (!!carriedServer && !!desktop.server?.install));
   useEffect(() => {
     setDialog(undefined);
     if (ready && row && allowed) run(id, "probe", () => setup!.probe(id, "background"), true);

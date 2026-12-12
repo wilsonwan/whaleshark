@@ -193,7 +193,13 @@ export function record(source: DictationSource, capture: Capture): Recording {
       stop = release;
     } catch (error) {
       const name = error instanceof DOMException || error instanceof Error ? error.name : "";
-      if (name === "NotAllowedError" || name === "SecurityError") end("error", blocked);
+      if (abort.signal.aborted) return;
+      if (source.microphoneDenied && (await source.microphoneDenied().catch(() => false)))
+        end(
+          "error",
+          "Windows blocks the microphone for desktop apps. Turn on Settings, Privacy & security, Microphone, Let desktop apps access your microphone.",
+        );
+      else if (name === "NotAllowedError" || name === "SecurityError") end("error", blocked);
       else if (name === "NotFoundError") end("error", "No microphone found.");
       else end("error", stopped);
       return;

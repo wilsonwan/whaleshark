@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { platformFor, type Platform } from "../platform";
@@ -85,7 +85,10 @@ function setup(options: Options = {}) {
   const entriesSeen: MachineEntry[] = [];
   let online = true;
   const registry = new MachineRegistry({
-    local: connection("local", "~/.whaleshark/server.sock", false),
+    local:
+      options.platform?.localServer === false
+        ? undefined
+        : connection("local", "~/.whaleshark/server.sock", false),
     store,
     gate,
     connect: ({ id: machineId, socket, entry }) => {
@@ -1134,4 +1137,84 @@ test("a reloaded page can reuse an upload id before the old call settles", async
   ]);
   t.server.dropUpload(1, "local", 1);
   expect(await next).toMatchObject({ reason: "connection_lost" });
+});
+
+describe("a client without a local server", () => {
+  const platform = platformFor("win32");
+  test.each([
+    ["local", 1],
+    ["missing", 1],
+    [undefined, 1],
+    [id(2), 2],
+  ] as const)("remembered choice %s never activates an inactive entry", (chosen, index) => {
+    const entries = [1, 2, 3].map((n) => machine(n, { connectAtStart: false }));
+    const t = setup({ platform, entries, chosen });
+    expect(t.machines.list().map((item) => item.id)).toEqual(entries.map((item) => item.id));
+    expect(t.machines.chosen()).toBe(id(index));
+    t.machines.choose("local");
+    expect(t.machines.chosen()).toBe(id(index));
+    t.machines.remove(id(index));
+    expect(t.machines.chosen()).toBe(index === 1 ? id(2) : id(1));
+    expect(t.saved()["chosen-machine"]).toBe(t.machines.chosen());
+    expect(t.sockets.size).toBe(0);
+    t.registry.close();
+    expect(setup({ platform }).machines.chosen()).toBe(t.machines.chosen());
+  });
+  test("empty startup, failed writes, first save, page reload and last removal", async () => {
+    const t = setup({ platform, raw: "bad" });
+    expect(t.machines.storeProblem()).toBeTruthy();
+    const empty = async () => {
+      expect(t.machines.list()).toEqual([]);
+      expect(t.machines.chosen()).toBeNull();
+      expect(t.registry.target("local")).toBeUndefined();
+      for (const target of [null, undefined, "local", "no-machine", id(1)]) {
+        t.server.retry(target, 1);
+        t.machines.connect(target);
+        await t.machines.retry(target);
+        expect(await t.server.request("ping", {}, undefined, target, 1)).toMatchObject({
+          reason: "not_connected",
+        });
+        expect(await t.server.upload({}, new ArrayBuffer(1), 1, target, 1)).toMatchObject({
+          reason: "not_connected",
+        });
+      }
+      expect(t.gate.refresh).not.toHaveBeenCalled();
+      expect(t.count("local")).toBe(0);
+    };
+    await empty();
+    const input = { name: "Box", host: "box.test", connectAtStart: false };
+    t.store.fail = true;
+    expect(t.machines.save(input).ok).toBe(false);
+    await empty();
+    t.store.fail = false;
+    t.server.attachPage(undefined);
+    t.server.pageReset();
+    const added = t.machines.save(input);
+    if (!added.ok) throw Error(added.message);
+    expect(t.machines.chosen()).toBe(added.id);
+    expect(t.attempts).toEqual(["person"]);
+    const text = readFileSync(t.store.path, "utf8");
+    expect(text.endsWith("\n")).toBe(true);
+    expect(text).not.toContain("\r");
+    writeFileSync(t.store.path, text.replace("\n", "\r\n"));
+    expect(t.store.read().data.chosen).toBe(added.id);
+    const event = vi.fn();
+    t.server.attachPage({ state: vi.fn(), event });
+    await connected(t, added.id);
+    t.last(added.id).send(directoryChanged);
+    expect(event).toHaveBeenCalledOnce();
+    const pending = t.server.request("ping", {}, undefined, added.id, 1);
+    t.store.fail = true;
+    expect(t.machines.remove(added.id).ok).toBe(false);
+    expect(t.machines.chosen()).toBe(added.id);
+    t.store.fail = false;
+    expect(t.machines.remove(added.id).ok).toBe(true);
+    expect(await pending).toMatchObject({ reason: "connection_lost" });
+    t.last(added.id).send(directoryChanged);
+    expect(event).toHaveBeenCalledOnce();
+    expect(t.saved()).toEqual({ machines: [] });
+    await empty();
+    t.registry.close();
+    expect(setup({ platform }).machines.chosen()).toBeNull();
+  });
 });

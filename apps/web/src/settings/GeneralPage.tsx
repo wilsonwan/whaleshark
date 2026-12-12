@@ -1,3 +1,4 @@
+import { useDesktop } from "../connection/ServerSetup";
 import { MachineWorktrees } from "./MachineWorktrees";
 import { Monitor, Moon, Sun } from "lucide-react";
 import { useState } from "react";
@@ -121,6 +122,7 @@ function SecurityDefaults() {
 }
 
 export function GeneralPage() {
+  const { app } = useDesktop();
   const appearance = useAppearance();
   return (
     <SettingsPageBody>
@@ -166,6 +168,11 @@ export function GeneralPage() {
       </SettingsGroup>
       <SecurityDefaults />
       <MachineWorktrees />
+      {app && (
+        <SettingsGroup title="About">
+          <SettingsRow name="App version" control={() => <span>{app.version}</span>} />
+        </SettingsGroup>
+      )}
     </SettingsPageBody>
   );
 }

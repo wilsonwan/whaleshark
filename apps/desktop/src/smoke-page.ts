@@ -76,11 +76,13 @@ function until(condition: () => boolean, what: string | (() => string), timeoutM
 }
 
 /** The shell's parts the smoke check waits for. */
-export function shellRendered(root: ParentNode) {
+export function shellRendered(root: ParentNode, client = false) {
   const named = (label: string) => root.querySelector(`[aria-label="${label}"]`) !== null;
   return (
     root.querySelector('aside[aria-label="Sidebar"]') !== null &&
-    root.querySelector('main[aria-label="Main"] [data-view="new-session"]') !== null &&
+    (client
+      ? clientRendered(root)
+      : root.querySelector('main[aria-label="Main"] [data-view="new-session"]') !== null) &&
     named("Minimise") &&
     (named("Maximise") || named("Restore")) &&
     named("Close")
@@ -1238,9 +1240,55 @@ export async function checkSession() {
   await checkTerminal();
 }
 
-export async function checkShell(channel: SmokeChannel, packaged = false) {
+function clientRendered(root: ParentNode) {
+  const main = root.querySelector('main[aria-label="Main"]');
+  return (
+    !!main &&
+    main.querySelector("h1")?.textContent === "Connect to a machine" &&
+    main.textContent.includes(
+      "Whaleshark on Windows works with servers on your other machines over SSH.",
+    ) &&
+    !!fieldLabelled(main, "Name") &&
+    !!fieldLabelled(main, "Host") &&
+    buttonWithText(main, "Save")?.disabled === true &&
+    !!buttonWithText(main, "Cancel")
+  );
+}
+
+async function checkWindows(version: string) {
+  if (sampleRowShown(document) || document.body.textContent.includes("This computer"))
+    throw Error("Unexpected local or sample machine");
+  document
+    .querySelector<HTMLButtonElement>('aside[aria-label="Sidebar"] button[aria-label="Settings"]')!
+    .click();
+  await until(() => {
+    const text = dialogTitled(document, "General")?.textContent;
+    return !!text?.includes("App version") && text.includes(version);
+  }, "General to show the app version");
+  settingsPageButton(document, "Connections")!.click();
+  await until(() => {
+    const page = dialogTitled(document, "Connections");
+    return !!page && !!buttonWithText(page, "Add a connection…");
+  }, "the empty Connections page");
+  const page = dialogTitled(document, "Connections")!;
+  if (page.querySelector('[role="group"]') || /Pair Android|This computer/.test(page.textContent))
+    throw Error("Unexpected local connection controls");
+}
+
+function instanceBadge() {
+  const badge = document.querySelector('aside[aria-label="Sidebar"] [aria-label^="Instance "]');
+  return badge?.getAttribute("aria-label") === "Instance " + badge?.textContent
+    ? badge?.textContent
+    : null;
+}
+
+export async function checkShell(channel: SmokeChannel, packaged = false, clientVersion?: string) {
   // The window controls show only when the web app accepts the preload's desktop interface.
-  await until(() => shellRendered(document), "the shell and its window controls to render");
+  await until(
+    () => shellRendered(document, clientVersion !== undefined),
+    "the shell and its window controls to render",
+    clientVersion === undefined ? 10000 : 90000,
+  );
   const policy = document.querySelector<HTMLMetaElement>(
     'meta[http-equiv="Content-Security-Policy"]',
   )?.content;
@@ -1268,6 +1316,10 @@ export async function checkShell(channel: SmokeChannel, packaged = false) {
       throw new Error(`In ${scheme}, the canvas is ${canvas}, not ${expectedCanvas[scheme]}`);
     }
   }
+  if (clientVersion !== undefined) {
+    await checkWindows(clientVersion);
+    return instanceBadge();
+  }
   await until(
     () => connectedToMachine(document),
     `the Connections button to say "Connected to" a machine, not "${connectionText(document)}"`,
@@ -1284,8 +1336,5 @@ export async function checkShell(channel: SmokeChannel, packaged = false) {
   await checkDictation();
   await checkMachines(packaged);
   if (!packaged) await checkWorktree();
-  const badge = document.querySelector('aside[aria-label="Sidebar"] [aria-label^="Instance "]');
-  return badge?.getAttribute("aria-label") === "Instance " + badge?.textContent
-    ? badge?.textContent
-    : null;
+  return instanceBadge();
 }
