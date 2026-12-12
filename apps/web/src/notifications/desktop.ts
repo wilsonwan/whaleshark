@@ -1,0 +1,65 @@
+export interface DesktopNotifications {
+  supported(): Promise<boolean>;
+  focused(): Promise<boolean>;
+  onFocusChange(listener: (focused: boolean) => void): () => void;
+  show(value: {
+    key: string;
+    title: string;
+    body: string;
+    silent: boolean;
+    urgency: "normal" | "low";
+  }): void;
+  close(key: string): void;
+  setBadge(count: number): Promise<boolean>;
+  onClick(listener: (key: string) => void): () => void;
+}
+
+export function readNotifications(value: unknown): DesktopNotifications | undefined {
+  if (!value || typeof value !== "object") return;
+  const raw = value as DesktopNotifications;
+  const methods = [
+    "supported",
+    "focused",
+    "onFocusChange",
+    "show",
+    "close",
+    "setBadge",
+    "onClick",
+  ] as const;
+  if (!methods.every((name) => typeof raw[name] === "function")) return;
+  function send(call: () => void) {
+    try {
+      call();
+    } catch {}
+  }
+  function subscribe(call: () => () => void) {
+    try {
+      const off = call();
+      return () => send(off);
+    } catch {
+      return () => {};
+    }
+  }
+  async function boolean(call: () => Promise<boolean>) {
+    try {
+      return (await call()) === true;
+    } catch {
+      return false;
+    }
+  }
+  return {
+    supported: () => boolean(() => raw.supported()),
+    focused: () => boolean(() => raw.focused()),
+    setBadge: (count) => boolean(() => raw.setBadge(count)),
+    show: (item) => send(() => raw.show(item)),
+    close: (key) => send(() => raw.close(key)),
+    onFocusChange: (listener) =>
+      subscribe(() => raw.onFocusChange((focus) => listener(focus === true))),
+    onClick: (listener) =>
+      subscribe(() =>
+        raw.onClick((key) => {
+          if (typeof key === "string") listener(key);
+        }),
+      ),
+  };
+}

@@ -1,3 +1,4 @@
+import { notificationChannels } from "./notification-channels";
 import { pageChannels } from "./page-channels";
 import { maxFileBytes } from "@whaleshark/protocol";
 import { contextBridge, ipcRenderer } from "electron";
@@ -81,6 +82,15 @@ contextBridge.exposeInMainWorld("whaleshark", {
         },
       }
     : {}),
+  notifications: {
+    supported: () => ipcRenderer.invoke(notificationChannels.supported),
+    focused: () => ipcRenderer.invoke(notificationChannels.focused),
+    onFocusChange: (listener: unknown) => listen(notificationChannels.focusChange, listener),
+    show: (item: unknown) => ipcRenderer.send(notificationChannels.show, item),
+    close: (key: unknown) => ipcRenderer.send(notificationChannels.close, key),
+    setBadge: (count: unknown) => ipcRenderer.invoke(notificationChannels.setBadge, count),
+    onClick: (listener: unknown) => listen(notificationChannels.click, listener),
+  },
   pages: {
     open: (key: unknown) => ipcRenderer.send(pageChannels.open, key),
     place: (key: unknown, rect: unknown) => ipcRenderer.send(pageChannels.place, key, rect),
