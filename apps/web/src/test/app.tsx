@@ -1,6 +1,8 @@
 import { render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { vi } from "vite-plus/test";
+import { createMockFilesSource } from "../files/mock-source";
+import type { FilesSource } from "../files/source";
 import { App } from "../App";
 import type { Desktop, DesktopWindow } from "../desktop/desktop";
 import { createMockDictationSource } from "../dictation/mock-source";
@@ -79,6 +81,7 @@ export function renderApp({
   height = 900,
   source = createMockSource({ projects: [], sessions: [] }),
   dictation = createMockDictationSource({ ticker: () => () => {} }),
+  files = createMockFilesSource({}),
   git = createMockGitSource({ repositories: {} }),
 }: {
   desktop?: Desktop;
@@ -87,6 +90,7 @@ export function renderApp({
   source?: SessionSource;
   dictation?: DictationSource;
   git?: GitSource;
+  files?: FilesSource;
 } = {}) {
   setWindowSize(width, height, false);
   resetOverlays();
@@ -97,8 +101,8 @@ export function renderApp({
   const user = userEvent.setup();
   const result = render(
     <DictationProvider source={dictation}>
-      <App desktop={desktop} source={source} git={git} />
+      <App desktop={desktop} source={source} git={git} files={files} />
     </DictationProvider>,
   );
-  return { user, source, git, ...result };
+  return { user, source, git, files, ...result };
 }

@@ -3,6 +3,8 @@ import { access, lstat, opendir, realpath, stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
   entryPath,
+  maxPathLength,
+  controlCharacter,
   errorCode,
   type FolderEntry,
   type FoldersListResult,
@@ -280,6 +282,42 @@ export class Folders {
     return this.#limited(`Checking ${expandHome(path, this.#home)}`, (abandon) =>
       this.#checkProjectFolder(path, abandon),
     );
+  }
+
+  checkCloneParent(path: string, name: string, temporary: string) {
+    return this.#limited("Checking the clone destination", async (abandon) => {
+      const parent = await this.#checkProjectFolder(path, abandon);
+      const destination = entryPath(parent, name);
+      const template = entryPath(parent, temporary + "/template");
+      if (
+        controlCharacter.test(parent) ||
+        [destination, template].some(
+          (value) => Buffer.byteLength(value) >= 4096 || Array.from(value).length > maxPathLength,
+        )
+      )
+        throw new MethodError(
+          errorCode.notAllowed,
+          "The clone needs a shorter folder path without control characters.",
+        );
+      try {
+        await call(abandon, () => access(parent, constants.W_OK));
+        const stats = await call(abandon, () => lstat(parent, { bigint: true }));
+        if (!stats.isDirectory()) throw notAFolder(parent);
+        const exists = await call(abandon, () => this.#reader.type(destination, false)).then(
+          () => true,
+          (error: unknown) => {
+            if (errorCodeOf(error) === "ENOENT") return false;
+            throw error;
+          },
+        );
+        if (exists) throw cloneExists(name);
+        return { parent, stats };
+      } catch (error) {
+        if (errorCodeOf(error) === "EACCES" || errorCodeOf(error) === "EPERM")
+          throw new MethodError(errorCode.permissionDenied, "You cannot create a folder here.");
+        throw refusal(error, parent);
+      }
+    });
   }
 
   /**
@@ -576,4 +614,11 @@ async function examine(
   } catch {
     return undefined;
   }
+}
+
+export function cloneExists(name: string): MethodError {
+  return new MethodError(
+    errorCode.alreadyExists,
+    `A file or folder named ${name} is already in that folder.`,
+  );
 }

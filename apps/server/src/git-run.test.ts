@@ -910,3 +910,51 @@ describe("with the real Git", () => {
     expect(existsSync(marker)).toBe(false);
   });
 });
+
+test("only clones restrict transports, record the process and stream bounded UTF-8 alongside the diagnostic tail", async () => {
+  environment.GIT_ALLOW_PROTOCOL = "file";
+  fakeGit(`
+printf '%s' "$GIT_ALLOW_PROTOCOL"
+printf '%s' "$$" > "$dir/process"
+cat "$dir/text" >&2
+`);
+  const text = "a".repeat(1363) + "🐋".repeat(20000) + "end";
+  writeFileSync(join(programs, "text"), text);
+  const pieces: string[] = [];
+  const records: number[] = [];
+  const result = await call(["clone"], {
+    clone: {
+      processes: { add: (pid) => records.push(pid), remove: (pid) => records.push(-pid) },
+      onStderr: (part) => pieces.push(part),
+    },
+  });
+  const pid = Number(readFileSync(join(programs, "process"), "utf8"));
+  expect(records).toEqual([pid, -pid]);
+  expect(result.stdout.toString()).toBe("https:ssh");
+  expect(pieces.join("")).toBe(text);
+  expect(pieces.every((piece) => Buffer.byteLength(piece) <= 4096)).toBe(true);
+  expect(result.stderr).toBe("🐋".repeat(4095) + "end");
+  expect((await call(["status"])).stdout.toString()).toBe("");
+});
+
+test("Git is stopped when a clone process cannot be recorded", async () => {
+  fakeGit("exec cat /dev/zero");
+  let processId = 0;
+  await expect(
+    call(["clone"], {
+      overflow: "drop",
+      clone: {
+        processes: {
+          add: (pid) => {
+            processId = pid;
+            throw new Error("cannot write");
+          },
+          remove: vi.fn(),
+        },
+        onStderr: vi.fn(),
+      },
+    }),
+  ).rejects.toMatchObject({ code: "failed" });
+  expect(processId).toBeGreaterThan(1);
+  expect(alive(processId)).toBe(false);
+});

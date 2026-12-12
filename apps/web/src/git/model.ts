@@ -55,6 +55,7 @@ const conflictWords: Readonly<Record<Conflicted["conflict"], string>> = {
 };
 
 export interface FileRow {
+  entry: GitStatusEntry;
   key: string;
   list: ListName;
   path: string;
@@ -68,11 +69,12 @@ export type FileLists = Readonly<Record<ListName, readonly FileRow[]>>;
 
 export const rowKey = (list: ListName, path: string) => `${list}:${path}`;
 
-function row(list: ListName, path: string, change: Staged | Unstaged, oldPath?: string): FileRow {
+function row(list: ListName, entry: Changed, change: Staged | Unstaged, oldPath?: string): FileRow {
   return {
-    key: rowKey(list, path),
+    key: rowKey(list, entry.path),
     list,
-    path,
+    entry,
+    path: entry.path,
     ...(oldPath === undefined ? {} : { oldPath }),
     letter: changeLetters[change],
     words: changeWords[change],
@@ -88,6 +90,7 @@ export function fileLists(repository: GitRepository): FileLists {
     if (entry.kind === "conflicted") {
       const kind = conflictWords[entry.conflict];
       conflicts.push({
+        entry,
         key: rowKey("conflicts", entry.path),
         list: "conflicts",
         path: entry.path,
@@ -97,6 +100,7 @@ export function fileLists(repository: GitRepository): FileLists {
       });
     } else if (entry.kind === "untracked") {
       untracked.push({
+        entry,
         key: rowKey("changes", entry.path),
         list: "changes",
         path: entry.path,
@@ -104,8 +108,8 @@ export function fileLists(repository: GitRepository): FileLists {
         words: "untracked",
       });
     } else {
-      if (entry.staged) staged.push(row("staged", entry.path, entry.staged, entry.oldPath));
-      if (entry.unstaged) changes.push(row("changes", entry.path, entry.unstaged));
+      if (entry.staged) staged.push(row("staged", entry, entry.staged, entry.oldPath));
+      if (entry.unstaged) changes.push(row("changes", entry, entry.unstaged));
     }
   }
   return { conflicts, staged, changes: [...changes, ...untracked] };

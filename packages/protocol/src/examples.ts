@@ -666,6 +666,41 @@ const projectsRename = {
   result: [{ project: { id: apiId, name: "API server", path: "/home/ada/code/api" } }],
 };
 
+const cloneId = "246811cc-340b-44c3-a90a-0281ec370647";
+const cloneSource = { url: "git@example.org:ada/api.git", parent: "/home/ada/code", name: "api" };
+const runningClone = {
+  ...cloneSource,
+  id: cloneId,
+  state: "running",
+  phase: "receiving",
+  percent: 35,
+  received: 1024,
+  startedAt: 1770000000000,
+  endedAt: null,
+  project: null,
+  code: null,
+  message: null,
+};
+const endedClone = { ...runningClone, endedAt: 1770000003000 };
+const cloneStates = [
+  { clones: [runningClone] },
+  { clones: [{ ...endedClone, state: "done", project: apiId }] },
+  { clones: [{ ...endedClone, state: "cancelled" }] },
+  {
+    clones: [
+      {
+        ...endedClone,
+        state: "failed",
+        code: "network_failed",
+        message: "This machine could not reach example.org.",
+      },
+    ],
+  },
+];
+const projectsClone = { params: [cloneSource], result: [{ clone: cloneId }] };
+const clonesSubscribe = { params: [{}], result: cloneStates };
+const clonesCancel = { params: [{ clone: cloneId }], result: [{}] };
+
 const setupId = "f0fb9148-d51b-4b92-bb22-3b87c61ad80a";
 const setupRun = {
   id: setupId,
@@ -2117,6 +2152,14 @@ const refusal = (id: number, code: string, message: string) => ({
 
 /** Example refusals of `folders.list`, `projects.add` and `projects.rename`. */
 const projectRefusals = [
+  refusal(313, "invalid_url", "Put credentials in a credential helper, not in the URL."),
+  refusal(314, "already_exists", "A file or folder named api is already in that folder."),
+  refusal(
+    315,
+    "too_many_clones",
+    "Two clones are already running on this machine. Wait for one to finish.",
+  ),
+  refusal(316, "network_failed", "This machine could not reach example.org."),
   refusal(
     300,
     "invalid_params",
@@ -3060,6 +3103,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("notifications.subscribe", 150, notificationsSubscribe.params),
     ...requests("folders.list", 200, foldersList.params),
     ...requests("projects.add", 220, projectsAdd.params),
+    ...requests("projects.clone", 225, projectsClone.params),
+    ...requests("clones.subscribe", 230, clonesSubscribe.params),
+    ...requests("clones.cancel", 235, clonesCancel.params),
     ...requests("projects.rename", 240, projectsRename.params),
     ...requests("agents.setupStart", 6900, setupStart.params),
     ...requests("agents.setupInput", 6910, setupInput.params),
@@ -3143,6 +3189,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(150, notificationsSubscribe.result),
     ...replies(200, foldersList.result),
     ...replies(220, projectsAdd.result),
+    ...replies(225, projectsClone.result),
+    ...replies(230, clonesSubscribe.result),
+    ...replies(235, clonesCancel.result),
     ...replies(240, projectsRename.result),
     ...replies(6900, setupStart.result),
     ...replies(6910, setupInput.result),
@@ -3272,6 +3321,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...timelineChanged.map((data) => ({ type: "event", name: "timeline.changed", data })),
     ...wordListChanged.map((data) => ({ type: "event", name: "dictation.wordListChanged", data })),
     ...dictationStates.map((data) => ({ type: "event", name: "dictation.changed", data })),
+    ...cloneStates.map((data) => ({ type: "event", name: "clones.changed", data })),
     ...dictationText.map((data) => ({ type: "event", name: "dictation.text", data })),
     ...dictationPreview.map((data) => ({ type: "event", name: "dictation.preview", data })),
     ...dictationNotice.map((data) => ({ type: "event", name: "dictation.notice", data })),
@@ -3992,6 +4042,9 @@ export const methodExamples: Record<
   "notifications.subscribe": notificationsSubscribe,
   "folders.list": foldersList,
   "projects.add": projectsAdd,
+  "projects.clone": projectsClone,
+  "clones.subscribe": clonesSubscribe,
+  "clones.cancel": clonesCancel,
   "projects.rename": projectsRename,
   "agents.setupStart": setupStart,
   "agents.setupInput": setupInput,
@@ -4086,6 +4139,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "timeline.changed": timelineChanged,
   "dictation.wordListChanged": wordListChanged,
   "dictation.changed": dictationStates,
+  "clones.changed": cloneStates,
   "dictation.text": dictationText,
   "dictation.preview": dictationPreview,
   "dictation.notice": dictationNotice,

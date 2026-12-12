@@ -49,14 +49,14 @@ function matches(text: string, query: string) {
   return true;
 }
 
-export function sampleMatches(query: string) {
+export function sampleMatches(query: string, paths: readonly string[] = samplePaths) {
   const lower = query.toLowerCase();
   const rank = (path: string) => {
     const name = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
     if (name.startsWith(lower)) return 0;
     return matches(name, lower) ? 1 : 2;
   };
-  return samplePaths
+  return paths
     .filter((path) => matches(path.toLowerCase(), lower))
     .sort((a, b) => rank(a) - rank(b) || a.length - b.length || (a < b ? -1 : 1));
 }

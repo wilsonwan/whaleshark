@@ -22,6 +22,10 @@ export function effect(rules: Rule[], action: string, ...resources: string[]) {
 type Fields = Record<string, unknown>;
 
 const model = { id: "example", providerID: "test" };
+const usage = {
+  tokens: { input: 10, output: 3, reasoning: 2, cache: { read: 4, write: 1 } },
+  cost: 0.0000025,
+};
 const command = { command: "cat notes.txt" };
 const output = "one\ntwo\n";
 const time = { created: 1, completed: 2 };
@@ -51,11 +55,12 @@ export class OpenCodeScripts {
     await new Promise<void>((resolve) => stream.write(`data: ${line}\n\n`, () => resolve()));
   }
 
-  #send(type: string, data: Fields = {}) {
+  #send(type: string, data: Fields = {}, sequence?: number) {
     const seq = ++this.#seq;
     return this.#write(
       JSON.stringify({
         id: `evt_${seq}`,
+        durable: sequence === undefined ? undefined : { seq: sequence },
         created: Date.now(),
         type,
         data: { sessionID: this.#sessionID, ...data },
@@ -172,7 +177,9 @@ export class OpenCodeScripts {
     if (query.get("cursor") !== "older&more" || query.has("order")) return;
     if (this.#continuing) {
       this.#continuing = false;
-      await this.#text("Last");
+      if (this.script === "usage")
+        await this.#send("session.step.ended", { assistantMessageID: this.#message, ...usage }, 5);
+      else await this.#text("Last");
       await this.#send("session.execution.succeeded");
     }
     return { data: this.#messages.slice(2), cursor: {} };
@@ -292,6 +299,19 @@ export class OpenCodeScripts {
     await this.#send("session.execution.started");
     await this.#send("session.compaction.started", { reason, inputID: id });
     if (this.script === "compact-hold") return;
+    if (this.script === "compact-quota" || this.script === "compact-quota-replay") {
+      const error = {
+        type: "provider.quota",
+        message: "Usage limit reached.",
+        retryAfterMs: 600_000,
+      };
+      if (this.script === "compact-quota") return this.#send("session.execution.failed", { error });
+      this.#messages = [
+        { type: "idle", outcome: "failed", error, time: { created: Date.now() } },
+        { type: "compaction", id, status: "failed", reason, error },
+      ];
+      return this.stream?.end();
+    }
     if (this.script === "compact-replay") {
       this.#messages = [
         { type: "idle", outcome: "succeeded" },
@@ -370,9 +390,94 @@ export class OpenCodeScripts {
         await this.#send("session.compaction.started", { reason: "auto" });
         await this.#send("session.compaction.ended", { reason: "auto", text: "Summary" });
         break;
-      case "usage":
+      case "limit-stop": {
+        const error = {
+          type: arg === "ordinary" ? "provider.rate-limit" : "provider.go-limit",
+          message: "Usage limit reached. " + process.env.OPENCODE_PASSWORD,
+          response: { body: "private quota response" },
+          retryAfterMs: arg?.endsWith("reset") ? 600_000 : undefined,
+        };
+        if (arg?.startsWith("recover")) {
+          this.#messages.unshift({
+            type: "idle",
+            time: { created: Date.now() },
+            outcome: "failed",
+            error,
+          });
+          this.stream?.end();
+          return;
+        }
+        return this.#send("session.execution.failed", { error });
+      }
+      case "usage": {
         await this.#send("session.usage.updated", { tokens: { input: 9999 } });
-        break;
+        await this.#send("session.usage.recorded", { source: "title", ...usage });
+        const step = { assistantMessageID: this.#message, ...usage };
+        await this.#send("session.step.ended", {
+          ...step,
+          sessionID: "ses_child",
+          assistantMessageID: "msg_child",
+          cost: 10,
+        });
+        if (arg === "crash") {
+          await this.#send("session.step.ended", step);
+          await this.#text("Working");
+          return process.exit(1);
+        }
+        if (arg === "stop") {
+          await this.#send("session.step.ended", { ...step, cost: 0 });
+          return this.#text("Working");
+        }
+        if (arg === "fail" || arg === "cost") {
+          const error = { type: "provider", message: "No provider available." };
+          await this.#send("session.step.failed", {
+            assistantMessageID: this.#message,
+            error,
+            ...(arg === "cost" ? { cost: 0.25 } : { tokens: usage.tokens }),
+          });
+          return this.#send("session.execution.failed", { error });
+        }
+        await this.#send("session.step.ended", { ...step, cost: 1 }, 2);
+        await this.#send("session.step.ended", step, 3);
+        const assistant = { type: "assistant", time, content: [], model, ...usage };
+        if (arg === "replay" || arg === "idle") {
+          this.#continuing = true;
+          this.#messages = [
+            ...(arg === "idle"
+              ? [
+                  {
+                    type: "idle",
+                    outcome: "failed",
+                    error: { type: "provider", message: "No provider available." },
+                  },
+                ]
+              : []),
+            {
+              ...assistant,
+              id: this.#message,
+              tokens: { ...usage.tokens, input: 21 },
+              durable: { seq: arg === "idle" ? 4 : 6 },
+            },
+            { ...assistant, id: "msg_child", sessionID: "ses_child" },
+            { ...assistant, id: "msg_recovered" },
+            ...this.#messages,
+            { ...assistant, id: "msg_old" },
+          ];
+          return this.stream?.end();
+        }
+        await this.#step();
+        await this.#send("session.step.ended", { ...step, assistantMessageID: this.#message });
+        this.#model = { providerID: "test", id: "plain" };
+        await this.#step();
+        await this.#send("session.step.ended", {
+          ...step,
+          assistantMessageID: this.#message,
+          cost: 0,
+        });
+        await this.#send("session.execution.succeeded");
+        await this.#send("session.step.ended", { ...step, cost: 12 });
+        return;
+      }
       case "late-mode":
       case "slow":
       case "deaf":

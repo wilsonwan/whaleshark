@@ -1,3 +1,6 @@
+import { z } from "zod";
+import { fields as isObject } from "./opencode-http.ts";
+import { OpenCodeUsage } from "./opencode-usage.ts";
 import { OpenCodeCompactions } from "./opencode-compaction.ts";
 import type { ItemContent, Tool } from "@whaleshark/protocol";
 import type { AdapterOpenOptions, ReportedTurnEnd } from "./adapter.ts";
@@ -62,12 +65,62 @@ function toolKey(message: string, callID: unknown): string {
   return JSON.stringify([message, "tool", id(callID)]);
 }
 
-function failure(error: unknown): ReportedTurnEnd {
-  return { outcome: "failed", error: cutString(errorMessage(error), 2000) };
+const limitErrors = new Set([
+  "provider.quota",
+  "provider.free-limit",
+  "provider.go-limit",
+  "provider.budget-limit",
+  "provider.model-budget-limit",
+  "provider.chatgpt-limit",
+  "provider.chatgpt-workspace-limit",
+]);
+
+const resetDate = z.iso.datetime({ offset: true });
+
+function resetTime(error: Fields, created: unknown) {
+  if (isObject(error.response) && typeof error.response.body === "string") {
+    let body: unknown;
+    try {
+      body = JSON.parse(error.response.body);
+    } catch {
+      body = null;
+    }
+    if (isObject(body)) {
+      const reset = resetDate.safeParse(isObject(body.error) ? body.error.resetsAt : body.resetsAt);
+      if (reset.success) {
+        const at = Date.parse(reset.data);
+        if (at >= 0) return at;
+      }
+    }
+  }
+  // OpenCode accepts retry delays up to 45 days, relative to the failure.
+  const delay = error.retryAfterMs;
+  if (
+    typeof created === "number" &&
+    Number.isSafeInteger(created) &&
+    created >= 0 &&
+    typeof delay === "number" &&
+    Number.isSafeInteger(delay) &&
+    delay >= 0 &&
+    delay <= 45 * 86_400_000 &&
+    Number.isSafeInteger(created + delay)
+  )
+    return created + delay;
+  return null;
+}
+
+function failure(value: unknown, created: unknown): ReportedTurnEnd {
+  const error = fields(value);
+  return {
+    outcome: "failed",
+    error: cutString(errorMessage(error), 2000).replace(/\p{Cc}/gu, " "),
+    ...(limitErrors.has(text(error.type)) && { limit: { resetsAt: resetTime(error, created) } }),
+  };
 }
 
 export class OpenCodeTurn {
   #sink: Sink;
+  readonly usage: OpenCodeUsage;
   #open = new Map<string, OpenPart>();
   #finished = new Set<string>();
   #step?: { id: string; model: string };
@@ -85,6 +138,7 @@ export class OpenCodeTurn {
   constructor(sink: Sink, manual = false) {
     this.compactions = new OpenCodeCompactions(sink.report, manual);
     this.#sink = sink;
+    this.usage = new OpenCodeUsage(sink);
   }
 
   end(result: ReportedTurnEnd): void {
@@ -92,6 +146,7 @@ export class OpenCodeTurn {
     this.#ended = true;
     this.#open.clear();
     this.#finished.clear();
+    this.usage.report();
     this.#sink.report({ type: "turn-ended", ...this.compactions.end(result) });
   }
 
@@ -106,7 +161,7 @@ export class OpenCodeTurn {
           if (!["user", "shutdown", "superseded", "inactivity"].includes(text(data.reason))) break;
           return this.end({ outcome: "interrupted" });
         case "session.execution.failed":
-          return this.end(failure(data.error));
+          return this.end(failure(data.error, created));
         case "session.compaction.started":
           return this.compactions.event("running", data, buffered, seq, created);
         case "session.compaction.ended":
@@ -120,6 +175,13 @@ export class OpenCodeTurn {
           return;
         case "session.step.started":
           this.#step = { id: messageID(data.assistantMessageID), model: modelName(data.model) };
+          this.usage.record(
+            this.#step.id,
+            { model: data.model },
+            buffered ? "buffered" : "live",
+            seq,
+            created,
+          );
           return;
         case "session.text.started":
         case "session.text.delta":
@@ -138,8 +200,17 @@ export class OpenCodeTurn {
         case "session.tool.failed":
           return this.#toolEvent(type, data);
         case "session.step.ended":
-        case "session.step.streamed":
         case "session.step.failed":
+          if (data.tokens !== undefined || data.cost !== undefined)
+            this.usage.record(
+              messageID(data.assistantMessageID),
+              data,
+              buffered ? "buffered" : "live",
+              seq,
+              created,
+            );
+          return;
+        case "session.step.streamed":
         case "session.step.first-token":
         case "session.tool.durable":
         case "session.status":
@@ -284,7 +355,7 @@ export class OpenCodeTurn {
             return this.end(
               message.error === undefined
                 ? { outcome: "failed", error: "OpenCode reported an error." }
-                : failure(message.error),
+                : failure(message.error, isObject(message.time) ? message.time.created : undefined),
             );
           this.#sink.drop("an invalid OpenCode idle message");
           continue;
@@ -303,6 +374,13 @@ export class OpenCodeTurn {
         }
         if (message.type !== "assistant") continue;
         const messageId = messageID(message.id);
+        this.usage.record(
+          messageId,
+          message,
+          "history",
+          isObject(message.durable) ? message.durable.seq : message.seq,
+          isObject(message.time) ? message.time.completed : undefined,
+        );
         const model = modelName(message.model);
         const completed = typeof fields(message.time).completed === "number";
         if (!Array.isArray(message.content)) throw new Error("Invalid OpenCode message");

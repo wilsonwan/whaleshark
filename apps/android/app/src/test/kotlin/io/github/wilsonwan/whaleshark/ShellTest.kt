@@ -50,6 +50,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 class ScriptedApp : WhalesharkApp() {
+    internal val conversationWorker by lazy { StandardTestDispatcher() }
+
     internal var sessions: ((MachineConnection, MutableStateFlow<String?>) -> MachineSessions)? =
         null
 

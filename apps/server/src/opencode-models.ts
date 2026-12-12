@@ -29,7 +29,7 @@ function label(value: string, length: number) {
   return cutString(value, length).replace(/\p{Cc}/gu, " ");
 }
 
-function identity(value: unknown) {
+export function openCodeModelId(value: unknown) {
   if (
     !fields(value) ||
     typeof value.providerID !== "string" ||
@@ -63,17 +63,17 @@ function variants(rows: unknown[]) {
 }
 
 export function openCodeModels(rows: unknown[], initial: unknown, config: unknown) {
-  const primary = identity(initial);
+  const primary = openCodeModelId(initial);
   let preferred: unknown = fields(initial) ? initial.variant : undefined;
   if (Array.isArray(config))
     for (const entry of config as unknown[]) {
       if (!fields(entry) || !fields(entry.info) || !fields(entry.info.model)) continue;
       const { model, providerID, variant } = entry.info.model;
-      if (identity({ id: model, providerID }) === primary) preferred = variant;
+      if (openCodeModelId({ id: model, providerID }) === primary) preferred = variant;
     }
   const result: { model: AgentModel; images: boolean }[] = [];
   for (const row of rows) {
-    const id = identity(row);
+    const id = openCodeModelId(row);
     if (
       !id ||
       !fields(row) ||

@@ -42,7 +42,10 @@ const codexRow = {
   name: "Codex",
   setup: expect.objectContaining({ install: expect.any(Object) }),
   tools: false,
-  permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],
+  permissionModes: ["ask", "accept-edits", "auto", "full-access"].map((mode) => ({
+    mode,
+    enforcedBy: "agent",
+  })),
   capabilities: {
     models: true,
     compact: true,
@@ -399,8 +402,8 @@ describe("the production server on a machine without Claude Code", () => {
           models: true,
           compact: true,
           contextUsage: true,
-          limits: false,
-          limitStop: false,
+          limits: true,
+          limitStop: true,
           spendReset: false,
           subagents: false,
           stopSubagent: false,

@@ -134,6 +134,7 @@ export class OpenCodeCompactions {
           result.outcome === "interrupted" ? "cancelled" : "failed",
           result.outcome === "failed" ? { message: result.error } : undefined,
         );
+    if (result.outcome === "failed" && result.limit) return result;
     if (this.#failure && result.outcome !== "interrupted")
       return { outcome: "failed", error: this.#failure };
     return result;
