@@ -157,6 +157,11 @@ export const errorCode = {
   sessionArchived: "session_archived",
   /** The connection already holds its most timeline subscriptions. */
   tooManySubscriptions: "too_many_subscriptions",
+  forgeUnavailable: "forge_unavailable",
+  forgeSignedOut: "forge_signed_out",
+  forgeBusy: "forge_busy",
+  forgeFailed: "forge_failed",
+  notOnForge: "not_on_forge",
   /** Git is missing, older than the oldest version the server works with, or unreadable. */
   gitUnavailable: "git_unavailable",
   /** The folder is not inside a Git working tree. */

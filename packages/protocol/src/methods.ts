@@ -1,4 +1,5 @@
 import { mcpMethods } from "./mcp.ts";
+import { boundedText } from "./messages.ts";
 import { z } from "zod";
 import {
   agentsListParamsSchema,
@@ -285,6 +286,14 @@ export const methods = {
   "git.pull": { params: gitTargetParamsSchema, result: gitPullResultSchema },
   /** Pushes the current branch to the branch of the same name on its remote. */
   "git.push": { params: gitTargetParamsSchema, result: gitPushResultSchema },
+  "forge.account": {
+    params: z.object({ forge: z.literal("github"), refresh: z.boolean().optional() }),
+    result: z.discriminatedUnion("state", [
+      z.object({ state: z.literal("signed-in"), login: boundedText(39) }),
+      z.object({ state: z.literal("signed-out"), message: boundedText(500) }),
+      z.object({ state: z.literal("unavailable"), message: boundedText(500) }),
+    ]),
+  },
   /** Lists one folder of a project's or a session's working folder. */
   "files.list": { params: filesListParamsSchema, result: filesListResultSchema },
   /** Reads a page of one file of a project's or a session's working folder. */

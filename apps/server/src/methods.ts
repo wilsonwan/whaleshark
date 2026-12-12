@@ -22,6 +22,8 @@ import { createDictationHandlers, type DictationHandlerOptions } from "./dictati
 import type { Directory } from "./directory.ts";
 import { Files } from "./files-methods.ts";
 import { Folders, type FolderReader } from "./folders.ts";
+import { Forges } from "./forge.ts";
+import { GitHub } from "./forge-github.ts";
 import { GitReader } from "./git.ts";
 import { gitRunner } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
@@ -259,6 +261,15 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     projects,
     removal: (session) => sessions.whenRemoved(session),
   });
+  const forges = new Forges({
+    forges: [
+      new GitHub({ environment: () => environments.get(), clock: sessionClock, log: parts.log }),
+    ],
+    notOnForge: "This repository's remote is not on GitHub.",
+    targets: gitTargets,
+    runGit,
+    clock: sessionClock,
+  });
   const gitSlots = new GitWriteSlots();
   const git = new GitReader({
     runGit,
@@ -325,6 +336,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
   sessions.pages.start();
   sessionWorktrees.recover().catch(parts.fail);
   parts.onStop(async () => {
+    forges.stop();
     attachments.stop();
     sessions.pages.stop();
     terminals.stop();
@@ -409,6 +421,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
       call.unsubscribe(timelineStream(params.session));
       return {};
     },
+    "forge.account": (params) => forges.account(params),
     "git.status": (params) => git.status(params),
     "git.diff": (params) => git.diff(params),
     "git.stage": (params) => gitWriter.stage(params),
