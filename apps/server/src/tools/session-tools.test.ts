@@ -302,6 +302,23 @@ describe("starting through the caller's token", () => {
     expect(sessions.size).toBe(2);
   });
 
+  test("logs a single refusal code per failed start without the input", async () => {
+    const { call, logs, caller } = setup();
+    for (const [input, expected] of [
+      [{ caller }, "invalid_params"],
+      [{ mode: "full-access" }, "not_allowed"],
+      [{ agent: "missing" }, "agent_unavailable"],
+    ] as const) {
+      const from = logs.length;
+      await call("session_start", { title: "Private title", text: "Private message", ...input });
+      const lines = logs.slice(from).filter((line) => line.includes("session_start"));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain(caller);
+      expect(lines[0]).toMatch(new RegExp(": " + expected + "$"));
+      expect(lines[0]).not.toContain("Private");
+    }
+  });
+
   test("keeps the user's session and reports an unsuccessful first send", async () => {
     const { sessions, launch, data } = setup();
     vi.spyOn(sessions, "send").mockImplementationOnce(() => {

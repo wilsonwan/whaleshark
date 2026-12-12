@@ -1,5 +1,6 @@
+import type { WebContents, Session } from "electron";
 import { describe, expect, test } from "vite-plus/test";
-import { windowOptions } from "./window";
+import { allowPermission, installPermissions, windowOptions } from "./window";
 
 const largeScreen = { width: 2560, height: 1440 };
 
@@ -35,4 +36,53 @@ describe("window options", () => {
     expect([options.width, options.height]).toEqual([1366, 728]);
     expect([options.minWidth, options.minHeight]).toEqual([720, 480]);
   });
+});
+
+test("only the app's main page can ask for audio alone", () => {
+  const page = "file:///app/index.html";
+  const audio = { requestingUrl: page, isMainFrame: true, mediaTypes: ["audio"] };
+  expect(allowPermission("media", page, audio)).toBe(true);
+  for (const mediaTypes of [undefined, [], ["video"], ["audio", "video"]]) {
+    expect(allowPermission("media", page, { ...audio, mediaTypes })).toBe(false);
+  }
+  for (const requestingUrl of ["file:///elsewhere.html", "https://example.org/"]) {
+    expect(allowPermission("media", page, { ...audio, requestingUrl })).toBe(false);
+  }
+  expect(allowPermission("media", page, { ...audio, isMainFrame: false })).toBe(false);
+  expect(allowPermission("display-capture", page, audio)).toBe(false);
+  expect(allowPermission("notifications", page, {})).toBe(true);
+});
+
+test("installed media handlers require the owning window and its main frame", () => {
+  let check!: NonNullable<Parameters<Session["setPermissionCheckHandler"]>[0]>;
+  let request!: NonNullable<Parameters<Session["setPermissionRequestHandler"]>[0]>;
+  const page = "file:///app/index.html";
+  const contents = {
+    session: {
+      setPermissionCheckHandler: (fn: typeof check) => {
+        check = fn;
+      },
+      setPermissionRequestHandler: (fn: typeof request) => {
+        request = fn;
+      },
+    },
+  } as unknown as WebContents;
+  installPermissions(contents, page);
+  for (const sender of [contents, {} as WebContents]) {
+    for (const isMainFrame of [true, false]) {
+      const details = { requestingUrl: page, isMainFrame };
+      const allowed = sender === contents && isMainFrame;
+      expect(check(sender, "media", "file://", { ...details, mediaType: "audio" })).toBe(allowed);
+      let answer: boolean | undefined;
+      request(
+        sender,
+        "media",
+        (value) => {
+          answer = value;
+        },
+        { ...details, mediaTypes: ["audio"] },
+      );
+      expect(answer).toBe(allowed);
+    }
+  }
 });

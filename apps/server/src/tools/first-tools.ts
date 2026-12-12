@@ -4,6 +4,7 @@ import { askForSecret } from "./ask-for-secret.ts";
 import { defineTool, textInput, type ToolEntry } from "./catalogue.ts";
 import { sessionTools } from "./session-tools.ts";
 import { showPage } from "./show-page.ts";
+import { terminalTools } from "./terminal-tools.ts";
 
 export const maxNoticesPerMinute = 20;
 const minuteMs = 60_000;
@@ -69,5 +70,5 @@ const keepWorking = defineTool({
 
 /** Excludes `find_tools`; `catalogueOf` adds it. */
 export function firstTools(): ToolEntry[] {
-  return [showMessage(), keepWorking, askForSecret, showPage(), ...sessionTools];
+  return [showMessage(), keepWorking, askForSecret, showPage(), ...terminalTools, ...sessionTools];
 }

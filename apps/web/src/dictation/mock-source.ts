@@ -1,6 +1,9 @@
+import type { Microphone } from "./microphone";
 import { errorCode, type DictationModel, type ModelDownload } from "@whaleshark/protocol";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
 import type {
+  DictationEvent,
+  DictationListener,
   DictationSource,
   DictationStatus,
   MachineDictation,
@@ -106,6 +109,7 @@ export function sampleDictation(): MachineDictation {
 }
 
 export interface MockDictationSource extends DictationSource {
+  emit: (event: DictationEvent) => void;
   update: (change: Partial<MachineDictation>) => void;
   setUnavailable: (reason: UnavailableReason) => void;
   failNext: (message: string) => void;
@@ -114,10 +118,22 @@ export interface MockDictationSource extends DictationSource {
 export function createMockDictationSource({
   ticker,
   initial = sampleDictation(),
+  pieces = ["Check the connection", "and try again."],
+  microphone = {
+    inputs: async () => [],
+    watchInputs: () => () => {},
+    start: async () => async () => {},
+  },
 }: {
   ticker: Ticker;
   initial?: MachineDictation;
+  microphone?: Microphone;
+  pieces?: readonly string[];
 }): MockDictationSource {
+  let sequence = 0;
+  let recording:
+    | { id: string; listener: DictationListener; stop: () => void; finishing: boolean }
+    | undefined;
   let machine = initial;
   let unavailable: UnavailableReason | null = null;
   let status: DictationStatus = { status: "available", state: machine };
@@ -161,7 +177,7 @@ export function createMockDictationSource({
     setDownload(model.id, { state: "ready" });
   }
 
-  function act(run: () => Outcome<void>): Promise<Outcome<void>> {
+  function act<T = void>(run: () => Outcome<T>): Promise<Outcome<T>> {
     if (nextFailure !== null) {
       const message = nextFailure;
       nextFailure = null;
@@ -180,8 +196,83 @@ export function createMockDictationSource({
   const noModel = (id: string) =>
     failed<void>(`This machine has no dictation model with the id ${id}`, errorCode.invalidParams);
 
+  function clearRecording() {
+    recording?.stop();
+    recording = undefined;
+    machine = { ...machine, dictating: false };
+  }
+
+  function emit(event: DictationEvent) {
+    if (recording?.id !== event.data.dictation) return;
+    const { listener } = recording;
+    if (event.name === "dictation.ended") {
+      clearRecording();
+      publish();
+    }
+    listener(event);
+  }
+
   return {
+    emit,
+    begin: (listener) =>
+      act(() => {
+        if (machine.dictating) return failed("Already in use", errorCode.dictationBusy);
+        const model = find(machine.model);
+        if (model?.download.state !== "ready")
+          return failed("Not downloaded", errorCode.modelMissing);
+        const dictation = `sample-${++sequence}`;
+        const liveText = model.liveText;
+        let piece = 0;
+        let previewed = false;
+        const stop = ticker(() => {
+          if (!recording || recording.id !== dictation) return;
+          const text = pieces[piece];
+          if (text && liveText && !previewed && !recording.finishing) {
+            const split = text.indexOf(" ") + 1;
+            emit({
+              name: "dictation.preview",
+              data: {
+                dictation,
+                piece,
+                committed: text.slice(0, split),
+                tentative: text.slice(split),
+              },
+            });
+            previewed = true;
+            return;
+          }
+          if (text) {
+            emit({ name: "dictation.text", data: { dictation, piece, text } });
+            previewed = false;
+            piece++;
+          }
+          if (recording.finishing)
+            emit({
+              name: "dictation.ended",
+              data: { dictation, reason: "finished", message: null },
+            });
+        });
+        recording = { id: dictation, listener, stop, finishing: false };
+        machine = { ...machine, dictating: true };
+        publish();
+        return ok({ dictation, model: model.id, liveText });
+      }),
+    audio: () => act(() => ok(undefined)),
+    finish: (id) =>
+      act(() => {
+        if (recording?.id === id) recording.finishing = true;
+        return ok(undefined);
+      }),
+    cancel: (id) =>
+      act(() => {
+        emit({
+          name: "dictation.ended",
+          data: { dictation: id, reason: "cancelled", message: null },
+        });
+        return ok(undefined);
+      }),
     sample: true,
+    microphone,
     state: () => status,
     subscribe: (listener) => {
       listeners.add(listener);
@@ -252,6 +343,7 @@ export function createMockDictationSource({
       publish();
     },
     setUnavailable: (reason) => {
+      if (recording) clearRecording();
       unavailable = reason;
       publish();
     },

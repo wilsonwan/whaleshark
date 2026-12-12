@@ -129,6 +129,24 @@ describe("the limits of a token", () => {
     await Promise.all(running);
   });
 
+  test("refused and revoked calls log one code each without changing the reply", async () => {
+    const { call, grant, logs, tokens, clock } = setup();
+    const pending = Array.from({ length: 4 }, () => call("test_wait"));
+    await letStartedCallsRun();
+    expect(errorOf(await call("terminal_wait", {}))).toBe(tooManyRunningText);
+    for (let i = 5; i < callsPerMinute; i++) grant.bucket.take(clock.now());
+    expect(errorOf(await call("terminal_wait", {}))).toBe(waitText(1));
+    tokens.remove(grant);
+    endCalls(grant, agentClosedText);
+    expect((await Promise.all(pending)).map(errorOf)).toEqual(Array(4).fill(agentClosedText));
+    expect(errorOf(await call("terminal_list"))).toBe(agentClosedText);
+    expect(logs.map((line) => line.split(": ").at(-1))).toEqual([
+      "too_many_running",
+      "rate_limited",
+      ...Array(5).fill("agent_closed"),
+    ]);
+  });
+
   test("a call that ends frees its place", async () => {
     const { call, grant } = setup();
     const running = Array.from({ length: 4 }, () => call("test_wait"));
@@ -190,7 +208,7 @@ describe("a call", () => {
     expect(logs).toEqual([
       expect.stringMatching(
         new RegExp(
-          `^Tool call in session ${session}: test_large, error in \\d+ ms: its result was 9216 bytes, over 8192$`,
+          `^Tool call in session ${session}: test_large, error in \\d+ ms: result_too_large: its result was 9216 bytes, over 8192$`,
         ),
       ),
     ]);
@@ -270,7 +288,7 @@ describe("find_tools", () => {
 
   test("names the catalogue's areas in its description", () => {
     expect(catalogueOf(testTools()).entries.get("find_tools")?.description).toContain(
-      "The catalogue has tools for: secrets, messages, sessions, tests.",
+      "The catalogue has tools for: secrets, messages, terminals, sessions, tests.",
     );
     expect(catalogueOf(testTools()).entries.get("find_tools")?.description).toContain(
       `Returns up to ${maxMatches} matches`,

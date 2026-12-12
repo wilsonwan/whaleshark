@@ -1,16 +1,33 @@
 import type { Writable } from "node:stream";
-import type { AdapterOpenOptions, ReportedTurnEnd } from "./adapter.ts";
+import type {
+  AdapterAttachment,
+  AdapterOpenOptions,
+  ModelSwitch,
+  ReportedTurnEnd,
+} from "./adapter.ts";
+import { thinkingLevelIdSchema } from "@whaleshark/protocol";
+import { piCommands } from "./pi-commands.ts";
+import { piInput } from "./pi-input.ts";
+import { PiSelection, selection, type Selection } from "./pi-models.ts";
+import { PiSteering } from "./pi-steering.ts";
 import type { ProcessExit } from "./agent-process.ts";
 import { cutString } from "./item-size.ts";
 import { quote } from "./log.ts";
 import { validSessionId } from "./pi-program.ts";
-import { fields, PiRpc, type Fields } from "./pi-rpc.ts";
-import { piError, PiTurn } from "./pi-turn.ts";
+import { dialog, fields, PiRpc, type Fields } from "./pi-rpc.ts";
+import { count, piError, PiTurn } from "./pi-turn.ts";
 import type { SessionClock } from "./timeline.ts";
 
-type Output = Pick<AdapterOpenOptions, "report" | "drop" | "log" | "rawLog" | "reference">;
+type Output = Pick<AdapterOpenOptions, "report" | "drop" | "log" | "rawLog" | "reference"> &
+  Partial<Pick<AdapterOpenOptions, "model" | "thinkingLevel">>;
 interface Active {
   turn: PiTurn;
+  manual: boolean;
+  steering: PiSteering;
+  prompt?: () => void;
+  stats?: string;
+  ending?: ReportedTurnEnd;
+  cleared?: boolean;
   phase: "starting" | "prompt" | "running" | "stopping";
   stopped: boolean;
   observed: boolean;
@@ -21,7 +38,7 @@ interface Active {
 const moved =
   "Pi keeps this conversation in another folder, so Whaleshark cannot continue it here.";
 const unanswered = "Pi stopped answering. Send the message again.";
-const dialogs = new Set(["confirm", "input", "editor", "select"]);
+const ambiguous = "Pi could not confirm whether it took the steered message.";
 
 export class PiConversation {
   #output: Output;
@@ -37,17 +54,74 @@ export class PiConversation {
   #closed = false;
   #late = 0;
   #diagnostic = "";
+  #selection: PiSelection;
+  #defaults?: (model: string | null) => Promise<Selection>;
+  #opened!: (ready: boolean) => void;
+  #opening = new Promise<boolean>((resolve) => {
+    this.#opened = resolve;
+  });
+  #commands?: string;
+  #extensions = new Set<string>();
+  #commandId?: string;
+  #startupCommands?: string;
 
-  constructor(output: Output, input: Writable, clock: SessionClock, shutdown: () => void) {
+  constructor(
+    output: Output,
+    input: Writable,
+    clock: SessionClock,
+    shutdown: () => void,
+    defaults?: (model: string | null) => Promise<Selection>,
+  ) {
     this.#output = output;
     this.#shutdown = shutdown;
     this.#rpc = new PiRpc(input, clock, () => this.#fail(unanswered));
+    this.#selection = new PiSelection(this.#rpc, (error) => this.#fail(error));
+    this.#defaults = defaults;
   }
 
-  start(text: string) {
+  async setModel(model: string | null, level: string | null): Promise<ModelSwitch> {
+    try {
+      if ((!this.#ready && !(await this.#opening)) || this.#closed)
+        return { outcome: "failed", text: unanswered };
+      const pair =
+        model !== null && level !== null ? { id: model, level } : this.#defaults?.(model);
+      if (!pair) return { outcome: "failed", text: unanswered };
+      return await this.#selection.switch(pair);
+    } catch {
+      return { outcome: "failed", text: "Pi could not read its default model and thinking level." };
+    } finally {
+      const active = this.#active;
+      if (active && !this.#selection.switching) {
+        active.prompt?.();
+        active.steering.flush();
+      }
+    }
+  }
+
+  steer(key: string, text: string, attachments: readonly AdapterAttachment[]) {
+    this.#active?.steering.add({ key, text, attachments });
+  }
+
+  compact() {
+    this.#start(undefined, []);
+  }
+
+  start(text: string, attachments: readonly AdapterAttachment[] = []) {
+    this.#start(text, attachments);
+  }
+
+  #start(text: string | undefined, attachments: readonly AdapterAttachment[]) {
     if (this.#closed) throw new Error(unanswered);
     this.#logLate();
     const active: Active = {
+      manual: text === undefined,
+      steering: new PiSteering(
+        this.#rpc,
+        this.#output,
+        () => (this.#selection.switching ? undefined : !!this.#selection.current?.images),
+        (name) => (this.#commands === undefined ? undefined : this.#extensions.has(name)),
+        () => this.#finish(active),
+      ),
       turn: new PiTurn(++this.#number, {
         report: this.#output.report,
         log: this.#output.log,
@@ -63,8 +137,39 @@ export class PiConversation {
     this.#active = active;
     const prompt = () => {
       if (this.#active !== active) return;
+      if (this.#selection.switching) {
+        active.prompt = prompt;
+        return;
+      }
+      active.prompt = undefined;
+      if (text === undefined) {
+        active.phase = "running";
+        this.#rpc.send("compact", (record) => {
+          const end = active.stopped
+            ? ({ outcome: "interrupted" } as const)
+            : active.turn.compactEnd(
+                "manual",
+                record.success ? record.data : undefined,
+                false,
+                record.error,
+              );
+          this.#complete(active, end);
+        });
+        return;
+      }
       active.phase = "prompt";
-      this.#rpc.send("prompt", (record) => this.#prompt(active, record), text);
+      try {
+        this.#rpc.send(
+          "prompt",
+          (record) => this.#prompt(active, record),
+          (id) => piInput(id, "prompt", text, attachments, !!this.#selection.current?.images),
+        );
+      } catch (error) {
+        this.#end({
+          outcome: "failed",
+          error: piError(error instanceof Error ? error.message : undefined),
+        });
+      }
     };
     if (this.#ready) return prompt();
     this.#rpc.send("get_state", (record) => {
@@ -75,9 +180,38 @@ export class PiConversation {
           "Pi opened a different conversation. Whaleshark cannot continue it here.",
         );
       if (validSessionId(id)) this.#openedId = id;
-      this.#ready = true;
-      this.#diagnostic = "";
-      prompt();
+      this.#selection.current = selection(record.data);
+      const ready = () => {
+        if (this.#closed) return;
+        this.#ready = true;
+        this.#opened(true);
+        this.#diagnostic = "";
+        this.#readCommands(true);
+        prompt();
+      };
+      const { model, thinkingLevel } = this.#output;
+      const current = this.#selection.current;
+      if (
+        model != null &&
+        (current?.id !== model || (thinkingLevel != null && thinkingLevel !== current.level)) &&
+        !this.#output.reference
+      )
+        return this.#fail("Pi could not use the requested model and thinking level.");
+      if (this.#output.reference && this.#defaults) {
+        const desired =
+          model != null && thinkingLevel != null
+            ? Promise.resolve({ id: model, level: thinkingLevel })
+            : this.#defaults(model ?? null);
+        void desired
+          .then(async (pair) => {
+            if (current?.id !== pair.id || current.level !== pair.level) {
+              const result = await this.#selection.switch(pair);
+              if (result.outcome !== "switched") return this.#fail(result.text);
+            }
+            ready();
+          })
+          .catch(() => this.#fail("Pi could not restore the requested model and thinking level."));
+      } else ready();
     });
   }
 
@@ -99,19 +233,32 @@ export class PiConversation {
     active.phase = "running";
     if (active.early !== undefined) return this.#settle(active, active.early);
     if (active.stopped) this.interrupt();
+    else active.steering.start();
   }
 
   interrupt() {
     const active = this.#active;
     if (!active) return;
     active.stopped = true;
-    if (active.phase === "starting") return this.#end({ outcome: "interrupted" });
+    active.steering.stop();
+    if (active.ending) return this.#finish(active);
+    if (active.phase === "starting") {
+      this.#end({ outcome: "interrupted" });
+      this.#shutdown();
+      return;
+    }
     if (active.phase !== "running") return;
     active.phase = "stopping";
     this.#rpc.send("clear_queue", (response) => {
       if (this.#active !== active) return;
       if (!response.success)
         return this.#fail(piError(response.error, "Pi could not clear the queue."));
+      if (!active.steering.cleared(response.data)) {
+        this.#end({ outcome: "interrupted" });
+        this.#shutdown();
+        return;
+      }
+      active.cleared = true;
       this.#rpc.send("abort", () => {});
     });
   }
@@ -149,7 +296,8 @@ export class PiConversation {
         const state = response.data;
         if (!response.success || !fields(state) || typeof state.isStreaming !== "boolean")
           return this.#fail("Pi could not confirm whether the turn ended.");
-        if (!state.isStreaming && !state.isCompacting) this.#end(active.turn.end(aborted));
+        if (!state.isStreaming && !state.isCompacting)
+          this.#complete(active, active.turn.end(aborted));
         else {
           active.observed = true;
           this.#stale();
@@ -158,11 +306,68 @@ export class PiConversation {
       return;
     }
     this.#settled = true;
-    this.#end(active.turn.end(aborted));
+    this.#complete(active, active.turn.end(aborted));
+  }
+
+  #complete(active: Active, result: ReportedTurnEnd) {
+    active.ending = result;
+    if (!active.manual) this.#readCommands();
+    this.#finish(active);
+  }
+
+  #finish(active: Active) {
+    if (this.#active !== active || !active.ending) return;
+    const delivery = active.steering.stop();
+    if (active.stopped) {
+      this.#end({ outcome: "interrupted" });
+      if (delivery === "pending" || (delivery !== "empty" && !active.cleared)) this.#shutdown();
+      return;
+    }
+    if (delivery === "pending") return;
+    if (delivery === "unconfirmed") return this.#fail(ambiguous);
+    if (!active.stats) this.#end(active.ending);
+  }
+
+  #stats(active: Active) {
+    if (active.stats) this.#rpc.discard(active.stats);
+    active.stats = this.#rpc.send("get_session_stats", (record) => {
+      active.stats = undefined;
+      const usage = record.success && fields(record.data) ? record.data.contextUsage : undefined;
+      if (fields(usage)) {
+        const used = count(usage.tokens);
+        const limit = count(usage.contextWindow);
+        if (used !== null && limit) this.#output.report({ type: "context", used, limit });
+      }
+      this.#finish(active);
+    });
+  }
+
+  #readCommands(startup = false) {
+    if (this.#commandId) this.#rpc.discard(this.#commandId);
+    const id = this.#rpc.send("get_commands", (record) => {
+      if (startup) this.#startupCommands = undefined;
+      else this.#commandId = undefined;
+      if (!record.success || !fields(record.data)) return;
+      const list = piCommands(record.data.commands, this.#output.drop);
+      if (!list) return;
+      if (this.#startupCommands) {
+        this.#rpc.discard(this.#startupCommands);
+        this.#startupCommands = undefined;
+      }
+      this.#extensions = list.extensions;
+      const encoded = JSON.stringify(list.commands);
+      if (encoded === this.#commands) return;
+      this.#commands = encoded;
+      this.#output.report({ type: "commands", commands: list.commands });
+      this.#active?.steering.flush();
+    });
+    if (startup) this.#startupCommands = id;
+    else this.#commandId = id;
   }
 
   #end(result: ReportedTurnEnd) {
     if (!this.#active) return;
+    this.#active.steering.stop();
     this.#active = undefined;
     this.#rpc.finishTurn();
     this.#saveReference();
@@ -201,7 +406,7 @@ export class PiConversation {
 
   line(line: string) {
     if (this.#closed) return;
-    this.#output.rawLog(line);
+
     if (
       !this.#ready &&
       this.#output.reference &&
@@ -211,8 +416,21 @@ export class PiConversation {
     let record: unknown;
     try {
       record = JSON.parse(line);
+      if (
+        fields(record) &&
+        (record.type === "compaction_end" ||
+          (record.type === "response" && record.command === "compact"))
+      ) {
+        const result = record.type === "response" ? record.data : record.result;
+        if (fields(result) && "summary" in result) {
+          result.summary = typeof result.summary === "string" ? result.summary.length : null;
+          line = JSON.stringify(record);
+        }
+      }
+      this.#output.rawLog(line);
       if (fields(record) && this.#handle(record)) return;
     } catch {
+      if (record === undefined) this.#output.rawLog(line);
       this.#output.drop("an unreadable Pi record");
       return;
     }
@@ -236,11 +454,13 @@ export class PiConversation {
   #handle(record: Fields): boolean {
     if (record.type === "response") return this.#rpc.receive(record);
     const active = this.#active;
-    const dialog =
-      record.type === "extension_ui_request" &&
-      typeof record.method === "string" &&
-      dialogs.has(record.method);
-    if (dialog) {
+    if (record.type === "thinking_level_changed") {
+      const level = thinkingLevelIdSchema.safeParse(record.level).data;
+      if (!level) return false;
+      if (this.#selection.current) this.#selection.current.level = level;
+      return true;
+    }
+    if (dialog(record)) {
       if (typeof record.id !== "string" || !record.id || record.id.length > 1024) {
         this.#fail("Whaleshark could not cancel a Pi extension question.");
         return false;
@@ -252,7 +472,7 @@ export class PiConversation {
         active?.turn.notice("A Pi extension asked something Whaleshark cannot show yet.") ?? true
       );
     }
-    if (!active) {
+    if (!active || active.ending) {
       if (!this.#number) return false;
       this.#late++;
       this.#dropped(record);
@@ -267,14 +487,48 @@ export class PiConversation {
       return false;
     }
     if (record.type === "agent_settled") {
-      if (typeof record.aborted !== "boolean") return false;
+      if (active.manual || typeof record.aborted !== "boolean") return false;
       if (active.phase === "prompt") {
         if (active.early !== undefined) return false;
         active.early = record.aborted;
       } else this.#settle(active, record.aborted);
       return true;
     }
+    active.steering.observe(record);
+    if (record.type === "queue_update") return true;
     if (active.phase === "prompt" && !active.observed) return false;
+    if (
+      record.type === "turn_end" ||
+      record.type === "compaction_end" ||
+      record.type === "compaction_start"
+    ) {
+      const trigger = active.manual ? "manual" : "auto";
+      if (
+        record.type !== "turn_end" &&
+        record.reason !== undefined &&
+        (active.manual
+          ? record.reason !== "manual"
+          : record.reason !== "overflow" && record.reason !== "threshold")
+      )
+        return false;
+      if (record.type === "compaction_start") active.turn.compactStart(trigger);
+      else {
+        if (record.type === "compaction_end" && active.manual) {
+          active.turn.manualEvent(record);
+          this.#rpc.compactionEnded();
+        } else if (record.type === "compaction_end")
+          active.turn.compactEnd(
+            trigger,
+            record.result,
+            record.aborted === true,
+            record.errorMessage,
+          );
+        this.#stats(active);
+      }
+      this.#observe(active);
+      return true;
+    }
+    active.turn.model = this.#selection.current?.name ?? null;
     const handled = active.turn.event(record);
     if (handled && record.type !== "extension_error") this.#observe(active);
     return handled;
@@ -296,6 +550,7 @@ export class PiConversation {
 
   close() {
     this.#closed = true;
+    this.#opened(false);
     this.#active = undefined;
     this.#logLate();
     this.#rpc.close();

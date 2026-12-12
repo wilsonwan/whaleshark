@@ -74,12 +74,13 @@ function tool<Input, Output>(entry: {
     core: false,
     askFirst: entry.name === "session_start",
     needsTurn: false,
-    async run({ conversation: server, session, input, signal }) {
+    async run({ conversation: server, session, input, signal, logDetail }) {
       if (!server) throw new Error("Session tools need the conversation methods");
       try {
         const result = await entry.run(server, session, input, signal);
         const text = JSON.stringify(result);
-        return { text, logDetail: entry.logDetail?.(result) };
+        if (entry.logDetail) logDetail?.(entry.logDetail(result));
+        return { text };
       } catch (error) {
         if (!(error instanceof MethodError)) {
           server.fail(error);
@@ -90,9 +91,13 @@ function tool<Input, Output>(entry: {
           server.scrub(session, error.message).replace(/\p{Cc}/gu, " "),
           1024,
         );
+        if (code === errorCode.limitReached) logDetail?.(message);
         return {
           error: `${code}: ${message}`,
-          code,
+          code:
+            code === "invalid_input"
+              ? errorCode.invalidParams
+              : Object.values(errorCode).find((value) => value === code),
         };
       }
     },

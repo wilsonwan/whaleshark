@@ -144,6 +144,20 @@ describe("waits on a terminal's output", () => {
     });
   });
 
+  test("cancelling a wait clears both timers, including when already cancelled", async () => {
+    const { waits, clock } = setup();
+    const controller = new AbortController();
+    const wait = () =>
+      waits.wait("t1", { kind: "quiet", quietMs: 500 }, 1000, "running", controller.signal);
+    const first = wait();
+    expect(clock.pending).toBe(2);
+    controller.abort();
+    expect(clock.pending).toBe(0);
+    await expect(first).rejects.toBe(controller.signal.reason);
+    await expect(wait()).rejects.toBe(controller.signal.reason);
+    expect(clock.pending).toBe(0);
+  });
+
   test("text of 1 to 200 characters is waited for, and other lengths are refused", async () => {
     const { waits } = setup();
     for (const text of ["", "x".repeat(201)]) {
@@ -155,6 +169,49 @@ describe("waits on a terminal's output", () => {
     expect(
       await waits.wait("t1", { kind: "text", text: "x".repeat(200), after: 0 }, 1000, "running"),
     ).toMatchObject({ kind: "text" });
+  });
+
+  test("an offset inside an escape skips its remaining bytes, even across chunks", async () => {
+    const { waits, clock } = setup();
+    waits.output("t1", bytes("before\u001b["));
+    const hidden = waits.wait("t1", { kind: "text", after: 8, text: "31mred" }, 100, "running");
+    waits.output("t1", bytes("31mred"));
+    const replay = waits.wait("t1", { kind: "text", after: 8, text: "31mred" }, 100, "running");
+    const visible = waits.wait("t1", { kind: "text", after: 8, text: "red" }, 100, "running");
+    clock.advance(100);
+    expect((await Promise.all([hidden, replay, visible])).map((r) => r.kind)).toEqual([
+      "timed_out",
+      "timed_out",
+      "text",
+    ]);
+  });
+
+  test("lookback starts exactly 64 KiB back within a chunk, keeping the escape state", async () => {
+    const { waits, clock } = setup();
+    waits.output("t1", bytes("\u001b]0;"));
+    waits.output("t1", bytes("old-title\u0007markerfirst"));
+    waits.output("t1", bytes("x".repeat(32768)));
+    waits.output("t1", bytes("y".repeat(32768 - 5)));
+    const search = (text: string) =>
+      waits.wait("t1", { kind: "text", after: 0, text }, 100, "running");
+    const results = ["marker", "rfirst", "first"].map(search);
+    clock.advance(100);
+    expect((await Promise.all(results)).map((r) => r.kind)).toEqual([
+      "timed_out",
+      "timed_out",
+      "text",
+    ]);
+  });
+
+  test("a control string starting before retained output remains hidden", async () => {
+    const { waits, clock } = setup();
+    waits.output("t1", bytes("\u001b]0;"));
+    waits.output("t1", bytes("hidden\u0007visible".padEnd(65536, "x")));
+    const results = ["hidden", "visible"].map((text) =>
+      waits.wait("t1", { kind: "text", after: 0, text }, 100, "running"),
+    );
+    clock.advance(100);
+    expect((await Promise.all(results)).map((r) => r.kind)).toEqual(["timed_out", "text"]);
   });
 
   test("only the last 64 KiB of a terminal's output is kept for looking back", async () => {

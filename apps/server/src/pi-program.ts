@@ -1,3 +1,5 @@
+import { thinkingLevelIdSchema } from "@whaleshark/protocol";
+import { modelParts } from "./pi-models.ts";
 import { constants, closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -67,25 +69,35 @@ function setting(env: AgentEnvironment, key: "sessionDir" | "defaultProvider"): 
   }
 }
 
+export function piSessionFolder(env: AgentEnvironment) {
+  return (
+    env.PI_CODING_AGENT_SESSION_DIR || setting(env, "sessionDir") || join(piFolder(env), "sessions")
+  );
+}
+
 export function piArguments({
   trusted,
+  model,
+  thinkingLevel,
   env,
   reference,
-}: Pick<AdapterOpenOptions, "trusted" | "env" | "reference">): string[] {
+}: Pick<AdapterOpenOptions, "trusted" | "env" | "reference"> &
+  Partial<Pick<AdapterOpenOptions, "model" | "thinkingLevel">>): string[] {
   const args = ["--mode", "rpc"];
   if (trusted) args.push("--approve");
-  else
-    args.push(
-      "--no-approve",
-      "--no-context-files",
-      "--session-dir",
-      env.PI_CODING_AGENT_SESSION_DIR ||
-        setting(env, "sessionDir") ||
-        join(piFolder(env), "sessions"),
-    );
+  else args.push("--no-approve", "--no-context-files", "--session-dir", piSessionFolder(env));
   if (reference !== undefined) {
     if (!validSessionId(reference)) throw new Error("Pi cannot resume this session id.");
     args.push("--session", reference);
+  }
+  if (model != null) {
+    modelParts(model);
+    args.push("--model", model);
+  }
+  if (thinkingLevel != null) {
+    if (thinkingLevel.startsWith("-") || !thinkingLevelIdSchema.safeParse(thinkingLevel).success)
+      throw new Error("Invalid Pi thinking level.");
+    args.push("--thinking", thinkingLevel);
   }
   return args;
 }

@@ -1,3 +1,4 @@
+import { piStandIn } from "../apps/server/src/test-setups.ts";
 import { PassThrough } from "node:stream";
 import { PiConversation } from "../apps/server/src/pi-conversation.ts";
 import { TestClock } from "../apps/server/src/test-sessions.ts";
@@ -13,7 +14,14 @@ import {
   useSessionServers,
 } from "../apps/server/src/test-session-server.ts";
 import { CheckView, connectToServer } from "./claude-code-check.ts";
-import { comparePiFiles, exercisePi, piHashes, piHistory, resumed } from "./pi-check.ts";
+import {
+  comparePiFiles,
+  exercisePi,
+  exercisePiConversation,
+  piHashes,
+  piHistory,
+  resumed,
+} from "./pi-check.ts";
 import type { TimelineItem } from "../packages/protocol/src/index.ts";
 
 useSessionServers();
@@ -136,7 +144,7 @@ test("the history report names a tool beyond the turn limit", () => {
       type: "response",
       command: "prompt",
       success: true,
-      id: "2",
+      id: "3",
       data: { disposition: "started" },
     }),
   );
@@ -154,3 +162,49 @@ test("the history report names a tool beyond the turn limit", () => {
   expect(output).toContain('Dropped record "tool_execution_start" × 1');
   expect(output).toContain('Dropped tool "read" × 1');
 });
+
+test.each(["pi", "pi-old", "negative"])(
+  "the separate conversation check uses %s and spends no turn on outdated Pi",
+  async (setup) => {
+    if (setup === "negative") await writeFile(join(home, "negative"), "");
+    const server = await start(setup === "negative" ? "pi" : setup);
+    const view = new CheckView();
+    const connection = await connectToServer(socketPath, view, "pi-conversation-check");
+    const lines: string[] = [];
+    try {
+      const { client } = connection;
+      view.applyEntities((await client.call("directory.subscribe", {})).entities);
+      const run = exercisePiConversation(root, { client, view }, (line) => lines.push(line), {
+        program: piStandIn(),
+        env: { HOME: home },
+        store: join(home, "pi-sessions"),
+      });
+      if (setup === "pi-old") {
+        await expect(run).rejects.toThrow("outdated");
+        expect(server.stderr()).not.toContain("Started the agent process");
+        return;
+      }
+      if (setup === "negative") {
+        await expect(run).rejects.toThrow("Pi did not reply ok.");
+        return;
+      }
+      await run;
+      expect(lines).toEqual([
+        "Listed 3 models without changing history or settings",
+        "Reply model Vision",
+        "Reply model Reason",
+        "Passed steering between tools",
+        "Passed stop with an untaken steer",
+        "Compacted 3200 to 420 tokens",
+        "Reply model Reason",
+        "Context 200 of 2000",
+        "Commands example, quick, skill:demo",
+        "Passed image and file",
+      ]);
+    } finally {
+      connection.close();
+      await stop(server);
+    }
+  },
+  20000,
+);

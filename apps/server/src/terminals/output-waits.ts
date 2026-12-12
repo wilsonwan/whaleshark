@@ -32,6 +32,16 @@ export class ControlStripper {
   #decoder = new TextDecoder("utf-8");
   #state: "text" | "escape" | "csi" | "string" | "stringEscape" = "text";
 
+  fork(): ControlStripper {
+    const stripper = new ControlStripper();
+    stripper.#state = this.#state;
+    return stripper;
+  }
+
+  skip(bytes: Uint8Array): void {
+    if (this.#state !== "text" || bytes.includes(0x1b)) this.push(bytes);
+  }
+
   push(bytes: Uint8Array): string {
     let text = "";
     for (const character of this.#decoder.decode(bytes, { stream: true })) {
@@ -69,6 +79,7 @@ export class ControlStripper {
 }
 
 interface Kept {
+  before: ControlStripper;
   chunks: Uint8Array[];
   head: number;
   bytes: number;
@@ -101,13 +112,20 @@ export class OutputWaits {
   /** A terminal that exists, whose output starts at `offset`. */
   track(terminal: string, offset: number): void {
     if (!this.#kept.has(terminal)) {
-      this.#kept.set(terminal, { chunks: [], head: 0, bytes: 0, start: offset, end: offset });
+      this.restart(terminal, offset);
     }
   }
 
   /** A terminal found again, whose output now starts at `offset`, after output not seen here. */
   restart(terminal: string, offset: number): void {
-    this.#kept.set(terminal, { chunks: [], head: 0, bytes: 0, start: offset, end: offset });
+    this.#kept.set(terminal, {
+      before: new ControlStripper(),
+      chunks: [],
+      head: 0,
+      bytes: 0,
+      start: offset,
+      end: offset,
+    });
   }
 
   /**
@@ -119,7 +137,9 @@ export class OutputWaits {
     condition: WaitCondition,
     timeoutMs: number,
     state: "running" | "exited" | "lost",
+    signal?: AbortSignal,
   ): Promise<WaitOutcome> {
+    if (signal?.aborted) return Promise.reject(signal.reason);
     if (condition.kind === "text") {
       const length = Array.from(condition.text).length;
       if (length < 1 || length > maxWaitTextLength) {
@@ -141,31 +161,42 @@ export class OutputWaits {
     }
     const kept = this.#kept.get(terminal);
     const offset = () => this.#kept.get(terminal)?.end ?? kept?.end ?? 0;
-    return new Promise<WaitOutcome>((resolve) => {
+    return new Promise<WaitOutcome>((resolve, reject) => {
       const timer = this.#clock.setTimeout(() => wait.finish("timed_out"), timeoutMs);
+      const release = () => {
+        this.#waits.delete(wait);
+        this.#clock.clearTimeout(timer);
+        this.#clock.clearTimeout(wait.quietTimer);
+        signal?.removeEventListener("abort", abort);
+      };
+      const abort = () => {
+        release();
+        reject(signal?.reason);
+      };
       const wait: Wait = {
         terminal,
         condition,
         finish: (kind) => {
-          if (!this.#waits.delete(wait)) return;
-          this.#clock.clearTimeout(timer);
-          this.#clock.clearTimeout(wait.quietTimer);
+          release();
           resolve({ kind, offset: offset() });
         },
       };
       this.#waits.add(wait);
-      if (condition.kind === "exit" && state !== "running") return wait.finish(state);
+      signal?.addEventListener("abort", abort);
+      if (state === "lost" || (condition.kind === "exit" && state === "exited"))
+        return wait.finish(state);
       if (condition.kind === "output" && (kept?.end ?? 0) > condition.after) {
         return wait.finish("output");
       }
       if (condition.kind === "quiet") this.#quiet(wait);
       if (condition.kind === "text") {
-        wait.stripper = new ControlStripper();
+        wait.stripper = kept?.before.fork() ?? new ControlStripper();
         wait.tail = "";
         if (kept !== undefined) {
           let at = kept.start;
           for (const chunk of kept.chunks.slice(kept.head)) {
             const from = Math.max(0, condition.after - at);
+            if (from > 0) wait.stripper.skip(chunk.subarray(0, from));
             at += chunk.length;
             if (from < chunk.length && this.#match(wait, chunk.subarray(from))) return;
           }
@@ -180,10 +211,14 @@ export class OutputWaits {
     kept.chunks.push(data);
     kept.bytes += data.length;
     kept.end += data.length;
-    while (kept.bytes - (kept.chunks[kept.head]?.length ?? 0) >= keptOutputBytes) {
-      const dropped = kept.chunks[kept.head++] as Uint8Array;
-      kept.bytes -= dropped.length;
-      kept.start += dropped.length;
+    while (kept.bytes > keptOutputBytes) {
+      const first = kept.chunks[kept.head]!;
+      const drop = Math.min(first.length, kept.bytes - keptOutputBytes);
+      kept.before.skip(first.subarray(0, drop));
+      if (drop === first.length) kept.head++;
+      else kept.chunks[kept.head] = first.subarray(drop);
+      kept.bytes -= drop;
+      kept.start += drop;
     }
     if (kept.head > kept.chunks.length / 2) {
       kept.chunks = kept.chunks.slice(kept.head);
@@ -202,7 +237,7 @@ export class OutputWaits {
   ended(terminal: string, kind: "exited" | "lost" | "closed"): void {
     for (const wait of this.#waits) {
       if (wait.terminal !== terminal) continue;
-      if (kind === "closed" || wait.condition.kind === "exit") wait.finish(kind);
+      if (kind !== "exited" || wait.condition.kind === "exit") wait.finish(kind);
     }
     if (kind === "closed") this.#kept.delete(terminal);
   }

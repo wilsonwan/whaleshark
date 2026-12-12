@@ -9,6 +9,7 @@ import {
   hostProtocol,
   HostReader,
   parseHostMessage,
+  parseHostTerminal,
   preamble,
   type HostMessage,
   type HostOp,
@@ -64,6 +65,7 @@ export class HostConnection {
   #reader = new HostReader();
   #pending = new Map<number, Pending>();
   #nextId = 1;
+  #lateAgentCreate?: number;
   #closed = false;
   #helloSeen = false;
   #muted = false;
@@ -168,21 +170,33 @@ export class HostConnection {
    * refuses it, answers nothing within 5 seconds (`terminals_unavailable`) or goes away first.
    * `onReply` runs as the reply is read, before anything the host sent after it.
    */
-  request<R>(request: HostRequest, onReply?: (result: R) => void): Promise<R> {
+  request<R>(request: HostRequest, onReply?: (result: R) => void, deadline = Infinity): Promise<R> {
     if (this.#closed) return Promise.reject(unavailable("The terminal host ended."));
+    const agentCreate = request.op === "create" && request.startedBy === "agent";
+    if (agentCreate && this.#lateAgentCreate !== undefined) {
+      return Promise.reject(unavailable("The terminal host has not answered the previous create."));
+    }
+    const remaining = deadline - this.#clock.now();
+    const expired = () => new MethodError(errorCode.timedOut, "The terminal read deadline passed.");
+    if (remaining <= 0) return Promise.reject(expired());
     const id = this.#nextId++;
     return new Promise<R>((resolve, reject) => {
-      const timer = this.#clock.setTimeout(() => {
-        if (!this.#pending.delete(id)) return;
-        this.#log(
-          `A request to the terminal host (${request.op}) timed out after ${hostRequestLimitMs / 1000} seconds`,
-        );
-        reject(
-          unavailable(
-            `The terminal host did not answer within ${hostRequestLimitMs / 1000} seconds.`,
-          ),
-        );
-      }, hostRequestLimitMs);
+      const timer = this.#clock.setTimeout(
+        () => {
+          if (!this.#pending.delete(id)) return;
+          if (agentCreate) this.#lateAgentCreate = id;
+          if (remaining <= hostRequestLimitMs) return reject(expired());
+          this.#log(
+            `A request to the terminal host (${request.op}) timed out after ${hostRequestLimitMs / 1000} seconds`,
+          );
+          reject(
+            unavailable(
+              `The terminal host did not answer within ${hostRequestLimitMs / 1000} seconds.`,
+            ),
+          );
+        },
+        Math.min(remaining, hostRequestLimitMs),
+      );
       this.#pending.set(id, {
         op: request.op,
         resolve: resolve as (result: unknown) => void,
@@ -245,6 +259,21 @@ export class HostConnection {
       }
       if (message.type === "changed") {
         this.#events.changed(message.terminal);
+        continue;
+      }
+      if (message.id === this.#lateAgentCreate) {
+        this.#lateAgentCreate = undefined;
+        if (
+          "result" in message &&
+          message.result &&
+          typeof message.result === "object" &&
+          "terminal" in message.result
+        ) {
+          const terminal = parseHostTerminal(message.result.terminal);
+          if (terminal?.startedBy === "agent") {
+            this.#send({ type: "request", id: this.#nextId++, op: "close", terminal: terminal.id });
+          }
+        }
         continue;
       }
       const pending = this.#pending.get(message.id);
