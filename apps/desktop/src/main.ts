@@ -1,3 +1,5 @@
+import { registerPageScheme } from "./page-view";
+import { installPages } from "./pages";
 import { app, BrowserWindow, ipcMain, net, screen, shell } from "electron";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
@@ -18,6 +20,7 @@ import { socketCarrier } from "./socket-carrier";
 import { windowOptions } from "./window";
 import { installWindowControls } from "./window-controls";
 
+registerPageScheme();
 const smoke = process.argv.includes("--smoke");
 const home = homedir();
 const dataDir = dataDirOrQuit();
@@ -105,6 +108,7 @@ async function openWindow() {
   );
   window.on("page-title-updated", (event) => event.preventDefault());
   installWindowControls(ipcMain, window);
+  app.on("will-quit", installPages(ipcMain, window, registry.server, registry.machines));
   installServerBridge(ipcMain, window, registry.server, install);
   installMachinesBridge(ipcMain, window, registry.machines);
   installPromptsBridge(ipcMain, window, prompts, (address) => shell.openExternal(address));

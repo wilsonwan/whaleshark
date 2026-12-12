@@ -36,3 +36,8 @@ describe("window options", () => {
     expect([options.minWidth, options.minHeight]).toEqual([720, 480]);
   });
 });
+
+test("the smoke window stays hidden", () => {
+  expect(windowOptions("preload", true, largeScreen).show).toBe(false);
+  expect(windowOptions("preload", false, largeScreen).show).toBe(true);
+});

@@ -158,3 +158,38 @@ test("prompt listeners get the current question, and button actions send only th
   stop();
   expect(ipcRenderer.off).toHaveBeenCalledWith(promptChannels.changed, expect.any(Function));
 });
+
+test("the pages interface exposes only view controls and state changes", () => {
+  const pages = exposed.pages!;
+  expect(Object.keys(pages).sort()).toEqual([
+    "close",
+    "focus",
+    "onChange",
+    "open",
+    "place",
+    "shortcuts",
+  ]);
+  const key = { machine: "local", session: "s", page: "p", load: 1 };
+  pages.open!(key);
+  pages.place!(key, null);
+  pages.focus!(key);
+  pages.close!(key);
+  pages.shortcuts!([]);
+  expect(ipcRenderer.send.mock.calls).toEqual([
+    ["pages:open", key],
+    ["pages:place", key, null],
+    ["pages:focus", key],
+    ["pages:close", key],
+    ["pages:shortcuts", []],
+  ]);
+  const listener = vi.fn();
+  const off = pages.onChange!(listener) as () => void;
+  const fn = ipcRenderer.on.mock.calls.find(([name]) => name === "pages:changed")![1] as (
+    event: unknown,
+    value: unknown,
+  ) => void;
+  fn({}, { load: 1, state: "ready" });
+  expect(listener).toHaveBeenCalledExactlyOnceWith({ load: 1, state: "ready" });
+  off();
+  expect(ipcRenderer.off).toHaveBeenCalledWith("pages:changed", fn);
+});

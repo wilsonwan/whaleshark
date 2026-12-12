@@ -52,6 +52,7 @@ vi.mock("electron", () => ({
   net: {},
   screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 1440, height: 900 } }) },
   session: {},
+  protocol: { registerSchemesAsPrivileged: vi.fn() },
   shell: {},
 }));
 
