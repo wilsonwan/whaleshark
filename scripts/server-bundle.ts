@@ -30,6 +30,7 @@ import { keptPackages, type KeptPackage } from "../apps/server/src/bundle/native
 import { serverPlatforms, type ServerPlatform } from "../apps/server/src/bundle/release.ts";
 import { buildIdPattern, parseVersion } from "../apps/server/src/bundle/version.ts";
 import { latestVersion, migrations } from "../apps/server/src/migrations.ts";
+import { readPrices } from "../apps/server/src/usage/prices.ts";
 import { protocolMajor } from "../packages/protocol/src/index.ts";
 import { bundleProblem, maxBundleBytes } from "./bundle-problems.ts";
 import { ensureArchive, extractNode, type NodeDownload } from "./node-runtime.ts";
@@ -237,6 +238,9 @@ export async function buildLib(checkout: string, outDir: string, arch: BundleArc
   const serverSrc = join(serverDir, "src");
   const result = await build({
     configFile: false,
+    define: {
+      WHALESHARK_PRICES: JSON.stringify(readPrices(join(serverSrc, "usage", "prices.json"))),
+    },
     root: serverDir,
     logLevel: "warn",
     publicDir: false,

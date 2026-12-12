@@ -6,5 +6,8 @@ if (process.argv[2] === "--tools") {
   const { runToolsCheck } = await import("./claude-code-tools-check.ts");
   process.exitCode = await runToolsCheck();
 } else {
-  process.exitCode = await runClaudeCodeCheck({ adapter: { steerPriority, interruptOptions } });
+  process.exitCode = await runClaudeCodeCheck({
+    usageOnly: process.argv.includes("--usage"),
+    adapter: { steerPriority, interruptOptions },
+  });
 }

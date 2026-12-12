@@ -189,3 +189,22 @@ describe("the entity's size", () => {
     expect(Buffer.byteLength(JSON.stringify(data))).toBeLessThan(maxSettingsBytes);
   });
 });
+
+test("an oversized stored override is ignored without logging its contents", () => {
+  const { db, settings, logs } = setup();
+  const price = {
+    agent: null,
+    model: "private-id",
+    input: 1,
+    output: 1,
+    cacheRead: 0,
+    cacheWrite: 0,
+  };
+  db.prepare("INSERT INTO settings(name,value) VALUES ('priceOverrides',?)").run(
+    JSON.stringify([price]).padEnd(maxSettingsBytes + 1),
+  );
+  settings.load();
+  expect(settings.values.priceOverrides).toBeUndefined();
+  expect(logs).toHaveLength(1);
+  expect(logs[0]).not.toContain(price.model);
+});

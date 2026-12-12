@@ -670,7 +670,12 @@ async function runTool(
   return id;
 }
 
-async function success(player: StandInPlayer, text: string, isError = false): Promise<void> {
+async function success(
+  player: StandInPlayer,
+  text: string,
+  isError = false,
+  totals = { total_cost_usd: 0, modelUsage: {} },
+): Promise<void> {
   await player.write({
     type: "result",
     subtype: "success",
@@ -680,9 +685,8 @@ async function success(player: StandInPlayer, text: string, isError = false): Pr
     duration_api_ms: 1,
     num_turns: 1,
     stop_reason: "end_turn",
-    total_cost_usd: 0,
+    ...totals,
     usage,
-    modelUsage: {},
     permission_denials: [],
     ...envelope(player),
     ...echo(player),
@@ -893,7 +897,66 @@ async function loadTool(player: StandInPlayer, name: string): Promise<void> {
   if (!(await tools.names()).includes(name)) throw new Error("The tool was not loaded");
 }
 
+function usageResult(
+  total_cost_usd: number,
+  input: number,
+  output: number,
+  a?: number,
+  b?: number,
+  secondOutput = output + 1,
+): StandInScript {
+  const modelUsage = {
+    first: {
+      inputTokens: input,
+      outputTokens: output,
+      cacheReadInputTokens: input,
+      cacheCreationInputTokens: input,
+      thinkingTokens: output - 1,
+      costUSD: a,
+    },
+    second: {
+      inputTokens: input,
+      outputTokens: secondOutput,
+      cacheReadInputTokens: 0,
+      cacheCreationInputTokens: 0,
+      costUSD: b,
+    },
+  };
+  return (player) => success(player, "ok", false, { total_cost_usd, modelUsage });
+}
+
+function singleUsage(input: number, total_cost_usd: number, thinkingTokens = input): StandInScript {
+  const modelUsage = {
+    m: {
+      inputTokens: input,
+      outputTokens: input,
+      cacheReadInputTokens: 0,
+      cacheCreationInputTokens: 0,
+      thinkingTokens,
+      costUSD: total_cost_usd,
+    },
+  };
+  return (player) => success(player, "ok", false, { total_cost_usd, modelUsage });
+}
+
 export const standInScripts: Record<string, StandInScript> = {
+  "usage-2": singleUsage(2, 0.000002),
+  "usage-3": singleUsage(3, 0.000003),
+  "usage-10": singleUsage(10, 0.00001),
+  "usage-12": singleUsage(12, 0.000012),
+  "usage-13": singleUsage(13, 0.000013),
+  "usage-15": singleUsage(15, 0.000015),
+  "usage-less-cost": singleUsage(11, 0.000005),
+  "usage-too-much": singleUsage(12, 2000000),
+  "usage-bad-thinking": singleUsage(12, 0.000012, 13),
+  "usage-fractions": usageResult(0.0000032, 1, 1, 0.0000016, 0.0000016),
+  "usage-fractions-next": usageResult(0.0000057, 1, 2, 0.0000041, 0.0000016, 2),
+  "usage-one": usageResult(0.0000105, 10, 4, 0.000007, 0.000003),
+  "usage-resumed": usageResult(0.000015, 10, 4, 0.000007, 0.000008, 7),
+  "usage-two": usageResult(0.000018, 20, 6, 0.000009, 0.000008),
+  "usage-three": usageResult(0.000023, 35, 9, 0.000012, 0.00001),
+  "usage-reset": usageResult(0.000004, 1, 2),
+  "usage-zero": (player) => success(player, "zero"),
   async "mcp-message"(player) {
     await closeWith(player, await callWhaleshark(player, "show_message", { text: "tools check" }));
   },

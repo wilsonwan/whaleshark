@@ -721,7 +721,13 @@ describe("the production entry", () => {
     const production = await start("production", { PATH: "/usr/bin:/bin" });
     client = await connect();
     const { agents } = await client.client.call("agents.list", {});
-    expect(agents.map((agent) => agent.id)).toEqual([claudeCodeId, codexId, "antigravity"]);
+    expect(agents.map((agent) => agent.id)).toEqual([
+      claudeCodeId,
+      codexId,
+      "antigravity",
+      "pi",
+      "opencode",
+    ]);
     expect(await refusal(client.client.call("sessions.start", { project, agent: "fake" }))).toEqual(
       {
         code: "unknown_agent",
@@ -755,6 +761,7 @@ describe("the production entry", () => {
     expect(seen.has("sessions.ts")).toBe(true);
     expect(seen.has("claude-code.ts")).toBe(true);
     expect(seen.has("codex.ts")).toBe(true);
+    expect(seen.has("opencode.ts")).toBe(true);
     expect(seen.has("acp.ts")).toBe(true);
     expect(seen.has("antigravity.ts")).toBe(true);
     for (const file of [
@@ -766,6 +773,8 @@ describe("the production entry", () => {
       "claude-code-stand-in-scripts.ts",
       "codex-stand-in.ts",
       "codex-stand-in-scripts.ts",
+      "opencode-stand-in.ts",
+      "opencode-stand-in-scripts.ts",
       "acp-stand-in.ts",
       "acp-stand-in-scripts.ts",
       "test-acp-hooks.ts",
@@ -799,7 +808,7 @@ describe("migrations 3 and 4", () => {
 
     const server = await start();
     expect(version(dbPath)).toBe(latestVersion(migrations));
-    expect(latestVersion(migrations)).toBe(14);
+    expect(latestVersion(migrations)).toBe(15);
     const backups = readdirSync(join(dataDir, "backups"));
     expect(backups).toEqual([expect.stringMatching(/^server-v2-\d{8}T\d{6}Z\.db$/)]);
     expect(version(join(dataDir, "backups", backups[0] ?? ""))).toBe(2);
