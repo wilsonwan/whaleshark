@@ -65,6 +65,19 @@ export interface AcpHooks {
   readonly authMethod?: string;
   readonly clientMeta?: Readonly<Record<string, unknown>>;
   readonly clientAccepted?: (meta: unknown) => boolean;
+  /** Only for agents that add HTTP servers without replacing or merging user settings, even on name collisions. */
+  readonly tools?: boolean;
+  readonly relayedServers?: boolean;
+  readonly toolArgs?: readonly string[];
+  readonly serverAvailable?: (name: string) => boolean;
+  /** Identifies an injected source from the permission call's verified metadata. */
+  readonly mcpTool?: (
+    call: Readonly<Record<string, unknown>>,
+  ) => { server: string; tool: string } | undefined;
+  readonly titleModel?: { model: string; level: string | null };
+  readonly titleSetup?: { args: readonly string[]; settings: Readonly<Record<string, unknown>> };
+  /** Requires session/delete. Without this, forget must remove even a prompted title session. */
+  readonly titleDelete?: boolean;
   readonly models?: boolean;
   readonly inspectLevels?: boolean;
   readonly defaults?: { model: string; level: (model: string) => string | null | undefined };

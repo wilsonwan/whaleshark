@@ -1,6 +1,15 @@
 import { EventEmitter } from "node:events";
 import type { Socket } from "node:net";
-import { encodeMessage, MessageReader, preamble, type Message } from "@whaleshark/protocol";
+import {
+  encodeStreamControl,
+  encodeStreamData,
+  type ForwardRequest,
+  type StreamFrame,
+  encodeMessage,
+  MessageReader,
+  preamble,
+  type Message,
+} from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
 import {
   ConnectionPool,
@@ -221,6 +230,29 @@ describe("held output", () => {
     expect(held.bytes).toBe(0);
   });
 
+  test("the last write completion wakes a stalled sender even without drain", () => {
+    const { output, socket, send, held } = fakeSocket();
+    const pending: number[] = [];
+    output.onProgress = () => pending.push(output.pending);
+    const bytes = new Uint8Array(256 * 1024);
+    output.write(bytes);
+    expect(output.pending).toBe(bytes.length);
+    output.flush();
+    socket.writableLength = 0;
+    expect(output.unsent).toBe(0);
+    expect(output.pending).toBe(bytes.length);
+    expect(held.bytes).toBe(bytes.length);
+    send();
+    expect(pending).toEqual([0]);
+    expect(held.bytes).toBe(0);
+    output.write(bytes);
+    output.flush();
+    output.discard();
+    send();
+    expect(output.pending).toBe(0);
+    expect(pending).toEqual([0]);
+  });
+
   test("the total limit is 256 MiB", () => {
     expect(maxTotalHeldBytes).toBe(256 * 1024 * 1024);
   });
@@ -235,18 +267,26 @@ class PoolSocket extends EventEmitter {
   writableLength = 0;
   writableNeedDrain = false;
   #callbacks: (() => void)[] = [];
-  #reader = new MessageReader();
+  #reader: MessageReader;
+  streams: StreamFrame[] = [];
   received: Message[] = [];
 
-  constructor() {
+  constructor(expectStreams = false) {
     super();
+    this.#reader = new MessageReader({
+      onStream: (frame) => {
+        this.streams.push(frame);
+        return expectStreams;
+      },
+    });
     this.#reader.helloAccepted();
   }
 
   write(bytes: Uint8Array, callback: () => void): boolean {
     this.#reader.push(bytes);
     for (let result = this.#reader.next(); result; result = this.#reader.next()) {
-      if (result.kind === "message") this.received.push(result.message);
+      if (result.kind !== "message") throw new Error(result.kind);
+      this.received.push(result.message);
     }
     this.writableLength += bytes.length;
     this.#callbacks.push(callback);
@@ -256,9 +296,17 @@ class PoolSocket extends EventEmitter {
 
   /** The client reads everything: the socket's buffer empties, and it drains. */
   send(): void {
+    this.complete();
+    this.drain();
+  }
+
+  complete(): void {
     this.writableLength = 0;
-    this.writableNeedDrain = false;
     for (const callback of this.#callbacks.splice(0)) callback();
+  }
+
+  drain(): void {
+    this.writableNeedDrain = false;
     this.emit("drain");
   }
 
@@ -292,11 +340,11 @@ describe("the pool's total", () => {
       ...(maxHeldBytes === undefined ? {} : { maxHeldBytes }),
     });
     /** A client that has had its hello, with nothing left unsent. */
-    const connect = async () => {
-      const socket = new PoolSocket();
+    const connect = async (features: string[] = []) => {
+      const socket = new PoolSocket(features.includes("portForwardStreams"));
       pool.accept(socket as unknown as Socket);
       socket.receive(preamble);
-      socket.receive(encodeMessage(clientHello()));
+      socket.receive(encodeMessage({ ...clientHello(), features }));
       await settle();
       socket.send();
       return socket;
@@ -304,9 +352,43 @@ describe("the pool's total", () => {
     return { pool, directory, logs, connect };
   }
 
+  test("a refusal flood cuts just the sender at 128 KiB through write completion", async () => {
+    const { pool, logs, connect } = setupPool();
+    const other = await connect();
+    const socket = await connect(["portForwardStreams"]);
+    let bytes = 0;
+    let stream = 0;
+    const refuse = () => {
+      stream++;
+      const response = encodeStreamControl({ type: "result", stream, code: "not_found" });
+      socket.receive(encodeStreamControl({ type: "open", stream, port: 1, session: "absent" }));
+      bytes += response.length;
+    };
+    while (bytes < 65000) refuse();
+    await settle();
+    expect(pool.heldBytes).toBe(bytes);
+    socket.writableLength = 0;
+    while (
+      bytes +
+        encodeStreamControl({ type: "result", stream: stream + 1, code: "not_found" }).length <=
+      131072
+    )
+      refuse();
+    expect(pool.heldBytes).toBe(bytes);
+    expect(socket.destroyed).toBe(false);
+    refuse();
+    expect(socket.destroyed).toBe(true);
+    expect(pool.heldBytes).toBe(0);
+    expect(logs).toEqual(["Closed a connection: stream control output exceeded its limit"]);
+    other.receive(ping(4));
+    await settle();
+    expect(other.received.at(-1)).toMatchObject({ type: "reply", id: 4 });
+    pool.stop();
+  });
+
   test("an event sent to many connections is held once, and goes when the last has sent it", async () => {
     const { pool, directory, logs, connect } = setupPool(64 * 1024);
-    const sockets = await Promise.all(Array.from({ length: 200 }, connect));
+    const sockets = await Promise.all(Array.from({ length: 200 }, () => connect()));
     let id = 1;
     const cursor = { epoch: directory.epoch, seq: directory.seq };
     for (const socket of sockets)
@@ -376,4 +458,193 @@ describe("the pool's total", () => {
     second?.send();
     expect(pool.heldBytes).toBe(0);
   });
+});
+
+async function forwardPool() {
+  const handlers = setupHandlers();
+  const requests: ForwardRequest[] = [];
+  handlers.connected = (peer) => {
+    peer.forwards?.((_, request) => requests.push(request));
+    return () => {};
+  };
+  const pool = new ConnectionPool({ app: { name: "test", version: "1" }, log: () => {}, handlers });
+  const socket = new PoolSocket(true);
+  pool.accept(socket as unknown as Socket);
+  socket.receive(preamble);
+  socket.receive(encodeMessage({ ...clientHello(), features: ["portForwardStreams"] }));
+  await nextTurn();
+  socket.send();
+  for (const stream of [1, 2])
+    socket.receive(encodeStreamControl({ type: "open", stream, port: 1, session: "s" }));
+  let destroyed = 0;
+  let reads = 0;
+  let deliver!: () => void;
+  const accept = (wait = false) =>
+    requests[0].accept({
+      readSize: 2,
+      read: (_, done) => {
+        if (++reads === 1) {
+          deliver = () => done(Uint8Array.of(1, 2));
+          if (!wait) deliver();
+        }
+      },
+      write: (_, done) => done(),
+      end: (done) => done(),
+      destroy: () => {
+        destroyed++;
+      },
+    });
+  return {
+    socket,
+    pool,
+    requests,
+    handlers,
+    accept,
+    deliver: () => deliver(),
+    reads: () => reads,
+    destroyed: () => destroyed,
+  };
+}
+
+test.each([true, false])(
+  "reset drops queued stream frames and preserves other output, peer reset %s",
+  async (peer) => {
+    const { socket, pool, requests, accept, destroyed, reads, deliver } = await forwardPool();
+    accept(true);
+    await nextTurn();
+    socket.send();
+    deliver();
+    await nextTurn();
+    expect(reads()).toBe(1);
+    socket.writableNeedDrain = true;
+    socket.receive(encodeStreamData(1, Uint8Array.of(1)));
+    socket.receive(ping(7));
+    requests[1].refuse("not_found");
+    const before = pool.heldBytes;
+    if (peer) socket.receive(encodeStreamControl({ type: "reset", stream: 1 }));
+    else requests[0].reset();
+    expect(destroyed()).toBe(1);
+    const reset = { type: "reset", stream: 1 } as const;
+    expect(pool.heldBytes).toBe(
+      before -
+        11 -
+        encodeStreamControl({ type: "credit", stream: 1, bytes: 1 }).length +
+        (peer ? 0 : encodeStreamControl(reset).length),
+    );
+    socket.send();
+    await nextTurn();
+    expect(socket.streams).toEqual([
+      { type: "result", stream: 1, code: "ok" },
+      { type: "result", stream: 2, code: "not_found" },
+      ...(peer ? [] : [reset]),
+    ]);
+    expect(socket.received.at(-1)).toMatchObject({ type: "reply", id: 7 });
+    socket.send();
+    expect(pool.heldBytes).toBe(0);
+    pool.stop();
+  },
+);
+
+test("reset drops a queued success before drain and never acknowledges a peer reset", async () => {
+  const { socket, pool, accept } = await forwardPool();
+  socket.writableNeedDrain = true;
+  accept();
+  await nextTurn();
+  socket.receive(encodeStreamControl({ type: "reset", stream: 1 }));
+  expect(pool.heldBytes).toBe(0);
+  socket.send();
+  await nextTurn();
+  expect(socket.streams).toEqual([]);
+  pool.stop();
+});
+
+test("incoming end cancels pending and live forwards before the blocked writer closes", async () => {
+  const { socket, pool, requests, accept, destroyed } = await forwardPool();
+  accept();
+  await nextTurn();
+  expect(socket.writableLength).toBeGreaterThan(0);
+  socket.emit("end");
+  expect(requests.map((r) => r.signal.aborted)).toEqual([true, true]);
+  expect(destroyed()).toBe(1);
+  socket.send();
+  socket.destroy();
+  await nextTurn();
+  expect(destroyed()).toBe(1);
+  expect(pool.heldBytes).toBe(0);
+});
+
+test.each(["completion", "drain"])(
+  "pool %s alone resumes a live stream alongside a pending open",
+  async (event) => {
+    const { socket, pool, requests, handlers, accept, reads } = await forwardPool();
+    if (event === "completion") {
+      handlers.ping = (_, call) => {
+        call.transfers.open(1, () => {});
+        call.transfers.write(1, new Uint8Array(262144));
+        return {};
+      };
+      socket.receive(ping(9));
+      await nextTurn();
+      socket.writableNeedDrain = false;
+      socket.writableLength = 0;
+    } else socket.writableNeedDrain = true;
+    accept();
+    await nextTurn();
+    expect(reads()).toBe(0);
+    if (event === "completion") {
+      socket.writableNeedDrain = false;
+      socket.complete();
+    } else {
+      socket.drain();
+      socket.writableNeedDrain = false;
+    }
+    await nextTurn();
+    expect(reads()).toBe(1);
+    socket.send();
+    await nextTurn();
+    expect(socket.streams).toEqual([
+      { type: "result", stream: 1, code: "ok" },
+      { type: "data", stream: 1, data: Uint8Array.of(1, 2) },
+    ]);
+    expect(requests.map((r) => r.signal.aborted)).toEqual([false, false]);
+    pool.stop();
+    expect(requests.map((r) => r.signal.aborted)).toEqual([true, true]);
+  },
+);
+
+test("discarding an earlier success leaves the next stream's credit pending through its own write", async () => {
+  const { socket, pool, requests, accept } = await forwardPool();
+  socket.writableNeedDrain = true;
+  accept();
+  requests[1].accept({
+    readSize: 1,
+    read: () => {},
+    write: (_, done) => done(),
+    end: (done) => done(),
+    destroy: () => {},
+  });
+  socket.receive(encodeStreamData(2, Uint8Array.of(1)));
+  socket.receive(encodeStreamControl({ type: "reset", stream: 1 }));
+  socket.receive(encodeStreamData(2, Uint8Array.of(2, 3)));
+  socket.drain();
+  const first = [
+    { type: "result", stream: 2, code: "ok" },
+    { type: "credit", stream: 2, bytes: 1 },
+  ];
+  expect(socket.streams).toEqual(first);
+  socket.writableLength = 0;
+  socket.drain();
+  expect(socket.streams).toEqual(first);
+  socket.send();
+  expect(socket.streams).toEqual([...first, { type: "credit", stream: 2, bytes: 2 }]);
+  pool.stop();
+});
+
+test("pool shutdown drops queued stream work before flushing ordinary replies", async () => {
+  const { socket, pool, accept } = await forwardPool();
+  accept();
+  socket.receive(ping(11));
+  pool.stop();
+  expect(socket.streams).toEqual([]);
+  expect(socket.received.at(-1)).toMatchObject({ type: "reply", id: 11 });
 });

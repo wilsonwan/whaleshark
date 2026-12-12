@@ -237,6 +237,7 @@ export interface SessionsOptions {
   pages: PageStorage;
   /** Told the number of archived sessions at load and at each change of it. */
   archivedCount?: (count: number) => void;
+  archived?: (id: string) => void;
   /** Closes the terminals of a session. It never rejects. */
   closeTerminals?: (sessionId: string) => Promise<void>;
   presence?: Pick<WorktreePresence, "present">;
@@ -1403,6 +1404,7 @@ export class Sessions implements ToolSessions {
         continue;
       }
       const { id } = live.record;
+      this.#options.archived?.(id);
       this.#sessions.delete(id);
       this.#holdArchived(live);
       this.#countArchived(1);

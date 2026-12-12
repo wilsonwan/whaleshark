@@ -22,6 +22,7 @@ export const sampleProjects: readonly Project[] = [
 ];
 
 interface Draft {
+  startedBy?: string;
   id: string;
   project: string;
   title: string;
@@ -41,6 +42,7 @@ interface Draft {
 const drafts: readonly Draft[] = [
   {
     id: "s01",
+    startedBy: "s20",
     project: "whaleshark",
     title: "Implement SSH tunnel reconnect",
     state: "needs-you",
@@ -81,6 +83,7 @@ const drafts: readonly Draft[] = [
   },
   {
     id: "s06",
+    startedBy: "s02",
     worktree: { branch: "ws/openapi", state: "ready" },
     project: "api-gateway",
     title: "Update OpenAPI spec",
@@ -304,21 +307,22 @@ const figures: Readonly<Record<string, Figures>> = {
 };
 
 const queues: Readonly<
-  Record<string, readonly [kind: QueueEntry["kind"], text: string, ago: number][]>
+  Record<string, readonly [kind: QueueEntry["kind"], text: string, ago: number, sender?: string][]>
 > = {
   s01: [
-    ["steer", "Release the stale forwarded ports before the tunnel rebinds.", 20_000],
-    ["follow-up", "Then run the whole ssh package suite again.", 10_000],
+    ["steer", "Release the stale forwarded ports before the tunnel rebinds.", 20_000, "s09"],
+    ["follow-up", "Then run the whole ssh package suite again.", 10_000, "s05"],
   ],
   s12: [["follow-up", "Try again with a smaller fixture.", 90 * minute]],
 };
 
 function queueOf(session: string, start: number): QueueEntry[] {
-  return (queues[session] ?? []).map(([kind, text, ago], index) => ({
+  return (queues[session] ?? []).map(([kind, text, ago, sender], index) => ({
     id: `sq${index + 1}`,
     kind,
     text,
     at: start - ago,
+    ...(sender && { from: { session: sender } }),
   }));
 }
 
@@ -346,6 +350,7 @@ function build(
   const figure = agent === "sample-ready" ? figures[draft.id] : undefined;
   const fields = {
     id: draft.id,
+    ...(draft.startedBy && { startedBy: draft.startedBy }),
     project: draft.project,
     agent,
     agentName: sampleAgents.find((listed) => listed.id === agent)?.name ?? agent,

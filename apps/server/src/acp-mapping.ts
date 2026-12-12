@@ -80,7 +80,12 @@ interface StoredCall {
   size: number;
 }
 
-type OpenCall = StoredCall & { version: number; timelineId?: string; trustOnly: boolean };
+type OpenCall = StoredCall & {
+  reviewed: boolean;
+  version: number;
+  timelineId?: string;
+  trustOnly: boolean;
+};
 
 const callKey = (id: string, childSession?: string) => JSON.stringify([childSession, id]);
 
@@ -112,7 +117,7 @@ const silentTypes = new Set([
 const detailedKinds = new Set<string | null>(["edit", "delete", "move", "read", "fetch"]);
 
 export class AcpMapping {
-  readonly #hooks: Pick<AcpHooks, "name" | "tool">;
+  readonly #hooks: Pick<AcpHooks, "name" | "tool" | "mcpTool">;
   readonly #sink: AcpMappingSink;
   #session: string | undefined;
   #turn = 0;
@@ -145,10 +150,11 @@ export class AcpMapping {
   #revision = 0;
   #finished = new Set<string>();
   #past = new Set<string>();
+  #completeHistory = true;
   #kept = 0;
   #capLogged = false;
 
-  constructor(hooks: Pick<AcpHooks, "name" | "tool">, sink: AcpMappingSink) {
+  constructor(hooks: Pick<AcpHooks, "name" | "tool" | "mcpTool">, sink: AcpMappingSink) {
     this.#hooks = hooks;
     this.#sink = sink;
     this.#compactions = new AcpCompactions(sink);
@@ -167,8 +173,21 @@ export class AcpMapping {
     this.#running = true;
   }
 
-  permission(update: Fields, child: boolean, sessionId?: unknown) {
+  #readCall(update: Fields) {
     const fields = readToolCall(update);
+    if (fields && this.#hooks.mcpTool) {
+      for (const key of ["_meta", "locations"]) {
+        if (update[key] !== undefined) {
+          const digest = createHash("sha256").update(JSON.stringify(update[key])).digest("hex");
+          fields.meta = { ...fields.meta, [key]: digest };
+        }
+      }
+    }
+    return fields;
+  }
+
+  permission(update: Fields, child: boolean, sessionId?: unknown) {
+    const fields = this.#readCall(update);
     if (!fields || !toolId(fields.id)) return;
     const childSession = child ? readId(sessionId) : undefined;
     if (child && !childSession) return;
@@ -181,6 +200,10 @@ export class AcpMapping {
     const tool = this.#toolOf(stored);
     return {
       call,
+      unchanged:
+        this.#completeHistory &&
+        !this.#past.has(key) &&
+        (!existing || (!existing.reviewed && sameAction(existing, stored))),
       meta: stored.meta,
       subject: stored.obscured ? undefined : approvalSubject(call, tool),
     };
@@ -227,9 +250,9 @@ export class AcpMapping {
     this.#compactions.flush();
     this.#addWaiting();
     this.#running = false;
-    for (const id of this.#finished) remember(this.#past, id);
+    for (const id of this.#finished) this.#remember(this.#past, id);
     for (const [id, stored] of this.#tools) {
-      if (!stored.trustOnly) remember(this.#past, id);
+      if (!stored.trustOnly) this.#remember(this.#past, id);
     }
     this.#forgetTurn();
     this.#sink.report({ type: "turn-ended", ...end });
@@ -247,6 +270,15 @@ export class AcpMapping {
     const count = this.#late;
     this.#late = 0;
     this.#sink.log(`${count} updates came after the turn ended and were dropped`);
+  }
+
+  #remember(ids: Set<string>, id: string) {
+    if (!ids.has(id) && ids.size >= maxFinishedToolCalls) {
+      this.#completeHistory = false;
+      const [oldest] = ids;
+      if (oldest !== undefined) ids.delete(oldest);
+    }
+    ids.add(id);
   }
 
   #forgetTurn(): void {
@@ -366,7 +398,7 @@ export class AcpMapping {
   }
 
   #toolCall(update: Fields, childSession?: string, permission?: "trust" | "tool"): void {
-    const fields = readToolCall(update);
+    const fields = this.#readCall(update);
     if (fields === undefined) {
       return this.#sink.drop("a tool call that does not match its schema");
     }
@@ -396,9 +428,13 @@ export class AcpMapping {
     const merged = cutCall(merge(existing, fields, this.#parseContent(fields, existing)), room);
     const same = existing && sameAction(existing, merged);
     const trustOnly = permission === "trust" && (!existing || existing.trustOnly);
-    if (permission && same && existing.trustOnly === trustOnly) return;
+    if (permission && same && existing.trustOnly === trustOnly) {
+      existing.reviewed = true;
+      return;
+    }
     const stored: OpenCall = {
       ...merged,
+      reviewed: !!permission || (!!existing && (existing.reviewed || !same)),
       version: same ? existing.version : ++this.#revision,
       timelineId: childSession === undefined && !trustOnly ? ownString(id) : undefined,
       trustOnly,
@@ -419,7 +455,7 @@ export class AcpMapping {
     if (ended) {
       this.#tools.delete(key);
       this.#kept = others;
-      remember(this.#finished, key);
+      this.#remember(this.#finished, key);
     }
   }
 
@@ -514,14 +550,6 @@ export class AcpMapping {
     const kept = keepEnd(joined, maxContentBytes);
     return { text: ownString(kept), textCut: kept.length < joined.length, ...fitted };
   }
-}
-
-function remember(ids: Set<string>, id: string): void {
-  if (ids.size >= maxFinishedToolCalls) {
-    const [oldest] = ids;
-    if (oldest !== undefined) ids.delete(oldest);
-  }
-  ids.add(id);
 }
 
 const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
