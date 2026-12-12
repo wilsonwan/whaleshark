@@ -288,7 +288,7 @@ export class SessionStore {
   constructor(db: DatabaseSync) {
     this.db = db;
     this.#insertSession = db.prepare(
-      "INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq, mode, model, thinking_level) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq, mode, model, thinking_level, started_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
     this.#updateSession = db.prepare(
       "UPDATE sessions SET state = ?, last_activity = ?, seq = ?, title = ?, title_by_user = ?, unread_by = ?, unread_seq = ?, pinned_at = ?, snoozed_until = ?, archived_at = ? WHERE id = ?",
@@ -443,12 +443,8 @@ export class SessionStore {
       session.mode,
       session.model,
       session.thinkingLevel,
+      session.startedBy ?? null,
     );
-    if (session.startedBy != null) {
-      this.db
-        .prepare("UPDATE sessions SET started_by = ? WHERE id = ?")
-        .run(session.startedBy, session.id);
-    }
   }
 
   updateSession(session: SessionRecord): void {

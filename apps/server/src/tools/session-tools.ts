@@ -5,7 +5,8 @@ import {
   maxModelIdLength,
   maxThinkingLevelIdLength,
   maxTitleLength,
-  maxWorktreeBranchBytes,
+  maxBranchNameBytes,
+  maxBaseNameBytes,
   modelIdSchema,
   permissionModes,
   sessionStates,
@@ -23,7 +24,7 @@ import { chooseMode } from "../agent-modes.ts";
 import { cutString } from "../item-size.ts";
 import { MethodError } from "../method-error.ts";
 import type { Projects } from "../projects.ts";
-import { sender, type Sessions } from "../sessions.ts";
+import { activeSender, sender, type SentBy, type Sessions } from "../sessions.ts";
 import {
   defineTool,
   encodedBytes,
@@ -44,16 +45,37 @@ export interface ConversationMethods {
   projects: Pick<Projects, "get" | "list" | "worktreeSettings">;
   agents(): Promise<Result<"agents.list">>;
   models(params: ParsedParams<"agents.models">): Promise<Result<"agents.models">>;
-  start(
-    params: ParsedParams<"sessions.start"> & { [sender]: string },
-  ): Promise<Result<"sessions.start">>;
+  start(params: ParsedParams<"sessions.start"> & SentBy): Promise<Result<"sessions.start">>;
   send(
-    params: ParsedParams<"sessions.send"> & { [sender]: string },
+    params: ParsedParams<"sessions.send"> & SentBy,
   ): Result<"sessions.send"> | Promise<Result<"sessions.send">>;
   rename(params: ParsedParams<"sessions.rename">): Result<"sessions.rename">;
 }
 
 export type Conversation = ConversationMethods & ReturnType<Sessions["conversation"]>;
+
+function toolMessage(name: string, error: MethodError): string {
+  switch (error.code) {
+    case errorCode.notFound:
+      if (name === "session_list") return "No project has that id";
+      if (name === "session_start") return "The project or worktree base was not found";
+      return "No session has that id";
+    case errorCode.unknownAgent:
+      return "No agent has that id";
+    case errorCode.modelUnavailable:
+      return "The agent does not offer that model or thinking level";
+    case errorCode.invalidBranch:
+      return "Give a valid name for the new branch";
+    case errorCode.branchExists:
+      return "That branch name is already taken";
+    case errorCode.gitFailed:
+      return "Git could not prepare the worktree";
+    case errorCode.worktreeMissing:
+      return "The worktree is missing";
+    default:
+      return error.message;
+  }
+}
 
 function tool<Input, Output>(entry: {
   name: string;
@@ -65,8 +87,8 @@ function tool<Input, Output>(entry: {
     caller: string,
     input: Input,
     signal: AbortSignal,
+    logDetail?: (detail: string) => void,
   ) => Output | Promise<Output>;
-  logDetail?: (result: Output) => string;
 }): ToolEntry {
   return defineTool({
     ...entry,
@@ -77,9 +99,8 @@ function tool<Input, Output>(entry: {
     async run({ conversation: server, session, input, signal, logDetail }) {
       if (!server) throw new Error("Session tools need the conversation methods");
       try {
-        const result = await entry.run(server, session, input, signal);
+        const result = await entry.run(server, session, input, signal, logDetail);
         const text = JSON.stringify(result);
-        if (entry.logDetail) logDetail?.(entry.logDetail(result));
         return { text };
       } catch (error) {
         if (!(error instanceof MethodError)) {
@@ -88,10 +109,11 @@ function tool<Input, Output>(entry: {
         }
         const code = error.code === errorCode.invalidParams ? "invalid_input" : error.code;
         const message = cutString(
-          server.scrub(session, error.message).replace(/\p{Cc}/gu, " "),
+          server.scrub(session, toolMessage(entry.name, error)).replace(/\p{Cc}/gu, " "),
           1024,
         );
-        if (code === errorCode.limitReached) logDetail?.(message);
+        if (code === errorCode.limitReached || code === errorCode.tooManySessions)
+          logDetail?.(message);
         return {
           error: `${code}: ${message}`,
           code:
@@ -105,11 +127,12 @@ function tool<Input, Output>(entry: {
 }
 
 const id = textInput(maxEntityIdLength);
-const branch = z
-  .string()
-  .min(1)
-  .max(maxWorktreeBranchBytes)
-  .refine((value) => Buffer.byteLength(value) <= maxWorktreeBranchBytes);
+const branchName = (bytes: number) =>
+  z
+    .string()
+    .min(1)
+    .max(bytes)
+    .refine((value) => Buffer.byteLength(value) <= bytes);
 const startInput = z.strictObject({
   text: textInput(20_000).regex(/\S/u),
   project: id.optional(),
@@ -119,8 +142,8 @@ const startInput = z.strictObject({
   thinkingLevel: thinkingLevelIdSchema.max(maxThinkingLevelIdLength).optional(),
   title: sessionTitleSchema.meta({ maxLength: maxTitleLength }).optional(),
   worktree: z.boolean().optional(),
-  baseBranch: branch.optional(),
-  branch: branch.optional(),
+  baseBranch: branchName(maxBaseNameBytes).optional(),
+  branch: branchName(maxBranchNameBytes).optional(),
 });
 
 function startMode(
@@ -185,7 +208,11 @@ async function startSession(
   server: Conversation,
   caller: string,
   input: z.output<typeof startInput>,
+  signal: AbortSignal,
+  logDetail?: (id: string) => void,
 ) {
+  const from = { [sender]: { session: caller, signal, started: logDetail } };
+  activeSender(from);
   const { data, mode: ceiling } = server.session(caller);
   const project = input.project ?? data.project;
   const agent = input.agent ?? data.agent;
@@ -224,20 +251,24 @@ async function startSession(
     mode,
     model,
     thinkingLevel,
-    [sender]: caller,
+    ...from,
     ...(worktree && { worktree: { base, branch, hint: title ?? text } }),
   });
+  activeSender(from);
   if (title !== undefined) server.rename({ session: id, title });
   let delivery: { sent: true } | { sent: false; code: string; message: string };
   try {
-    await server.send({ session: id, text, [sender]: caller });
+    await server.send({ session: id, text, ...from });
     delivery = { sent: true };
   } catch (error) {
     if (!(error instanceof MethodError)) throw error;
     delivery = {
       sent: false,
       code: error.code,
-      message: cutString(server.scrub(caller, error.message).replace(/\p{Cc}/gu, " "), 800),
+      message: cutString(
+        server.scrub(caller, toolMessage("session_start", error)).replace(/\p{Cc}/gu, " "),
+        800,
+      ),
     };
   }
   const child = server.session(id).data;
@@ -330,7 +361,6 @@ export const sessionTools = [
       "Start a top-level session for the user with a first message. Defaults to your project, agent and at most your permissions. Returns the session and whether the message was sent. Read or wait for progress.",
     input: startInput,
     run: startSession,
-    logDetail: (result) => result.session.id,
   }),
   tool({
     name: "session_list",
@@ -381,7 +411,7 @@ export const sessionTools = [
     name: "session_read",
     title: "Read a session",
     description:
-      "Read details and the newest timeline items of any session, including archived sessions. When older is true, pass the first seq as before for older items.",
+      "Read details and the newest timeline items of any session, including archived sessions. When older is true, pass the first seq as before, or next if the page contains only hidden items.",
     input: z.strictObject({
       session: id,
       before: z.int().positive().optional(),

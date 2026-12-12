@@ -51,18 +51,22 @@ function stateOf({ id, data }: Session) {
 
 export function summary(server: Conversation, caller: string, row: Session) {
   const { id, data } = row;
+  const scrub = (text: string) => server.scrub(id, text);
   return {
     ...stateOf(row),
     ...(id === caller && { self: true }),
-    title: cutString(server.scrub(id, data.title), 100),
-    project: { id: data.project, name: cutString(server.projects.get(data.project)!.name, 60) },
-    agent: data.agent,
+    title: cutString(scrub(data.title), 100),
+    project: {
+      id: data.project,
+      name: cutString(scrub(server.projects.get(data.project)!.name), 60),
+    },
+    agent: scrub(data.agent),
     mode: data.mode,
-    model: data.model,
+    model: data.model == null ? data.model : scrub(data.model),
     unread: data.unread,
     pinned: data.pinnedAt != null,
     snoozedUntil: data.snoozedUntil,
-    worktree: data.worktree,
+    worktree: data.worktree && { ...data.worktree, branch: scrub(data.worktree.branch) },
     startedBy: data.startedBy,
     lastActivity: data.lastActivity,
   };
@@ -99,7 +103,7 @@ export function searchSessions(
       .filter(({ id, data }) =>
         server.matches(
           server.scrub(id, data.title),
-          server.projects.get(data.project)!.name,
+          server.scrub(id, server.projects.get(data.project)!.name),
           query,
         ),
       );
@@ -203,6 +207,8 @@ function renderItem(item: TimelineItem, limit: number, scrub: (value: string) =>
   return body && { seq, kind, ...body, cut: cut || undefined };
 }
 
+const maxReadPages = 4;
+
 export function readSession(
   server: Conversation,
   caller: string,
@@ -221,35 +227,37 @@ export function readSession(
   };
   const items: NonNullable<ReturnType<typeof renderItem>>[] = [];
   let skipped = 0;
-  for (;;) {
+  let pending = 0;
+  const partial = () => ({ session, items, skipped, older: true });
+  for (let count = 0; count < maxReadPages; count++) {
     const page = server.fetch(id, before);
     for (const [index, item] of page.items.reverse().entries()) {
       const rendered = renderItem(item, limit, scrub);
       if (!rendered) {
-        if (
-          items.length &&
-          encodedBytes({ session, items, skipped: skipped + 1, older: true }) > maxResultBytes
-        )
-          return { session, items, skipped, older: true };
-        skipped++;
+        pending++;
         continue;
       }
       const older = page.older || index + 1 < page.items.length;
-      const result = { session, items: [rendered, ...items], skipped, older };
+      const result = { session, items: [rendered, ...items], skipped: skipped + pending, older };
       if (encodedBytes(result) > maxResultBytes) {
-        if (items.length > 0) return { session, items, skipped, older: true };
+        if (items.length > 0) return partial();
         return fitText(limit, (size) => ({
-          session,
+          ...result,
           items: [renderItem(item, size, scrub)],
-          skipped,
-          older,
         }));
       }
       items.unshift(rendered);
+      skipped += pending;
+      pending = 0;
     }
-    if (!page.older) return { session, items, skipped, older: page.older };
+    if (!page.older) {
+      const complete = { session, items, skipped: skipped + pending, older: false };
+      return encodedBytes(complete) <= maxResultBytes ? complete : partial();
+    }
     before = page.items.at(-1)!.seq;
   }
+  if (items.length) return partial();
+  return { session, items, skipped: pending, older: true, next: before };
 }
 
 export function waitForSessions(

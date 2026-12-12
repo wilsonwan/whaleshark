@@ -522,11 +522,12 @@ export class Sessions implements ToolSessions {
     worktree?: SessionWorktree,
   ): Result<"sessions.start"> {
     const { mode } = this.checkStart(params);
+    const source = activeSender(params);
     const now = this.#clock.now();
     const record: SessionRecord = {
       id: randomUUID(),
       project: params.project,
-      startedBy: senderOf(params),
+      startedBy: source?.session ?? null,
       agent: params.agent,
       title: "",
       state: "idle",
@@ -551,6 +552,7 @@ export class Sessions implements ToolSessions {
       this.#store.insertSession(record);
       if (worktree !== undefined) this.#store.attachWorktree(record.id, worktree.id);
     });
+    source?.started?.(record.id);
     const live = this.#live(record);
     this.#sessions.set(record.id, live);
     // The directory changes before the reply, so a subscriber receives the change first.
@@ -680,7 +682,9 @@ export class Sessions implements ToolSessions {
    */
   send(params: ParsedParams<"sessions.send">): Result<"sessions.send"> {
     const live = this.#get(params.session);
-    return live.timeline.withSender(senderOf(params), () => this.#send(live, params));
+    return live.timeline.withSender(activeSender(params)?.session ?? null, () =>
+      this.#send(live, params),
+    );
   }
 
   #send(live: Live, params: ParsedParams<"sessions.send">): Result<"sessions.send"> {
@@ -2524,8 +2528,14 @@ export class Sessions implements ToolSessions {
 
 export const sender = Symbol("sending session");
 
-function senderOf(params: object): string | null {
-  return sender in params && typeof params[sender] === "string" ? params[sender] : null;
+export interface SentBy {
+  [sender]: { session: string; signal: AbortSignal; started?: (id: string) => void };
+}
+
+export function activeSender(params: object) {
+  const source = (params as Partial<SentBy>)[sender];
+  if (source?.signal.aborted) throw new MethodError("cancelled", cancelledText);
+  return source;
 }
 
 function ids(attachments: readonly StoredAttachment[]): string[] {

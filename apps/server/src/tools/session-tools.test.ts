@@ -7,6 +7,7 @@ import { memoryDatabase, setupHandlers } from "../test-connection.ts";
 import { TestClock, testAdapter, everyMode, fullAccessOnly } from "../test-sessions.ts";
 import {
   ToolCalls,
+  agentClosedText,
   type ToolCallsOptions,
   cancelledText,
   endCalls,
@@ -68,6 +69,18 @@ function setup(
       })),
     ],
     environment: async () => ({ PATH: "/usr/bin" }),
+    presenceFiles: {
+      isFolder: async () => true,
+      realPath: async (path) => path,
+      readStart: async (path) =>
+        Buffer.from(
+          path.endsWith("/.git")
+            ? "gitdir: /repo/worktrees/tree"
+            : path.endsWith("/gitdir")
+              ? "/tree/.git"
+              : "tree",
+        ),
+    },
     maxSessions: options.limit ?? 2000,
     onTools: (tools) => {
       optionsForTools = tools;
@@ -122,6 +135,7 @@ function setup(
     result,
     launch,
     grant,
+    tokens,
     failed,
   };
 }
@@ -162,7 +176,8 @@ test("all seven session tools load through find_tools and have strict bounded sc
     valid("session_start", {
       text: "🐋".repeat(20_000),
       title: "x".repeat(100),
-      branch: "x".repeat(255),
+      branch: "🐋".repeat(50),
+      baseBranch: "x".repeat(255),
     }),
   ).toBe(true);
   for (const args of [
@@ -171,7 +186,8 @@ test("all seven session tools load through find_tools and have strict bounded sc
     { title: " " },
     { title: "bad\ntitle" },
     { title: "x".repeat(101) },
-    { branch: "🐋".repeat(64) },
+    { branch: "🐋".repeat(50) + "x" },
+    { branch: "x".repeat(201) },
     { baseBranch: "x".repeat(256) },
     { startedBy: "someone" },
   ]) {
@@ -194,6 +210,104 @@ test("all seven session tools load through find_tools and have strict bounded sc
 });
 
 describe("starting through the caller's token", () => {
+  test("an already cancelled call never begins a start", async () => {
+    const { call, caller, sessions, agent } = setup();
+    expect(await call("session_start", { text: "go" }, caller, AbortSignal.abort())).toEqual({
+      error: cancelledText,
+    });
+    await tick();
+    expect(sessions.size).toBe(1);
+    expect(agent.opened).toHaveLength(0);
+    expect(sessions.conversation().starts.size).toBe(0);
+  });
+
+  test.each(["cancel", "revoke"])(
+    "%s while checking a model ends the start before insertion",
+    async (action) => {
+      const { agent, sessions, caller, call, grant, tokens, logs, failed } = setup();
+      const controller = new AbortController();
+      let release!: () => void;
+      agent.listing.hold = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const pending = call(
+        "session_start",
+        { text: "go", model: "large" },
+        caller,
+        controller.signal,
+      );
+      await tick();
+      expect(agent.listings).toHaveLength(1);
+      if (action === "cancel") controller.abort();
+      else {
+        const token = grant(caller);
+        tokens.remove(token);
+        endCalls(token, agentClosedText);
+      }
+      expect(await pending).toEqual({
+        error: action === "cancel" ? cancelledText : agentClosedText,
+      });
+      release();
+      await tick();
+      expect(sessions.size).toBe(1);
+      expect(agent.opened).toHaveLength(0);
+      expect(failed).toEqual([]);
+      expect(logs.filter((line) => line.includes("session_start"))).toEqual([
+        expect.stringContaining(action === "cancel" ? "cancelled" : "agent_closed"),
+      ]);
+    },
+  );
+
+  test.each(["start", "worktree"])(
+    "cancellation after %s keeps an idle session and logs its id",
+    async (step) => {
+      const { agent, sessions, caller, call, logs, data, failed } = setup();
+      const controller = new AbortController();
+      const start = sessions.start.bind(sessions);
+      let child = "";
+      vi.spyOn(sessions, "start").mockImplementationOnce((params) => {
+        const started = start(params);
+        child = started.session.id;
+        if (step === "start") controller.abort();
+        return started;
+      });
+      const presence = vi.spyOn(sessions, "inWorktree").mockImplementationOnce((_, work) => {
+        controller.abort();
+        return work();
+      });
+      expect(await call("session_start", { text: "go" }, caller, controller.signal)).toEqual({
+        error: cancelledText,
+      });
+      await tick();
+      expect(child).not.toBe("");
+      expect(logs.filter((line) => line.includes("session_start"))).toEqual([
+        expect.stringContaining("cancelled (" + child + ")"),
+      ]);
+      expect(presence).toHaveBeenCalledTimes(step === "start" ? 0 : 1);
+      expect(data(child).state).toBe("idle");
+      expect(sessions.fetch({ session: child }).items).toEqual([]);
+      expect(agent.opened).toHaveLength(0);
+      expect(failed).toEqual([]);
+    },
+  );
+
+  test("the new row carries its launcher at insertion", async () => {
+    const { db, launch, caller } = setup();
+    db.exec(
+      "CREATE TEMP TABLE starts (launcher TEXT); CREATE TEMP TRIGGER observe_start AFTER INSERT ON sessions BEGIN INSERT INTO starts VALUES (NEW.started_by); END;",
+    );
+    await launch();
+    expect(db.prepare("SELECT launcher FROM starts").all()).toEqual([{ launcher: caller }]);
+  });
+
+  test("the machine cap is logged once with the configured limit", async () => {
+    const { call, logs } = setup({ limit: 1 });
+    await call("session_start", { text: "go" });
+    expect(logs.filter((line) => line.includes("session_start"))).toEqual([
+      expect.stringMatching(/too_many_sessions.*1 session/),
+    ]);
+  });
+
   test("inherits the project, agent and ceiling but leaves model defaults alone and marks only the tool message", async () => {
     const { launch, agent, caller, data, sessions, logs } = setup();
     const child = await launch({ title: "  Review  " });
@@ -328,10 +442,20 @@ describe("starting through the caller's token", () => {
     }
   });
 
+  test("a Git failure explains a worktree start without the branch", async () => {
+    const { sessions, call } = setup();
+    vi.spyOn(sessions, "start").mockImplementationOnce(() => {
+      throw new MethodError("git_failed", "Git could not update refs/heads/folder/private");
+    });
+    const result = await call("session_start", { text: "go" });
+    expect(result).toEqual({ error: expect.stringMatching(/^git_failed: /) });
+    expect(JSON.stringify(result)).not.toContain("folder/private");
+  });
+
   test("keeps the user's session and reports an unsuccessful first send", async () => {
     const { sessions, launch, data } = setup();
     vi.spyOn(sessions, "send").mockImplementationOnce(() => {
-      throw new MethodError("worktree_missing", "The worktree is missing");
+      throw new MethodError("worktree_missing", "The worktree is missing: /tmp/private");
     });
     const child = await launch({ title: "Keep me" });
     expect(child).toMatchObject({
@@ -495,10 +619,30 @@ type ReadPage = {
   items: { seq: number; kind: string; text?: string }[];
   skipped: number;
   older: boolean;
+  next?: number;
 };
 type SearchPage = { sessions: { id: string; archivedAt: number | null }[]; next: string | null };
 
 describe("reading other sessions", () => {
+  test("a cursor must use the canonical encoding of its position", async () => {
+    const { call } = setup();
+    expect(
+      await call("session_search", { query: "API", cursor: Buffer.from("0").toString("base64") }),
+    ).toEqual({ error: expect.stringMatching(/^invalid_input: /) });
+  });
+
+  test.each([
+    ["session_read", { session: "/tmp/private" }, "not_found"],
+    ["session_wait", { sessions: ["/tmp/private"] }, "not_found"],
+    ["session_start", { text: "go", model: "/tmp/private" }, "model_unavailable"],
+    ["agent_list", { agent: "private" }, "unknown_agent"],
+  ] as const)("%s explains a missing value without quoting it", async (name, input, code) => {
+    const { call } = setup();
+    const answer = await call(name, input);
+    expect(answer).toEqual({ error: expect.stringMatching(new RegExp("^" + code + ": ")) });
+    expect(JSON.stringify(answer)).not.toContain("private");
+  });
+
   test("lists active sessions by activity, filters by the token's launcher, and searches titles and projects across archives", async () => {
     const { caller, result, call, launch, sessions, clock, start, data } = setup();
     const archived = start();
@@ -719,6 +863,64 @@ describe("reading other sessions", () => {
     expect(data(session).unread).toBe(true);
   });
 
+  test("a hidden item between two full pages counts on the page that crosses it", async () => {
+    const { agent, running, result } = setup();
+    const session = await running();
+    for (const key of ["first", "hidden", "last"]) {
+      agent.report({
+        type: "item-added",
+        key,
+        content:
+          key === "hidden"
+            ? { kind: "thinking", text: "Hidden", streaming: false }
+            : {
+                kind: "agent",
+                text: "🐋".repeat(1200),
+                author: "Test",
+                model: null,
+                streaming: false,
+              },
+      });
+    }
+    agent.report({ type: "turn-ended", outcome: "done" });
+    const newest = await result<ReadPage>("session_read", { session, itemChars: 4000 });
+    expect(newest).toMatchObject({ older: true, items: [{ seq: 4 }], skipped: 0 });
+    expect(
+      await result("session_read", { session, before: newest.items[0]!.seq, itemChars: 4000 }),
+    ).toMatchObject({ older: false, items: [{ seq: 1 }, { seq: 2 }], skipped: 1 });
+  });
+
+  test("a long hidden run takes bounded reads and resumes without losing rows", async () => {
+    const { db, caller, result, sessions } = setup();
+    const insert = db.prepare("INSERT INTO timeline_items VALUES (?, ?, ?, ?, 0, ?)");
+    for (let seq = 1; seq <= 5001; seq++) {
+      insert.run(
+        caller,
+        seq,
+        String(seq),
+        seq,
+        JSON.stringify({ kind: seq === 1 ? "notice" : "thinking", seq, text: "entry" }),
+      );
+    }
+    const fetch = vi.spyOn(sessions, "fetch");
+    let before: number | undefined;
+    let skipped = 0;
+    for (;;) {
+      fetch.mockClear();
+      const page: ReadPage = await result("session_read", { session: caller, before });
+      expect(fetch.mock.calls.length).toBeLessThanOrEqual(4);
+      skipped += page.skipped;
+      if (!page.older) {
+        expect(page.items).toMatchObject([{ seq: 1 }]);
+        break;
+      }
+      expect(page.items).toEqual([]);
+      expect(page.next).toBeLessThan(before ?? 5002);
+      before = page.next;
+    }
+    expect(skipped).toBe(5000);
+  });
+
   test("reads through pages of hidden items and preserves the latest version of visible text", async () => {
     const { agent, running, result } = setup();
     const session = await running();
@@ -747,6 +949,71 @@ describe("reading other sessions", () => {
     db.exec("DROP TABLE timeline_items");
     await call("session_read", { session: caller });
     expect(failed).toHaveLength(1);
+  });
+
+  test("reads, lists, searches and waits scrub text recorded before the target received a secret", async () => {
+    const { db, sessions, agent, result, data, failed } = setup();
+    const value = randomUUID();
+    const branch = "topic/" + value;
+    db.prepare(
+      "INSERT INTO worktrees VALUES ('tree', ?, NULL, '/repo', '/tree', '/tree', ?, '{}', 'head', 'creating', 0, NULL)",
+    ).run(project, branch);
+    const session = sessions.start(
+      { project, agent: "test", model: value },
+      {
+        id: "tree",
+        branch,
+        state: "ready",
+        folder: "/tree",
+        sessionFolder: "/tree",
+        repository: "/repo",
+      },
+    ).session.id;
+    sessions.rename({ session, title: "Review " + value });
+    sessions.send({ session, text: "go" });
+    await tick();
+    expect(failed).toEqual([]);
+    agent.report({
+      type: "item-added",
+      key: "first",
+      content: {
+        kind: "agent",
+        text: "Earlier " + value,
+        author: "Test",
+        model: null,
+        streaming: false,
+      },
+    });
+    const pending = sessions.askForSecret(
+      session,
+      { label: "Publish", reason: "Test" },
+      new AbortController().signal,
+    );
+    sessions.answer({
+      session,
+      request: data(session).request!.id,
+      answer: { kind: "secret", value },
+    });
+    await pending;
+    agent.report({ type: "turn-ended", outcome: "done" });
+    const read = await result<ReadPage>("session_read", { session });
+    expect.soft(read.items.some((item) => item.text === "Earlier [secret]")).toBe(true);
+    const wait = await result<{ sessions: { lastMessage: { text: string } }[] }>("session_wait", {
+      sessions: [session],
+    });
+    expect.soft(wait.sessions[0]!.lastMessage.text === "Earlier [secret]").toBe(true);
+    const list = await result<SearchPage>("session_list", {});
+    const search = await result<SearchPage>("session_search", { query: "Review" });
+    for (const row of [
+      read.session,
+      list.sessions.find((row) => row.id === session),
+      search.sessions[0],
+    ]) {
+      const text = JSON.stringify(row);
+      expect.soft(text.includes("Review [secret]")).toBe(true);
+      expect.soft(text.includes("topic/[secret]")).toBe(true);
+      expect.soft(text.includes(value)).toBe(false);
+    }
   });
 
   test("scrubs a given value from reads, waits, searches and the new session's first message", async () => {
