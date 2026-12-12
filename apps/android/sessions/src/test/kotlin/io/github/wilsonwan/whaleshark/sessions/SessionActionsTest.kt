@@ -47,6 +47,20 @@ class SessionActionsTest {
     }
 
     @Test
+    fun startAndListCannotMoveToAnotherConnection() = runTest {
+        val machine = fake()
+        val actions = testActions(machine)
+        val first = machine.state.value as MachineState.Connected
+        machine.drop()
+        machine.connect()
+        assertTrue(actions.agents(first) is Failure)
+        assertTrue(actions.start("p", "fake", "hello", connection = first) is StartResult.Refused)
+        assertTrue(actions.start("p", "fake", "hello") { false } is StartResult.Refused)
+        assertTrue(machine.calls("agents.list").isEmpty())
+        assertTrue(machine.calls("sessions.start").isEmpty())
+    }
+
+    @Test
     fun startSendsOnlyAfterCreationAndActionsLeaveChangesToTheServer() = runTest {
         val machine = fake()
         val actions = testActions(machine)
