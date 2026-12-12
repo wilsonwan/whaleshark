@@ -18,12 +18,22 @@ interface Entry {
 export class ForgeCache {
   #clock: SessionClock;
   #login?: string;
+  #listeners = new Set<(repository?: string) => void>();
+
   #bytes = 0;
   #values = new Map<string, Entry>();
   #pending = new Map<string, { repository: string; result: Promise<unknown> }>();
 
-  constructor(clock: SessionClock) {
+  readonly checkLimit: () => void;
+
+  constructor(clock: SessionClock, checkLimit: () => void = () => {}) {
+    this.checkLimit = checkLimit;
     this.#clock = clock;
+  }
+
+  onInvalidate(listener: (repository?: string) => void) {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
   }
 
   signedInAs(login?: string) {
@@ -37,6 +47,7 @@ export class ForgeCache {
 
   invalidate(repository?: ForgeRepository) {
     const id = repository && repositoryKey(repository);
+    for (const listener of this.#listeners) listener(id);
     for (const [key, entry] of this.#values) if (!id || entry.repository === id) this.#remove(key);
     for (const [key, entry] of this.#pending)
       if (!id || entry.repository === id) this.#pending.delete(key);

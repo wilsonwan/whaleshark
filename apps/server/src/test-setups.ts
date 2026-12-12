@@ -330,6 +330,8 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "forge.merge": noProjects,
     "forge.setAutoMerge": noProjects,
     "forge.setPullRequestState": noProjects,
+    "forge.log": noProjects,
+    "forge.logSearch": noProjects,
   };
 };
 

@@ -2,6 +2,7 @@ import { methodExamples, methods } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { Forges, type Forge } from "./forge.ts";
 import { ForgeCache, ForgeCursors, repositoryKey } from "./forge-cache.ts";
+import { ForgeLogs } from "./forge-log.ts";
 import { forgePullWrites } from "./forge-pull-write.ts";
 import { forgeWrites } from "./forge-write.ts";
 import { forgeReads } from "./forge-read.ts";
@@ -75,6 +76,10 @@ function fixture() {
     setPullRequestState: async () => pull,
     runBranch: async () => "topic",
     listRuns,
+    downloadLog: async (_repo, job, sink, request) => {
+      expect(request.folders).toContain(folder);
+      await sink?.(Buffer.from("test " + job + "\nlast"));
+    },
     readRun: async (_repo, id) => ({ ...run, id }),
     id: "github",
     cache,
@@ -112,7 +117,17 @@ function fixture() {
     runGit: gitRunner({ clock, environment: async () => env }),
     targets: new GitTargets({ db, projects: { get: () => ({ path: folder }) } }),
   });
-  return { db, forge, forges, env, cache, read: forgeReads(forges, db), listRuns, listIssues };
+  return {
+    db,
+    forge,
+    forges,
+    env,
+    clock,
+    cache,
+    read: forgeReads(forges, db),
+    listRuns,
+    listIssues,
+  };
 }
 
 test.each([
@@ -461,3 +476,56 @@ test("file cursors are bound to the repository, number, method, page size and se
     db.close();
   }
 });
+
+test("range and search use one request each, with the same forge, folders and account on a hit", async () => {
+  const { db, forge, forges, clock } = fixture();
+  const logs = new ForgeLogs(forges, clock, root, process.getuid!());
+  const account = vi.spyOn(forge, "account");
+  const download = vi.spyOn(forge, "downloadLog");
+  const request = vi.spyOn(forges, "request");
+  try {
+    const input = { target, job: "2" };
+    expect(await logs.handlers["forge.log"]({ ...input, from: -1, count: 1 })).toEqual({
+      lines: [{ line: 2, text: "last", time: null, cut: false }],
+      total: 2,
+      dropped: 0,
+      complete: true,
+      more: false,
+    });
+    expect(await logs.handlers["forge.logSearch"]({ ...input, text: "Test 2" })).toEqual({
+      matches: [1],
+      more: false,
+    });
+    expect(request).toHaveBeenCalledTimes(2);
+    for (const i of [0, 1]) {
+      expect(account.mock.calls[i]![0]).toBe(request.mock.results[i]!.value);
+      expect(download.mock.calls[i]![3]).toBe(request.mock.results[i]!.value);
+    }
+    expect(download.mock.calls[1]![2]).toBeNull();
+  } finally {
+    await logs.close();
+    db.close();
+  }
+});
+
+test.each([119999, 120000])(
+  "a cached range still observes the original deadline after %i ms",
+  async (elapsed) => {
+    const { db, forge, forges, clock } = fixture();
+    const logs = new ForgeLogs(forges, clock, root, process.getuid!());
+    try {
+      const input = { target, job: "2", from: 1, count: 1 };
+      await logs.handlers["forge.log"](input);
+      vi.spyOn(forge, "downloadLog").mockImplementationOnce(async (_repo, _job, sink) => {
+        expect(sink).toBeNull();
+        clock.jump(elapsed);
+      });
+      const range = logs.handlers["forge.log"](input);
+      if (elapsed === 120000) await expect(range).rejects.toMatchObject({ code: "timed_out" });
+      else expect((await range).lines[0]?.text).toBe("test 2");
+    } finally {
+      await logs.close();
+      db.close();
+    }
+  },
+);
