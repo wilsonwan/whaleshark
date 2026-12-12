@@ -1025,6 +1025,8 @@ describe("subagents", () => {
       user([toolResult("inner", "x")], undefined, "agent"),
       user([toolResult("agent", "report")]),
     );
+    expect(run.events).toEqual([]);
+    run.mapping.turnEndedWithoutResult();
     expect(run.events).toEqual([
       added(
         "tool/agent",

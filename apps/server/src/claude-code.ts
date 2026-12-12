@@ -25,6 +25,7 @@ import type {
   AgentAdapter,
   ModeSwitch,
   ModelSwitch,
+  SubagentStop,
 } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { findProgram, pathFolders } from "./agent-program.ts";
@@ -178,6 +179,8 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
       limits: true,
       limitStop: true,
       spendReset: false,
+      subagents: true,
+      stopSubagent: true,
       get steer() {
         return cancelsQueued;
       },
@@ -348,6 +351,8 @@ class ClaudeCodeSession implements AdapterSession {
       open.latestLimits,
     );
     this.#mapping = new ClaudeCodeMapping({
+      clock,
+      inTurn: () => this.#turnRunning,
       limitMessage: (message) => {
         if (this.#turnRunning) this.#limits.message(message);
       },
@@ -510,6 +515,10 @@ class ClaudeCodeSession implements AdapterSession {
     this.#turnEndAtExit ??= turnEnd;
     await this.#agent?.close();
     await this.#finished;
+  }
+
+  stopSubagent(key: string): Promise<SubagentStop> {
+    return this.#mapping.tasks.stop(key, (id) => this.#query.stopTask(id));
   }
 
   interrupt(): void {
@@ -727,6 +736,7 @@ class ClaudeCodeSession implements AdapterSession {
   }
 
   async #close(): Promise<void> {
+    this.#mapping.tasks.close();
     this.#closed = true;
     this.#limits.close();
     this.#endPending();
@@ -836,6 +846,7 @@ class ClaudeCodeSession implements AdapterSession {
   #reportExited(): void {
     if (this.#exitReported) return;
     this.#exitReported = true;
+    this.#mapping.tasks.close();
     if (this.#turnRunning && this.#turnEndAtExit) this.#report(this.#turnEndAtExit);
     const exit = this.#exit ?? { code: null, signal: null };
     this.#output.report({ type: "exited", ...exit });

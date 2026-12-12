@@ -128,6 +128,8 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
       limits: false,
       limitStop: false,
       spendReset: false,
+      subagents: false,
+      stopSubagent: false,
       steer: true,
       images: true,
       files: true,

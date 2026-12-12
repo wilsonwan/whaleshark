@@ -801,6 +801,8 @@ const agentsList = {
             limits: true,
             limitStop: true,
             spendReset: false,
+            subagents: false,
+            stopSubagent: false,
             steer: false,
             images: false,
             files: false,
@@ -820,6 +822,8 @@ const agentsList = {
             limits: true,
             limitStop: true,
             spendReset: true,
+            subagents: false,
+            stopSubagent: false,
             steer: true,
             images: false,
             files: false,
@@ -844,6 +848,8 @@ const agentsList = {
             limits: true,
             limitStop: true,
             spendReset: false,
+            subagents: false,
+            stopSubagent: false,
             steer: false,
             images: false,
             files: false,
@@ -863,6 +869,8 @@ const agentsList = {
             limits: true,
             limitStop: true,
             spendReset: true,
+            subagents: true,
+            stopSubagent: true,
             steer: true,
             images: false,
             files: false,
@@ -886,6 +894,8 @@ const agentsList = {
             limits: true,
             limitStop: true,
             spendReset: false,
+            subagents: false,
+            stopSubagent: false,
             steer: false,
             images: false,
             files: false,
@@ -905,6 +915,8 @@ const agentsList = {
             limits: true,
             limitStop: true,
             spendReset: true,
+            subagents: true,
+            stopSubagent: true,
             steer: true,
             images: true,
             files: true,
@@ -924,6 +936,8 @@ const agentsList = {
             limits: false,
             limitStop: false,
             spendReset: false,
+            subagents: false,
+            stopSubagent: false,
             steer: false,
             images: false,
             files: true,
@@ -1391,6 +1405,12 @@ const pageItem = {
   removed: page.removed,
 };
 
+const firstSubagentSeq = 81;
+const sessionsStopSubagent = {
+  params: [{ session: sessionId, item: envelope(firstSubagentSeq).id }],
+  result: [{}],
+};
+
 /**
  * Example items, one or more of every kind and tool kind, as `timeline.fetch` returns them. Each
  * parses to itself.
@@ -1821,6 +1841,19 @@ export const itemExamples: readonly unknown[] = [
     automatic: "limit-reset",
     text: "Continue where you stopped. The usage limit that stopped your last turn has reset.",
   },
+  ...["running", "done", "failed", "stopped"].map((status, index) => ({
+    ...envelope(firstSubagentSeq + index),
+    kind: "subagent",
+    name: "general-purpose",
+    description: "Check the build",
+    status,
+    depth: 1,
+    progress: { tokens: 540, toolUses: 3, lastTool: "Read", summary: "Reading the build log" },
+    result: status === "done" ? "The build passed." : null,
+    resultCut: false,
+    duration: status === "running" ? null : 935,
+    ...(status === "failed" && { error: "The build log was missing" }),
+  })),
 ];
 
 /**
@@ -3026,6 +3059,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.start", 260, sessionsStart.params),
     ...requests("sessions.send", 270, sessionsSend.params),
     ...requests("sessions.stop", 280, sessionsStop.params),
+    ...requests("sessions.stopSubagent", 2801, sessionsStopSubagent.params),
     ...requests("sessions.answer", 285, sessionsAnswer.params),
     ...requests("sessions.setMode", 600, sessionsSetMode.params),
     ...requests("sessions.queue", 800, sessionsQueue.params),
@@ -3107,6 +3141,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(260, sessionsStart.result),
     ...replies(270, sessionsSend.result),
     ...replies(280, sessionsStop.result),
+    ...replies(2801, sessionsStopSubagent.result),
     ...replies(285, sessionsAnswer.result),
     ...replies(600, sessionsSetMode.result),
     ...replies(800, sessionsQueue.result),
@@ -3950,6 +3985,7 @@ export const methodExamples: Record<
   "sessions.start": sessionsStart,
   "sessions.send": sessionsSend,
   "sessions.stop": sessionsStop,
+  "sessions.stopSubagent": sessionsStopSubagent,
   "sessions.setMode": sessionsSetMode,
   "sessions.setModel": sessionsSetModel,
   "sessions.compact": sessionsCompact,
