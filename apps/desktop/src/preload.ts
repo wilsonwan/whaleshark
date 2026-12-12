@@ -57,6 +57,7 @@ const startup = argument
 */
 contextBridge.exposeInMainWorld("whaleshark", {
   app: startup?.app,
+  sshMultiplexing: startup?.sshMultiplexing,
   instance: startup?.instance,
   carriedServer: startup?.carriedServer,
   window: {

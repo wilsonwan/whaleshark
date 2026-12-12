@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import {
   appendFileSync,
@@ -74,12 +74,13 @@ mkdirSync(threadFolder, { recursive: true });
 
 process.stderr.write(`${standInStderrLine}\n`);
 
-const startMode = takeStartMode();
+let startMode: StartMode | undefined;
 
-function takeStartMode(): StartMode | undefined {
+function takeStartMode(session: boolean): StartMode | undefined {
   const path = join(stateFolder, "start");
   if (!existsSync(path)) return undefined;
   const name = readFileSync(path, "utf8").trim();
+  if (!session && name !== "hang-models" && name !== "fail-models") return;
   rmSync(path, { force: true });
   return startModes.find((mode) => mode === name);
 }
@@ -214,6 +215,7 @@ let askCount = 0;
 const asked = new Map<unknown, (answer: ClientAnswer) => void>();
 
 function initialize(id: unknown, params: Fields): void {
+  startMode = takeStartMode((params.capabilities as Fields | null)?.requiredHumanApproval === true);
   if (startMode === "startup") {
     void fail(id, internalError, startupError).then(() => process.exit(1));
     return;
@@ -231,6 +233,28 @@ function initialize(id: unknown, params: Fields): void {
   });
 }
 
+type Server = { url: string; http_headers: { Authorization: string } };
+let servers: Record<string, Server> = {};
+function startup(threadId: string) {
+  for (const name of Object.keys(servers)) {
+    const status =
+      startMode === "mcp-failed"
+        ? "failed"
+        : startMode === "mcp-never" || startMode === "mcp-output-end"
+          ? "starting"
+          : "ready";
+    void write({
+      method: "mcpServer/startupStatus/updated",
+      params: {
+        threadId,
+        name,
+        status,
+        error: status === "failed" ? "private startup diagnostic" : null,
+      },
+    });
+  }
+}
+
 function openThread(id: unknown, method: ThreadRequest["method"], params: Fields): void {
   if (startMode === "mode-refused")
     return void fail(id, invalidRequest, "The approval policy is unavailable");
@@ -245,11 +269,42 @@ function openThread(id: unknown, method: ThreadRequest["method"], params: Fields
     void respond(id, { ...answer, thread: ephemeral, model: standInModel });
     return;
   }
-  threadRequest = { method, fields: Object.keys(params).sort(), params };
+  const { mcp_servers, ...config } = params.config as Fields;
+  if (startMode === "mcp-refused" && mcp_servers)
+    return void fail(id, invalidRequest, "MCP server configuration refused");
+  if (startMode === "mcp-unrelated" && mcp_servers)
+    return void fail(id, internalError, "Invalid response from the MCP server during startup");
+  if ((startMode === "mcp-header-refused" && mcp_servers) || startMode === "mcp-twice-refused")
+    return void fail(
+      id,
+      startMode === "mcp-header-refused" ? -32602 : invalidRequest,
+      "Invalid http_headers: private configuration value",
+    );
+  servers = (mcp_servers ?? {}) as Record<string, Server>;
+  const reports = Object.entries(servers).map(([name, entry]) => {
+    const header = entry.http_headers.Authorization;
+    const token = header.slice(7);
+    if (
+      !header.startsWith("Bearer ") ||
+      !token ||
+      JSON.stringify([process.argv, process.env]).includes(token)
+    )
+      process.exit(1);
+    if (name !== "whaleshark" && ("tools" in entry || "default_tools_approval_mode" in entry))
+      process.exit(1);
+    return { name, url: entry.url, digest: createHash("sha256").update(token).digest("hex") };
+  });
+  threadRequest = {
+    method,
+    fields: Object.keys(params).sort(),
+    params: { ...params, config },
+    servers: reports,
+  };
   if (method === "thread/start") {
     const thread = randomUUID();
     saveTurns(thread, 0);
     loaded.add(thread);
+    startup(thread);
     void respond(id, threadAnswer(thread, 0, false, params));
     return;
   }
@@ -260,6 +315,7 @@ function openThread(id: unknown, method: ThreadRequest["method"], params: Fields
     return;
   }
   loaded.add(thread);
+  startup(thread);
   void respond(id, threadAnswer(thread, turns, params.excludeTurns !== true, params));
 }
 
@@ -325,6 +381,12 @@ async function play(
     environmentNames: Object.keys(process.env).sort(),
     programArguments,
     threadRequest: request,
+    signal: controller.signal,
+    access(name) {
+      const server = servers[name];
+      if (!server) return;
+      return { url: server.url, token: server.http_headers.Authorization.slice(7) };
+    },
     childThread: (id) => ({
       ...threadObject(id, 0, false),
       sessionId: thread,
@@ -486,7 +548,44 @@ function request(id: unknown, method: string, params: Fields): void {
     void fail(id, notInitialized, notInitializedText);
   } else if (method === "thread/unsubscribe") void respond(id, { status: "unsubscribed" });
   else if (method === "model/list") listModels(id, params);
-  else if (method === "skills/list") {
+  else if (method === "config/read") {
+    if (params.cwd !== process.cwd() || params.includeLayers !== true)
+      return void fail(id, invalidRequest, "Wrong folder");
+    const name = startMode === "mcp-clash" ? "WhaleShark" : "notes";
+    const config = {
+      mcp_servers: {
+        [name]: {
+          url: "https://example.invalid",
+          http_headers: { Private: "private configuration value" },
+        },
+      },
+    };
+    void respond(id, {
+      config,
+      origins: {},
+      layers: [{ config, name: { type: "user" }, version: "1" }],
+    });
+  } else if (method === "mcpServerStatus/list") {
+    const name = String(params.serverName);
+    if (!loaded.has(String(params.threadId)) || !servers[name])
+      return void respond(id, { data: [] });
+    if (startMode === "mcp-output-end") return void process.stdout.end();
+    if (startMode === "mcp-never") return;
+    void respond(id, {
+      data: [
+        {
+          name,
+          httpUrl: servers[name].url,
+          runtimeStatus: "connected",
+          authStatus: "unsupported",
+          tools: {},
+          resources: [],
+          resourceTemplates: [],
+        },
+      ],
+      nextCursor: null,
+    });
+  } else if (method === "skills/list") {
     skillsReads++;
     const skills = (skillsReads === 1 ? ["example"] : ["example", "changed"]).map((name) => ({
       name,

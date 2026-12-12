@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { GivenSecrets } from "../given-secrets.ts";
 import { Directory } from "../directory.ts";
+import { httpDocs } from "../mcp/http-docs.ts";
 import { McpList } from "../mcp/list.ts";
 import { memoryDatabase } from "../test-connection.ts";
 import { TestClock } from "../test-sessions.ts";
@@ -248,7 +249,7 @@ test("one lazy process in the resolved folder, a private environment and unchang
   expect((await send(null, link, tools, undefined, "GET")).status).toBe(404);
 });
 
-test("only confirmed configured command ids belong to their grant and link", async () => {
+test("only confirmed configured server ids belong to their grant and link", async () => {
   const http = list.add({
     name: "web",
     enabled: true,
@@ -263,18 +264,20 @@ test("only confirmed configured command ids belong to their grant and link", asy
   const other = list.add({ name: "next", enabled: true, transport: command });
   const pending = service.grant("two", session()).tools;
   const url = tools.servers[0]!.url;
-  expect(pending.servers.map((s) => s.name)).toEqual(["notes", "next"]);
+  expect(pending.servers.map((s) => s.name)).toEqual(["notes", "web", "next"]);
   expect((await send(init, undefined, pending)).status).toBe(404);
   expect((await send(init, undefined, service.grant("incapable").tools, url)).status).toBe(404);
   for (const target of [http.id, other.id, randomUUID(), id + "?x", id + "/"])
     expect((await send(init, undefined, tools, tools.url + "/s/" + target)).status).toBe(404);
   pending.confirmServers!(["notes", "next"]);
+  expect((await send(init, undefined, pending, pending.servers[1]!.url)).status).toBe(404);
   const link = await open();
   for (const method of ["GET", "POST", "DELETE"]) {
     for (const [access, address] of [
       [pending, url],
       [tools, tools.url],
       [pending, pending.servers[1]!.url],
+      [pending, pending.servers[2]!.url],
     ] as const)
       expect((await send(ready, link, access, address, method)).status).toBe(404);
   }
@@ -813,4 +816,43 @@ test("rechecking the saved value at launch can withdraw an earlier offer", async
   expect((await send(init)).status).toBe(404);
   expect(started).toHaveLength(0);
   expect(notices).toHaveLength(1);
+});
+
+test("a mixed grant charges both transports to one budget and trust loss ends only the command", async () => {
+  const docs = await httpDocs();
+  const take = vi.spyOn(RelayBudget.prototype, "take");
+  try {
+    list.add({
+      name: "http-docs",
+      enabled: true,
+      transport: { kind: "http", auth: "none", headers: {}, secretHeaders: [], url: docs.url },
+    });
+    tools = grant();
+    const commandLink = await open();
+    const address = tools.servers[1]!.url;
+    const response = await send(init, undefined, tools, address);
+    const httpLink = response.headers.get("mcp-session-id")!;
+    await response.text();
+    expect((await send(ready, httpLink, tools, address)).status).toBe(202);
+    docs.handle = (_, res) =>
+      res.writeHead(200, { "Content-Type": "text/event-stream" }).write(":" + "x".repeat(1233));
+    const stream = await send(null, httpLink, tools, address, "GET");
+    await vi.waitFor(() => expect(take).toHaveBeenCalledWith(1234));
+    const budget = take.mock.contexts[0];
+    if (!(budget instanceof RelayBudget)) throw new Error();
+    expect(budget.take(maxPending - 1234)).toBe(true);
+    expect((await send(call(1, "ping"), commandLink)).status).toBe(503);
+    budget.release(maxPending - 1234);
+    const next = await open();
+    trusted = false;
+    service.trustChanged!("project");
+    expect((await send(call(2, "ping"), next)).status).toBe(404);
+    expect((await send(null, httpLink, tools, address, "GET")).status).toBe(409);
+    tools.release!();
+    expect(await stream.text()).toBe("");
+    expect(budget.take(maxPending)).toBe(true);
+  } finally {
+    take.mockRestore();
+    await docs.close();
+  }
 });

@@ -29,7 +29,12 @@ import {
 } from "./calls.ts";
 import { Refusals, type RefusalReason } from "./refusals.ts";
 import { CommandRelay, type RelaySession, type RelayOptions } from "./command-relay.ts";
-import { maxBodyBytes } from "./relay-buffers.ts";
+import {
+  maxBodyBytes,
+  maxConnections,
+  maxMcpSessionsPerToken,
+  maxHeaderBytes,
+} from "./relay-buffers.ts";
 import { decodeMessage } from "./relay-message.ts";
 import { TokenStore, type Grant, type McpLink } from "./tokens.ts";
 
@@ -37,13 +42,10 @@ export const endpointHost = "127.0.0.1";
 export const endpointPath = "/mcp";
 export const serverName = "whaleshark";
 
-export const maxConnections = 256;
 export const headersMs = 10_000;
 export const bodyMs = 10_000;
 export const idleMs = 60_000;
-export const maxHeaderBytes = 16 * 1024;
-export { maxBodyBytes };
-export const maxMcpSessionsPerToken = 4;
+export { maxBodyBytes, maxConnections, maxMcpSessionsPerToken, maxHeaderBytes };
 /** How long ending a token's calls waits for their answers to be written before it closes their streams. */
 export const answerWaitMs = 1000;
 
@@ -315,10 +317,14 @@ export class ToolsEndpoint {
     }
     const route = serverId ? this.#relay?.find(grant, serverId) : undefined;
     if (serverId && !route) return this.#refuse(res, 404, "path");
-    const reading = route?.reading.signal ?? this.#reading.signal;
     const sessionId = req.headers["mcp-session-id"];
     const link = typeof sessionId === "string" ? grant.links.get(sessionId) : undefined;
-    if (sessionId !== undefined && (route ? route.link?.id !== sessionId : link === undefined)) {
+    const readingLink =
+      route && typeof sessionId === "string"
+        ? [...route.links].find((link) => link.id === sessionId)
+        : undefined;
+    const reading = readingLink?.reading.signal ?? route?.reading.signal ?? this.#reading.signal;
+    if (sessionId !== undefined && (route ? !readingLink : link === undefined)) {
       return this.#refuse(
         res,
         404,
@@ -337,7 +343,6 @@ export class ToolsEndpoint {
         Number.isSafeInteger(declared) && declared >= 0
           ? Math.min(declared, maxBodyBytes)
           : maxBodyBytes;
-      const readingLink = route?.link;
       const release = readingLink?.reserveBody(reserved);
       if (readingLink && !release) {
         res.writeHead(503, { Connection: "close" }).end();
@@ -360,8 +365,10 @@ export class ToolsEndpoint {
       if (reading.aborted) res.setHeader("Connection", "close");
       else if (read.kind === "read")
         try {
-          if (route) decoded = decodeMessage(read.bytes);
-          else body = JSON.parse(bodyDecoder.decode(read.bytes));
+          if (route) {
+            const bearer = req.headers.authorization!.slice("Bearer ".length);
+            decoded = decodeMessage(read.bytes, (text) => text.includes(bearer));
+          } else body = JSON.parse(bodyDecoder.decode(read.bytes));
         } catch {
           res.writeHead(400, { "Content-Type": "application/json" }).end(parseErrorBody);
           return;
@@ -372,7 +379,7 @@ export class ToolsEndpoint {
     }
     if (route) {
       if (this.#relay?.find(grant, route.id) !== route) return this.#refuse(res, 404, "path");
-      if (reading.aborted || (sessionId !== undefined && route.link?.id !== sessionId))
+      if (reading.aborted || (sessionId !== undefined && readingLink?.id !== sessionId))
         return this.#refuse(
           res,
           404,
@@ -380,7 +387,7 @@ export class ToolsEndpoint {
           { "Content-Type": "application/json" },
           sessionNotFoundBody,
         );
-      this.#relay.handle(route, req, res, decoded, since);
+      this.#relay.handle(route, req, res, decoded, since, readingLink);
       return;
     }
     const target = link ?? (req.method === "POST" ? await this.#link(grant) : undefined);

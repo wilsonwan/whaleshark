@@ -1,6 +1,7 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
+    `java-test-fixtures`
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.android.lint)
 }
@@ -32,8 +33,13 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
-    testImplementation(libs.sshd.core)
-    testImplementation(libs.bouncycastle)
+    testFixturesApi(libs.sshd.core)
+    testFixturesImplementation(libs.junit)
+    testFixturesRuntimeOnly(libs.bouncycastle)
 }
 
-sourceSets { test { resources.srcDir(project(":protocol").tasks.named("exportProtocolExamples")) } }
+sourceSets {
+    named("testFixtures") {
+        resources.srcDir(project(":protocol").tasks.named("exportProtocolExamples"))
+    }
+}

@@ -15,6 +15,7 @@ jobs:
     outputs:
       lint: ${{ steps.paths.outputs.lint }}
       test: ${{ steps.paths.outputs.test }}
+      windows: ${{ steps.paths.outputs.windows }}
       build: ${{ steps.paths.outputs.build }}
       bundle: ${{ steps.paths.outputs.bundle }}
       package: ${{ steps.paths.outputs.package }}
@@ -58,6 +59,17 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/install
       - run: pnpm test --shard=${{ matrix.shard }}/2
+  windows:
+    needs: changes
+    if: needs.changes.outputs.windows == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install
+      - run: pnpm test:windows
   build:
     needs: changes
     if: needs.changes.outputs.build == 'true'
@@ -197,7 +209,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
   gate:
-    needs: [changes, lint, test, build, package, bundle, bundle-arm64, android]
+    needs: [changes, lint, test, windows, build, package, bundle, bundle-arm64, android]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2

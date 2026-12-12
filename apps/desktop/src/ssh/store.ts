@@ -9,6 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { linux, type Platform } from "../platform";
 import { join } from "node:path";
 import { checkEntry, maxEntries, type MachineEntry } from "./entry";
 
@@ -26,7 +27,7 @@ export interface StoreRead {
   problem: boolean;
 }
 
-export function parseStore(text: string): StoreData | undefined {
+export function parseStore(text: string, platform: Platform = linux): StoreData | undefined {
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -46,7 +47,7 @@ export function parseStore(text: string): StoreData | undefined {
     ) {
       return undefined;
     }
-    const checked = checkEntry(item, accepted);
+    const checked = checkEntry(item, accepted, undefined, platform);
     if (!checked.ok || accepted.some((other) => other.id === checked.entry.id)) return undefined;
     accepted.push(checked.entry);
   }
@@ -76,10 +77,12 @@ function readLimited(path: string): string | undefined {
 }
 
 export class MachineStore {
+  readonly platform: Platform;
   #folder: string;
   #now: () => number;
 
-  constructor(folder: string, now: () => number = Date.now) {
+  constructor(folder: string, now: () => number = Date.now, platform: Platform = linux) {
+    this.platform = platform;
     this.#folder = folder;
     this.#now = now;
   }
@@ -95,7 +98,7 @@ export class MachineStore {
     try {
       const text = readLimited(this.path);
       if (text === undefined) return { data: { machines: [] }, problem: false };
-      data = parseStore(text);
+      data = parseStore(text, this.platform);
       bad = data === undefined;
     } catch {
       bad = true;
@@ -108,10 +111,16 @@ export class MachineStore {
   write(data: StoreData): void {
     const text = serializeStore(data);
     if (Buffer.byteLength(text) > maxStoreBytes) throw new RangeError("The store is too large");
-    mkdirSync(this.#folder, { recursive: true, mode: 0o700 });
+    mkdirSync(this.#folder, {
+      recursive: true,
+      mode: this.platform.directoryMode,
+    });
     const temporary = `${this.path}.tmp`;
     rmSync(temporary, { force: true });
-    writeFileSync(temporary, text, { mode: 0o600, flag: "wx" });
+    writeFileSync(temporary, text, {
+      mode: this.platform.fileMode,
+      flag: "wx",
+    });
     renameSync(temporary, this.path);
   }
 

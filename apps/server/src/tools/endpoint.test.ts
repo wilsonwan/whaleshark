@@ -1,5 +1,6 @@
+import { Server } from "node:http";
 import { Readable } from "node:stream";
-import { describe, expect, test } from "vite-plus/test";
+import { describe, expect, test, vi } from "vite-plus/test";
 import { ExitError } from "../exit.ts";
 import { TestClock } from "../test-sessions.ts";
 import { bodyMs, maxBodyBytes, readBody, ToolsEndpoint } from "./endpoint.ts";
@@ -74,6 +75,22 @@ describe("refused requests", () => {
 });
 
 describe("the listener", () => {
+  test("the live listener uses 16 KiB headers and a 60 second keep-alive", async () => {
+    const listen = vi.spyOn(Server.prototype, "listen");
+    const endpoint = await ToolsEndpoint.open({ version: "1", log: () => {} });
+    try {
+      expect(listen.mock.contexts[0]).toMatchObject({
+        maxHeaderSize: 16384,
+        keepAliveTimeout: 60000,
+        headersTimeout: 10000,
+        maxConnections: 256,
+      });
+    } finally {
+      listen.mockRestore();
+      await endpoint.stop();
+    }
+  });
+
   test("that cannot be opened ends the start with code 1 and one line", async () => {
     const opening = ToolsEndpoint.open({ log: () => {}, version: "0.0.1", host: "192.0.2.1" });
     await expect(opening).rejects.toBeInstanceOf(ExitError);

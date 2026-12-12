@@ -312,7 +312,10 @@ export class ServerConnection {
     }
     const params = methods[method].params.safeParse(request.params ?? {});
     if (!params.success) {
-      if (method === "forge.changedFiles" && params.error.issues[0]?.path[0] === "cursor")
+      if (
+        (method === "forge.changedFiles" || method === "forge.runs") &&
+        params.error.issues.some((issue) => issue.path[0] === "cursor")
+      )
         return this.#replyError(id, { code: errorCode.invalidParams, message: restartForgeList });
       return this.#replyError(id, {
         code: errorCode.invalidParams,
