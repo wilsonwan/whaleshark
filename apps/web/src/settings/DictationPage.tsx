@@ -6,6 +6,7 @@ import { dictationDevices, type DictationDevice, type DictationModel } from "@wh
 import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 import {
   deviceLine,
+  dictationMessage,
   dictationShortcut,
   downloadNews,
   downloadPercent,
@@ -24,6 +25,7 @@ import {
   type DictationSource,
   type MachineDictation,
 } from "../dictation/source";
+import { useNoticeMachine } from "../machines/context";
 import { useConnection } from "../sessions/data";
 import type { Outcome } from "../sessions/project-actions";
 import { Badge } from "../ui/Badge";
@@ -33,6 +35,7 @@ import { Dialog, DialogClose } from "../ui/Dialog";
 import { KeyHint } from "../ui/KeyHint";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Tooltip } from "../ui/Tooltip";
+import { Transcription } from "./Transcription";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 
 const deviceLabels: Record<DictationDevice, string> = { auto: "Auto", gpu: "GPU", cpu: "CPU" };
@@ -46,7 +49,8 @@ export function DictationPage() {
   const dictation = useDictation();
   const source = useDictationSource();
   const connection = useConnection();
-  const machine = connection.source === "server" ? connection.machine : null;
+  const fallback = useNoticeMachine(connection.source === "server" ? connection.state : undefined);
+  const machine = connection.source === "server" ? (connection.machine ?? fallback.name) : null;
   return (
     <SettingsPageBody>
       <div className="flex flex-col gap-1 text-ui">
@@ -65,7 +69,11 @@ export function DictationPage() {
         </p>
       </div>
       {dictation.status === "available" ? (
-        <DictationControls state={dictation.state} source={source} />
+        <DictationControls
+          state={dictation.state}
+          source={source}
+          machine={machine ?? "this machine"}
+        />
       ) : null}
     </SettingsPageBody>
   );
@@ -83,7 +91,9 @@ const isModel = (place: ActionPlace, id: string) => place !== "device" && place.
 function DictationControls({
   state,
   source,
+  machine,
 }: {
+  machine: string;
   state: MachineDictation;
   source: DictationSource;
 }) {
@@ -114,7 +124,7 @@ function DictationControls({
     setPending((all) => [...all, entry]);
     const outcome = await action();
     setPending((all) => all.filter((other) => other !== entry));
-    if (!outcome.ok) setFailure({ place, message: outcome.failure.message });
+    if (!outcome.ok) setFailure({ place, message: dictationMessage(outcome.failure.message) });
   }
 
   const downloading = state.models.find((model) => model.download.state === "downloading");
@@ -143,6 +153,7 @@ function DictationControls({
         />
       </SettingsGroup>
       <ShortcutGroup />
+      {state.cloud && <Transcription key={machine} machine={machine} cloud={state.cloud} />}
       <SettingsGroup title="Models">
         <RadioGroup
           aria-label="Model"
