@@ -11,6 +11,7 @@ import io.github.wilsonwan.whaleshark.protocol.CallException
 import io.github.wilsonwan.whaleshark.protocol.CallFailure
 import io.github.wilsonwan.whaleshark.protocol.ConnectionEnd
 import io.github.wilsonwan.whaleshark.protocol.Delivery
+import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.Question
 import io.github.wilsonwan.whaleshark.protocol.QuestionAnswer
@@ -34,6 +35,37 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SessionActionsTest {
+    @Test
+    fun composerReadsBindTheConnectionAndBoundFailures() = runTest {
+        val machine = fake()
+        val actions = testActions(machine)
+        val source = machine.state.value as MachineState.Connected
+        val project = FileTarget.Project("p")
+        assertTrue(actions.commands(source, "s") is SessionResult.Success)
+        assertTrue(actions.files(source, project, "") is SessionResult.Success)
+        for (code in listOf("unsupported", "not_found")) {
+            machine.failNext("sessions.commands", code, "unavailable")
+            assertEquals(Failure("unavailable", code), actions.commands(source, "s"))
+        }
+        for (code in
+            listOf(
+                "files_busy",
+                "timed_out",
+                "not_found",
+                "worktree_missing",
+                "permission_denied",
+            )) {
+            machine.failNext("files.find", code, "x".repeat(301))
+            val error = actions.files(source, project, "a") as Failure
+            assertEquals(code, error.code)
+            assertEquals(300, error.message.length)
+        }
+        val before = machine.calls.size
+        assertTrue(actions.commands(source.copy(), "s") is Failure)
+        assertTrue(actions.files(source.copy(), project, "") is Failure)
+        assertEquals(before, machine.calls.size)
+    }
+
     @Test
     fun theConnectionMustStillMatchWhenTheCallLeavesTheWorker() = runTest {
         val machine = fake()
