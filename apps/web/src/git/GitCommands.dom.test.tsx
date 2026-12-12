@@ -244,9 +244,14 @@ describe("Git: Refresh, Fetch, Pull and Push", () => {
 });
 
 test("Git: Publish opens the hidden pane and focuses Title from the palette", async () => {
-  const { user } = await startOpen();
+  const { user, git } = await startOpen({ options: { hold: ["generate"] } });
   await user.click(screen.getByRole("button", { name: "Tools pane" }));
   await runFromPalette(user, "Git: Publish");
   const title = await screen.findByRole("textbox", { name: "Title" });
   await waitFor(() => expect(document.activeElement).toBe(title));
+  await runFromPalette(user, "Git: Publish");
+  await waitFor(() => expect(document.activeElement).toBe(title));
+  expect(actionCalls(git)).toStrictEqual([
+    { action: "generate", session: "s1", params: { includeChanges: true } },
+  ]);
 });

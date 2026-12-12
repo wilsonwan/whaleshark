@@ -630,3 +630,90 @@ describe("waiting for the first read", () => {
     await store.afterFirstRead();
   });
 });
+
+test.each(["success", "failure"])(
+  "disposing a store drops a pending suggestion and its late %s",
+  async (outcome) => {
+    const { store, source } = await started({}, { hold: ["generate"] });
+    await flush();
+    store.openPublish();
+    store.openPublish();
+    await store.generate();
+    expect(callsOf(source, "generate")).toHaveLength(1);
+    expect(store.getSnapshot()).toMatchObject({ running: null, suggestion: { kind: "waiting" } });
+    store.editPublish({ title: "Mine" });
+    store.dispose();
+    expect(store.getSnapshot().suggestion).toBeNull();
+    const next = createGitStore(source, "s1");
+    next.attach();
+    await flush();
+    expect(callsOf(source, "generate")).toHaveLength(1);
+    const written = next.generate();
+    if (outcome === "failure")
+      source.fail({ action: "generate", code: "git_failed", message: "Old", once: true });
+    source.pending()[0]!.release();
+    await flush();
+    expect(next.getSnapshot()).toMatchObject({
+      form: { title: "Mine", body: "" },
+      suggestion: { kind: "waiting" },
+    });
+    source.pending()[0]!.release();
+    await written;
+    expect(next.getSnapshot()).toMatchObject({
+      form: { title: "Mine", body: "Revise the examples and their tests." },
+      suggestion: { kind: "ready" },
+    });
+    next.dispose();
+  },
+);
+
+test("a pull request read can reveal a branch change before the next Git status", async () => {
+  const { source, store } = await started({}, { hold: ["generate"] });
+  await flush();
+  store.openPublish();
+  source.edit("s1", (repo) => {
+    repo.branch = "other";
+  });
+  store.readPullRequest("force");
+  await flush();
+  expect(store.getSnapshot().suggestion).toBeNull();
+  source.pending()[0]!.release();
+  await flush();
+  expect(store.getSnapshot().form?.body).toBe("");
+  store.dispose();
+});
+
+test("only a connected, supported draft with a valid base can ask for text", async () => {
+  const { source, store } = await started({}, { hold: ["publish"] });
+  await flush();
+  await store.generate();
+  store.openPublish();
+  await flush();
+  store.editPublish({ base: "bad..branch" });
+  await store.generate();
+  store.editPublish({ base: "" });
+  source.setConnected(false);
+  await store.generate();
+  source.setConnected(true);
+  await flush();
+  const published = store.publish();
+  await store.generate();
+  expect(callsOf(source, "generate")).toHaveLength(1);
+  source.pending()[0]!.release();
+  await published;
+  source.edit("s1", (repo) => {
+    repo.pullRequest = null;
+  });
+  store.readPullRequest("force");
+  await flush();
+  source.fail({ action: "generate", code: "unsupported", message: "Unavailable." });
+  store.openPublish();
+  await flush();
+  expect(store.getSnapshot().suggestion?.kind).toBe("unsupported");
+  store.editPublish({ base: "topic" });
+  await store.generate();
+  expect(callsOf(source, "generate")).toHaveLength(2);
+  store.dispose();
+  await store.generate();
+  expect(callsOf(source, "generate")).toHaveLength(2);
+});

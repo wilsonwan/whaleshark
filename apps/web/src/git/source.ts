@@ -17,6 +17,8 @@ import type { Outcome } from "../sessions/project-actions";
 
 export type Account = Result<"forge.account">;
 export type PullRequestReading = Result<"pullRequests.get">;
+export type Comparison = Omit<Params<"pullRequests.generate">, "session">;
+export type Suggestion = Result<"pullRequests.generate">;
 export type PublishFields = Omit<Params<"pullRequests.publish">, "session">;
 export type Published = Result<"pullRequests.publish">;
 export type { LinkedPullRequest, GitRepository, GitStatusEntry };
@@ -67,6 +69,7 @@ export interface GitSource {
   account: (refresh?: boolean) => Promise<Outcome<Account>>;
   getPullRequest: (session: string) => Promise<Outcome<PullRequestReading>>;
   refreshPullRequest: (session: string, force?: boolean) => Promise<Outcome<PullRequestReading>>;
+  generate: (session: string, comparison: Comparison) => Promise<Outcome<Suggestion>>;
   publish: (session: string, fields: PublishFields) => Promise<Outcome<Published>>;
   /** A number that changes each time the app connects, or null while it is not connected. */
   connection: () => number | null;

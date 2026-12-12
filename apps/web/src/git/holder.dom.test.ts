@@ -38,7 +38,7 @@ describe("the store of the open session", () => {
     const source = make();
     const { memory, save } = publishMemory(source, "s1");
     expect(publishMemory(source, "s1").memory).not.toBe(memory);
-    memory.draft = { title: "Title", body: "", base: "", draft: false, message: "" };
+    memory.draft = { title: "Title", body: "", base: "", draft: false, message: "", edits: {} };
     save();
     expect(publishMemory(source, "s1").memory).toBe(memory);
     memory.draft = null;

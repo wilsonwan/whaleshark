@@ -922,3 +922,29 @@ test("the sample summary caps pending and failed separately at 99,999", async ()
     expect.objectContaining({ pending: 99_999, failed: 99_998 }),
   );
 });
+
+test("suggestions use the mock's sample, overrides, failures and held calls", async () => {
+  const params = { base: "dev", includeChanges: true };
+  const git = make();
+  expect(value(await git.generate("s1", params))).toEqual({
+    title: "Update the project",
+    body: "Revise the examples and their tests.",
+    base: "dev",
+    generated: true,
+    cut: false,
+  });
+  expect(git.calls).toStrictEqual([{ action: "generate", session: "s1", params }]);
+  const failure = { code: "unsupported", message: "No suggestion." };
+  git.fail({ action: "generate", ...failure, once: true });
+  expect(await git.generate("s1", params)).toEqual({ ok: false, failure });
+  git.setHold(["generate"]);
+  const done = vi.fn();
+  void git.generate("s1", params).then(done);
+  await Promise.resolve();
+  expect(done).not.toHaveBeenCalled();
+  expect(git.pending()).toMatchObject([{ action: "generate", session: "s1", params }]);
+  const suggestion = { title: "Plain", body: "", base: "main", generated: false, cut: true };
+  expect(value(await make({}, { suggestion }).generate("s1", { includeChanges: false }))).toEqual(
+    suggestion,
+  );
+});

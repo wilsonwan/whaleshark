@@ -18,11 +18,20 @@ import { connectDesktop, connectPage, live, until } from "./desktop-support";
 
 useSessionServers();
 
-test("publish pushes the session's change and brings its checks into the desktop directory", async () => {
+test.each(["manual", "suggested"])(
+  "publish pushes the session's change with %s text and brings its checks into the desktop directory",
+  publishFromDesktop,
+  120_000,
+);
+
+async function publishFromDesktop(mode: string) {
   const { env, run, remote, gh, answers } = prepare();
-  const title = "Update the first example";
-  const body = "Use the new wording.\n\nSee example a.\n";
-  const message = "Revise example a";
+  const suggested = mode === "suggested";
+  const title = suggested ? "Update topic" : "Update the first example";
+  const body = suggested
+    ? "Review `@alice` and `@org/team`."
+    : "Use the new wording.\n\nSee example a.\n";
+  const message = suggested ? title : "Revise example a";
   const created = { json: { ...pull, title, draft: true } };
   const runs = `repos/acme/widget/commits/${sha}/check-runs?per_page=100&page=1`;
   const checkUrl = "https://github.com/acme/widget/actions/runs/1";
@@ -53,18 +62,37 @@ test("publish pushes the session's change and brings its checks into the desktop
     const summary = () =>
       desktop.source.getState()?.sessions.find((row) => row.id === session)?.pullRequest;
     expect(summary()).toBeNull();
-    expect(await git.account()).toEqual({ ok: true, value: { state: "signed-in", login: "ada" } });
+    expect(await git.account()).toEqual({
+      ok: true,
+      value: { state: "signed-in", login: "ada" },
+    });
     expect(await git.getPullRequest(session)).toMatchObject({
       ok: true,
       value: { branch: "topic", upstream: false, pullRequest: null },
     });
 
     write(folder, "a", "second");
+    let fields: { title: string; body: string; base?: string } = { title, body };
+    if (suggested) {
+      const before = run("rev-parse", "HEAD");
+      const proposal = await git.generate(session, { base: "main", includeChanges: true });
+      if (!proposal.ok) throw new Error(proposal.failure.message);
+      expect(proposal.value).toEqual({ title, body, base: "main", generated: true, cut: false });
+      expect(run("rev-parse", "HEAD")).toBe(before);
+      expect(run("diff", "--name-only")).toBe("a");
+      expect(remote("branch", "--list")).toBe("");
+      expect(gh.api().filter((call) => call.input)).toEqual([]);
+      expect(summary()).toBeNull();
+      fields = {
+        title: proposal.value.title,
+        body: proposal.value.body,
+        base: proposal.value.base,
+      };
+    }
     const published = await git.publish(session, {
-      title,
-      body,
+      ...fields,
       draft: true,
-      commit: { message, all: true },
+      commit: { message: suggested ? fields.title : message, all: true },
     });
     if (!published.ok) throw new Error(published.failure.message);
     const commit = run("rev-parse", "HEAD");
@@ -126,9 +154,9 @@ test("publish pushes the session's change and brings its checks into the desktop
     git.close();
     desktop.close();
   }
-}, 120_000);
+}
 
-test("the desktop waits 600 seconds for Publish and sends it only once", async () => {
+test("the desktop waits 135 seconds for suggestions and 600 for Publish without repeating either", async () => {
   vi.useFakeTimers();
   let socket!: FakeSocket;
   const connection = new ServerConnection({
@@ -152,9 +180,30 @@ test("the desktop waits 600 seconds for Publish and sends it only once", async (
     connection.start();
     socket.hello();
     await vi.advanceTimersByTimeAsync(0);
+    const session = "😀".repeat(200);
+    const base = "é".repeat(127) + "x";
+    for (const invalid of ["", session + "x"])
+      expect(await git.generate(invalid, { includeChanges: false })).toMatchObject({
+        ok: false,
+        failure: { code: "invalid_params" },
+      });
+    for (const invalid of ["", "bad..name", base + "x"])
+      expect(await git.generate("s", { includeChanges: false, base: invalid })).toMatchObject({
+        ok: false,
+        failure: { code: "invalid_params" },
+      });
     const answered = vi.fn();
     void git.publish("s1", { title: "Save", body: "", draft: false }).then(answered);
-    await vi.advanceTimersByTimeAsync(599_999);
+    const proposal = vi.fn();
+    void git.generate(session, { base, includeChanges: false }).then(proposal);
+    await vi.advanceTimersByTimeAsync(134_999);
+    expect(proposal).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(proposal).toHaveBeenCalledWith({ ok: false, failure: { message: appFailures.timeout } });
+    expect(
+      socket.requests().filter((request) => request.method === "pullRequests.generate"),
+    ).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(599_999 - 135_000);
     expect(answered).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(answered).toHaveBeenCalledWith({ ok: false, failure: { message: appFailures.timeout } });

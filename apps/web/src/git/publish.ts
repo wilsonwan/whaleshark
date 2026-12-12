@@ -29,6 +29,8 @@ export const initialDraft = (reading: PullRequestReading): PublishDraft => ({
   message: "",
 });
 
+export const validBase = (base: string) => !base || pullRequestBranchSchema.safeParse(base).success;
+
 export function publishFields(repo: GitRepository, form: PublishDraft): PublishFields {
   const { title, body, base, draft, message } = form;
   return {
@@ -86,8 +88,7 @@ export function publishAvailability(
     return refuse("Use one line of up to 256 characters for the title");
   if (!pullRequestMethods["pullRequests.publish"].params.shape.body.safeParse(body).success)
     return refuse("Use up to 65,536 characters for the description");
-  if (base && !pullRequestBranchSchema.safeParse(base).success)
-    return refuse("Use a valid branch name of up to 255 bytes");
+  if (!validBase(base)) return refuse("Use a valid branch name of up to 255 bytes");
   if (!isClean(repo)) {
     if (!message.trim()) return refuse("Write a commit message");
     if (!gitCommitParamsSchema.shape.message.safeParse(message).success)
