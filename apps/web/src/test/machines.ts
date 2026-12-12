@@ -1,5 +1,10 @@
 import { vi } from "vite-plus/test";
-import { unavailableServer, unreadableState, type ServerState } from "../desktop/server";
+import {
+  unavailableServer,
+  unreadableState,
+  type MachineState,
+  type ServerState,
+} from "../desktop/server";
 import type {
   DesktopMachines,
   MachineEntryInput,
@@ -13,7 +18,7 @@ export const forgeId = "0123456789ab";
 export const anvilId = "ba9876543210";
 
 export function localSummary(
-  state: ServerState = connectedState(1),
+  state: MachineState = connectedState(1),
   change: Partial<MachineSummary> = {},
 ): MachineSummary {
   return { id: "local", name: "This computer", kind: "local", active: true, state, ...change };
@@ -25,6 +30,7 @@ export function sshSummary(
   state?: ServerState,
   change: Partial<MachineSummary> = {},
 ): MachineSummary {
+  if (state?.state === "no-machine") throw new Error("An SSH entry needs a machine");
   return {
     id,
     name,
@@ -36,8 +42,8 @@ export function sshSummary(
   };
 }
 
-export function sshState(id: string, body: object): ServerState {
-  return { ...body, socket: `ssh://${id}`, machine: id } as ServerState;
+export function sshState(id: string, body: object): MachineState {
+  return { ...body, socket: `ssh://${id}`, machine: id } as MachineState;
 }
 
 export { connectedState, socket };

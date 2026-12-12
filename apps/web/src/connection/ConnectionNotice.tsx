@@ -51,7 +51,7 @@ export function ConnectionNotice({ hasData }: { hasData: boolean }) {
   const machine = useNoticeMachine(status.source === "server" ? status.state : undefined);
   const result = useSetupResult();
   const rows = useSetupRows();
-  if (status.source !== "server") return null;
+  if (status.source !== "server" || status.state.state === "no-machine") return null;
   const { state } = status;
   const text = hasData ? undefined : noticeText(state, machine, status.tooOld);
   const row = rows[state.machine];

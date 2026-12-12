@@ -144,7 +144,10 @@ function MachineFields() {
     if (editing === undefined || editing === branchPrefix) edits.update({ editing: undefined });
     else void save({ branchPrefix: editing }, "prefixError", { editing: undefined });
   }
-  const unavailable = "This setting is unavailable on this server.";
+  const unavailable =
+    connection.source === "server" && connection.state.machine === null
+      ? "Connect to a machine to change this setting."
+      : "This setting is unavailable on this server.";
   return (
     <>
       <SettingsRow

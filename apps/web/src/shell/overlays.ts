@@ -101,6 +101,11 @@ export function closeCleanup() {
   if (current.cleanup) publish(closed);
 }
 
+export function focusWhenUncovered(element: HTMLElement) {
+  if (overlayOpen()) returnFocus = element;
+  else if (!document.querySelector('[role="dialog"]')) element.focus();
+}
+
 export function openPalette() {
   if (overlayOpen()) return;
   returnFocus = focused();

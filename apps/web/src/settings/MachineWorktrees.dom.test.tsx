@@ -1,12 +1,24 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { commandById, runCommand } from "../commands/registry";
+import { readDesktop } from "../desktop/desktop";
+import { noMachine } from "../desktop/server";
+import { chooseSource } from "../sessions/choose";
 import { createMockSource } from "../sessions/mock";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
 import { openSettings } from "../shell/overlays";
 import { deferred } from "../test/agents";
 import { renderApp } from "../test/app";
-import { connectedState, liveSource, machine, onLocal, restart, result } from "../test/server";
+import { fakeMachines } from "../test/machines";
+import {
+  connectedState,
+  fakeServer,
+  liveSource,
+  machine,
+  onLocal,
+  restart,
+  result,
+} from "../test/server";
 
 const days = () =>
   screen.getByRole<HTMLInputElement>("textbox", { name: "Propose worktrees not used for" });
@@ -126,6 +138,48 @@ test("a pending save disables both writers and a refusal keeps the typed days fo
   save.mockResolvedValueOnce(ok(undefined));
   await user.click(sweep());
   expect(sweep().getAttribute("aria-checked")).toBe("false");
+});
+
+test("a Windows client without a machine cannot start cleanup or edit worktree settings", async () => {
+  const fake = fakeServer(noMachine);
+  const desktop = readDesktop({
+    platform: "windows",
+    localServer: false,
+    server: { ...fake.server, dropUpload: vi.fn() },
+    machines: fakeMachines([]).part,
+  });
+  const source = chooseSource(desktop, () => {
+    throw Error("Unexpected sample data");
+  });
+  const { user } = renderApp({ desktop, source });
+  await screen.findByRole("heading", { name: "Connect to a machine" });
+  const command = commandById("worktrees.cleanup");
+  expect(command.available()).toBe(false);
+  expect(runCommand(command)).toBe(false);
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  const general = await screen.findByRole("dialog", { name: "General" });
+  expect(general.textContent).toContain("No machine");
+  expect(general.textContent).toContain("Connect to a machine to change this setting.");
+  expect(cleanup().disabled).toBe(true);
+  await user.click(cleanup());
+  expect(screen.queryByRole("textbox", { name: "Propose worktrees not used for" })).toBeNull();
+  expect(
+    screen.queryByRole("switch", { name: "Remove merged worktrees automatically" }),
+  ).toBeNull();
+  expect(fake.requests).toHaveLength(0);
+});
+
+test("a live directory alone cannot enable cleanup or writes without a selected machine", async () => {
+  const { source } = await liveSource({ entities: [settings] });
+  const connection = source.getConnection();
+  if (connection.source !== "server") throw Error("Expected a server connection");
+  vi.spyOn(source, "getConnection").mockReturnValue({ ...connection, state: noMachine });
+  renderApp({ source });
+  expect(commandById("worktrees.cleanup").available()).toBe(false);
+  await open();
+  expect(cleanup().disabled).toBe(true);
+  expect(days().disabled).toBe(true);
+  expect(sweep().hasAttribute("data-disabled")).toBe(true);
 });
 
 test("General and the palette use the chosen machine, and disconnect disables cleanup and settings", async () => {

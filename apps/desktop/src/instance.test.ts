@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { instanceFor, startInstance, sandboxMessage } from "./instance";
+import { linux } from "./platform";
 import { windowOptions } from "./window";
 
 test("an instance follows the resolved folder, including aliases and missing paths", ({
@@ -34,6 +35,7 @@ function fakeApp(smoke = false, sandbox = true, lock = true) {
     },
     getPath: () => "/config",
     setPath: vi.fn(),
+    setAppUserModelId: vi.fn(),
     setDesktopName: vi.fn(),
     requestSingleInstanceLock: vi.fn(() => lock),
     on: vi.fn(),
@@ -46,6 +48,7 @@ function fakeApp(smoke = false, sandbox = true, lock = true) {
       (code) => {
         throw new Error("exit " + code);
       },
+      linux,
     );
   return { app, start, window };
 }

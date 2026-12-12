@@ -1,7 +1,16 @@
 import { registerPageScheme } from "./page-view";
 import { installPages } from "./pages";
 import { installNotifications } from "./notifications";
-import { app, BrowserWindow, Notification, ipcMain, net, screen, shell } from "electron";
+import {
+  app,
+  BrowserWindow,
+  Notification,
+  ipcMain,
+  net,
+  screen,
+  shell,
+  systemPreferences,
+} from "electron";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,6 +21,7 @@ import { instanceFor, startInstance } from "./instance";
 import { dataDirFromArgs, displayPath, socketPathFor } from "./data-dir";
 import { windowOpenHandler } from "./links";
 import {
+  installMicrophoneBridge,
   installSetupBridge,
   installPairingBridge,
   installMachinesBridge,
@@ -33,6 +43,10 @@ import { installWindowControls } from "./window-controls";
 registerPageScheme();
 const smoke = process.argv.includes("--smoke");
 if (smoke) app.commandLine.appendSwitch("use-fake-device-for-media-stream");
+const platform = platformFor(
+  process.platform,
+  smoke ? { localDrives: () => new Set() } : undefined,
+);
 const home = homedir();
 const dataDir = dataDirOrQuit();
 const instance = instanceFor(dataDir, home);
@@ -41,23 +55,31 @@ startInstance(
   instance,
   () => BrowserWindow.getAllWindows()[0],
   (code) => process.exit(code),
+  platform,
 );
-if (app.isPackaged && process.platform === "linux") app.setDesktopName("whaleshark.desktop");
-const socketPath = socketPathFor(dataDir);
-const shownSocket = displayPath(socketPath, home);
+if (app.isPackaged && platform.localServer) app.setDesktopName("whaleshark.desktop");
 const log = (line: string) => console.error(line);
 const nextConnection = connectionNumbers();
-const connection = new ServerConnection({
-  openCarrier: socketCarrier(socketPath, shownSocket),
-  socket: shownSocket,
-  app: { name: "whaleshark-desktop", version: app.getVersion() },
-  log,
-  nextConnection,
-});
-const carried = carriedServer(app.isPackaged, instance, process.resourcesPath, log);
+function localConnection() {
+  const socketPath = socketPathFor(dataDir);
+  const shownSocket = displayPath(socketPath, home);
+  return new ServerConnection({
+    openCarrier: socketCarrier(socketPath, shownSocket),
+    socket: shownSocket,
+    app: { name: "whaleshark-desktop", version: app.getVersion() },
+    log,
+    nextConnection,
+  });
+}
+const connection = platform.localServer ? localConnection() : undefined;
+const carried = platform.localServer
+  ? carriedServer(app.isPackaged, instance, process.resourcesPath, log)
+  : undefined;
 const icon = join(process.resourcesPath, "icon.png");
-if (app.isPackaged && instance.kind === "default") desktopEntry("refresh", home, process.env, icon);
+if (platform.localServer && app.isPackaged && instance.kind === "default")
+  desktopEntry("refresh", home, process.env, icon);
 const install =
+  connection &&
   carried &&
   installer(carried, home, process.env, () => {
     const message = desktopEntry("install", home, process.env, icon);
@@ -65,7 +87,6 @@ const install =
     return message;
   });
 
-const platform = platformFor(process.platform);
 const prompts = new AskpassServer();
 const links = sshLinks({
   platform,
@@ -123,7 +144,7 @@ function fail(reason: unknown) {
 async function openWindow() {
   await prepared;
   const workArea = screen.getPrimaryDisplay().workAreaSize;
-  const pairing = process.platform === "linux";
+  const pairing = platform.localServer;
   const window = new BrowserWindow(
     windowOptions(join(__dirname, "preload.cjs"), smoke, workArea, {
       instance:
@@ -131,6 +152,8 @@ async function openWindow() {
       app: { version: app.getVersion() },
       carriedServer: carried && { version: carried.version },
       packaged: app.isPackaged,
+      platform: platform.name,
+      localServer: platform.localServer,
       pairing,
       sshMultiplexing: platform.sshMultiplexing,
     }),
@@ -144,13 +167,20 @@ async function openWindow() {
       if (!smoke) window.flashFrame(on);
     },
     badge: (count) => !smoke && app.setBadgeCount(count),
-    linux: process.platform === "linux",
-    ...(app.isPackaged && { icon }),
+    linux: platform.name === "linux",
+    localServer: platform.localServer,
+    ...(app.isPackaged && platform.localServer && { icon }),
     log,
   });
   app.on("will-quit", installPages(ipcMain, window, registry.server, registry.machines));
   installServerBridge(ipcMain, window, registry.server, install && (() => setup.localInstall()));
   installSetupBridge(ipcMain, window, setup);
+  if (platform.name === "windows")
+    installMicrophoneBridge(
+      ipcMain,
+      window,
+      () => systemPreferences.getMediaAccessStatus("microphone") === "denied",
+    );
   if (pairing) installPairingBridge(ipcMain, window, log);
   installMachinesBridge(ipcMain, window, registry.machines);
   installPromptsBridge(ipcMain, window, prompts, (address) => shell.openExternal(address));
@@ -160,6 +190,7 @@ async function openWindow() {
     const project = app.commandLine.getSwitchValue("smoke-project");
     installSmokeChecks(window, {
       project,
+      clientVersion: platform.localServer ? undefined : app.getVersion(),
       label: basename(dataDir),
       fail,
       pass: () => app.exit(0),

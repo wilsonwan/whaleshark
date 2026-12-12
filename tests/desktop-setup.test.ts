@@ -394,6 +394,29 @@ test("lingering is attempted once without a terminal", async () => {
   expect(f.fileText("login")).toBe(`--no-ask-password enable-linger ${process.getuid!()}\n`);
 });
 
+test("a client can probe its remote release without any local setup target", async () => {
+  writeFileSync(join(f.root, "server-release.json"), JSON.stringify(f.release));
+  const registry = new MachineRegistry({ store: new MachineStore(f.root), ...f.links });
+  try {
+    const setup = new Setup({
+      registry,
+      home: f.home,
+      env: f.env,
+      commands: f.links.commands,
+      release: carriedRelease(true, f.root, version),
+    });
+    for (const action of ["install", "probe", "rollback", "update", "enableLinger"])
+      expect(await setup.invoke(action, "local")).toMatchObject({ ok: false });
+    expect(await setup.localInstall()).toMatchObject({ ok: false });
+    expect(await setup.invoke("probe", entry.id)).toMatchObject({
+      ok: true,
+      report: { version, size: f.release.files["linux-x64"].size },
+    });
+  } finally {
+    registry.close();
+  }
+});
+
 test("the packaged release must match both app and carried bundle, including build metadata", () => {
   const path = join(f.root, "server-release.json");
   const read = () => carriedRelease(true, f.root, version, { version });

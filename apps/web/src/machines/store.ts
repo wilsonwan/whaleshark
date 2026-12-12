@@ -2,6 +2,7 @@ import { forgetMachineDrafts } from "../composer/drafts";
 import type { DesktopMachines, MachineSummary } from "./interface";
 
 export interface MachinesState {
+  loaded?: boolean;
   machines: readonly MachineSummary[];
   storeProblem: string | null;
 }
@@ -40,10 +41,10 @@ export function createMachinesStore(desktop: DesktopMachines): MachinesStore {
       let newerListSeen = false;
       const stopChanges = desktop.onChange((machines) => {
         newerListSeen = true;
-        set({ machines });
+        set({ machines, loaded: true });
       });
       void desktop.list().then((machines) => {
-        if (!stopped && !newerListSeen) set({ machines });
+        if (!stopped && !newerListSeen) set({ machines, loaded: true });
       });
       void desktop.storeProblem().then((storeProblem) => {
         if (!stopped) set({ storeProblem });
