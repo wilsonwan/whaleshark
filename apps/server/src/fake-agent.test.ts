@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent, AdapterSession } from "./adapter.ts";
-import { fakeAdapter } from "./fake-agent.ts";
-import { MemoryProcesses } from "./test-sessions.ts";
+import { fakeAdapter, fakeAdapterWith } from "./fake-agent.ts";
+import { MemoryProcesses, TestClock } from "./test-sessions.ts";
 
 let folder: string;
 let session: AdapterSession | undefined;
@@ -19,8 +19,11 @@ afterEach(async () => {
   rmSync(folder, { recursive: true, force: true });
 });
 
-async function open(report: (event: AdapterEvent) => void): Promise<AdapterSession> {
-  session = await fakeAdapter.open({
+async function open(
+  report: (event: AdapterEvent) => void,
+  adapter = fakeAdapter,
+): Promise<AdapterSession> {
+  session = await adapter.open({
     sessionId: "session-1",
     folder,
     mode: "full-access",
@@ -45,6 +48,19 @@ function waitFor(events: AdapterEvent[], match: (event: AdapterEvent) => boolean
 }
 
 const turnEnded = (event: AdapterEvent) => event.type === "turn-ended";
+
+test("three quick progress reports give one running change and the newest counts at the end", async () => {
+  const clock = new TestClock();
+  const events: AdapterEvent[] = [];
+  const adapter = await open((event) => events.push(event), fakeAdapterWith({ clock }));
+  await adapter.startTurn("own-subagent", []);
+  await vi.waitFor(() => expect(events.some(turnEnded)).toBe(true), { timeout: 10_000 });
+  clock.advance(2000);
+  expect(events.filter((event) => event.type === "item-changed")).toMatchObject([
+    { content: { status: "running", progress: { tokens: 1 } } },
+    { content: { status: "done", progress: { tokens: 3 } } },
+  ]);
+});
 
 describe("the fake agent's steering", () => {
   test("it takes a message at the end of the turn, and replies before it ends", async () => {

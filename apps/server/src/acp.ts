@@ -124,6 +124,8 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
       limits: false,
       limitStop: false,
       spendReset: false,
+      subagents: false,
+      stopSubagent: false,
       steer: false,
       commands: false,
       images: false,

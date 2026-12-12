@@ -12,6 +12,7 @@ import {
   maxQuestions,
   questionAnswerSchema,
   requestIdSchema,
+  itemIdSchema,
   timelineItemSchema,
   maxChoiceIdLength,
 } from "./timeline.ts";
@@ -194,6 +195,12 @@ export const sessionsStopParamsSchema = z.object({
 });
 
 export const sessionsStopResultSchema = z.object({});
+
+export const sessionsStopSubagentParamsSchema = z.object({
+  session: entityIdSchema,
+  item: itemIdSchema,
+});
+export const sessionsStopSubagentResultSchema = z.object({});
 
 export const timelineFetchParamsSchema = z.object({
   /** The session's id. */
