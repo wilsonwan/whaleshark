@@ -15,7 +15,9 @@ export function piError(value: unknown, fallback = "Pi did not start the turn.")
 }
 
 type BlockKind = "text" | "thinking";
-type Output = Pick<AdapterOpenOptions, "report" | "log" | "drop">;
+type Output = Pick<AdapterOpenOptions, "report" | "log"> & {
+  drop: (reason: string, type: string, toolName: string) => void;
+};
 interface Call {
   name: string;
   tool: Tool;
@@ -58,13 +60,18 @@ export class PiTurn {
   event(record: Fields): boolean {
     switch (record.type) {
       case "message_start":
-        return fields(record.message) && typeof record.message.role === "string";
+        if (!fields(record.message) || typeof record.message.role !== "string") return false;
+        if (record.message.role === "assistant" && this.#blocks.size) {
+          this.#blocks.clear();
+          this.#message++;
+        }
+        return true;
       case "message_update":
         return fields(record.assistantMessageEvent) && this.#update(record.assistantMessageEvent);
       case "message_end":
         return fields(record.message) && this.#finish(record.message);
       case "tool_execution_start":
-        return this.#start(record.toolCallId, record.toolName, record.args);
+        return this.#start("tool_execution_start", record.toolCallId, record.toolName, record.args);
       case "tool_execution_update":
       case "tool_execution_end":
         return this.#execution(record);
@@ -105,7 +112,10 @@ export class PiTurn {
       case "toolcall_delta":
         return typeof delta === "string";
       case "toolcall_end":
-        return fields(toolCall) && this.#start(toolCall.id, toolCall.name, toolCall.arguments);
+        return (
+          fields(toolCall) &&
+          this.#start("message_update", toolCall.id, toolCall.name, toolCall.arguments)
+        );
       case "thinking_start":
       case "text_start":
         return true;
@@ -154,27 +164,43 @@ export class PiTurn {
       )
     )
       return false;
+    if (message.errorMessage !== undefined && typeof message.errorMessage !== "string")
+      return false;
+    const blocks: { index: number; kind: BlockKind; text: string }[] = [];
+    let size = this.#blocks.size;
+    for (const [index, block] of (message.content as unknown[]).entries()) {
+      if (!fields(block)) return false;
+      const kind = block.type;
+      if (kind === "toolCall") {
+        if (
+          typeof block.id !== "string" ||
+          !block.id ||
+          typeof block.name !== "string" ||
+          !block.name ||
+          !fields(block.arguments) ||
+          this.#blocks.has(index)
+        )
+          return false;
+        continue;
+      }
+      if (kind !== "text" && kind !== "thinking") return false;
+      const text = block[kind];
+      const previous = this.#blocks.get(index);
+      if (typeof text !== "string" || (previous && previous !== kind)) return false;
+      if (!previous && ++size > 1000) return false;
+      blocks.push({ index, kind, text });
+    }
     this.#assistantError =
       message.stopReason === "error"
         ? piError(message.errorMessage, "Pi could not finish the turn.")
         : undefined;
-    let valid = true;
-    for (const [index, block] of (message.content as unknown[]).entries()) {
-      if (fields(block)) {
-        if (block.type === "toolCall") continue;
-        if (block.type === "text" || block.type === "thinking") {
-          const text = block[block.type];
-          if (typeof text === "string" && this.#block(index, block.type, text, "finish")) continue;
-        }
-      }
-      valid = false;
-    }
+    for (const { index, kind, text } of blocks) this.#block(index, kind, text, "finish");
     this.#blocks.clear();
     this.#message++;
-    return valid;
+    return true;
   }
 
-  #start(id: unknown, name: unknown, args: unknown): boolean {
+  #start(type: string, id: unknown, name: unknown, args: unknown): boolean {
     if (
       typeof id !== "string" ||
       !id ||
@@ -186,14 +212,14 @@ export class PiTurn {
       return false;
     if (this.#calls.has(id)) return this.#calls.get(id)?.name === cutString(name);
     if (this.#calls.size >= 1000) {
-      this.#output.drop("a Pi tool call past the first 1,000");
+      this.#output.drop("a Pi tool call past the first 1,000", type, name);
       return true;
     }
     const tool = piTool(name, args, this.#output.log);
     if (!tool) return false;
     const bytes = jsonBytes(tool);
     if (this.#bytes + bytes > 16 * 1024 * 1024) {
-      this.#output.drop("a Pi tool call beyond 16 MiB of running tools");
+      this.#output.drop("a Pi tool call beyond 16 MiB of running tools", type, name);
       return true;
     }
     this.#calls.set(id, { name: tool.kind === "other" ? tool.name : name, tool, bytes });
@@ -229,7 +255,7 @@ export class PiTurn {
       key,
       content: {
         kind: "tool",
-        tool: finishedTool(call.tool, result, text),
+        tool: finishedTool(call.name, call.tool, result, text),
         duration: null,
         status: record.isError ? "failed" : "done",
       },

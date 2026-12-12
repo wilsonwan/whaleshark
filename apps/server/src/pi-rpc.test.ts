@@ -32,7 +32,12 @@ test("responses match by id and command, invalid replies leave the right command
   });
   const answered: number[] = [];
   for (const n of [1, 2]) rpc.send("get_state", () => answered.push(n));
-  const response = { type: "response", command: "get_state", success: true, data: {} };
+  const response = {
+    type: "response",
+    command: "get_state",
+    success: true,
+    data: { sessionId: "s" },
+  };
   expect(rpc.receive({ ...response, id: "3" })).toBe(false);
   expect(rpc.receive({ ...response, id: "1", command: "abort" })).toBe(false);
   expect(rpc.receive({ ...response, id: "1", data: null })).toBe(false);
@@ -53,19 +58,21 @@ test("the seventeenth pending command closes the queue exactly once", () => {
   expect(clock.pending).toBe(0);
 });
 
-test("only control commands time out after 30 seconds", () => {
-  const clock = new TestClock();
-  let failures = 0;
-  const rpc = new PiRpc(new PassThrough(), clock, () => failures++);
-  rpc.send("prompt", () => {}, "text");
-  rpc.send("abort", () => {});
-  clock.advance(31000);
-  rpc.send("clear_queue", () => {});
-  clock.advance(29999);
-  expect(failures).toBe(0);
-  clock.advance(1);
-  expect(failures).toBe(1);
-});
+test.each(["prompt", "get_state", "clear_queue"] as const)(
+  "%s times out after 30 seconds, abort waits for the server",
+  (command) => {
+    const clock = new TestClock();
+    let failures = 0;
+    const rpc = new PiRpc(new PassThrough(), clock, () => failures++);
+    rpc.send("abort", () => {});
+    clock.advance(31000);
+    rpc.send(command, () => {});
+    clock.advance(29999);
+    expect(failures).toBe(0);
+    clock.advance(1);
+    expect(failures).toBe(1);
+  },
+);
 
 test("input waits for drain and preserves record order", async () => {
   const writes: string[] = [];
@@ -103,4 +110,41 @@ test("an extension cannot build an unbounded backlog while Pi ignores its input"
   rpc.cancel("excess");
   expect(failures).toBe(1);
   sink.destroy();
+});
+
+test("a complete JSON value without LF is not a record at EOF", () => {
+  const lines: string[] = [];
+  const reader = new PiLines(
+    (line) => lines.push(line),
+    () => {
+      throw Error();
+    },
+  );
+  reader.push('{}\n{"type":"agent_settled","aborted":false}');
+  reader.end();
+  expect(lines).toEqual(["{}"]);
+});
+
+test("a cancellation blocked on input has a deadline even after a previous turn ended", () => {
+  const clock = new TestClock();
+  const sink = new Writable({ highWaterMark: 1, write() {} });
+  let failed = 0;
+  const rpc = new PiRpc(sink, clock, () => failed++);
+  rpc.cancel("a");
+  rpc.finishTurn();
+  clock.advance(30000);
+  expect(failed).toBe(0);
+  rpc.cancel("b");
+  clock.advance(30000);
+  expect(failed).toBe(1);
+  sink.destroy();
+});
+
+test("a closed input cannot silently swallow a cancellation", () => {
+  const sink = new PassThrough();
+  sink.end();
+  let failed = 0;
+  const rpc = new PiRpc(sink, new TestClock(), () => failed++);
+  rpc.cancel("a");
+  expect(failed).toBe(1);
 });

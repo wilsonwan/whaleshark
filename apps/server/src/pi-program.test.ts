@@ -1,7 +1,7 @@
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { piAdapter } from "./pi.ts";
 import { installedPi, piArguments, piVersion } from "./pi-program.ts";
 import { TestClock } from "./test-sessions.ts";
@@ -168,3 +168,54 @@ test("opening has ten seconds to check the version and gives instructions for re
     message: expect.stringContaining("send the message again"),
   });
 });
+
+test("an option cannot be passed as a provider", async () => {
+  writeFileSync(settings, JSON.stringify({ defaultProvider: "--credentials" }));
+  expect((await check()).state).toBe("ready");
+});
+
+test("an option cannot be passed as a session id", () => {
+  expect(() => piArguments({ env: { HOME: home }, trusted: true, reference: "-x" })).toThrow(
+    /session/i,
+  );
+});
+
+test("the first kill at the EOF deadline targets the entire Pi group", async () => {
+  let pid = 0;
+  let end!: () => void;
+  const ended = new Promise<void>((resolve) => {
+    end = resolve;
+  });
+  const session = await piAdapter(() => piStandIn()).open({
+    folder: home,
+    sessionId: "test",
+    trusted: true,
+    mode: "full-access",
+    model: null,
+    thinkingLevel: null,
+    reference: undefined,
+    env: { HOME: home },
+    processes: {
+      add: (id) => {
+        pid = id;
+      },
+      remove: () => {},
+    },
+    report: (event) => {
+      if (event.type === "turn-ended") end();
+    },
+    rawLog: () => {},
+    log: () => {},
+    drop: () => {},
+  });
+  const kill = vi.spyOn(process, "kill");
+  try {
+    await session.startTurn("stubborn", []);
+    await withTimeout(ended, 5000, "Pi to settle");
+    await session.close();
+    expect(kill.mock.calls.find(([target]) => Math.abs(target) === pid)).toEqual([-pid, "SIGKILL"]);
+  } finally {
+    kill.mockRestore();
+    await session.close();
+  }
+}, 12000);

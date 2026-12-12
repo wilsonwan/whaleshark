@@ -50,8 +50,36 @@ export class PiLines {
   }
 
   end() {
-    this.#splitter.end();
     if (this.#skipping) this.#overflow(this.#length);
+  }
+}
+
+function texts(value: unknown) {
+  return Array.isArray(value) && value.every((entry) => typeof entry === "string");
+}
+
+function validReply(command: Command, record: Fields) {
+  const { success, data, error } = record;
+  if (success === false) return typeof error === "string";
+  if (success !== true || error !== undefined) return false;
+  switch (command) {
+    case "abort":
+      return data === undefined;
+    case "get_state":
+      return (
+        fields(data) &&
+        typeof data.sessionId === "string" &&
+        (data.isStreaming === undefined || typeof data.isStreaming === "boolean") &&
+        (data.isCompacting === undefined || typeof data.isCompacting === "boolean")
+      );
+    case "clear_queue":
+      return fields(data) && texts(data.steering) && texts(data.followUp);
+    case "prompt":
+      return (
+        fields(data) &&
+        typeof data.disposition === "string" &&
+        ["started", "handled", "queued"].includes(data.disposition)
+      );
   }
 }
 
@@ -70,6 +98,7 @@ export class PiRpc {
   #next = 0;
   #queue: string[] = [];
   #blocked = false;
+  #drainTimer?: unknown;
   #closed = false;
 
   constructor(input: Writable, clock: SessionClock, failed: () => void) {
@@ -80,13 +109,16 @@ export class PiRpc {
 
   send(type: Command, reply: (record: Fields) => void, message?: string) {
     if (this.#closed) return;
-    if (this.#pending.size >= 16) return this.#fail();
+    if (this.#pending.size >= 16) {
+      this.#fail();
+      return;
+    }
     const id = String(++this.#next);
     const pending: Pending = { type, reply };
-    if (type !== "prompt" && type !== "abort")
-      pending.timer = this.#clock.setTimeout(() => this.#fail(), 30000);
+    if (type !== "abort") pending.timer = this.#clock.setTimeout(() => this.#fail(), 30000);
     this.#pending.set(id, pending);
     this.#write({ id, type, message });
+    return id;
   }
 
   cancel(id: string) {
@@ -101,10 +133,15 @@ export class PiRpc {
   }
 
   #flush() {
+    if (this.#blocked && this.#drainTimer === undefined)
+      this.#drainTimer = this.#clock.setTimeout(() => this.#fail(), 30000);
     while (!this.#blocked && this.#queue.length) {
+      if (!this.#input.writable) return this.#fail();
       if (!this.#input.write(this.#queue.shift()!)) {
         this.#blocked = true;
+        this.#drainTimer = this.#clock.setTimeout(() => this.#fail(), 30000);
         this.#input.once("drain", () => {
+          this.#clearDrainTimer();
           this.#blocked = false;
           this.#flush();
         });
@@ -112,24 +149,25 @@ export class PiRpc {
     }
   }
 
+  #clearDrainTimer() {
+    if (this.#drainTimer !== undefined) this.#clock.clearTimeout(this.#drainTimer);
+    this.#drainTimer = undefined;
+  }
+
   receive(record: Fields): boolean {
-    const { id, command, success, data } = record;
-    if (typeof id !== "string" || typeof success !== "boolean") return false;
+    const { id, command } = record;
+    if (typeof id !== "string") return false;
     const pending = this.#pending.get(id);
-    if (!pending || command !== pending.type) return false;
-    if (
-      success &&
-      command === "prompt" &&
-      (!fields(data) ||
-        typeof data.disposition !== "string" ||
-        !["started", "handled", "queued"].includes(data.disposition))
-    )
-      return false;
-    if (success && command === "get_state" && !fields(data)) return false;
-    this.#pending.delete(id);
-    if (pending.timer !== undefined) this.#clock.clearTimeout(pending.timer);
+    if (!pending || command !== pending.type || !validReply(pending.type, record)) return false;
+    this.discard(id);
     pending.reply(record);
     return true;
+  }
+
+  discard(id: string) {
+    const pending = this.#pending.get(id);
+    this.#pending.delete(id);
+    if (pending?.timer !== undefined) this.#clock.clearTimeout(pending.timer);
   }
 
   #fail() {
@@ -139,9 +177,12 @@ export class PiRpc {
 
   close() {
     this.#closed = true;
-    for (const { timer } of this.#pending.values())
-      if (timer !== undefined) this.#clock.clearTimeout(timer);
-    this.#pending.clear();
+    this.finishTurn();
+  }
+
+  finishTurn() {
+    this.#clearDrainTimer();
+    for (const id of this.#pending.keys()) this.discard(id);
     this.#queue = [];
   }
 }

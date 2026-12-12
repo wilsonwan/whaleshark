@@ -100,6 +100,23 @@ async function play(script: string, args: string[], history: number) {
       setInterval(() => {}, 60000);
       message("ready");
       break;
+    case "missing-end":
+      send("message_start", { message: { role: "assistant" } });
+      update("text_delta", { delta: "first" });
+      send("message_end", {
+        message: {
+          role: "assistant",
+          stopReason: "stop",
+          content: [{ type: "text", text: "hidden" }, null],
+        },
+      });
+      message("second");
+      break;
+    case "unfinished":
+      process.stdout.write(JSON.stringify({ type: "agent_settled", aborted: false }));
+      process.exitCode = 1;
+      return;
+    case "fast-exit":
     case "idle-crash":
     case "exit":
       if (script === "idle-crash") process.exitCode = 1;
@@ -209,6 +226,7 @@ export async function runStandIn([version, auth, ...args]: string[]) {
   let referenced = false;
   async function run() {
     pending = false;
+    send("agent_start");
     if (["slow", "deaf", "queued-abort", "Write"].includes(script)) {
       cleared = false;
       update("text_delta", { delta: "working" });
@@ -244,7 +262,7 @@ export async function runStandIn([version, auth, ...args]: string[]) {
           referenced = true;
         } else {
           respond({ disposition: "started" });
-          if (referenced) await run();
+          if (referenced || script === "fast-exit") await run();
           else pending = true;
         }
         break;
@@ -274,7 +292,8 @@ export async function runStandIn([version, auth, ...args]: string[]) {
       const lines = (rest + String(chunk)).split("\n");
       rest = lines.pop()!;
       for (const line of lines) await handle(JSON.parse(line) as RecordData);
-      if (!pending && (script === "exit" || script === "crash" || script === "idle-crash")) return;
+      if (!pending && ["exit", "crash", "idle-crash", "fast-exit", "unfinished"].includes(script))
+        return;
     }
   } finally {
     clearInterval(tick);

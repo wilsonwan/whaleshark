@@ -91,7 +91,7 @@ export function resultText(result: Fields): string | undefined {
   return parts.join("\n");
 }
 
-export function finishedTool(tool: Tool, result: Fields, output: string): Tool {
+export function finishedTool(name: string, tool: Tool, result: Fields, output: string): Tool {
   if (tool.kind === "command") {
     const code = fields(result.structuredContent) ? result.structuredContent.exit_code : undefined;
     return {
@@ -101,7 +101,12 @@ export function finishedTool(tool: Tool, result: Fields, output: string): Tool {
     };
   }
   if ("output" in tool) return { ...tool, output };
-  if (tool.kind === "edit" && fields(result.details) && result.details.created === true)
+  if (
+    name === "write" &&
+    tool.kind === "edit" &&
+    fields(result.details) &&
+    result.details.created === true
+  )
     return { ...tool, changes: tool.changes.map((change) => ({ ...change, change: "added" })) };
   return tool;
 }

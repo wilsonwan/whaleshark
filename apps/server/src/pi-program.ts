@@ -83,8 +83,22 @@ export function piArguments({
         setting(env, "sessionDir") ||
         join(piFolder(env), "sessions"),
     );
-  if (reference !== undefined) args.push("--session", reference);
+  if (reference !== undefined) {
+    if (!validSessionId(reference)) throw new Error("Pi cannot resume this session id.");
+    args.push("--session", reference);
+  }
   return args;
+}
+
+export function validSessionId(id: unknown): id is string {
+  return (
+    typeof id === "string" &&
+    id.length > 0 &&
+    id.length <= 2048 &&
+    !id.startsWith("-") &&
+    !/\p{Cc}/u.test(id) &&
+    Array.from(id).length <= 1024
+  );
 }
 
 type Available = { state: "ready"; version: string; program: PiProgram };
@@ -135,7 +149,8 @@ export async function checkPi(
   if (checked.state !== "ready") return checked;
   const { version, program: pi } = checked;
   const provider = setting(env, "defaultProvider");
-  if (!provider || !/^[a-zA-Z0-9_.-]{1,64}$/.test(provider)) return { state: "ready", version };
+  if (!provider || provider.startsWith("-") || !/^[a-zA-Z0-9_.-]{1,64}$/.test(provider))
+    return { state: "ready", version };
   const result = await readExitCode({
     command: pi.command,
     args: [...pi.args, "auth", "check", "--provider", provider],

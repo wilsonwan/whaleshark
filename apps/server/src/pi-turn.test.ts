@@ -93,10 +93,15 @@ test("only complete calls start tools, partial results append until a final resu
   expect(events).toMatchObject([
     {
       type: "item-added",
+      key: "2/tool/x",
       content: { status: "running", tool: { kind: "other", name: "custom", input: '{"id":42}' } },
     },
-    { type: "text-appended", text: "partial" },
-    { type: "item-changed", content: { status: "failed", tool: { output: "result\n[image]" } } },
+    { type: "text-appended", key: "2/tool/x", text: "partial" },
+    {
+      type: "item-changed",
+      key: "2/tool/x",
+      content: { status: "failed", tool: { output: "result\n[image]" } },
+    },
   ]);
 });
 
@@ -149,6 +154,7 @@ test("execution starts work without a toolcall and maps built-in argument names"
         { path: "x", change: "modified" },
       ],
     },
+    { created: true },
   );
 });
 
@@ -241,6 +247,20 @@ test("a running turn holds cut tool fields under 24 MiB and no streamed output",
       partialResult: { content: [{ type: "text", text }] },
     });
   }
+  for (let i = 0; i < 64; i++) {
+    const prefix =
+      Buffer.alloc(984000, String(i)).toString() +
+      "\n" +
+      "context line long enough to be a slice\n".repeat(3);
+    expect(
+      turn.event({
+        type: "tool_execution_start",
+        toolCallId: "edit" + i,
+        toolName: "edit",
+        args: { path: "notes", edits: [{ oldText: prefix + "red", newText: prefix + "blue" }] },
+      }),
+    ).toBe(true);
+  }
   gc();
   expect(process.memoryUsage().heapUsed - before).toBeLessThan(24 * 1024 * 1024);
   expect(accepted).toBe(40);
@@ -294,4 +314,36 @@ test("diff limits apply at more than 1 MiB or more than 10,000 changed lines", (
   expect(diff("a", max + "a")).toEqual([]);
   expect(diff("x\n".repeat(5000), "y\n".repeat(5001))).toEqual([]);
   expect(logs).toHaveLength(2);
+});
+
+test("an assistant start recovers a missed end without changing the previous block", () => {
+  const { turn, events, update } = fixture();
+  const start = { type: "message_start", message: { role: "assistant" } };
+  turn.event(start);
+  update("text_delta", { delta: "first" });
+  expect(turn.event({ type: "message_end", message: { role: "assistant" } })).toBe(false);
+  turn.event(start);
+  update("text_delta", { delta: "second" });
+  turn.event({
+    type: "message_end",
+    message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "second" }] },
+  });
+  expect(events).toMatchObject([
+    { type: "item-added", key: "2/0/0", content: { text: "first" } },
+    { type: "item-added", key: "2/1/0", content: { text: "second" } },
+    { type: "item-changed", key: "2/1/0", content: { text: "second", streaming: false } },
+  ]);
+});
+
+test("a malformed final block publishes nothing and preserves the provider failure", () => {
+  const { turn, events } = fixture();
+  const finish = (content: unknown[], stopReason: string) =>
+    turn.event({
+      type: "message_end",
+      message: { role: "assistant", stopReason, errorMessage: "provider", content },
+    });
+  expect(finish([], "error")).toBe(true);
+  expect(finish([{ type: "text", text: "hidden" }, null], "stop")).toBe(false);
+  expect(events).toEqual([]);
+  expect(turn.end(false)).toEqual({ outcome: "failed", error: "provider" });
 });

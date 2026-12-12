@@ -367,3 +367,30 @@ test("closing gives Pi two seconds after EOF before killing an unresponsive grou
   expect(server.stderr()).toContain("ended with signal SIGKILL");
   await waitUntilGone(-pid);
 }, 12000);
+
+test("an exit immediately after the first settlement resumes the same history", async () => {
+  const { client, session, server } = await open();
+  expect(await turn(client, session, "fast-exit")).toBe("done");
+  const pid = agentPids(server, session)[0]!;
+  await server.waitForLog(new RegExp(`process ${pid} .* ended with exit code 0`));
+  expect(await turn(client, session, "history")).toBe("done");
+  expect(known(await timeline(client, session)).at(-1)).toMatchObject({ text: "1" });
+});
+
+test("a dropped message end keeps both assistant messages on the timeline", async () => {
+  const { client, session } = await open();
+  expect(await turn(client, session, "missing-end")).toBe("done");
+  expect(known(await timeline(client, session)).slice(1)).toMatchObject([
+    { text: "first", streaming: false },
+    { text: "second", streaming: false },
+  ]);
+});
+
+test("a settlement without a newline cannot hide an exit failure", async () => {
+  const { client, session } = await open();
+  expect(await turn(client, session, "unfinished")).toBe("error");
+  expect(known(await timeline(client, session)).at(-1)).toMatchObject({
+    outcome: "failed",
+    error: expect.stringContaining("exit code 1"),
+  });
+});

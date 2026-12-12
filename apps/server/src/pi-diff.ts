@@ -4,6 +4,10 @@ const maxBytes = 1024 * 1024;
 const maxChanges = 10000;
 const context = 3;
 
+function diffLine(kind: DiffLine["kind"], text: string): DiffLine {
+  return { kind, text: Buffer.from(text, "utf16le").toString("utf16le") };
+}
+
 function lines(text: string): string[] {
   if (!text) return [];
   return text.replace(/\r?\n$/, "").split(/\r?\n/);
@@ -27,17 +31,17 @@ export function piHunks(before: string, after: string, log: (line: string) => vo
     if (!hunk || unchanged > 2 * context) {
       if (hunk)
         for (const line of old.slice(left - unchanged, left - unchanged + context))
-          hunk.lines.push({ kind: "context", text: line });
+          hunk.lines.push(diffLine("context", line));
       const length = Math.min(context, unchanged);
       hunk = { oldStart: left - length + 1, newStart: right - length + 1, lines: [] };
       hunks.push(hunk);
       unchanged = length;
     }
     for (let i = unchanged; i > 0; i--) {
-      hunk.lines.push({ kind: "context", text: old[left - i]! });
+      hunk.lines.push(diffLine("context", old[left - i]!));
     }
     unchanged = 0;
-    hunk.lines.push({ kind, text });
+    hunk.lines.push(diffLine(kind, text));
     count++;
   }
 
@@ -81,6 +85,6 @@ export function piHunks(before: string, after: string, log: (line: string) => vo
     }
   }
   if (hunk)
-    for (const text of old.slice(left, left + context)) hunk.lines.push({ kind: "context", text });
+    for (const text of old.slice(left, left + context)) hunk.lines.push(diffLine("context", text));
   return hunks;
 }

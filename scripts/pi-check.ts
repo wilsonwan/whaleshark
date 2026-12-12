@@ -98,11 +98,15 @@ function says(items: TimelineItem[], word: string) {
 }
 
 export function resumed(before: TimelineItem[], after: TimelineItem[]) {
+  const added = after.slice(before.length);
+  const earlier = new Set(before.filter((item) => item.kind === "agent").map((item) => item.text));
   return (
     before.every((item, i) => after[i]?.id === item.id && after[i]?.seq === item.seq) &&
     new Set(after.map((item) => item.id)).size === after.length &&
-    after.slice(before.length).filter((item) => item.kind === "user").length === 1 &&
-    says(after.slice(before.length), "blue")
+    added[0]?.kind === "user" &&
+    added.filter((item) => item.kind === "user").length === 1 &&
+    !added.some((item) => item.kind === "agent" && earlier.has(item.text)) &&
+    says(added, "blue")
   );
 }
 
@@ -202,7 +206,7 @@ export async function exercisePi(root: string, connect: () => Promise<Connection
   await run.stop();
   await run.check(
     "edit",
-    "Use the edit tool to change the first word of notes.txt to blue. Reply with one word.",
+    "Use the edit tool to change the first word of notes.txt to blue. Reply with the single word done.",
     (items) =>
       items.some(
         (item) =>

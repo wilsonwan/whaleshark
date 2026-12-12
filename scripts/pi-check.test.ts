@@ -1,3 +1,6 @@
+import { PassThrough } from "node:stream";
+import { PiConversation } from "../apps/server/src/pi-conversation.ts";
+import { TestClock } from "../apps/server/src/test-sessions.ts";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
@@ -97,5 +100,57 @@ test("resume fails on missing or repeated history and a missing word", () => {
   expect(resumed([before], [before, user, answer])).toBe(true);
   expect(resumed([before], [user, answer])).toBe(false);
   expect(resumed([before], [before, user, before, answer])).toBe(false);
+  expect(
+    resumed([before], [before, user, { ...before, id: "fresh", seq: 3 }, { ...answer, seq: 4 }]),
+  ).toBe(false);
   expect(resumed([before], [before, user, { ...answer, text: "red" }])).toBe(false);
+});
+
+test("the history report names a tool beyond the turn limit", () => {
+  const lines: string[] = [];
+  const output: string[] = [];
+  const pi = new PiConversation(
+    {
+      reference: undefined,
+      rawLog: (line) => lines.push("time session " + line),
+      report: () => {},
+      drop: () => {},
+      log: () => {},
+    },
+    new PassThrough(),
+    new TestClock(),
+    () => {},
+  );
+  pi.start("test");
+  pi.line(
+    JSON.stringify({
+      type: "response",
+      command: "get_state",
+      success: true,
+      id: "1",
+      data: { sessionId: "ref" },
+    }),
+  );
+  pi.line(
+    JSON.stringify({
+      type: "response",
+      command: "prompt",
+      success: true,
+      id: "2",
+      data: { disposition: "started" },
+    }),
+  );
+  for (let i = 0; i <= 1000; i++)
+    pi.line(
+      JSON.stringify({
+        type: "tool_execution_start",
+        toolName: "read",
+        toolCallId: String(i),
+        args: { path: "file" },
+      }),
+    );
+  pi.close();
+  piHistory([lines.join("\n")], (line) => output.push(line));
+  expect(output).toContain('Dropped record "tool_execution_start" × 1');
+  expect(output).toContain('Dropped tool "read" × 1');
 });
