@@ -87,3 +87,31 @@ test("a damaged server in the extraction fails the package check", ({ onTestFini
   writeFileSync(join(folder, entry), "tampered");
   expect(() => checkExtractedServer(folder)).toThrow(/main.js.*SHA-256/);
 });
+
+import { checkRelease } from "./package-check.ts";
+import { writeServerRelease } from "./server-release.ts";
+
+test("the extracted list is optional locally and matches this build's x64 archive", ({
+  onTestFinished,
+}) => {
+  const dir = mkdtempSync(join(tmpdir(), "ws-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const check = () => checkRelease(dir, "1.0.0+abc", dir, true);
+  checkRelease(dir, "1.0.0+abc", dir, false);
+  expect(check).toThrow();
+  for (const arch of ["x64", "arm64"])
+    writeFileSync(join(dir, `whaleshark-server-1.0.0+abc-linux-${arch}.tar.gz`), arch);
+  const { path, release } = writeServerRelease([dir]);
+  check();
+  expect(() => checkRelease(dir, "1.0.0", dir, true)).toThrow(/version/);
+  for (const change of [{ size: 4 }, { sha256: "a".repeat(64) }, { name: "bad" }]) {
+    writeFileSync(
+      path,
+      JSON.stringify({
+        ...release,
+        files: { ...release.files, "linux-x64": { ...release.files["linux-x64"], ...change } },
+      }),
+    );
+    expect(check).toThrow();
+  }
+});
