@@ -607,7 +607,7 @@ describe("migration 9", () => {
     backup.close();
 
     const migrated = new DatabaseSync(dbPath, { readOnly: true });
-    expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(12);
+    expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(13);
     expect(
       migrated.prepare(`SELECT ${columns.join(", ")} FROM projects ORDER BY id`).all(),
     ).toEqual(rows);

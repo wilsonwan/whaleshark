@@ -1,0 +1,722 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { FakeSocket } from "../fake-socket";
+import {
+  ServerConnection,
+  connectionNumbers,
+  sshBackoff,
+  type ServerEvent,
+} from "../server-connection";
+import type { ConnectionState } from "../server-state";
+import type { MachineEntry } from "./entry";
+import { MachineRegistry, saveFailedMessage } from "./machines";
+import { MachineStore, storeFileName } from "./store";
+import { temporaryFolder } from "./test-support";
+
+const settle = () => vi.advanceTimersByTimeAsync(0);
+const onlinePollMs = 100;
+
+let folder: string;
+let removeFolder: () => Promise<void>;
+beforeEach(async () => {
+  vi.useFakeTimers();
+  ({ path: folder, remove: removeFolder } = await temporaryFolder());
+});
+afterEach(async () => {
+  vi.useRealTimers();
+  await removeFolder();
+});
+
+const id = (index: number) => index.toString(16).padStart(12, "0");
+const machine = (index: number, extra: Partial<MachineEntry> = {}): MachineEntry => ({
+  id: id(index),
+  name: `Machine ${index}`,
+  host: `host${index}.example.test`,
+  connectAtStart: true,
+  ...extra,
+});
+
+class FailingStore extends MachineStore {
+  fail = false;
+  override write(data: Parameters<MachineStore["write"]>[0]): void {
+    if (this.fail) throw new Error("disk full");
+    super.write(data);
+  }
+}
+
+interface Options {
+  entries?: MachineEntry[];
+  chosen?: string;
+  raw?: string;
+}
+
+function setup(options: Options = {}) {
+  if (options.raw !== undefined) writeFileSync(join(folder, storeFileName), options.raw);
+  else if (options.entries) {
+    new MachineStore(folder).write({ machines: options.entries, chosen: options.chosen });
+  }
+  const store = new FailingStore(folder);
+  const sockets = new Map<string, FakeSocket[]>();
+  const nextConnection = connectionNumbers();
+  const connection = (machineId: string, socket: string, ssh: boolean) =>
+    new ServerConnection({
+      socket,
+      machine: machineId,
+      backoff: ssh ? sshBackoff : undefined,
+      app: { name: "whaleshark-desktop", version: "0.0.0" },
+      random: () => 0,
+      nextConnection,
+      openCarrier: (events) => {
+        const fake = new FakeSocket(events);
+        sockets.set(machineId, [...(sockets.get(machineId) ?? []), fake]);
+        return { write: (bytes) => fake.write(bytes), close: () => void (fake.closed = true) };
+      },
+    });
+  const gate = { refresh: vi.fn(async () => ({ ok: true as const })) };
+  const entriesSeen: MachineEntry[] = [];
+  let online = true;
+  const registry = new MachineRegistry({
+    local: connection("local", "~/.whaleshark/server.sock", false),
+    store,
+    gate,
+    connect: ({ id: machineId, socket, entry }) => {
+      entriesSeen.push(entry());
+      return connection(machineId, socket, true);
+    },
+    describe: async (entry) => ({ user: "u", hostname: entry.host, port: 22 }),
+    online: () => online,
+    pollMs: onlinePollMs,
+  });
+  const pageStates: ConnectionState[] = [];
+  const pageEvents: ServerEvent[] = [];
+  registry.server.attachPage({
+    state: (state) => pageStates.push(state),
+    event: (event) => pageEvents.push(event),
+  });
+  registry.start();
+  const last = (machineId: string) => sockets.get(machineId)!.at(-1)!;
+  const count = (machineId: string) => sockets.get(machineId)?.length ?? 0;
+  const changes: number[] = [];
+  registry.machines.onChange((list) => changes.push(list.length));
+  return {
+    registry,
+    machines: registry.machines,
+    server: registry.server,
+    store,
+    gate,
+    sockets,
+    last,
+    count,
+    pageStates,
+    pageEvents,
+    changes,
+    entriesSeen,
+    setOnline: (value: boolean) => (online = value),
+    saved: () =>
+      JSON.parse(
+        new MachineStore(folder).path &&
+          require("node:fs").readFileSync(new MachineStore(folder).path, "utf8"),
+      ),
+  };
+}
+
+const directoryChanged = {
+  type: "event",
+  name: "directory.changed",
+  data: { epoch: "e", previous: 0, seq: 1, entities: [] },
+} as const;
+
+async function connected(t: ReturnType<typeof setup>, machineId: string) {
+  t.last(machineId).hello();
+  await settle();
+}
+
+describe("the list", () => {
+  test("holds this computer first, then the entries in saved order, each with its state", () => {
+    const t = setup({
+      entries: [machine(2, { user: "u", port: 22, identityFile: "/k" }), machine(1)],
+    });
+    const list = t.machines.list();
+    expect(list.map((item) => [item.id, item.name, item.kind, item.active])).toEqual([
+      ["local", "This computer", "local", true],
+      [id(2), "Machine 2", "ssh", true],
+      [id(1), "Machine 1", "ssh", true],
+    ]);
+    expect(list[1]).toMatchObject({
+      host: "host2.example.test",
+      user: "u",
+      port: 22,
+      identityFile: "/k",
+      connectAtStart: true,
+      state: { state: "connecting", machine: id(2), socket: "ssh://u@host2.example.test:22" },
+    });
+    expect(list[2]).not.toHaveProperty("user");
+    expect(list[2]).not.toHaveProperty("port");
+    expect(list[2]).not.toHaveProperty("identityFile");
+    expect(list[0]).not.toHaveProperty("host");
+    expect(list[0]?.state).toMatchObject({ machine: "local" });
+  });
+
+  test("an entry that does not connect at start is not connected, and says so", () => {
+    const t = setup({ entries: [machine(1, { connectAtStart: false })] });
+    expect(t.count(id(1))).toBe(0);
+    expect(t.machines.list()[1]).toMatchObject({
+      active: false,
+      state: {
+        state: "unavailable",
+        message: "Not connected.",
+        connectedBefore: false,
+        machine: id(1),
+      },
+    });
+    expect(t.count("local")).toBe(1);
+  });
+
+  test("a bad file starts empty and reports the notice; a good one reports none", () => {
+    expect(setup({ raw: "{" }).machines.storeProblem()).toBe(
+      "The saved connections could not be read.",
+    );
+    expect(setup({ raw: "{" }).machines.list()).toHaveLength(1);
+    expect(setup({ entries: [machine(1)] }).machines.storeProblem()).toBeNull();
+  });
+});
+
+describe("the chosen machine", () => {
+  test("is this computer unless the file names a machine that is there", () => {
+    expect(setup().machines.chosen()).toBe("local");
+    expect(setup({ entries: [machine(1)], chosen: id(1) }).machines.chosen()).toBe(id(1));
+    expect(setup({ entries: [machine(1)], chosen: id(9) }).machines.chosen()).toBe("local");
+    expect(setup({ entries: [machine(1)], chosen: "local" }).machines.chosen()).toBe("local");
+  });
+
+  test("the server part speaks to it: its state and its requests", async () => {
+    const t = setup({ entries: [machine(1)], chosen: id(1) });
+    expect(t.server.state).toMatchObject({ machine: id(1), state: "connecting" });
+    await connected(t, id(1));
+    const outcome = t.server.request("ping", {}, undefined, id(1));
+    await settle();
+    t.last(id(1)).send({ type: "reply", id: t.last(id(1)).requests()[0]!.id, result: {} });
+    expect(await outcome).toMatchObject({ outcome: "result", machine: id(1) });
+    expect(t.last("local").requests()).toHaveLength(0);
+  });
+
+  test.each([
+    ["the machine chosen before", "local"],
+    ["no machine", undefined],
+  ])("a request from the page for %s is refused and sent nowhere", async (_name, machineId) => {
+    const t = setup({ entries: [machine(1)] });
+    await connected(t, "local");
+    await connected(t, id(1));
+    t.machines.choose(id(1));
+    const sent = () => [t.last("local").requests().length, t.last(id(1)).requests().length];
+    const before = sent();
+    expect(
+      await t.server.request("projects.add", { path: "/code/x" }, undefined, machineId),
+    ).toEqual({ outcome: "failure", machine: id(1), reason: "not_connected" });
+    expect(sent()).toEqual(before);
+  });
+
+  test("choosing moves the page: it gets the new state, then only the new machine's events", async () => {
+    const t = setup({ entries: [machine(1)] });
+    await connected(t, "local");
+    await connected(t, id(1));
+    t.last("local").send(directoryChanged);
+    expect(t.pageEvents.map((event) => event.machine)).toEqual(["local"]);
+    t.machines.choose(id(1));
+    expect(t.pageStates.at(-1)).toMatchObject({ state: "connected", machine: id(1) });
+    t.last("local").send({
+      ...directoryChanged,
+      data: { ...directoryChanged.data, seq: 2, previous: 1 },
+    });
+    t.last(id(1)).send(directoryChanged);
+    expect(t.pageEvents.map((event) => event.machine)).toEqual(["local", id(1)]);
+    expect(t.machines.chosen()).toBe(id(1));
+  });
+
+  test("choosing keeps every other machine's link open", async () => {
+    const t = setup({ entries: [machine(1)] });
+    await connected(t, "local");
+    await connected(t, id(1));
+    t.machines.choose(id(1));
+    t.machines.choose("local");
+    expect(t.last("local").closed).toBe(false);
+    expect(t.last(id(1)).closed).toBe(false);
+    expect(t.count("local")).toBe(1);
+    expect(t.count(id(1))).toBe(1);
+  });
+
+  test("choosing is remembered in the file, and an unknown id changes nothing", () => {
+    const t = setup({ entries: [machine(1)] });
+    t.machines.choose(id(1));
+    expect(
+      JSON.parse(require("node:fs").readFileSync(join(folder, storeFileName), "utf8")),
+    ).toEqual({
+      machines: [machine(1)],
+      "chosen-machine": id(1),
+    });
+    t.machines.choose(id(7));
+    t.machines.choose(undefined);
+    t.machines.choose({});
+    expect(t.machines.chosen()).toBe(id(1));
+  });
+
+  test("choosing a machine that is not connected connects it", () => {
+    const t = setup({ entries: [machine(1, { connectAtStart: false })] });
+    t.machines.choose(id(1));
+    expect(t.count(id(1))).toBe(1);
+    expect(t.machines.list()[1]).toMatchObject({ active: true, state: { state: "connecting" } });
+    expect(t.pageStates.at(-1)).toMatchObject({ state: "connecting", machine: id(1) });
+  });
+
+  test("choosing the machine that is chosen sends nothing", () => {
+    const t = setup({ entries: [machine(1)] });
+    const before = t.pageStates.length;
+    t.machines.choose("local");
+    expect(t.pageStates).toHaveLength(before);
+  });
+
+  test("events and acknowledgements follow the chosen machine", async () => {
+    const t = setup({ entries: [machine(1)] });
+    await connected(t, id(1));
+    t.machines.choose(id(1));
+    t.last(id(1)).send(directoryChanged);
+    expect(t.registry.server.state.machine).toBe(id(1));
+    t.server.acknowledge(1);
+    t.server.pageReset();
+  });
+});
+
+describe("saving", () => {
+  const input = { name: "Build box", host: "build.example.test", connectAtStart: true };
+
+  test("a new entry is checked, saved, connected in the background and chosen", async () => {
+    const t = setup();
+    const result = t.machines.save(input);
+    expect(result).toMatchObject({ ok: true, id: expect.stringMatching(/^[0-9a-f]{12}$/) });
+    const added = (result as { id: string }).id;
+    expect(t.count(added)).toBe(1);
+    expect(t.machines.chosen()).toBe(added);
+    expect(t.pageStates.at(-1)).toMatchObject({ machine: added, state: "connecting" });
+    expect(
+      JSON.parse(require("node:fs").readFileSync(join(folder, storeFileName), "utf8")),
+    ).toEqual({
+      machines: [{ id: added, ...input }],
+      "chosen-machine": added,
+    });
+    expect(t.machines.list().map((item) => item.name)).toEqual(["This computer", "Build box"]);
+  });
+
+  test("an entry that fails a rule is refused with its field, and nothing changes", () => {
+    const t = setup({ entries: [machine(1)] });
+    expect(t.machines.save({ ...input, host: "-bad" })).toEqual({
+      ok: false,
+      field: "host",
+      message: "A host cannot start with -.",
+    });
+    expect(t.machines.save({ ...input, name: "MACHINE 1" })).toMatchObject({ field: "name" });
+    expect(t.machines.list()).toHaveLength(2);
+    expect(t.machines.chosen()).toBe("local");
+  });
+
+  test("the 33rd entry is refused", () => {
+    const t = setup({ entries: Array.from({ length: 32 }, (_, index) => machine(index + 1)) });
+    expect(t.machines.save(input)).toEqual({
+      ok: false,
+      message: "At most 32 connections can be saved.",
+    });
+    expect(t.machines.list()).toHaveLength(33);
+  });
+
+  test("an entry the file cannot hold is not added", () => {
+    const t = setup();
+    t.store.fail = true;
+    expect(t.machines.save(input)).toEqual({ ok: false, message: saveFailedMessage });
+    expect(t.machines.list()).toHaveLength(1);
+    expect(t.machines.chosen()).toBe("local");
+  });
+
+  test("editing changes the entry in place; a new name or connect-at-start leaves the link alone", async () => {
+    const t = setup({ entries: [machine(1)] });
+    await connected(t, id(1));
+    const first = t.last(id(1));
+    expect(t.machines.save({ ...machine(1), name: "Renamed", connectAtStart: false })).toEqual({
+      ok: true,
+      id: id(1),
+    });
+    expect(t.count(id(1))).toBe(1);
+    expect(first.closed).toBe(false);
+    expect(t.machines.list()[1]).toMatchObject({
+      name: "Renamed",
+      connectAtStart: false,
+      active: true,
+    });
+    expect(t.machines.list()[1]?.state.state).toBe("connected");
+    expect(
+      JSON.parse(require("node:fs").readFileSync(join(folder, storeFileName), "utf8")).machines[0]
+        .name,
+    ).toBe("Renamed");
+  });
+
+  test.each([
+    ["host", { host: "other.example.test" }],
+    ["user", { user: "bob" }],
+    ["port", { port: 2200 }],
+    ["identity file", { identityFile: "/k/id" }],
+  ])("editing the %s restarts the link at the new address", async (_name, change) => {
+    const t = setup({ entries: [machine(1)] });
+    await connected(t, id(1));
+    const first = t.last(id(1));
+    expect(t.machines.save({ ...machine(1), ...change }).ok).toBe(true);
+    expect(first.closed).toBe(true);
+    expect(t.count(id(1))).toBe(2);
+    expect(t.machines.list()[1]?.state).toMatchObject({ state: "connecting" });
+    expect(t.entriesSeen).toHaveLength(1);
+  });
+
+  test("an edit may keep its own name, but not take another's", () => {
+    const t = setup({ entries: [machine(1), machine(2)] });
+    expect(t.machines.save({ ...machine(1), port: 1 }).ok).toBe(true);
+    expect(t.machines.save({ ...machine(1), name: "machine 2" })).toMatchObject({ field: "name" });
+  });
+
+  test("an edit of an entry that is gone, or of this computer, is refused", () => {
+    const t = setup();
+    expect(t.machines.save({ ...machine(5) })).toMatchObject({ ok: false });
+    expect(t.machines.save({ ...machine(5), id: "local" })).toMatchObject({ ok: false });
+  });
+
+  test("an edit of a machine that is not connected only changes its address", () => {
+    const t = setup({ entries: [machine(1, { connectAtStart: false })] });
+    t.machines.save({ ...machine(1, { connectAtStart: false }), host: "elsewhere.test" });
+    expect(t.count(id(1))).toBe(0);
+    expect(t.machines.list()[1]?.state).toMatchObject({
+      socket: "ssh://elsewhere.test",
+      message: "Not connected.",
+    });
+  });
+
+  test("an edit during a connect ends that attempt and ends in one new attempt at the new host", async () => {
+    const t = setup({ entries: [machine(1)] });
+    const first = t.last(id(1));
+    t.machines.save({ ...machine(1), host: "new.example.test" });
+    first.hello();
+    await settle();
+    expect(first.closed).toBe(true);
+    expect(t.count(id(1))).toBe(2);
+    expect(t.machines.list()[1]?.state).toMatchObject({
+      state: "connecting",
+      socket: "ssh://new.example.test",
+    });
+    await connected(t, id(1));
+    expect(t.machines.list()[1]?.state).toMatchObject({
+      state: "connected",
+      socket: "ssh://new.example.test",
+    });
+  });
+
+  test("the carrier reads the entry as it is when it opens", () => {
+    const t = setup({ entries: [machine(1)] });
+    const reader = t.entriesSeen[0];
+    expect(reader?.host).toBe("host1.example.test");
+  });
+});
+
+describe("removing", () => {
+  test("ends the link, deletes the entry and changes nothing else", async () => {
+    const t = setup({ entries: [machine(1), machine(2)] });
+    await connected(t, id(1));
+    expect(t.machines.remove(id(1))).toEqual({ ok: true, id: id(1) });
+    expect(t.last(id(1)).closed).toBe(true);
+    expect(t.machines.list().map((item) => item.id)).toEqual(["local", id(2)]);
+    expect(
+      JSON.parse(require("node:fs").readFileSync(join(folder, storeFileName), "utf8")).machines,
+    ).toEqual([machine(2)]);
+    expect(t.last(id(2)).closed).toBe(false);
+  });
+
+  test("the chosen machine falls back to this computer, and the page gets its state", async () => {
+    const t = setup({ entries: [machine(1)], chosen: id(1) });
+    await connected(t, "local");
+    t.machines.remove(id(1));
+    expect(t.machines.chosen()).toBe("local");
+    expect(t.pageStates.at(-1)).toMatchObject({ machine: "local", state: "connected" });
+    expect(
+      JSON.parse(require("node:fs").readFileSync(join(folder, storeFileName), "utf8"))[
+        "chosen-machine"
+      ],
+    ).toBe("local");
+  });
+
+  test("this computer and unknown ids cannot be removed", () => {
+    const t = setup({ entries: [machine(1)] });
+    for (const target of ["local", id(9), undefined, 3]) {
+      expect(t.machines.remove(target)).toMatchObject({ ok: false });
+    }
+    expect(t.machines.list()).toHaveLength(2);
+  });
+
+  test("during a reconnect wait no attempt follows", async () => {
+    const t = setup({ entries: [machine(1)] });
+    t.last(id(1)).events.failed({ message: "", outcome: { state: "unavailable", message: "x" } });
+    expect(t.registry.machines.list()[1]?.state.state).toBe("unavailable");
+    t.machines.remove(id(1));
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(t.count(id(1))).toBe(1);
+  });
+
+  test("an entry that cannot be written is not removed", () => {
+    const t = setup({ entries: [machine(1)] });
+    t.store.fail = true;
+    expect(t.machines.remove(id(1))).toEqual({ ok: false, message: saveFailedMessage });
+    expect(t.machines.list()).toHaveLength(2);
+  });
+});
+
+describe("connect, disconnect and Try again", () => {
+  test("disconnect ends the link and reports Not connected; connect makes an attempt again", async () => {
+    const t = setup({ entries: [machine(1)] });
+    await connected(t, id(1));
+    t.machines.disconnect(id(1));
+    expect(t.last(id(1)).closed).toBe(true);
+    expect(t.machines.list()[1]).toMatchObject({
+      active: false,
+      state: { message: "Not connected." },
+    });
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(t.count(id(1))).toBe(1);
+    t.machines.connect(id(1));
+    expect(t.count(id(1))).toBe(2);
+    expect(t.machines.list()[1]).toMatchObject({ active: true, state: { state: "connecting" } });
+  });
+
+  test("disconnecting the chosen machine tells the page", async () => {
+    const t = setup({ entries: [machine(1)], chosen: id(1) });
+    await connected(t, id(1));
+    t.machines.disconnect(id(1));
+    expect(t.pageStates.at(-1)).toMatchObject({ machine: id(1), message: "Not connected." });
+  });
+
+  test("this computer and unknown ids are never disconnected", () => {
+    const t = setup();
+    t.machines.disconnect("local");
+    t.machines.disconnect("nope");
+    t.machines.connect("nope");
+    expect(t.machines.list()[0]?.active).toBe(true);
+  });
+
+  test("Try again re-runs the OpenSSH check, then attempts now", async () => {
+    const t = setup({ entries: [machine(1)] });
+    t.last(id(1)).events.failed({ message: "", outcome: { state: "unavailable", message: "x" } });
+    await t.machines.retry(id(1));
+    expect(t.gate.refresh).toHaveBeenCalledOnce();
+    expect(t.count(id(1))).toBe(2);
+  });
+
+  test("Try again on a machine that needs a person starts an attempt", async () => {
+    const t = setup({ entries: [machine(1)] });
+    t.last(id(1)).events.failed({
+      message: "",
+      outcome: { state: "needs-person", reason: "host-key-changed", message: "m" },
+    });
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(t.count(id(1))).toBe(1);
+    await t.machines.retry(id(1));
+    expect(t.count(id(1))).toBe(2);
+  });
+
+  test("Try again twice makes one attempt", async () => {
+    const t = setup({ entries: [machine(1)] });
+    t.last(id(1)).events.failed({ message: "", outcome: { state: "unavailable", message: "x" } });
+    await Promise.all([t.machines.retry(id(1)), t.machines.retry(id(1))]);
+    expect(t.count(id(1))).toBe(2);
+  });
+
+  test("Try again on a machine that is not connected connects it without a second attempt", async () => {
+    const t = setup({ entries: [machine(1, { connectAtStart: false })] });
+    await Promise.all([t.machines.retry(id(1)), t.machines.retry(id(1))]);
+    expect(t.count(id(1))).toBe(1);
+  });
+
+  test("Try again on this computer does not run the OpenSSH check", async () => {
+    const t = setup();
+    t.last("local").events.failed({ code: "ENOENT", message: "" });
+    await t.machines.retry("local");
+    expect(t.gate.refresh).not.toHaveBeenCalled();
+    expect(t.count("local")).toBe(2);
+  });
+
+  test("the server part's retry is Try again for the chosen machine", async () => {
+    const t = setup({ entries: [machine(1)], chosen: id(1) });
+    t.last(id(1)).events.failed({ message: "", outcome: { state: "unavailable", message: "x" } });
+    t.server.retry();
+    await settle();
+    expect(t.gate.refresh).toHaveBeenCalledOnce();
+    expect(t.count(id(1))).toBe(2);
+  });
+
+  test("a machine removed while the check runs gets no attempt", async () => {
+    const t = setup({ entries: [machine(1)] });
+    let release!: () => void;
+    t.gate.refresh.mockImplementation(
+      () => new Promise((resolve) => (release = () => resolve({ ok: true }))),
+    );
+    t.last(id(1)).events.failed({ message: "", outcome: { state: "unavailable", message: "x" } });
+    const pending = t.machines.retry(id(1));
+    t.machines.remove(id(1));
+    release();
+    await pending;
+    expect(t.count(id(1))).toBe(1);
+  });
+
+  test("a machine disconnected while the check runs gets no attempt", async () => {
+    const t = setup({ entries: [machine(1)] });
+    let release!: () => void;
+    t.gate.refresh.mockImplementation(
+      () => new Promise((resolve) => (release = () => resolve({ ok: true }))),
+    );
+    t.last(id(1)).events.failed({ message: "", outcome: { state: "unavailable", message: "x" } });
+    const pending = t.machines.retry(id(1));
+    t.machines.disconnect(id(1));
+    release();
+    await pending;
+    expect(t.count(id(1))).toBe(1);
+    expect(t.machines.list()[1]?.state).toMatchObject({ message: "Not connected." });
+  });
+});
+
+describe("the network coming back", () => {
+  const fail = (t: ReturnType<typeof setup>, machineId: string) =>
+    t
+      .last(machineId)
+      .events.failed({ message: "", outcome: { state: "unavailable", message: "x" } });
+
+  test("makes every waiting, active SSH machine try at once", async () => {
+    const t = setup({ entries: [machine(1), machine(2), machine(3, { connectAtStart: false })] });
+    fail(t, id(1));
+    fail(t, id(2));
+    t.setOnline(false);
+    await vi.advanceTimersByTimeAsync(onlinePollMs);
+    expect(t.count(id(1))).toBe(1);
+    t.setOnline(true);
+    await vi.advanceTimersByTimeAsync(onlinePollMs);
+    expect(t.count(id(1))).toBe(2);
+    expect(t.count(id(2))).toBe(2);
+    expect(t.count(id(3))).toBe(0);
+  });
+
+  test("skips this computer, a connected machine, one mid-attempt and one that needs a person", async () => {
+    const t = setup({ entries: [machine(1), machine(2), machine(3)] });
+    t.last("local").events.failed({ code: "ENOENT", message: "" });
+    await connected(t, id(1));
+    t.last(id(3)).events.failed({
+      message: "",
+      outcome: { state: "needs-person", reason: "auth", message: "m" },
+    });
+    t.setOnline(false);
+    await vi.advanceTimersByTimeAsync(onlinePollMs);
+    t.setOnline(true);
+    await vi.advanceTimersByTimeAsync(onlinePollMs);
+    expect(t.count("local")).toBe(1);
+    expect(t.count(id(1))).toBe(1);
+    expect(t.count(id(2))).toBe(1);
+    expect(t.count(id(3))).toBe(1);
+  });
+
+  test("a machine that was disconnected is left alone", async () => {
+    const t = setup({ entries: [machine(1)] });
+    t.machines.disconnect(id(1));
+    t.setOnline(false);
+    await vi.advanceTimersByTimeAsync(onlinePollMs);
+    t.setOnline(true);
+    await vi.advanceTimersByTimeAsync(onlinePollMs);
+    expect(t.count(id(1))).toBe(1);
+  });
+
+  test("a network that stays up does nothing", async () => {
+    const t = setup({ entries: [machine(1)] });
+    fail(t, id(1));
+    await vi.advanceTimersByTimeAsync(onlinePollMs * 3);
+    expect(t.count(id(1))).toBe(1);
+  });
+});
+
+describe("things at once", () => {
+  test("a state change of a machine that is not chosen does not reach the page", async () => {
+    const t = setup({ entries: [machine(1)] });
+    const before = t.pageStates.length;
+    await connected(t, id(1));
+    expect(t.pageStates).toHaveLength(before);
+  });
+
+  test("choosing while events arrive ends with the new machine's state and none of the old one's later events", async () => {
+    const t = setup({ entries: [machine(1)] });
+    await connected(t, "local");
+    await connected(t, id(1));
+    t.last("local").send(directoryChanged);
+    t.machines.choose(id(1));
+    t.last("local").send({
+      ...directoryChanged,
+      data: { ...directoryChanged.data, seq: 2, previous: 1 },
+    });
+    t.machines.choose("local");
+    t.last(id(1)).send(directoryChanged);
+    t.machines.choose(id(1));
+    expect(t.pageStates.at(-1)).toMatchObject({ machine: id(1) });
+    expect(t.pageEvents.map((event) => event.machine)).toEqual(["local"]);
+  });
+
+  test("a machine removed and then chosen is not chosen", () => {
+    const t = setup({ entries: [machine(1)] });
+    t.machines.remove(id(1));
+    t.machines.choose(id(1));
+    expect(t.machines.chosen()).toBe("local");
+  });
+
+  test("an entry added and removed at once leaves no link behind", () => {
+    const t = setup();
+    const result = t.machines.save({ name: "a", host: "a.test", connectAtStart: true });
+    t.machines.remove((result as { id: string }).id);
+    expect(t.machines.list()).toHaveLength(1);
+    expect(t.machines.chosen()).toBe("local");
+  });
+});
+
+describe("changes and descriptions", () => {
+  test("the page hears about every change of the list or a state, until it stops listening", async () => {
+    const t = setup({ entries: [machine(1)] });
+    const heard: string[] = [];
+    const stop = t.machines.onChange((list) => heard.push(list[1]?.state.state ?? "none"));
+    t.last(id(1)).events.failed({ message: "", outcome: { state: "unavailable", message: "x" } });
+    await vi.advanceTimersByTimeAsync(1000);
+    await connected(t, id(1));
+    t.machines.save({ ...machine(1), name: "N" });
+    expect(heard).toEqual(["unavailable", "connected", "connected"]);
+    stop();
+    t.machines.disconnect(id(1));
+    expect(heard).toHaveLength(3);
+  });
+
+  test("describes a machine with the view of its configuration", async () => {
+    const t = setup({ entries: [machine(1)] });
+    expect(await t.machines.describe(id(1))).toEqual({
+      user: "u",
+      hostname: "host1.example.test",
+      port: 22,
+    });
+    expect(await t.machines.describe("local")).toHaveProperty("error");
+    expect(await t.machines.describe(undefined)).toHaveProperty("error");
+  });
+});
+
+describe("closing", () => {
+  test("ends every link and stops watching the network", async () => {
+    const t = setup({ entries: [machine(1)] });
+    t.registry.close();
+    expect(t.last("local").closed).toBe(true);
+    expect(t.last(id(1)).closed).toBe(true);
+    t.setOnline(false);
+    await vi.advanceTimersByTimeAsync(onlinePollMs * 3);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

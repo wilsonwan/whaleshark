@@ -12,7 +12,7 @@ import { appFailures, failed, ok, type Outcome } from "../sessions/project-actio
 import { createServerSource } from "../sessions/server-source";
 import { getOverlays } from "../shell/overlays";
 import { newSessionView, renderApp } from "../test/app";
-import { connectedState, fakeServer, socket } from "../test/server";
+import { connectedState, fakeServer, onLocal } from "../test/server";
 import { project, session } from "../test/sessions";
 
 const allModes = permissionModes.map((mode) => ({ mode, enforcedBy: "agent" as const }));
@@ -289,7 +289,7 @@ describe("the agent picker", () => {
   });
 
   test("is listed again when the app connects, and the reply to an older listing is ignored", async () => {
-    const fake = fakeServer({ state: "not-running", connectedBefore: false, socket });
+    const fake = fakeServer({ state: "not-running", connectedBefore: false, ...onLocal });
     const source = createServerSource(fake.server);
     renderApp({ source });
     await waitFor(() => expect(fake.waiting()).toEqual(["agents.list"]));

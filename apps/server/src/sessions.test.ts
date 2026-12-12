@@ -56,7 +56,13 @@ import {
 import { manyChanges } from "./test-adapters.ts";
 import { memoryDatabase } from "./test-connection.ts";
 import { batchMs, largeItemIntervalMs } from "./timeline.ts";
-import { MemoryProcesses, TestClock, testAdapter, testAttachments } from "./test-sessions.ts";
+import {
+  MemoryProcesses,
+  TestClock,
+  testAdapter,
+  testAttachments,
+  testPages,
+} from "./test-sessions.ts";
 
 const projectId = "3b9e1f4a-62c8-4d0e-a7b5-8c1d2e3f4a5b";
 const otherProjectId = "7c2d9e1b-0a4f-4b8e-9d3a-5f6e7d8c9b0a";
@@ -131,6 +137,7 @@ function setup(
     }),
     clock,
     attachments,
+    pages: testPages,
   });
   sessions.recover();
   projects.load();
@@ -321,6 +328,7 @@ describe("starting and sending", () => {
       maxQueued,
       models: { checkChoice: async () => {} },
       clock: first.clock,
+      pages: testPages,
       attachments: testAttachments(first.db, first.clock),
     });
     other.recover();

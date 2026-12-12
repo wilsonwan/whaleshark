@@ -2,7 +2,7 @@ import type { DictationState } from "@whaleshark/protocol";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { readServer } from "../desktop/server";
 import { appFailures } from "../sessions/project-actions";
-import { connectedState, fakeServer, socket } from "../test/server";
+import { connectedState, fakeServer, onLocal } from "../test/server";
 import { chooseDictationSource } from "./choose";
 import { createMockDictationSource, sampleDictation } from "./mock-source";
 import { createDictationServerSource, resubscribeMs } from "./server-source";
@@ -58,7 +58,7 @@ describe("subscribing", () => {
 
   test("is unavailable while not connected, and subscribes again after a reconnect", async () => {
     const { fake, source } = await subscribed();
-    fake.setState({ state: "not-running", connectedBefore: true, socket });
+    fake.setState({ state: "not-running", connectedBefore: true, ...onLocal });
     expect(source.state()).toEqual({ status: "unavailable", reason: "not-connected" });
     fake.setState(withDictation(2));
     expect(fake.waiting()).toEqual(["dictation.subscribe"]);

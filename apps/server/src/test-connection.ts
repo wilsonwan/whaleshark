@@ -124,6 +124,7 @@ export class FakeClock implements Clock {
 }
 
 export interface ConnectionSetupOptions {
+  escalate?: (error: unknown) => void;
   failWrites?: () => boolean;
   /** The directory the handlers serve. A new one unless the test gives its own. */
   directory?: Directory;
@@ -156,6 +157,7 @@ export function setupConnection(options: ConnectionSetupOptions = {}) {
     clock,
     log: (line) => logs.push(line),
     handlers: options.handlers ?? setupHandlers({ directory }),
+    ...(options.escalate && { escalate: options.escalate }),
     io: {
       write(bytes) {
         if (options.failWrites?.()) throw new Error("The socket failed");

@@ -212,6 +212,26 @@ export const migrations: readonly Migration[] = [
       `);
     },
   },
+  {
+    number: 13,
+    name: "store pages with sessions",
+    run(db) {
+      db.exec(`
+        CREATE TABLE pages (
+          id TEXT NOT NULL PRIMARY KEY,
+          session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+          title TEXT NOT NULL,
+          size INTEGER NOT NULL,
+          file TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          removed INTEGER NOT NULL
+        ) STRICT;
+        CREATE INDEX pages_session ON pages (session_id, created_at);
+        CREATE INDEX pages_oldest ON pages (updated_at) WHERE removed = 0;
+      `);
+    },
+  },
 ];
 
 /**

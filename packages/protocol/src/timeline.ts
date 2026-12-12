@@ -148,6 +148,27 @@ export const maxOptionLabelLength = 200;
 export const maxOptionDescriptionLength = 4000;
 export const maxWrittenLength = 10_000;
 export const maxNoticeLength = 4000;
+export const maxPageHtmlBytes = 4 * 1024 * 1024;
+export const maxPageTitleLength = 120;
+
+export const pageIdSchema = z
+  .string()
+  .max(64)
+  .regex(/^[A-Za-z0-9-]+$/);
+export const pageTitleSchema = boundedText(maxPageTitleLength)
+  .refine(
+    (title) => !/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(title),
+    "expected a single line of Unicode text",
+  )
+  .meta({ maxLength: maxPageTitleLength });
+
+export const pageItemSchema = z.object({
+  kind: z.literal("page"),
+  page: pageIdSchema,
+  title: pageTitleSchema,
+  size: z.int().min(0).max(maxPageHtmlBytes),
+  removed: z.boolean(),
+});
 
 /** A request's id: 1 to 64 ASCII letters, digits and hyphens, made by the server. */
 export const requestIdSchema = z
@@ -383,6 +404,7 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("thinking"), text: z.string(), streaming: z.boolean() }),
   z.object({ kind: z.literal("notice"), text: boundedText(maxNoticeLength) }),
+  pageItemSchema,
   z.object({
     kind: z.literal("tool"),
     tool: toolSchema,

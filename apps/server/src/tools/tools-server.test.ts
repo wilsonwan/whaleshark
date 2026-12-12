@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { connect as connectTcp, type Socket } from "node:net";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { errorCode, maxNoticeLength, type KnownItem } from "@whaleshark/protocol";
@@ -18,6 +19,7 @@ import {
   dataDir,
   entityData,
   home,
+  folder,
   isRunning,
   known,
   root,
@@ -28,6 +30,7 @@ import {
   timeline,
   turn,
   useSessionServers,
+  waitForOpenRequests,
   waitForState,
   waitUntilGone,
 } from "../test-session-server.ts";
@@ -160,7 +163,12 @@ interface Answer {
 
 function send(
   port: number,
-  options: { method?: string; path?: string; headers?: Record<string, string>; body?: string },
+  options: {
+    method?: string;
+    path?: string;
+    headers?: Record<string, string>;
+    body?: string | Buffer;
+  },
 ): Promise<Answer> {
   return new Promise((resolve, reject) => {
     const req = request(
@@ -324,6 +332,30 @@ describe("the checks", () => {
     expect(ended.body).toBe(unauthorizedBody);
   });
 
+  test("invalid UTF-8 inside inline HTML is a parse error before dispatch", async () => {
+    const { port, url } = await startWithSink();
+    const client = await connect();
+    const { token, session } = await startWithToolsMessage(client);
+    const { sessionId } = await mcpClient(url, token);
+    const headers = { ...json(token), "mcp-session-id": sessionId };
+    const body = Buffer.from(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 100,
+        method: "tools/call",
+        params: { name: "show_page", arguments: { title: "Report", html: "xyz" } },
+      }),
+    );
+    const bad = Buffer.from(body);
+    bad[bad.indexOf("xyz") + 1] = 0xff;
+    const refused = await send(port, { headers, body: bad });
+    expect(refused.status).toBe(400);
+    expect(JSON.parse(refused.body)).toMatchObject({ error: { code: -32700 } });
+    expect(await client.client.call("pages.list", { session })).toEqual({ pages: [] });
+    expect((await send(port, { headers, body })).status).toBe(200);
+    expect((await client.client.call("pages.list", { session })).pages).toHaveLength(1);
+  });
+
   test("a body declared over 256 KiB gets 413 before it is read", async () => {
     const { port } = await startWithSink();
     const client = await connect();
@@ -400,6 +432,76 @@ describe("the checks", () => {
     const waited = Date.now() - sent;
     expect(waited).toBeGreaterThanOrEqual(9_000);
     expect(waited).toBeLessThan(20_000);
+  });
+});
+
+describe("show_page", () => {
+  test.each([
+    {
+      value: "abc…",
+      title: "abc…" + "x".repeat(108) + "abcde",
+      expected: "[secret]" + "x".repeat(108) + "abcd",
+    },
+    { value: "cret", title: "x".repeat(112) + "cretcret", expected: "x".repeat(112) + "[secret]" },
+  ])(
+    "a title with $value stays scrubbed and identical on every surface",
+    async ({ value, title, expected }) => {
+      const { url } = await startWithSink();
+      const client = await connect();
+      const session = await startSession(client);
+      await client.client.call("sessions.send", { session, text: "tools-secret" });
+      const [request] = await waitForOpenRequests(client, session);
+      await client.client.call("sessions.answer", {
+        session,
+        request: request!.request,
+        answer: { kind: "secret", value },
+      });
+      await waitForState(client, session, "done");
+      const { client: mcp } = await mcpClient(url, sink.toolsMessages()[0]!.token);
+      const result = await mcp.callTool({ name: "show_page", arguments: { title, html: "ok" } });
+      const { pages } = await client.client.call("pages.list", { session });
+      const page = pages[0]!.id;
+      const db = new DatabaseSync(join(dataDir, "server.db"), { readOnly: true });
+      try {
+        expect
+          .soft(db.prepare("SELECT title FROM pages WHERE id = ?").get(page)?.title)
+          .toBe(expected);
+      } finally {
+        db.close();
+      }
+      expect.soft(result.content).toEqual([
+        {
+          type: "text",
+          text: JSON.stringify({ page, title: expected, size: 2, replaced: false }),
+        },
+      ]);
+      expect.soft(pages[0]!.title).toBe(expected);
+      expect
+        .soft((await client.client.call("pages.read", { session, page })).page.title)
+        .toBe(expected);
+      expect(await timeline(client, session)).toContainEqual(
+        expect.objectContaining({ kind: "page", page, title: expected }),
+      );
+    },
+  );
+
+  test("a tab in a file name works for both files.read and show_page", async () => {
+    const { url } = await startWithSink();
+    const client = await connect();
+    const { token, session } = await startWithToolsMessage(client);
+    const { client: mcp } = await mcpClient(url, token);
+    const path = "sales\tby-month.html";
+    const html = "<p>January</p>";
+    writeFileSync(join(folder, path), html);
+    expect(await client.client.call("files.read", { target: { session }, path })).toMatchObject({
+      content: { kind: "text", text: html },
+    });
+    const shown = await mcp.callTool({ name: "show_page", arguments: { title: "Sales", path } });
+    expect(shown.isError).not.toBe(true);
+    const { pages } = await client.client.call("pages.list", { session });
+    expect(await client.client.call("pages.read", { session, page: pages[0]!.id })).toMatchObject({
+      html,
+    });
   });
 });
 

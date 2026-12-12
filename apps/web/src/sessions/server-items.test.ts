@@ -33,7 +33,7 @@ describe("the UI's items for the server's", () => {
 
   test.each(
     examples
-      .filter((item) => item.kind !== "notice")
+      .filter((item) => item.kind !== "notice" && item.kind !== "page")
       .filter((item) => item.kind !== "user" || item.attachments === undefined)
       .map((item) => [`${item.kind} ${item.id}`, item] as const),
   )("%s keeps the same content", (_, item) => {
@@ -67,13 +67,13 @@ describe("the UI's items for the server's", () => {
     }
   });
 
-  test("a notice is an unknown item until the app draws it", () => {
-    const notice = examples.find((item) => item.kind === "notice")!;
-    expect(timelineItem(notice)).toStrictEqual({
-      id: notice.id,
-      seq: notice.seq,
-      rev: notice.rev,
-      time: notice.time,
+  test.each(["notice", "page"])("a %s is an unknown item until the app draws it", (kind) => {
+    const item = examples.find((item) => item.kind === kind)!;
+    expect(timelineItem(item)).toStrictEqual({
+      id: item.id,
+      seq: item.seq,
+      rev: item.rev,
+      time: item.time,
       kind: "unknown",
     });
   });
