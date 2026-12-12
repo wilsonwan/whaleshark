@@ -292,12 +292,31 @@ async function askTool(
   return { stopReason: "end_turn" };
 }
 
+async function checkColour(player: StandInPlayer) {
+  const answer = (await player.request("elicitation/create", {
+    sessionId: player.sessionId,
+    message: "Choose red or blue",
+    mode: "form",
+    requestedSchema: {
+      type: "object",
+      properties: { colour: { type: "string", enum: ["Red", "Blue"] } },
+    },
+  })) as { content?: { colour: string } };
+  await say(player, [answer.content?.colour ?? "unavailable"], "answer");
+  return { stopReason: "end_turn" };
+}
+
 export const standInScripts: Record<string, StandInScript> = {
   async check(player) {
     switch (player.turns) {
-      case 0:
-        await say(player, ["ok"], "reply");
+      case 0: {
+        if (player.words.includes("form")) return checkColour(player);
+        const trusted =
+          existsSync(join(player.folder, "AGENTS.md")) &&
+          existsSync(join(player.folder, ".github", "mcp.json"));
+        await say(player, [trusted ? "Hello brindlefluke" : "ok"], "reply");
         break;
+      }
       case 1: {
         const command = "printf whaleshark > command-check.txt";
         if (!player.environmentNames.includes("STAND_IN_PREAUTHORISED"))
@@ -325,19 +344,8 @@ export const standInScripts: Record<string, StandInScript> = {
       case 4:
         await say(player, ["deux"], "resume");
         break;
-      case 5: {
-        const answer = (await player.request("elicitation/create", {
-          sessionId: player.sessionId,
-          message: "Choose red or blue",
-          mode: "form",
-          requestedSchema: {
-            type: "object",
-            properties: { colour: { type: "string", enum: ["Red", "Blue"] } },
-          },
-        })) as { content?: { colour: string } };
-        await say(player, [answer.content?.colour ?? "unavailable"], "answer");
-        break;
-      }
+      case 5:
+        return checkColour(player);
     }
     return { stopReason: "end_turn" };
   },

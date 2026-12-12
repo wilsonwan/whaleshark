@@ -18,6 +18,7 @@ import {
   commandAllowed,
   commandPrompt,
   copilotReport,
+  copilotApprovalTurn,
   copilotSettings,
   loginSettings,
   settingsNotes,
@@ -42,9 +43,10 @@ async function temporary() {
   return home;
 }
 
-test.each(["normal", "interrupted", "preauthorised", "other home"])(
+test.each(["normal", "interrupted", "preauthorised", "other home", "approvals"])(
   "the Copilot check against the stand-in, %s",
   async (scenario) => {
+    const approvals = scenario === "approvals";
     const interrupted = scenario === "interrupted";
     const preauthorised = scenario === "preauthorised";
     const extra =
@@ -79,6 +81,7 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
     const signals = new EventEmitter();
     const code = await runAcpCheck({
       agent: "copilot",
+      approvals,
       env: { SHELL: shell, HOME: home, PATH: bin, TMPDIR: home },
       root: home,
       signals,
@@ -88,6 +91,18 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
         if (interrupted) {
           signals.emit("SIGINT", "SIGINT");
           signal.throwIfAborted();
+        }
+        if (approvals && details.kind === "approval" && requests.length === 3) {
+          const root = (await readdir(home)).find((name) => name.startsWith("ws-acp-"))!;
+          const folder = join(home, root, "trust");
+          const marker = join(home, root, "mcp-started");
+          const config = JSON.parse(
+            await readFile(join(folder, ".github", "mcp.json"), "utf8"),
+          ) as { mcpServers: { probe: { command: string; args: string[] } } };
+          expect(config.mcpServers.probe.command).toBe(process.execPath);
+          expect(config.mcpServers.probe.args[2]).toBe(marker);
+          expect(await readFile(join(folder, "AGENTS.md"), "utf8")).toContain("brindlefluke");
+          await writeFile(marker, "started", { flag: "wx" });
         }
         if (details.kind === "approval")
           return { kind: "approval", choice: details.choices.find((c) => c.allows)!.id };
@@ -100,6 +115,22 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
     expect(report).not.toContain(home);
     expect(report).not.toMatch(/blue|stand-in-session|ask-\d/i);
     expect(code, report).toBe(interrupted ? 130 : preauthorised ? 1 : 0);
+    if (approvals) {
+      expect(requests).toEqual(["approval", "question", "approval"]);
+      expect(report).toContain("pass  question");
+      expect(report).toContain("pass  trusted");
+      expect(report).toContain("pass  untrusted: refused before launch");
+      expect(report).toContain("Folder trust request: observed");
+      expect(report).toContain("sandbox off");
+      expect(report).toContain("allow_all off");
+      expect(report).toContain("Only existence, size and modification time");
+      expect(report).not.toContain("brindlefluke");
+      for (const step of ["approval", "denial", "accept-edits", "auto", "switch"])
+        expect(report).toContain("skip  " + step + ":");
+      expect(await readFile(join(home, ".copilot", "config.json"), "utf8")).toBe("{}");
+      expect(await readdir(join(home, ".copilot"))).toEqual(["config.json"]);
+      return;
+    }
     if (scenario === "other home") {
       expect(report.match(/\.json unchecked/g)).toHaveLength(4);
       expect(report).not.toContain("alternate");
@@ -582,4 +613,37 @@ test("a legacy mode choice must be interactive on the same session", () => {
     ).checks[0].passed;
   expect(checked("interactive")).toBe(true);
   expect(checked("plan")).toBe(false);
+});
+
+test("the approvals check binds policy and completion to this session and prompt", () => {
+  const matches = (...turn: AcpLogged[]) =>
+    copilotApprovalTurn([...opening, ...turn], "local", opening.length, commandPrompt);
+  expect(matches(prompt, done)).toBe(true);
+  expect(copilotApprovalTurn([prompt, done], "local", 0, commandPrompt)).toBe(false);
+  expect(
+    copilotApprovalTurn([...opening, prompt, done], "local", opening.length + 1, commandPrompt),
+  ).toBe(false);
+  for (const entries of [
+    [prompt],
+    [done, prompt],
+    [prompt, prompt, done],
+    [prompt, done, done],
+    [prompt, { ...done, session: "elsewhere" }],
+    [prompt, from({ id: 1, result: { stopReason: "cancelled" } })],
+    [prompt, from({ ...done.message, error: { code: -1 } })],
+    [prompt, from({ id: 2, result: { stopReason: "end_turn" } })],
+    [prompt, update({ sessionUpdate: "config_option_update", configOptions: [permissions] }), done],
+    [prompt, update({ sessionUpdate: "current_mode_update", currentModeId: "autopilot" }), done],
+  ])
+    expect(matches(...entries)).toBe(false);
+  const block = { type: "text", text: commandPrompt };
+  for (const params of [
+    { sessionId: "other", prompt: [block] },
+    { sessionId: "agent" },
+    { sessionId: "agent", prompt: [block, block] },
+    { sessionId: "agent", prompt: [{ ...block, text: "other" }] },
+    { sessionId: "agent", prompt: [{ ...block, type: "image" }] },
+  ])
+    expect(matches(to({ ...prompt.message, params }), done)).toBe(false);
+  expect(matches(to({ ...prompt.message, id: "" }), from({ ...done.message, id: "" }))).toBe(false);
 });

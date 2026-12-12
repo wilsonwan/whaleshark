@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, onTestFinished, test } from "vite-plus/test";
 import { acpTexts } from "../apps/server/src/acp-texts.ts";
+import { copilot } from "../apps/server/src/copilot.ts";
 import { antigravity } from "../apps/server/src/antigravity.ts";
 import {
   CallError,
@@ -704,3 +705,145 @@ test.each(["all", "refused", "absent", "unavailable", "unrelated"] as const)(
     expect(prompts.at(-1)).not.toContain("brindlefluke");
   },
 );
+
+test("folder trust never proves an edit or a judge referral", () => {
+  const trust = approval(true, {
+    kind: "tool",
+    name: "trust",
+    input: JSON.stringify({ path: "approved.txt" }),
+  });
+  const entries = [prompt(), offer, decision("yes"), completed()];
+  const items = [approval(true), edit("approved.txt")];
+  expect(
+    judge("approval", { ...done, copilot: true, entries, items: [trust, ...items] }).passed,
+  ).toBe(true);
+  expect(
+    judge("approval", { ...done, copilot: true, entries, items: [trust, edit("approved.txt")] })
+      .passed,
+  ).toBe(false);
+  expect(
+    judge("auto", { ...done, copilot: true, items: [trust, reply("notes.txt")] }).reason,
+  ).toContain("no request");
+  const switched = { ...done, copilot: true, items: [trust, edit("switched.txt")] };
+  expect(judge("switch", { ...switched, entries }).passed).toBe(false);
+  expect(
+    judge("switch", {
+      ...switched,
+      entries: [prompt(), permission("switched.txt"), decision("yes"), completed()],
+    }).passed,
+  ).toBe(true);
+});
+
+test("edit evidence needs a unique, current, ordinary permission for this turn", () => {
+  const check = (...events: AcpLogged[]) =>
+    judge("approval", {
+      ...done,
+      items: [approval(true), edit("approved.txt")],
+      entries: [prompt(), ...events],
+    }).passed;
+  const params = offer.message.params as Record<string, unknown>;
+  const change = (extra: object) => from({ ...offer.message, params: { ...params, ...extra } });
+  const editCall = { kind: "edit", rawInput: { path: "approved.txt" } };
+  const changed = (extra: object) => permission("", 1, { ...editCall, ...extra });
+  const grant = decision("yes");
+  const end = completed();
+  expect(check(change({ _meta: { requestId: 2 } }), grant, end)).toBe(true);
+  for (const bad of [
+    changed({ name: "trust" }),
+    changed({ _meta: { kind: "folder_trust" } }),
+    changed({ secret: true }),
+    changed({ status: "completed" }),
+    changed({ status: "failed" }),
+    changed({ toolCallId: "" }),
+    change({ _meta: { requestId: 9 } }),
+    change({ requestId: 9 }),
+    change({ secret: true }),
+    change({ sessionId: "other" }),
+    change({ options: undefined }),
+    change({
+      options: [
+        { optionId: "yes", kind: "allow_once" },
+        { optionId: "yes", kind: "allow_once" },
+      ],
+    }),
+    change({ options: [{ optionId: "yes", kind: "allow_once" }, {}] }),
+    from({ ...offer.message, id: "" }),
+    { ...offer, session: "elsewhere" },
+  ])
+    expect(check(bad, grant, end)).toBe(false);
+  const update = (fields: object) =>
+    from({
+      method: "session/update",
+      params: {
+        sessionId: "agent",
+        update: { sessionUpdate: "tool_call_update", toolCallId: "write-1", ...fields },
+      },
+    });
+  for (const events of [
+    [offer, grant, grant, end],
+    [offer, { ...grant, message: { ...grant.message, error: {} } }, end],
+    [offer, { ...grant, session: "other" }, end],
+    [offer, grant, end, end],
+    [offer, grant, update({ rawInput: { path: "elsewhere" } }), end],
+    [offer, update({ status: "failed" }), grant, end],
+    [update({ _meta: { type: "trust" } }), offer, grant, end],
+  ])
+    expect(check(...events)).toBe(false);
+  const options = Array.from({ length: 51 }, (_, i) => ({
+    optionId: i === 0 ? "yes" : String(i),
+    kind: "allow_once",
+  }));
+  const calls = options.map(({ optionId }) => update({ toolCallId: optionId }));
+  expect(check(...calls.slice(0, 49), change({ options: options.slice(0, 50) }), grant, end)).toBe(
+    true,
+  );
+  expect(check(...calls.slice(0, 50), offer, grant, end)).toBe(false);
+  expect(check(change({ options }), grant, end)).toBe(false);
+});
+
+test("Copilot reports recognised values and bounds unknown policy data without publishing it", () => {
+  const hidden = "private-account-id";
+  const entries = [
+    from({
+      result: {
+        modes: {
+          currentModeId: "interactive",
+          availableModes: [{ id: "autopilot" }, { id: hidden }],
+        },
+        configOptions: [
+          { id: "sandbox", currentValue: "on" },
+          { id: "allow_all", currentValue: hidden },
+          { category: "mode", currentValue: "plan" },
+          { category: "permissions", currentValue: "manual" },
+          { category: "permissions", currentValue: hidden },
+        ],
+      },
+    }),
+    from({
+      method: "session/update",
+      params: {
+        update: {
+          sessionUpdate: "config_option_update",
+          configOptions: [{ category: "permissions", currentValue: "assisted" }],
+        },
+      },
+    }),
+    from({
+      method: "session/update",
+      params: { update: { sessionUpdate: "current_mode_update", currentModeId: hidden } },
+    }),
+    ...Array.from({ length: 51 }, (_, id) =>
+      from({
+        id,
+        method: permissionMethod,
+        params: { options: Array(50).fill({ kind: "allow_always", optionId: hidden }) },
+      }),
+    ),
+  ];
+  const lines = approvalNotes(entries, copilot);
+  expect(lines).toHaveLength(50);
+  expect(lines.at(-1)).toHaveLength(600);
+  expect(lines[0]).toContain("interactive, autopilot, unknown, plan");
+  expect(lines[2]).toContain("sandbox on, allow_all unknown, manual, unknown, assisted");
+  expect(lines.join("")).not.toContain(hidden);
+});

@@ -228,8 +228,7 @@ export function commandAllowed(entries: readonly AcpLogged[], session: string, s
   return false;
 }
 
-export function copilotReport(log: readonly AcpLogged[], session: string) {
-  const entries = log.filter((e) => e.session === session);
+function copilotSession(entries: readonly AcpLogged[]) {
   const pending = new Map<unknown, Fields>();
   let sessionId: string | undefined;
   let target: ModeTarget | undefined;
@@ -239,7 +238,6 @@ export function copilotReport(log: readonly AcpLogged[], session: string) {
   let initialized = false;
   let prompted = false;
   let resumedPrompt = false;
-  let trust = false;
   let background = false;
   let classification = "not reported";
   let capabilities = "not seen";
@@ -265,10 +263,6 @@ export function copilotReport(log: readonly AcpLogged[], session: string) {
         else pending.set(id, message);
       }
       continue;
-    }
-    if (method === permissionMethod) {
-      const call = fields(params.toolCall);
-      trust ||= permissionKind(call, fields(call._meta), params).trust;
     }
     if (method === "github.com/copilot/sessionEvent" && params.sessionId === sessionId)
       background ||= fields(params.event).type === "background_task.started";
@@ -330,11 +324,63 @@ export function copilotReport(log: readonly AcpLogged[], session: string) {
       safe &&= verified;
     }
   }
+  return {
+    sessionId,
+    verified: safe && verified,
+    prompted,
+    resumedPrompt,
+    capabilities,
+    classification,
+    background,
+  };
+}
+
+export function copilotApprovalTurn(
+  log: readonly AcpLogged[],
+  session: string,
+  before: number,
+  text: string,
+) {
+  const { sessionId, verified } = copilotSession(log.filter((entry) => entry.session === session));
+  if (!sessionId || !verified) return false;
+  const turn = log.slice(before).filter((entry) => entry.session === session);
+  const prompts = turn.filter(
+    ({ direction, message }) => direction === "to" && message.method === "session/prompt",
+  );
+  if (prompts.length !== 1) return false;
+  const prompt = prompts[0];
+  const params = fields(prompt.message.params);
+  if (
+    !rpcId(prompt.message.id) ||
+    params.sessionId !== sessionId ||
+    !Array.isArray(params.prompt) ||
+    params.prompt.length !== 1 ||
+    fields(params.prompt[0]).type !== "text" ||
+    fields(params.prompt[0]).text !== text
+  )
+    return false;
+  const answers = turn
+    .slice(turn.indexOf(prompt) + 1)
+    .filter(
+      ({ direction, message }) =>
+        direction === "from" && message.method === undefined && message.id === prompt.message.id,
+    );
+  return (
+    answers.length === 1 &&
+    answers[0].message.error === undefined &&
+    fields(answers[0].message.result).stopReason === "end_turn"
+  );
+}
+
+export function copilotReport(log: readonly AcpLogged[], session: string) {
+  const entries = log.filter((e) => e.session === session);
+  const { sessionId, verified, prompted, resumedPrompt, capabilities, classification, background } =
+    copilotSession(entries);
   const handshake = readHandshake(entries);
   const checks: CheckResult[] = [
     result(
       "interactive mode and policy",
-      safe && verified && prompted && resumedPrompt ? [] : ["unverified opening, resume or policy"],
+      verified && prompted && resumedPrompt ? [] : ["unverified opening, resume or policy"],
       "interactive, sandbox off and allow_all off on the new and resumed session",
     ),
     result(
@@ -349,7 +395,6 @@ export function copilotReport(log: readonly AcpLogged[], session: string) {
     `Protocol version: ${handshake.protocolVersion ?? "not seen"}`,
     `Capabilities: ${capabilities}`,
     `Explicit client classification: ${classification}`,
-    `Folder trust request: ${trust ? "observed" : "not observed"}`,
     `Background work: ${background ? "observed" : "not observed"}`,
     ...approvalNotes(entries, copilot),
   ]
