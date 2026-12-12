@@ -2687,6 +2687,23 @@ function replies(firstId: number, results: readonly unknown[]) {
   return results.map((result, index) => ({ type: "reply", id: firstId + index, result }));
 }
 
+const forgeAccount = {
+  params: [{ forge: "github" }, { forge: "github", refresh: true }],
+  result: [
+    { state: "signed-in", login: "octocat" },
+    {
+      state: "signed-out",
+      message:
+        "GitHub is not signed in on this machine. Run gh auth login in a terminal on it, then try again.",
+    },
+    {
+      state: "unavailable",
+      message:
+        "gh 2.44.0 is older than 2.45.0, the oldest Whaleshark works with. Update gh on this machine.",
+    },
+  ],
+};
+
 /**
  * Example messages, as the JSON a peer sends. The tests parse each one against its schema, and the
  * Kotlin parser's fixtures are generated from them. Each example is valid. Keep at least one per
@@ -2765,6 +2782,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("terminals.resize", 770, terminalsResize.params),
     ...requests("terminals.close", 780, terminalsClose.params),
     ...requests("attachments.upload", 790, attachmentsUpload.params),
+    ...requests("forge.account", 1700, forgeAccount.params),
     ...requests("pages.list", 1200, pagesList.params),
     ...requests("pages.read", 1210, pagesRead.params),
     ...requests("sessions.worktree", 1100, sessionsWorktree.params),
@@ -2829,6 +2847,16 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(770, terminalsResize.result),
     ...replies(780, terminalsClose.result),
     ...replies(790, attachmentsUpload.result),
+    ...replies(1700, forgeAccount.result),
+    refusal(1703, "forge_unavailable", forgeAccount.result[2]!.message!),
+    refusal(1704, "forge_signed_out", forgeAccount.result[1]!.message!),
+    refusal(
+      1705,
+      "forge_busy",
+      "The server is making too many GitHub calls. Try again in a moment.",
+    ),
+    refusal(1706, "forge_failed", "GitHub gave a pull request the server cannot read."),
+    refusal(1707, "not_on_forge", "This repository's remote is not on GitHub."),
     ...replies(1200, pagesList.result),
     ...replies(1210, pagesRead.result),
     refusal(1211, "page_removed", "This page was removed to make room."),
@@ -3628,6 +3656,7 @@ export const methodExamples: Record<
   "git.fetch": gitFetch,
   "git.pull": gitPull,
   "git.push": gitPush,
+  "forge.account": forgeAccount,
   "files.list": filesList,
   "files.read": filesRead,
   "files.search": filesSearch,

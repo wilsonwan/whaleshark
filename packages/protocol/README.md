@@ -1041,6 +1041,20 @@ No message holds a path, a URL or anything the client sent beyond the names stat
 
 A client that calls a Git method on a server that does not have it gets `unknown_method`.
 
+## Forge
+
+`forge.account` reads the machine's sign-in for `{ "forge": "github" }`. The server uses the agent environment's GitHub CLI (`gh` 2.45.0 or later). It keeps the result for 60 seconds. Pass `refresh: true` to skip a stored result. Concurrent calls share a reading in progress.
+
+| `state`       | Other fields                                                                  |
+| ------------- | ----------------------------------------------------------------------------- |
+| `signed-in`   | `login`, at most 39 characters.                                               |
+| `signed-out`  | `message` tells the user to run `gh auth login` in a terminal on the machine. |
+| `unavailable` | `message` explains how to install or update `gh`.                             |
+
+Messages have at most 500 code points. A network or other API failure gives `forge_failed` and clears the reading. Four calls can run at once. When 32 more are waiting, another fails with `forge_busy`. The 30-second limit includes waiting (`timed_out`). Output over 4 MiB gives `too_large`.
+
+Other forge operations use `forge_unavailable` and `forge_signed_out` when the program or sign-in is missing. A push remote outside the supported forge gives `not_on_forge`.
+
 ## Worktrees
 
 A project's new worktrees start from a base, on a new branch, in a folder of the worktree folder named after the repository and the branch. `worktrees.bases` lists the bases, and `projects.setWorktreeSettings` changes a project's worktree settings. Neither changes the repository.
