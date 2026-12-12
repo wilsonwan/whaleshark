@@ -410,7 +410,7 @@ describe("migration 10", () => {
         .archivedSessions,
     ).toBe(0);
     const stored = new DatabaseSync(dbPath, { readOnly: true });
-    expect(stored.prepare("PRAGMA user_version").get()?.user_version).toBe(13);
+    expect(stored.prepare("PRAGMA user_version").get()?.user_version).toBe(14);
     expect(
       stored.prepare("SELECT DISTINCT title_by_user, unread_by, pinned_at FROM sessions").all(),
     ).toEqual([{ title_by_user: 0, unread_by: null, pinned_at: null }]);

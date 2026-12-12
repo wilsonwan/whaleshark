@@ -1,3 +1,4 @@
+import { mcpDirectorySchema } from "./mcp.ts";
 import { z } from "zod";
 import { boundedText, jsonObject, safeCount } from "./messages.ts";
 import { maxPathLength } from "./paths.ts";
@@ -227,6 +228,7 @@ export const entityKinds = {
       branchPrefix: z.string().max(maxPathLength).optional(),
     }),
   },
+  mcp: { data: mcpDirectorySchema },
 } as const satisfies Record<string, { data: z.ZodType<Record<string, unknown>> }>;
 
 export type EntityKind = keyof typeof entityKinds;
