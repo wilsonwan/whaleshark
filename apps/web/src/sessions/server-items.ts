@@ -58,7 +58,8 @@ export function timelineItem(item: ServerItem): TimelineItem {
         kind: "request",
         request: item.request,
         details,
-        outcome: item.outcome,
+        outcome:
+          details.kind === "secret" && item.outcome === "dismissed" ? "declined" : item.outcome,
         ...(choice && { choice }),
         ...(answers && { answers }),
         ...(trusted !== undefined && { trusted }),
@@ -85,8 +86,9 @@ export function timelineItem(item: ServerItem): TimelineItem {
         size: item.size,
         removed: item.removed,
       };
-    case "subagent":
     case "notice":
+      return { ...fields, kind: "notice", text: item.text };
+    case "subagent":
     case "unknown":
       return { ...fields, kind: "unknown" };
   }
@@ -123,7 +125,7 @@ export function requestDetails(server: ServerRequestDetails): RequestDetails | u
     case "trust":
       return server;
     case "secret":
-      return undefined;
+      return { kind: "secret", what: server.label, why: server.reason };
   }
 }
 

@@ -15,6 +15,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TimelineBoundsTest {
+    @Test
+    fun pageRevisionsAreBoundedEvenIfThePeerSendsMoreThanFiftyIds() = runTest {
+        val machine = fake()
+        val store = testActions(machine).open("s")
+        settle()
+        for (index in 1..50) machine.showPage("s", "page-$index", "Chart", "ok")
+        settle()
+        machine.showPage("s", "page-1", "Updated", "ok")
+        settle()
+        assertEquals(51L, store.view.pages.getValue("page-1").rev)
+        machine.showPage("s", "page-51", "Chart", "ok")
+        settle()
+        assertEquals((2..51).map { "page-$it" }, store.view.pages.keys.toList())
+        assertEquals(52L, store.view.pages.getValue("page-51").rev)
+    }
+
     private fun large(index: Int, size: Int = 1024 * 1024): JsonObject {
         val item = row(index).with("future", JsonPrimitive(""))
         val space = size - item.toString().length
@@ -77,6 +93,47 @@ class TimelineBoundsTest {
         settle()
         assertEquals((1L..1000L).toList(), store.view.items.map { it.seq })
         assertEquals(1, machine.unsubscribes.size)
+    }
+
+    @Test
+    fun olderFetchFinishingBehindAnOpenPageKeepsTheSameSubscription() = runTest {
+        val machine = fake(rows = (1..1000).map { row(it) })
+        machine.showPage("s", "chart", "Chart", "one")
+        val store = testActions(machine).open("s")
+        settle()
+        repeat(19) {
+            store.loadOlder()
+            settle()
+        }
+        val gate = machine.hold("timeline.fetch")
+        store.loadOlder()
+        settle()
+        store.setViewingPage(true)
+        gate.complete(Unit)
+        settle()
+        assertTrue(store.view.detached)
+        assertTrue(machine.unsubscribes.isEmpty())
+        assertEquals(1, machine.subscribes.size)
+        val history = store.view.items
+        machine.drop()
+        settle()
+        machine.publish("s", *(1002..1502).map { row(it) }.toTypedArray())
+        machine.connect()
+        settle()
+        assertEquals(2, machine.subscribes.size)
+        machine.showPage("s", "chart", "New", "two")
+        settle()
+        assertEquals("New", store.view.pages.getValue("chart").content.title)
+        assertTrue(store.view.detached)
+        assertFalse(store.view.current)
+        assertEquals(history, store.view.items)
+        store.setViewingPage(false)
+        settle()
+        assertEquals(1, machine.unsubscribes.size)
+        store.returnToLatest()
+        settle()
+        assertTrue(store.view.current)
+        assertEquals(1502L, store.view.items.last().seq)
     }
 
     @Test

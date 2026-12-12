@@ -25,6 +25,7 @@ import {
   pullDetail,
   pullSummary,
   sameRepository,
+  startFields,
   thread,
 } from "./forge-github-map.ts";
 import { queries, searchText } from "./forge-github-queries.ts";
@@ -209,6 +210,34 @@ export abstract class GitHubReads {
     const pull = { ...detail, checks, threads: [...unresolved, ...resolved] };
     await fillBodies(pull, this.#loadBodies(request, "readPullRequestFull"));
     return pull;
+  }
+
+  protected changedFileCount(repository: ForgeRepository, number: number, request: ForgeRequest) {
+    return this.#query(
+      request,
+      "listChangedFiles",
+      queries.changedFiles,
+      { ...location(repository), number },
+      (data) => count(item(data, number, "PullRequest").value.changedFiles),
+    );
+  }
+
+  async readStartItem(
+    repository: ForgeRepository,
+    kind: "issue" | "pullRequest",
+    number: number,
+    request: ForgeRequest,
+  ) {
+    const issue = kind === "issue";
+    const fields = await this.#query(
+      request,
+      "readStartItem",
+      queries.start(issue),
+      { ...location(repository), number },
+      (data) => startFields(repository, item(data, number, issue ? "Issue" : "PullRequest").value),
+    );
+    if (!("head" in fields)) return fields;
+    return { ...fields, checks: await this.fullChecks(repository, request, fields) };
   }
 
   async listComments(
