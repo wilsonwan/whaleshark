@@ -8,10 +8,11 @@
  * nothing is removed or narrowed. A change that would break a caller is a new tool with a new
  * name, and the old one stays.
  */
-import type { SessionHold } from "@whaleshark/protocol";
+import type { errorCode, SessionHold } from "@whaleshark/protocol";
 import { z } from "zod";
 import { ExitError, exitCode } from "../exit.ts";
 import { cutString } from "../item-size.ts";
+import type { Terminals } from "../terminals/terminals.ts";
 import type { PageInput } from "./show-page.ts";
 
 export const maxNameLength = 40;
@@ -53,13 +54,16 @@ export interface ToolCall<Input> {
   /** Fires when the call is cancelled: its result is then dropped, or replaced by a tool error. */
   signal: AbortSignal;
   sessions: ToolSessions;
+  terminals?: Terminals;
   now: () => number;
   /** Adds tools to the calling MCP session's list, and tells the agent that its list changed. */
   load: (names: readonly string[]) => void;
 }
 
+export type ToolErrorCode = (typeof errorCode)[keyof typeof errorCode];
+
 /** A handler's answer: a text of at most 8 KiB in UTF-8, or a tool error for the agent. */
-export type ToolOutcome = { text: string } | { error: string };
+export type ToolOutcome = { text: string } | { error: string; code?: ToolErrorCode };
 
 export interface ToolEntry<Input = unknown> {
   /** `^[a-z][a-z0-9_]{0,39}$`, unique in the catalogue. */
@@ -73,6 +77,7 @@ export interface ToolEntry<Input = unknown> {
   /** Every string has a maximum length and every array a maximum count; at most 4 KiB as JSON Schema. */
   input: z.ZodType<Input>;
   invalidInput?: string;
+  invalidInputCode?: ToolErrorCode;
   /** Listed from the start. */
   core: boolean;
   /** True for a tool that changes something; false for one that only shows, reads or asks the person. */

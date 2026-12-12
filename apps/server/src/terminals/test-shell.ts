@@ -17,6 +17,21 @@ while :; do
       i=1
       while [ "$i" -le "$2" ]; do printf 'line %s\n' "$i"; i=$((i + 1)); done
       ;;
+    split)
+      printf 'frag\033[32m'
+      IFS= read -r release || :
+      printf 'ment\033[0m\n'
+      ;;
+    colors) printf '\033[31mred\033[0m   \n' ;;
+    wide)
+      i=0
+      while [ "$i" -lt 200 ]; do printf 'row %s %s\n' "$i" "$2"; i=$((i + 1)); done
+      ;;
+    combining)
+      printf 'x'
+      i=0
+      while [ "$i" -lt 5000 ]; do printf '\314\201'; i=$((i + 1)); done
+      ;;
     flood) while :; do printf '%s\n' "$chunk"; done ;;
     exit) exit "$2" ;;
     signal) kill -s "$2" $$ ;;

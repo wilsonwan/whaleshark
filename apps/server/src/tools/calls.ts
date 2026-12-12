@@ -1,3 +1,4 @@
+import type { Terminals } from "../terminals/terminals.ts";
 import type { SessionClock } from "../timeline.ts";
 import { cutString } from "../item-size.ts";
 import {
@@ -55,6 +56,7 @@ export interface CallRequest {
 export interface ToolCallsOptions {
   catalogue: Catalogue;
   sessions: () => ToolSessions;
+  terminals?: () => Terminals;
   clock: SessionClock;
   log: (line: string) => void;
 }
@@ -86,7 +88,11 @@ export class ToolCalls {
     }
     const parsed = entry.input.safeParse(request.args ?? {});
     if (!parsed.success)
-      return end({ error: entry.invalidInput ?? invalidInputText(parsed.error.issues) }, "refused");
+      return end(
+        { error: entry.invalidInput ?? invalidInputText(parsed.error.issues) },
+        "refused",
+        entry.invalidInputCode,
+      );
     if (entry.needsTurn && !sessions().turnRunning(grant.session)) {
       return end({ error: needsTurnText }, "refused");
     }
@@ -108,6 +114,7 @@ export class ToolCalls {
             input: parsed.data,
             signal,
             sessions: sessions(),
+            terminals: this.#options.terminals?.(),
             now: () => clock.now(),
             load: request.load,
           }),
@@ -124,7 +131,7 @@ export class ToolCalls {
           running.reason === undefined ? "cancelled" : undefined,
         );
       }
-      if ("error" in outcome) return end(outcome, "error");
+      if ("error" in outcome) return end({ error: outcome.error }, "error", outcome.code);
       const bytes = Buffer.byteLength(outcome.text);
       if (bytes > maxResultBytes) {
         return end(

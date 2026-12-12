@@ -17,12 +17,13 @@ import {
 import { ExitError, exitCode, osReason } from "../exit.ts";
 import { systemSessionClock, type SessionClock } from "../timeline.ts";
 import type { AdapterTools } from "../adapter.ts";
-import type { Catalogue, ToolSessions } from "./catalogue.ts";
+import type { Catalogue } from "./catalogue.ts";
 import {
   agentClosedText,
   endCalls,
   stoppingText,
   ToolCalls,
+  type ToolCallsOptions,
   turnEndedText,
   turnStoppedText,
 } from "./calls.ts";
@@ -205,11 +206,7 @@ export class ToolsEndpoint {
   }
 
   /** Serves a catalogue. Before this, no token is live, so every call is refused. */
-  serve(options: {
-    catalogue: Catalogue;
-    sessions: () => ToolSessions;
-    clock: SessionClock;
-  }): SessionTools {
+  serve(options: Omit<ToolCallsOptions, "log">): SessionTools {
     const calls = new ToolCalls({ ...options, log: this.#options.log });
     this.#served = { catalogue: options.catalogue, calls };
     return {

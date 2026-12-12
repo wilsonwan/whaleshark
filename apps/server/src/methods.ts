@@ -221,6 +221,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
   });
   const sessionTools = parts.tools.serve({
     catalogue: catalogueOf(options.tools),
+    terminals: () => terminals,
     sessions: () => sessions,
     clock: sessionClock,
   });
