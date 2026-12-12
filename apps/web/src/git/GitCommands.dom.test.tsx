@@ -14,7 +14,12 @@ type App = Awaited<ReturnType<typeof startGit>>;
 const tools = () => screen.queryByRole("complementary", { name: "Tools" });
 const loaded = () => screen.findByRole("button", { name: "Fetch" });
 const actionCalls = (git: { calls: readonly { action: string }[] }) =>
-  git.calls.filter((call) => call.action !== "status" && call.action !== "diff");
+  git.calls.filter(
+    (call) =>
+      call.action !== "status" &&
+      call.action !== "diff" &&
+      !["account", "getPullRequest", "refreshPullRequest"].includes(call.action),
+  );
 const statusReads = (git: { calls: readonly { action: string }[] }) =>
   git.calls.filter((call) => call.action === "status").length;
 
@@ -41,22 +46,30 @@ describe("the commands in the registry", () => {
       "Git: Pull",
       "Git: Push",
       "Git: Commit",
+      "Git: Publish",
+      "Git: Refresh pull request",
+      "Git: Open pull request on GitHub",
     ]);
     expect(
       commands.filter((command) => command.id.startsWith("git.") && command.shortcut),
     ).toHaveLength(1);
   });
 
-  test("none is available with no session open, and all are while one is", async () => {
+  test("only the general Git commands are available before reading the repository", async () => {
     const { user } = startGit();
     const git = () => commands.filter((command) => command.id.startsWith("git."));
-    expect(git().map((command) => command.available())).toEqual(Array(6).fill(false));
+    expect(git().map((command) => command.available())).toEqual(Array(9).fill(false));
     await user.keyboard("{Control>}k{/Control}");
     await user.type(await screen.findByRole("combobox"), "git");
     expect(await screen.findByText("No matches")).toBeTruthy();
     await user.keyboard("{Escape}");
     await openSession("s1");
-    expect(git().map((command) => command.available())).toEqual(Array(6).fill(true));
+    expect(git().map((command) => command.available())).toEqual([
+      ...Array(6).fill(true),
+      false,
+      false,
+      false,
+    ]);
   });
 });
 
@@ -186,7 +199,11 @@ describe("Git: Refresh, Fetch, Pull and Push", () => {
     await openSession("s1");
     await runFromPalette(user, "Git: Fetch");
     expect(await screen.findByText("Fetched.")).toBeTruthy();
-    expect(git.calls.map((call) => call.action)).toEqual(["status", "fetch"]);
+    expect(
+      git.calls
+        .filter((c) => !["account", "getPullRequest", "refreshPullRequest"].includes(c.action))
+        .map((c) => c.action),
+    ).toEqual(["status", "fetch"]);
   });
 
   test("an action whose button is disabled does nothing", async () => {
@@ -224,4 +241,12 @@ describe("Git: Refresh, Fetch, Pull and Push", () => {
     expect(await screen.findByText("No status.")).toBeTruthy();
     expect(actionCalls(git)).toEqual([]);
   });
+});
+
+test("Git: Publish opens the hidden pane and focuses Title from the palette", async () => {
+  const { user } = await startOpen();
+  await user.click(screen.getByRole("button", { name: "Tools pane" }));
+  await runFromPalette(user, "Git: Publish");
+  const title = await screen.findByRole("textbox", { name: "Title" });
+  await waitFor(() => expect(document.activeElement).toBe(title));
 });

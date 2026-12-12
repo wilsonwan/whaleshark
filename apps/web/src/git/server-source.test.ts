@@ -1,6 +1,7 @@
+import { sampleLink } from "./mock-pull-requests";
 import { errorCode, type MethodName, type Result } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
-import type { RequestOutcome } from "../desktop/server";
+import { readOutcome, type RequestOutcome } from "../desktop/server";
 import { appFailures } from "../sessions/project-actions";
 import { connectedState, fakeServer, onLocal } from "../test/server";
 import { createGitServerSource, gitWriteTimeoutsMs, noGitSupport } from "./server-source";
@@ -257,5 +258,167 @@ describe("the connection", () => {
     source.close();
     fake.setState(connectedState(2));
     expect(source.connection()).toBe(1);
+  });
+});
+
+describe("pull requests", () => {
+  const fields = {
+    title: " Title ",
+    body: "\nbody\n",
+    base: "dev",
+    draft: true,
+    commit: { message: " Save ", all: false },
+  };
+  const reading = {
+    branch: "main",
+    repository: null,
+    pullRequest: null,
+    suggestedBase: null,
+    upstream: false,
+  };
+  test("account has no session, defaults omit flags and only Publish extends the timeout", async () => {
+    const { fake, source } = await connected();
+    const account = { state: "signed-in", login: "a".repeat(39) } as const;
+    for (const explicit of [false, true]) {
+      const pending = source.account(explicit);
+      const get = source.getPullRequest("s1");
+      const refresh = source.refreshPullRequest("s1", explicit);
+      const publish = source.publish("s1", fields);
+      expect(
+        fake.requests.map(({ method, params, options }) => [method, params, options]),
+      ).toStrictEqual([
+        [
+          "forge.account",
+          explicit ? { forge: "github", refresh: true } : { forge: "github" },
+          undefined,
+        ],
+        ["pullRequests.get", { session: "s1" }, undefined],
+        [
+          "pullRequests.refresh",
+          explicit ? { session: "s1", force: true } : { session: "s1" },
+          undefined,
+        ],
+        ["pullRequests.publish", { session: "s1", ...fields }, { timeoutMs: 600_000 }],
+      ]);
+      fake.replyTo("forge.account", result<"forge.account">(account));
+      fake.replyTo("pullRequests.get", result<"pullRequests.get">(reading));
+      fake.replyTo("pullRequests.refresh", result<"pullRequests.refresh">(reading));
+      const published = {
+        created: true,
+        commit: "a".repeat(40),
+        pushed: { remote: "origin", branch: "main" },
+        pullRequest: sampleLink(12, "a".repeat(40)),
+      };
+      fake.replyTo("pullRequests.publish", result<"pullRequests.publish">(published));
+      expect(await pending).toEqual({ ok: true, value: account });
+      expect(await get).toEqual({ ok: true, value: reading });
+      expect(await refresh).toEqual({ ok: true, value: reading });
+      expect(await publish).toEqual({ ok: true, value: published });
+    }
+  });
+
+  test.each([
+    ["same_branch", "Choose a different base."],
+    ["git_busy", "Another operation is running."],
+    ["git_failed", "The checkout or push destination changed."],
+    ["git_failed", "Committed 1a2b3c4. Push failed."],
+    ["forge_failed", "Committed 1a2b3c4 and pushed it. Create failed."],
+    ["forge_failed", "Pushed. Create failed."],
+  ])("keeps %s and %s", async (code, message) => {
+    const { fake, source } = await connected();
+    const pending = source.publish("s1", fields);
+    fake.replyTo("pullRequests.publish", { outcome: "error", code, message });
+    expect(await pending).toEqual({ ok: false, failure: { code, message } });
+  });
+
+  test("all four actions recognise older servers and distinguish a timeout", async () => {
+    const { fake, source } = await connected();
+    const actions = [
+      source.account(),
+      source.getPullRequest("s1"),
+      source.refreshPullRequest("s1"),
+      source.publish("s1", fields),
+    ];
+    for (const method of fake.waiting())
+      fake.replyTo(method, { outcome: "error", code: "unknown_method", message: "unknown" });
+    for (const action of actions)
+      expect(await action).toEqual({
+        ok: false,
+        failure: {
+          code: "unknown_method",
+          message: "This server cannot publish pull requests yet. Update the server.",
+        },
+      });
+    const publish = source.publish("s1", fields);
+    fake.replyTo("pullRequests.publish", { outcome: "failure", reason: "timeout" });
+    expect(await publish).toEqual({ ok: false, failure: { message: appFailures.timeout } });
+    fake.setState(connectedState(1, "1", [], "remote"));
+    expect(source.machine()).toBe("remote");
+  });
+});
+
+describe("the desktop boundary for pull requests", () => {
+  const reply = (method: MethodName, result: unknown) =>
+    readOutcome(method, { outcome: "result", connection: 1, result }).outcome;
+  test("keeps the first 4,000 code points of the new methods' errors", () => {
+    for (const method of [
+      "forge.account",
+      "pullRequests.get",
+      "pullRequests.refresh",
+      "pullRequests.publish",
+    ] as const) {
+      const message = "😀".repeat(4000);
+      for (const suffix of ["", "x"])
+        expect(
+          readOutcome(method, { outcome: "error", code: "x", message: message + suffix }),
+        ).toEqual({ outcome: "error", code: "x", message });
+    }
+  });
+  test("accepts the largest account fields and rejects a longer login or message", () => {
+    for (const [size, expected] of [
+      [0, "result"],
+      [1, "failure"],
+    ] as const) {
+      expect(reply("forge.account", { state: "signed-in", login: "a".repeat(39 + size) })).toBe(
+        expected,
+      );
+      expect(
+        reply("forge.account", { state: "signed-out", message: "😀".repeat(500 + size) }),
+      ).toBe(expected);
+    }
+  });
+  test("the desktop accepts the largest link and rejects any oversized field", () => {
+    const url = "https://a/" + "x".repeat(1990);
+    const check = { state: "passed", name: "😀".repeat(200), url };
+    const link = sampleLink(12, "a".repeat(40));
+    const branch = "é".repeat(127) + "a";
+    const items = Array(100).fill(check);
+    const large = {
+      ...link,
+      url,
+      head: branch,
+      base: branch,
+      title: "😀".repeat(300),
+      checks: { ...link.checks, items },
+    };
+    const read = (change: object) =>
+      reply("pullRequests.get", {
+        branch: "topic",
+        upstream: true,
+        repository: null,
+        suggestedBase: null,
+        pullRequest: { ...large, ...change },
+      });
+    expect(read({})).toBe("result");
+    for (const change of [
+      { url: url + "a" },
+      { title: large.title + "x" },
+      { head: branch + "a" },
+      { base: branch + "a" },
+      { checks: { ...large.checks, items: [...items, check] } },
+      { checks: { ...large.checks, items: [{ ...check, name: check.name + "a" }] } },
+      { checks: { ...large.checks, items: [{ ...check, url: url + "x" }] } },
+    ])
+      expect(read(change)).toBe("failure");
   });
 });

@@ -53,7 +53,11 @@ export function startGit({
   sessions?: Session[];
 } = {}) {
   const sessionSource = createMockSource({ projects: [project("p1")], sessions });
-  const git = createMockGitSource({ repositories, ...options });
+  const git = createMockGitSource({
+    repositories,
+    onPullRequest: (id, summary) => sessionSource.setPullRequest(id, summary),
+    ...options,
+  });
   const rendered = renderApp({ source: sessionSource, git });
   return { ...rendered, git, sessions: sessionSource };
 }
