@@ -28,6 +28,7 @@ import { GitTargets } from "./git-target.ts";
 import { GitWriter, GitWriteSlots } from "./git-write.ts";
 import type { Machine } from "./machine.ts";
 import { MethodError } from "./method-error.ts";
+import { notificationHandlers } from "./notifications/handlers.ts";
 import { Projects } from "./projects.ts";
 import { RawLog } from "./raw-log.ts";
 import { maxQueued, Sessions } from "./sessions.ts";
@@ -180,6 +181,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
   });
   const rawLog = new RawLog({ dataDir: parts.dataDir, uid: parts.uid, log: parts.log });
   const sessionClock = options.sessionClock ?? systemSessionClock;
+  const notifications = notificationHandlers(parts.directory, sessionClock, parts.log);
   const environments = new AgentEnvironments({
     read: options.environment,
     fallback: () => process.env,
@@ -299,6 +301,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
   const dictation = createDictationHandlers(parts, options.dictation);
   return {
     ...directoryHandlers(parts.directory),
+    ...notifications,
     ...handlers,
     ...dictation.handlers,
     ...createTerminalHandlers(terminals),
