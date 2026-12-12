@@ -81,9 +81,11 @@ function ask(script: string, hold = false) {
   const replies = new Map<string, string>();
   const ids = dialogs.map((_, i) => "question-" + i);
   dialogs.forEach((dialog, i) => send("extension_ui_request", { ...dialog, id: ids[i] }));
+  let expired = false;
   const timer =
     script === "ask-timeout"
       ? setTimeout(() => {
+          expired = true;
           message("unanswered");
           if (!hold) settle();
         }, 2000)
@@ -91,6 +93,7 @@ function ask(script: string, hold = false) {
   return {
     stop: () => clearTimeout(timer),
     reply(record: RecordData) {
+      if (expired) return;
       const id = String(record.id);
       if (!ids.includes(id) || replies.has(id)) throw new Error("Unexpected dialog response");
       replies.set(id, record.cancelled ? "cancelled" : String(record.confirmed ?? record.value));
@@ -421,6 +424,14 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
       case "ask-flood":
       case "ask-timeout":
         dialogs = ask(script, prompt.message === "ask-timeout hold");
+        return;
+      case "mcp-dialog":
+        send("extension_ui_request", {
+          method: "select",
+          id: "choice",
+          title: "Pick " + access!.token,
+          options: ["Option " + access!.token],
+        });
         return;
       case "mcp-echo": {
         const token = access!.token;

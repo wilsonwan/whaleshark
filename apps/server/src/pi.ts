@@ -132,7 +132,6 @@ async function startPi(
     controller.abort();
     conversation.close();
     process.extraPipe?.destroy();
-    process.stdin.end();
     const timer = setTimeout(() => {
       if (process.pid !== undefined) killProcessGroup(process.pid);
     }, killGraceMs);

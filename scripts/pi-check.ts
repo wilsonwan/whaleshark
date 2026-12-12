@@ -82,7 +82,10 @@ export function piHistory(files: string[], out: Out) {
   const ids = new Set<string>();
   const counts = new Map<string, number>();
   for (const { message } of readRawLog(files).messages) {
-    if (dialog(message)) sawDialog = true;
+    if (dialog(message)) {
+      sawDialog = true;
+      continue;
+    }
     if (
       message.type === "response" &&
       message.command === "get_state" &&

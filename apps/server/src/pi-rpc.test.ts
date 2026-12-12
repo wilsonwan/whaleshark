@@ -53,6 +53,7 @@ test("the seventeenth pending command closes the queue exactly once", () => {
   for (let i = 0; i < 16; i++) rpc.send("get_state", () => {});
   expect(failures).toBe(0);
   rpc.send("get_state", () => {});
+  expect(failures).toBe(1);
   clock.advance(30000);
   expect(failures).toBe(1);
   expect(clock.pending).toBe(0);
@@ -216,4 +217,17 @@ test("an answer cannot outlive its dialog while waiting for drain", async () => 
   ]);
   complete[1]!();
   rpc.close();
+});
+
+test("the first blocked write fails after exactly 30 seconds without a pending command", () => {
+  const clock = new TestClock();
+  const sink = new Writable({ highWaterMark: 1, write() {} });
+  let failures = 0;
+  const rpc = new PiRpc(sink, clock, () => failures++);
+  rpc.cancel("a");
+  clock.advance(29999);
+  expect(failures).toBe(0);
+  clock.advance(1);
+  expect(failures).toBe(1);
+  sink.destroy();
 });

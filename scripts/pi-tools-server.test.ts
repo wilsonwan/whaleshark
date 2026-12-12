@@ -170,6 +170,19 @@ test("a token echoed on failed startup is scrubbed and revoked", async () => {
   await privateOutput();
 });
 
+test("a dialog shows the question and options without the tools token", async () => {
+  const { client, session, grant, privateOutput } = await open();
+  await client.client.call("timeline.subscribe", { session });
+  await client.client.call("sessions.send", { session, text: "mcp-dialog" });
+  const [request] = await waitForOpenRequests(client, session);
+  await grant();
+  await privateOutput();
+  expect(request?.details).toMatchObject({
+    kind: "question",
+    questions: [{ text: "Pick [secret]", options: [{ label: "Option [secret]" }] }],
+  });
+});
+
 test("stdout, stderr, decoded keys, split deltas, tool data and shutdown stay private", async () => {
   const { client, session, items, grant, privateOutput } = await open();
   await client.client.call("timeline.subscribe", { session });

@@ -477,6 +477,8 @@ export class PiConversation {
           line = JSON.stringify(record);
         }
       }
+      if (fields(record) && dialog(record))
+        line = JSON.stringify({ type: record.type, method: record.method });
       this.#output.rawLog(line);
       if (fields(record) && this.#handle(record, arrived)) return;
     } catch {
@@ -528,7 +530,7 @@ export class PiConversation {
       const result = this.#dialogs.receive(record, allowed, arrived);
       if (result === "invalid") {
         this.#fail("Whaleshark could not cancel a Pi extension question.");
-        return false;
+        return true;
       }
       if (result === "cancelled" && !this.#closed)
         active?.turn.notice("Whaleshark could not show a Pi extension question and cancelled it.");
@@ -607,16 +609,16 @@ export class PiConversation {
     this.#saveReference();
     if (!this.#ready && this.#diagnostic)
       this.#end({ outcome: "failed", error: piError(this.#diagnostic) });
-    this.close();
+    this.close("discard");
     this.#output.report({ type: "exited", ...exit });
   }
 
-  close() {
+  close(mode: "drain" | "discard" = "drain") {
     this.#closed = true;
     this.#dialogs.clear(true);
     this.#opened(false);
     this.#active = undefined;
     this.#logLate();
-    this.#rpc.close();
+    this.#rpc.close(mode);
   }
 }

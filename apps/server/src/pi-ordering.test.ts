@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -610,4 +611,103 @@ test("control characters in a choice are hidden but its original value goes back
   expect(f.commands.slice(3)).toEqual([
     { type: "extension_ui_response", id: "q", value: "one\ttwo" },
   ]);
+});
+
+function block(f: Run) {
+  const value = "x".repeat(f.input.writableHighWaterMark);
+  const { key } = ask(f, { method: "select", id: "block", options: [value], timeout: 0 });
+  f.input.cork();
+  f.pi.answer(key, {
+    kind: "question",
+    answers: [{ chosen: ["x".repeat(199) + "…"], written: null }],
+  });
+  expect(f.input.writableNeedDrain).toBe(true);
+}
+
+async function drain(f: Run) {
+  const drained = once(f.input, "drain");
+  f.input.uncork();
+  await drained;
+}
+
+test("a queued answer reserves its Pi id until the write", async () => {
+  const f = running();
+  block(f);
+  const { key } = ask(f);
+  f.pi.answer(key, { kind: "question", answers: [written] });
+  f.send(input);
+  const next = f.events.at(-1);
+  if (next?.type === "request")
+    f.pi.answer(next.key, { kind: "question", answers: [{ chosen: [], written: "second" }] });
+  await drain(f);
+  expect(f.events.at(-1)).toMatchObject({ type: "turn-ended", outcome: "failed" });
+  expect(f.commands.filter((c) => c.id === "q")).toEqual([
+    { type: "extension_ui_response", id: "q", value: "blue" },
+  ]);
+});
+
+test("a queued cancellation reserves its Pi id until the write", async () => {
+  const f = running();
+  block(f);
+  f.send({ ...input, title: "" });
+  f.send(input);
+  await drain(f);
+  expect(f.events.at(-1)).toMatchObject({ type: "turn-ended", outcome: "failed" });
+  expect(f.commands.filter((c) => c.id === "q")).toEqual([cancellation]);
+});
+
+test("exit discards replies still waiting to drain during shutdown", async () => {
+  const f = running();
+  block(f);
+  ask(f);
+  f.pi.close();
+  f.pi.exited({ code: 0, signal: null });
+  await drain(f);
+  expect(f.commands.slice(4)).toEqual([]);
+  expect(f.clock.pending).toBe(0);
+});
+
+test("closing a blocked conversation delivers each cancellation before EOF", async () => {
+  const f = running();
+  block(f);
+  for (const id of ["a", "b", "c", "d"]) ask(f, { id });
+  const finished = once(f.input, "finish");
+  f.pi.close();
+  await drain(f);
+  expect(f.commands.slice(4)).toEqual(["a", "b", "c", "d"].map((id) => ({ ...cancellation, id })));
+  await finished;
+  expect(f.clock.pending).toBe(0);
+});
+
+test.each(["malformed", "stopping", "cap", "answer", "dismiss"])(
+  "a blocked %s response expires at Pi's deadline",
+  async (action) => {
+    const f = running();
+    if (action === "cap") {
+      ask(f, { timeout: 86400001 });
+      f.clock.advance(86400000 - 10);
+    }
+    block(f);
+    if (action === "stopping") f.pi.interrupt();
+    if (action === "malformed" || action === "stopping")
+      f.send({ ...input, title: action === "malformed" ? "" : "Name" });
+    if (action === "answer" || action === "dismiss") {
+      const { key } = ask(f);
+      f.pi.answer(key, { kind: "question", answers: action === "dismiss" ? null : [written] });
+    }
+    f.clock.advance(action === "cap" ? 11 : 1000);
+    await drain(f);
+    expect(f.commands.filter((c) => c.id === "q")).toEqual([]);
+    if (action !== "stopping") ask(f);
+  },
+);
+
+test("a timed confirmation is withdrawn without replying", () => {
+  const f = running();
+  const { key } = ask(f, { method: "confirm" });
+  f.clock.advance(999);
+  expect(f.events.at(-1)?.type).toBe("request");
+  f.clock.advance(1);
+  expect(f.events.at(-1)).toEqual({ type: "request-withdrawn", key });
+  expect(f.commands).toHaveLength(3);
 });

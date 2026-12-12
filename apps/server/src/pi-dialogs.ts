@@ -21,9 +21,8 @@ interface Pending {
 }
 
 function parse(record: Fields, log: (line: string) => void) {
-  const { method, title, message, prefill, placeholder, options, timeout = 0 } = record;
+  const { method, title, message, prefill, placeholder, options } = record;
   if (typeof title !== "string" || !title) return;
-  if (typeof timeout !== "number" || !Number.isFinite(timeout) || timeout < 0) return;
   if (method === "input" && placeholder !== undefined && typeof placeholder !== "string") return;
   const extra = method === "confirm" ? message : method === "editor" ? prefill : undefined;
   if (extra !== undefined && typeof extra !== "string") return;
@@ -52,7 +51,7 @@ function parse(record: Fields, log: (line: string) => void) {
     multiple: false,
     written: !choices.size,
   };
-  return { question, choices, timeout: method === "editor" ? 0 : timeout };
+  return { question, choices };
 }
 
 export class PiDialogs {
@@ -71,19 +70,24 @@ export class PiDialogs {
   receive(record: Fields, allowed: boolean, arrived: number) {
     const { id } = record;
     if (typeof id !== "string" || !id || id.length > 1024) return "invalid";
+    if (this.#rpc.awaitingWrite(id)) return "invalid";
     for (const pending of this.#open.values()) if (pending.id === id) return "invalid";
-    const parsed = allowed && this.#open.size < maxOpenRequests && parse(record, this.#output.log);
+    const { timeout = 0 } = record;
+    const valid = typeof timeout === "number" && Number.isFinite(timeout) && timeout >= 0;
+    const timed = valid && timeout > 0 && record.method !== "editor";
+    const expires = timed ? arrived + timeout : undefined;
+    const parsed =
+      valid && allowed && this.#open.size < maxOpenRequests && parse(record, this.#output.log);
     if (!parsed) {
-      this.#rpc.cancel(id);
+      this.#rpc.cancel(id, expires);
       this.#output.log("Cancelled a Pi extension question");
       return "cancelled";
     }
-    const { question, choices, timeout } = parsed;
+    const { question, choices } = parsed;
     const key = "dialog/" + ++this.#next;
-    const pending: Pending = { id, choices };
+    const pending: Pending = { id, choices, expires };
     this.#open.set(key, pending);
-    if (timeout > 0) {
-      pending.expires = arrived + timeout;
+    if (timed) {
       const delay = arrived + Math.min(timeout, day) - this.#clock.now();
       pending.timer = this.#clock.setTimeout(
         () => this.#withdraw(key, timeout > day),
@@ -111,7 +115,7 @@ export class PiDialogs {
   #withdraw(key: string, cancel: boolean) {
     const pending = this.#take(key);
     if (!pending) return;
-    if (cancel) this.#rpc.cancel(pending.id);
+    if (cancel) this.#rpc.cancel(pending.id, pending.expires);
     this.#output.report({ type: "request-withdrawn", key });
   }
 
