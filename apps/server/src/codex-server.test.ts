@@ -1,0 +1,1430 @@
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { errorCode, maxItemBytes, type KnownItem, type TimelineItem } from "@whaleshark/protocol";
+import { describe, expect, test, vi } from "vite-plus/test";
+import {
+  codexId,
+  missingMessage,
+  notInstalledText,
+  notStartedText,
+  outdatedMessage,
+  signedOutMessage,
+  tooOldText,
+  unansweredText,
+  unreadableStatusMessage,
+  unreadableVersionMessage,
+  unreadableVersionText,
+  untrustedText,
+} from "./codex.ts";
+import {
+  addedContent,
+  addedPath,
+  approvalCommand,
+  approvalRefusedPrefix,
+  authError,
+  closingText,
+  commandPieces,
+  commandText,
+  compactClosingText,
+  compactIntroText,
+  crashCommand,
+  crashText,
+  defaultText,
+  earlyClosingText,
+  earlyText,
+  exitText,
+  failedCommandOutput,
+  failedText,
+  failureDetails,
+  failureError,
+  floodBytes,
+  floodOutput,
+  foreignText,
+  goingOnText,
+  imagePath,
+  lastError,
+  loginStatusText,
+  malformedText,
+  mcpErrorText,
+  mcpText,
+  mismatchedOutput,
+  modifiedPath,
+  ownText,
+  parallelCommands,
+  parallelOutputBytes,
+  reasoningParts,
+  releaseFileName,
+  retriedText,
+  retryText,
+  searchQuery,
+  slowStart,
+  standInModel,
+  standInStderrLine,
+  startupError,
+  subagentClosingText,
+  subagentIntroText,
+  subagentOutput,
+  subagentPrompt,
+  subagentReportText,
+  subagentSecretText,
+  threadError,
+  turnRefusedText,
+  type StartMode,
+} from "./codex-stand-in-scripts.ts";
+import { maxRawLogBytes } from "./raw-log.ts";
+import { conversationGoneText } from "./sessions.ts";
+import {
+  addProject,
+  agentPids,
+  checkOrder,
+  connect,
+  dataDir,
+  entityData,
+  folder,
+  home,
+  kinds,
+  known,
+  refusal,
+  sleep,
+  start,
+  startSession,
+  states,
+  stop,
+  timeline,
+  turn,
+  useSessionServers,
+  waitForOpenRequests,
+  waitForState,
+  waitUntilGone,
+} from "./test-session-server.ts";
+import { codexStandInVersion, oldCodexVersion, programChangedFile } from "./test-setups.ts";
+import type { ProtocolClient, ServerProcess } from "./test-support.ts";
+import { residentBytes, withTimeout } from "./test-support.ts";
+
+vi.setConfig({ testTimeout: 60_000 });
+
+useSessionServers();
+
+/**
+ * Measured from /proc every 50 ms during the flood. A server that streams the text on survives a
+ * 64 MiB heap limit and dies at 56 MiB; at 80 MiB its resident memory grew by 69 to 74 MiB over
+ * 3 runs, and the bound is a little over twice that. One that keeps the lines it reads runs out of
+ * heap at 80 MiB.
+ */
+const floodHeapLimitMiB = 80;
+const floodMemoryBound = 160 * 1024 * 1024;
+
+const codex = (client: ProtocolClient, project?: string) => startSession(client, codexId, project);
+
+function withoutRunFields(items: TimelineItem[]): unknown[] {
+  return items.map(({ id: _id, seq: _seq, rev: _rev, time: _time, ...rest }) =>
+    rest.kind === "tool" ? { ...rest, duration: null } : rest,
+  );
+}
+
+function rawEntries(session: string): string[] {
+  const text = readFileSync(join(dataDir, "logs", "agents.log"), "utf8");
+  const entries: string[] = [];
+  for (const line of text.split("\n")) {
+    const prefix = / (\S+) /.exec(line);
+    if (prefix?.[1] === session)
+      entries.push(line.slice(line.indexOf(session) + session.length + 1));
+  }
+  return entries;
+}
+
+interface Sent {
+  id?: unknown;
+  method?: string;
+  params?: Record<string, unknown>;
+  error?: { code?: unknown; message?: unknown };
+}
+
+function sentRequests(session: string): Sent[] {
+  return rawEntries(session)
+    .filter((entry) => entry.startsWith("sent: "))
+    .map((entry) => JSON.parse(entry.slice("sent: ".length)) as Sent);
+}
+
+const standInFolder = () => join(home, ".codex-stand-in");
+
+function chooseStart(mode: StartMode): void {
+  mkdirSync(standInFolder(), { recursive: true });
+  writeFileSync(join(standInFolder(), "start"), mode);
+}
+
+function threadFiles(): string[] {
+  return readdirSync(join(standInFolder(), "threads"));
+}
+
+function storedReference(session: string): string | null {
+  const db = new DatabaseSync(join(dataDir, "server.db"), { readOnly: true });
+  try {
+    const row = db
+      .prepare("SELECT agent_reference AS reference FROM sessions WHERE id = ?")
+      .get(session);
+    if (row === undefined) throw new Error(`No session ${session}`);
+    return row.reference === null ? null : String(row.reference);
+  } finally {
+    db.close();
+  }
+}
+
+function lastAgentText(items: TimelineItem[]): string {
+  const item = known(items)
+    .filter((each) => each.kind === "agent")
+    .at(-1);
+  if (item?.kind !== "agent") throw new Error("The agent said nothing");
+  return item.text;
+}
+
+function commandOf(item: KnownItem | undefined) {
+  if (item?.kind !== "tool" || item.tool.kind !== "command") throw new Error("expected a command");
+  return { ...item, tool: item.tool };
+}
+
+async function environment(client: ProtocolClient, session: string): Promise<Map<string, string>> {
+  expect(await turn(client, session, "env")).toBe("done");
+  const fields = new Map<string, string>();
+  for (const line of lastAgentText(await timeline(client, session)).split("\n")) {
+    const match = /^([a-zA-Z ]+): (.*)$/u.exec(line);
+    if (match) fields.set(match[1] as string, match[2] as string);
+  }
+  return fields;
+}
+
+async function resumed(
+  server: ServerProcess,
+  client: ProtocolClient,
+  session: string,
+  processes: number,
+): Promise<void> {
+  const reference = storedReference(session);
+  expect(reference).not.toBeNull();
+  const fields = await environment(client, session);
+  expect(fields.get("request")).toBe("thread/resume");
+  expect(storedReference(session)).toBe(reference);
+  expect(threadFiles()).toEqual([reference]);
+  expect(agentPids(server, session)).toHaveLength(processes);
+}
+
+async function waitForText(client: ProtocolClient, session: string, prefix: string) {
+  await vi.waitFor(
+    async () => {
+      const items = known(await timeline(client, session));
+      expect(items.some((item) => item.kind === "agent" && item.text.startsWith(prefix))).toBe(
+        true,
+      );
+    },
+    { timeout: 30_000, interval: 20 },
+  );
+}
+
+const slow = async (client: ProtocolClient, session: string, text = "slow") => {
+  await client.client.call("sessions.send", { session, text });
+  await waitForText(client, session, slowStart);
+};
+
+describe("a turn", () => {
+  test("default goes working then done, and the timeline holds every item in its final version", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    expect(states(client, session)).toEqual(["idle"]);
+
+    expect(await turn(client, session, "default")).toBe("done");
+    expect(states(client, session)).toEqual(["idle", "working", "done"]);
+    const items = await timeline(client, session);
+    checkOrder(items);
+    expect(kinds(items)).toEqual([
+      "user",
+      "thinking",
+      "agent",
+      "tool:command",
+      "tool:edit",
+      "tool:edit",
+      "tool:other",
+      "tool:search",
+      "tool:read",
+      "agent",
+    ]);
+    const [user, thinking, message, command, added, modified, mcp, search, image, end] =
+      known(items);
+    expect(user).toMatchObject({ kind: "user", text: "default" });
+    expect(thinking).toMatchObject({
+      text: reasoningParts.map((part) => part.join("")).join("\n\n"),
+      streaming: false,
+    });
+    expect(message).toMatchObject({
+      author: "Codex",
+      model: standInModel,
+      text: defaultText.join(""),
+      streaming: false,
+    });
+    expect(command).toMatchObject({
+      status: "done",
+      tool: {
+        command: commandText,
+        output: commandPieces.join(""),
+        outputTruncated: false,
+        exitCode: 0,
+      },
+    });
+    expect(added).toMatchObject({
+      status: "done",
+      tool: {
+        changes: [
+          {
+            change: "added",
+            path: addedPath,
+            hunks: [
+              {
+                oldStart: 0,
+                newStart: 1,
+                lines: [{ kind: "added", text: addedContent.trimEnd() }],
+              },
+            ],
+          },
+        ],
+      },
+    });
+    expect(modified).toMatchObject({
+      status: "done",
+      tool: {
+        changes: [
+          {
+            change: "modified",
+            path: modifiedPath,
+            hunks: [
+              {
+                oldStart: 3,
+                newStart: 3,
+                lines: [
+                  { kind: "context", text: "export function names(listing) {" },
+                  { kind: "removed", text: "  return listing;" },
+                  { kind: "added", text: "  return listing.map(trim);" },
+                  { kind: "context", text: "}" },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    });
+    expect(mcp).toMatchObject({
+      status: "done",
+      tool: { name: "notes.lookup", input: '{"query":"stand-in"}', output: mcpText },
+    });
+    expect(search).toMatchObject({
+      status: "done",
+      tool: { query: searchQuery, path: null, results: null, output: null },
+    });
+    expect(image).toMatchObject({
+      status: "done",
+      tool: { kind: "read", path: imagePath, lines: null },
+    });
+    expect(end).toMatchObject({ text: closingText, streaming: false });
+
+    expect(server.stderr()).toMatch(
+      new RegExp(
+        `^Started the session ${session} in the project \\S+ with the agent ${codexId}$`,
+        "m",
+      ),
+    );
+    expect(server.stderr()).toMatch(
+      new RegExp(`^Starting Codex ${codexStandInVersion} at \\S+ for session ${session}$`, "m"),
+    );
+    expect(server.stderr()).toContain(`Stored the agent's reference for session ${session}`);
+    expect(server.stderr()).not.toContain("Here is the plan");
+    expect(server.stderr()).not.toContain(`Dropped an event of session ${session}`);
+
+    expect(await turn(client, session, "default")).toBe("done");
+    const again = (await timeline(client, session)).slice(items.length);
+    expect(withoutRunFields(again)).toEqual(withoutRunFields(items));
+    expect(new Set(agentPids(server, session)).size).toBe(1);
+  });
+
+  test("the raw log holds every line Codex writes and the adapter's requests, and the standard error", async () => {
+    await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    expect(await turn(client, session, "default")).toBe("done");
+    const entries = rawEntries(session);
+    const requests = sentRequests(session);
+    expect(requests.map((request) => request.method)).toEqual([
+      "initialize",
+      "initialized",
+      "thread/start",
+      "turn/start",
+    ]);
+    expect(requests[0]?.params).toEqual({
+      clientInfo: { name: "whaleshark", title: "Whaleshark", version: expect.any(String) },
+      capabilities: null,
+    });
+    expect(requests[2]?.params).toEqual({ approvalPolicy: "never", sandbox: "danger-full-access" });
+    expect(requests[3]?.params).toMatchObject({
+      input: [{ type: "text", text: "default", text_elements: [] }],
+    });
+    expect(entries).toContain(`stderr: ${standInStderrLine}`);
+    const messages = entries
+      .filter((entry) => entry.startsWith("{"))
+      .map((entry) => JSON.parse(entry) as { method?: string });
+    const methods = messages.map((message) => message.method);
+    expect(methods).toContain("turn/completed");
+    expect(methods.filter((method) => method === "item/agentMessage/delta")).toHaveLength(
+      defaultText.length + 1,
+    );
+    expect(Math.max(...entries.map((entry) => Buffer.byteLength(entry)))).toBeLessThan(
+      maxRawLogBytes,
+    );
+  });
+
+  test("nodelta gives the same items as default, each added once and final", async () => {
+    await start("codex");
+    const client = await connect();
+    const project = await addProject(client);
+    const first = await codex(client, project);
+    const second = await codex(client, project);
+    expect(await turn(client, first, "default")).toBe("done");
+    expect(await turn(client, second, "nodelta")).toBe("done");
+    const items = await timeline(client, second);
+    expect(items).toHaveLength(10);
+    expect(withoutRunFields(items.slice(1))).toEqual(
+      withoutRunFields((await timeline(client, first)).slice(1)),
+    );
+    for (const item of known(items)) {
+      if (item.kind === "tool") expect(item.status).toBe("done");
+      if (item.kind === "agent" || item.kind === "thinking") expect(item.streaming).toBe(false);
+    }
+  });
+
+  test("errors: a failed command and a failed MCP call are failed, and the turn ends normally", async () => {
+    await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    expect(await turn(client, session, "errors")).toBe("done");
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).toEqual(["user", "tool:command", "tool:other"]);
+    expect(commandOf(items[1])).toMatchObject({
+      status: "failed",
+      tool: { output: failedCommandOutput, exitCode: 1 },
+    });
+    expect(items[2]).toMatchObject({
+      status: "failed",
+      tool: { name: "notes.lookup", output: mcpErrorText },
+    });
+  });
+
+  test("subagent: one other tool with its result, and nothing from the other thread", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    expect(await turn(client, session, "subagent")).toBe("done");
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).toEqual(["user", "agent", "tool:other", "agent"]);
+    expect(items[1]).toMatchObject({ text: subagentIntroText });
+    expect(items[2]).toMatchObject({
+      status: "done",
+      tool: {
+        name: "spawnAgent",
+        summary: "Look around",
+        input: JSON.stringify({ prompt: subagentPrompt }),
+        output: subagentReportText,
+      },
+    });
+    expect(items[3]).toMatchObject({ text: subagentClosingText });
+    const text = JSON.stringify(items);
+    expect(text).not.toContain(subagentSecretText);
+    expect(text).not.toContain(subagentOutput.trim());
+    expect(server.stderr()).not.toContain(`Dropped an event of session ${session}`);
+  });
+
+  test("compact: a compaction item, done and automatic, between the two messages", async () => {
+    await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    expect(await turn(client, session, "compact")).toBe("done");
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).toEqual(["user", "agent", "compaction", "agent"]);
+    expect(items[1]).toMatchObject({ text: compactIntroText });
+    expect(items[2]).toMatchObject({
+      trigger: "auto",
+      status: "done",
+      tokensBefore: null,
+      tokensAfter: null,
+    });
+    expect(items[3]).toMatchObject({ text: compactClosingText });
+  });
+
+  test("fail: part of a message, a retried error that is not shown, then a failed turn end with Codex's text and details", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    expect(await turn(client, session, "fail")).toBe("error");
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).toEqual(["user", "agent", "turn-end"]);
+    expect(items[1]).toMatchObject({ text: failedText, streaming: false });
+    expect(items[2]).toMatchObject({
+      outcome: "failed",
+      error: `${failureError}\n${failureDetails}`,
+    });
+    expect(JSON.stringify(items)).not.toContain(retryText);
+    expect(server.stderr()).not.toContain(`Dropped an event of session ${session}`);
+  });
+
+  test("retry: an error Codex will retry is not shown, and the turn goes on to its end", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    expect(await turn(client, session, "retry")).toBe("done");
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).toEqual(["user", "agent", "agent"]);
+    expect(items[2]).toMatchObject({ text: retriedText });
+    expect(JSON.stringify(items)).not.toContain(retryText);
+    expect(server.stderr()).not.toContain(`Dropped an event of session ${session}`);
+  });
+
+  test("lasterror: an error that is not retried is the failure when the turn's end gives none", async () => {
+    await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    expect(await turn(client, session, "lasterror")).toBe("error");
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).toEqual(["user", "agent", "turn-end"]);
+    expect(items[2]).toMatchObject({ outcome: "failed", error: lastError });
+  });
+
+  test("auth: the turn fails with Codex's own text about signing in", async () => {
+    await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    expect(await turn(client, session, "auth")).toBe("error");
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).toEqual(["user", "turn-end"]);
+    expect(items[1]).toMatchObject({ outcome: "failed", error: authError });
+  });
+
+  test("early: items written before the answer to turn/start are shown, in order", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    expect(await turn(client, session, "early")).toBe("done");
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).toEqual(["user", "agent", "agent"]);
+    expect(items[1]).toMatchObject({ text: earlyText, streaming: false });
+    expect(items[2]).toMatchObject({ text: earlyClosingText, streaming: false });
+    expect(server.stderr()).not.toContain(`Dropped an event of session ${session}`);
+  });
+
+  test("badend: an end with a broken status is dropped, and the turn goes on to its reply and its end", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    expect(await turn(client, session, "badend")).toBe("done");
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).toEqual(["user", "agent"]);
+    expect(items[1]).toMatchObject({ text: goingOnText, streaming: false });
+    expect(
+      server.stderr().match(new RegExp(`^Dropped an event of session ${session}: .*$`, "gm")),
+    ).toEqual(
+      Array(3).fill(
+        `Dropped an event of session ${session}: a turn's end from Codex with an unknown status`,
+      ),
+    );
+  });
+
+  test("foreign: what another turn says and how it fails, before turn/start is answered, is not this turn's", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    expect(await turn(client, session, "foreign")).toBe("done");
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).toEqual(["user", "agent"]);
+    expect(items[1]).toMatchObject({ text: ownText, streaming: false });
+    expect(JSON.stringify(items)).not.toContain(foreignText);
+    expect(server.stderr()).not.toContain(`Dropped an event of session ${session}`);
+  });
+
+  test("parallel: 35 commands that stream 990,003 bytes each at once, and complete without output, each keep all of it", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    expect(await turn(client, session, "parallel")).toBe("done");
+    const commands = known(await timeline(client, session))
+      .slice(1)
+      .map((item) => commandOf(item));
+    expect(commands).toHaveLength(parallelCommands);
+    for (const { status, tool } of commands) {
+      expect(status).toBe("done");
+      expect(tool.output).toHaveLength(parallelOutputBytes);
+      expect(tool.outputTruncated).toBe(false);
+    }
+    expect(server.stderr()).not.toContain(`Dropped an event of session ${session}`);
+  });
+
+  test("mismatch: a completion as another type leaves the command open for its output and its own end", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    expect(await turn(client, session, "mismatch")).toBe("done");
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).toEqual(["user", "tool:command"]);
+    expect(commandOf(items[1])).toMatchObject({
+      status: "done",
+      tool: { command: commandText, output: mismatchedOutput, exitCode: 0 },
+    });
+    expect(server.stderr()).toContain(
+      `Dropped an event of session ${session}: an item from Codex that completed as another type`,
+    );
+  });
+
+  test("turn-error: Codex answers turn/start with an error, the turn fails with its text, and the process serves the next turn", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    expect(await turn(client, session, "turn-error")).toBe("error");
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).toEqual(["user", "turn-end"]);
+    expect(items[1]).toMatchObject({ outcome: "failed", error: turnRefusedText });
+    expect(await turn(client, session, "history")).toBe("done");
+    expect(lastAgentText(await timeline(client, session))).toBe("Earlier turns: 0");
+    expect(new Set(agentPids(server, session)).size).toBe(1);
+  });
+
+  test("approval: a request from Codex is refused with an error, reports nothing, and is logged once", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    expect(await turn(client, session, "approval")).toBe("done");
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).toEqual(["user", "tool:command", "agent"]);
+    expect(commandOf(items[1])).toMatchObject({
+      status: "declined",
+      tool: { command: approvalCommand },
+    });
+    expect(items[2]).toMatchObject({ text: `${approvalRefusedPrefix}-32601` });
+    const answers = sentRequests(session).filter((message) => message.id === "ask-1");
+    expect(answers).toEqual([
+      { id: "ask-1", error: { code: -32601, message: expect.stringContaining("does not handle") } },
+    ]);
+    expect(
+      server.stderr().match(new RegExp(`^Dropped an event of session ${session}: .*$`, "gm")),
+    ).toEqual([`Dropped an event of session ${session}: a request from Codex, which was refused`]);
+  });
+
+  test("startup: the turn fails with Codex's text, nothing else is added, and the next send starts a new process", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    chooseStart("startup");
+    expect(await turn(client, session, "default")).toBe("error");
+    const [pid] = agentPids(server, session);
+    await waitUntilGone(pid as number);
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).toEqual(["user", "turn-end"]);
+    expect(items[1]).toMatchObject({ outcome: "failed", error: startupError });
+    expect(storedReference(session)).toBeNull();
+    expect(await client.client.call("ping", {})).toEqual({});
+    expect(await environment(client, session)).toSatisfy(
+      (fields: Map<string, string>) => fields.get("request") === "thread/start",
+    );
+    expect(new Set(agentPids(server, session)).size).toBe(2);
+  });
+
+  test("an app server that never answers initialize fails the turn after 10 seconds, and its process is gone", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    chooseStart("no-initialize");
+    const asked = Date.now();
+    expect(await turn(client, session, "default")).toBe("error");
+    const took = Date.now() - asked;
+    expect(took).toBeGreaterThanOrEqual(9_000);
+    expect(took).toBeLessThan(25_000);
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).toEqual(["user", "turn-end"]);
+    expect(items[1]).toMatchObject({ outcome: "failed", error: notStartedText });
+    await waitUntilGone(agentPids(server, session)[0] as number);
+  });
+
+  test("a thread Codex cannot open fails the turn with its text, and the next send starts a thread", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    chooseStart("thread-error");
+    expect(await turn(client, session, "default")).toBe("error");
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).toEqual(["user", "turn-end"]);
+    expect(items[1]).toMatchObject({ outcome: "failed", error: threadError });
+    expect(storedReference(session)).toBeNull();
+    await waitUntilGone(agentPids(server, session)[0] as number);
+    expect((await environment(client, session)).get("request")).toBe("thread/start");
+  });
+
+  test("crash: the command is cancelled, the message stops streaming, the turn fails, and the next send starts a new process and resumes", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    expect(await turn(client, session, "crash")).toBe("error");
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).toEqual(["user", "agent", "tool:command", "turn-end"]);
+    expect(items[1]).toMatchObject({ text: crashText, streaming: false });
+    expect(items[2]).toMatchObject({ status: "cancelled", tool: { command: crashCommand } });
+    expect(items[3]).toEqual(
+      expect.objectContaining({
+        outcome: "failed",
+        error: "The agent stopped unexpectedly with exit code 1",
+      }),
+    );
+    expect(await client.client.call("ping", {})).toEqual({});
+    await resumed(server, client, session, 2);
+  });
+
+  test("exit: the turn ends normally, the exit adds nothing, and the next send starts a new process and resumes", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    expect(await turn(client, session, "exit")).toBe("done");
+    const [pid] = agentPids(server, session);
+    await server.waitForLog(
+      new RegExp(`^The agent process ${pid} of session ${session} ended with exit code 0$`, "m"),
+    );
+    await resumed(server, client, session, 2);
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).toEqual(["user", "agent", "user", "agent"]);
+    expect(items[1]).toMatchObject({ text: exitText, streaming: false });
+    expect(states(client, session)).toEqual(["idle", "working", "done", "working", "done"]);
+    expect(server.stderr()).not.toContain(`Dropped an event of session ${session}`);
+  });
+
+  test("silent: the turn fails after 30 seconds with the text that Codex did not answer, its process is gone, and the next send resumes", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    const from = client.events.length;
+    const asked = Date.now();
+    await client.client.call("sessions.send", { session, text: "silent" });
+    await waitForState(client, session, "error", from, 60_000);
+    const took = Date.now() - asked;
+    expect(took).toBeGreaterThanOrEqual(29_000);
+    expect(took).toBeLessThan(45_000);
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).toEqual(["user", "turn-end"]);
+    expect(items[1]).toMatchObject({ outcome: "failed", error: unansweredText });
+    await waitUntilGone(agentPids(server, session)[0] as number);
+    expect(await client.client.call("ping", {})).toEqual({});
+    await resumed(server, client, session, 2);
+  }, 120_000);
+
+  test("malformed: the valid text is shown, the turn ends normally, the long line is skipped, and each broken line is logged once", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    expect(await turn(client, session, "malformed")).toBe("done");
+    const dropped = server
+      .stderr()
+      .match(new RegExp(`^Dropped an event of session ${session}: .*$`, "gm"));
+    expect(dropped?.sort()).toEqual(
+      [
+        "a line from Codex that is not JSON",
+        "a notification from Codex of an unknown type",
+        "an item from Codex of an unknown type",
+        "an item from Codex that does not match its schema",
+        "a delta from Codex for an item that is not open",
+        "a response from Codex to a request never sent",
+        "a line from Codex over 16 MiB",
+      ]
+        .map((reason) => `Dropped an event of session ${session}: ${reason}`)
+        .sort(),
+    );
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).toEqual(["user", "agent"]);
+    expect(items[1]).toMatchObject({ text: malformedText, streaming: false });
+    expect(rawEntries(session)).toContain("(a line over 16 MiB was left out)");
+    expect(await client.client.call("ping", {})).toEqual({});
+  });
+
+  test("env: the session's folder, app-server --listen stdio:// only, full access asked for, and no cwd or config named, on start and on resume", async () => {
+    const first = await start("codex", { WHALESHARK_CANARY: "canary-value-4711" });
+    let client = await connect();
+    const session = await codex(client);
+    const started = await environment(client, session);
+    expect(started.get("cwd")).toBe(folder);
+    expect(started.get("arguments")).toBe("app-server --listen stdio://");
+    expect(started.get("request")).toBe("thread/start");
+    expect(started.get("fields")).toBe("approvalPolicy, sandbox");
+    expect(started.get("cwd named")).toBe("false");
+    expect(started.get("config named")).toBe("false");
+    expect(started.get("approvalPolicy")).toBe("never");
+    expect(started.get("sandbox")).toBe("danger-full-access");
+    expect(started.get("client")).toBe("whaleshark, Whaleshark");
+    expect(started.get("experimental")).toBe("undefined");
+    const names = lastAgentText(await timeline(client, session)).split("\n");
+    expect(names).toContain("WHALESHARK_CANARY");
+    expect(names).toContain("HOME");
+    expect(lastAgentText(await timeline(client, session))).not.toContain("canary-value-4711");
+    expect(first.stderr()).not.toContain("canary-value-4711");
+    await stop(first);
+
+    const next = await start("codex", { WHALESHARK_CANARY: "canary-value-4711" });
+    client = await connect();
+    const again = await environment(client, session);
+    expect(again.get("request")).toBe("thread/resume");
+    expect(again.get("fields")).toBe("approvalPolicy, excludeTurns, sandbox, threadId");
+    expect(again.get("cwd")).toBe(folder);
+    expect(again.get("arguments")).toBe("app-server --listen stdio://");
+    expect(again.get("cwd named")).toBe("false");
+    expect(again.get("config named")).toBe("false");
+    expect(again.get("approvalPolicy")).toBe("never");
+    expect(again.get("sandbox")).toBe("danger-full-access");
+    expect(next.stderr()).not.toContain("canary-value-4711");
+  });
+
+  test("flood: memory stays bounded, another connection is served, the text goes on in new items and the output ends truncated", async () => {
+    const server = await start("codex", {
+      NODE_OPTIONS: `--max-old-space-size=${floodHeapLimitMiB}`,
+    });
+    const pid = server.child.pid as number;
+    const client = await connect();
+    const other = await connect();
+    const session = await codex(client);
+    const before = residentBytes(pid);
+    let peak = before;
+    let slowestPing = 0;
+    const from = client.events.length;
+    await client.client.call("sessions.send", { session, text: "flood" });
+    while (states(client, session, from).at(-1) !== "done") {
+      const sent = Date.now();
+      await withTimeout(other.client.call("ping", {}), 5000, "a ping during the flood");
+      slowestPing = Math.max(slowestPing, Date.now() - sent);
+      peak = Math.max(peak, residentBytes(pid));
+      await sleep(50);
+    }
+    expect(peak - before).toBeLessThan(floodMemoryBound);
+    expect(slowestPing).toBeLessThan(2000);
+    const items = known(await timeline(client, session));
+    checkOrder(items);
+    const texts = items.filter((item) => item.kind === "agent");
+    expect(texts.length).toBeGreaterThan(1);
+    let length = 0;
+    for (const item of texts) {
+      if (item.kind === "agent") {
+        expect(item.streaming).toBe(false);
+        length += item.text.length;
+      }
+    }
+    expect(length).toBe(floodBytes);
+    const command = commandOf(items.at(-1));
+    expect(command.status).toBe("done");
+    expect(command.tool.outputTruncated).toBe(true);
+    expect(floodOutput().endsWith(command.tool.output ?? "")).toBe(true);
+    expect(Buffer.byteLength(JSON.stringify(command))).toBeLessThanOrEqual(maxItemBytes);
+  });
+});
+
+describe("stop", () => {
+  test("slow, stopped, ends as stopped within 6 seconds, sends one interrupt with the turn's id, and the same process serves the next turn", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    await slow(client, session);
+    const from = client.events.length;
+    const asked = Date.now();
+    expect(await client.client.call("sessions.stop", { session })).toEqual({});
+    expect(Date.now() - asked).toBeLessThan(6000);
+    expect(states(client, session, from)).toEqual(["stopped"]);
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).toEqual(["user", "agent", "turn-end"]);
+    expect(items[1]).toMatchObject({
+      streaming: false,
+      text: expect.stringMatching(new RegExp(`^${slowStart}`)),
+    });
+    expect(items[2]).toEqual(expect.objectContaining({ outcome: "stopped" }));
+    expect(items[2]).not.toHaveProperty("error");
+    const interrupts = sentRequests(session).filter((each) => each.method === "turn/interrupt");
+    expect(interrupts).toHaveLength(1);
+    expect(interrupts[0]?.params).toEqual({ threadId: storedReference(session), turnId: "turn-1" });
+
+    expect(await turn(client, session, "history")).toBe("done");
+    expect(new Set(agentPids(server, session)).size).toBe(1);
+  });
+
+  test("deaf, stopped, is closed after 5 seconds, ends as stopped, its process is gone, and the next send starts a new one and resumes", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    await slow(client, session, "deaf");
+    const asked = Date.now();
+    await client.client.call("sessions.stop", { session });
+    const took = Date.now() - asked;
+    expect(took).toBeGreaterThanOrEqual(4900);
+    expect(took).toBeLessThan(6000);
+    expect(states(client, session).at(-1)).toBe("stopped");
+    expect(server.stderr()).toContain(
+      `Closed the agent of session ${session}: it did not end its turn within 5 seconds of the stop`,
+    );
+    const items = known(await timeline(client, session));
+    expect(items[1]).toMatchObject({ kind: "agent", streaming: false });
+    expect(items.at(-1)).toEqual(expect.objectContaining({ outcome: "stopped" }));
+    await waitUntilGone(agentPids(server, session)[0] as number);
+    await resumed(server, client, session, 2);
+  });
+
+  test("a stop asked before turn/start has returned sends one interrupt once the id arrives, and the turn ends as stopped", async () => {
+    await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    await client.client.call("sessions.send", { session, text: "late" });
+    await vi.waitFor(
+      () => {
+        expect(sentRequests(session).map((request) => request.method)).toContain("turn/start");
+      },
+      { timeout: 30_000, interval: 20 },
+    );
+    const stopped = client.client.call("sessions.stop", { session });
+    await client.client.call("ping", {});
+    expect(sentRequests(session).map((request) => request.method)).not.toContain("turn/interrupt");
+    writeFileSync(join(standInFolder(), releaseFileName), "");
+    await stopped;
+    expect(states(client, session).at(-1)).toBe("stopped");
+    const items = known(await timeline(client, session));
+    expect(items.at(-1)).toEqual(expect.objectContaining({ kind: "turn-end", outcome: "stopped" }));
+    const interrupts = sentRequests(session).filter((each) => each.method === "turn/interrupt");
+    expect(interrupts).toHaveLength(1);
+    expect(interrupts[0]?.params).toEqual({ threadId: storedReference(session), turnId: "turn-1" });
+  });
+
+  test("a stop sent before Codex has said anything ends the turn as stopped, with no agent message", async () => {
+    await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    const sent = client.client.call("sessions.send", { session, text: "default" });
+    const stopped = client.client.call("sessions.stop", { session });
+    await sent;
+    await stopped;
+    expect(states(client, session).at(-1)).toBe("stopped");
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).not.toContain("agent");
+    expect(items.at(-1)).toEqual(expect.objectContaining({ kind: "turn-end", outcome: "stopped" }));
+  });
+
+  test("two sessions run slow at once with their own processes, items and seq, and stopping one leaves the other", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const project = await addProject(client);
+    const one = await codex(client, project);
+    const two = await codex(client, project);
+    await slow(client, one);
+    await slow(client, two);
+    const [first] = agentPids(server, one);
+    const [second] = agentPids(server, two);
+    expect(first).not.toBe(second);
+    await client.client.call("sessions.stop", { session: one });
+    expect(states(client, one).at(-1)).toBe("stopped");
+    expect(states(client, two).at(-1)).toBe("working");
+    const firstItems = await timeline(client, one);
+    const secondItems = await timeline(client, two);
+    expect(firstItems.map((item) => item.seq).slice(0, 2)).toEqual([1, 2]);
+    expect(secondItems.map((item) => item.seq).slice(0, 2)).toEqual([1, 2]);
+    expect(new Set([...firstItems, ...secondItems].map((item) => item.id)).size).toBe(
+      firstItems.length + secondItems.length,
+    );
+    expect(threadFiles()).toHaveLength(2);
+    const textOf = async () => lastAgentText(await timeline(client, two));
+    const atStop = await textOf();
+    await vi.waitFor(async () => expect((await textOf()).length).toBeGreaterThan(atStop.length), {
+      timeout: 10_000,
+      interval: 50,
+    });
+    expect(states(client, two).at(-1)).toBe("working");
+    await client.client.call("sessions.stop", { session: two });
+    expect(states(client, two).at(-1)).toBe("stopped");
+  });
+});
+
+describe("resume", () => {
+  test("a first turn starts a thread, and its id is stored as the reference and never logged", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    expect(await environment(client, session)).toSatisfy(
+      (fields: Map<string, string>) => fields.get("request") === "thread/start",
+    );
+    expect(server.stderr()).toContain(`Stored the agent's reference for session ${session}`);
+    const reference = storedReference(session);
+    expect(reference).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u);
+    expect(server.stderr()).not.toContain(reference as string);
+    expect(threadFiles()).toEqual([reference]);
+  });
+
+  test("exit, then history: one thread, resumed, and the earlier turn counted", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    expect(await turn(client, session, "exit")).toBe("done");
+    const [pid] = agentPids(server, session);
+    await waitUntilGone(pid as number);
+    const reference = storedReference(session);
+    expect(await turn(client, session, "history")).toBe("done");
+    expect(lastAgentText(await timeline(client, session))).toBe("Earlier turns: 1");
+    expect(storedReference(session)).toBe(reference);
+    expect(threadFiles()).toEqual([reference]);
+    expect(agentPids(server, session)).toHaveLength(2);
+    expect(sentRequests(session).map((request) => request.method)).toEqual([
+      "initialize",
+      "initialized",
+      "thread/start",
+      "turn/start",
+      "initialize",
+      "initialized",
+      "thread/resume",
+      "turn/start",
+    ]);
+  });
+
+  test("a restart, then history: the same thread, and the timeline holds each earlier item once", async () => {
+    const first = await start("codex");
+    let client = await connect();
+    const session = await codex(client);
+    expect(await turn(client, session, "exit")).toBe("done");
+    await stop(first);
+    const reference = storedReference(session);
+
+    const second = await start("codex");
+    client = await connect();
+    expect(await turn(client, session, "history")).toBe("done");
+    expect(storedReference(session)).toBe(reference);
+    expect(threadFiles()).toEqual([reference]);
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).toEqual(["user", "agent", "user", "agent"]);
+    expect(items[1]).toMatchObject({ text: exitText });
+    expect(items[3]).toMatchObject({ text: "Earlier turns: 1" });
+    expect(agentPids(second, session)).toHaveLength(1);
+  });
+
+  test("a thread Codex does not know: conversation-gone, the turn fails, the reference is cleared, and the next send starts a new thread", async () => {
+    const first = await start("codex");
+    let client = await connect();
+    const session = await codex(client);
+    expect(await turn(client, session, "exit")).toBe("done");
+    await stop(first);
+    const reference = storedReference(session) as string;
+    rmSync(join(standInFolder(), "threads", reference));
+
+    const server = await start("codex");
+    client = await connect();
+    expect(await turn(client, session, "history")).toBe("error");
+    expect(known(await timeline(client, session)).at(-1)).toMatchObject({
+      kind: "turn-end",
+      outcome: "failed",
+      error: conversationGoneText,
+    });
+    expect(server.stderr()).toContain(
+      `Cleared the agent's reference for session ${session}: the agent could not find its conversation`,
+    );
+    expect(server.stderr()).not.toContain(reference);
+    expect(storedReference(session)).toBeNull();
+    expect(sentRequests(session).filter((request) => request.method === "turn/start")).toHaveLength(
+      1,
+    );
+
+    const fields = await environment(client, session);
+    expect(fields.get("request")).toBe("thread/start");
+    expect(storedReference(session)).not.toBe(reference);
+    expect(threadFiles()).toEqual([storedReference(session)]);
+  });
+
+  test("a thread/resume that fails for another reason fails the turn with Codex's text and keeps the reference", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    expect(await turn(client, session, "exit")).toBe("done");
+    await waitUntilGone(agentPids(server, session)[0] as number);
+    const reference = storedReference(session);
+    chooseStart("thread-error");
+    expect(await turn(client, session, "history")).toBe("error");
+    expect(known(await timeline(client, session)).at(-1)).toMatchObject({
+      outcome: "failed",
+      error: threadError,
+    });
+    expect(storedReference(session)).toBe(reference);
+    await resumed(server, client, session, 3);
+  });
+
+  test("after the idle close, which changes nothing in the timeline", async () => {
+    const server = await start("codex-idle");
+    const client = await connect();
+    const session = await codex(client);
+    expect(await turn(client, session, "default")).toBe("done");
+    const before = await timeline(client, session);
+    const [pid] = agentPids(server, session);
+    await server.waitForLog(
+      new RegExp(`^Closed the agent of session ${session}: it was idle after its turn ended$`, "m"),
+      10_000,
+    );
+    await waitUntilGone(pid as number);
+    expect(await timeline(client, session)).toEqual(before);
+    expect(states(client, session).at(-1)).toBe("done");
+    await resumed(server, client, session, 2);
+  });
+
+  for (const signal of ["SIGTERM", "SIGKILL"] as const) {
+    test(`${signal} during slow: the process ends, the next start records the turn as interrupted, and the next send resumes`, async () => {
+      const server = await start("codex");
+      const client = await connect();
+      const session = await codex(client);
+      await slow(client, session);
+      const [pid] = agentPids(server, session);
+      const asked = Date.now();
+      server.child.kill(signal);
+      const { code } = await withTimeout(server.exited, 10_000, "the server to exit");
+      if (signal === "SIGTERM") {
+        expect(code).toBe(0);
+        expect(Date.now() - asked).toBeLessThan(5000);
+      }
+      await waitUntilGone(pid as number);
+      const db = new DatabaseSync(join(dataDir, "server.db"), { readOnly: true });
+      expect(db.prepare("SELECT state FROM sessions").get()?.state).toBe("working");
+      db.close();
+      const reference = storedReference(session);
+      expect(reference).not.toBeNull();
+
+      const next = await start("codex");
+      expect(next.stderr()).toContain(`Recorded the turn of session ${session} as interrupted`);
+      const again = await connect();
+      expect(
+        (await again.client.call("directory.subscribe", {})).entities.find(
+          (entity) => entity.kind === "session" && entity.id === session,
+        )?.data,
+      ).toMatchObject({ state: "stopped" });
+      const items = known(await timeline(again, session));
+      expect(kinds(items)).toEqual(["user", "agent", "turn-end"]);
+      expect(items[1]).toMatchObject({ streaming: false });
+      expect(items.at(-1)).toEqual(expect.objectContaining({ outcome: "interrupted" }));
+      expect(next.stderr()).not.toContain("Started the agent process");
+      await resumed(next, again, session, 1);
+    });
+  }
+
+  test("a stop of the server closes every Codex process, even one that ignores an interrupt, within 5 seconds", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const project = await addProject(client);
+    const sessions = [await codex(client, project), await codex(client, project)];
+    for (const session of sessions) await slow(client, session, "deaf");
+    const asked = Date.now();
+    await stop(server);
+    expect(Date.now() - asked).toBeLessThan(5000);
+    for (const session of sessions) {
+      await waitUntilGone(agentPids(server, session)[0] as number, 100);
+    }
+  });
+});
+
+describe("the mode Codex would run in", () => {
+  test.each([
+    ["other-policy", ['"on-request"', '"dangerFullAccess"']],
+    ["other-sandbox", ['"never"', '"workspaceWrite"']],
+  ] as const)(
+    "%s: no turn is sent, and the turn fails naming what Codex would run in",
+    async (mode, named) => {
+      const server = await start("codex");
+      const client = await connect();
+      const project = await addProject(client);
+      const session = await codex(client, project);
+      chooseStart(mode);
+      expect(await turn(client, session, "default")).toBe("error");
+      const items = known(await timeline(client, session));
+      expect(kinds(items)).toEqual(["user", "turn-end"]);
+      const end = items[1];
+      if (end?.kind !== "turn-end") throw new Error("expected a turn end");
+      expect(end).toMatchObject({ outcome: "failed" });
+      for (const part of named) expect(end.error).toContain(part);
+      expect(end.error).toContain("full access");
+      expect(sentRequests(session).map((request) => request.method)).toEqual([
+        "initialize",
+        "initialized",
+        "thread/start",
+      ]);
+      expect(storedReference(session)).toBeNull();
+      await waitUntilGone(agentPids(server, session)[0] as number);
+
+      const { agents } = await client.client.call("agents.list", {});
+      expect(agents).toMatchObject([{ id: codexId, state: "ready", permissionModes: [] }]);
+      expect(
+        await refusal(client.client.call("sessions.start", { project, agent: codexId })),
+      ).toMatchObject({ code: errorCode.modeUnavailable });
+      expect(await turn(client, session, "exit")).toBe("done");
+    },
+  );
+});
+
+describe("agents.list", () => {
+  const codexRow = {
+    id: "codex",
+    name: "Codex",
+    tools: false,
+    permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],
+    capabilities: {
+      models: false,
+      compact: false,
+      contextUsage: false,
+      steer: false,
+      images: false,
+      files: false,
+      commands: false,
+    },
+  };
+
+  async function listed(setup: string) {
+    const server = await start(setup);
+    const client = await connect();
+    return { server, client, agents: (await client.client.call("agents.list", {})).agents };
+  }
+
+  test("a ready stand-in is ready, with its version, full-access enforced by the agent, no capabilities, no tools, and nothing started", async () => {
+    const { server, agents } = await listed("codex");
+    expect(agents).toEqual([
+      { ...codexRow, state: "ready", version: codexStandInVersion, message: null },
+    ]);
+    expect(server.stderr()).not.toContain("Started the agent process");
+    expect(() => readdirSync(standInFolder())).toThrow();
+  });
+
+  test("an old version is outdated, with a message that names both versions", async () => {
+    const { agents } = await listed("codex-old");
+    expect(agents).toEqual([
+      {
+        ...codexRow,
+        state: "outdated",
+        version: oldCodexVersion,
+        message: outdatedMessage(oldCodexVersion, "0.177.1"),
+      },
+    ]);
+    expect(agents[0]?.message).toMatch(/0\.170\.0.*0\.177\.1.*Update Codex/);
+  });
+
+  test("a program that is not installed is missing", async () => {
+    const { agents } = await listed("codex-missing");
+    expect(agents).toEqual([
+      { ...codexRow, state: "missing", version: null, message: missingMessage },
+    ]);
+  });
+
+  test("a version that cannot be read is unknown", async () => {
+    const { agents } = await listed("codex-unreadable");
+    expect(agents).toEqual([
+      { ...codexRow, state: "unknown", version: null, message: unreadableVersionMessage },
+    ]);
+  });
+
+  test("a version that never answers is unknown after 10 seconds, and the server goes on", async () => {
+    const server = await start("codex-hanging-version");
+    const client = await connect();
+    const asked = Date.now();
+    const { agents } = await client.client.call("agents.list", {});
+    const took = Date.now() - asked;
+    expect(took).toBeGreaterThanOrEqual(8_000);
+    expect(took).toBeLessThan(20_000);
+    expect(agents).toEqual([
+      { ...codexRow, state: "unknown", version: null, message: unreadableVersionMessage },
+    ]);
+    expect(await client.client.call("ping", {})).toEqual({});
+    expect(server.stderr()).not.toContain("Started the agent process");
+  });
+
+  test("a signed-out user is signed-out, with a message that says to sign in", async () => {
+    const { agents } = await listed("codex-signed-out");
+    expect(agents).toEqual([
+      {
+        ...codexRow,
+        state: "signed-out",
+        version: codexStandInVersion,
+        message: signedOutMessage,
+      },
+    ]);
+    expect(signedOutMessage).toMatch(/sign in to Codex/i);
+  });
+
+  test("a status that never answers is unknown after 10 seconds, and the server goes on", async () => {
+    const server = await start("codex-hanging-status");
+    const client = await connect();
+    const asked = Date.now();
+    const { agents } = await client.client.call("agents.list", {});
+    const took = Date.now() - asked;
+    expect(took).toBeGreaterThanOrEqual(8_000);
+    expect(took).toBeLessThan(20_000);
+    expect(agents).toEqual([
+      {
+        ...codexRow,
+        state: "unknown",
+        version: codexStandInVersion,
+        message: unreadableStatusMessage,
+      },
+    ]);
+    expect(server.stderr()).not.toContain("did not finish within");
+    expect(await client.client.call("ping", {})).toEqual({});
+  });
+
+  test.each(["codex", "codex-signed-out", "codex-hanging-status"])(
+    "%s: what login status prints is in no reply and no log",
+    async (setup) => {
+      const { server, client } = await listed(setup);
+      const reply = JSON.stringify(await client.client.call("agents.list", {}));
+      if (setup === "codex") {
+        const session = await codex(client);
+        expect(await turn(client, session, "default")).toBe("done");
+      }
+      const secrets = [loginStatusText, "stand-in-secret@example.com"];
+      const logged = [server.stderr(), server.stdout()];
+      try {
+        logged.push(readFileSync(join(dataDir, "logs", "agents.log"), "utf8"));
+      } catch {
+        expect(setup).not.toBe("codex");
+      }
+      for (const secret of secrets) {
+        expect(reply).not.toContain(secret);
+        for (const text of logged) expect(text).not.toContain(secret);
+      }
+    },
+    60_000,
+  );
+});
+
+describe("starting a session with Codex that is not ready", () => {
+  test.each([
+    ["codex-signed-out", signedOutMessage],
+    ["codex-missing", missingMessage],
+  ])("%s: agent_unavailable with the check's message, and no session", async (setup, message) => {
+    await start(setup);
+    const client = await connect();
+    const project = await addProject(client);
+    expect(
+      await refusal(client.client.call("sessions.start", { project, agent: codexId })),
+    ).toEqual({ code: errorCode.agentUnavailable, message });
+    const snapshot = await client.client.call("directory.subscribe", {});
+    expect(snapshot.entities.filter((entity) => entity.kind === "session")).toEqual([]);
+  });
+
+  test("a program installed after the first check is ready once the check is no longer kept, and starts", async () => {
+    await start("codex-installed-later-short-cache");
+    const client = await connect();
+    expect((await client.client.call("agents.list", {})).agents[0]).toMatchObject({
+      state: "missing",
+      message: missingMessage,
+    });
+    writeFileSync(programChangedFile(dataDir), "");
+    await vi.waitFor(
+      async () => {
+        const { agents } = await client.client.call("agents.list", {});
+        expect(agents[0]).toMatchObject({ id: "codex", state: "ready" });
+      },
+      { timeout: 10_000, interval: 50 },
+    );
+    const session = await codex(client);
+    expect(await turn(client, session, "exit")).toBe("done");
+  });
+});
+
+describe("a program that cannot run after the session started", () => {
+  test("not installed: the turn fails with the text, nothing is started, and the session is error", async () => {
+    const server = await start("codex-missing-later");
+    const client = await connect();
+    const session = await codex(client);
+    writeFileSync(programChangedFile(dataDir), "");
+    expect(await turn(client, session, "default")).toBe("error");
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).toEqual(["user", "turn-end"]);
+    expect(items[1]).toMatchObject({ outcome: "failed", error: notInstalledText });
+    expect(server.stderr()).not.toContain("Started the agent process");
+    expect(server.stderr()).not.toContain("Starting Codex");
+    expect(await client.client.call("ping", {})).toEqual({});
+  });
+
+  test("too old: the turn fails with a text that names both versions", async () => {
+    const server = await start("codex-old-later");
+    const client = await connect();
+    const session = await codex(client);
+    writeFileSync(programChangedFile(dataDir), "");
+    expect(await turn(client, session, "default")).toBe("error");
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).toEqual(["user", "turn-end"]);
+    expect(items[1]).toMatchObject({
+      outcome: "failed",
+      error: tooOldText(oldCodexVersion, "0.177.1"),
+    });
+    expect(items[1]).toMatchObject({
+      error: expect.stringMatching(/0\.170\.0.*0\.177\.1.*Update Codex/),
+    });
+    expect(server.stderr()).not.toContain("Started the agent process");
+  });
+
+  test("an unreadable version: the turn fails with a text that says so", async () => {
+    const server = await start("codex-unreadable-later");
+    const client = await connect();
+    const session = await codex(client);
+    writeFileSync(programChangedFile(dataDir), "");
+    expect(await turn(client, session, "default")).toBe("error");
+    expect(known(await timeline(client, session))[1]).toMatchObject({
+      outcome: "failed",
+      error: unreadableVersionText,
+    });
+    expect(server.stderr()).not.toContain("Started the agent process");
+  });
+
+  test("a version that hangs: the turn fails after at most 10 seconds with the same text", async () => {
+    const server = await start("codex-hanging-version-later");
+    const client = await connect();
+    const session = await codex(client);
+    writeFileSync(programChangedFile(dataDir), "");
+    const asked = Date.now();
+    expect(await turn(client, session, "default")).toBe("error");
+    const took = Date.now() - asked;
+    expect(took).toBeGreaterThanOrEqual(9_000);
+    expect(took).toBeLessThan(20_000);
+    expect(known(await timeline(client, session))[1]).toMatchObject({
+      outcome: "failed",
+      error: unreadableVersionText,
+    });
+    expect(server.stderr()).not.toContain("Started the agent process");
+  });
+});
+
+describe("trust", () => {
+  test("an untrusted project fails the open with the untrusted text, and no process starts", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const project = await addProject(client, "untrusted");
+    const session = await codex(client, project);
+    expect(await turn(client, session, "default")).toBe("error");
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).toEqual(["user", "turn-end"]);
+    expect(items[1]).toMatchObject({ outcome: "failed", error: untrustedText });
+    expect(server.stderr()).not.toContain("Started the agent process");
+    expect(server.stderr()).not.toContain("Starting Codex");
+    expect(() => readdirSync(standInFolder())).toThrow();
+  });
+
+  test("a project answered not trusted fails the turn the same way, and starts no process", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const project = await addProject(client, "ask");
+    const session = await codex(client, project);
+    await client.client.call("sessions.send", { session, text: "default" });
+    const [request] = await waitForOpenRequests(client, session);
+    expect(request?.details.kind).toBe("trust");
+    await client.client.call("sessions.answer", {
+      session,
+      request: request?.request as string,
+      answer: { kind: "trust", trusted: false },
+    });
+    await waitForState(client, session, "error");
+    expect((await entityData(client, "project", project)).trust).toBe("untrusted");
+    expect(known(await timeline(client, session)).at(-1)).toMatchObject({
+      outcome: "failed",
+      error: untrustedText,
+    });
+    expect(server.stderr()).not.toContain("Started the agent process");
+  });
+});

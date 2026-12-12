@@ -222,8 +222,11 @@ export type ReportedCommand = Readonly<Record<string, unknown>>;
 export type AdapterEvent =
   /** A new item, with a key of the adapter's own, unique within the session. */
   | { type: "item-added"; key: string; content: ReportedContent }
-  /** The whole new content of an item it added. */
-  | { type: "item-changed"; key: string; content: ReportedContent }
+  /**
+   * The whole new content of an item it added. With `keepOutput`, a tool keeps the output that the
+   * text appended to it has made, in place of the content's own.
+   */
+  | { type: "item-changed"; key: string; content: ReportedContent; keepOutput?: boolean }
   /** Text added to the end of an item's growing text: a message's, thinking's or a tool's output. */
   | { type: "text-appended"; key: string; text: string }
   | ({ type: "turn-ended" } & ReportedTurnEnd)
