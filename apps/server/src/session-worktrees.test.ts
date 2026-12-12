@@ -3476,14 +3476,19 @@ test("a fifth simultaneous move is refused and can be retried when the other fou
     sessions.push(await inProject(scene, await scene.add(path)));
   }
   const move = (session: string) => scene.call("sessions.moveToWorktree", { session });
-  const running = sessions.slice(0, 4).map(move);
-  await waitForStep(steps, "branch --no-track", 4);
-  await expect(move(sessions[4]!)).rejects.toMatchObject({
-    code: "git_busy",
-    message: worktreeStartsBusyMessage,
-  });
-  steps.open("branch --no-track");
-  await Promise.all(running);
+  const running = Promise.allSettled(sessions.slice(0, 4).map(move));
+  try {
+    await waitForStep(steps, "branch --no-track", 4);
+    await expect(move(sessions[4]!)).rejects.toMatchObject({
+      code: "git_busy",
+      message: worktreeStartsBusyMessage,
+    });
+  } finally {
+    steps.open("branch --no-track");
+    await running;
+  }
+  for (const result of await running)
+    expect(result).toMatchObject({ status: "fulfilled", value: { moved: { paths: 1 } } });
   expect(
     scene.logs.filter(
       (line) =>
@@ -3493,7 +3498,7 @@ test("a fifth simultaneous move is refused and can be retried when the other fou
     ),
   ).toHaveLength(1);
   expect((await move(sessions[4]!)).moved.paths).toBe(1);
-}, 30000);
+});
 
 test("a new index entry after the index checkpoint protects the working file too", async () => {
   const scene = await open();
