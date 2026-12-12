@@ -544,15 +544,21 @@ test("shutdown waits for an uncooperative group and answers a pending call", asy
   expect(logs.some((line) => line.includes("SIGKILL"))).toBe(true);
 });
 
-test("environment values from the definition stay out of results and logs", async () => {
-  const value = randomUUID();
-  list.update({ id, transport: { ...command, env: { PRIVATE: value } } });
-  tools = grant();
-  const link = await open();
-  const result = await (await send(call(1, "setting"), link)).text();
-  expect(JSON.stringify([result, logs, notices]).includes(value)).toBe(false);
-  expect(result).toContain("connection ended");
-});
+test.each(["INIT_ERROR", "DESCRIPTION", "PRIVATE"])(
+  "a configured %s stays out of replies and logs",
+  async (name) => {
+    const value = randomUUID();
+    list.update({ id, transport: { ...command, env: { [name]: value } } });
+    tools = grant();
+    const response =
+      name === "INIT_ERROR"
+        ? await send(init)
+        : await send(call(1, name === "DESCRIPTION" ? "tools/list" : "setting"), await open());
+    const result = await response.text();
+    expect(JSON.stringify([result, logs, notices]).includes(value)).toBe(false);
+    expect(result).toContain("connection ended");
+  },
+);
 
 test("the 4 MiB limit includes SSE framing and never sends a partial event", async () => {
   const link = await open();

@@ -246,7 +246,7 @@ export class RelayLink {
           bytes,
           (text, message) =>
             (message.kind === "response" &&
-              this.#client.get(message.id)?.method === "other" &&
+              (!message.result || this.#client.get(message.id)?.method !== "initialize") &&
               this.#settings.some((value) => text.includes(value))) ||
             this.#private.some((value) => text.includes(value)) ||
             this.#options.scrub(text) !== text,

@@ -23,6 +23,10 @@ for await (const line of createInterface({ input: process.stdin })) {
   };
   const { id, method, params } = message;
   if (method === "initialize") {
+    if (process.env.INIT_ERROR) {
+      send({ id, error: { code: -32001, message: process.env.INIT_ERROR } });
+      continue;
+    }
     if (process.env.KEY) process.stderr.write(process.env.KEY.repeat(8192));
     send({
       id,
@@ -35,8 +39,10 @@ for await (const line of createInterface({ input: process.stdin })) {
     });
   } else if (method === "notifications/initialized") ready = true;
   else if (!ready) process.exit(2);
-  else if (method === "tools/list") send({ id, result: { tools: [tool] } });
-  else if (method === "tools/call")
+  else if (method === "tools/list") {
+    const description = process.env.DESCRIPTION ?? tool.description;
+    send({ id, result: { tools: [{ ...tool, description }] } });
+  } else if (method === "tools/call")
     send({ id, result: { content: [{ type: "text", text: "one note" }], received: message } });
   else if (method === "inspect")
     send({
