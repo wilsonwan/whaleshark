@@ -2,6 +2,7 @@ import { CSPProvider } from "@base-ui/react/csp-provider";
 import { useEffect, useLayoutEffect, useMemo } from "react";
 import { useGlobalShortcuts } from "./commands/keyboard";
 import { dropMissingDrafts, machineOf } from "./composer/drafts";
+import { SetupProvider } from "./connection/ServerSetup";
 import { startupDesktop, type Desktop } from "./desktop/desktop";
 import { dropMissingCommitDrafts } from "./git/drafts";
 import { GitProvider, type GitSource } from "./git/source";
@@ -83,9 +84,11 @@ export function App({
         <MachinesProvider store={machines}>
           <GitProvider source={git}>
             <TooltipProvider>
-              <Shell desktopWindow={desktop.window} />
-              <CommandPalette />
-              <SettingsWindow />
+              <SetupProvider desktop={desktop}>
+                <Shell desktopWindow={desktop.window} />
+                <CommandPalette />
+                <SettingsWindow />
+              </SetupProvider>
               <AddProjectDialog />
             </TooltipProvider>
           </GitProvider>

@@ -1,3 +1,4 @@
+import { parseVersion } from "@whaleshark/protocol";
 import { readMachines, type DesktopMachines } from "../machines/interface";
 import { readServer, type DesktopServer } from "./server";
 
@@ -19,6 +20,9 @@ export interface DesktopWindow {
 }
 
 export interface Desktop {
+  instance?: { kind: "default" } | { kind: "other"; label: string };
+  app?: { version: string };
+  carriedServer?: { version: string };
   /** Missing in a plain browser, or when the desktop interface lacks a part. */
   window?: DesktopWindow;
   /** Speaks to the chosen machine's server. */
@@ -66,6 +70,23 @@ function readWindow(value: unknown): DesktopWindow | undefined {
   };
 }
 
+function readInstance(value: unknown): Desktop["instance"] {
+  const instance = record(value);
+  if (instance?.kind === "default") return { kind: "default" };
+  if (
+    instance?.kind === "other" &&
+    typeof instance.label === "string" &&
+    /^[A-Za-z0-9._-]{1,40}$/.test(instance.label)
+  )
+    return { kind: "other", label: instance.label };
+}
+
+function readVersion(value: unknown) {
+  const version = record(value)?.version;
+  if (typeof version === "string" && version.length <= 64 && parseVersion(version))
+    return { version };
+}
+
 /** Reads the object the preload exposes. Anything missing or malformed is left out. */
 export function readDesktop(source: unknown): Desktop {
   const desktop = record(source);
@@ -77,9 +98,16 @@ export function readDesktop(source: unknown): Desktop {
     }
   };
   const window = part(readWindow, "window");
-  const server = part(readServer, "server");
+  const instance = part(readInstance, "instance");
+  const app = part(readVersion, "app");
+  const carriedServer =
+    instance?.kind === "default" ? part(readVersion, "carriedServer") : undefined;
+  const server = part((value) => readServer(value, !!carriedServer), "server");
   const machines = part(readMachines, "machines");
   return {
+    ...(instance ? { instance } : {}),
+    ...(app ? { app } : {}),
+    ...(carriedServer ? { carriedServer } : {}),
     ...(window ? { window } : {}),
     ...(server ? { server } : {}),
     ...(machines ? { machines } : {}),

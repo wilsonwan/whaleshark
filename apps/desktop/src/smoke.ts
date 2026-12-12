@@ -8,12 +8,16 @@ export function isLocalRequest(url: string) {
 export interface SmokeOptions {
   /** The folder the page adds as a project. */
   project: string;
+  label: string;
   fail: (reason: string) => void;
   pass: () => void;
 }
 
 /** Wires the main process's side of the smoke check. */
-export function installSmokeChecks(window: BrowserWindow, { project, fail, pass }: SmokeOptions) {
+export function installSmokeChecks(
+  window: BrowserWindow,
+  { project, label, fail, pass }: SmokeOptions,
+) {
   session.defaultSession.webRequest.onBeforeRequest((details, respond) => {
     if (isLocalRequest(details.url)) respond({});
     else {
@@ -30,7 +34,9 @@ export function installSmokeChecks(window: BrowserWindow, { project, fail, pass 
   });
   ipcMain.handle("smoke-project", () => project);
   ipcMain.once("smoke-failed", (_event, reason: string) => fail(`Smoke check failed: ${reason}`));
-  ipcMain.once("smoke-passed", pass);
+  ipcMain.once("smoke-passed", (_event, badge: unknown) =>
+    badge === label ? pass() : fail("Wrong instance badge"),
+  );
   const contents = window.webContents;
   contents.on("preload-error", (_event, path, error) =>
     fail(`Preload failed: ${path}: ${error.message}`),

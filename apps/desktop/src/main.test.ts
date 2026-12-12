@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test, vi } from "vite-plus/test";
+import { instanceFor } from "./instance";
 import { setStandIn, standInReady, writeStandInSsh } from "./ssh/stand-in";
 import { MachineStore } from "./ssh/store";
 import { entry, isAlive, temporaryFolder, until } from "./ssh/test-support";
@@ -9,10 +10,16 @@ import { entry, isAlive, temporaryFolder, until } from "./ssh/test-support";
 let root: string;
 let remove: () => Promise<void>;
 let bin: string;
+let userData: string;
 const app = Object.assign(new EventEmitter(), {
-  commandLine: { getSwitchValue: () => "" },
+  commandLine: { getSwitchValue: () => "", hasSwitch: () => false, appendSwitch: vi.fn() },
+  requestSingleInstanceLock: () => true,
+  setDesktopName: vi.fn(),
+  setPath: (_key: string, path: string) => {
+    userData = path;
+  },
   getVersion: () => "0.0.0",
-  getPath: () => join(root, "app"),
+  getPath: (key: string) => (key === "appData" ? join(root, "app") : userData),
   isReady: () => false,
   whenReady: () => new Promise<void>(() => {}),
   exit: () => {},
@@ -34,9 +41,17 @@ let before: ReturnType<typeof exitListeners>;
 
 beforeEach(async () => {
   ({ path: root, remove } = await temporaryFolder());
+  Object.defineProperty(process, "resourcesPath", {
+    configurable: true,
+    value: join(root, "resources"),
+  });
   bin = writeStandInSsh(join(root, "bin"));
   mkdirSync(join(root, "run"), { mode: 0o700 });
-  new MachineStore(join(root, "app")).write({ machines: [entry] });
+  const instance = instanceFor(join(root, "data"), root);
+  if (instance.kind !== "other") throw new Error("Expected a temporary instance");
+  new MachineStore(join(root, "app", "whaleshark-instances", instance.id)).write({
+    machines: [entry],
+  });
   vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
   vi.stubEnv("HOME", root);
   vi.stubEnv("XDG_RUNTIME_DIR", join(root, "run"));
@@ -52,6 +67,7 @@ afterEach(async () => {
     if (!before.has(listener)) process.off("exit", listener);
   }
   process.argv.pop();
+  Reflect.deleteProperty(process, "resourcesPath");
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   vi.resetModules();

@@ -16,6 +16,8 @@ import {
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { commandById, runCommand } from "../commands/registry";
 import { ConnectionButton } from "../connection/ConnectionButton";
+import { useDesktop } from "../connection/ServerSetup";
+import { Badge } from "../ui/Badge";
 import type { DesktopWindow } from "../desktop/desktop";
 import { MachinePicker } from "../machines/MachinePicker";
 import { canGoBack, canGoForward, currentView, useHistory } from "../history/history";
@@ -203,6 +205,7 @@ function HistoryButtons() {
 }
 
 function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
+  const { instance } = useDesktop();
   const palette = commandById("palette.open");
   const settings = commandById("settings.open");
   const addProject = commandById("project.add");
@@ -216,6 +219,13 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
         <span className="shrink-0 text-ui font-semibold tracking-[0.04em] uppercase">
           Whaleshark
         </span>
+        {instance?.kind === "other" ? (
+          <Badge variant="accent">
+            <span role="note" aria-label={`Instance ${instance.label}`}>
+              {instance.label}
+            </span>
+          </Badge>
+        ) : null}
         <div className="min-w-0 flex-1" />
         <MachinePicker className="max-w-36" />
         <HistoryButtons />

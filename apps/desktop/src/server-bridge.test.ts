@@ -47,16 +47,18 @@ function setup() {
     }),
     pageReset: vi.fn(),
   };
-  installServerBridge(ipc, window, connection);
+  const install = vi.fn(async () => ({ ok: true }));
+  installServerBridge(ipc, window, connection, install);
   const send = (channel: string, event: unknown, ...args: unknown[]) =>
     listeners.get(channel)!(event, ...args);
   const own = { sender: webContents, senderFrame: mainFrame };
-  return { connection, send, own, webContents, page: () => page!, navigations };
+  return { connection, install, send, own, webContents, page: () => page!, navigations };
 }
 
 describe("the server bridge", () => {
   test("acts on every message from the window's own page", async () => {
     const { connection, send, own } = setup();
+    expect(await send(serverChannels.install, own)).toEqual({ ok: true });
     expect(send(serverChannels.getState, own)).toBe(connection.state);
     expect(await send(serverChannels.request, own, "ping", {})).toEqual({
       outcome: "failure",
@@ -87,11 +89,13 @@ describe("the server bridge", () => {
   };
 
   test.each(Object.entries(strangers))("ignores every message from %s", (_name, stranger) => {
-    const { connection, send, webContents } = setup();
+    const { connection, install, send, webContents } = setup();
     const event = {
       ...stranger,
       sender: stranger.sender === "own" ? webContents : stranger.sender,
     };
+    expect(send(serverChannels.install, event)).toBeUndefined();
+    expect(install).not.toHaveBeenCalled();
     expect(send(serverChannels.getState, event)).toBeUndefined();
     expect(send(serverChannels.request, event, "ping", {})).toBeUndefined();
     expect(

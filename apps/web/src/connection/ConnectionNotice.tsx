@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { useNoticeMachine } from "../machines/context";
 import { useConnection, useSource } from "../sessions/data";
 import { Button } from "../ui/Button";
+import { ServerSetup } from "./ServerSetup";
 import { noticeText, sideToUpdate } from "./status";
 
 function TryAgain() {
@@ -45,6 +46,7 @@ export function ConnectionNotice() {
       return (
         <Notice title={title}>
           <p className="text-muted">Server version {state.server.version}</p>
+          <ServerSetup state={state} />
         </Notice>
       );
     case "not-running":
@@ -54,7 +56,9 @@ export function ConnectionNotice() {
             The app connects when the server starts. A server that is updating its database also
             refuses connections until it finishes.
           </p>
-          <TryAgain />
+          <ServerSetup state={state}>
+            <TryAgain />
+          </ServerSetup>
         </Notice>
       );
     case "unavailable":
@@ -76,7 +80,13 @@ export function ConnectionNotice() {
             The server speaks protocol {state.serverProtocol}, and this app speaks protocol{" "}
             {state.appProtocol}. Server version {state.server.version}.
           </p>
-          <TryAgain />
+          {sideToUpdate(state.serverProtocol, state.appProtocol) === "server" ? (
+            <ServerSetup state={state}>
+              <TryAgain />
+            </ServerSetup>
+          ) : (
+            <TryAgain />
+          )}
         </Notice>
       );
     case "needs-person":
