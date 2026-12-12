@@ -10,10 +10,7 @@ internal class Draft(
     val text: String = "",
     val attempted: Int? = null,
     val attachments: List<Attachment> = emptyList(),
-    val uncertainty: String? = null,
 ) {
-    fun uncertain(warning: String) = Draft(text, attempted, attachments, warning)
-
     fun edit(value: String, limit: Int): Draft {
         val count = value.codePointCount(0, value.length)
         return if (count > limit) Draft(text, count, attachments)
@@ -55,6 +52,7 @@ internal class Draft(
 
 internal class Drafts {
     private var entries by mutableStateOf<Map<DraftKey, Draft>>(emptyMap())
+    val warnings = mutableStateMapOf<DraftKey, String>()
     private val empty = Draft()
     private val starts = mutableStateListOf<Start>()
     private var reserved by mutableStateOf(emptySet<DraftKey>())

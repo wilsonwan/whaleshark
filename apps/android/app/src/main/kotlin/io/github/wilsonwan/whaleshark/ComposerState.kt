@@ -5,6 +5,8 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionActions
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
 internal val EntityData.Session.running
@@ -70,10 +72,15 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
 
     private var error by mutableStateOf<String?>(null)
     var failure: String?
-        get() = error ?: draft.uncertainty
+        get() = error ?: machine.drafts.warnings[key]
         set(value) {
+            if (value == null) machine.drafts.warnings.remove(key)
             error = value
         }
+
+    fun warnOfLostReply(warning: String) {
+        machine.drafts.warnings[key] = warning
+    }
 
     var request by mutableStateOf<PendingRequest?>(null)
 
@@ -100,7 +107,7 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
             val required = if (action == SendAction.INSTEAD) SendAction.STEER else action
             return row.sendAction(current) == required && sent.attachmentProblem(current) == null
         }
-        write(connection, Operation.SEND, ::eligible, sent, agent) {
+        write(connection, Operation.SEND, ::eligible, sent, agent, action) {
             send(id, sent.text, action.delivery, sent.attachments)
         }
     }
@@ -116,7 +123,7 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
         if (operation.needsDraft && !machine.drafts.reserve(key)) return
         pending += Operation.UNQUEUE
         failure = null
-        machine.scope.launch {
+        machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 operation.run()
             } finally {
@@ -169,12 +176,36 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
         write(connection, Operation.COMPACT, ::allowed, agent = agent) { compact(id) }
     }
 
+    internal suspend fun dispatch(
+        connection: Connected,
+        eligible: () -> Boolean,
+        onLost: (SessionResult.Failure) -> Unit = { warnOfLostReply(it.displayMessage()) },
+        call: suspend SessionActions.Writes.() -> SessionResult<Unit>,
+    ): SessionResult<Unit>? {
+        var started = false
+        val result =
+            try {
+                machine.actions.write(connection) {
+                    if (!eligible()) return@write null
+                    started = true
+                    call()
+                }
+            } catch (cancelled: CancellationException) {
+                if (started)
+                    onLost(SessionResult.Failure("The connection was lost.", replyLost = true))
+                throw cancelled
+            }
+        if (result is SessionResult.Failure && result.replyLost) onLost(result)
+        return result
+    }
+
     private fun write(
         connection: Connected,
         operation: Operation,
         allowed: (EntityData.Session) -> Boolean,
         sent: Draft? = null,
         agent: String? = null,
+        action: SendAction? = null,
         call: suspend SessionActions.Writes.() -> SessionResult<Unit>,
     ) {
         fun eligible() = live(connection)?.let(allowed) == true
@@ -183,17 +214,10 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
         if (operation == Operation.SEND) machine.drafts.beginSend(key) else pending += operation
         if (operation == Operation.COMPACT) compactFailure = null
         failure = null
-        machine.scope.launch {
+        machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                val result =
-                    machine.actions.write(connection) {
-                        if (eligible()) call() else null
-                    }
-                if (
-                    result is SessionResult.Success &&
-                        sent != null &&
-                        machine.link.directory.snapshot.value.cursor?.epoch == epoch
-                ) {
+                val result = dispatch(connection, ::eligible, call = call)
+                if (result is SessionResult.Success && sent != null) {
                     if (draft === sent) draft = Draft()
                     else if (sent.attachments.isNotEmpty())
                         draft = draft.without(sent.attachments.map { it.id }.toSet())
@@ -208,9 +232,10 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
                     if (!inDialog || result.replyLost)
                         failure =
                             if (sent != null) result.sendFailure(sent) else result.displayMessage()
-                    if (sent != null && result.replyLost && !draft.empty)
-                        draft = draft.uncertain(result.displayMessage())
-                    if (result.code == ErrorCodes.MODE_UNAVAILABLE)
+                    if (
+                        result.code == ErrorCodes.MODE_UNAVAILABLE ||
+                            (action == SendAction.STEER && result.code == ErrorCodes.UNSUPPORTED)
+                    )
                         machine.agents.refresh(connection)
                 }
             } finally {

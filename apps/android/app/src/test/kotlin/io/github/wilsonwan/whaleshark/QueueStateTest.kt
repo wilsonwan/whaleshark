@@ -613,10 +613,10 @@ class QueueStateTest {
         }
     }
 
-    @Test
-    fun aSuccessfulRemovalCannotStartOnAReplacementConnection() = runTest {
+    private suspend fun TestScope.delayReply(delayed: String): CompletableDeferred<Unit> {
         val delivered = CompletableDeferred<Unit>()
         open(
+            listOf(queued(files = true)),
             link = { link ->
                 object : MachineLink by link {
                     override suspend fun callOn(
@@ -625,12 +625,43 @@ class QueueStateTest {
                         params: JsonObject,
                     ): JsonObject {
                         val reply = link.callOn(connection, method, params)
-                        if (method == "sessions.unqueue") delivered.await()
+                        if (method == delayed) delivered.await()
                         return reply
                     }
                 }
-            }
+            },
         )
+        return delivered
+    }
+
+    @Test
+    fun confirmedSendAfterRestartConsumesTheFilesButKeepsNewText() = runTest {
+        val delivered = delayReply("sessions.send")
+        act(QueueAction.EDIT)
+        testScheduler.runCurrent()
+        send()
+        testScheduler.runCurrent()
+        assertEquals(sendMessage("s", "next", null, listOf("Z", "A")).params, sends.single())
+        controls.draft = controls.draft.edit("later", 10)
+        val original = controls
+        fake.restart()
+        testScheduler.runCurrent()
+        assertNotSame(original, controls)
+        assertTrue(controls.busy(Operation.SEND))
+        delivered.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals("later", controls.draft.text)
+        assertTrue(controls.draft.attachments.isEmpty())
+        send()
+        testScheduler.runCurrent()
+        assertEquals(2, sends.size)
+        assertEquals(sendMessage("s", "later").params, sends.last())
+        assertNull(controls.failure)
+    }
+
+    @Test
+    fun aSuccessfulRemovalCannotStartOnAReplacementConnection() = runTest {
+        val delivered = delayReply("sessions.unqueue")
         act(QueueAction.SEND_NOW)
         testScheduler.runCurrent()
         assertTrue(rows.isEmpty())
@@ -641,6 +672,113 @@ class QueueStateTest {
         assertTrue(sends.isEmpty())
         assertEquals("next", controls.draft.text)
         assertEquals("The session changed. The message is in the draft.", controls.failure)
+    }
+
+    private fun TestScope.replaceMachine() {
+        machine.cancel()
+        machine =
+            MachineSessions(
+                fake,
+                "office",
+                backgroundScope,
+                MutableStateFlow(null),
+                worker,
+                drafts = machine.drafts,
+            )
+        machine.selected.value = "s"
+        testScheduler.runCurrent()
+    }
+
+    private suspend fun TestScope.replaceDuring(action: QueueAction, method: String) {
+        open(listOf(queued(files = true)))
+        val entry = rows.single()
+        val held = fake.hold(method)
+        act(action)
+        testScheduler.runCurrent()
+        assertTrue(rows.isEmpty())
+        assertEquals(1, fake.params(method).size)
+        replaceMachine()
+        held.complete(Unit)
+        testScheduler.runCurrent()
+        assertTrue(rows.isEmpty())
+        assertFalse(controls.reserved)
+        assertEquals(entry.text, controls.draft.text)
+        assertEquals(entry.attachments, controls.draft.attachments)
+        assertTrue(controls.failure.orEmpty().contains("unknown"))
+        assertEquals(1, removals.size)
+        assertEquals(if (action == QueueAction.EDIT) 0 else 1, sends.size)
+    }
+
+    @Test
+    fun replacingTheMachineDuringEditRecoversTheOriginalMessage() = runTest {
+        replaceDuring(QueueAction.EDIT, "sessions.unqueue")
+        assertTrue(controls.failure!!.contains("Check the queue"))
+    }
+
+    @Test
+    fun replacingTheMachineDuringSendNowWarnsThatTheSendMayHaveSucceeded() = runTest {
+        replaceDuring(QueueAction.SEND_NOW, "sessions.send")
+    }
+
+    @Test
+    fun cancellingBeforeDispatchReleasesTheDraftWithoutRecoveringAnUnsentEdit() = runTest {
+        open()
+        worker.paused = true
+        act(QueueAction.EDIT)
+        testScheduler.runCurrent()
+        replaceMachine()
+        worker.resume()
+        testScheduler.runCurrent()
+        assertTrue(removals.isEmpty())
+        assertEquals("next", rows.single().text)
+        assertTrue(controls.canRecover)
+        assertNull(controls.failure)
+    }
+
+    @Test
+    fun immediateCancellationReleasesBothKindsOfDraftLocks() = runTest {
+        open()
+        act(QueueAction.EDIT)
+        replaceMachine()
+        assertTrue(controls.canRecover)
+        assertNull(controls.failure)
+        controls.draft = Draft("keep")
+        send()
+        replaceMachine()
+        assertFalse(controls.busy(Operation.SEND))
+        assertEquals("keep", controls.draft.text)
+        assertNull(controls.failure)
+        assertTrue(removals.isEmpty())
+        assertTrue(sends.isEmpty())
+    }
+
+    @Test
+    fun lostRemoveReplyWarnsTheReplacementWithoutChangingTheDraft() = runTest {
+        open(listOf(queued(files = true)))
+        val existing = Draft("keep")
+        controls.draft = existing
+        val original = controls
+        val held = fake.hold("sessions.unqueue")
+        act(QueueAction.REMOVE)
+        testScheduler.runCurrent()
+        fake.restart()
+        held.complete(Unit)
+        testScheduler.runCurrent()
+        assertNotSame(original, controls)
+        assertTrue(rows.isEmpty())
+        assertSame(existing, controls.draft)
+        assertTrue(controls.failure.orEmpty().contains("unknown"))
+        assertEquals(1, removals.size)
+        assertTrue(sends.isEmpty())
+        machine.selected.value = "other"
+        testScheduler.runCurrent()
+        assertNull(controls.failure)
+        machine.selected.value = "s"
+        testScheduler.runCurrent()
+        send()
+        testScheduler.runCurrent()
+        assertEquals(sendMessage("s", "keep").params, sends.single())
+        assertNull(controls.failure)
     }
 
     @Test
@@ -746,6 +884,22 @@ class QueueStateTest {
         send()
         testScheduler.runCurrent()
         assertEquals(listOf(sendMessage("s", "next", attachments = listOf("A")).params), sends)
+    }
+
+    @Test
+    fun otherRefusalsDoNotRefreshCapabilitiesOrRetry() = runTest {
+        open { play("s", Turn.QUESTION) }
+        val reads = fake.params("agents.list").size
+        controls.draft = Draft("one")
+        fake.failNext("sessions.send", "unsupported", "refused")
+        send(SendAction.INSTEAD)
+        testScheduler.runCurrent()
+        fake.failNext("sessions.send", "queue_full", "refused")
+        send(SendAction.STEER)
+        testScheduler.runCurrent()
+        assertEquals(reads, fake.params("agents.list").size)
+        assertEquals(2, sends.size)
+        assertEquals("one", controls.draft.text)
     }
 
     @Test

@@ -298,8 +298,9 @@ class NewSessionTest {
     @Test
     fun lostSendKeepsBothDraftsWhenOccupiedAndNeverReplays() = runTest {
         val chips = listOf(Attachment("a", AttachmentKind.FILE, "log", 123, null))
-        for (existing in listOf(Draft(), Draft("existing"), Draft(attachments = chips))) {
-            val occupied = !existing.empty
+        val cases =
+            listOf(Draft() to false, Draft("existing") to true, Draft(attachments = chips) to true)
+        for ((existing, occupied) in cases) {
             val fake = FakeMachine(backgroundScope)
             fake.connect()
             val machine = owner(fake)

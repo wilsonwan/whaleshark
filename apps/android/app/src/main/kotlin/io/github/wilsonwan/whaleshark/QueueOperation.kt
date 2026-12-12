@@ -63,32 +63,36 @@ internal class QueueOperation(
 
     suspend fun run() {
         val removed =
-            machine.actions.write(connection) {
-                if (eligible(dispatch = true)) unqueue(owner.id, entry.id) else null
+            owner.dispatch(
+                connection,
+                eligible = { eligible(dispatch = true) },
+                onLost = {
+                    if (needsDraft) recovery = message
+                    owner.warnOfLostReply(it.removalFailure())
+                },
+            ) {
+                unqueue(owner.id, entry.id)
             } ?: return
         if (removed is Failure || machine.queue.contains(owner, connection, entry))
             machine.queue.refresh(owner, connection)
         if (removed is Failure) {
-            if (removed.replyLost && needsDraft)
-                recovery = message.uncertain(removed.removalFailure())
             owner.failure = removed.removalFailure()
             return
         }
         if (!needsDraft) return
         recovery = message
         if (action != QueueAction.SEND_NOW) return
+        fun stillIdle(): Boolean {
+            val row = owner.live(connection) ?: return false
+            return row.agent == agent && owner.reserved && canSendNow(row)
+        }
         val sent =
-            machine.actions.write(connection) {
-                val row = owner.live(connection)
-                if (row == null || row.agent != agent || !owner.reserved || !canSendNow(row)) null
-                else send(owner.id, message.text, Delivery.START, message.attachments)
+            owner.dispatch(connection, ::stillIdle) {
+                send(owner.id, message.text, Delivery.START, message.attachments)
             }
         when (sent) {
             is Success -> recovery = null
-            is Failure -> {
-                if (sent.replyLost) recovery = message.uncertain(sent.displayMessage())
-                owner.failure = sent.sendFailure(message)
-            }
+            is Failure -> owner.failure = sent.sendFailure(message)
             null -> owner.failure = "The session changed. The message is in the draft."
         }
     }
