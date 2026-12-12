@@ -5,7 +5,7 @@ import { validReport, validVersion, textField, type SetupReport } from "../machi
 export type { SetupReport } from "../machines/setup-report";
 import { parseVersion } from "@whaleshark/protocol";
 import { readMachines, type DesktopMachines } from "../machines/interface";
-import { readServer, type DesktopServer } from "./server";
+import { readServers, unavailableServer, type DesktopServer } from "./server";
 
 /*
   The one place the web app reads the desktop interface. The desktop preload exposes it on
@@ -113,11 +113,13 @@ export function readDesktop(source: unknown): Desktop {
   const app = part(readVersion, "app");
   const carriedServer =
     instance?.kind === "default" ? part(readVersion, "carriedServer") : undefined;
-  const server = part((value) => readServer(value, !!carriedServer), "server");
+  const registry = part(readMachines, "machines");
+  const servers = part((value) => readServers(value, !!carriedServer, registry), "server");
+  const server = servers?.chosen;
+  const machines = registry && { ...registry, server: servers?.server ?? unavailableServer };
   const notifications = part(readNotifications, "notifications");
   const pages = part(readPages, "pages");
   const prompts = part(readPrompts, "prompts");
-  const machines = part(readMachines, "machines");
   const setup = part(readSetup, "setup");
   const sshMultiplexing = part(
     (value) => (typeof value === "boolean" ? value : undefined),

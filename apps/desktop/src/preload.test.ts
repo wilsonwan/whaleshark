@@ -32,9 +32,11 @@ beforeEach(async () => {
 });
 
 test("a request from the page carries its options and its machine", async () => {
-  expect(await exposed.server!.request!("ping", {}, { timeoutMs: 1 }, "local")).toBe("answer");
+  expect(await exposed.server!.request!("ping", {}, { timeoutMs: 1 }, "local", 2, 4)).toBe(
+    "answer",
+  );
   expect(ipcRenderer.invoke.mock.calls).toEqual([
-    [serverChannels.request, "ping", {}, { timeoutMs: 1 }, "local"],
+    [serverChannels.request, "ping", {}, { timeoutMs: 1 }, "local", 2, 4],
   ]);
 });
 
@@ -107,10 +109,18 @@ describe("the machines part of the desktop interface", () => {
 test("uploads and cancellations carry the call id and machine, and oversized buffers never reach IPC", async () => {
   const params = { name: "n", size: maxFileBytes };
   const bytes = new ArrayBuffer(maxFileBytes);
-  expect(await exposed.server!.upload!(params, bytes, 1, "local")).toBe("answer");
-  expect(ipcRenderer.invoke).toHaveBeenCalledWith(serverChannels.upload, params, bytes, 1, "local");
-  exposed.server!.dropUpload!(1, "local");
-  expect(ipcRenderer.send).toHaveBeenCalledWith(serverChannels.dropUpload, 1, "local");
+  expect(await exposed.server!.upload!(params, bytes, 1, "local", 2, 4)).toBe("answer");
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+    serverChannels.upload,
+    params,
+    bytes,
+    1,
+    "local",
+    2,
+    4,
+  );
+  exposed.server!.dropUpload!(1, "local", 2);
+  expect(ipcRenderer.send).toHaveBeenCalledWith(serverChannels.dropUpload, 1, "local", 2);
   await exposed.server!.upload!(params, new ArrayBuffer(maxFileBytes + 1), 2, "local");
   await exposed.server!.upload!(params, { byteLength: 1 }, 3, "local");
   expect(ipcRenderer.invoke).toHaveBeenCalledOnce();
@@ -281,5 +291,43 @@ test("the notifications part forwards only values and both listeners can unsubsc
     expect(listener).toHaveBeenCalledExactlyOnceWith(value);
     stop();
     expect(ipcRenderer.off).toHaveBeenCalledWith(channel, forward);
+  }
+});
+
+test("addresses reads and retries and acknowledges once after every delivery", () => {
+  const server = exposed.server!;
+  const remote = "abcdef012345";
+  void server.getState!(remote);
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith(serverChannels.getState, remote);
+  server.retry!(remote, 5, 7);
+  expect(ipcRenderer.send).toHaveBeenCalledWith(serverChannels.retry, remote, 5, 7);
+  const forward = ipcRenderer.on.mock.calls.find(
+    ([channel]) => channel === serverChannels.event,
+  )![1];
+  const first = { machine: remote, connection: 3 };
+  const second = { machine: "local", connection: 2 };
+  const calls: unknown[] = [];
+  const microtasks = vi.spyOn(globalThis, "queueMicrotask").mockImplementation(() => {});
+  try {
+    const stop = server.onEvent!(() => {
+      throw new Error("listener");
+    }) as () => void;
+    const off = server.onEvent!((value: unknown) =>
+      calls.push(value, ipcRenderer.send.mock.calls.length),
+    ) as () => void;
+    forward({}, first);
+    stop();
+    forward({}, second);
+    off();
+    forward({}, first);
+    expect(calls).toEqual([first, 1, second, 2]);
+    expect(microtasks).toHaveBeenCalledOnce();
+    expect(ipcRenderer.send.mock.calls.slice(1)).toEqual([
+      [serverChannels.acknowledge, 1, remote, 3],
+      [serverChannels.acknowledge, 1, "local", 2],
+      [serverChannels.acknowledge, 1, remote, 3],
+    ]);
+  } finally {
+    microtasks.mockRestore();
   }
 });
