@@ -1,6 +1,10 @@
 import { app, BrowserWindow, ipcMain, net, screen, shell } from "electron";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { carriedServer, installer } from "./carried-server";
+import { desktopEntry } from "./desktop-entry";
+import { instanceFor, startInstance } from "./instance";
 import { dataDirFromArgs, displayPath, socketPathFor } from "./data-dir";
 import { windowOpenHandler } from "./links";
 import { installMachinesBridge, installPromptsBridge, installServerBridge } from "./server-bridge";
@@ -12,16 +16,21 @@ import { sshLinks } from "./ssh/link";
 import { MachineRegistry } from "./ssh/machines";
 import { MachineStore } from "./ssh/store";
 import { socketCarrier } from "./socket-carrier";
-import { windowOptions } from "./window";
+import { installPermissions, windowOptions } from "./window";
 import { installWindowControls } from "./window-controls";
 
 const smoke = process.argv.includes("--smoke");
-// The smoke check starts from empty storage, so it sees the default appearance.
-const smokeUserData = app.commandLine.getSwitchValue("smoke-user-data");
-if (smoke && smokeUserData) app.setPath("userData", smokeUserData);
-
+if (smoke) app.commandLine.appendSwitch("use-fake-device-for-media-stream");
 const home = homedir();
-const socketPath = socketPathFor(dataDirOrQuit());
+const dataDir = dataDirOrQuit();
+const instance = instanceFor(dataDir, home);
+startInstance(
+  app,
+  instance,
+  () => BrowserWindow.getAllWindows()[0],
+  (code) => process.exit(code),
+);
+const socketPath = socketPathFor(dataDir);
 const shownSocket = displayPath(socketPath, home);
 const log = (line: string) => console.error(line);
 const nextConnection = connectionNumbers();
@@ -32,6 +41,17 @@ const connection = new ServerConnection({
   log,
   nextConnection,
 });
+const carried = carriedServer(app.isPackaged, instance, process.resourcesPath, log);
+const icon = join(process.resourcesPath, "icon.png");
+if (app.isPackaged && instance.kind === "default") desktopEntry("refresh", home, process.env, icon);
+const install =
+  carried &&
+  installer(carried, home, process.env, () => {
+    const message = desktopEntry("install", home, process.env, icon);
+    connection.retry();
+    return message;
+  });
+
 const prompts = new AskpassServer();
 const links = sshLinks({
   prompts,
@@ -76,20 +96,44 @@ function fail(reason: unknown) {
 async function openWindow() {
   await prepared;
   const workArea = screen.getPrimaryDisplay().workAreaSize;
-  const window = new BrowserWindow(windowOptions(join(__dirname, "preload.cjs"), smoke, workArea));
+  const window = new BrowserWindow(
+    windowOptions(join(__dirname, "preload.cjs"), smoke, workArea, {
+      instance:
+        instance.kind === "default" ? instance : { kind: instance.kind, label: instance.label },
+      app: { version: app.getVersion() },
+      carriedServer: carried && { version: carried.version },
+      packaged: app.isPackaged,
+    }),
+  );
+  window.on("page-title-updated", (event) => event.preventDefault());
   installWindowControls(ipcMain, window);
-  installServerBridge(ipcMain, window, registry.server);
+  installServerBridge(ipcMain, window, registry.server, install);
   installMachinesBridge(ipcMain, window, registry.machines);
   installPromptsBridge(ipcMain, window, prompts, (address) => shell.openExternal(address));
   window.webContents.setWindowOpenHandler(windowOpenHandler((url) => shell.openExternal(url)));
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   if (smoke) {
     const project = app.commandLine.getSwitchValue("smoke-project");
-    installSmokeChecks(window, { project, fail, pass: () => app.exit(0) });
+    installSmokeChecks(window, {
+      project,
+      label: basename(dataDir),
+      fail,
+      pass: () => app.exit(0),
+    });
   }
   const port = app.commandLine.getSwitchValue("web-dev-port");
-  if (!smoke && /^\d{1,5}$/.test(port)) await window.loadURL(`http://127.0.0.1:${port}/`);
-  else await window.loadFile(join(__dirname, "../../web/dist/index.html"));
+  if (!app.isPackaged && !smoke && /^\d{1,5}$/.test(port)) {
+    const page = `http://127.0.0.1:${port}/`;
+    installPermissions(window.webContents, page);
+    await window.loadURL(page);
+  } else {
+    const file = join(
+      __dirname,
+      app.isPackaged ? "../web/index.html" : "../../web/dist/index.html",
+    );
+    installPermissions(window.webContents, pathToFileURL(file).href);
+    await window.loadFile(file);
+  }
 }
 app.whenReady().then(openWindow).catch(fail);
 app.on("window-all-closed", () => (smoke ? app.exit(1) : app.quit()));

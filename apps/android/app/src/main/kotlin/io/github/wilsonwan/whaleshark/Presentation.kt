@@ -4,6 +4,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.NeedsPersonReason
 import io.github.wilsonwan.whaleshark.connection.NotInstalledReason
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
+import io.github.wilsonwan.whaleshark.protocol.Entity
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.SessionState
@@ -84,6 +85,7 @@ internal data class SessionRow(
     val id: String,
     val session: EntityData.Session,
     val project: String,
+    val folder: String? = null,
 ) {
     val title =
         with(session.title) {
@@ -94,19 +96,28 @@ internal data class SessionRow(
         }
     val status = session.status()
     val label = "$title, $project, ${status.words}"
+    val announcement
+        get() = "$title ${status.words.replaceFirstChar { it.lowercase() }}"
+
     val at =
         if (session.state == SessionState.NEEDS_YOU) session.request?.at ?: session.lastActivity
         else session.lastActivity
 }
 
+internal fun DirectorySnapshot.sessionRow(entity: Entity): SessionRow? {
+    val session = entity.data as? EntityData.Session ?: return null
+    val project = entities[EntityKey("project", session.project)]?.data as? EntityData.Project
+    return SessionRow(
+        entity.id,
+        session,
+        project?.name?.oneLine() ?: "Unknown project",
+        project?.path,
+    )
+}
+
 internal fun DirectorySnapshot.sessions() =
     entities.values
-        .mapNotNull { entity ->
-            val session = entity.data as? EntityData.Session ?: return@mapNotNull null
-            val project =
-                entities[EntityKey("project", session.project)]?.data as? EntityData.Project
-            SessionRow(entity.id, session, project?.name?.oneLine() ?: "Unknown project")
-        }
+        .mapNotNull(::sessionRow)
         .sortedWith(compareByDescending<SessionRow> { it.session.lastActivity }.thenBy { it.id })
 
 internal fun ago(at: Long, now: Long, zone: ZoneId = ZoneId.systemDefault()): String {

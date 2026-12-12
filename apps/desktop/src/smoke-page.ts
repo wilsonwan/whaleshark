@@ -478,7 +478,10 @@ export function fieldLabelled(root: ParentNode, label: string): HTMLInputElement
 
 const smokeMachineName = "Smoke machine";
 
-async function checkMachines() {
+async function checkMachines(packaged: boolean) {
+  const directoryShown = () =>
+    connectedToMachine(document) &&
+    (packaged ? sessionRowCount(document) === 0 : onlySmokeSessionShown(document));
   settingsPageButton(document, "Connections")!.click();
   const addButton = () => {
     const page = dialogTitled(document, "Connections");
@@ -507,10 +510,7 @@ async function checkMachines() {
     () => `the picker to show ${smokeMachineName} connected, not "${chosenMachine(document)}"`,
     turnTimeoutMs,
   );
-  await until(
-    () => onlySmokeSessionShown(document) && connectedToMachine(document),
-    "the directory of the machine reached over SSH",
-  );
+  await until(() => directoryShown(), "the directory of the machine reached over SSH");
   dialogTitled(document, "Connections")!
     .querySelector<HTMLButtonElement>('button[aria-label="Close"]')!
     .click();
@@ -525,7 +525,7 @@ async function checkMachines() {
   );
   machineItem(document, "This computer")!.click();
   await until(
-    () => chosenMachine(document) === both[0] && onlySmokeSessionShown(document),
+    () => chosenMachine(document) === both[0] && directoryShown(),
     () => `this computer's directory again, not that of "${chosenMachine(document)}"`,
   );
 }
@@ -1024,7 +1024,7 @@ export async function checkSession() {
   await checkCompaction();
 }
 
-export async function checkShell(channel: SmokeChannel) {
+export async function checkShell(channel: SmokeChannel, packaged = false) {
   // The window controls show only when the web app accepts the preload's desktop interface.
   await until(() => shellRendered(document), "the shell and its window controls to render");
   for (const family of bundledFonts) {
@@ -1049,8 +1049,18 @@ export async function checkShell(channel: SmokeChannel) {
     `the Connections button to say "Connected to" a machine, not "${connectionText(document)}"`,
   );
   if (sampleRowShown(document)) throw new Error("A row from the sample set is shown");
-  await checkSession();
+  await until(() => {
+    const capture = document.documentElement.dataset.microphone;
+    if (capture === "failed")
+      throw new Error("The fake microphone did not produce 3,200-sample chunks");
+    return capture === "passed";
+  }, "two 3,200-sample chunks from the fake microphone");
+  if (!packaged) await checkSession();
   await checkAddProject(channel);
   await checkDictation();
-  await checkMachines();
+  await checkMachines(packaged);
+  const badge = document.querySelector('aside[aria-label="Sidebar"] [aria-label^="Instance "]');
+  return badge?.getAttribute("aria-label") === "Instance " + badge?.textContent
+    ? badge?.textContent
+    : null;
 }

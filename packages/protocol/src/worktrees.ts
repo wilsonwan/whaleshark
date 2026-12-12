@@ -180,7 +180,7 @@ export const branchPrefixSchema = z
   .string()
   .refine(isBranchPrefix, "expected at most 50 bytes that form a valid branch name with a slug");
 
-function codePointsUpTo(max: number) {
+export function codePointsUpTo(max: number) {
   return z.string().refine((text) => {
     let count = 0;
     for (const _ of text) {

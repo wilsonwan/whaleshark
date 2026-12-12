@@ -2,8 +2,15 @@ import { expect, test } from "vite-plus/test";
 import { jobsForPaths } from "./change-jobs.ts";
 import { changedPaths } from "./changed-paths.ts";
 
-const all = { lint: true, test: true, build: true, bundle: true, android: false };
-const none = { lint: false, test: false, build: false, bundle: false, android: false };
+const all = { lint: true, test: true, build: true, bundle: true, package: true, android: false };
+const none = {
+  lint: false,
+  test: false,
+  build: false,
+  bundle: false,
+  package: false,
+  android: false,
+};
 test("prose-only and empty diffs skip workspace jobs", () => {
   expect(jobsForPaths(["README.md", "apps/web/README.md", "LICENSE"])).toEqual(none);
   expect(jobsForPaths([])).toEqual(none);

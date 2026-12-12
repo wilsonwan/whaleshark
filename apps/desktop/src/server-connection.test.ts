@@ -709,3 +709,64 @@ describe("uploads", () => {
     });
   });
 });
+
+describe("a page's dictation", () => {
+  const result = { dictation: "voice", model: "nano", liveText: false };
+  async function begin() {
+    const { connection, last } = setup();
+    last().hello();
+    await settle();
+    const reply = connection.request("dictation.begin", {});
+    const socket = last();
+    const answer = () => socket.send({ type: "reply", id: socket.requests()[0]!.id, result });
+    const cancellations = () =>
+      socket
+        .requests()
+        .filter((r) => r.method === "dictation.cancel")
+        .map((r) => r.params);
+    return { connection, reply, answer, cancellations, socket };
+  }
+  test("a successful begin after timeout is cancelled on its original socket", async () => {
+    const { reply, answer, cancellations } = await begin();
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(await reply).toMatchObject({ outcome: "failure", reason: "timeout" });
+    answer();
+    await settle();
+    expect(cancellations()).toEqual([{ dictation: "voice" }]);
+  });
+  test.each(["reset", "switch"])("%s cancels an active dictation once", async (action) => {
+    const { connection, reply, answer, cancellations } = await begin();
+    answer();
+    expect(await reply).toMatchObject({ outcome: "result", result });
+    if (action === "switch") connection.attachPage(undefined);
+    else connection.pageReset();
+    await settle();
+    expect(cancellations()).toEqual([{ dictation: "voice" }]);
+    connection.pageReset();
+    expect(cancellations()).toHaveLength(1);
+  });
+  test("a page reset while opening cancels a late result even if the page is the same", async () => {
+    const { connection, answer, cancellations, reply } = await begin();
+    connection.pageReset();
+    answer();
+    await settle();
+    expect(cancellations()).toEqual([{ dictation: "voice" }]);
+    expect(await reply).toMatchObject({ outcome: "failure", reason: "connection_lost" });
+  });
+  test.each([true, false])(
+    "a reset leaves an already ended dictation alone, same read %s",
+    async (sameRead) => {
+      const { socket, connection, answer, cancellations, reply } = await begin();
+      answer();
+      if (!sameRead) await reply;
+      socket.send({
+        type: "event",
+        name: "dictation.ended",
+        data: { dictation: "voice", reason: "finished", message: null },
+      });
+      await reply;
+      connection.pageReset();
+      expect(cancellations()).toEqual([]);
+    },
+  );
+});

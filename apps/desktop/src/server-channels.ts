@@ -1,5 +1,6 @@
 /** The IPC channels of the desktop interface's server part. The preload and the main process share them. */
 export const serverChannels = {
+  install: "server:install",
   /** Invoke: the page reads the current connection state. */
   getState: "server:get-state",
   /** Invoke: the page sends a request, with a method name, a params object and its options. */
@@ -29,6 +30,15 @@ export const machinesChannels = {
   describe: "machines:describe",
   storeProblem: "machines:store-problem",
 } as const;
+
+export interface Startup {
+  instance: { kind: "default" } | { kind: "other"; label: string };
+  app: { version: string };
+  carriedServer?: { version: string };
+  packaged: boolean;
+}
+
+export const startupSwitch = "--whaleshark-startup=";
 
 export const promptChannels = {
   changed: "prompts:changed",

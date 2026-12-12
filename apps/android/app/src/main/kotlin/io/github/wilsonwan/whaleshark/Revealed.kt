@@ -1,0 +1,80 @@
+package io.github.wilsonwan.whaleshark
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.em
+import io.github.wilsonwan.whaleshark.theme.ColorTokens
+import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+
+internal val hiddenCharacters =
+    listOf('\u061c') +
+        ('\u200b'..'\u200f') +
+        ('\u202a'..'\u202e') +
+        ('\u2060'..'\u2064') +
+        ('\u2066'..'\u2069') +
+        '\ufeff'
+
+internal fun revealHidden(text: String) = buildAnnotatedString {
+    for (character in text) {
+        if (character in hiddenCharacters) {
+            val code = character.code.toString(16).uppercase().padStart(4, '0')
+            appendInlineContent("hidden", "hidden character U+$code")
+        } else append(character)
+    }
+}
+
+private val marks =
+    mapOf(
+        "hidden" to
+            InlineTextContent(Placeholder(4.em, 1.em, PlaceholderVerticalAlign.TextCenter)) { name
+                ->
+                Box(
+                    Modifier.fillMaxSize()
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clearAndSetSemantics { contentDescription = name },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        name.substringAfterLast(' '),
+                        color = LocalWhalesharkColors.current[ColorTokens.textMuted],
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 0.8.em,
+                        lineHeight = 1.em,
+                    )
+                }
+            }
+    )
+
+@Composable
+internal fun Revealed(text: String) {
+    Text(remember(text) { revealHidden(text) }, inlineContent = marks)
+}
+
+@Composable
+internal fun Folder(path: String) {
+    val context = LocalContext.current
+    Revealed(path)
+    Action("Copy folder", "copy-folder") {
+        context
+            .getSystemService(ClipboardManager::class.java)
+            .setPrimaryClip(ClipData.newPlainText("Folder", path))
+    }
+}

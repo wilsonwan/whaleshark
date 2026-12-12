@@ -160,6 +160,8 @@ interface Attempt {
   timedOut: boolean;
   /** Requests that timed out and are still waiting in the client connection. */
   timedOutRequests: number;
+  dictation?: string;
+  lastEnded?: string;
 }
 
 /** The wait before the next attempt after this many failures in a row, at least 1. */
@@ -211,6 +213,7 @@ export class ServerConnection {
   #state: ConnectionState;
   #listeners = new Set<(state: ConnectionState) => void>();
   #page: PageSink | undefined;
+  #pageGeneration = 0;
   #attempt: Attempt | undefined;
   #wait: Timer | undefined;
   #failures = 0;
@@ -302,9 +305,19 @@ export class ServerConnection {
 
   /** Forgets what the page had not acknowledged: the page that held it is gone. */
   pageReset(): void {
+    this.#pageGeneration++;
+    const attempt = this.#attempt;
+    if (attempt?.dictation) {
+      this.#cancelDictation(attempt, attempt.dictation);
+      attempt.dictation = undefined;
+    }
     for (const upload of this.#uploads.values()) upload.abort();
     this.#unacked = [];
     this.#unackedBytes = 0;
+  }
+
+  #cancelDictation(attempt: Attempt, dictation: string) {
+    void attempt.client.call("dictation.cancel", { dictation }).catch(() => {});
   }
 
   /** Resets the back-off, and tries now unless an attempt is running. */
@@ -367,10 +380,27 @@ export class ServerConnection {
       }, requestTimeout(options));
       const settle = (outcome: RequestOutcome) => {
         clearTimeout(timer);
-        // A late reply, or the end of the connection, after the request timed out is ignored.
         if (timedOut) attempt.timedOutRequests--;
         else resolve(outcome);
       };
+      if (method === "dictation.begin") {
+        const generation = this.#pageGeneration;
+        attempt.client.call("dictation.begin", {}).then(
+          (result) => {
+            const { dictation } = result;
+            if (timedOut || generation !== this.#pageGeneration || attempt !== this.#attempt) {
+              if (attempt === this.#attempt && attempt.lastEnded !== dictation)
+                this.#cancelDictation(attempt, dictation);
+              settle({ outcome: "failure", machine, reason: "connection_lost" });
+              return;
+            }
+            if (attempt.lastEnded !== dictation) attempt.dictation = dictation;
+            settle({ outcome: "result", connection, machine, result });
+          },
+          (error: unknown) => settle(callOutcome(error, machine)),
+        );
+        return;
+      }
       attempt.client.call(method as MethodName, parsed.data as Params<MethodName>).then(
         (result) => settle({ outcome: "result", connection, machine, result }),
         (error: unknown) => settle(callOutcome(error, machine)),
@@ -579,6 +609,10 @@ export class ServerConnection {
     const connection = attempt.connection;
     const page = this.#page;
     if (this.#attempt !== attempt || connection === undefined || !page) return;
+    if (event.name === "dictation.ended") {
+      attempt.lastEnded = event.data.dictation;
+      if (attempt.dictation === event.data.dictation) attempt.dictation = undefined;
+    }
     const forwarded: ServerEvent = {
       machine: this.#machine,
       connection,

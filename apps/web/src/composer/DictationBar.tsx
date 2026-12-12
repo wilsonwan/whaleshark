@@ -1,0 +1,97 @@
+import { useEffect, useState } from "react";
+import { downloadPercent, formatSize } from "../dictation/display";
+import { useDictation } from "../dictation/source";
+import { Badge } from "../ui/Badge";
+import { Button } from "../ui/Button";
+import { Revealed } from "../ui/Revealed";
+import type { Bar } from "./dictate";
+
+function Elapsed({ since }: { since: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const seconds = Math.floor((now - since) / 1000);
+  return (
+    <Badge>
+      {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
+    </Badge>
+  );
+}
+
+function line(bar: Bar, loading: boolean) {
+  switch (bar.kind) {
+    case "downloading": {
+      const { name, download, bytes } = bar.model;
+      const progress =
+        download.state === "downloading" ? downloadPercent(download.received, download.total) : 0;
+      const size = download.state === "downloading" && download.total ? download.total : bytes;
+      return `Downloading ${name}: ${progress}% of ${formatSize(size)}`;
+    }
+    case "listening":
+      return loading ? `Loading ${bar.model}…` : `Listening · ${bar.model} · ${bar.machine}`;
+    case "transcribing":
+      return "Transcribing…";
+    default:
+      return bar.message;
+  }
+}
+
+export function DictationBar({ bar, dismiss }: { bar?: Bar; dismiss: () => void }) {
+  const status = useDictation();
+  const engine = status.status === "available" && status.state.engine.state;
+  const loading = engine === "starting" || engine === "loading";
+  const active = bar?.kind === "listening" || bar?.kind === "transcribing" ? bar : undefined;
+  const preview = active?.preview;
+  const failure = bar?.kind === "downloading" ? bar.failure?.replace(/\p{Cc}/gu, " ") : undefined;
+  const message = bar ? line(bar, loading).replace(/\p{Cc}/gu, " ") : "";
+  return (
+    <>
+      <div aria-live="polite" className="sr-only">
+        {bar?.kind === "downloading" ? (failure ?? `Downloading ${bar.model.name}`) : message}
+      </div>
+      {bar && (
+        <section
+          aria-label="Dictation"
+          className="flex flex-col gap-1 rounded-md border border-line bg-elevated px-3 py-1.5 text-small"
+        >
+          <div className="flex items-center gap-2">
+            <span
+              className={
+                bar.kind === "error" ? "flex-1 wrap-anywhere text-error" : "flex-1 wrap-anywhere"
+              }
+            >
+              <Revealed text={message} />
+            </span>
+            {bar.kind === "listening" && !loading && <Elapsed since={bar.since} />}
+            {bar.kind === "listening" && (
+              <Button onClick={() => bar.recording.finish()}>Stop</Button>
+            )}
+            {active ? (
+              <Button onClick={active.recording.cancel}>Cancel</Button>
+            ) : bar.kind === "downloading" ? (
+              <Button onClick={bar.cancel}>Cancel</Button>
+            ) : (
+              <Button onClick={dismiss}>Dismiss</Button>
+            )}
+          </div>
+          {failure && (
+            <div className="wrap-anywhere text-error">
+              <Revealed text={failure} />
+            </div>
+          )}
+          {preview && (
+            <div role="group" aria-label="Live text" className="wrap-anywhere">
+              <Badge>Live text</Badge>{" "}
+              <Revealed text={preview.committed.replace(/\p{Cc}/gu, " ")} />
+              <span className="text-subtle">
+                <Revealed text={preview.tentative.replace(/\p{Cc}/gu, " ")} />
+              </span>
+            </div>
+          )}
+        </section>
+      )}
+    </>
+  );
+}
