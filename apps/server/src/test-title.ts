@@ -36,6 +36,7 @@ export async function testTitle(
   if (pullRequest) {
     const title = "Title: Update " + text.split("\nBranch\n")[1]?.split("\n")[0] + ".";
     const description = "Review @alice and @org/team.";
+    if (answer === "retry") process.stderr.write("private-stderr-marker\n");
     if (answer === "plain") return title + "\n" + description;
     if (answer === "normal" || answer === "held" || answer === "retry")
       return JSON.stringify({ title, description });

@@ -66,13 +66,14 @@ export function excludingData(
   path?: string,
 ) {
   const prefix = folder === "" ? "" : folder + "/";
-  if (!dataPath?.startsWith(prefix)) return path === undefined ? args : [...args, "--", path];
+  const data = dataPath?.startsWith(prefix) ? dataPath.slice(prefix.length) : undefined;
+  if (data === undefined && path === undefined) return args;
   return [
     "--no-literal-pathspecs",
     ...args,
     "--",
-    path === undefined ? "." : ":(literal)" + path,
-    ":(exclude,literal)" + dataPath.slice(prefix.length),
+    ...(path === undefined ? ["."] : [":(literal)" + path, ":(exclude,literal)" + path + "/"]),
+    ...(data === undefined ? [] : [":(exclude,literal)" + data]),
   ];
 }
 

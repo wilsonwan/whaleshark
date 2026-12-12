@@ -16,12 +16,15 @@ import { maxUntrackedFileBytes } from "./git.ts";
 import { gitRunner } from "./git-run.ts";
 import { GitHub } from "./forge-github.ts";
 import { MethodError } from "./method-error.ts";
-import { write } from "./git-test-support.ts";
+import { write, writeGitWrapper } from "./git-test-support.ts";
 import type { Call } from "./methods.ts";
 import { prepare, none } from "./pull-request-test-support.ts";
 import { SessionStore } from "./session-store.ts";
 import { memoryDatabase, setupHandlers } from "./test-connection.ts";
 import { dataDir, folder, home, root, useSessionServers } from "./test-session-server.ts";
+import type { Sessions } from "./sessions.ts";
+import type { ToolCallsOptions } from "./tools/calls.ts";
+import { tick } from "./tools/test-secrets.ts";
 import { testAdapter } from "./test-sessions.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -49,7 +52,13 @@ async function setup(installed = true, privateDir = dataDir) {
     environment,
     log: (line: string) => logs.push(line),
   };
-  const handlers = setupHandlers(options);
+  let tools!: Omit<ToolCallsOptions, "log">;
+  const handlers = setupHandlers({
+    ...options,
+    onTools: (value) => {
+      tools = value;
+    },
+  });
   const call = {} as Call;
   const project = (await handlers["projects.add"]({ path: folder }, call)).project.id;
   const session = (await handlers["sessions.start"]({ agent: "test", project }, call)).session.id;
@@ -57,6 +66,7 @@ async function setup(installed = true, privateDir = dataDir) {
     handlers["pullRequests.generate"]({ session, includeChanges: false, ...params }, call);
   return {
     ...scene,
+    sessions: tools.sessions() as Sessions,
     generate,
     handlers,
     call,
@@ -73,7 +83,7 @@ async function setup(installed = true, privateDir = dataDir) {
 }
 
 test("the comparison uses the merge base, first user text alone and newest commits first", async () => {
-  const { run, gh, session, db, generate, texts, logs } = await setup();
+  const { run, gh, session, db, generate, texts, logs, env } = await setup();
   write(folder, "a", "base only");
   run("commit", "-am", "Other change");
   run("update-ref", "refs/remotes/origin/main", "HEAD");
@@ -99,6 +109,13 @@ test("the comparison uses the merge base, first user text alone and newest commi
     });
   }
   const before = run("for-each-ref");
+  unlinkSync(join(env.PATH, "git"));
+  const trace = join(root, "commands");
+  writeGitWrapper(
+    env.PATH,
+    { ...env, PATH: process.env.PATH ?? "/usr/bin:/bin" },
+    'printf "%s\\n" "$@" >> "' + trace + '"',
+  );
   const result = await generate({ base: "main" });
   expect(result).toEqual({
     base: "main",
@@ -115,6 +132,9 @@ test("the comparison uses the merge base, first user text alone and newest commi
     /\+private-diff one[\s\S]*\+private-diff three[\s\S]*\+private-diff two/,
   );
   expect(texts[0]).not.toMatch(/working|base only|Other change|later|ignored|private-attachment/);
+  const args = readFileSync(trace, "utf8").split("\n");
+  expect(args).toContain("log");
+  expect(args).not.toContain("fetch");
   expect(run("for-each-ref")).toBe(before);
   expect(gh.calls()).toEqual([]);
   expect(store.pullRequest(session)).toBeUndefined();
@@ -473,4 +493,95 @@ test("the comparison excludes private tracked data and never follows a replaced 
   expect(input.text).toContain("sub/hidden ? ? (unavailable)");
   expect(input.text).not.toContain("secret");
   expect(input.cut).toBe(true);
+});
+
+test("the session scrubs supplied values from the comparison and both bounded proposals", async () => {
+  const { sessions, session, run, generate, texts, adapter, logs, handlers, project, call } =
+    await setup();
+  const value = "zQ7";
+  await handlers["projects.setTrust"]({ project, trust: "trusted" }, call);
+  sessions.rename({ session, title: "Work on " + value });
+  sessions.send({ session, text: "Update files" });
+  await tick();
+  const supplied = sessions.askForSecret(
+    session,
+    { label: "Publish", reason: null },
+    new AbortController().signal,
+  );
+  const request = sessions.read({ sessions: [session] }).sessions[0]!.data.request!.id;
+  sessions.answer({ session, request, answer: { kind: "secret", value } });
+  await supplied;
+  run("update-ref", "refs/remotes/origin/main", "HEAD");
+  write(folder, "a", value.repeat(1000));
+  write(root, "message", "Use " + value + "\n\n" + value);
+  run("commit", "-aF", join(root, "message"));
+  const answer = JSON.stringify({ title: value.repeat(20), description: value.repeat(1500) });
+  adapter.pullRequestText = async ({ text }) => {
+    texts.push(text);
+    return answer;
+  };
+  const generated = await generate({ base: "main" });
+  adapter.pullRequestText = async () => "";
+  const plain = await generate({ base: "main" });
+  const empty = await generate({ base: "unknown" });
+  expect(empty.title === "Work on [secret]").toBe(true);
+  for (const part of [texts[0], generated.title, generated.body, plain.title, plain.body, ...logs])
+    expect(part.includes(value)).toBe(false);
+  expect(texts[0].includes("Use [secret]\n[secret]")).toBe(true);
+  expect(texts[0].includes("+[secret]")).toBe(true);
+  expect(texts[0].split("\nPatch\n")[1]).toHaveLength(4000);
+  expect(generated.cut).toBe(true);
+  expect(generated.generated).toBe(true);
+  expect(generated.title).toHaveLength(100);
+  expect(generated.body).toHaveLength(8000);
+  expect(plain).toMatchObject({ generated: false, title: "Use [secret]", body: "- Use [secret]" });
+});
+
+test("Git supplies 100 commits and the next commit marks the comparison as cut", async () => {
+  const { run, generate, texts } = await setup();
+  run("update-ref", "refs/remotes/origin/main", "HEAD");
+  const subjects: string[] = [];
+  for (let index = 1; index <= 101; index++) {
+    const subject = "Change " + index;
+    run("commit", "--allow-empty", "-m", subject);
+    subjects.unshift(subject);
+    if (index < 100) continue;
+    expect((await generate({ base: "main" })).cut).toBe(index === 101);
+    expect(texts.at(-1)?.split("\nCommits\n")[1].split("\nFiles\n")[0]).toBe(
+      subjects.slice(0, 100).join("\n\n"),
+    );
+  }
+});
+
+test.each([2, 301])(
+  "a file replaced by a folder has only its own patch among %i paths",
+  async (count) => {
+    const { run, generate, texts } = await setup();
+    run("update-ref", "refs/remotes/origin/main", "HEAD");
+    unlinkSync(join(folder, "a"));
+    for (let i = 2; i < count; i++) write(folder, "a-" + i, "");
+    write(folder, "a/last", "child-content\n");
+    run("add", "-A");
+    run("commit", "-m", "Replace file");
+    expect((await generate({ base: "main" })).cut).toBe(count === 301);
+    const text = texts[0];
+    expect(text).toContain("D a +0 -1");
+    expect(text).toContain("-first");
+    expect(text.match(/\+child-content/g) ?? []).toHaveLength(count === 301 ? 0 : 1);
+    if (count === 301) {
+      expect(text).toContain("1 more file");
+      expect(text).not.toContain("a/last");
+    }
+  },
+);
+
+test("untracked names are literal files even when Git recognises them as arguments", async () => {
+  const { generate, texts } = await setup();
+  const names = ["-", "--stat", ":", ":(glob)*"];
+  for (const path of names) write(folder, path, "added " + path + "\n");
+  await generate({ base: "main", includeChanges: true });
+  for (const path of names) {
+    expect(texts[0]).toContain("A " + path + " +1 -0");
+    expect(texts[0]).toContain("+added " + path + "\n");
+  }
 });

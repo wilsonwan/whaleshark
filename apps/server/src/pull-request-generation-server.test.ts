@@ -13,9 +13,11 @@ import {
   folder,
   home,
   isRunning,
+  refusal,
   start,
   startSession,
   stop,
+  turn,
   useSessionServers,
   waitUntilGone,
 } from "./test-session-server.ts";
@@ -152,7 +154,11 @@ test.each(["SIGTERM", "SIGKILL"] as const)(
     const running = calls();
     expect(running.every((call) => isRunning(call.pid))).toBe(true);
     if (signal === "SIGTERM") {
-      await withTimeout(stop(server), 5000, "shutdown");
+      await Promise.all([
+        withTimeout(stop(server), 5000, "shutdown"),
+        withTimeout(server.waitForLog(/^Stopped$/m), 3500, "finish stop work"),
+      ]);
+      expect(server.stderr()).not.toContain("The work of the stop did not finish");
       expect(running.some((call) => isRunning(call.pid) || existsSync(call.folder))).toBe(false);
     } else {
       server.child.kill(signal);
@@ -168,3 +174,45 @@ test.each(["SIGTERM", "SIGKILL"] as const)(
     expect(calls()).toHaveLength(2);
   },
 );
+
+test("a first turn, generation, fallback and a lookup error keep all logs and reports free of the data", async () => {
+  const { env, gh } = branch();
+  const server = await start("titles-retry", env);
+  const peer = await connect();
+  const project = await addProject(peer);
+  for (const agent of ["fake", "claudecode"]) {
+    const session = await startSession(peer, agent, project);
+    await peer.client.call("sessions.rename", { session, title: "Working" });
+    await turn(peer, session, "private-request-marker");
+    const result = await peer.client.call("pullRequests.generate", { session, ...params });
+    if (agent === "fake") expect(result).toMatchObject({ generated: true, title: "Update topic" });
+    else expect(result).toEqual(plain);
+    gh.answer({ code: 1, stderr: "private-lookup-marker" });
+    const error = await refusal(
+      peer.client.call("pullRequests.generate", { session, includeChanges: false }),
+    );
+    expect(error.code).toBe("forge_failed");
+  }
+  await stop(server);
+  expect(calls()).toHaveLength(2);
+  const reports = [server.stderr(), server.stdout(), JSON.stringify(gh.calls()), ...gh.logs];
+  for (const dir of [join(dataDir, "logs"), home]) {
+    for (const file of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+      if (file.isFile()) reports.push(readFileSync(join(file.parentPath, file.name), "utf8"));
+    }
+  }
+  for (const marker of [
+    token,
+    "private-request-marker",
+    "private-diff-marker",
+    "private-commit-marker",
+    "private-stderr-marker",
+    "private-lookup-marker",
+    "Claude Code could not write a title",
+    "Update topic",
+    "Review @alice",
+    "Fix @bob",
+  ]) {
+    expect(reports.some((report) => report.includes(marker))).toBe(false);
+  }
+});

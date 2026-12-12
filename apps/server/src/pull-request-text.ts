@@ -2,7 +2,10 @@ import { maxTitleLength } from "@whaleshark/protocol";
 import { agentTitle, prefix } from "./session-title.ts";
 
 function normalise(text: string) {
-  return text.replace(/\p{Cs}/gu, "�").replace(/\r\n?|[\u0085\u2028\u2029]/gu, "\n");
+  return text
+    .replace(/[\u202a-\u202e\u2066-\u2069]/gu, "")
+    .replace(/\p{Cs}/gu, "�")
+    .replace(/\r\n?|[\u0085\u2028\u2029]/gu, "\n");
 }
 
 const mention =
@@ -61,30 +64,66 @@ function protect(text: string, limit: number): string {
     prose(line.slice(from));
   }
 
-  let fence = "";
   const paragraph: string[] = [];
   function flush() {
     if (!paragraph.length) return;
     inline(paragraph.join("\n"));
     paragraph.length = 0;
   }
+  let fence = "";
+  let fenceIndent = 0;
   let indented = false;
-  for (const line of text.split("\n")) {
-    const marks = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line);
+  let listIndent = 0;
+  let table = false;
+  const lines = text.split("\n");
+  for (const [index, line] of lines.entries()) {
+    const indent = /^[ \t]*/u.exec(line)![0].replaceAll("\t", "    ").length;
+    if (fence && line && indent < fenceIndent) fence = "";
+    const item = /^\s*(?:[-+*]|\d{1,9}[.)])(?:\s+|$)/u.exec(line);
+    if (!fence && line && indent < listIndent) listIndent = 0;
+    const code: boolean = indented && indent >= listIndent + 4;
+    if (!fence && item && !code) listIndent = item[0].replaceAll("\t", "    ").length;
+    const content = item && !fence ? line.slice(item[0].length) : line.trimStart();
+    const marks: RegExpExecArray | null =
+      indent < listIndent + 4 && !code ? /^(`{3,}|~{3,})(.*)$/u.exec(content) : null;
     if (fence) {
       if (marks?.[1].startsWith(fence) && !marks[2].trim()) fence = "";
     } else if (marks && !(marks[1][0] === "`" && marks[2].includes("`"))) {
       fence = marks[1];
-    } else if (line && !(indented && /^(?:    |\t)/.test(line))) {
+      fenceIndent = listIndent;
+    } else if (line && !code) {
+      const block = /^(?:>|#{1,6}(?:\s|$)|=+$|(?:-\s*){3,}$|(?:\*\s*){3,}$|(?:_\s*){3,}$|<)/u.test(
+        line.trimStart(),
+      );
+      if (block || item) {
+        flush();
+        table = false;
+      }
+      if (
+        line.includes("|") &&
+        /^\|?\s*:?-+:?(?:\s*\|\s*:?-+:?)*\s*\|?$/u.test(lines[index + 1]?.trim() ?? "")
+      ) {
+        flush();
+        table = true;
+      }
       if (!paragraph.length && result) result += "\n";
-      paragraph.push(line);
+      if (table) {
+        for (const [column, cell] of line.split(/(?<!\\)\|/u).entries()) {
+          if (column) result += "|";
+          inline(cell);
+        }
+      } else {
+        paragraph.push(line);
+        if (block) flush();
+      }
       indented = false;
       continue;
     }
     flush();
     if (result) result += "\n";
     result += line;
-    indented = !fence && (!line || /^(?:    |\t)/.test(line));
+    table = false;
+    indented = !fence && (!line || code);
   }
   flush();
   if (prefix(result, limit) === result) return result;
@@ -101,26 +140,30 @@ function protect(text: string, limit: number): string {
   return (result.slice(0, end).trimEnd() + suffix).trim();
 }
 
-function subjectLine(text: string) {
-  return agentTitle(normalise(text).replace(/(?!\n)\p{Cc}/gu, " "));
+type Scrub = (text: string) => string;
+const unchanged: Scrub = (text) => text;
+
+function subjectLine(text: string, scrub: Scrub) {
+  const line = normalise(scrub(text)).replace(/(?!\n)\p{Cc}/gu, " ");
+  return scrub(agentTitle(line));
 }
 
-function title(text: string) {
-  return protect(subjectLine(text), maxTitleLength);
+function title(text: string, scrub: Scrub) {
+  return protect(subjectLine(text, scrub), maxTitleLength);
 }
 
-function body(text: string) {
-  const clean = normalise(text)
+function body(text: string, scrub: Scrub) {
+  const clean = normalise(scrub(text))
     .replace(/(?![\n\t])\p{Cc}/gu, "")
     .split("\n")
     .map((line) => line.trimEnd())
     .join("\n")
     .replace(/\n{4,}/g, "\n\n\n")
     .trim();
-  return protect(clean, 8000);
+  return protect(scrub(clean), 8000);
 }
 
-export function readProposal(answer: string) {
+export function readProposal(answer: string, scrub: Scrub = unchanged) {
   const bounded = prefix(answer, 20_000);
   let text = bounded.replace(/\r\n?/g, "\n").trim();
   const fence = /^(`{3,}|~{3,})[^\n]*\n/u.exec(text);
@@ -154,20 +197,30 @@ export function readProposal(answer: string) {
     subject = end < 0 ? text : text.slice(0, end);
     description = end < 0 ? "" : text.slice(end + 1);
   }
-  const clean = title(subject);
-  if (clean) return { title: clean, body: body(description) };
+  const clean = title(subject, scrub);
+  if (clean) return { title: clean, body: body(description, scrub) };
 }
 
-export function plainProposal(subjects: readonly string[], sessionTitle: string, branch: string) {
+export function plainProposal(
+  subjects: readonly string[],
+  sessionTitle: string,
+  branch: string,
+  scrub: Scrub = unchanged,
+) {
   return {
-    title: title(subjects[0] ?? "") || title(sessionTitle) || title(branch) || "Update branch",
+    title:
+      title(subjects[0] ?? "", scrub) ||
+      title(sessionTitle, scrub) ||
+      title(branch, scrub) ||
+      title("Update branch", scrub),
     body: body(
       subjects
         .slice(0, 50)
-        .map(subjectLine)
+        .map((line) => subjectLine(line, scrub))
         .filter(Boolean)
         .map((line) => "- " + line)
         .join("\n"),
+      scrub,
     ),
   };
 }

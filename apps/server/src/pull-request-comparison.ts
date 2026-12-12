@@ -159,7 +159,7 @@ export async function compareBranch(
               "-z",
               "--",
               "/dev/null",
-              path,
+              "./" + path,
             ],
             true,
           );

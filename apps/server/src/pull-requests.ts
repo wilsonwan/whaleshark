@@ -290,12 +290,12 @@ export class PullRequests {
     ]).finally(() => clock.clearTimeout(timer));
     if (clock.now() >= deadline) throw timeout;
     const answer = input.empty ? undefined : await writer.write(input.text, request.startedAt);
-    const proposal = answer && readProposal(answer);
+    const proposal = answer && readProposal(answer, writer.scrub);
     return {
       base,
       cut: input.cut,
       generated: !!proposal,
-      ...(proposal || plainProposal(input.subjects, writer.title, branch)),
+      ...(proposal || plainProposal(input.subjects, writer.title, branch, writer.scrub)),
     };
   }
 
@@ -328,7 +328,7 @@ export class PullRequests {
       throw new MethodError(errorCode.invalidParams, "Use a branch name in this repository.");
     const dataPath = privateDataPath(location.repository.root, dataDir, writer.worktree);
     const comparison = await compareBranch(location, remote, base, includeChanges, dataPath);
-    const input = await proposalInput(writer.request, branch, base, comparison);
+    const input = await proposalInput(writer.request, branch, base, comparison, writer.scrub);
     return { base, branch, input };
   }
 

@@ -129,7 +129,7 @@ test("the byte limit counts JSON escapes independently of multibyte characters",
     const files = Array.from({ length: 10 }, () => change("a", point.repeat(4000)));
     const result = await input(files, commits, escaped);
     expect(result.cut).toBe(true);
-    const bytes = Buffer.byteLength(JSON.stringify(result.text));
+    const bytes = Buffer.byteLength(JSON.stringify({ message: result.text }));
     expect(bytes).toBeLessThanOrEqual(192 * 1024);
     expect(bytes + 4).toBeGreaterThan(192 * 1024);
     expect(result.text.endsWith(point)).toBe(true);

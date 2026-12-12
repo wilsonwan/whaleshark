@@ -1,4 +1,4 @@
-import { prefix } from "./session-title.ts";
+import { prefix, shortTextPrompt } from "./session-title.ts";
 
 export const maxProposalFiles = 300;
 export const maxProposalCommits = 100;
@@ -25,8 +25,8 @@ function clean(text: string) {
 
 function fitBytes(text: string) {
   const budget = 192 * 1024;
-  if (Buffer.byteLength(JSON.stringify(text)) <= budget) return text;
-  let bytes = 2;
+  if (Buffer.byteLength(shortTextPrompt(text)) <= budget) return text;
+  let bytes = Buffer.byteLength(shortTextPrompt(""));
   let end = 0;
   for (const point of text) {
     bytes += Buffer.byteLength(JSON.stringify(point)) - 2;
@@ -41,23 +41,29 @@ export async function proposalInput(
   branch: string,
   base: string,
   comparison: Comparison,
+  scrub: (text: string) => string = (text) => text,
 ) {
   let cut = false;
-  function take(text: string, limit: number) {
+  function boundedPart(text: string, limit: number) {
     const part = limit > 0 ? prefix(text, limit) : "";
     if (part.length !== text.length) cut = true;
-    return clean(part);
+    return part;
+  }
+  function take(text: string, limit: number) {
+    const part = boundedPart(text, limit);
+    return boundedPart(scrub(clean(scrub(part))), limit);
   }
   const first = take(request, 2000);
   const separator = "\nBase ";
+  const shownBase = take(base, 600 - separator.length);
   const names =
-    take(branch, 600 - separator.length - Array.from(base).length) + separator + clean(base);
+    take(branch, 600 - separator.length - Array.from(shownBase).length) + separator + shownBase;
   const subjects: string[] = [];
   let history = "";
   for (const { subject, body } of comparison.commits.slice(0, maxProposalCommits)) {
     const line = take(subject, 200);
     subjects.push(
-      prefix(subject, 200)
+      scrub(prefix(subject, 200))
         .replace(/\p{Cc}/gu, " ")
         .trim(),
     );
@@ -102,11 +108,12 @@ export async function proposalInput(
   if (tail) cut = true;
   const header = before + list + tail + "\nPatch\n";
   const text = header + take(patch, 60000 - Array.from(header).length);
-  const bounded = fitBytes(text);
+  const shown = scrub(text);
+  const bounded = fitBytes(boundedPart(shown, 60000));
   return {
     text: bounded,
     subjects,
-    cut: cut || comparison.cut || bounded !== text,
+    cut: cut || comparison.cut || bounded !== shown,
     empty: !comparison.commits.length && !comparison.total && !comparison.more,
   };
 }

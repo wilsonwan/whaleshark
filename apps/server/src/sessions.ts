@@ -2236,7 +2236,8 @@ export class Sessions implements ToolSessions {
   }
 
   pullRequestWriter(session: string) {
-    const { agent, title, worktree } = this.#get(session).record;
+    const { record, secrets } = this.#get(session);
+    const { agent, title, worktree } = record;
     const adapter = this.#adapters.has(agent) ? this.adapter(agent) : undefined;
     const write = adapter?.pullRequestText?.bind(adapter);
     if (!write)
@@ -2248,6 +2249,7 @@ export class Sessions implements ToolSessions {
       title,
       worktree: worktree?.folder,
       request: this.#store.firstRequest(session),
+      scrub: (text: string) => secrets.scrub(text),
       write: (text: string, startedAt: number) => this.#titles.pullRequest(text, startedAt, write),
     };
   }

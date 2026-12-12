@@ -76,3 +76,31 @@ test("multiline and indented code stay intact and stray delimiters cannot consum
   expect(readProposal('```json\n{"title":"broken')).toBeUndefined();
   expect(readProposal('~~~json\n{"title":"ok","description":""}\n~~~')?.title).toBe("ok");
 });
+
+test.each([
+  "- Edit `first\n- Ping @alice and `last",
+  "1. Edit `first\n2. Ping @alice and `last",
+  "1. Edit `first\n\n    Ping @alice and `last",
+  "1. Edit `first\n    - Ping @alice and `last",
+  "# Edit `first\nPing @alice and `last",
+  "Edit `first\n> Ping @alice and `last",
+  "Edit `first\n_ _ _\nPing @alice and `last",
+  "- Edit `first\n  ```\n  text\n- Ping @alice and `last",
+  "a|b\n-|-\nEdit `first | Ping @alice and `last",
+])("inline code stays inside its Markdown block in %s", (text) => {
+  expect(readProposal("Title\n" + text)?.body).toBe(text.replace("@alice", "`@alice`"));
+});
+
+test("the plain list protects each commit subject separately", () => {
+  expect(plainProposal(["Edit `first", "Ping @alice and `last"], "", "").body).toBe(
+    "- Edit `first\n- Ping `@alice` and `last",
+  );
+});
+
+test("bidirectional formatting is removed from both fields", () => {
+  const controls = "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069";
+  expect(readProposal("Fix " + controls + "text\nKeep " + controls + "this")).toEqual({
+    title: "Fix text",
+    body: "Keep this",
+  });
+});

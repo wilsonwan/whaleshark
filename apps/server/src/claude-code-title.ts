@@ -2,6 +2,7 @@ import { query } from "@anthropic-ai/claude-agent-sdk";
 import type { TitleOptions } from "./adapter.ts";
 import type { ClaudeCodeProgram } from "./claude-code.ts";
 import { isolatedClaudeProcess } from "./claude-code-process.ts";
+import { shortTextPrompt } from "./session-title.ts";
 
 export const titleModel = "haiku";
 
@@ -58,7 +59,7 @@ async function shortText(program: ClaudeCodeProgram, request: TitleOptions, syst
   signal.addEventListener("abort", abort, { once: true });
   try {
     const title = query({
-      prompt: JSON.stringify({ message: text }),
+      prompt: shortTextPrompt(text),
       options: {
         cwd: folder,
         env,
