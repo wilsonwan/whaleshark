@@ -1,14 +1,21 @@
 import { Button } from "@base-ui/react/button";
 import { Check, ChevronDown, Plus, Settings2 } from "lucide-react";
-import { machineSummary } from "../connection/status";
+import { machineSummary, type Summary } from "../connection/status";
 import { useConnection } from "../sessions/data";
 import { openSettings } from "../shell/overlays";
 import { cx } from "../ui/classes";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
 import { useMachines, useMachinesStore } from "./context";
+import type { MachineSummary } from "./interface";
 import { setPickerOpen, usePickerOpen } from "./picker";
 import { requestAddConnection } from "./request";
 import { StateDot } from "./StateDot";
+
+function pickerSummary(machine: MachineSummary): Summary {
+  return machine.active && machine.state.state === "needs-person"
+    ? { text: "Needs you", tone: "failed" }
+    : machineSummary(machine);
+}
 
 export function MachinePicker({ className }: { className?: string }) {
   const store = useMachinesStore();
@@ -19,7 +26,7 @@ export function MachinePicker({ className }: { className?: string }) {
   const chosenId = status.state.machine;
   const chosen = machines.find((machine) => machine.id === chosenId);
   if (!chosen) return null;
-  const { text, tone } = machineSummary(chosen);
+  const { text, tone } = pickerSummary(chosen);
   return (
     <Menu
       open={open}
@@ -41,7 +48,7 @@ export function MachinePicker({ className }: { className?: string }) {
       }
     >
       {machines.map((machine) => {
-        const summary = machineSummary(machine);
+        const summary = pickerSummary(machine);
         const current = machine.id === chosenId;
         return (
           <MenuItem

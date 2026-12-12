@@ -1,5 +1,6 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { readDesktop, type Prompt } from "../desktop/desktop";
 import type { ServerState } from "../desktop/server";
 import { createServerSource } from "../sessions/server-source";
 import { resetOverlays } from "../shell/overlays";
@@ -229,15 +230,22 @@ describe("a connection's actions", () => {
     ["needs-person", sshState(forgeId, { state: "needs-person", reason: "auth", message: "m" })],
   ];
 
-  test.each(tryAgainStates)("Try again, when the state is %s", async (_name, state) => {
-    const { user, machines } = await renderDesktop([
-      localSummary(),
-      sshSummary(forgeId, "Forge", state),
-    ]);
-    const forge = row(await openPage(user), "Forge");
-    await user.click(forge.getByRole("button", { name: "Try again" }));
-    expect(machines.mocks.retry).toHaveBeenCalledExactlyOnceWith(forgeId);
-  });
+  test.each(tryAgainStates)(
+    "Retry the right machine when the state is %s",
+    async (_name, state) => {
+      const { user, machines } = await renderDesktop([
+        localSummary(),
+        sshSummary(forgeId, "Forge", state),
+      ]);
+      const forge = row(await openPage(user), "Forge");
+      await user.click(
+        forge.getByRole("button", {
+          name: state.state === "needs-person" ? "Connect" : "Try again",
+        }),
+      );
+      expect(machines.mocks.retry).toHaveBeenCalledExactlyOnceWith(forgeId);
+    },
+  );
 
   test.each<[string, ServerState]>([
     ["connecting", sshState(forgeId, { state: "connecting" })],
@@ -312,4 +320,201 @@ describe("a connection's actions", () => {
     await user.click(dialog.getByRole("button", { name: "Remove" }));
     expect((await dialog.findByRole("alert")).textContent).toBe("No such connection.");
   });
+});
+
+describe("SSH questions", () => {
+  const id = "a".repeat(32);
+  const base = { id, machine: forgeId, text: "<b>Untrusted</b>" };
+  async function setup() {
+    const fake = fakeServer(connectedState(1));
+    const machines = fakeMachines([localSummary(), sshSummary(forgeId, "Forge")]);
+    let show!: (value: unknown) => void;
+    const off = vi.fn();
+    const prompts = {
+      onPrompt: (listener: typeof show) => {
+        show = listener;
+        return off;
+      },
+      answer: vi.fn(),
+      cancel: vi.fn(),
+      openInBrowser: vi.fn(),
+    };
+    const app = renderApp({
+      source: createServerSource(fake.server),
+      desktop: { server: fake.server, machines: machines.part, ...readDesktop({ prompts }) },
+    });
+    await flush();
+    return { ...app, ...prompts, off, show: (prompt: Prompt | null) => act(() => show(prompt)) };
+  }
+
+  test.each(["password", "question", "passphrase"] as const)(
+    "Enter answers a %s and clears the field",
+    async (kind) => {
+      const app = await setup();
+      app.show({
+        ...base,
+        kind,
+        text: kind === "passphrase" ? "Enter passphrase for key '/tmp/key': " : base.text,
+      });
+      const dialog = within(
+        await screen.findByRole("dialog", { name: new RegExp(kind + " for Forge", "i") }),
+      );
+      if (kind === "passphrase") expect(dialog.getByText("Unlock the key /tmp/key.")).toBeTruthy();
+      else expect(dialog.getByText(base.text)).toBeTruthy();
+      const input = dialog.getByLabelText("Answer for Forge") as HTMLInputElement;
+      expect(input.type).toBe("password");
+      expect(input.autocomplete).toBe("off");
+      expect(input.getAttribute("spellcheck")).toBe("false");
+      await app.user.type(input, "code{Enter}");
+      expect(input.value).toBe("");
+      expect(app.answer).toHaveBeenCalledExactlyOnceWith(forgeId, id, "code");
+      app.show(null);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    },
+  );
+
+  test.each(["Escape", "Close", "Cancel", "withdrawal"])(
+    "%s clears an unanswered input",
+    async (action) => {
+      const app = await setup();
+      app.show({ ...base, kind: "password" });
+      const input = (await screen.findByLabelText("Answer for Forge")) as HTMLInputElement;
+      await app.user.type(input, "temporary");
+      if (action === "Escape") await app.user.keyboard("{Escape}");
+      else if (action === "withdrawal") app.show(null);
+      else await app.user.click(screen.getByRole("button", { name: action }));
+      expect(input.value).toBe("");
+      if (action === "withdrawal") expect(app.cancel).not.toHaveBeenCalled();
+      else expect(app.cancel).toHaveBeenCalledExactlyOnceWith(forgeId, id);
+      expect(app.answer).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each(["\r\n", "\r", "\n", "\0"])(
+    "refuses a paste containing %j before the input changes it",
+    async (separator) => {
+      const app = await setup();
+      app.show({ ...base, kind: "password" });
+      const input = (await screen.findByLabelText("Answer for Forge")) as HTMLInputElement;
+      await app.user.click(input);
+      await app.user.paste("one" + separator + "two");
+      await app.user.click(screen.getByRole("button", { name: "Continue" }));
+      expect(app.answer.mock.calls.length).toBe(0);
+      expect(input.value).toBe("");
+      expect(screen.getByRole("alert")).toBeTruthy();
+      await app.user.type(input, "retry{Enter}");
+      expect(app.answer).toHaveBeenCalledExactlyOnceWith(forgeId, id, "retry");
+    },
+  );
+
+  test("Continue refuses oversized answers without clipping", async () => {
+    const app = await setup();
+    app.show({ ...base, kind: "question" });
+    const input = (await screen.findByLabelText("Answer for Forge")) as HTMLInputElement;
+    for (const value of ["é".repeat(511) + "x", "\0", "\u0001".repeat(681)]) {
+      fireEvent.input(input, { target: { value } });
+      await app.user.click(screen.getByRole("button", { name: "Continue" }));
+      expect(input.value).toBe("");
+      expect(app.answer).not.toHaveBeenCalled();
+      expect(screen.getByRole("alert")).toBeTruthy();
+    }
+    fireEvent.input(input, { target: { value: "é".repeat(511) } });
+    await app.user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(app.answer).toHaveBeenCalledExactlyOnceWith(forgeId, id, "é".repeat(511));
+  });
+
+  test.each(["is", "is:"])(
+    "trust shows the whole text and a separate fingerprint after “%s” over Settings",
+    async (prefix) => {
+      const app = await setup();
+      await openPage(app.user);
+      const fingerprint = "SHA256:" + "x".repeat(43);
+      const text = `${base.text} ED25519 key fingerprint ${prefix} ${fingerprint}`;
+      app.show({ ...base, kind: "host-key", text, fingerprint, keyType: "ED25519" });
+      const dialog = within(await screen.findByRole("dialog", { name: "New host key for Forge" }));
+      expect(dialog.getByText(text)).toBeTruthy();
+      expect(dialog.getByText(fingerprint)).toBeTruthy();
+      expect(dialog.getByText(/Check that this fingerprint/)).toBeTruthy();
+      await app.user.click(dialog.getByRole("button", { name: "Trust and connect" }));
+      expect(app.answer).toHaveBeenCalledExactlyOnceWith(forgeId, id, "yes");
+      app.show({
+        ...base,
+        kind: "host-key",
+        text,
+        fingerprint: "SHA256:short",
+        keyType: "ED25519",
+      });
+      expect(screen.queryByText("Trust and connect")).toBeNull();
+    },
+  );
+
+  test.each(["Allow", "Deny"])("%s is a button, not a typed answer", async (action) => {
+    const app = await setup();
+    app.show({ ...base, kind: "confirm" });
+    expect(await screen.findByRole("dialog", { name: "Confirm for Forge" })).toBeTruthy();
+    expect(screen.queryByLabelText("Answer for Forge")).toBeNull();
+    await app.user.click(screen.getByRole("button", { name: action }));
+    if (action === "Allow") expect(app.answer).toHaveBeenCalledExactlyOnceWith(forgeId, id, "");
+    else expect(app.cancel).toHaveBeenCalledExactlyOnceWith(forgeId, id);
+  });
+
+  test("information and browser sign-in have no answer field", async () => {
+    const app = await setup();
+    app.show({ ...base, kind: "information" });
+    const dialog = within(await screen.findByRole("dialog", { name: "Information for Forge" }));
+    expect(dialog.queryByRole("button", { name: "Continue" })).toBeNull();
+    await app.user.click(dialog.getByRole("button", { name: "Cancel" }));
+    expect(app.cancel).toHaveBeenCalledExactlyOnceWith(forgeId, id);
+    const address = "https://login.tailscale.com/a/example";
+    app.show({ ...base, kind: "tailscale", id: "b".repeat(32), text: address, address });
+    expect(
+      await screen.findByRole("dialog", { name: "Tailscale asks you to sign in for Forge" }),
+    ).toBeTruthy();
+    expect(screen.getByText(address)).toBeTruthy();
+    expect(screen.queryByRole("link", { name: address })).toBeNull();
+    await app.user.click(screen.getByRole("button", { name: "Open in browser" }));
+    expect(app.openInBrowser).toHaveBeenCalledExactlyOnceWith(forgeId, "b".repeat(32));
+    expect(screen.getByText(address)).toBeTruthy();
+  });
+});
+
+test("missing or malformed prompt methods and malformed questions do not reach the dialog", () => {
+  let forward!: (value: unknown) => void;
+  const off = vi.fn();
+  const prompts = {
+    onPrompt: (listener: typeof forward) => {
+      forward = listener;
+      return off;
+    },
+    answer: vi.fn(),
+    cancel: vi.fn(),
+    openInBrowser: vi.fn(),
+  };
+  for (const name of Object.keys(prompts))
+    expect(readDesktop({ prompts: { ...prompts, [name]: null } }).prompts).toBeUndefined();
+  const listener = vi.fn();
+  const stop = readDesktop({ prompts }).prompts!.onPrompt(listener);
+  const base = { id: "a".repeat(32), machine: forgeId, text: "question", kind: "question" };
+  for (const invalid of [
+    null,
+    {},
+    false,
+    { id: "bad" },
+    { machine: "local" },
+    { text: "é".repeat(2049) },
+    { kind: "bogus" },
+    { kind: "host-key" },
+    { kind: "tailscale", address: "https://example.test" },
+  ]) {
+    forward(
+      invalid && typeof invalid === "object" && Object.keys(invalid).length
+        ? { ...base, ...invalid }
+        : invalid,
+    );
+    expect(listener).toHaveBeenLastCalledWith(null);
+  }
+  forward(base);
+  expect(listener).toHaveBeenLastCalledWith(base);
+  stop();
+  expect(off).toHaveBeenCalledOnce();
 });

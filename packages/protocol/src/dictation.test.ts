@@ -12,7 +12,7 @@ import {
   pcmSchema,
 } from "./dictation.ts";
 import { eventExamples, methodExamples } from "./examples.ts";
-import { errorCode } from "./messages.ts";
+import { encodeMessage, errorCode } from "./messages.ts";
 import { methods } from "./methods.ts";
 
 const id = "5d2f6a3e-8c1b-4e7a-9b04-1f3c2a6d7e90";
@@ -167,4 +167,27 @@ describe("cloud dictation", () => {
     expect(result("cloud:openai")).toBe(false);
     expect(valid({ model: "cloud:openai" })).toBe(false);
   });
+});
+
+test("a project on begin is optional, and only the list methods take null", () => {
+  const schema = methods["dictation.begin"].params;
+  expect(schema.parse({ project: id })).toEqual({ project: id });
+  expect(schema.safeParse({ project: null }).success).toBe(false);
+  expect(methods["dictation.wordList"].params.parse({ project: null })).toEqual({ project: null });
+  expect(accepts(methods["dictation.updateTerm"].params, { id })).toBe(false);
+  expect(accepts(methods["dictation.addTerm"].params, { project: null, term: "a" })).toBe(false);
+});
+
+test("a full list of maximum length spellings fits in two megabytes", () => {
+  const long = (index: number) => "𐐀".repeat(60) + String(index).padStart(4, "0");
+  const terms = Array.from({ length: 500 }, (_, i) => ({
+    id: id.slice(0, -4) + String(i).padStart(4, "0"),
+    term: long(i * 9),
+    heardAs: Array.from({ length: 8 }, (_, j) => long(i * 9 + j + 1)),
+    updated: Number.MAX_SAFE_INTEGER,
+  }));
+  const schema = methods["dictation.wordList"].result;
+  const result = schema.parse({ project: id, terms, limit: 500 });
+  expect(encodeMessage({ type: "reply", id: 1, result }).byteLength).toBeLessThan(2_000_000);
+  expect(accepts(schema, { ...result, terms: [...terms, terms[0]] })).toBe(false);
 });

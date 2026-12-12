@@ -3,9 +3,10 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { dataDirFromArgs, displayPath, socketPathFor } from "./data-dir";
 import { windowOpenHandler } from "./links";
-import { installMachinesBridge, installServerBridge } from "./server-bridge";
+import { installMachinesBridge, installPromptsBridge, installServerBridge } from "./server-bridge";
 import { ServerConnection, connectionNumbers } from "./server-connection";
 import { installSmokeChecks } from "./smoke";
+import { AskpassServer } from "./ssh/askpass-server";
 import { killRunningSsh } from "./ssh/carrier";
 import { sshLinks } from "./ssh/link";
 import { MachineRegistry } from "./ssh/machines";
@@ -31,7 +32,9 @@ const connection = new ServerConnection({
   log,
   nextConnection,
 });
+const prompts = new AskpassServer();
 const links = sshLinks({
+  prompts,
   app: { name: "whaleshark-desktop", version: app.getVersion() },
   env: process.env,
   log,
@@ -47,8 +50,12 @@ const registry = new MachineRegistry({
   online: () => !app.isReady() || net.online,
   log,
 });
+const prepared = prompts.listen(links.folder, process.execPath, join(__dirname, "askpass.cjs"));
 registry.start();
-app.on("will-quit", () => registry.close());
+app.on("will-quit", () => {
+  registry.close();
+  prompts.close();
+});
 process.on("exit", killRunningSsh);
 
 /** The data folder from the command line. A switch with no path ends the app with code 2. */
@@ -67,11 +74,13 @@ function fail(reason: unknown) {
   app.exit(1);
 }
 async function openWindow() {
+  await prepared;
   const workArea = screen.getPrimaryDisplay().workAreaSize;
   const window = new BrowserWindow(windowOptions(join(__dirname, "preload.cjs"), smoke, workArea));
   installWindowControls(ipcMain, window);
   installServerBridge(ipcMain, window, registry.server);
   installMachinesBridge(ipcMain, window, registry.machines);
+  installPromptsBridge(ipcMain, window, prompts, (address) => shell.openExternal(address));
   window.webContents.setWindowOpenHandler(windowOpenHandler((url) => shell.openExternal(url)));
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   if (smoke) {
