@@ -437,6 +437,7 @@ function serverHandlers(
   });
   parts.directory.beforeSubscribe = mcp.refresh;
   const dictation = createDictationHandlers(parts, options.dictation);
+  dictation.useSessions(sessions);
   return {
     ...directoryHandlers(parts.directory),
     ...notifications,

@@ -1,6 +1,7 @@
 import type {
   Agent as ProtocolAgent,
   KnownEvent,
+  Notification,
   Params,
   Result,
   SetupRun,
@@ -264,6 +265,9 @@ export interface SessionSource extends SetupSource {
   getConnection: () => ConnectionStatus;
   /** Calls the listener after each change of the connection's state. Returns an unsubscribe. */
   subscribeConnection: (listener: () => void) => () => void;
+  subscribeNotifications(
+    listener: (notification: Notification, first: boolean) => void,
+  ): () => void;
   /** Asks for a connection attempt now. */
   retryConnection: () => void;
 

@@ -24,6 +24,7 @@ import type {
   ServerEventMessage,
   ServerState,
 } from "../desktop/server";
+import { receiveNotifications } from "../notifications/receive";
 import { requestClosedText, type Request, type SummaryKind } from "../requests/model";
 import type { TimelineItem } from "../timeline/model";
 import {
@@ -316,6 +317,12 @@ export function createServerSource(server: DesktopServer): ServerSource {
     });
   }
 
+  const notifications = receiveNotifications(
+    () => ask("notifications.subscribe", {}),
+    (id) => sessions.has(id),
+    subscribeRetryMs,
+  );
+
   const isKept = (id: string) => retained.has(id) || found.has(id);
 
   function currentStatus(): ConnectionStatus {
@@ -341,6 +348,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
 
   function forget(id: string) {
     sessions.delete(id);
+    notifications.forget(id);
     versions.delete(id);
     used.delete(id);
     details.delete(id);
@@ -550,6 +558,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
   }
 
   function startOver() {
+    notifications.reset();
     listing = undefined;
     const removedProjects = [...projects.keys()];
     const removedSessions = [...sessions.keys()];
@@ -590,11 +599,12 @@ export function createServerSource(server: DesktopServer): ServerSource {
         connection = next.connection;
         live = false;
         tooOld = false;
-        subscribe();
+        subscribe(true);
         followAll();
         void listAgents();
       }
     } else {
+      notifications.pause(true);
       connection = undefined;
       live = false;
       subscription++;
@@ -606,9 +616,10 @@ export function createServerSource(server: DesktopServer): ServerSource {
     notifyConnection();
   }
 
-  function subscribe() {
+  function subscribe(newConnection = false) {
     clearTimeout(retryTimer);
     if (tooOld || connection === undefined) return;
+    notifications.pause(newConnection);
     const generation = ++subscription;
     const on = connection;
     subscribing = true;
@@ -646,6 +657,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
           // Judging an event can start a new subscription, which covers the rest.
           if (subscribing) break;
         }
+        if (generation === subscription) notifications.ready(on, result.epoch);
       } else if (outcome.outcome === "error" && outcome.code === "unknown_method") {
         // A server too old for the directory: not asked again on this connection.
         tooOld = true;
@@ -668,6 +680,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
       if (kept.has(id)) continue;
       versions.delete(id);
       used.delete(id);
+      if (!given.has(id)) notifications.forget(id);
     }
     machines = new Map();
     projects = new Map();
@@ -870,6 +883,8 @@ export function createServerSource(server: DesktopServer): ServerSource {
       if (follow) judgeTimeline(event.data.session, follow, event.data);
       return;
     }
+    if (event.kind === "event" && event.name === "notifications.sent")
+      return notifications.sent(event.data);
     if (event.kind === "invalid") followAll();
     if (tooOld) return;
     if (subscribing) {
@@ -893,11 +908,11 @@ export function createServerSource(server: DesktopServer): ServerSource {
     notifyConnection();
   }
 
+  const stopEvents = server.onEvent(judge);
   const stopStates = server.onStateChange((next) => {
     stateSeen = true;
     applyState(next);
   });
-  const stopEvents = server.onEvent(judge);
   void server.getState().then((first) => {
     // A change reported while the read was on its way is newer.
     if (!stateSeen) applyState(first);
@@ -1107,6 +1122,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
     },
     close() {
       closed = true;
+      notifications.pause(true);
       stopStates();
       stopEvents();
       clearTimeout(retryTimer);
@@ -1114,6 +1130,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
       for (const follow of follows.values()) stopFollowing(follow);
       follows.clear();
     },
+    subscribeNotifications: (listener) => notifications.listen(listener),
     getState: () => data,
     subscribe: (listener) => {
       dataListeners.add(listener);
