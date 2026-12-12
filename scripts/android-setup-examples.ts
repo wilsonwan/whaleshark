@@ -104,6 +104,10 @@ export function exportExamples(output: string, list?: string) {
   const longest = "1.0.0+" + "0".repeat(58);
   const releases: Record<string, ServerRelease> = {
     fixture: { version, files: { "linux-x64": x64, "linux-arm64": arm64 } },
+    short: {
+      version,
+      files: { "linux-x64": { ...x64, size: x64.size + 1 }, "linux-arm64": arm64 },
+    },
     wrong: { version, files: { "linux-x64": { ...arm64, name: x64.name }, "linux-arm64": arm64 } },
     boundary: {
       version: longest,

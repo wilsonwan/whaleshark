@@ -141,6 +141,17 @@ class ScriptsTest : SetupFixture() {
     }
 
     @Test
+    fun theRightChecksumCannotMakeUpForAShortDownload() = loopback {
+        assertEquals(fixtureRelease.x64.size + 1, shortRelease.x64.size)
+        assertEquals(fixtureRelease.x64.sha256, shortRelease.x64.sha256)
+        shell.expect("stage", key = "short")
+        val result = connected(release = shortRelease) { stage(Cpu.X64) {} }.failure()
+        assertEquals(Step.VERIFY, result.step)
+        assertTrue(result.message.contains("did not match the checksum"))
+        assertTrue(shell.program.list()!!.isEmpty())
+    }
+
+    @Test
     fun downloadLimitsAndVerificationPrecedeUnpacking() = loopback {
         val good = resource("x64.tar.gz")
         val steps = mutableListOf<Step>()

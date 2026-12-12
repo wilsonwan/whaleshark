@@ -4,6 +4,7 @@ import {
   maxReleaseFileBytes,
   serverReleaseFileName,
   serverReleaseUrl,
+  type BundleArch,
   type ServerRelease,
 } from "./release";
 
@@ -22,6 +23,7 @@ test("the only substituted script values come from a checked release and a new r
   expect(first).toEqual(scripts(release, "x64", id));
   expect(first.install).not.toContain("STAGED");
   expect(first.stage).toContain("head -c");
+  expect(first.stage).toContain("tar --no-same-owner --no-same-permissions -xzf");
   expect(first.stage).toContain(`url='${serverReleaseUrl(version, "x64")}'`);
   expect(first.stage).toContain(`run='${id}'`);
   expect(first.stage).not.toContain("\r");
@@ -44,4 +46,8 @@ test("the only substituted script values come from a checked release and a new r
     ).toThrow();
   }
   expect(() => scripts(release, "x64", id, serverReleaseUrl(version, "arm64"))).toThrow();
+});
+
+test("an unsupported CPU is a setup error", () => {
+  expect(() => scripts(release, "riscv64" as BundleArch, id)).toThrow(SetupError);
 });

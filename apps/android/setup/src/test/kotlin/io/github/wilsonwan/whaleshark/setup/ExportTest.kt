@@ -24,6 +24,7 @@ class ExportTest {
         val releases =
             mapOf(
                 "fixture" to fixtureRelease,
+                "short" to shortRelease,
                 "wrong" to wrongRelease,
                 "boundary" to boundaryRelease,
                 "carried" to CarriedServerRelease.release,
