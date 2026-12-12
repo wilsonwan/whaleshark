@@ -1,8 +1,9 @@
-import { appendFileSync, readdirSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
-export const titleAnswers = ["normal", "long", "empty", "failure", "hang"] as const;
+export const titleAnswers = ["normal", "long", "empty", "failure", "hang", "held"] as const;
 export type TitleAnswer = (typeof titleAnswers)[number];
 
 export async function testTitle(
@@ -19,6 +20,9 @@ export async function testTitle(
     ...options,
   };
   appendFileSync(join(homedir(), "title-calls"), JSON.stringify(report) + "\n");
+  if (answer === "held") {
+    while (!existsSync(join(homedir(), "release-title"))) await delay(20);
+  }
   switch (answer) {
     case "long":
       return '\n"**Title: Fix\u0001 the build.**"\n'.padEnd(20_000, "x");
