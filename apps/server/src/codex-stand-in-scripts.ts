@@ -26,6 +26,7 @@ export interface StandInPlayer {
   writeLine(line: string): Promise<void>;
   notify(method: string, params: Fields): Promise<void>;
   itemId(): string;
+  childThread(id: string): Fields;
   turnObject(
     status: "inProgress" | "completed" | "interrupted" | "failed",
     error: Fields | null,
@@ -940,7 +941,9 @@ export const standInScripts: Record<string, StandInScript> = {
       player,
       "completed",
       edit(
-        "result" in answer && (answer.result as Fields).decision === "accept"
+        "result" in answer &&
+          ((answer.result as Fields).decision === "accept" ||
+            (answer.result as Fields).decision === "acceptForSession")
           ? "completed"
           : "declined",
       ),
@@ -982,11 +985,11 @@ export const standInScripts: Record<string, StandInScript> = {
   async "subagent-ask"(player) {
     await begin(player, "subagent-ask");
     await player.notify("thread/started", {
-      thread: { id: "child", parentThreadId: player.thread },
+      thread: player.childThread("child"),
     });
     await player.notify("turn/started", {
       threadId: "child",
-      turn: { id: "active", status: "inProgress" },
+      turn: { ...player.turnObject("inProgress", null), id: "active" },
     });
     const params = { ...scope(player), threadId: "child", turnId: "active", command: "pwd" };
     const child = await player.ask(askCommand, params);
@@ -1003,7 +1006,7 @@ export const standInScripts: Record<string, StandInScript> = {
         serverName: "example",
         mode: "form",
         message: "Enter a value",
-        requestedSchema: {},
+        requestedSchema: { type: "object", properties: {} },
       }),
     );
   },
@@ -1015,7 +1018,16 @@ export const standInScripts: Record<string, StandInScript> = {
   },
   async unsupported(player) {
     await begin(player, "unsupported");
-    await reportAnswer(player, await player.ask("execCommandApproval", { callId: "legacy" }));
+    await reportAnswer(
+      player,
+      await player.ask("execCommandApproval", {
+        callId: "legacy",
+        conversationId: player.thread,
+        command: ["pwd"],
+        cwd: player.folder,
+        parsedCmd: [],
+      }),
+    );
   },
   async "early-ask"(player) {
     const params = { ...scope(player), command: "pwd" };
@@ -1058,11 +1070,13 @@ export const standInScripts: Record<string, StandInScript> = {
       command: approvalCommand,
       cwd: player.folder,
     });
+    const accepted = "result" in answer && (answer.result as Fields).decision === "accept";
     const text =
       "error" in answer
         ? `${approvalRefusedPrefix}${String(answer.error.code)}`
-        : approvalAllowedText;
-    const accepted = "result" in answer && (answer.result as Fields).decision === "accept";
+        : accepted
+          ? approvalAllowedText
+          : "The command was declined";
     await item(
       player,
       "completed",

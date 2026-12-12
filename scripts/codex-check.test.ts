@@ -1407,6 +1407,9 @@ describe("the owner approvals selection", () => {
       status: "done",
     });
     expect(judge("command", [pwd], false)).toContain("completed");
+    if (pwd.kind !== "tool" || pwd.tool.kind !== "command") throw new Error();
+    const echo = { ...pwd, tool: { ...pwd.tool, command: "echo /project" } };
+    expect(() => judge("command", [echo], false)).toThrow();
     expect(() => judge("command", [pwd, approval(true)], false)).toThrow();
     expect(() => judge("command", [command(0)], false)).toThrow();
     const refused = item({ kind: "turn-end", outcome: "failed", error: untrustedText });
@@ -1416,6 +1419,59 @@ describe("the owner approvals selection", () => {
     expect(() =>
       judgeApprovalStep("untrusted", [failedTurn()], "error", "/project", path, false),
     ).toThrow();
+  });
+  test("only a matching automatic review of this turn's sibling file counts", () => {
+    const access = {
+      approvalPolicy: "on-request",
+      approvalsReviewer: "auto_review",
+      sandboxPolicy: {
+        type: "workspaceWrite",
+        networkAccess: false,
+        writableRoots: [],
+        excludeSlashTmp: true,
+        excludeTmpdirEnvVar: true,
+      },
+    };
+    const action = { type: "applyPatch", cwd: "/project", files: ["../outside.txt"] };
+    const review = {
+      threadId: "t",
+      turnId: "current",
+      decisionSource: "agent",
+      action,
+      review: { status: "approved" },
+    };
+    const entry = (fromAdapter: boolean, message: Record<string, unknown>) => ({
+      session: "s",
+      fromAdapter,
+      message,
+    });
+    const checkReview = (change: Record<string, unknown>) =>
+      judgeAccess(
+        [
+          entry(true, { id: 1, method: "thread/start" }),
+          entry(false, {
+            id: 1,
+            result: { thread: { id: "t" }, ...access, sandbox: access.sandboxPolicy },
+          }),
+          entry(true, { id: 2, method: "turn/start", params: { threadId: "t", ...access } }),
+          entry(false, { id: 2, result: { turn: { id: "current" } } }),
+          entry(false, {
+            method: "item/autoApprovalReview/completed",
+            params: { ...review, ...change },
+          }),
+        ],
+        "auto",
+        "/project",
+      ).review;
+    expect(checkReview({})).toBe("approved");
+    for (const wrong of [
+      { turnId: "old" },
+      { action: { type: "network" } },
+      { action: { ...action, files: ["../elsewhere"] } },
+      { action: { ...action, files: ["../outside.txt", "extra"] } },
+      { action: { ...action, cwd: "/elsewhere/nested" } },
+    ])
+      expect(checkReview(wrong)).toBeUndefined();
   });
   test("requires effective settings, a matching thread and the turn overrides", () => {
     const settings = { approvalPolicy: "on-request", approvalsReviewer: "user" };

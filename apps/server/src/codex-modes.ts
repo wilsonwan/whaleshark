@@ -66,7 +66,10 @@ export function accessMismatch(
         actual.excludeTmpdirEnvVar === true))
   )
     return undefined;
-  return `Codex did not confirm ${mode.replace("-", " ")}. It reported approval policy ${named(approvalPolicy)}, reviewer ${named(approvalsReviewer)} and sandbox ${named(actual.type)}. Whaleshark stopped it because the permissions did not match.`;
+  return cutString(
+    `Codex did not confirm ${mode.replace("-", " ")}. It reported approval policy ${named(approvalPolicy)}, reviewer ${named(approvalsReviewer)} and sandbox ${named(actual.type)}. Whaleshark stopped it because the permissions did not match.`,
+    maxAgentTextLength,
+  );
 }
 
 function named(value: unknown): string {

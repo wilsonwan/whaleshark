@@ -36,8 +36,69 @@ const choices = [
 ];
 
 function text(value: unknown): string {
-  if (typeof value !== "string" || /[\p{Cc}\p{Cs}]/u.test(value)) throw new Error("Invalid text");
+  if (typeof value !== "string" || /[\p{Cc}\p{Cs}]/u.test(value.replace(/\r\n|[\t\n]/gu, "")))
+    throw new Error("Invalid text");
   return value;
+}
+
+function escapeUnits(value: string) {
+  return value
+    .split("")
+    .map((c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"))
+    .join("");
+}
+
+function visibleJson(value: unknown) {
+  return JSON.stringify(value).replace(
+    /[\p{Default_Ignorable_Code_Point}\p{Cf}\u2028\u2029]| (?=[ "])/gu,
+    escapeUnits,
+  );
+}
+
+function scopeText(value: unknown) {
+  const raw = text(value);
+  return /^[\s"]|\s$|[\\\p{Default_Ignorable_Code_Point}\p{Cf}\t\r\n\u2028\u2029]/u.test(raw)
+    ? visibleJson(raw)
+    : raw;
+}
+
+function only(value: Fields, ...keys: string[]) {
+  return Object.keys(value).every((key) => keys.includes(key));
+}
+
+function validPath(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
+}
+
+function validEntry(value: unknown) {
+  if (
+    !isFields(value) ||
+    !only(value, "access", "path") ||
+    typeof value.access !== "string" ||
+    !["read", "write", "deny"].includes(value.access) ||
+    !isFields(value.path)
+  )
+    return false;
+  const path = value.path;
+  if (path.type === "path") return only(path, "type", "path") && validPath(path.path);
+  if (path.type === "glob_pattern") return only(path, "type", "pattern") && validPath(path.pattern);
+  if (path.type !== "special" || !only(path, "type", "value") || !isFields(path.value))
+    return false;
+  const special = path.value;
+  if (special.subpath != null && typeof special.subpath !== "string") return false;
+  switch (special.kind) {
+    case "root":
+    case "minimal":
+    case "tmpdir":
+    case "slash_tmp":
+      return only(special, "kind");
+    case "project_roots":
+      return only(special, "kind", "subpath");
+    case "unknown":
+      return only(special, "kind", "path", "subpath") && validPath(special.path);
+    default:
+      return false;
+  }
 }
 
 function withoutNulls(fields: Fields): Fields {
@@ -45,51 +106,28 @@ function withoutNulls(fields: Fields): Fields {
 }
 
 function grantOf(value: unknown): Fields {
-  if (!isFields(value) || Object.keys(value).some((k) => k !== "fileSystem" && k !== "network"))
+  if (!isFields(value) || !only(value, "fileSystem", "network"))
     throw new Error("Invalid permissions");
   const { network, fileSystem } = value;
   const grant: Record<string, Fields> = {};
   if (network != null) {
     if (
       !isFields(network) ||
-      Object.keys(network).some((k) => k !== "enabled") ||
+      !only(network, "enabled") ||
       (network.enabled != null && typeof network.enabled !== "boolean")
     )
       throw new Error("Invalid network permission");
     if (network.enabled != null) grant.network = { enabled: network.enabled };
   }
   if (fileSystem != null) {
-    if (
-      !isFields(fileSystem) ||
-      Object.keys(fileSystem).some(
-        (k) => !["read", "write", "entries", "globScanMaxDepth"].includes(k),
-      )
-    )
+    if (!isFields(fileSystem) || !only(fileSystem, "read", "write", "entries", "globScanMaxDepth"))
       throw new Error("Invalid filesystem permission");
     for (const paths of [fileSystem.read, fileSystem.write]) {
-      if (
-        paths != null &&
-        (!Array.isArray(paths) || !paths.every((p) => typeof p === "string" && p !== ""))
-      )
+      if (paths != null && (!Array.isArray(paths) || !paths.every(validPath)))
         throw new Error("Invalid paths");
     }
     const { entries, globScanMaxDepth: depth } = fileSystem;
-    if (
-      entries != null &&
-      (!Array.isArray(entries) ||
-        !entries.every(
-          (entry) =>
-            isFields(entry) &&
-            typeof entry.access === "string" &&
-            ["read", "write", "deny"].includes(entry.access) &&
-            isFields(entry.path) &&
-            ((entry.path.type === "path" && typeof entry.path.path === "string") ||
-              (entry.path.type === "glob_pattern" && typeof entry.path.pattern === "string") ||
-              (entry.path.type === "special" &&
-                isFields(entry.path.value) &&
-                typeof entry.path.value.kind === "string")),
-        ))
-    )
+    if (entries != null && (!Array.isArray(entries) || !entries.every(validEntry)))
       throw new Error("Invalid filesystem entries");
     if (depth != null && (typeof depth !== "number" || !Number.isSafeInteger(depth) || depth < 1))
       throw new Error("Invalid depth");
@@ -149,9 +187,10 @@ export function codexPrompt(method: string, params: Fields, child: boolean, edit
     const prefix = child ? "From a subagent. " : "";
     if (method === userInput) return questions(params, prefix);
     const reasons: string[] = [];
-    if (params.reason != null) reasons.push(text(params.reason));
-    if (params.cwd != null) reasons.push(`Working folder: ${text(params.cwd)}`);
-    if (params.environmentId != null) reasons.push(`Environment: ${text(params.environmentId)}`);
+    if (params.reason != null) reasons.push(scopeText(params.reason));
+    if (params.cwd != null) reasons.push(`Working folder: ${scopeText(params.cwd)}`);
+    if (params.environmentId != null)
+      reasons.push(`Environment: ${scopeText(params.environmentId)}`);
     let title: string;
     let subject: ApprovalSubject;
     let decisions = ["accept", "decline"];
@@ -163,15 +202,22 @@ export function codexPrompt(method: string, params: Fields, child: boolean, edit
       subject =
         kind !== "writeStdin" && params.command != null
           ? { kind: "command", command: text(params.command) }
-          : { kind: "tool", name: kind, input: JSON.stringify(params) };
+          : { kind: "tool", name: kind, input: visibleJson(params) };
       if (subject.kind === "command" && !subject.command.trim()) return;
       const network = params.networkApprovalContext;
       if (network != null) {
-        if (!isFields(network) || !text(network.host) || !text(network.protocol)) return;
-        reasons.push(`Network: ${text(network.protocol)} ${text(network.host)}`);
+        if (
+          !isFields(network) ||
+          !text(network.host) ||
+          !["http", "https", "socks5Tcp", "socks5Udp"].includes(text(network.protocol))
+        )
+          return;
+        reasons.push(`Network: ${text(network.protocol)} ${scopeText(network.host)}`);
       }
-      if (params.additionalPermissions != null)
-        reasons.push(`Additional permissions: ${JSON.stringify(params.additionalPermissions)}`);
+      if (params.additionalPermissions != null) {
+        grantOf(params.additionalPermissions);
+        reasons.push(`Additional permissions: ${visibleJson(params.additionalPermissions)}`);
+      }
       if (params.availableDecisions != null) {
         if (!Array.isArray(params.availableDecisions)) return;
         decisions = params.availableDecisions.filter(
@@ -193,19 +239,20 @@ export function codexPrompt(method: string, params: Fields, child: boolean, edit
       )
         return;
       if (params.grantRoot != null) {
-        const root = text(params.grantRoot);
+        const root = scopeText(params.grantRoot);
         if (!root) return;
         return {
           unsupported: `${prefix}Codex requests write access for the rest of this session under ${root}. Whaleshark cannot confirm the scope of this grant.`,
         };
       }
       if (edit && params.reason == null) decisions.push("acceptForSession");
-      subject = edit ?? { kind: "tool", name: "apply_patch", input: JSON.stringify(params) };
+      subject = edit ?? { kind: "tool", name: "apply_patch", input: visibleJson(params) };
     } else if (method === permissionsApproval) {
       title = "Grant more permissions";
+      if (!validPath(params.cwd)) return;
       grant = grantOf(params.permissions);
       decisions.push("acceptForSession");
-      subject = { kind: "tool", name: "permissions", input: JSON.stringify(params.permissions) };
+      subject = { kind: "tool", name: "permissions", input: visibleJson(params.permissions) };
     } else return;
     const offered = choices
       .filter((c) => decisions.includes(c.decision))
@@ -218,7 +265,7 @@ export function codexPrompt(method: string, params: Fields, child: boolean, edit
       {
         kind: "approval",
         title,
-        reason: (prefix + reasons.join("\n")).trim() || null,
+        reason: (reasons.length ? prefix + reasons.join("\n") : prefix.trim()) || null,
         subject,
         choices: offered,
       },

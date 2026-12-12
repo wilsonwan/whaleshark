@@ -1884,7 +1884,7 @@ describe("Codex requests", () => {
     await waitForState(first, session, "done");
     const items = known(await timeline(first, session));
     expect(commandOf(items[1]).status).toBe("declined");
-    expect(lastAgentText(items)).toBe(approvalAllowedText);
+    expect(lastAgentText(items)).toBe("The command was declined");
     expect(sentRequests(session).filter((m) => m.id === "ask-1")).toHaveLength(1);
   });
 
@@ -1953,6 +1953,19 @@ describe("Codex requests", () => {
           excludeSlashTmp: true,
           excludeTmpdirEnvVar: true,
           networkAccess: false,
+        },
+      },
+    });
+    const notification = rawEntries(session).find((line) =>
+      line.includes('"method":"thread/settings/updated"'),
+    );
+    expect(JSON.parse(notification!)).toMatchObject({
+      params: {
+        threadSettings: {
+          collaborationMode: { mode: "default", settings: { model: expect.any(String) } },
+          cwd: folder,
+          model: expect.any(String),
+          modelProvider: "openai",
         },
       },
     });
@@ -2028,6 +2041,19 @@ describe("Codex requests", () => {
       approvalsReviewer: "auto_review",
       excludeTurns: true,
     });
+  });
+
+  test.each([
+    ["ask-edit", "allow-session"],
+    ["approval", "allow-once"],
+  ])("the stand-in completes an accepted %s", async (script, choice) => {
+    const { client, session, send, answer, items } = await setup();
+    const [prompt] = await send(script);
+    await answer(prompt!.request, choice);
+    await waitForState(client, session, "done");
+    const timeline = await items();
+    expect(timeline[1]).toMatchObject({ kind: "tool", status: "done" });
+    if (script === "approval") expect(lastAgentText(timeline)).toBe(approvalAllowedText);
   });
 
   test("a declined edit shows the file and no command output", async () => {
@@ -2136,6 +2162,40 @@ describe("Codex requests", () => {
   test("only an active child asks on its parent", async () => {
     const { client, session, send, answer, items } = await setup("auto");
     const [prompt] = await send("subagent-ask");
+    const messages = rawEntries(session)
+      .filter((line) => line.startsWith("{"))
+      .map((line) => JSON.parse(line));
+    expect(messages).toContainEqual(
+      expect.objectContaining({
+        method: "thread/started",
+        params: expect.objectContaining({
+          thread: expect.objectContaining({
+            id: "child",
+            cliVersion: expect.any(String),
+            createdAt: expect.any(Number),
+            updatedAt: expect.any(Number),
+            modelProvider: "openai",
+            projectId: null,
+            cwd: folder,
+            sessionId: expect.any(String),
+            preview: "",
+            ephemeral: false,
+            source: expect.anything(),
+            status: expect.anything(),
+            turns: [],
+          }),
+        }),
+      }),
+    );
+    expect(messages).toContainEqual(
+      expect.objectContaining({
+        method: "turn/started",
+        params: expect.objectContaining({
+          threadId: "child",
+          turn: expect.objectContaining({ items: [] }),
+        }),
+      }),
+    );
     expect(prompt?.details).toMatchObject({ reason: "From a subagent." });
     await answer(prompt!.request, "deny");
     await waitForState(client, session, "done");

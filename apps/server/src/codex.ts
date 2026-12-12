@@ -231,6 +231,7 @@ class CodexSession implements AdapterSession {
   #mode: PermissionMode;
   #switching?: { mode: PermissionMode; confirm: () => void; mismatch?: string };
   #opening = new Map<string, string>();
+  #lookingUp?: PermissionMode;
   #models: CodexModel[] = [];
   #defaultModel: string | undefined;
   #paths = new Map<string, string>();
@@ -258,6 +259,11 @@ class CodexSession implements AdapterSession {
       rawLog: open.rawLog,
       processes: open.processes,
       onOutput: (text) => session.#rpc.push(text),
+      onOutputEnd: () => {
+        session.#rpc.end();
+        session.#requests.withdrawAll();
+        void session.#agent?.close();
+      },
       onExit: (exit) => session.#exited(exit),
     });
     return session;
@@ -303,6 +309,7 @@ class CodexSession implements AdapterSession {
       unreadBytes: () => this.#agent?.stdin.writableLength ?? 0,
       onRequest: (id, method, params) =>
         !!this.#failure || this.#over || this.#mapping.request(id, method, params),
+      onOverflow: () => this.#giveUp("Codex sent a message larger than 16 MiB."),
       onInvalidRequest: () => this.#giveUp("Codex sent a request without a usable identifier."),
       onNotification: (method, params) => this.#notification(method, params),
       drop,
@@ -369,6 +376,7 @@ class CodexSession implements AdapterSession {
     if (this.#over || this.#failure || this.#switching) return failed;
     if (mode === this.#mode) return { outcome: "switched" };
     if (this.#turn) return { outcome: "failed", text: cannotSwitch };
+    if (this.#lookingUp) return failed;
     if (!this.#thread) {
       this.#mode = mode;
       return { outcome: "switched" };
@@ -395,12 +403,10 @@ class CodexSession implements AdapterSession {
       this.#mode = mode;
       return { outcome: "switched" };
     } catch (error) {
-      if (error instanceof CodexAnswerError && !this.#over && !this.#failure) {
-        this.#giveUp(unconfirmed);
-        return { outcome: "refused", text: cutString(error.message, maxAgentTextLength) };
-      }
+      const refusal = modeError(error);
+      const available = !this.#over && !this.#failure;
       this.#giveUp(unconfirmed);
-      return failed;
+      return refusal && available ? { outcome: "refused", text: refusal } : failed;
     } finally {
       this.#clock.clearTimeout(timer);
       this.#switching = undefined;
@@ -416,14 +422,16 @@ class CodexSession implements AdapterSession {
       return;
     const settings = isFields(params.threadSettings) ? params.threadSettings : {};
     const change = this.#switching;
-    const text = accessMismatch(change?.mode ?? this.#mode, settings, settings.sandboxPolicy);
     if (params.threadId !== this.#thread) {
-      if (!this.#thread && this.#turn && text) {
+      if (!this.#lookingUp && (this.#thread || !this.#turn)) return;
+      const text = accessMismatch(this.#lookingUp ?? this.#mode, settings, settings.sandboxPolicy);
+      if (text) {
         if (this.#opening.size >= 64) return this.#giveUp(unconfirmed);
         this.#opening.set(structuredClone(params.threadId), text);
       }
       return;
     }
+    const text = accessMismatch(change?.mode ?? this.#mode, settings, settings.sandboxPolicy);
     if (change) {
       if (
         settings.approvalPolicy == null ||
@@ -596,7 +604,10 @@ class CodexSession implements AdapterSession {
       return this.#report({ type: "turn-ended", outcome: "failed", error: error.message });
     }
     if (this.#turn !== turn || this.#failure) return;
-    const started = isFields(result) && isFields(result.turn) ? result.turn.id : undefined;
+    const started =
+      isFields(result) && isFields(result.turn) && result.turn.status === "inProgress"
+        ? result.turn.id
+        : undefined;
     if (typeof started !== "string" || started === "" || started.length > maxTurnIdLength) {
       return this.#giveUp(unreadableAnswerText);
     }
@@ -620,7 +631,9 @@ class CodexSession implements AdapterSession {
     }
     const turn = this.#turn;
     if (turn?.compact?.timer !== undefined) {
-      if (!isFields(params) || params.threadId !== this.#thread) return;
+      if (!isFields(params)) return;
+      if (this.#mapping.holdRequestNotification(method, params)) return;
+      if (params.threadId !== this.#thread) return;
       const compact = turn.compact;
       if (
         method === "turn/started" &&
@@ -696,6 +709,16 @@ class CodexSession implements AdapterSession {
 
   async #resolveDefault(): Promise<string> {
     if (this.#defaultModel) return this.#defaultModel;
+    this.#lookingUp = this.#mode;
+    try {
+      return await this.#readDefault();
+    } finally {
+      this.#lookingUp = undefined;
+      if (this.#thread) this.#opening.clear();
+    }
+  }
+
+  async #readDefault(): Promise<string> {
     const mode = this.#mode;
     let result: unknown;
     try {

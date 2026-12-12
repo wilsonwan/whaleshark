@@ -325,6 +325,11 @@ async function play(
     environmentNames: Object.keys(process.env).sort(),
     programArguments,
     threadRequest: request,
+    childThread: (id) => ({
+      ...threadObject(id, 0, false),
+      sessionId: thread,
+      parentThreadId: thread,
+    }),
     client,
     write(message) {
       if (message.method === "turn/completed") current.over = true;
@@ -498,8 +503,21 @@ function request(id: unknown, method: string, params: Fields): void {
     if (startMode === "switch-exit") process.exit(1);
     if (threadRequest) Object.assign(threadRequest.params, params);
     void respond(id, {});
-    const threadSettings =
-      startMode === "switch-fallback" ? { ...params, approvalsReviewer: "wrong" } : params;
+    const model = threadRequest?.params.model ?? standInModel;
+    const threadSettings = {
+      approvalPolicy: params.approvalPolicy,
+      approvalsReviewer:
+        startMode === "switch-fallback"
+          ? params.approvalsReviewer === "user"
+            ? "auto_review"
+            : "user"
+          : params.approvalsReviewer,
+      sandboxPolicy: params.sandboxPolicy,
+      model,
+      cwd: process.cwd(),
+      modelProvider: "openai",
+      collaborationMode: { mode: "default", settings: { model } },
+    };
     void write({
       method: "thread/settings/updated",
       params: { threadId: params.threadId, threadSettings },

@@ -165,6 +165,7 @@ if (args[0] === "--version") {
   const thread = env.FAKE_THREAD_ID ?? "thread-1";
   let turns = 0;
   let skillReads = 0;
+  const prompt = (turnId) => ({method:"item/commandExecution/requestApproval",id:"prompt",params:{threadId:thread,turnId,itemId:"cmd",command:"pwd",startedAtMs:1}});
   let lateSwitch;
   const changePermissions = () => send({method:"thread/settings/updated",params:{threadId:thread,threadSettings:{approvalPolicy:"never",approvalsReviewer:"auto_review",sandboxPolicy:{type:"dangerFullAccess"}}}});
   const handle = (message) => {
@@ -199,10 +200,12 @@ if (args[0] === "--version") {
       }
     }
     else if(method==="thread/settings/update") {
+      if(env.FAKE_STORAGE)return send({id,error:{code:-32603,message:"storage error"}});
       send({id,result:{}});
       send({method:"thread/settings/updated",params:{threadId:"different",threadSettings:message.params}});
     }
     else if (method === "thread/start" || method === "thread/resume") {
+      if(env.FAKE_LOOKUP && message.params.ephemeral)send({method:"thread/settings/updated",params:{threadId:"temporary",threadSettings:{approvalPolicy:"never",approvalsReviewer:"user",sandboxPolicy:{type:"dangerFullAccess"}}}});
       if(env.FAKE_BEFORE_OPEN) send({method:"thread/settings/updated",params:{threadId:thread,threadSettings:{}}});
       if (method === "thread/resume" && env.FAKE_RESUME_ERROR) {
         send({ id, error: { code: -32600, message: env.FAKE_RESUME_ERROR } });
@@ -228,6 +231,12 @@ if (args[0] === "--version") {
         if(env.FAKE_STALE==="only") return;
       }
       event("turn/started","turn-3","inProgress");
+      if(env.FAKE_WITHDRAW){
+        send(prompt("turn-3"));
+        send({method:"serverRequest/resolved",params:{threadId:thread,requestId:"prompt"}});
+        compact("started","turn-3");
+        return;
+      }
       compact("started","turn-3");
       compact("completed","turn-3");
       event("turn/completed","turn-3","completed");
@@ -266,7 +275,14 @@ if (args[0] === "--version") {
         params: { threadId: thread, turn: { id: turn, status: "completed", items: [], error: null } },
       };
       const reply = () => process.stdout.write([answer, end].map((each) => JSON.stringify(each) + "\\n").join(""));
-      if(env.FAKE_RUNNING_CHANGE) send(answer);
+      if(env.FAKE_PROMPT){
+        if(env.FAKE_PROMPT==="completed") answer.result.turn.status="completed";
+        send(answer);
+        const request=prompt(turn);
+        if(env.FAKE_PROMPT==="large")request.params.command="x".repeat(16*1024*1024);
+        send(request);
+        if(env.FAKE_PROMPT==="eof")process.stdout.end();
+      } else if(env.FAKE_RUNNING_CHANGE) send(answer);
       else if(env.FAKE_CHANGED){
         changePermissions();
         send(answer);
@@ -885,6 +901,64 @@ describe("open", () => {
           expect(h.received().map((m) => m.method)).not.toContain("thread/resume");
       },
     );
+    test("a storage error while switching does not refuse the requested mode", async () => {
+      const { session, events } = await open(harness(), { FAKE_STORAGE: "yes" });
+      await session.startTurn("hi", []);
+      await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }), wait);
+      expect(await session.setMode("ask")).toMatchObject({ outcome: "failed" });
+      expect(events.some((e) => e.type === "mode-refused")).toBe(false);
+    });
+    test("a default lookup on a live thread must notice early settings for the temporary thread", async () => {
+      const { session, events } = await open(
+        harness(),
+        { FAKE_LOOKUP: "yes" },
+        { model: "model-2", mode: "ask" },
+      );
+      await session.startTurn("hi", []);
+      await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }), wait);
+      expect(await session.setModel(null, null)).toMatchObject({ outcome: "failed" });
+      expect(events.find((e) => e.type === "mode-refused")).toMatchObject({ mode: "ask" });
+    });
+    test("a manual compaction replays withdrawals received before its first item", async () => {
+      const { session, events, raw } = await open(harness(), { FAKE_WITHDRAW: "yes" });
+      await session.compact();
+      await vi.waitFor(() => expect(events.some((e) => e.type === "item-added")).toBe(true), wait);
+      const request = events.find((e) => e.type === "request");
+      expect(request).toBeDefined();
+      session.answer(request!.key, { kind: "approval", choice: "allow-once" });
+      expect(raw.some((line) => line.startsWith('sent: {"id":"prompt"'))).toBe(false);
+      expect(events.find((e) => e.type === "request-withdrawn")).toMatchObject({
+        key: request!.key,
+      });
+    });
+    test.each(["completed", "large", "eof"])(
+      "a %s response stream cannot leave a usable request",
+      async (kind) => {
+        const { session, events, raw } = await open(harness(), { FAKE_PROMPT: kind });
+        await session.startTurn("hi", []);
+        await vi.waitFor(() => expect(events.at(-1)?.type).toBe("exited"), { timeout: 5000 });
+        const request = events.find((e) => e.type === "request");
+        if (kind === "eof") {
+          expect(request).toBeDefined();
+          expect(events.at(-2)).toMatchObject({ type: "request-withdrawn", key: request!.key });
+          session.answer(request!.key, { kind: "approval", choice: "allow-once" });
+        } else expect(request).toBeUndefined();
+        expect(raw.some((line) => line.startsWith('sent: {"id":"prompt"'))).toBe(false);
+      },
+    );
+    test("an open prompt waits for a person and Stop discards the call immediately", async () => {
+      const clock = new TestClock();
+      const { session, events, raw } = await open(harness(), { FAKE_PROMPT: "open" }, {}, clock);
+      await session.startTurn("hi", []);
+      await vi.waitFor(() => expect(events.some((e) => e.type === "request")).toBe(true), wait);
+      const request = events.find((e) => e.type === "request")!;
+      clock.advance(60000);
+      expect(events.at(-1)).toBe(request);
+      expect(raw.some((line) => line.startsWith('sent: {"id":"prompt"'))).toBe(false);
+      session.interrupt();
+      session.answer(request.key, { kind: "approval", choice: "allow-once" });
+      expect(raw.some((line) => line.startsWith('sent: {"id":"prompt"'))).toBe(false);
+    });
     test("a choice before open is verified and applied to the first action", async () => {
       const h = harness();
       const { session, events } = await open(h);

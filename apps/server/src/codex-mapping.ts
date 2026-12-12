@@ -108,7 +108,6 @@ const unshownNotifications: ReadonlySet<string> = new Set([
   "item/autoApprovalReview/started",
   "item/commandExecution/terminalInteraction",
   "item/fileChange/outputDelta",
-  "item/fileChange/patchUpdated",
   "item/mcpToolCall/progress",
   "item/plan/delta",
   "item/reasoning/textDelta",
@@ -249,18 +248,30 @@ export class CodexMapping {
     );
   }
 
+  holdRequestNotification(method: string, params: Fields): boolean {
+    if (this.#turn.state !== "starting" || !this.#sink.requests) return false;
+    if (
+      method === "serverRequest/resolved" ||
+      method === "thread/closed" ||
+      method === "thread/started" ||
+      method === "item/fileChange/patchUpdated" ||
+      ((method === "item/started" || method === "item/completed") &&
+        isFields(params.item) &&
+        params.item.type === "fileChange") ||
+      ((method === "turn/started" || method === "turn/completed") &&
+        params.threadId !== this.#thread)
+    ) {
+      this.#hold(method, params);
+      return true;
+    }
+    return false;
+  }
+
   notification(method: string, params: unknown): void {
     if (this.#pendingEnd) return;
     try {
       if (this.#sink.requests && isFields(params)) {
-        if (
-          this.#turn.state === "starting" &&
-          (method === "serverRequest/resolved" ||
-            method === "thread/started" ||
-            ((method === "turn/started" || method === "turn/completed") &&
-              params.threadId !== this.#thread))
-        )
-          return this.#hold(method, params);
+        if (this.holdRequestNotification(method, params)) return;
         this.#sink.requests.observe(method, params);
       }
       this.#map(method, params);
@@ -274,6 +285,23 @@ export class CodexMapping {
       case "model/rerouted":
       case "thread/tokenUsage/updated":
         return this.#turnUpdate(method, params);
+      case "item/fileChange/patchUpdated": {
+        if (!isFields(params)) return;
+        const id = boundedId(params.itemId);
+        if (
+          id &&
+          typeof params.threadId === "string" &&
+          typeof params.turnId === "string" &&
+          this.#sink.requests?.active(params.threadId, params.turnId)
+        ) {
+          const read = readFileChanges(
+            { changes: params.changes, status: "inProgress" },
+            "started",
+          );
+          this.#sink.requests.edit(id, approvalEdit(read), params.threadId);
+        }
+        return;
+      }
       case "item/started":
         return this.#item(params, "started");
       case "item/completed":
@@ -323,7 +351,8 @@ export class CodexMapping {
   #hold(method: string, params: unknown): void {
     const json = JSON.stringify(params);
     const editBytes =
-      isFields(params) && isFields(params.item) && params.item.type === "fileChange"
+      method === "item/fileChange/patchUpdated" ||
+      (isFields(params) && isFields(params.item) && params.item.type === "fileChange")
         ? Buffer.byteLength(json)
         : 0;
     if (editBytes && this.#sink.requests && !this.#sink.requests.holdEdit(editBytes)) return;
@@ -352,7 +381,13 @@ export class CodexMapping {
     if (!isFields(item) || thread === undefined || turn === undefined || id === undefined) {
       return this.#sink.drop("an item from Codex that does not match its schema");
     }
-    if (!this.#isCurrent(thread, turn, `item/${phase}`, params)) return;
+    if (!this.#isCurrent(thread, turn, `item/${phase}`, params)) {
+      if (item.type === "fileChange" && this.#sink.requests?.active(thread, turn)) {
+        const edit = phase === "started" ? approvalEdit(readFileChanges(item, phase)) : undefined;
+        this.#sink.requests.edit(id, edit, thread, phase === "started");
+      }
+      return;
+    }
     const { type } = item;
     const key = itemKey(turn, id);
     if (type === "userMessage") {
@@ -369,25 +404,15 @@ export class CodexMapping {
     }
     const open = this.#open.get(key);
     const read = reader(item, phase, open ? open.model : this.#model);
-    if (read === undefined) {
-      if (type === "fileChange" && phase === "started" && !open)
-        this.#sink.requests?.edit(id, null);
-      return this.#sink.drop("an item from Codex that does not match its schema");
-    }
-    if (read === "nothing") return;
-    if (
-      type === "fileChange" &&
-      this.#sink.requests &&
-      read.content.kind === "tool" &&
-      read.content.tool.kind === "edit"
-    ) {
+    if (type === "fileChange" && this.#sink.requests) {
       if (phase === "started") {
-        if (open || this.#open.size >= maxOpenItems || read.unreadablePart)
-          this.#sink.requests.edit(id, null);
-        else this.#sink.requests.edit(id, read.content.tool);
-      } else if (phase === "completed" && open?.type === type)
-        this.#sink.requests.edit(id, undefined);
+        const edit = open || this.#open.size >= maxOpenItems ? null : approvalEdit(read);
+        this.#sink.requests.edit(id, edit, thread, true);
+      } else if (!open || open.type === type) this.#sink.requests.edit(id, undefined);
     }
+    if (read === undefined)
+      return this.#sink.drop("an item from Codex that does not match its schema");
+    if (read === "nothing") return;
     if (phase === "started") this.#started(key, type, read);
     else this.#completed(key, type, read);
   }
@@ -566,6 +591,7 @@ export class CodexMapping {
     if (end === undefined) {
       return this.#sink.drop("a turn's end from Codex with an unknown status");
     }
+    this.#sink.requests?.complete();
     if (this.#waitingForReply) {
       this.#pendingEnd ??= end;
       return;
@@ -706,6 +732,16 @@ function readCommand(item: Fields, phase: ItemPhase): ReadItem | undefined {
     outputTruncated: false,
     exitCode: started ? null : exitCode,
   });
+}
+
+function approvalEdit(read: ReadItem | "nothing" | undefined) {
+  return read &&
+    read !== "nothing" &&
+    !read.unreadablePart &&
+    read.content.kind === "tool" &&
+    read.content.tool.kind === "edit"
+    ? read.content.tool
+    : null;
 }
 
 function readFileChanges(item: Fields, phase: ItemPhase): ReadItem | "nothing" | undefined {

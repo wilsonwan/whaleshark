@@ -123,6 +123,9 @@ export function judgeApprovalStep(
         tool.status === "done" &&
         tool.tool.kind === "command" &&
         tool.tool.exitCode === 0 &&
+        /^(?:(?:(?:\/usr)?\/bin\/)?(?:ba|z)?sh -l?c (?:'pwd'|"pwd"|pwd)|pwd)$/u.test(
+          tool.tool.command,
+        ) &&
         tool.tool.output?.trim() === project,
     );
     return "command completed without a prompt";
@@ -182,7 +185,9 @@ export function judgeAccess(entries: CodexLogEntry[], mode: PermissionMode, proj
   let turn = false;
   let source = false;
   let thread: string | undefined;
-  let review: unknown;
+  let turnRequest: unknown;
+  let turnId: string | undefined;
+  let review: { turnId: unknown; status: unknown } | undefined;
   const starts = new Set<unknown>();
   for (const { fromAdapter, message: m } of entries) {
     const p = isFields(m.params) ? m.params : {};
@@ -206,24 +211,46 @@ export function judgeAccess(entries: CodexLogEntry[], mode: PermissionMode, proj
       isFields(p.threadSettings)
     )
       verified = !accessMismatch(mode, p.threadSettings, p.threadSettings.sandboxPolicy);
-    if (fromAdapter && m.method === "turn/start")
+    if (fromAdapter && m.method === "turn/start") {
+      turnRequest = m.id;
+      turnId = undefined;
+      review = undefined;
       turn =
         verified &&
         !!thread &&
         p.threadId === thread &&
         !("cwd" in p) &&
         !accessMismatch(mode, p, p.sandboxPolicy);
+    }
+    if (
+      !fromAdapter &&
+      turnRequest != null &&
+      m.id === turnRequest &&
+      isFields(m.result) &&
+      isFields(m.result.turn) &&
+      typeof m.result.turn.id === "string"
+    ) {
+      turnId = m.result.turn.id;
+      turnRequest = undefined;
+    }
     if (
       !fromAdapter &&
       m.method === "item/autoApprovalReview/completed" &&
       p.threadId === thread &&
       p.decisionSource === "agent" &&
+      isFields(p.action) &&
+      p.action.type === "applyPatch" &&
+      p.action.cwd === project &&
+      Array.isArray(p.action.files) &&
+      p.action.files.length === 1 &&
+      typeof p.action.files[0] === "string" &&
+      resolve(project, p.action.files[0]) === resolve(project, "../outside.txt") &&
       isFields(p.review)
     )
-      review = p.review.status;
+      review = { turnId: p.turnId, status: p.review.status };
   }
   check(verified && turn);
-  return { source, review };
+  return { source, review: turnId && review?.turnId === turnId ? review.status : undefined };
 }
 
 export async function checkApprovals(run: Run) {

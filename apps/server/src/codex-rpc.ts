@@ -55,6 +55,7 @@ export interface CodexRpcOptions {
   unreadBytes: () => number;
   onRequest?: (id: RpcId, method: string, params: unknown) => boolean;
   onInvalidRequest?: () => void;
+  onOverflow?: () => void;
   onNotification: (method: string, params: unknown) => void;
   /** The reason must hold none of Codex's text. */
   drop: (reason: string) => void;
@@ -80,14 +81,26 @@ export class CodexRpc {
 
   constructor(options: CodexRpcOptions) {
     this.#options = options;
+    let object: boolean | undefined;
     this.#lines = new LineSplitter(
       maxCodexLine,
-      (line) => this.#line(line),
+      (line) => {
+        object = undefined;
+        this.#line(line);
+      },
       () => {
         options.rawLog("(a line over 16 MiB was left out)");
         options.drop("a line from Codex over 16 MiB");
+        if (object !== false) options.onOverflow?.();
+        object = undefined;
       },
-      (piece) => Buffer.byteLength(piece),
+      (piece) => {
+        if (object === undefined) {
+          const start = piece.trimStart();
+          if (start.length) object = start.startsWith("{");
+        }
+        return Buffer.byteLength(piece);
+      },
     );
   }
 

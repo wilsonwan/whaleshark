@@ -39,8 +39,8 @@ type Call = {
   fingerprint: string;
   bytes: number;
 } & (
-  | { state: "early"; json: string; method: string }
-  | { state: "open"; key: string; reply: Parameters<typeof codexResult>[0] }
+  | { state: "early"; json: string; method: string; secret: boolean }
+  | { state: "open"; key: string; editKey?: string; reply: Parameters<typeof codexResult>[0] }
 );
 
 function validThread(value: unknown): value is string {
@@ -50,7 +50,7 @@ function validThread(value: unknown): value is string {
 export class CodexRequests {
   #sink: Sink;
   #pending = new Map<RpcId, Call>();
-  #settled = new Set<RpcId>();
+  #settled = new Map<RpcId, string | null>();
   #children = new Map<string, string | undefined>();
   #edits = new Map<string, { edit: Edit | null; bytes: number }>();
   #bytes = 0;
@@ -73,10 +73,28 @@ export class CodexRequests {
     this.#thread = undefined;
     this.#turn = undefined;
     this.#pending.clear();
-    this.#settled.clear();
     this.#children.clear();
     this.#edits.clear();
     this.#bytes = 0;
+  }
+
+  withdrawAll() {
+    for (const [id, call] of this.#pending) if (call.state === "open") this.#withdraw(id, call);
+    this.end();
+  }
+
+  complete() {
+    for (const [id, call] of this.#pending) {
+      if (call.state === "early") {
+        this.#remove(id, call);
+        this.#send(id, call.method === elicitation ? cancel : undefined);
+      }
+    }
+    this.withdrawAll();
+  }
+
+  active(thread: string, turn: string): boolean {
+    return (thread === this.#thread ? this.#turn : this.#children.get(thread)) === turn;
   }
 
   get retainedBytes() {
@@ -84,6 +102,9 @@ export class CodexRequests {
   }
 
   #send(id: RpcId, result?: Fields) {
+    this.#settled.set(id, null);
+    if (!result)
+      this.#sink.log("Whaleshark refused an unsupported, invalid or inactive Codex request.");
     if (!this.#sink.send(id, result)) this.#sink.fail("Codex did not read its answers.");
   }
 
@@ -98,7 +119,7 @@ export class CodexRequests {
   #remove(id: RpcId, call: Call) {
     this.#pending.delete(id);
     this.#bytes -= call.bytes;
-    this.#settled.add(id);
+    this.#settled.set(id, call.fingerprint);
   }
 
   #withdraw(id: RpcId, call: Call) {
@@ -114,6 +135,17 @@ export class CodexRequests {
       !this.#children.has(thread)
     )
       this.#children.set(structuredClone(thread), undefined);
+  }
+
+  #endChild(thread: string) {
+    this.#children.set(thread, undefined);
+    for (const [id, call] of this.#pending)
+      if (call.thread === thread && call.state === "open") this.#withdraw(id, call);
+    for (const [key, entry] of this.#edits) {
+      if (!key.startsWith(thread + ":")) continue;
+      this.#bytes -= entry.bytes;
+      this.#edits.delete(key);
+    }
   }
 
   observe(method: string, params: Fields) {
@@ -142,24 +174,25 @@ export class CodexRequests {
       Array.isArray(item.receiverThreadIds)
     ) {
       for (const id of item.receiverThreadIds) this.#child(id);
-    } else if (
-      validThread(threadId) &&
-      this.#children.has(threadId) &&
-      isFields(turn) &&
-      validId(turn.id)
-    ) {
-      if (method === "turn/started" && turn.status === "inProgress")
+    } else if (validThread(threadId) && this.#children.has(threadId)) {
+      if (method === "thread/closed") {
+        this.#endChild(threadId);
+        this.#children.delete(threadId);
+        return;
+      }
+      if (!isFields(turn) || !validId(turn.id)) return;
+      const previous = this.#children.get(threadId);
+      if (method === "turn/started" && turn.status === "inProgress" && previous !== turn.id) {
+        if (previous) this.#endChild(threadId);
         this.#children.set(threadId, structuredClone(turn.id));
+      }
       if (
         method === "turn/completed" &&
-        this.#children.get(threadId) === turn.id &&
+        previous === turn.id &&
         typeof turn.status === "string" &&
         ["completed", "failed", "interrupted"].includes(turn.status)
-      ) {
-        this.#children.set(threadId, undefined);
-        for (const [id, call] of this.#pending)
-          if (call.thread === threadId && call.state === "open") this.#withdraw(id, call);
-      }
+      )
+        this.#endChild(threadId);
     }
   }
 
@@ -177,10 +210,17 @@ export class CodexRequests {
     if (this.#thread) this.#bytes -= bytes;
   }
 
-  edit(id: string, edit: Edit | null | undefined) {
-    if (!this.#thread) return;
+  edit(item: string, edit: Edit | null | undefined, thread = this.#thread, start = false) {
+    if (!this.#thread || !thread) return;
+    const id = thread + ":" + item;
+    for (const [rpcId, call] of this.#pending) {
+      if (call.state !== "open" || call.editKey !== id) continue;
+      this.#withdraw(rpcId, call);
+      if (edit !== undefined) this.#send(rpcId);
+    }
     const previous = this.#edits.get(id);
     if (previous) {
+      if (start) edit = null;
       this.#bytes -= previous.bytes;
       this.#edits.delete(id);
     }
@@ -197,30 +237,40 @@ export class CodexRequests {
 
   receive(id: RpcId, method: string, params: unknown, hold: (length: number) => void): boolean {
     const previous = this.#pending.get(id);
-    if (this.#settled.has(id)) return true;
+    const settled = this.#settled.get(id);
+    if (settled === null) return true;
     if (!previous && !supportedRequests.has(method)) return false;
     try {
       const secret =
         method === userInput &&
         isFields(params) &&
         Array.isArray(params.questions) &&
-        params.questions.some((q) => isFields(q) && q.isSecret === true);
+        params.questions.some(
+          (q) => isFields(q) && q.isSecret !== undefined && q.isSecret !== false,
+        );
       const json = JSON.stringify(
         secret && isFields(params)
           ? {
               threadId: params.threadId,
               turnId: params.turnId,
               itemId: params.itemId,
-              questions: [{ isSecret: true }],
             }
           : (params ?? null),
       );
       const fingerprint = createHash("sha256").update(method).update(json).digest("hex");
+      if (settled !== undefined) {
+        if (settled !== fingerprint) this.#send(id);
+        return true;
+      }
       if (previous) {
         if (previous.fingerprint !== fingerprint) {
           this.end();
           this.#sink.fail(collision);
         }
+        return true;
+      }
+      if (this.#settled.size + this.#pending.size >= maxEarlyNotifications) {
+        this.#sink.fail(overflow);
         return true;
       }
       if (
@@ -236,16 +286,12 @@ export class CodexRequests {
       }
       const bytes = Buffer.byteLength(json);
       if (this.#pending.size >= maxOpenRequests) this.#sink.fail(tooManyRequestsText);
-      else if (
-        this.#settled.size + this.#pending.size >= maxEarlyNotifications ||
-        bytes > maxItemBytes ||
-        this.#bytes + bytes > maxBytes
-      )
-        this.#sink.fail(overflow);
+      else if (bytes > maxItemBytes || this.#bytes + bytes > maxBytes) this.#sink.fail(overflow);
       else {
         this.#bytes += bytes;
         this.#pending.set(id, {
           state: "early",
+          secret,
           thread: structuredClone(params.threadId),
           fingerprint,
           bytes,
@@ -264,11 +310,10 @@ export class CodexRequests {
   replay(id: RpcId) {
     const call = this.#pending.get(id);
     if (!call || call.state !== "early") return;
-    const { thread, method, fingerprint } = call;
+    const { thread, method, fingerprint, secret } = call;
     const params = JSON.parse(call.json) as Fields;
     const child = thread !== this.#thread;
-    const active = child ? this.#children.get(thread) : this.#turn;
-    const current = active !== undefined && params.turnId === active;
+    const current = validId(params.turnId) && this.active(thread, params.turnId);
     if (method === elicitation) {
       this.#remove(id, call);
       this.#send(id, cancel);
@@ -286,12 +331,8 @@ export class CodexRequests {
       this.#remove(id, call);
       return this.#send(id);
     }
-    const secret =
-      method === userInput &&
-      Array.isArray(params.questions) &&
-      params.questions.some((q) => isFields(q) && q.isSecret === true);
-    const edit =
-      method === editApproval && !child ? this.#edits.get(params.itemId)?.edit : undefined;
+    const editKey = method === editApproval ? thread + ":" + params.itemId : undefined;
+    const edit = editKey ? this.#edits.get(editKey)?.edit : undefined;
     const prompt = secret ? undefined : codexPrompt(method, params, child, edit);
     if (!prompt || "unsupported" in prompt) {
       this.#remove(id, call);
@@ -311,6 +352,7 @@ export class CodexRequests {
       thread,
       fingerprint,
       key,
+      editKey,
       bytes,
       reply: structuredClone(prompt.reply),
     });
