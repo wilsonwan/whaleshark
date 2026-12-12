@@ -47,6 +47,7 @@ async function serve() {
   const store = join(homedir(), ".opencode-stand-in");
   let session: Session | undefined;
   let resumed = false;
+  let missing: { id: string; delivered: boolean } | undefined;
   let events: ServerResponse | undefined;
   let scripts: OpenCodeScripts | undefined;
   let origin = "";
@@ -213,6 +214,10 @@ async function serve() {
       writeFileSync(join(store, id), JSON.stringify(session));
       return res.writeHead(204).end();
     }
+    if (missing && route === "/message/" + missing.id)
+      return missing.delivered
+        ? json({ data: { id: missing.id, type: "user", sessionID: id } })
+        : json({}, 503);
     if (route.startsWith("/message/")) return json({}, 404);
     if (req.method === "POST" && route === "/compact" && events) {
       scripts ??= new OpenCodeScripts(id, () => session?.permissions ?? []);
@@ -252,6 +257,10 @@ async function serve() {
       };
       if (body.resume === false && scripts) {
         if (body.delivery !== "steer") return json({}, 400);
+        if (body.text === "lost-taken" || body.text === "lost-unknown") {
+          missing = { id: body.id, delivered: body.text === "lost-taken" };
+          return res.destroy();
+        }
         if (body.text === "refuse-steer") return json({}, 400);
         if (scripts.script === "steer-keep" || body.text === "pending") {
           (session.inbox ??= []).push(item);

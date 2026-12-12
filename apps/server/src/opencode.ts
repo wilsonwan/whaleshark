@@ -164,7 +164,6 @@ type Turn = {
   settling?: boolean;
   context?: Promise<void>;
   refresh?: boolean;
-  compactionSeq?: number;
 };
 
 type Recovery = {
@@ -215,7 +214,7 @@ export class OpenCodeSession {
 
   #capabilities: AgentCapabilities;
   #models: OpenCodeModels;
-  #modelChange?: Promise<ModelSwitch>;
+  #modelChanges = new Set<Promise<ModelSwitch>>();
   #generation = 0;
   #images?: boolean;
   #commands?: AgentCommand[];
@@ -230,6 +229,7 @@ export class OpenCodeSession {
     capabilities = supported,
   ) {
     this.#capabilities = capabilities;
+    server.http.reserveSessionCalls();
     this.#models = new OpenCodeModels(server.http, clock);
     this.#open = open;
     this.#server = server;
@@ -364,10 +364,11 @@ export class OpenCodeSession {
 
   setModel(model: string | null, level: string | null) {
     const generation = ++this.#generation;
-    this.#modelChange = this.#switchModel(model, level, generation).finally(() => {
-      if (generation === this.#generation) this.#modelChange = undefined;
+    const change = this.#switchModel(model, level, generation).finally(() => {
+      this.#modelChanges.delete(change);
     });
-    return this.#modelChange;
+    this.#modelChanges.add(change);
+    return change;
   }
 
   async #switchModel(
@@ -395,7 +396,7 @@ export class OpenCodeSession {
   }
 
   async #waitForModel() {
-    while (this.#modelChange) await this.#modelChange;
+    while (this.#modelChanges.size) await Promise.all(this.#modelChanges);
   }
 
   async #requireImages(turn: Turn) {
@@ -404,7 +405,7 @@ export class OpenCodeSession {
       const models = await this.#models.list();
       this.#images ??= models.find((row) => row.model.default)?.images ?? false;
     }
-    while (this.#modelChange) await this.#modelChange;
+    while (this.#modelChanges.size) await Promise.all(this.#modelChanges);
     if (!this.#images || this.closed)
       throw new OpenCodeError("The model this OpenCode session uses does not take images.");
     turn.images = true;
@@ -493,7 +494,7 @@ export class OpenCodeSession {
     this.#released = turn.requests?.release();
     try {
       if (!this.#closed && turn.steering) await turn.steering.stop();
-      if (!this.#closed && turn.context && !turn.stopping) await turn.context;
+      if (!this.#closed && turn.context) await turn.context;
     } catch (error) {
       this.#fail(error, turn);
       if (!turn.stopping) event = { type: "turn-ended", outcome: "failed", error: lostTouch };
@@ -549,12 +550,22 @@ export class OpenCodeSession {
       if (turn.stopping) return turn.mapping.end({ outcome: "interrupted" });
       const { http } = this.#server;
       const path = "/session/" + this.#id;
-      if (text?.startsWith("/") && this.#reading) await this.#reading;
-      const command = text === undefined ? undefined : commandFor(text, this.#commands);
-      const body =
-        text === undefined ? { id: turn.id } : openCodeInput(turn.id, text, attachments, command);
+      if (attachments.some((a) => a.kind === "image")) await this.#requireImages(turn);
+      let config: unknown;
+      let commands: AgentCommand[] | undefined;
+      let command;
+      do {
+        await this.#waitForModel();
+        if (text?.startsWith("/")) while (this.#reading) await this.#reading;
+        commands = this.#commands;
+        command = text === undefined ? undefined : commandFor(text, commands);
+        if (command) config = await http.get("/config");
+        if (this.closed || turn.stopping) break;
+      } while (
+        this.#modelChanges.size ||
+        (text?.startsWith("/") && (this.#reading || commands !== this.#commands))
+      );
       if (command) {
-        const config = await http.get("/config");
         if (!Array.isArray(config))
           throw new OpenCodeError("OpenCode could not check the command settings.");
         for (const row of config as unknown[]) {
@@ -564,8 +575,8 @@ export class OpenCodeSession {
             throw new OpenCodeError("This OpenCode command requires plan mode.");
         }
       }
-      if (attachments.some((a) => a.kind === "image")) await this.#requireImages(turn);
-      await this.#waitForModel();
+      const body =
+        text === undefined ? { id: turn.id } : openCodeInput(turn.id, text, attachments, command);
       if (this.#closed || this.#turn !== turn) return;
       if (turn.stopping) return turn.mapping.end({ outcome: "interrupted" });
       turn.phase = "submitted";
@@ -620,8 +631,7 @@ export class OpenCodeSession {
       this.closed ||
       turn.stopping ||
       turn.settling ||
-      turn.phase === "preparing" ||
-      commandFor(text, this.#commands)
+      turn.phase === "preparing"
     )
       return;
     turn.steering ??= new OpenCodeSteering(
@@ -629,6 +639,8 @@ export class OpenCodeSession {
       this.#id,
       this.#open,
       () => this.#requireImages(turn),
+      () => this.#reading,
+      (value) => !!commandFor(value, this.#commands),
       (error) => this.#fail(error, turn),
     );
     turn.steering.add(key, text, attachments);
@@ -754,6 +766,8 @@ export class OpenCodeSession {
       )
         interrupted = true;
       for (const message of reply.data) {
+        if (fields(message) && message.sessionID !== undefined && message.sessionID !== this.#id)
+          continue;
         if (
           turn.command &&
           turn.phase === "submitted" &&
@@ -833,6 +847,17 @@ export class OpenCodeSession {
     const value = http.parse(text);
     if (!replay) {
       if (
+        http.sentFiles ||
+        this.#open.reference !== undefined ||
+        (fields(value) &&
+          (value.type === "session.text.ended" || value.type === "session.reasoning.ended"))
+      )
+        this.#open.rawLog(
+          fields(value) && typeof value.type === "string" && /^[a-z.-]{1,64}$/.test(value.type)
+            ? "OpenCode " + value.type
+            : "OpenCode event",
+        );
+      else if (
         fields(value) &&
         (value.type === "form.replied" ||
           value.type === "session.permissions" ||
@@ -944,21 +969,26 @@ export class OpenCodeSession {
       )
     )
       return this.#drop("an OpenCode event before the turn");
-    if (type.startsWith("session.compaction.")) {
-      if (turn.manual && data.inputID !== undefined && data.inputID !== turn.id) return;
-      const seq = fields(value.durable) ? value.durable.seq : undefined;
-      if (typeof seq === "number" && Number.isSafeInteger(seq)) {
-        if (seq <= (turn.compactionSeq ?? -1)) return;
-        turn.compactionSeq = seq;
-      }
-    }
+    if (
+      type.startsWith("session.compaction.") &&
+      turn.manual &&
+      data.inputID !== undefined &&
+      data.inputID !== turn.id
+    )
+      return;
     if (
       type === "session.usage.updated" ||
       type === "session.step.ended" ||
       type === "session.compaction.ended"
     )
       this.#context(turn);
-    turn.mapping.event(type, data, replay);
+    turn.mapping.event(
+      type,
+      data,
+      replay,
+      fields(value.durable) ? value.durable.seq : undefined,
+      value.created,
+    );
   }
 
   #fail(error: unknown, turn = this.#turn): void {

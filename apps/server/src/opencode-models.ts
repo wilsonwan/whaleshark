@@ -211,7 +211,7 @@ export async function listOpenCodeModels(
       {
         folder,
         sessionId: "the OpenCode model listing",
-        env: { ...env, OPENCODE_CONFIG_CONTENT: JSON.stringify({ policies }) },
+        env: { ...env, OPENCODE_CONFIG_CONTENT: JSON.stringify({ plugins: [], policies }) },
         processes: {
           add: (value) => {
             pid = value;

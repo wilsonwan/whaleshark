@@ -34,7 +34,7 @@ export async function clearOpenCodeInbox(http: OpenCodeHttp, session: string) {
 export class OpenCodeSteering {
   #prefix = "msg_ws_" + randomUUID().replaceAll("-", "") + "_";
   #count = 0;
-  #pending = new Map<string, string>();
+  #pending = new Map<string, { key: string; delivered: boolean; accepted: boolean }>();
   #waiting = 0;
   #submitting?: string;
   #tail = Promise.resolve();
@@ -43,6 +43,8 @@ export class OpenCodeSteering {
   #session: string;
   #sink: AdapterOpenOptions;
   #images: () => Promise<void>;
+  #refresh: () => Promise<void> | undefined;
+  #command: (text: string) => boolean;
   #failed: (error: unknown) => void;
 
   constructor(
@@ -50,12 +52,16 @@ export class OpenCodeSteering {
     session: string,
     sink: AdapterOpenOptions,
     images: () => Promise<void>,
+    refresh: () => Promise<void> | undefined,
+    command: (text: string) => boolean,
     failed: (error: unknown) => void,
   ) {
     this.#http = http;
     this.#session = session;
     this.#sink = sink;
     this.#images = images;
+    this.#refresh = refresh;
+    this.#command = command;
     this.#failed = failed;
   }
 
@@ -69,10 +75,24 @@ export class OpenCodeSteering {
   }
   delivered(id: unknown) {
     if (!this.owns(id)) return;
-    const key = this.#pending.get(id);
-    if (key === undefined) return;
+    const entry = this.#pending.get(id);
+    if (!entry) return;
+    entry.delivered = true;
+    this.#flush();
+  }
+  #flush() {
+    for (const [id, entry] of this.#pending) {
+      if (!entry.delivered) break;
+      this.#pending.delete(id);
+      this.#sink.report({ type: "message-taken", key: entry.key });
+    }
+  }
+  #untaken(id: string) {
+    const entry = this.#pending.get(id);
+    if (!entry) return;
     this.#pending.delete(id);
-    this.#sink.report({ type: "message-taken", key });
+    this.#sink.report({ type: "message-pending", key: entry.key, pending: false });
+    this.#flush();
   }
   add(key: string, text: string, attachments: readonly AdapterAttachment[]) {
     if (this.#closed || this.#pending.size + this.#waiting >= maxSessionQueue) return;
@@ -95,8 +115,18 @@ export class OpenCodeSteering {
           return;
         }
         if (this.#closed) return;
+        if (text.startsWith("/")) {
+          let refresh;
+          while ((refresh = this.#refresh())) await refresh;
+          if (this.#closed || this.#command(text)) {
+            this.#waiting--;
+            return;
+          }
+        }
         this.#waiting--;
-        this.#pending.set(id, key);
+        const entry = { key, delivered: false, accepted: false };
+        this.#pending.set(id, entry);
+        this.#sink.report({ type: "message-pending", key, pending: true });
         this.#submitting = id;
         try {
           const reply = await this.#http.post(`/session/${this.#session}/prompt`, body);
@@ -109,9 +139,10 @@ export class OpenCodeSteering {
             data.delivery !== "steer"
           )
             throw new OpenCodeError(uncertain);
+          entry.accepted = true;
         } catch (error) {
           if (error instanceof OpenCodeError && [400, 403, 409, 413, 422].includes(error.status)) {
-            this.#pending.delete(id);
+            if (!entry.delivered) this.#untaken(id);
             this.#sink.log("OpenCode refused a steered message.");
             return;
           }
@@ -122,7 +153,7 @@ export class OpenCodeSteering {
       })
       .catch((error) => {
         this.#closed = true;
-        this.#failed(error);
+        void this.stop().then(() => this.#failed(error), this.#failed);
       });
   }
 
@@ -134,11 +165,21 @@ export class OpenCodeSteering {
   async #clear() {
     const path = "/session/" + this.#session;
     // A cancellation sent before the POST reaches the inbox is a no-op. Repeat it after the reply.
-    if (this.#submitting && this.#pending.has(this.#submitting))
-      await this.#http.empty(path + "/inbox/" + this.#submitting);
+    if (this.#submitting) {
+      for (const [id, entry] of this.#pending)
+        if (!entry.delivered) await this.#http.empty(path + "/inbox/" + id).catch(() => {});
+    }
     await this.#tail;
-    for (const id of this.#pending.keys()) {
-      await this.#http.empty(path + "/inbox/" + id);
+    let failed = false;
+    const cancelled: string[] = [];
+    for (const [id, entry] of this.#pending) {
+      if (entry.delivered) continue;
+      let removed = true;
+      try {
+        await this.#http.empty(path + "/inbox/" + id);
+      } catch {
+        removed = false;
+      }
       // DELETE also succeeds if delivery won the race. A delivered user message is in history.
       try {
         const reply = await this.#http.get(path + "/message/" + id);
@@ -146,15 +187,27 @@ export class OpenCodeSteering {
           !fields(reply) ||
           !fields(reply.data) ||
           reply.data.id !== id ||
+          (reply.data.sessionID !== undefined && reply.data.sessionID !== this.#session) ||
           reply.data.type !== "user"
         )
           throw new OpenCodeError(uncertain);
         this.delivered(id);
       } catch (error) {
-        if (!(error instanceof OpenCodeError && error.status === 404)) throw error;
+        if (entry.delivered) continue;
+        if (removed && entry.accepted && error instanceof OpenCodeError && error.status === 404)
+          cancelled.push(id);
+        else failed = true;
       }
     }
-    if (this.#pending.size && (await inbox(this.#http, this.#session)).size)
-      throw new OpenCodeError(uncertain);
+    if (cancelled.length) {
+      const remaining = await inbox(this.#http, this.#session);
+      for (const id of cancelled) {
+        if (remaining.has(id)) failed = true;
+        else if (!this.#pending.get(id)?.delivered) this.#untaken(id);
+      }
+    }
+    for (const [id, entry] of this.#pending) if (!entry.delivered) this.#pending.delete(id);
+    this.#flush();
+    if (failed) throw new OpenCodeError(uncertain);
   }
 }

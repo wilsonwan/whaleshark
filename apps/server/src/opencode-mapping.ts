@@ -95,7 +95,7 @@ export class OpenCodeTurn {
     this.#sink.report({ type: "turn-ended", ...this.compactions.end(result) });
   }
 
-  event(type: string, data: Fields, buffered = false): void {
+  event(type: string, data: Fields, buffered = false, seq?: unknown, created?: unknown): void {
     if (this.#ended) return;
     try {
       switch (type) {
@@ -108,11 +108,11 @@ export class OpenCodeTurn {
         case "session.execution.failed":
           return this.end(failure(data.error));
         case "session.compaction.started":
-          return this.compactions.event("running", undefined, buffered);
+          return this.compactions.event("running", data, buffered, seq, created);
         case "session.compaction.ended":
-          return this.compactions.event("done", undefined, buffered);
+          return this.compactions.event("done", data, buffered, seq, created);
         case "session.compaction.failed":
-          return this.compactions.event("failed", data.error, buffered);
+          return this.compactions.event("failed", data, buffered, seq, created);
         case "session.compaction.delta":
         case "session.usage.updated":
         case "session.usage.recorded":
@@ -272,7 +272,7 @@ export class OpenCodeTurn {
   /** Reads the current prompt's messages, oldest first. */
   rebuild(messages: unknown[]): void {
     let remaining = maxParts;
-    let compaction = 0;
+
     for (const value of messages) {
       if (this.#ended) return;
       try {
@@ -295,10 +295,9 @@ export class OpenCodeTurn {
             message.status === "running" ||
             message.status === "failed"
           )
-            this.compactions.apply(
+            this.compactions.history(
+              message,
               message.status === "completed" ? "done" : message.status,
-              message.error,
-              compaction++,
             );
           continue;
         }

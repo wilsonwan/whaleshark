@@ -368,8 +368,8 @@ test("a refused stored level never reaches the prompt", async () => {
 test("an image steer waits for a switch and cannot reach a text-only model", async () => {
   const { adapter, options, events, raw, logs } = setup();
   const path = join(folder, "image");
-  writeFileSync(path, "x");
-  const image = { kind: "image", mediaType: "image/png", size: 1, name: "x", path } as const;
+  writeFileSync(path, Buffer.from("89504e470d0a1a0a", "hex"));
+  const image = { kind: "image", mediaType: "image/png", size: 8, name: "x", path } as const;
   const session = await adapter.open(options);
   try {
     await session.startTurn("steer", []);
@@ -389,8 +389,8 @@ test("an image steer waits for a switch and cannot reach a text-only model", asy
 test("a steer with attachments preserves order, and oversized messages are never submitted", async () => {
   const { adapter, options, events, raw, logs } = setup();
   const path = join(folder, "a file");
-  writeFileSync(path, "x");
-  const image = { kind: "image", mediaType: "image/png", size: 1, name: "x", path } as const;
+  writeFileSync(path, Buffer.from("89504e470d0a1a0a", "hex"));
+  const image = { kind: "image", mediaType: "image/png", size: 8, name: "x", path } as const;
   const file = { ...image, kind: "file", mediaType: null } as const;
   const large = [5, 5, 2].map((mb) => ({ ...image, size: mb * 1024 * 1024 }));
   const session = await adapter.open(options);
@@ -408,7 +408,9 @@ test("a steer with attachments preserves order, and oversized messages are never
       { type: "message-taken", key: "ok" },
     ]);
     expect(events.at(-2)).toMatchObject({
-      content: { text: expect.stringMatching(/data:image\/png;base64,eA==.*file:.*a%20file/) },
+      content: {
+        text: expect.stringMatching(/data:image\/png;base64,iVBORw0KGgo=.*file:.*a%20file/),
+      },
     });
     await session.startTurn("", large);
   } finally {

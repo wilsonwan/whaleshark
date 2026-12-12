@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { maxItemBytes } from "@whaleshark/protocol";
 import { jsonBytes } from "./item-size.ts";
@@ -306,7 +309,7 @@ function channel() {
     send(
       type: string,
       data: Record<string, unknown> = {},
-      identity?: { id: string; created: number },
+      identity?: { id: string; created: number; durable?: { seq: number } },
     ) {
       controller.enqueue(
         Buffer.from(
@@ -322,6 +325,7 @@ function channel() {
 
 function transport(
   options: {
+    reference?: string;
     route?: (path: string, init: RequestInit) => Response | Promise<Response> | undefined;
     prompt?: () => Response | Promise<Response>;
     request?: () => Response | Promise<Response>;
@@ -337,7 +341,7 @@ function transport(
   let pages = 0;
   const close = vi.fn(async () => active.disconnect());
   const session = new OpenCodeSession(
-    open,
+    { ...open, reference: options.reference },
     { http, events: active.input, process: { close } },
     clock,
   );
@@ -611,7 +615,7 @@ test("reads requests on the new stream while paging and discards a page for a se
     }),
   );
   await vi.waitFor(() =>
-    expect(raw.some((line) => line.includes('"outcome":"failed"'))).toBe(true),
+    expect(raw.some((line) => line.includes("OpenCode history reply 200"))).toBe(true),
   );
   send("session.execution.succeeded");
   await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }));
@@ -877,7 +881,9 @@ test.each([0, -1])(
     await session.startTurn("test");
     enqueue();
     await reconnect();
-    await vi.waitFor(() => expect(raw.some((line) => line.includes("msg_previous"))).toBe(true));
+    await vi.waitFor(() =>
+      expect(raw.some((line) => line.includes("OpenCode history reply 200"))).toBe(true),
+    );
     if (offset < 0) send("session.idle");
     await vi.waitFor(() =>
       expect(events.at(-1)).toMatchObject({ outcome: offset < 0 ? "done" : "interrupted" }),
@@ -1605,4 +1611,487 @@ test("the initial empty catalogue is refreshed on model.updated without logging 
   f.send("session.execution.succeeded");
   await vi.waitFor(() => expect(f.events.at(-1)).toMatchObject({ outcome: "done" }));
   await f.session.close();
+});
+
+function steerReply(id: string) {
+  return Response.json({ data: { id, sessionID: "ses_a", type: "user", delivery: "steer" } });
+}
+
+function steerId(path: string, init: RequestInit): string | undefined {
+  if (!path.endsWith("/prompt")) return;
+  const body = JSON.parse(init.body as string);
+  if (body.resume === false) return body.id;
+}
+
+test.each(["ses_a", "ses_other"])(
+  "a lost submission reply is reconciled against %s history",
+  async (sessionID) => {
+    let pending = "";
+    const f = transport({
+      route(path, init) {
+        const id = steerId(path, init);
+        if (id) {
+          pending = id;
+          throw new Error("lost reply");
+        }
+        if (path.endsWith("/message/" + pending))
+          return Response.json({ data: { id: pending, sessionID, type: "user" } });
+      },
+    });
+    await f.session.startTurn("first");
+    f.begin();
+    f.session.steer("lost", "second", []);
+    await vi.waitFor(() => expect(f.events.at(-1)).toMatchObject({ outcome: "failed" }));
+    expect(f.raw.join(" ")).toContain("/message/" + pending);
+    expect(f.events.filter((e) => e.type === "message-taken")).toHaveLength(
+      sessionID === "ses_a" ? 1 : 0,
+    );
+  },
+);
+
+test("a foreign user message after cancellation is not a receipt", async () => {
+  let pending = "";
+  const f = transport({
+    route(path, init) {
+      const id = steerId(path, init);
+      if (id) return steerReply((pending = id));
+      if (path.endsWith("/message/" + pending))
+        return Response.json({ data: { id: pending, type: "user", sessionID: "ses_other" } });
+    },
+  });
+  await f.session.startTurn("first");
+  f.begin();
+  f.session.steer("a", "other", []);
+  await vi.waitFor(() => expect(pending).toBeTruthy());
+  f.session.interrupt();
+  f.send("session.execution.interrupted", { reason: "user" });
+  await vi.waitFor(() => expect(f.events.at(-1)).toMatchObject({ outcome: "interrupted" }));
+  expect(f.events.some((e) => e.type === "message-taken")).toBe(false);
+  await f.session.close();
+});
+
+test.each(["stop", "reconnect"])("delivery waits for an earlier receipt during %s", async (how) => {
+  const held = pendingReply();
+  const ids: string[] = [];
+  const f = transport({
+    page: () => held.promise,
+    route(path, init) {
+      const id = steerId(path, init);
+      if (id) {
+        ids.push(id);
+        return steerReply(id);
+      }
+      if (path.endsWith("/message/" + ids[0])) return held.promise;
+    },
+  });
+  await f.session.startTurn("first");
+  f.begin();
+  f.session.steer("one", "same", []);
+  f.session.steer("two", "same", []);
+  await vi.waitFor(() => expect(ids).toHaveLength(2));
+  if (how === "reconnect") await f.reconnect();
+  else {
+    f.session.interrupt();
+    await vi.waitFor(() => expect(f.raw.join(" ")).toContain("/message/" + ids[0]));
+  }
+  f.send("session.inbox.delivered", { inboxID: ids[1] });
+  await vi.waitFor(() => expect(f.raw.join(" ")).toContain("session.inbox.delivered"));
+  const taken = () => f.events.filter((e) => e.type === "message-taken").map((e) => e.key);
+  expect(taken()).toEqual([]);
+  const row = { id: ids[0], type: "user", sessionID: "ses_a" };
+  held.resolve(Response.json({ data: how === "stop" ? row : [row, { id: f.id(), type: "user" }] }));
+  await vi.waitFor(() => expect(taken()).toEqual(["one", "two"]));
+  if (how === "stop") f.send("session.execution.interrupted", { reason: "user" });
+  else f.send("session.execution.succeeded");
+  await vi.waitFor(() => expect(f.events.at(-1)?.type).toBe("turn-ended"));
+  await f.session.close();
+});
+
+test("stop has room for interruption and cancellation alongside other calls and refusals", async () => {
+  const interrupt = pendingReply();
+  const waiting: ReturnType<typeof pendingReply>[] = [];
+  const paths: string[] = [];
+  let pending = "";
+  const f = transport({
+    route(path, init) {
+      paths.push(path);
+      const id = steerId(path, init);
+      if (id) return steerReply((pending = id));
+      if (path.includes("/interrupt?")) return interrupt.promise;
+      if (path.startsWith("/waiting") || path.endsWith("/reply")) {
+        const p = pendingReply();
+        waiting.push(p);
+        return p.promise;
+      }
+      if (path.endsWith("/message/" + pending)) return Response.json({}, { status: 404 });
+      if (path.endsWith("/inbox")) return Response.json({ data: [] });
+    },
+  });
+  await f.session.startTurn("start");
+  f.begin();
+  f.session.steer("a", "more", []);
+  for (let i = 0; i < 8; i++) f.send("permission.asked", { ...permission, id: "per_" + i });
+  await vi.waitFor(() => expect(f.events.filter((e) => e.type === "request")).toHaveLength(8));
+  const busy = Array.from({ length: 8 }, (_, i) => f.http.get("/waiting" + i));
+  f.session.interrupt();
+  expect(paths).toContain("/session/ses_a/interrupt?resume=false");
+  await vi.waitFor(() => expect(paths).toContain("/session/ses_a/inbox/" + pending));
+  interrupt.resolve(Response.json({ interrupted: true }));
+  expect(waiting.length).toBeLessThanOrEqual(14);
+  for (const p of waiting.splice(0, 8)) p.resolve(Response.json({}));
+  await Promise.all(busy);
+  await vi.waitFor(() => expect(waiting).toHaveLength(8));
+  for (const p of waiting) p.resolve(new Response(null, { status: 204 }));
+  f.send("session.execution.interrupted", { reason: "user" });
+  await vi.waitFor(() => expect(f.events.at(-1)).toMatchObject({ outcome: "interrupted" }));
+  expect(f.close).not.toHaveBeenCalled();
+  await f.session.close();
+});
+
+test("history sets the durable mark, skips replay and preserves a different buffered compaction", async () => {
+  const page = pendingReply();
+  const f = transport({ page: () => page.promise });
+  await f.session.startTurn("start");
+  f.begin();
+  await f.reconnect();
+  const compaction = (id: string, seq: number) => {
+    for (const phase of ["started", "ended"])
+      f.send(
+        "session.compaction." + phase,
+        { inputID: id, reason: "auto" },
+        { id: "evt_" + seq, created: seq, durable: { seq: seq++ } },
+      );
+  };
+  compaction("msg_b", 12);
+  await vi.waitFor(() => expect(f.raw.join(" ")).toContain("session.compaction.ended"));
+  page.resolve(
+    Response.json({
+      data: [
+        {
+          id: "msg_a",
+          type: "compaction",
+          reason: "auto",
+          status: "completed",
+          durable: { seq: 11 },
+        },
+        { id: f.id(), type: "user" },
+      ],
+    }),
+  );
+  await vi.waitFor(() => expect(f.events.some((e) => e.type === "item-changed")).toBe(true));
+  compaction("msg_a", 10);
+  compaction("msg_b", 12);
+  compaction("msg_old", 8);
+  f.send("session.execution.succeeded");
+  await vi.waitFor(() => expect(f.events.at(-1)?.type).toBe("turn-ended"));
+  const added = f.events.filter((e) => e.type === "item-added");
+  expect(added).toHaveLength(2);
+  expect(f.events.filter((e) => e.type === "item-changed").map((e) => e.key)).toEqual(
+    added.map((e) => e.key),
+  );
+  await f.session.close();
+});
+
+test("recovered compactions recognise live replay by id and older durable events without ids", async () => {
+  const f = transport({
+    page: (id) =>
+      Response.json({
+        data: [
+          {
+            type: "compaction",
+            id: "msg_a",
+            status: "completed",
+            reason: "auto",
+            durable: { seq: 10 },
+          },
+          { type: "user", id },
+        ],
+      }),
+  });
+  await f.session.startTurn("start");
+  f.begin();
+  await f.reconnect();
+  await vi.waitFor(() => expect(f.events.some((e) => e.type === "item-changed")).toBe(true));
+  f.send(
+    "session.compaction.started",
+    { reason: "auto" },
+    { id: "old", created: 1, durable: { seq: 9 } },
+  );
+  f.send(
+    "session.compaction.ended",
+    { reason: "auto" },
+    { id: "old2", created: 2, durable: { seq: 10 } },
+  );
+  f.send("session.compaction.started", { reason: "auto", inputID: "msg_a" });
+  f.send("session.compaction.ended", { reason: "auto", inputID: "msg_a" });
+  f.send("session.execution.succeeded");
+  await vi.waitFor(() => expect(f.events.at(-1)?.type).toBe("turn-ended"));
+  expect(f.events.filter((e) => e.type === "item-added")).toHaveLength(1);
+  await f.session.close();
+});
+
+test("a command removed during lookup is submitted literally", async () => {
+  let listed = true;
+  const held = pendingReply();
+  const f = transport({
+    route(path) {
+      if (path === "/command") return Response.json({ data: listed ? [{ name: "old" }] : [] });
+      if (path === "/config") return held.promise;
+      if (path.endsWith("/inbox")) return Response.json({ data: [] });
+    },
+  });
+  const starting = f.session.startTurn("/old keep");
+  await vi.waitFor(() => expect(f.raw.join(" ")).toContain("/api/config"));
+  listed = false;
+  f.send("command.updated");
+  await vi.waitFor(() => expect(f.events.at(-1)).toMatchObject({ commands: [] }));
+  held.resolve(Response.json([]));
+  await starting;
+  expect(f.paths).toContain("/session/ses_a/prompt");
+  expect(f.raw.join(" ")).toContain("/old keep");
+  f.begin();
+  f.send("session.execution.succeeded");
+  await vi.waitFor(() => expect(f.events.at(-1)?.type).toBe("turn-ended"));
+  await f.session.close();
+});
+
+test.each(["blocked", "refresh", "reconnect"])(
+  "a newly registered steered command waits for %s",
+  async (how) => {
+    const refresh = pendingReply(),
+      first = pendingReply();
+    const sent: string[] = [];
+    let reads = 0;
+    const f = transport({
+      route(path, init) {
+        if (path === "/command")
+          return ++reads === 1 ? Response.json({ data: [] }) : refresh.promise;
+        const id = steerId(path, init);
+        if (id) {
+          sent.push(id);
+          return sent.length === 1 && how === "blocked" ? first.promise : steerReply(id);
+        }
+      },
+    });
+    await f.session.startTurn("start");
+    f.begin();
+    if (how === "blocked") {
+      f.session.steer("first", "hello", []);
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      f.session.steer("cmd", "/new", []);
+    }
+    if (how === "reconnect") await f.reconnect();
+    else f.send("command.updated");
+    await vi.waitFor(() => expect(reads).toBe(2));
+    if (how !== "blocked") f.session.steer("cmd", "/new", []);
+    refresh.resolve(Response.json({ data: [{ name: "new" }] }));
+    await vi.waitFor(() => expect(f.events.at(-1)).toMatchObject({ commands: [{ name: "new" }] }));
+    if (how === "blocked") {
+      first.resolve(steerReply(sent[0]));
+      f.send("session.inbox.delivered", { inboxID: sent[0] });
+    }
+    f.session.steer("end", "end", []);
+    await vi.waitFor(() => expect(sent.length).toBeGreaterThan(how === "blocked" ? 1 : 0));
+    expect(f.raw.join(" ")).not.toContain("/new");
+    f.send("session.inbox.delivered", { inboxID: sent.at(-1) });
+    f.send("session.execution.succeeded");
+    await vi.waitFor(() => expect(f.events.at(-1)?.type).toBe("turn-ended"));
+    await f.session.close();
+  },
+);
+
+function imageInput(cleanup: (fn: () => void) => void) {
+  const dir = mkdtempSync(join(tmpdir(), "png-"));
+  cleanup(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "a.png");
+  writeFileSync(path, Buffer.from("89504e470d0a1a0a", "hex"));
+  return { kind: "image", path, mediaType: "image/png", name: "a.png", size: 8 } as const;
+}
+
+test("an earlier unresolved text-only switch still blocks images after a later refusal", async ({
+  onTestFinished,
+}) => {
+  const held = pendingReply();
+  const f = switching((id) => (id === "two" ? held.promise : Response.json({}, { status: 400 })));
+  await f.session.startTurn("start");
+  f.begin();
+  expect(await f.session.setModel("p/one", null)).toMatchObject({ outcome: "refused" });
+  const first = f.session.setModel("p/two", null);
+  await vi.waitFor(() => expect(f.sent).toEqual(["one", "two"]));
+  f.clock.advance(10000);
+  expect(await f.session.setModel("p/one", "high")).toMatchObject({ outcome: "refused" });
+  f.session.steer("image", "", [imageInput(onTestFinished)]);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  held.resolve(new Response(null, { status: 204 }));
+  await first;
+  await f.session.close();
+  expect(f.paths.filter((path) => path.endsWith("/prompt"))).toHaveLength(1);
+});
+
+test("an image turn refuses switching to a text-only model before selection", async ({
+  onTestFinished,
+}) => {
+  const f = switching(() => new Response(null, { status: 204 }));
+  await f.session.startTurn("start", [imageInput(onTestFinished)]);
+  f.begin();
+  expect(await f.session.setModel("p/two", null)).toMatchObject({ outcome: "refused" });
+  expect(f.sent).toEqual([]);
+  f.send("session.execution.succeeded");
+  await vi.waitFor(() => expect(f.events.at(-1)?.type).toBe("turn-ended"));
+  await f.session.close();
+});
+
+test("reset selects the configured default level and verifies the model id", async () => {
+  let selected: unknown;
+  let different = false;
+  const f = transport({
+    route(path, init) {
+      if (path === "/config")
+        return Response.json([
+          { info: { model: { providerID: "p", model: "one", variant: "high" } } },
+        ]);
+      if (path === "/model") return Response.json({ data: [example, plain] });
+      if (path === "/model/default") return Response.json({ data: example });
+      if (path.endsWith("/model")) {
+        selected = JSON.parse(init.body as string).model;
+        return new Response(null, { status: 204 });
+      }
+      if (path === "/session/ses_a")
+        return Response.json({
+          data: {
+            id: "ses_a",
+            model: different ? { id: "two", providerID: "p", variant: "high" } : selected,
+          },
+        });
+    },
+  });
+  await f.session.startTurn("hello");
+  f.begin();
+  expect(await f.session.setModel("p/two", "high")).toMatchObject({ outcome: "refused" });
+  expect(selected).toBeUndefined();
+  expect(await f.session.setModel(null, null)).toMatchObject({ outcome: "switched" });
+  expect(selected).toEqual({ providerID: "p", id: "one", variant: "high" });
+  different = true;
+  expect(await f.session.setModel("p/one", "high")).toMatchObject({ outcome: "failed" });
+  await f.session.close();
+});
+
+test("resume clears only Whaleshark steers and verifies the remaining inbox before prompting", async () => {
+  const owned = "msg_ws_" + "a".repeat(32) + "_1";
+  const foreign = { id: "msg_else", sessionID: "ses_a" };
+  const calls: string[] = [];
+  let swept = false;
+  const f = transport({
+    reference: "ses_a",
+    route(path, init) {
+      calls.push(path);
+      if (path === "/session/ses_a" && init.method === "GET")
+        return Response.json({ data: { id: "ses_a", location: { directory: "/project" } } });
+      if (path.endsWith("/inbox"))
+        return Response.json({ data: swept ? [foreign] : [foreign, { ...foreign, id: owned }] });
+      if (path.endsWith("/inbox/" + owned) && init.method === "DELETE") swept = true;
+    },
+  });
+  await f.session.startTurn("start");
+  expect(calls.filter((p) => p.includes("/inbox") || p.endsWith("/prompt"))).toEqual([
+    "/session/ses_a/inbox",
+    "/session/ses_a/inbox/" + owned,
+    "/session/ses_a/inbox",
+    "/session/ses_a/prompt",
+  ]);
+  f.begin();
+  f.send("session.execution.succeeded");
+  await vi.waitFor(() => expect(f.events.at(-1)?.type).toBe("turn-ended"));
+  await f.session.close();
+});
+
+test("context reads coalesce and the outstanding snapshot survives stop", async () => {
+  const reads: ReturnType<typeof pendingReply>[] = [];
+  const f = transport({
+    route(path) {
+      if (path.endsWith("/context/usage")) {
+        const p = pendingReply();
+        reads.push(p);
+        return p.promise;
+      }
+    },
+  });
+  await f.session.startTurn("start");
+  f.begin();
+  for (let i = 0; i < 6; i++) f.send("session.usage.updated");
+  await vi.waitFor(() =>
+    expect(f.raw.filter((s) => s.includes("session.usage.updated"))).toHaveLength(6),
+  );
+  expect(reads).toHaveLength(1);
+  const context = (n: number) =>
+    Response.json({
+      data: { sessionID: "ses_a", throughSeq: n, window: { measured: n, limit: 50 } },
+    });
+  reads[0].resolve(context(1));
+  await vi.waitFor(() => expect(reads).toHaveLength(2));
+  f.session.interrupt();
+  f.send("session.execution.interrupted", { reason: "user" });
+  await vi.waitFor(() => expect(f.raw.join(" ")).toContain("session.execution.interrupted"));
+  reads[1].resolve(context(2));
+  await vi.waitFor(() => expect(f.events.at(-1)).toMatchObject({ outcome: "interrupted" }));
+  expect(f.events.filter((e) => e.type === "context").map((e) => e.used)).toEqual([1, 2]);
+  await f.session.close();
+});
+
+test("attachment input and history keep data URLs and file names out of raw logs", async () => {
+  const { http, raw } = setup();
+  const files = [{ uri: "data:image/png;base64,aW1hZ2U=", name: "private-photo.png" }];
+  vi.stubGlobal("fetch", () => Response.json({ data: [{ type: "user", files }] }));
+  await http.post("/session/ses_a/prompt", { id: "msg_a", files });
+  expect(raw.join(" ")).not.toContain("private-photo.png");
+  await http.get("/session/ses_a/message?order=desc");
+  expect(raw.join(" ")).not.toContain("aW1hZ2U=");
+});
+
+test("an automatic compaction with a distinct id may share a timestamp with history", async () => {
+  const page = pendingReply();
+  const f = transport({ page: () => page.promise });
+  await f.session.startTurn("start");
+  f.begin();
+  await f.reconnect();
+  f.send(
+    "session.compaction.started",
+    { inputID: "msg_b", reason: "auto" },
+    { id: "other", created: 12 },
+  );
+  f.send("session.compaction.ended", { reason: "auto" });
+  await vi.waitFor(() => expect(f.raw.join(" ")).toContain("session.compaction.ended"));
+  page.resolve(
+    Response.json({
+      data: [
+        { id: "msg_a", type: "compaction", time: { created: 12 }, status: "completed" },
+        { id: f.id(), type: "user" },
+      ],
+    }),
+  );
+  f.send("session.execution.succeeded");
+  await vi.waitFor(() => expect(f.events.at(-1)?.type).toBe("turn-ended"));
+  expect(f.events.filter((e) => e.type === "item-changed").map((e) => e.content)).toMatchObject([
+    { status: "done" },
+    { status: "done" },
+  ]);
+  await f.session.close();
+});
+
+test("session calls queue within a bound and close releases every waiter", async () => {
+  const { http, clock } = setup();
+  http.reserveSessionCalls();
+  const fetch = vi.fn(
+    (_url: string, init: RequestInit) =>
+      new Promise<Response>((_, reject) =>
+        init.signal?.addEventListener("abort", () => reject(new Error())),
+      ),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const work = Array.from({ length: 28 }, () => http.get("/model"));
+  expect(fetch).toHaveBeenCalledTimes(12);
+  await expect(http.get("/model")).rejects.toThrow("too many");
+  http.close();
+  expect((await Promise.allSettled(work)).every((r) => r.status === "rejected")).toBe(true);
+  expect(clock.pending).toBe(0);
 });

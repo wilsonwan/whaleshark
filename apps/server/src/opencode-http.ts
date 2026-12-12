@@ -46,6 +46,38 @@ export class OpenCodeHttp {
   readonly #closed = new AbortController();
   readonly scrub: (value: string) => string;
   #pending = 0;
+  #session = false;
+  #waiting = new Set<() => void>();
+  sentFiles = false;
+
+  reserveSessionCalls() {
+    this.#session = true;
+  }
+
+  #limit(path: string, kind: string) {
+    if (
+      !this.#session ||
+      path.endsWith("/interrupt?resume=false") ||
+      path.includes("/inbox/") ||
+      path.includes("/message/msg_ws_") ||
+      path.endsWith("/inbox")
+    )
+      return 16;
+    if (kind !== "GET" && (path.includes("/permission/") || path.includes("/form/"))) return 14;
+    return 12;
+  }
+
+  #wait(signal: AbortSignal) {
+    return new Promise<void>((resolve) => {
+      const ready = () => {
+        this.#waiting.delete(ready);
+        signal.removeEventListener("abort", ready);
+        resolve();
+      };
+      this.#waiting.add(ready);
+      signal.addEventListener("abort", ready, { once: true });
+    });
+  }
   readonly #secrets = new GivenSecrets();
   readonly #tails = new Map<string, string>();
 
@@ -158,8 +190,11 @@ export class OpenCodeHttp {
     expected = 200,
     budget?: { remaining: number },
   ): Promise<unknown> {
-    if (this.#pending >= 16) throw new OpenCodeError("OpenCode has too many unanswered requests.");
-    this.#pending++;
+    const limit = this.#limit(path, kind);
+    if (this.#pending >= limit && (limit === 16 || this.#waiting.size >= 16))
+      throw new OpenCodeError("OpenCode has too many unanswered requests.");
+    if (fields(body) && Array.isArray(body.files)) this.sentFiles = true;
+    let acquired = false;
     const method = kind === "stream" || kind === "probe" ? "GET" : kind;
     const payload = JSON.stringify(body);
     const controller = new AbortController();
@@ -170,7 +205,9 @@ export class OpenCodeHttp {
       path.endsWith("/model") ||
       path.includes("/context/usage") ||
       path.endsWith("/inbox") ||
-      path.includes("/message/msg_ws_") ||
+      path.includes("/message/") ||
+      path.includes("/message?") ||
+      path.endsWith("/message") ||
       (fields(body) && Array.isArray(body.files)) ||
       path === "/config" ||
       (path === "/session" && kind === "POST") ||
@@ -181,6 +218,13 @@ export class OpenCodeHttp {
       this.scrub(`OpenCode ${method} /api${path} ${privateBody ? "" : (payload ?? "")}`),
     );
     try {
+      while (this.#pending >= limit) {
+        signal.throwIfAborted();
+        await this.#wait(signal);
+      }
+      signal.throwIfAborted();
+      this.#pending++;
+      acquired = true;
       const response = await fetch(this.#origin + "/api" + path, {
         redirect: "manual",
         method,
@@ -239,7 +283,9 @@ export class OpenCodeHttp {
         }
       }
       const value = this.parse(text);
-      if (!privateBody)
+      if (path.includes("/message?"))
+        this.#open.rawLog("OpenCode history reply " + response.status);
+      else if (!privateBody)
         this.#open.rawLog(
           `OpenCode replied ${response.status} ${value === undefined ? this.scrub(text) : JSON.stringify(value)}`,
         );
@@ -267,7 +313,10 @@ export class OpenCodeHttp {
       if (error instanceof OpenCodeError) throw error;
       throw new OpenCodeError(lostTouch);
     } finally {
-      this.#pending--;
+      if (acquired) {
+        this.#pending--;
+        for (const ready of this.#waiting) ready();
+      }
       this.#clock.clearTimeout(timer);
     }
   }

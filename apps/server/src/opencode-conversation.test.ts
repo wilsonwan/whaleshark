@@ -137,14 +137,14 @@ test.each(["models", "steer", "compact", "contextUsage", "commands", "images", "
   },
 );
 
-function image(size = 2): AdapterAttachment {
+function image(size = 8): AdapterAttachment {
   const path = join(folder, "test #" + size);
-  writeFileSync(path, "");
+  writeFileSync(path, Buffer.from("89504e470d0a1a0a", "hex"));
   truncateSync(path, size);
   return { kind: "image", size, name: "photo", path, mediaType: "image/png" };
 }
 
-test("ordered file references and data URLs on an empty steer, including a padded last byte", () => {
+test("ordered file references and data URLs on an empty steer, including base64 padding", () => {
   const png = image();
   const file: AdapterAttachment = { ...png, name: "a".repeat(255), mediaType: null, kind: "file" };
   expect(openCodeInput("id", "", [file, png], undefined, true)).toEqual({
@@ -154,7 +154,7 @@ test("ordered file references and data URLs on an empty steer, including a padde
     resume: false,
     files: [
       { name: file.name, uri: pathToFileURL(file.path).href },
-      { name: "photo", uri: "data:image/png;base64,AAA=" },
+      { name: "photo", uri: "data:image/png;base64,iVBORw0KGgo=" },
     ],
   });
   const large = { ...file, ...image(maxFileBytes), kind: "file", mediaType: null } as const;
@@ -222,3 +222,9 @@ test.each([true, false])(
     );
   },
 );
+
+test("an image replaced with the same number of ordinary bytes is refused", () => {
+  const png = image(8);
+  writeFileSync(png.path, "abcdefgh");
+  expect(() => openCodeInput("msg_x", "", [png])).toThrow("attachment");
+});

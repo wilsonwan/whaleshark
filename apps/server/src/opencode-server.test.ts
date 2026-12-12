@@ -1006,6 +1006,7 @@ test("one private model listing is shared, leaves no history and ends with its f
   expect(isRunning(record.pid)).toBe(false);
   expect(() => readdirSync(record.folder)).toThrow();
   expect(JSON.parse(record.config)).toMatchObject({
+    plugins: [],
     policies: [{ action: "mcp.use", effect: "deny", resource: "*" }],
   });
   expect(readdirSync(home)).toEqual(["listing"]);
@@ -1127,7 +1128,10 @@ test("look keeps a mention, a file and an image in order on a prompt and a liste
   const { client, session } = await conversation();
   const png = Buffer.from("89504e470d0a1a0a", "hex");
   for (const text of ["look @notes.txt", "/review @notes.txt"]) {
-    const file = await client.client.upload({ name: "notes.txt", bytes: Buffer.from("sea") });
+    const file = await client.client.upload({
+      name: "notes.txt",
+      bytes: Buffer.from("unique-attachment-sea"),
+    });
     const image = await client.client.upload({ name: "red.png", bytes: png });
     const from = client.events.length;
     await client.client.call("sessions.send", {
@@ -1141,11 +1145,14 @@ test("look keeps a mention, a file and an image in order on a prompt and a liste
     expect(JSON.parse(reply.text)).toMatchObject({
       text: text.replace("/review ", ""),
       files: [
-        { name: "notes.txt", value: "sea" },
+        { name: "notes.txt", value: "unique-attachment-sea" },
         { name: "red.png", value: "data:image/png;base64," + png.toString("base64") },
       ],
     });
   }
+  const log = readFileSync(join(dataDir, "logs", "agents.log"), "utf8");
+  expect(log).not.toContain("unique-attachment-sea");
+  expect(log).not.toContain(png.toString("base64"));
 });
 
 test.each(["same", "reconnect"])("steers are taken once by id, including %s", async (text) => {
@@ -1214,3 +1221,31 @@ test("without safe cancellation only follow-ups are offered", async () => {
     { kind: "follow-up" },
   ]);
 });
+
+test.each(["lost-taken", "lost-unknown"])(
+  "a lost steer reply never causes automatic resubmission after restart (%s)",
+  async (text) => {
+    const { client, session, server } = await conversation();
+    await client.client.call("sessions.send", { session, text: "steer" });
+    await waitForAgentItem(client, session);
+    await client.client.call("sessions.send", { session, text, delivery: "steer" });
+    await waitForState(client, session, "error");
+    const users = (await timeline(client, session))
+      .filter((i) => i.kind === "user")
+      .map((i) => i.text);
+    expect(users).toEqual(text === "lost-taken" ? ["steer", text] : ["steer"]);
+    await stop(server);
+    await launch();
+    const next = await connect();
+    expect(await turn(next, session, "history")).toBe("done");
+    const { entries } = await next.client.call("sessions.queue", { session });
+    if (text === "lost-taken") expect(entries).toEqual([]);
+    else {
+      expect(entries).toMatchObject([{ kind: "follow-up", text }]);
+      await next.client.call("sessions.unqueue", { session, entry: entries[0].id });
+    }
+    expect(
+      (await timeline(next, session)).filter((i) => i.kind === "user").map((i) => i.text),
+    ).toEqual([...users, "history"]);
+  },
+);

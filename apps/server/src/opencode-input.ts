@@ -14,6 +14,7 @@ import {
   type AgentCommand,
 } from "@whaleshark/protocol";
 import type { AdapterAttachment } from "./adapter.ts";
+import { kindOf } from "./attachments/kinds.ts";
 import { readCommands } from "./agent-commands.ts";
 import { cutString, jsonBytes } from "./item-size.ts";
 import { fields, maxEventBytes, OpenCodeError } from "./opencode-http.ts";
@@ -51,7 +52,7 @@ export function commandFor(text: string, commands?: AgentCommand[]) {
 const unreadable = "OpenCode could not read a message attachment.";
 const tooLarge = "These images are too large to send together. Try fewer or smaller images.";
 
-function checkFile({ path, kind, size }: AdapterAttachment) {
+function checkFile({ path, kind, size, mediaType }: AdapterAttachment) {
   let file: number | undefined;
   try {
     if (realpathSync.native(path) !== path) throw new Error();
@@ -66,7 +67,8 @@ function checkFile({ path, kind, size }: AdapterAttachment) {
       if (!read) break;
       used += read;
     }
-    if (used !== size) throw new Error();
+    if (used !== size || kindOf(buffer.subarray(0, used)).mediaType !== mediaType)
+      throw new Error();
     return buffer.toString("base64", 0, used);
   } catch {
     throw new OpenCodeError(unreadable);
