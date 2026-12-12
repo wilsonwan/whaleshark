@@ -152,7 +152,7 @@ test("gate depends on every job, including Windows", () => {
   expect(jobs).toContain("windows");
   expect(
     workflow
-      .match(/  gate:\n    needs: \[(.+)\]/)?.[1]
+      .match(/  gate:\n    needs:\s+\[(.+)\]/)?.[1]
       .split(", ")
       .sort(),
   ).toEqual(jobs.sort());
@@ -173,4 +173,23 @@ test("Windows uses the path decision and the read-only pull request workflow", (
     "persist-credentials: false\n      - uses: ./.github/actions/install\n      - run: pnpm test:windows",
   );
   expect(workflow.split("\n  gate:\n")[1]).toContain("    if: always()\n");
+});
+
+test("the independent Windows package job follows the package decision and uploads only the checked installer", () => {
+  expect(jobsForPaths(undefined).package).toBe(true);
+  expect(jobsForPaths(["scripts/desktop-package.ts"]).package).toBe(true);
+  expect(jobsForPaths(["README.md"]).package).toBe(false);
+  const workflow = readFileSync(".github/workflows/check.yml", "utf8").replaceAll("\r\n", "\n");
+  const job = workflow.split("\n  package-windows:\n")[1]!.split(/\n  [\w-]+:/)[0]!;
+  expect(job).toContain(
+    "    needs: changes\n    if: needs.changes.outputs.package == 'true'\n    runs-on: windows-latest\n    timeout-minutes: 20",
+  );
+  expect(job).toContain("persist-credentials: false\n      - uses: ./.github/actions/install");
+  expect(job).toContain(
+    "run: node scripts/windows-build-id.ts\n      - run: pnpm package --build ${{ steps.installer.outputs.build }}\n      - run: pnpm check:package",
+  );
+  expect(job).toContain(
+    "name: whaleshark-windows-x64\n          path: apps/desktop/dist/package/${{ steps.installer.outputs.name }}\n          retention-days: 7\n          if-no-files-found: error",
+  );
+  expect(workflow.split("\n  gate:\n")[1]).toContain("package-windows");
 });

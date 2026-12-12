@@ -37,7 +37,10 @@ export function PageProvider({
       : null;
   const key = JSON.stringify([machine, id]);
   const tabs = useMemo(
-    () => (id === null ? null : (saved.get(key) ?? new PageTabs(machine, id, desktop))),
+    () =>
+      id === null || machine === null
+        ? null
+        : (saved.get(key) ?? new PageTabs(machine, id, desktop)),
     [id, machine, desktop, key, saved],
   );
   useLayoutEffect(() => {
@@ -48,6 +51,7 @@ export function PageProvider({
   useLayoutEffect(() => {
     for (const [name, book] of saved) {
       if (
+        machine === null ||
         (machines.length && !machines.some((m) => m.id === book.machine && m.active)) ||
         (book.machine === machine &&
           state &&

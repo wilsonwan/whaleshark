@@ -25,6 +25,32 @@ Then delete `$share/whaleshark/`, the generated `$share/applications/whaleshark.
 `$share/icons/hicolor/512x512/apps/whaleshark.png` and the AppImage.
 Your server data stays in `~/.whaleshark`.
 
+## Windows app
+
+On Windows 11 x64, use a trusted `Whaleshark-Setup-<version>-x64.exe`. The installer
+is unsigned. Windows may warn you or block it. The `whaleshark-windows-x64` CI
+artefact has no owner signature. For published builds, follow the owner-signed
+[release checks planned in #237](https://github.com/wilsonwan/whaleshark/issues/237)
+when available.
+
+Run the installer as your normal user. It installs into your Programs folder
+(usually `%LOCALAPPDATA%\Programs\Whaleshark`) and adds a Start menu entry and
+an uninstaller. It creates no desktop shortcut. Notifications may be unavailable
+without the installed Start menu shortcut. Opening the app again focuses its window.
+
+Windows runs only the client. On **Connect to a machine**, add a Linux machine
+using Windows' OpenSSH Client (8.4 or later). Save to connect. Use **Settings →
+Connections** to manage machines. A build that carries a server release can install
+or update the server over SSH. CI builds connect to existing servers. Projects,
+terminals and agents run on the remote machine.
+
+Close Whaleshark before reinstalling. Reinstalling the same version keeps your
+connections. Use `/S --force-run` for silent installation and launch. Avoid unattended
+replacement because installation can remove old files before the new ones are ready.
+Uninstall from **Settings → Apps → Installed apps**. To erase saved connections and
+preferences afterwards, delete `%APPDATA%\whaleshark`. A separate `--data-dir=<path>`
+identifies another instance with its own profile under `%APPDATA%\whaleshark-instances\<id>`.
+
 ## Requirements
 
 Use the Node.js LTS version in `.node-version` and the pnpm version in the root
@@ -32,7 +58,7 @@ Use the Node.js LTS version in `.node-version` and the pnpm version in the root
 requires its desktop system libraries. On Linux without a display, install Xvfb
 (including `xvfb-run`) and xauth.
 
-The desktop app connects to the server on this computer, at `~/.whaleshark/server.sock`, or
+On Linux the desktop app connects to the server on this computer, at `~/.whaleshark/server.sock`, or
 in the folder given by `--data-dir=<path>`. To work on the desktop app, run `pnpm dev:server`
 first, and then `pnpm dev:desktop` in another terminal. In a plain browser, `pnpm dev` shows
 sample data and is not connected to a server.

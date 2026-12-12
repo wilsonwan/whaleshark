@@ -1,6 +1,10 @@
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 
 export function readBounded(path: string, limit: number): string {
+  return new TextDecoder("utf-8", { fatal: true }).decode(readBoundedBytes(path, limit));
+}
+
+export function readBoundedBytes(path: string, limit: number): Buffer {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = fstatSync(fd);
@@ -12,7 +16,7 @@ export function readBounded(path: string, limit: number): string {
       if (!read) throw new Error("Incomplete file");
       offset += read;
     }
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return bytes;
   } finally {
     closeSync(fd);
   }

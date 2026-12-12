@@ -89,7 +89,7 @@ function answer(id = "p", html = "hello", machine = "local"): RequestOutcome {
     },
   };
 }
-function setup() {
+function setup(empty = false) {
   const ipc = new EventEmitter();
   const webContents = Object.assign(new EventEmitter(), {
     mainFrame: {},
@@ -123,7 +123,7 @@ function setup() {
       request,
     } as unknown as MachineServers,
     {
-      chosen: () => server.chosen,
+      chosen: () => (empty ? null : server.chosen),
       onChange: (listener) => {
         machines.on("change", listener);
         return () => machines.off("change", listener);
@@ -340,6 +340,12 @@ test("machine, connection, page, revision, and load identify a read", async () =
   await open({ ...key, machine: server.chosen, load: 3 });
   expect(status().state).toBe("offline");
   expect(views).toHaveLength(1);
+});
+
+test("no page can open without a chosen machine", () => {
+  const { send, request } = setup(true);
+  for (const machine of ["local", remote, null, "no-machine"]) send("open", { ...key, machine });
+  expect(request).not.toHaveBeenCalled();
 });
 
 test("a connected machine outside the current choice cannot open a page", () => {
