@@ -353,6 +353,7 @@ function build(
     model: figure?.model ?? null,
     thinkingLevel: figure?.thinkingLevel ?? null,
     context: contextOf(figure),
+    pullRequest: null,
   };
   if (draft.state === "needs-you") {
     const [request, ago] = sampleRequests[draft.id]!;

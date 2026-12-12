@@ -1,4 +1,5 @@
 import type { MockFile, MockRepositoryInit } from "./mock-repository";
+import { sampleLink } from "./mock-pull-requests";
 import { sampleHead } from "./mock-repository";
 
 const numbered = (prefix: string, count: number, change?: Record<number, string>) =>
@@ -81,6 +82,29 @@ const conflictedFiles = (): MockFile[] => [
   { path: "docs/api.md", head: "# API\n", conflict: "deleted-by-them" },
 ];
 
+function pullRequest(index: number) {
+  if (index === 3)
+    return {
+      ...sampleLink(15, sampleHead),
+      state: "merged" as const,
+      title: "Run the migration scripts",
+    };
+  if (index !== 0 && index !== 2) return null;
+  const link = sampleLink(12 + index, sampleHead);
+  const failing = index === 2;
+  link.title = failing ? "Sign release builds" : "Reconnect the tunnel";
+  link.checks = {
+    summary: failing ? "failed" : "pending",
+    counts: { passed: 1, failed: failing ? 1 : 0, pending: failing ? 0 : 1, skipped: 0 },
+    items: [
+      { name: "Build", state: "passed", url: null },
+      { name: "Tests", state: failing ? "failed" : "pending", url: link.url + "/checks" },
+    ],
+    truncated: false,
+  };
+  return link;
+}
+
 export function sampleGitRepositories(
   sessionIds: readonly string[],
 ): Record<string, MockRepositoryInit> {
@@ -89,6 +113,9 @@ export function sampleGitRepositories(
       id,
       {
         head: sampleHead,
+        suggestedBase: "develop",
+        pullRequest: pullRequest(index),
+        ...(index === 4 ? { destination: null } : {}),
         upstream: { name: "origin/main", ahead: 1, behind: 0 },
         operation: index === 0 ? "merge" : null,
         files: [...(index === 0 ? conflictedFiles() : []), ...sharedFiles()],
