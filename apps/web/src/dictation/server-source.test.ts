@@ -328,6 +328,7 @@ async function capturing() {
       text: vi.fn(),
       transcribing: vi.fn(),
       missing: vi.fn(),
+      notice: vi.fn(),
     },
   );
   await Promise.resolve();

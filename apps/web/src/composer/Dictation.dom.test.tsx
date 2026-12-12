@@ -814,3 +814,166 @@ test.each(["Cancel", "timeout"])(
     expect(cancel).toHaveBeenCalledOnce();
   },
 );
+
+async function cloudSetup() {
+  const context = await setup();
+  const { dictation } = context;
+  await act(async () => {
+    await dictation.configure({ provider: "groq", model: "cohere-2", cloudFallback: true });
+    await dictation.consent({ provider: "groq", given: true });
+    await dictation.setKey({ provider: "groq", key: "dummy" });
+  });
+  return { ...context, download: vi.spyOn(dictation, "download") };
+}
+
+test("cloud skips the local download, uses the actual provider, inserts at the caret and sends once", async () => {
+  const { dictation, download, tick, send, finish, chunk } = await cloudSetup();
+  const audio = vi.spyOn(dictation, "audio");
+  const begin = dictation.begin;
+  const wait = deferred<void>();
+  dictation.begin = async (listener) => {
+    await wait.promise;
+    const result = await begin(listener);
+    if (result.ok) result.value.model = "cloud.xai";
+    return result;
+  };
+  change("Start end");
+  field().setSelectionRange(5, 5);
+  await click("Dictate");
+  expect(bar().textContent).toContain("Groq (cloud)");
+  chunk();
+  expect(audio).not.toHaveBeenCalled();
+  await act(async () => wait.resolve());
+  expect(audio).toHaveBeenCalledOnce();
+  expect(bar().textContent).toContain("xAI (cloud)");
+  act(() =>
+    dictation.emit({
+      name: "dictation.preview",
+      data: { dictation: "sample-1", piece: 0, committed: "No", tentative: "preview" },
+    }),
+  );
+  expect(live()).toBeNull();
+  await tick();
+  expect(field().value).toBe("Start Hello end");
+  await enter();
+  await enter();
+  expect(finish).toHaveBeenCalledOnce();
+  expect(send).not.toHaveBeenCalled();
+  await tick();
+  expect(send).toHaveBeenCalledExactlyOnceWith("a", "Start Hello world end", "start");
+  expect(download).not.toHaveBeenCalled();
+});
+
+test.each(["cloud_consent_needed", "cloud_key_missing", "model_missing"])(
+  "a cloud %s drops buffered audio and never downloads",
+  async (code) => {
+    const { dictation, release, chunk, download } = await cloudSetup();
+    const audio = vi.spyOn(dictation, "audio");
+    dictation.begin = async () => {
+      chunk();
+      return failed("No\u0000 access." + "🐳".repeat(301), code);
+    };
+    await click("Dictate");
+    expect(release).toHaveBeenCalledOnce();
+    expect(audio).not.toHaveBeenCalled();
+    expect(download).not.toHaveBeenCalled();
+    expect(announced()).toContain("No access." + "🐳".repeat(290));
+    expect(announced()).not.toContain("🐳".repeat(291));
+    if (code === "model_missing") {
+      expect(screen.queryByRole("button", { name: "Dictation settings" })).toBeNull();
+    } else {
+      await click("Dictation settings");
+      expect(await screen.findByRole("dialog", { name: "Dictation" })).toBeTruthy();
+    }
+  },
+);
+
+test("a busy cloud machine does not start capture", async () => {
+  const { dictation, start, download } = await cloudSetup();
+  act(() => dictation.update({ dictating: true }));
+  await click("Dictate");
+  expect(start).not.toHaveBeenCalled();
+  expect(download).not.toHaveBeenCalled();
+  expect(announced()).toContain("in use on test machine");
+});
+
+test.each(["failed", "withdraw"])(
+  "%s during a cloud send keeps inserted text and drops delivery",
+  async (reason) => {
+    const { dictation, tick, send } = await cloudSetup();
+    await click("Dictate");
+    await tick();
+    await enter();
+    if (reason === "withdraw") {
+      await act(async () => {
+        await dictation.consent({ provider: "groq", given: false });
+      });
+      idle();
+    } else {
+      act(() =>
+        dictation.emit({
+          name: "dictation.ended",
+          data: { dictation: "sample-1", reason: "failed", message: "Provider refused." },
+        }),
+      );
+      expect(announced()).toContain("Provider refused.");
+    }
+    await tick();
+    expect(field().value).toBe("Hello");
+    expect(send).not.toHaveBeenCalled();
+  },
+);
+
+test("fallback lasts for the recording and the notice lasts for five seconds", async () => {
+  const { dictation, tick, send } = await cloudSetup();
+  await act(async () => {
+    await dictation.configure({ model: "cohere-2-nano" });
+  });
+  vi.useFakeTimers();
+  await click("Dictate");
+  const text = "Using local.";
+  act(() => dictation.emit({ name: "dictation.notice", data: { dictation: "sample-1", text } }));
+  expect(bar().textContent).toContain("Cohere Transcribe 2 Nano");
+  expect(bar().textContent).not.toContain("(cloud)");
+  expect(bar().textContent).toContain(text);
+  act(() => {
+    vi.advanceTimersByTime(4999);
+  });
+  expect(announced()).toContain(text);
+  act(() => {
+    vi.advanceTimersByTime(1);
+  });
+  expect(bar().textContent).not.toContain(text);
+  expect(bar().textContent).toContain("Cohere Transcribe 2 Nano");
+  expect(dictation.state()).toMatchObject({ state: { cloud: { provider: "groq" } } });
+  await tick();
+  await enter();
+  await tick();
+  expect(send).toHaveBeenCalledExactlyOnceWith("a", "Hello world", "start");
+});
+
+test("an old notice and timer cannot affect a new recording or outlive disconnect", async () => {
+  const { dictation } = await cloudSetup();
+  vi.useFakeTimers();
+  const notice = (id: string, text: string) =>
+    act(() => dictation.emit({ name: "dictation.notice", data: { dictation: id, text } }));
+  await click("Dictate");
+  notice("sample-1", "First");
+  expect(announced()).toContain("First");
+  await click("Cancel");
+  act(() => {
+    vi.advanceTimersByTime(1000);
+  });
+  await click("Dictate");
+  expect(bar().textContent).toContain("Groq (cloud)");
+  notice("sample-2", "Second");
+  notice("sample-1", "Late");
+  act(() => {
+    vi.advanceTimersByTime(4000);
+  });
+  expect(announced()).toContain("Second");
+  expect(announced()).not.toContain("Late");
+  act(() => dictation.setUnavailable("not-connected"));
+  expect(announced()).not.toContain("Second");
+  expect(announced()).toContain("Lost the connection");
+});
