@@ -118,6 +118,7 @@ const started: Omit<StandInStart, "askWhenAutoModeCannotCheck"> = {
   permissionPrompts: argumentValue("--permission-prompts"),
 };
 let server: ToolsAccess | undefined;
+let relayed: string[] = [];
 let tools: Promise<FakeTools> | undefined;
 let currentMode = started.mode;
 let refusingModes = false;
@@ -327,6 +328,11 @@ async function play(message: Incoming): Promise<void> {
                     ? "failed"
                     : "connected",
             },
+            ...relayed.map((server) => ({
+              name: server,
+              source: name === "mcp-user-server" ? "user" : "dynamic",
+              status: "connected",
+            })),
           ],
     tools: async () => {
       if (!server) throw new Error("No Whaleshark endpoint");
@@ -520,6 +526,42 @@ function control(requestId: unknown, request: Record<string, unknown>): void {
       available_output_styles: [],
       models: standInModels,
       account: {},
+    });
+  } else if (request.subtype === "mcp_status") {
+    answer(requestId, {
+      mcpServers: [
+        { name: "whaleshark", source: "dynamic", status: "connected" },
+        {
+          name: "taken",
+          source: "user",
+          status: "connected",
+          config: { env: { PRIVATE: "status-private-" + process.pid } },
+        },
+        { name: "has.dot", source: "project", status: "pending" },
+      ],
+    });
+  } else if (request.subtype === "mcp_set_servers") {
+    const entries = Object.entries(
+      request.servers as Record<string, McpServerConfigForProcessTransport>,
+    );
+    if (
+      !server ||
+      entries.some(
+        ([name, config]) =>
+          ["taken", "has_dot", "whaleshark"].includes(name) ||
+          config.type !== "http" ||
+          !config.url.startsWith(server?.url + "/s/") ||
+          config.headers?.Authorization !== "Bearer " + server?.token ||
+          "alwaysLoad" in config ||
+          "timeout" in config,
+      )
+    )
+      return fail(requestId, "Unsafe handover");
+    relayed = entries.map(([name]) => name).filter((name) => name !== "refused");
+    answer(requestId, {
+      added: relayed,
+      removed: [],
+      errors: { refused: "private-refusal-" + process.pid },
     });
   } else if (request.subtype === "stop_task") {
     if (request.task_id === "refuse-task")

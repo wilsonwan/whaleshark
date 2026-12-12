@@ -69,6 +69,7 @@ describe("agents.list", () => {
       spendReset: false,
       subagents: false,
       stopSubagent: false,
+      relayedServers: false,
       commands: false,
       steer: true,
       images: false,
@@ -89,6 +90,37 @@ describe("agents.list", () => {
         .filter((value) => value !== undefined),
     );
     expect(steer).toEqual(expect.arrayContaining([true, false]));
+  });
+
+  test("relay support is independent of tools and the largest list fits in one frame", () => {
+    const text = "\0".repeat(maxAgentTextLength);
+    const capabilities = agentCapabilitiesSchema.parse({ steer: false, relayedServers: true });
+    expect(
+      agentCapabilitiesSchema.safeParse({ steer: false, relayedServers: "true" }).success,
+    ).toBe(false);
+    const agents = Array.from({ length: maxAgents }, () => ({
+      ...entry,
+      id: "a".repeat(64),
+      name: text,
+      version: text,
+      message: text,
+      capabilities,
+      tools: false,
+      permissionModes: Array.from({ length: 64 }, () => ({
+        mode: "accept-edits",
+        enforcedBy: "agent",
+      })),
+      setup: {
+        install: { command: "a".repeat(500), docs: "https://" + "a".repeat(292) },
+        signIn: { command: "a".repeat(500), docs: "https://" + "b".repeat(292), provider: true },
+      },
+    }));
+    expect(agentsListResultSchema.parse({ agents }).agents[0]?.capabilities?.relayedServers).toBe(
+      true,
+    );
+    expect(encodeMessage({ type: "reply", id: 1, result: { agents } }).length).toBeLessThanOrEqual(
+      maxFrameLength + 4,
+    );
   });
 
   test("more than 64 agents are refused", () => {
@@ -119,6 +151,7 @@ describe("capabilities", () => {
       spendReset: false,
       subagents: false,
       stopSubagent: false,
+      relayedServers: false,
       commands: false,
       steer: true,
       images: false,
@@ -136,6 +169,7 @@ describe("capabilities", () => {
       spendReset: true,
       subagents: true,
       stopSubagent: true,
+      relayedServers: true,
       commands: true,
       steer: false,
       images: true,

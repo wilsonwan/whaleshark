@@ -26,6 +26,7 @@ const noCapabilities = {
   spendReset: false,
   subagents: false,
   stopSubagent: false,
+  relayedServers: false,
   steer: false,
   images: false,
   files: false,

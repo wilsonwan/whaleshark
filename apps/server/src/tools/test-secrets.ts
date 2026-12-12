@@ -83,7 +83,12 @@ export function setup(options: { db?: DatabaseSync; clock?: TestClock; pages?: P
       if (earlier !== undefined) revoke(earlier);
       const { token, grant } = tokens.issue(session, clock.now());
       return {
-        tools: { url: "http://127.0.0.1:9/mcp", token, preAllowed: catalogue.preAllowed },
+        tools: {
+          url: "http://127.0.0.1:9/mcp",
+          token,
+          servers: [],
+          preAllowed: catalogue.preAllowed,
+        },
         revoke: () => revoke(grant),
       };
     },

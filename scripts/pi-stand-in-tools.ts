@@ -9,10 +9,12 @@ export async function loadExtension(path: string, scenario: string) {
   const extension = (await import(path)) as { default: typeof register };
   extension.default({
     registerMcpServer(name, { url, headers }) {
-      if (name !== "whaleshark" || scenario === "tools-refused") throw new Error("Refused");
+      if (name === "occupied" || scenario === "tools-refused") throw new Error("Refused");
       const token = headers.Authorization.slice(7);
       if (JSON.stringify([process.argv, process.env]).includes(token)) process.exit(1);
-      access = { url, token };
+      if (name === "whaleshark") access = { url, token };
+      else if (!access || access.token !== token || !url.startsWith(access.url + "/s/"))
+        throw new Error("Invalid relay");
     },
   });
   return access;
