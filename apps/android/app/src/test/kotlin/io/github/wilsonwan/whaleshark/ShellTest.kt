@@ -6,7 +6,9 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Looper
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -18,13 +20,24 @@ import io.github.wilsonwan.whaleshark.connection.*
 import io.github.wilsonwan.whaleshark.machines.Machines
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.SessionState
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.sessions.Turn
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import java.io.File
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Rule
@@ -37,6 +50,12 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 class ScriptedApp : WhalesharkApp() {
+    internal var sessions: ((MachineConnection, MutableStateFlow<String?>) -> MachineSessions)? =
+        null
+
+    override fun createSessions(connection: MachineConnection, project: MutableStateFlow<String?>) =
+        sessions?.invoke(connection, project) ?: super.createSessions(connection, project)
+
     val storageThreads = CopyOnWriteArrayList<Thread>()
     @Volatile var handshake: CompletableDeferred<Unit>? = null
 
@@ -533,7 +552,21 @@ class ShellTest {
         compose.runOnUiThread {
             activity.setContent {
                 WhalesharkTheme {
-                    SessionPane("saved", state.value, directory.value, {}, {}, {}) { now }
+                    SessionPane(
+                        "saved",
+                        state.value,
+                        directory.value,
+                        {},
+                        {},
+                        {},
+                        rememberLazyListState(),
+                        null,
+                        {},
+                        null,
+                        {},
+                    ) {
+                        now
+                    }
                 }
             }
         }
@@ -597,4 +630,376 @@ class ShellTest {
     @Test @Config(qualifiers = "w600dp-h900dp") fun medium() = layout(true)
 
     @Test @Config(qualifiers = "w840dp-h900dp") fun expanded() = layout(true)
+
+    private fun TestScope.supply(fake: FakeMachine) {
+        app.sessions = { connection, project ->
+            MachineSessions(
+                fake,
+                connection.entry.name,
+                backgroundScope,
+                project,
+                StandardTestDispatcher(testScheduler),
+            )
+        }
+    }
+
+    private suspend fun TestScope.openList(count: Int = 2): FakeMachine {
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(FakeMachine.project()) + (1..count).map { FakeMachine.session("s$it") },
+            )
+        fake.connect()
+        supply(fake)
+        openSavedMachine()
+        tap("open-m")
+        awaitTag("session-s1")
+        return fake
+    }
+
+    private fun FakeMachine.timelineCalls() =
+        calls
+            .filter { it.method.startsWith("timeline.") }
+            .map {
+                it.method + " " + it.params.jsonObject.getValue("session").jsonPrimitive.content
+            }
+
+    private fun narrowSession() = runTest {
+        val fake = openList(2000)
+        tag("sessions").performScrollToKey("s800")
+        val row = tag("session-s800")
+        val before = row.getUnclippedBoundsInRoot().top
+        row.assertContentDescriptionEquals("New session, Demo, Idle")
+            .assertHasClickAction()
+            .performClick()
+        tag("conversation").assertIsDisplayed()
+        tag("machine").assertDoesNotExist()
+        assertControls()
+        testScheduler.runCurrent()
+        assertEquals(listOf("timeline.subscribe s800"), fake.timelineCalls())
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        row.assertIsDisplayed()
+        assertEquals(before, row.getUnclippedBoundsInRoot().top)
+        testScheduler.runCurrent()
+        assertEquals(
+            listOf("timeline.subscribe s800", "timeline.unsubscribe s800"),
+            fake.timelineCalls(),
+        )
+    }
+
+    @Test fun sessionAt400() = narrowSession()
+
+    @Test @Config(qualifiers = "w599dp-h900dp") fun sessionAt599() = narrowSession()
+
+    private fun wideSession() = runTest {
+        val fake = openList()
+        tag("machines").assertIsDisplayed()
+        tap("session-s1")
+        tag("machines").assertDoesNotExist()
+        tag("session-s1")
+            .assertIsSelected()
+            .assertHasClickAction()
+            .assertContentDescriptionEquals("New session, Demo, Idle")
+        tag("session-s2").assertIsNotSelected()
+        assertTrue(
+            tag("machine").getUnclippedBoundsInRoot().right <=
+                tag("conversation").getUnclippedBoundsInRoot().left
+        )
+        assertControls()
+        testScheduler.runCurrent()
+        tap("session-s2")
+        tag("session-s2").assertIsSelected()
+        testScheduler.runCurrent()
+        tap("back")
+        tag("machines").assertIsDisplayed()
+        tag("machine").assertIsDisplayed()
+        tag("conversation").assertDoesNotExist()
+        testScheduler.runCurrent()
+        assertEquals(
+            listOf(
+                "timeline.subscribe s1",
+                "timeline.unsubscribe s1",
+                "timeline.subscribe s2",
+                "timeline.unsubscribe s2",
+            ),
+            fake.timelineCalls(),
+        )
+    }
+
+    @Test @Config(qualifiers = "w600dp-h900dp") fun sessionAt600() = wideSession()
+
+    @Test @Config(qualifiers = "w840dp-h900dp") fun sessionAt840() = wideSession()
+
+    @Test
+    fun sessionSurvivesRotationAndWidthChanges() = runTest {
+        val fake = openList()
+        tap("session-s1")
+        tag("conversation").assertIsDisplayed()
+        testScheduler.runCurrent()
+        for (width in listOf(400, 600, 840, 599)) {
+            RuntimeEnvironment.setQualifiers("w${width}dp-h900dp")
+            compose.activityRule.scenario.recreate()
+            awaitTag("conversation")
+            if (width >= 600) tag("session-s1").assertIsSelected()
+            else tag("machine").assertDoesNotExist()
+            testScheduler.runCurrent()
+            assertEquals(listOf("timeline.subscribe s1"), fake.timelineCalls())
+        }
+        tap("back")
+        tag("machine").assertIsDisplayed()
+        testScheduler.runCurrent()
+        assertEquals(
+            listOf("timeline.subscribe s1", "timeline.unsubscribe s1"),
+            fake.timelineCalls(),
+        )
+    }
+
+    @Test
+    fun sessionOfflineAndReset() = runTest {
+        val fake = openList()
+        tap("project")
+        tag("project-p").assertTextEquals("Demo (2)")
+        tag("all-projects").assertTextEquals("All projects (2)")
+        assertControls()
+        tap("project-p")
+        fake.drop()
+        compose.onNodeWithText("Not up to date · Not connected").assertIsDisplayed()
+        tap("session-s2")
+        compose.onNodeWithText("Not up to date").assertIsDisplayed()
+        fake.restart()
+        testScheduler.runCurrent()
+        tag("conversation").assertIsDisplayed()
+        compose.onNodeWithText("Not up to date").assertDoesNotExist()
+        compose.onNodeWithText("Permission mode: Ask for everything").assertExists()
+        assertEquals(listOf("timeline.subscribe s2"), fake.timelineCalls())
+        tap("back")
+        tag("project").assertTextEquals("Project: Demo (2)")
+    }
+
+    @Test
+    fun sessionEntersNeedsYouOnce() = runTest {
+        val fake = openList()
+        fake.call(
+            "sessions.send",
+            buildJsonObject {
+                put("session", "s2")
+                put("text", "Go")
+            },
+        )
+        tag("session-s2").assertContentDescriptionEquals("New session, Demo, Working")
+        fake.play("s2", Turn.QUESTION)
+        val heading = compose.onNodeWithText("Needs you (1)")
+        heading
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        assertTrue(
+            tag("session-s2").getUnclippedBoundsInRoot().top <
+                tag("session-s1").getUnclippedBoundsInRoot().top
+        )
+        val notice = compose.onNodeWithText("New session needs you: Question")
+        notice.assertIsDisplayed()
+        compose
+            .onNode(
+                SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+            )
+            .assertExists()
+        compose.mainClock.advanceTimeBy(6000)
+        notice.assertDoesNotExist()
+        fake.play("s1", Turn.REPLY)
+        notice.assertDoesNotExist()
+    }
+
+    @Test
+    fun sessionWaitsForTheReplacementDirectoryAndKeepsTheFilterUntilReset() = runTest {
+        val first = openList()
+        tap("project")
+        tap("project-p")
+        tap("session-s1")
+        tag("conversation").assertIsDisplayed()
+        testScheduler.runCurrent()
+        val saved = shell.machines.value!!.single()
+        shell.refreshPermission()
+        assertSame(saved.sessions, shell.machines.value!!.single().sessions)
+        val file = SavedMachines(app.noBackupFilesDir, app.engine.knownHosts)
+        suspend fun replace(host: String) {
+            file.write(listOf(saved.entry.copy(addresses = listOf(Address(host, 22)))))
+            shell.load()
+            compose.waitForIdle()
+            testScheduler.runCurrent()
+        }
+        val second =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        supply(second)
+        replace("second.example")
+        assertEquals(
+            listOf("timeline.subscribe s1", "timeline.unsubscribe s1"),
+            first.timelineCalls(),
+        )
+        assertNotSame(saved.sessions, shell.machines.value!!.single().sessions)
+        compose.activityRule.scenario.recreate()
+        awaitTag("conversation")
+        compose.onNodeWithText("This session is no longer on office.").assertDoesNotExist()
+        assertEquals("p", shell.machines.value!!.single().project.value)
+        second.connect()
+        testScheduler.runCurrent()
+        compose.onNodeWithText("New session").assertIsDisplayed()
+        assertEquals(listOf("timeline.subscribe s1"), second.timelineCalls())
+        val third = FakeMachine(backgroundScope, emptyList())
+        supply(third)
+        replace("third.example")
+        third.connect()
+        testScheduler.runCurrent()
+        compose.onNodeWithText("This session is no longer on office.").assertIsDisplayed()
+        assertTrue(third.timelineCalls().isEmpty())
+        tap("back")
+        tag("project").assertTextEquals("Project: All projects (0)")
+        assertNull(shell.machines.value!!.single().project.value)
+        replace("192.168.1.3")
+        assertNull(shell.machines.value!!.single().sessions)
+        compose.onNodeWithText("Needs you · local network permission").assertIsDisplayed()
+    }
+
+    @Test
+    fun sessionFilterFollowsRenamesAndIsLocalToTheMachine() = runTest {
+        fun project(name: String) = buildJsonObject {
+            put("kind", "project")
+            put("id", "empty")
+            put("seq", 3)
+            putJsonObject("data") {
+                put("name", name)
+                put("path", "/other")
+            }
+        }
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(FakeMachine.project(), FakeMachine.session("s"), project("Demo")),
+            )
+        fake.connect()
+        supply(fake)
+        val office = MachineEntry("m", "office", "sam", listOf(Address("work.example", 22)))
+        SavedMachines(app.noBackupFilesDir, app.engine.knownHosts)
+            .write(listOf(office, office.copy(id = "n", name = "other")))
+        shell.load()
+        tap("open-m")
+        tap("project")
+        tag("project-empty").assertTextEquals("Demo (0)").performClick()
+        compose.onNodeWithText("No sessions in Demo.").assertExists()
+        tag("session-s").assertDoesNotExist()
+        fake.change(project("Renamed"))
+        tag("project").assertTextEquals("Project: Renamed (0)")
+        tap("back")
+        tap("open-n")
+        tag("project").assertTextEquals("Project: All projects (1)")
+        tap("back")
+        tap("open-m")
+        compose.onNodeWithText("No sessions in Renamed.").assertExists()
+        tap("project")
+        tap("all-projects")
+        tag("session-s").assertIsDisplayed()
+    }
+
+    @Test
+    fun sessionFolderShowsAndNamesEveryMarkButCopiesThePath() {
+        val path = "/a/" + hiddenCharacters.joinToString("") + "/b"
+        val activity = compose.activity
+        compose.runOnUiThread {
+            activity.setContent {
+                WhalesharkTheme {
+                    ConversationDetails(
+                        snapshot(
+                            "project" to EntityData.Project("Demo", path, null),
+                            "s" to session(SessionState.IDLE),
+                        ),
+                        "s",
+                        "office",
+                        true,
+                        {},
+                    )
+                }
+            }
+        }
+        for (character in hiddenCharacters) {
+            val code = "U+%04X".format(character.code)
+            compose
+                .onNodeWithContentDescription("hidden character $code", useUnmergedTree = true)
+                .assertExists()
+            compose.onNodeWithText(code, useUnmergedTree = true).assertIsDisplayed()
+        }
+        tap("copy-folder")
+        assertEquals(
+            path,
+            app.getSystemService(ClipboardManager::class.java).primaryClip!!.getItemAt(0).text,
+        )
+    }
+
+    @Test
+    fun sessionDetailsUseTheRowWordsAndDirectoryTimes() {
+        val activity = compose.activity
+        val data = mutableStateOf(session(SessionState.IDLE))
+        val project = "P".repeat(100)
+        compose.runOnUiThread {
+            activity.setContent {
+                WhalesharkTheme {
+                    ConversationDetails(
+                        snapshot(
+                            "project" to EntityData.Project(project, "/demo", null),
+                            "s" to data.value,
+                        ),
+                        "s",
+                        "office",
+                        true,
+                        {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("New session").assertIsDisplayed()
+        compose.onNodeWithText("Permission mode:", substring = true).assertDoesNotExist()
+        compose.onNodeWithText(project).assertIsDisplayed()
+        val long = "😀".repeat(200)
+        for (state in SessionState.entries) {
+            compose.runOnIdle { data.value = session(state, title = long + "more") }
+            compose.onNodeWithText(long).assertIsDisplayed()
+            compose.onNodeWithText(data.value.status().words).assertIsDisplayed()
+        }
+        val date =
+            DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM)
+                .withZone(ZoneId.systemDefault())
+        for ((id, label) in
+            mapOf(
+                "ask" to "Ask for everything",
+                "accept-edits" to "Accept edits",
+                "auto" to "Auto",
+                "full-access" to "Full access",
+                "future" to "future",
+            )) {
+            compose.runOnIdle {
+                data.value =
+                    session(SessionState.NEEDS_YOU, 89000, "unknown")
+                        .copy(mode = id, created = 12000)
+            }
+            compose.onNodeWithText("Needs you: Request").assertIsDisplayed()
+            compose.onNodeWithText("Permission mode: $label").assertIsDisplayed()
+        }
+        compose
+            .onNodeWithText("Created: ${date.format(Instant.ofEpochSecond(12))}")
+            .assertIsDisplayed()
+        compose
+            .onNodeWithText("Last activity: ${date.format(Instant.ofEpochSecond(89))}")
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun sessionAnnouncementUsesVisibilityBeforeReordering() = runTest {
+        val fake = openList(200)
+        fake.play("s99", Turn.APPROVAL)
+        tag("session-s99").assertIsDisplayed()
+        compose.onNodeWithText("New session needs you: Approval").assertDoesNotExist()
+        tag("sessions").performScrollToKey("s70")
+        tag("session-s70").assertIsDisplayed()
+        fake.play("s70", Turn.TRUST)
+        tag("session-s70").assertDoesNotExist()
+        compose.onNodeWithText("New session needs you: Trust").assertIsDisplayed()
+    }
 }

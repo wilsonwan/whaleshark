@@ -9,6 +9,7 @@ import io.github.wilsonwan.whaleshark.connection.HostKey
 import io.github.wilsonwan.whaleshark.connection.MachineConnection
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.machines.Machines
+import io.github.wilsonwan.whaleshark.sessions.ConnectionLink
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -36,6 +37,11 @@ open class WhalesharkApp : Application() {
 
     internal open fun createMachines(prompts: PromptQueue) = Machines(this, prompts)
 
+    internal open fun createSessions(
+        connection: MachineConnection,
+        project: MutableStateFlow<String?>,
+    ) = MachineSessions(ConnectionLink(connection), connection.entry.name, scope, project)
+
     override fun onCreate() {
         super.onCreate()
         val prompts = PromptQueue()
@@ -46,6 +52,7 @@ open class WhalesharkApp : Application() {
                 machines,
                 scope,
                 { noBackupFilesDir },
+                ::createSessions,
             ) {
                 Build.VERSION.SDK_INT < 37 ||
                     checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) ==
@@ -61,7 +68,12 @@ open class WhalesharkApp : Application() {
     }
 }
 
-internal data class Machine(val entry: MachineEntry, val connection: MachineConnection?)
+internal data class Machine(
+    val entry: MachineEntry,
+    val connection: MachineConnection?,
+    val project: MutableStateFlow<String?>,
+    val sessions: MachineSessions?,
+)
 
 internal sealed interface AddState {
     data object Idle : AddState
@@ -78,6 +90,7 @@ internal class Shell(
     private val engine: Machines,
     private val scope: CoroutineScope,
     folder: () -> File,
+    private val createSessions: (MachineConnection, MutableStateFlow<String?>) -> MachineSessions,
     private val allowed: () -> Boolean,
 ) {
     private val connections
@@ -114,9 +127,19 @@ internal class Shell(
     private fun publish(all: List<MachineEntry>) {
         val permission = allowed()
         connections.update(all.mapNotNull { it.reachable(Build.VERSION.SDK_INT, permission) })
+        val previous = machines.value.orEmpty().associateBy { it.entry.id }
+        for ((id, machine) in previous) {
+            if (machine.connection !== connections.get(id)) machine.sessions?.cancel()
+        }
         machines.value =
-            all.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name }).map {
-                Machine(it, connections.get(it.id))
+            all.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name }).map { entry ->
+                val old = previous[entry.id]
+                val connection = connections.get(entry.id)
+                val project = old?.project ?: MutableStateFlow<String?>(null)
+                val sessions =
+                    if (connection === old?.connection) old?.sessions
+                    else connection?.let { createSessions(it, project) }
+                Machine(entry, connection, project, sessions)
             }
     }
 
