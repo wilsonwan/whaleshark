@@ -21,16 +21,22 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
       { ...location, branch: await forges.branch(location) },
       request,
     );
-    const account = await forge.account(request, refresh);
-    if (account.state !== "signed-in")
-      throw new MethodError(
-        account.state === "unavailable" ? errorCode.forgeUnavailable : errorCode.forgeSignedOut,
-        account.message,
-      );
     const { host, owner, name } = repo;
     const repository = { forge: forge.id, owner, name };
-    const read = <T>(params: readonly unknown[], load: () => Promise<T>) =>
-      forge.cache.read(repo, account.login, params, refresh, load);
+    async function read<T extends object>(params: readonly unknown[], load: () => Promise<T>) {
+      let force = refresh;
+      for (;;) {
+        const account = await forge.account(request, force);
+        if (account.state !== "signed-in")
+          throw new MethodError(
+            account.state === "unavailable" ? errorCode.forgeUnavailable : errorCode.forgeSignedOut,
+            account.message,
+          );
+        const value = await forge.cache.read(repo, account.login, params, force, load);
+        if (value !== undefined) return value;
+        force = false;
+      }
+    }
     const withSessions = <T extends UnlinkedPull>(pull: T) => ({
       ...pull,
       sessions: links

@@ -15,13 +15,14 @@ import {
   threads,
 } from "./forge-read-test-support.ts";
 import { token } from "./forge-test-support.ts";
-import { none, prepare, sha } from "./pull-request-test-support.ts";
+import { input, none, open, prepare, pull as existing, sha } from "./pull-request-test-support.ts";
 import {
   addProject,
   connect,
   dataDir,
   refusal,
   start,
+  startSession,
   stop,
   useSessionServers,
 } from "./test-session-server.ts";
@@ -123,6 +124,57 @@ test("a worktree and a project share all seven browser reads and get today's lin
     if (file.isFile())
       expect(readFileSync(join(file.parentPath, file.name)).includes(token)).toBe(false);
   }
+});
+
+test.each(["signed-out", "signed-in"])(
+  "a held list follows the account refreshed by another client (%s)",
+  async (state) => {
+    const { gh, env } = prepare();
+    gh.answer(
+      {},
+      {
+        user: [account, state === "signed-out" ? { code: 4 } : { json: { login: "brook" } }],
+        Search: [{ ...search([issue]), wait: "file" }, search([])],
+      },
+    );
+    await start("sessions", env);
+    const peer = await connect();
+    const second = await connect();
+    const target = { project: await addProject(peer) };
+    const pending = peer.client.call("forge.issues", { target });
+    await gh.waitFor(2);
+    const result = await second.client.call("forge.account", { forge: "github", refresh: true });
+    expect(result.state).toBe(state);
+    gh.release();
+    if (state === "signed-out") {
+      expect(await refusal(pending)).toMatchObject({ code: "forge_signed_out" });
+      expect(gh.api()).toHaveLength(3);
+    } else {
+      expect((await pending).items).toEqual([]);
+      expect(gh.api()).toHaveLength(4);
+    }
+  },
+);
+
+test("publishing to an existing pull request refreshes the cached head alongside its session", async () => {
+  const { gh, env, answers, run } = prepare();
+  const head = run("rev-parse", "HEAD");
+  const updated = { ...existing, head: { ...existing.head, sha: head } };
+  gh.answer(none, {
+    ...answers,
+    Search: [search([pull]), search([{ ...pull, headRefOid: head }])],
+    [open()]: { json: [updated] },
+  });
+  await start("sessions", env);
+  const peer = await connect();
+  const session = await startSession(peer);
+  const list = () => peer.client.call("forge.pullRequests", { target: { session } });
+  expect((await list()).items[0]!.headCommit).toBe(sha);
+  expect(await peer.client.call("pullRequests.publish", { session, ...input })).toMatchObject({
+    created: false,
+    pullRequest: { headCommit: head },
+  });
+  expect((await list()).items[0]).toMatchObject({ headCommit: head, sessions: [session] });
 });
 
 test("every read rejects another host before requesting an account", async () => {

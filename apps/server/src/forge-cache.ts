@@ -46,17 +46,19 @@ export class ForgeCache {
     }
   }
 
+  /** Returns undefined to all callers when a pending read is invalidated. */
   async read<T>(
     repo: ForgeRepository,
     login: string,
     params: readonly unknown[],
     refresh: boolean,
     load: () => Promise<T>,
-  ): Promise<T> {
+  ): Promise<T | undefined> {
+    if (this.#login !== login) return;
     const repository = repositoryKey(repo);
     const key = JSON.stringify([repository, login, ...params]);
     const pending = this.#pending.get(key);
-    if (pending) return pending.result as Promise<T>;
+    if (pending) return pending.result as Promise<T | undefined>;
     const entry = this.#values.get(key);
     if (!refresh && entry && entry.expires > this.#clock.now()) {
       this.#values.delete(key);
@@ -64,11 +66,9 @@ export class ForgeCache {
       return entry.value as T;
     }
     this.#remove(key);
-    const result = load();
-    this.#pending.set(key, { repository, result });
-    try {
-      const value = await result;
-      if (this.#login === login && this.#pending.get(key)?.result === result) {
+    const result = load()
+      .then((value) => {
+        if (this.#pending.get(key)?.result !== result) return;
         const [method] = params;
         const ttl =
           method === "forge.choices"
@@ -81,11 +81,13 @@ export class ForgeCache {
         this.#bytes += bytes;
         while (this.#values.size > 200 || this.#bytes > 32 * 1024 * 1024)
           this.#remove(this.#values.keys().next().value!);
-      }
-      return value;
-    } finally {
-      if (this.#pending.get(key)?.result === result) this.#pending.delete(key);
-    }
+        return value;
+      })
+      .finally(() => {
+        if (this.#pending.get(key)?.result === result) this.#pending.delete(key);
+      });
+    this.#pending.set(key, { repository, result });
+    return result;
   }
 }
 

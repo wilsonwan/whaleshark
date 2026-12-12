@@ -68,8 +68,36 @@ function fixture() {
     runGit: gitRunner({ clock, environment: async () => env }),
     targets: new GitTargets({ db, projects: { get: () => ({ path: folder }) } }),
   });
-  return { db, forges, env, read: forgeReads(forges, db), listIssues };
+  return { db, forges, env, cache, read: forgeReads(forges, db), listIssues };
 }
+
+test("callers sharing an invalidated page get the same fresh read", async () => {
+  const { db, cache, read, listIssues } = fixture();
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const reads = vi.spyOn(cache, "read");
+  listIssues.mockImplementationOnce(async () => {
+    await held;
+    return { items: [], next: null, total: 0, unreadable: 0 };
+  });
+  try {
+    const list = () => read["forge.issues"]({ target, limit: 1 });
+    const pending = Promise.all([list(), list()]);
+    await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(2), { timeout: 10000 });
+    expect(listIssues).toHaveBeenCalledTimes(1);
+    cache.invalidate();
+    release();
+    const [first, second] = await pending;
+    expect(first.items).toHaveLength(1);
+    expect(second).toEqual(first);
+    expect(listIssues).toHaveBeenCalledTimes(2);
+  } finally {
+    release();
+    db.close();
+  }
+});
 
 test("a forge without gh serves every method, caps searches at 1,000 and keeps paging comments", async () => {
   const { db, read, listIssues } = fixture();

@@ -59,6 +59,14 @@ test.each([
   },
 );
 
+test("a read with the previous login never starts", async () => {
+  const cache = new ForgeCache(new TestClock());
+  cache.signedInAs("bay");
+  const load = vi.fn(async () => "old");
+  expect(await cache.read(repository, login, ["forge.issues"], false, load)).toBeUndefined();
+  expect(load).not.toHaveBeenCalled();
+});
+
 test.each(["switch", "sign-out", "create", "authentication failure"])(
   "%s clears completed and pending results, even when the account returns",
   async (reason) => {
@@ -75,7 +83,7 @@ test.each(["switch", "sign-out", "create", "authentication failure"])(
       cache.read(repo, login, ["forge.issue", n], false, async () => value);
     await read(1, "old");
     await read(1, "other", other);
-    const pending = read(2, late);
+    const pending = Promise.all([read(2, late), read(2, late)]);
     if (reason === "create") {
       gh.answer(none, { [pulls]: { json: pull } });
       await gh.forge.createPullRequest(
@@ -98,7 +106,7 @@ test.each(["switch", "sign-out", "create", "authentication failure"])(
     expect(await read(1, "new", other)).toBe(reason === "create" ? "other" : "new");
     expect(await read(2, "new")).toBe("new");
     finish("late");
-    expect(await pending).toBe("late");
+    expect(await pending).toEqual([undefined, undefined]);
     expect(await read(2, "again")).toBe("new");
   },
 );
