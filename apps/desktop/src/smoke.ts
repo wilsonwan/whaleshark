@@ -42,8 +42,12 @@ export function installSmokeChecks(
   });
   ipcMain.on("smoke-passed", (event, badge: unknown) => {
     if (!own(event)) return;
-    if (badge === label) pass();
-    else fail("Wrong instance badge");
+    if (badge !== label) return fail("Wrong instance badge");
+    void window.webContents.executeJavaScript("window.whaleshark.notifications.supported()").then(
+      (answer: unknown) =>
+        typeof answer === "boolean" ? pass() : fail("No notification support answer"),
+      () => fail("Could not check the notifications interface"),
+    );
   });
   const contents = window.webContents;
   contents.once("dom-ready", () => contents.focus());

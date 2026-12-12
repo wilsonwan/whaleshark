@@ -1,0 +1,41 @@
+import { useEffect, useState } from "react";
+import { currentView, getHistory } from "../history/history";
+import { updateLayout, withSidebar } from "../layout/layout";
+import type { MachinesStore } from "../machines/store";
+import { useSource } from "../sessions/data";
+import type { DesktopNotifications } from "./desktop";
+import { watchNotifications } from "./watch";
+
+export function Notifications({
+  desktop,
+  machines,
+}: {
+  desktop: DesktopNotifications;
+  machines: MachinesStore | null;
+}) {
+  const source = useSource();
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    function openKey() {
+      const view = currentView(getHistory());
+      const status = source.getConnection();
+      if (view.kind === "session" && status.source === "server")
+        return status.state.machine + "/" + view.id;
+    }
+    return watchNotifications(desktop, [source], machines, openKey, () => {
+      updateLayout((state, window) => withSidebar({ ...state, drawer: null }, true, window));
+      setMissing(true);
+    });
+  }, [desktop, source, machines]);
+  return missing ? (
+    <div
+      role="alert"
+      className="fixed bottom-3 left-3 z-50 rounded-lg border border-line bg-surface-2 p-3 text-primary"
+    >
+      This session no longer exists.
+      <button type="button" className="ml-2 underline" onClick={() => setMissing(false)}>
+        Dismiss
+      </button>
+    </div>
+  ) : null;
+}
