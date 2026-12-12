@@ -1,4 +1,14 @@
 import {
+  judgeReply,
+  judgeSteer,
+  judgeStop,
+  judgeCompact,
+  judgeStart,
+  judgeReceipt,
+  judgeMeter,
+  selectModels,
+} from "./codex-conversation-check.ts";
+import {
   chmodSync,
   existsSync,
   mkdirSync,
@@ -581,6 +591,25 @@ describe("tallyCodexDropped", () => {
     note("s1", "turn/completed", { threadId: thread, turn: { id: turn, status: "completed" } }),
   ];
 
+  test("does not count a manual compaction or a skills refresh as dropped", () => {
+    const tally = tallyCodexDropped([
+      ...opened("s1", 2, "thread/start"),
+      sent("s1", 3, "thread/compact/start"),
+      answer("s1", 3, {}),
+      note("s1", "turn/started", { threadId: thread, turn: { id: turn, status: "inProgress" } }),
+      itemNote("item/started", { type: "contextCompaction", id: "c" }),
+      itemNote("item/completed", { type: "contextCompaction", id: "c" }),
+      note("s1", "thread/tokenUsage/updated", {
+        threadId: thread,
+        turnId: turn,
+        tokenUsage: { last: { totalTokens: 10 }, modelContextWindow: 100 },
+      }),
+      note("s1", "turn/completed", { threadId: thread, turn: { id: turn, status: "completed" } }),
+      note("s1", "skills/changed", {}),
+    ]);
+    expect([...tally.droppedMethods]).toEqual([]);
+  });
+
   test("counts the notification methods and the item types that made the adapter report nothing", () => {
     const tally = tallyCodexDropped(entries);
     expect([...tally.droppedMethods]).toEqual([
@@ -824,6 +853,10 @@ if (args[0] === "--version") {
   const handle = (request) => {
     const { id, method, params } = request;
     if (method === "initialize") send({ id, result: { userAgent: "scripted" } });
+    else if (method === "model/list") send({id,result:{data:[{model:"gpt-fake",isDefault:true,defaultReasoningEffort:"low"}],nextCursor:null}});
+    else if (method === "skills/list") send({id,result:{data:[{cwd:process.cwd(),skills:[]}]}});
+    else if (method === "thread/unsubscribe") send({id,result:{status:"unsubscribed"}});
+    else if (method === "thread/start" && params.ephemeral) opened(id,"temporary");
     else if (method === "thread/start") {
       const state = readState();
       const thread = crypto.randomUUID();
@@ -1131,4 +1164,112 @@ describe("a whole run against a scripted codex", () => {
     expect(lines.some((one) => one.startsWith("The check could not run:"))).toBe(true);
     expect(readdirSync(run.base)).toEqual([]);
   }, 300_000);
+});
+
+describe("the conversation selection", () => {
+  const wire = (message: Record<string, unknown>, fromAdapter = false): CodexLogEntry => ({
+    message,
+    fromAdapter,
+    session: "s",
+  });
+  const scope = { threadId: "a", turnId: "t" };
+  test("checks the model, level and single turn on the wire", () => {
+    const model = {
+      id: "mini",
+      default: true,
+      name: "mini",
+      description: null,
+      defaultThinkingLevel: null,
+      thinkingLevels: [{ id: "low", name: "Low" }],
+    };
+    const [first, second] = selectModels([{ ...model, id: "other" }, model]);
+    const both = {
+      ...model,
+      thinkingLevels: [...model.thinkingLevels, { id: "high", name: "High" }],
+    };
+    expect(selectModels([both, { ...both, id: "other" }])[1].thinkingLevel).toBe("high");
+    expect(first.model).toBe("mini");
+    expect(second.model).toBe("other");
+    expect(() => selectModels([])).toThrow();
+    const log = [
+      wire(
+        { id: 1, method: "turn/start", params: { ...scope, model: "mini", effort: "low" } },
+        true,
+      ),
+      wire({ id: 1, result: { turn: { id: "t" } } }),
+    ];
+    expect(judgeStart(log, first)).toEqual({ thread: "a", turn: "t" });
+    expect(() => judgeStart(log, second)).toThrow();
+    expect(() => judgeStart(log, { ...first, thinkingLevel: "high" })).toThrow();
+    expect(() => judgeStart([...log, ...log], first)).toThrow();
+  });
+  test("matches the steer receipt and the final meter to the turn", () => {
+    const log = [
+      wire({ id: 1, method: "turn/steer", params: { clientUserMessageId: "key" } }, true),
+      wire({ id: 1, result: { turnId: "t" } }),
+      wire({
+        method: "item/started",
+        params: { ...scope, item: { type: "userMessage", clientId: "key" } },
+      }),
+      wire({
+        method: "thread/tokenUsage/updated",
+        params: { ...scope, tokenUsage: { last: { totalTokens: 30 }, modelContextWindow: 60 } },
+      }),
+    ];
+    expect(judgeReceipt(log, "a", "t", true)).toBe("item/started");
+    expect(() => judgeReceipt(log, "b", "t", true)).toThrow();
+    expect(() => judgeReceipt(log, "a", "t", false)).toThrow();
+    expect(judgeMeter(log, "a", "t", { used: 30, limit: 60 })).toContain("30/60");
+    expect(() => judgeMeter(log, "a", "t", null)).toThrow();
+  });
+  test("requires the steer between commands, the marker and files, and no replay", () => {
+    const list = [
+      user("start"),
+      command(0),
+      user("extra"),
+      command(0),
+      item({
+        kind: "agent",
+        model: "mini",
+        author: "Codex",
+        streaming: false,
+        text: "red marker word",
+      }),
+    ];
+    judgeSteer(list, "extra");
+    expect(() => judgeSteer(list.slice(0, 3), "extra")).toThrow();
+    judgeReply(list, "done", ["marker", "red", "word"], "absent", "mini");
+    const final = item({
+      kind: "agent",
+      model: "mini",
+      author: "Codex",
+      streaming: false,
+      text: "done",
+    });
+    expect(() => judgeReply([...list, final], "done", ["marker"], "absent", "mini")).toThrow();
+    expect(() => judgeReply(list, "done", ["mark"], "absent", "mini")).toThrow();
+    expect(() => judgeReply(list, "done", ["missing"], "absent", "mini")).toThrow();
+    expect(() => judgeReply(list, "done", [], "marker", "mini")).toThrow();
+    expect(() => judgeReply(list, "done", [], "absent", "wrong")).toThrow();
+  });
+  test("requires one untaken follow-up and one completed manual item", () => {
+    const entry = { id: "q", text: "extra", kind: "follow-up", at: 0 };
+    const end = item({ kind: "turn-end", outcome: "stopped" });
+    expect(judgeStop([end], "stopped", [entry], "extra")).toBe("q");
+    expect(() => judgeStop([end], "stopped", [], "extra")).toThrow();
+    expect(() =>
+      judgeStop([item({ kind: "turn-end", outcome: "failed" })], "stopped", [entry], "extra"),
+    ).toThrow();
+    expect(() => judgeStop([user("extra"), end], "stopped", [entry], "extra")).toThrow();
+    const compact = item({
+      kind: "compaction",
+      trigger: "manual",
+      status: "done",
+      tokensBefore: 30,
+      tokensAfter: 20,
+    });
+    expect(judgeCompact([compact], "done")).toEqual([30, 20]);
+    expect(() => judgeCompact([compact, compact], "done")).toThrow();
+    expect(() => judgeCompact([compact], "error")).toThrow();
+  });
 });

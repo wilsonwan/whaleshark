@@ -91,6 +91,7 @@ import {
   tooManySecretsText,
 } from "./tools/ask-for-secret.ts";
 import type { ToolOutcome, ToolSessions } from "./tools/catalogue.ts";
+import { UsageHistory, type UsageTurn } from "./usage/history.ts";
 import { cancelledText, needsTurnText, stoppingText, turnStoppedText } from "./tools/calls.ts";
 import { releasing } from "./tools/releasing.ts";
 import { WorktreePresence, worktreeMissing, worktreeRemoved } from "./worktree-presence.ts";
@@ -286,6 +287,8 @@ interface Live {
   /** Counts the adapter sessions opened: what an earlier one reports is ignored. */
   generation: number;
   turn?: Turn;
+  usageTurn?: UsageTurn;
+  pendingResult?: UsageTurn;
   /** The events dropped in the running turn, or since the last turn ended. */
   drops: number;
   referenceReported: boolean;
@@ -316,6 +319,7 @@ const itemEvents: ReadonlySet<AdapterEvent["type"]> = new Set([
  */
 export class Sessions implements ToolSessions {
   readonly pages: Pages;
+  readonly usage: UsageHistory;
   #options: SessionsOptions;
   #store: SessionStore;
   #clock: SessionClock;
@@ -341,6 +345,7 @@ export class Sessions implements ToolSessions {
     this.#options = options;
     this.#store = new SessionStore(options.db);
     this.#clock = options.clock ?? systemSessionClock;
+    this.usage = new UsageHistory(options.db, this.#clock, options.fail);
     this.pages = new Pages({
       ...options.pages,
       store: this.#store,
@@ -375,6 +380,7 @@ export class Sessions implements ToolSessions {
       const compactions: string[] = [];
       let returned: string[] = [];
       inTransaction(this.#options.db, () => {
+        this.usage.settle(record.id, now);
         let seq = record.seq;
         for (const item of this.#store.openItems(record.id)) {
           const closedItem = closeStored(item, ++seq);
@@ -941,6 +947,9 @@ export class Sessions implements ToolSessions {
    * runs closes when the turn ends. The next message resumes the conversation.
    */
   trustChanged(projectId: string): void {
+    this.#commands.clearWhere(
+      (id) => (this.#find(id)?.record ?? this.#store.session(id))?.project === projectId,
+    );
     for (const live of this.#sessions.values()) {
       if (live.record.project !== projectId) continue;
       if (live.adapter === undefined && live.opening === undefined) continue;
@@ -1323,6 +1332,7 @@ export class Sessions implements ToolSessions {
         const opening = adapter
           .open({
             sessionId: id,
+            usageSoFar: this.usage.soFar(id),
             folder: live.record.worktree?.sessionFolder ?? project.path,
             mode: live.record.mode,
             model: live.record.model,
@@ -1425,6 +1435,7 @@ export class Sessions implements ToolSessions {
       }
       case "turn-ended": {
         if (!turn) return this.#drop(live, "a turn end while no turn runs");
+        if (event.usagePending) live.pendingResult = live.usageTurn;
         if (turn.stop) return this.#settle(live, { kind: "stopped" });
         if (event.outcome === "failed") {
           const error =
@@ -1443,9 +1454,20 @@ export class Sessions implements ToolSessions {
         return this.#withdraw(live, event.key);
       case "message-taken":
         return this.#taken(live, event.key);
+      case "usage": {
+        const usageTurn = event.late ? (live.pendingResult ?? live.usageTurn) : live.usageTurn;
+        if (!usageTurn) return this.#drop(live, "usage before the first turn");
+        if (event.late && !event.more) live.pendingResult = undefined;
+        const model =
+          typeof event.model === "string" ? live.secrets.scrub(event.model) : event.model;
+        const reason = this.usage.record(live.record, usageTurn, { ...event, model });
+        if (reason) this.#drop(live, reason);
+        return;
+      }
       case "context":
         return this.#reportContext(live, event.used, event.limit);
       case "commands": {
+        if (live.closeAfterTurn) return;
         if (!this.adapter(live.record.agent).capabilities.commands) {
           return this.#drop(live, "a list of commands from an agent that lists none");
         }
@@ -1851,6 +1873,18 @@ export class Sessions implements ToolSessions {
         this.#writeClosed(live, request, { outcome: "cancelled" }, now);
       }
       ended = live.timeline.settle(now, turnEnd);
+      const used = this.usage.settle(live.record.id, now);
+      if (used && live.usageTurn && live.timeline.seq < live.usageTurn.seq) {
+        const content = {
+          kind: "compaction",
+          trigger: "manual",
+          status: "done",
+          tokensBefore: null,
+          tokensAfter: null,
+        } as const;
+        live.timeline.addNow(randomUUID(), content, now);
+        ended.push(content);
+      }
       next.seq = live.timeline.seq;
       next.unread = afterActivity(next.unread, next.seq);
       next.snoozedUntil = null;
@@ -1862,6 +1896,7 @@ export class Sessions implements ToolSessions {
       this.#clock.clearTimeout(context.timer);
       live.unwrittenContext = undefined;
     }
+    if (live.usageTurn) live.usageTurn.at = now;
     live.turn = undefined;
     this.#options.attachments.release(turn);
     if (turn.stop) this.#clock.clearTimeout(turn.stop.timer);
@@ -1894,6 +1929,7 @@ export class Sessions implements ToolSessions {
     entry?: string,
   ): void {
     const now = this.#clock.now();
+    const firstSeq = live.timeline.seq + 1;
     const next: SessionRecord = { ...live.record, ...from, state: "working" };
     this.#cancelIdle(live);
     live.timeline.commit(() => {
@@ -1911,6 +1947,7 @@ export class Sessions implements ToolSessions {
     const turn: Turn = { requests: new Map(), requestKeys: new Set() };
     if (input.kind === "message") this.#options.attachments.hold(turn, ids(input.attachments));
     live.turn = turn;
+    live.usageTurn = { seq: firstSeq, at: null };
     this.#put(live);
     queueMicrotask(() => {
       this.#begin(live, turn, adapter, input).catch(this.#escalate);

@@ -1536,3 +1536,18 @@ A client therefore holds the `directory.changed` events that arrive while a `dir
 - An event whose `seq` is not above the held `seq` is already in what the client holds. It is dropped.
 - An event whose `previous` is the held `seq` follows on. It is applied, and the client then holds its `seq`.
 - Any other event, or an event of another epoch, means something was missed. The client subscribes again with its cursor.
+
+### Usage reports
+
+`usage.report` includes turns that ended at or after `since` and before `until`,
+in milliseconds. The range can span up to 400 days. Filter by `project` or
+`agent` and group `by` `model`, `project` or `session`. Pass `next` as `offset`
+for another page. Totals cover the whole range and count a turn once across models.
+
+Costs are millionths of a US dollar. Integer amounts larger than the largest
+safe JSON integer use decimal strings. `reportedCostMicros` comes from agents.
+`estimatedCostMicros` uses the current prices and rounds once per agent and model
+within each group. `unpricedTokens` counts tokens with neither a reported cost
+nor a price. A group with more than one source, including unpriced usage, has
+`priced` set to `mixed`. The optional `priceOverrides` setting holds up to 200
+distinct prices. Missing or empty overrides use the shipped table.

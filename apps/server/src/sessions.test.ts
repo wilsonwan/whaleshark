@@ -39,6 +39,7 @@ import { AgentModels } from "./agent-models.ts";
 import { AgentModes } from "./agent-modes.ts";
 import type { AttachmentsOptions } from "./attachments/attachments.ts";
 import { AttachmentStore } from "./attachments/store.ts";
+import { ClaudeCodeMapping } from "./claude-code-mapping.ts";
 import { Directory, maxCatchUpSessions } from "./directory.ts";
 import { MethodError } from "./method-error.ts";
 import { maxProjects, Projects } from "./projects.ts";
@@ -4993,6 +4994,38 @@ describe("slash commands", () => {
     expect(sessions.commands({ session: id })).toEqual({ commands: [], known: false });
   });
 
+  test.each(["running", "idle", "exited", "archived"])(
+    "a trust change clears commands until a new adapter reports (%s)",
+    async (state) => {
+      const { sessions, projects, running, report, last } = setup({
+        capabilities: { commands: true, steer: true },
+      });
+      const session = await running();
+      report(list("example"));
+      if (state !== "running") report({ type: "turn-ended", outcome: "done" });
+      if (state === "exited") report({ type: "exited", code: 0, signal: null });
+      if (state === "archived") await sessions.archive({ session, archived: true });
+      projects.setTrust(projectId, "untrusted");
+      sessions.trustChanged(projectId);
+      expect(sessions.commands({ session }).commands).toEqual([]);
+      if (state === "archived") await sessions.archive({ session, archived: false });
+      last().options.report(list("old"));
+      expect(sessions.commands({ session }).commands).toEqual([]);
+      if (state === "running") {
+        sessions.send({ session, text: "/example", delivery: "steer" });
+        expect(last().steers[0]?.text).toBe("/example");
+        report({ type: "message-taken", key: last().steers[0]!.key });
+        report({ type: "turn-ended", outcome: "done" });
+      }
+      sessions.send({ session, text: "again" });
+      await tick();
+      expect(last().options.trusted).toBe(false);
+      expect(sessions.commands({ session }).commands).toEqual([]);
+      report(list("new"));
+      expect(sessions.commands({ session }).commands).toEqual([command("new")]);
+    },
+  );
+
   test("a list reported while a turn runs is returned, and each report replaces the one before", async () => {
     const { running, report, sessions } = setup(withCommands);
     const id = await running();
@@ -5076,5 +5109,195 @@ describe("slash commands", () => {
     expect(dropped(id)).toEqual([
       `Dropped an event of session ${id}: a list of commands that is not an array`,
     ]);
+  });
+});
+
+describe("usage recorded in the session's event order", () => {
+  const event = {
+    type: "usage",
+    model: "large",
+    input: 3,
+    output: 4,
+    cacheRead: 1,
+    cacheWrite: 2,
+    reasoning: 2,
+    cost: 7,
+  } as const;
+  test("events add up before settlement, and late events keep the last turn's time", async () => {
+    const { running, report, db, clock, sessions, items, dropped } = setup();
+    const session = await running();
+    const rows = () => db.prepare("SELECT * FROM usage ORDER BY id").all();
+    report(event);
+    report(event);
+    expect(rows()).toMatchObject([
+      {
+        session_id: session,
+        project_id: projectId,
+        agent: "test",
+        turn_seq: 1,
+        at: null,
+        model: "large",
+        input: 6,
+        output: 8,
+        cache_read: 2,
+        cache_write: 4,
+        reasoning: 4,
+        cost_micros: 14,
+      },
+    ]);
+    clock.advance(50);
+    report({ type: "turn-ended", outcome: "done" });
+    const at = clock.now();
+    clock.advance(50);
+    report({ ...event, model: "small", cost: null, reasoning: null });
+    expect(rows()).toMatchObject([
+      { at },
+      { at, turn_seq: 1, model: "small", cost_micros: null, reasoning: null },
+    ]);
+    sessions.compact({ session });
+    await tick();
+    report({ type: "item-added", key: "c", content: message("Compacted", false) });
+    report({ ...event, model: "a".repeat(101) });
+    report({ ...event, input: -1 });
+    report({ ...event, cost: 1_000_000_000_001 });
+    report({ type: "turn-ended", outcome: "done" });
+    expect(rows()[2]).toMatchObject({
+      model: "a".repeat(100),
+      turn_seq: items(session)[1]?.seq,
+      at: clock.now(),
+    });
+    expect(dropped(session)).toHaveLength(2);
+  });
+
+  function usageMapping(report: (event: AdapterEvent) => void, refusal?: string) {
+    return new ClaudeCodeMapping({
+      report,
+      init: () => refusal,
+      drop: () => {},
+      startupFailed: () => {},
+      consumed: () => {},
+      commands: () => {},
+      compactionStarting: () => {},
+      compactionEnded: () => {},
+    });
+  }
+
+  test("a late result for a refused mode keeps its own sequence and settlement time", async () => {
+    const { running, sessions, db, report, clock } = setup();
+    const session = await running();
+    const mapping = usageMapping(report, "refused");
+    const at = clock.now();
+    mapping.message({ type: "system", subtype: "init", claude_code_version: "1" });
+    clock.advance(50);
+    sessions.send({ session, text: "next" });
+    await tick();
+    for (const n of [2, 5])
+      mapping.message({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        total_cost_usd: n,
+        modelUsage: {
+          m: {
+            inputTokens: n,
+            outputTokens: n,
+            cacheReadInputTokens: 0,
+            cacheCreationInputTokens: 0,
+          },
+        },
+      });
+    expect(db.prepare("SELECT turn_seq,at,input FROM usage ORDER BY id").all()).toEqual([
+      { turn_seq: 1, at, input: 2 },
+      { turn_seq: 3, at: clock.now(), input: 3 },
+    ]);
+  });
+
+  test("a successful compact with usage and no item keeps a sequence of its own", async () => {
+    const { running, sessions, db, report, clock } = setup();
+    const session = await running();
+    report({ type: "turn-ended", outcome: "done" });
+    sessions.compact({ session });
+    await tick();
+    const at = clock.now();
+    report(event);
+    report({ type: "turn-ended", outcome: "done" });
+    clock.advance(50);
+    sessions.send({ session, text: "next" });
+    await tick();
+    report(event);
+    report({ type: "turn-ended", outcome: "done" });
+    expect(db.prepare("SELECT turn_seq,at,input FROM usage ORDER BY id").all()).toEqual([
+      { turn_seq: 2, at, input: 3 },
+      { turn_seq: 3, at: clock.now(), input: 3 },
+    ]);
+  });
+
+  test("failure to settle rolls the timestamp back with the state", async () => {
+    const { running, report, db, failed } = setup();
+    await running();
+    report(event);
+    db.exec(`CREATE TRIGGER refuse_settle BEFORE UPDATE OF state ON sessions WHEN NEW.state = 'done' BEGIN
+      SELECT RAISE(ABORT,'missing stamp') WHERE EXISTS (SELECT 1 FROM usage WHERE at IS NULL);
+      SELECT RAISE(ABORT,'cannot settle');
+    END`);
+    report({ type: "turn-ended", outcome: "done" });
+    expect(String(failed[0])).toContain("cannot settle");
+    expect(db.prepare("SELECT at FROM usage").get()).toEqual({ at: null });
+  });
+
+  test("all 32 model names survive until a 33rd arrives", async () => {
+    const { running, report, db } = setup();
+    await running();
+    for (let i = 0; i < 32; i++) report({ ...event, model: String(i) });
+    expect(db.prepare("SELECT count(model) AS n FROM usage").get()).toEqual({ n: 32 });
+    report({ ...event, model: "32" });
+    expect(db.prepare("SELECT count(model) AS n, count(*) AS total FROM usage").get()).toEqual({
+      n: 31,
+      total: 32,
+    });
+  });
+
+  test("a failed totals write rolls back every model in the result", async () => {
+    const { running, report, db, failed, sessions } = setup();
+    const id = await running();
+    const previous = { cost: "0.000007", models: [] };
+    report({ ...event, model: null, totals: previous });
+    db.exec(`CREATE TEMP TRIGGER refuse_totals BEFORE UPDATE OF usage_so_far ON sessions BEGIN
+      SELECT RAISE(ABORT,'cannot save totals');
+    END`);
+    report({ ...event, more: true });
+    report({ ...event, model: "small", totals: { cost: "0.000021", models: [] } });
+    expect(String(failed[0])).toContain("cannot save totals");
+    expect(sessions.usage.soFar(id)).toEqual(previous);
+    expect(db.prepare("SELECT model FROM usage").all()).toEqual([{ model: null }]);
+  });
+
+  test("a result without a billable increment still replaces the saved running totals", async () => {
+    const { running, report, db, sessions } = setup();
+    const id = await running();
+    const mapping = usageMapping(report);
+    const message = { type: "result", subtype: "success", is_error: false, modelUsage: {} };
+    mapping.message({ ...message, total_cost_usd: 0.0000031 });
+    sessions.send({ session: id, text: "next" });
+    await tick();
+    mapping.message({ ...message, total_cost_usd: 0.0000032 });
+    expect(sessions.usage.soFar(id)).toEqual({ cost: "0.0000032", models: [] });
+    expect(db.prepare("SELECT cost_micros FROM usage").all()).toEqual([{ cost_micros: 3 }]);
+  });
+
+  test("a crash retains usage but does not invent running totals from the events", async () => {
+    const { running, report, db, clock } = setup();
+    const session = await running();
+    report(event);
+    report({ ...event, model: null });
+    clock.advance(100);
+    const next = setup({ db, clock });
+    expect(db.prepare("SELECT at FROM usage").all()).toEqual([
+      { at: clock.now() },
+      { at: clock.now() },
+    ]);
+    next.sessions.send({ session, text: "go" });
+    await tick();
+    expect(next.opened[0]?.options.usageSoFar).toBeUndefined();
   });
 });
