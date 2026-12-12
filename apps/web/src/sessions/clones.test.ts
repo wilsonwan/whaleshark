@@ -2,9 +2,11 @@ import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { readEvent, readOutcome } from "../desktop/server";
 import { changed, done, input, refused, running } from "../test/clones";
 import { connectedState, fakeServer, onLocal, result } from "../test/server";
-import { checkClone, unknownClone } from "./clones";
+import { project } from "../test/sessions";
+import { checkClone, cloneStore, unknownClone } from "./clones";
 import { createMockSource } from "./mock";
 import { folder, link } from "./mock-folders";
+import { failed, ok, type Outcome } from "./project-actions";
 import { sampleFolderTree } from "./sample-folders";
 import { createServerSource } from "./server-source";
 
@@ -123,9 +125,9 @@ test("one subscription keeps only the newest event during the initial read, inde
   const stop = source.subscribeClones(notify);
   source.subscribeClones(vi.fn());
   source.retryClones();
-  expect(fake.requests.filter((r) => r.method === "clones.subscribe")).toMatchObject([
-    { params: {} },
-  ]);
+  expect(
+    fake.requests.filter((r) => r.method === "clones.subscribe").map((r) => r.params),
+  ).toStrictEqual([{}]);
   const initial = source.getClones();
   changed(fake, [running()]);
   changed(fake, [running(2), done]);
@@ -158,9 +160,9 @@ test("only the snapshot settles a stop, including a failed stop or a successful 
   await source.cancelClone(done.id);
   changed(fake, [running(2), running()]);
   expect(source.getClones().stops.get(done.id)).toBe("waiting");
-  expect(fake.requests.filter((r) => r.method === "clones.cancel")).toMatchObject([
-    { params: { clone: done.id } },
-  ]);
+  expect(
+    fake.requests.filter((r) => r.method === "clones.cancel").map((r) => r.params),
+  ).toStrictEqual([{ clone: done.id }]);
   fake.replyTo("clones.cancel", { outcome: "error", code: "failed", message: "Could not stop" });
   expect((await first).ok).toBe(false);
   expect(source.getClones().stops.get(done.id)).toMatchObject({ message: "Could not stop" });
@@ -190,9 +192,9 @@ test("a drop ends outstanding writes as lost, keeps stale data and rejects old e
     expect((await source.startClone(values)).ok).toBe(false);
   const start = source.startClone({ ...input, url: " " + input.url + " " });
   const cancel = source.cancelClone(done.id);
-  expect(fake.requests.filter((r) => r.method === "projects.clone")).toMatchObject([
-    { params: input },
-  ]);
+  expect(
+    fake.requests.filter((r) => r.method === "projects.clone").map((r) => r.params),
+  ).toStrictEqual([input]);
   fake.setState({ ...onLocal, state: "connecting" });
   expect(await start).toEqual({ ok: false, failure: { message: unknownClone } });
   expect((await cancel).ok).toBe(false);
@@ -223,13 +225,21 @@ test("switching away and back retires pending snapshots even when connection num
   changed(fake, [running(2)]);
   fake.setState(connectedState(1));
   expect(source.getClones().target).not.toBe(first);
-  for (const clones of [[done], [running(2)], []])
-    fake.replyTo("clones.subscribe", result({ clones }));
+  const pending = fake.requests.filter((r) => r.method === "clones.subscribe");
+  expect(pending).toHaveLength(3);
+  pending[2]!.resolve(result({ clones: [] }));
   await settle();
-  expect(source.getClones()).toMatchObject({ current: true, clones: [] });
+  const fresh = source.getClones();
+  expect(fresh).toMatchObject({ current: true, clones: [] });
+  pending[1]!.resolve(result({ clones: [running(2)] }));
+  pending[0]!.resolve(result({ clones: [done] }));
+  await settle();
+  expect(source.getClones()).toBe(fresh);
   fake.setState(connectedState(2));
   source.close();
-  fake.replyTo("clones.subscribe", result({ clones: [done] }, 2));
+  fake.requests
+    .findLast((r) => r.method === "clones.subscribe")!
+    .resolve(result({ clones: [done] }, 2));
   await settle();
   expect(source.getClones()).toMatchObject({ current: false, clones: [] });
 });
@@ -331,4 +341,125 @@ test("a mismatched start reply and a server missing a write never start a second
   expect((await other).ok).toBe(false);
   expect(source.getClones().failure?.code).toBe("unknown_method");
   expect(fake.waiting()).not.toContain("projects.clone");
+});
+
+test("a stop from the old connection cannot settle a new stop or restore a finished job’s error", async () => {
+  const replies: ((result: Outcome<void>) => void)[] = [];
+  const store = cloneStore(() => new Promise((resolve) => replies.push(resolve)));
+  const { actions } = store;
+  store.replace([running()]);
+  const old = actions.cancelClone(done.id);
+  store.reset(false);
+  store.replace([running()]);
+  const current = actions.cancelClone(done.id);
+  replies[0]!(failed("old stop"));
+  await old;
+  expect(actions.getClones().stops.get(done.id)).toBe("waiting");
+  store.replace([done]);
+  const ended = actions.getClones();
+  replies[1]!(failed("late stop"));
+  await current;
+  expect(actions.getClones()).toBe(ended);
+});
+
+test("retiring the store drops listeners even without an unsubscribe", () => {
+  const store = cloneStore(async () => ok(undefined));
+  const listener = vi.fn();
+  store.actions.subscribeClones(listener);
+  store.replace([]);
+  store.close();
+  store.replace([]);
+  expect(listener).toHaveBeenCalledTimes(1);
+});
+
+test("a stop while publishing the sample project leaves exactly one completed job", async () => {
+  const source = createMockSource({ projects: [], sessions: [] });
+  const start = await source.startClone({ ...input, parent: "/" });
+  if (!start.ok) throw new Error("not started");
+  const stop = vi.fn(() => source.cancelClone(start.value));
+  source.subscribe(stop);
+  await vi.runAllTimersAsync();
+  expect(stop).toHaveBeenCalledOnce();
+  const projects = source.getState()!.projects;
+  expect(projects).toHaveLength(1);
+  expect(source.getClones().clones).toMatchObject([
+    { id: start.value, state: "done", project: projects[0]!.id },
+  ]);
+});
+
+test.each(["final name", "ancestor"])(
+  "a staging %s is refused before reserving a sample job",
+  async (kind) => {
+    const reserved = ".whaleshark-clone-" + done.id;
+    const source = createMockSource({
+      projects: [],
+      sessions: [],
+      folders: {
+        home: "/",
+        root: folder({
+          nested: folder({ [reserved]: folder() }),
+          alias: link("/nested/" + reserved),
+        }),
+      },
+    });
+    const destination =
+      kind === "ancestor" ? { parent: "/alias", name: "x" } : { parent: "/", name: reserved };
+    expect(await source.startClone({ ...input, ...destination })).toMatchObject({
+      failure: { code: "not_allowed" },
+    });
+    expect(source.getClones().clones).toEqual([]);
+    expect(
+      (await source.startClone({ ...input, parent: "/", name: ".whaleshark-clone-demo" })).ok,
+    ).toBe(true);
+  },
+);
+
+test.each(["template", "destination"])(
+  "the sample bounds the %s path at 4,095 bytes",
+  async (kind) => {
+    const base = ("/" + "🐋".repeat(60)).repeat(16);
+    const component = kind === "template" ? "x" : "a".repeat(100);
+    const suffix =
+      kind === "template" ? "/.whaleshark-clone-" + done.id + "/template" : "/" + component;
+    const last = "a".repeat(4095 - new TextEncoder().encode(base + "/" + suffix).length);
+    let root = folder({ [last]: folder(), [last + "b"]: folder() });
+    for (const name of base.split("/").slice(1)) root = folder({ [name]: root });
+    const source = createMockSource({ projects: [], sessions: [], folders: { home: "/", root } });
+    const values = { ...input, parent: base + "/" + last, name: component };
+    expect(await source.startClone({ ...values, parent: values.parent + "b" })).toMatchObject({
+      failure: { code: "not_allowed" },
+    });
+    expect(source.getClones().clones).toEqual([]);
+    expect((await source.startClone(values)).ok).toBe(true);
+  },
+);
+
+test("the thousandth project fills the sample directory before another clone can reserve a job", async () => {
+  const source = createMockSource({
+    projects: Array.from({ length: 999 }, (_, i) => project(String(i))),
+    sessions: [],
+  });
+  expect((await source.startClone({ ...input, parent: "/" })).ok).toBe(true);
+  await vi.runAllTimersAsync();
+  const full = source.getClones();
+  expect(full.clones).toMatchObject([{ state: "done" }]);
+  expect(await source.startClone({ ...input, parent: "/", name: "other" })).toMatchObject({
+    failure: { code: "too_many_projects" },
+  });
+  expect(source.getClones()).toBe(full);
+});
+
+test("an old subscription reply cannot overwrite a fresh snapshot on the same machine", async () => {
+  const { fake, source } = await desktop();
+  const first = fake.requests.find((r) => r.method === "clones.subscribe")!;
+  fake.setState({ ...onLocal, state: "connecting" });
+  fake.setState(connectedState(2));
+  const latest = fake.requests.findLast((r) => r.method === "clones.subscribe")!;
+  latest.resolve(result({ clones: [running(2)] }, 2));
+  await settle();
+  const fresh = source.getClones();
+  expect(fresh).toMatchObject({ current: true, clones: [running(2)] });
+  first.resolve(result({ clones: [done] }));
+  await settle();
+  expect(source.getClones()).toBe(fresh);
 });

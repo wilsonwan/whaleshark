@@ -1,19 +1,21 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
+import { Profiler } from "react";
 import { draftFor, uploaded } from "../composer/drafts";
-import { getMemory, newSessionKey, remember } from "../new-session/memory";
+import { getMemory, newSessionKey, remember, resetNewSession } from "../new-session/memory";
 import { unknownClone, type Clone } from "../sessions/clones";
 import { SourceProvider } from "../sessions/data";
 import { createMockSource } from "../sessions/mock";
 import { folder, link } from "../sessions/mock-folders";
 import { createServerSource } from "../sessions/server-source";
 import { ProjectsPage } from "../settings/ProjectsPage";
-import { getOverlays, openAddProject, openSettings } from "../shell/overlays";
+import { closeAddProject, getOverlays, openAddProject, openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
 import { changed, done, input, refused, running } from "../test/clones";
 import { fakeMachines, forgeId, sshSummary } from "../test/machines";
 import { connectedState, fakeServer, onLocal, result, type FakeServer } from "../test/server";
 import { project } from "../test/sessions";
+import { FolderDialog } from "./AddProjectDialog";
 
 const form = () => within(screen.getByRole("dialog", { name: "Add project" }));
 const url = () => form().getByLabelText<HTMLInputElement>("Repository URL");
@@ -35,6 +37,7 @@ const folderListing = {
   entries: [],
   truncated: false,
 };
+const newerEndings = Array.from({ length: 8 }, (_, i) => refused(10 - i));
 const directory = { epoch: "e", seq: 1, reset: true, entities: [] };
 const machineName = "🐋".repeat(64);
 const reveal = (fake: FakeServer) =>
@@ -75,6 +78,7 @@ test("keys and focus keep both tabs' values and submit original text with no sil
   renderApp({ source });
   await act(async () => openAddProject());
   const field = () => form().getByLabelText<HTMLInputElement>("Folder");
+  expect(form().queryByLabelText("Repository URL")).toBeNull();
   change(field(), "/keep");
   shortcut("2");
   expect(document.activeElement).toBe(url());
@@ -239,13 +243,14 @@ test("a second client and a completion before the start reply do not navigate be
   const { fake, source } = await desktop();
   enter(url());
   enter(name());
-  expect(fake.requests.filter((r) => r.method === "projects.clone")).toMatchObject([
-    { params: input },
-  ]);
+  expect(
+    fake.requests.filter((r) => r.method === "projects.clone").map((r) => r.params),
+  ).toStrictEqual([input]);
   await refresh(fake, [running(2), { ...done, parent: "/real" }]);
   await act(async () => started(fake));
   expect(form().getByText("/real/repo")).toBeTruthy();
   expect(form().queryByText("Stop clone")).toBeNull();
+  await refresh(fake, newerEndings);
   await act(async () => reveal(fake));
   expect(getOverlays().settings).toBe("projects");
   expect(source.getState()?.projects[0]).toMatchObject({ trust: "ask", id: "p1" });
@@ -281,19 +286,33 @@ test.each(["empty", "draft", "attachments"])(
   },
 );
 
-test("closing before the reply gives up navigation, and Projects can still stop a job without any projects", async () => {
+test("closing before the reply gives up navigation without stopping the job", async () => {
   const { fake } = await desktop();
   fireEvent.click(checkbox());
   enter(url());
   fireEvent.click(button("Close"));
   await act(async () => started(fake));
+  await refresh(fake, [done]);
+  await act(async () => reveal(fake));
+  expect(getMemory().project).toBeNull();
+  expect(fake.waiting()).not.toContain("clones.cancel");
+});
+
+test("closing a known running clone leaves control with Projects even without any projects", async () => {
+  const { fake } = await desktop();
+  fireEvent.click(checkbox());
+  enter(url());
+  await act(async () => started(fake));
   await refresh(fake, [running()]);
+  expect(button("Stop clone").disabled).toBe(false);
+  fireEvent.click(button("Close"));
   expect(fake.waiting()).not.toContain("clones.cancel");
   await act(async () => openSettings("projects"));
   expect(screen.getByText("No projects")).toBeTruthy();
   const row = within(
     screen.getByRole("region", { name: /Clone into \/home\/u\/repo on This computer/ }),
   );
+  expect(row.getByText("This computer · " + input.url)).toBeTruthy();
   const stop = row.getByRole<HTMLButtonElement>("button", { name: "Stop clone" });
   fireEvent.click(stop);
   expect(stop.disabled).toBe(true);
@@ -335,6 +354,12 @@ test("a stale job resumes by id, then a restart leaves its outcome unknown", asy
   });
   expect(form().getByRole("alert").textContent).toBe(unknownClone);
   expect(form().queryByText("The clone was stopped.")).toBeNull();
+  act(() => fake.setState({ state: "connecting", ...onLocal }));
+  expect(form().getByRole("alert").textContent).toBe(unknownClone);
+  expect(form().queryByText("Starting clone…")).toBeNull();
+  expect(name().disabled).toBe(false);
+  change(name(), "another");
+  expect(form().queryByText(unknownClone)).toBeNull();
 });
 
 test("subscription failure offers Retry and an older machine keeps Existing folder available", async () => {
@@ -369,6 +394,8 @@ test("a cancelled job unlocks edits and failures keep the whole message and requ
   await act(async () => fake.replyTo("projects.clone", result({ clone: failure.id })));
   await refresh(fake, [failure]);
   expect(form().getByText(failure.message)).toBeTruthy();
+  await refresh(fake, newerEndings);
+  expect(form().getByText(failure.message)).toBeTruthy();
   expect(name().disabled).toBe(false);
   fireEvent.click(button("Add existing folder…"));
   expect(form().getByLabelText<HTMLInputElement>("Folder").value).toBe("");
@@ -402,12 +429,15 @@ test("all failure codes show the server's location advice, with review and manua
   ];
   for (const [i, code] of codes.entries()) {
     const message = messages[i % 3]!;
-    await refresh(fake, [{ ...refused(i + 1), code, message }]);
+    await refresh(fake, [{ ...refused(i + 1), parent: "/chosen", code, message }]);
     expect(screen.getByText(message)).toBeTruthy();
   }
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(url().value).toBe(input.url);
   expect(name().value).toBe(input.name);
+  expect(form().getByText("This computer · /chosen/repo")).toBeTruthy();
+  await act(async () => fake.replyTo("folders.list", result(folderListing)));
+  expect(form().getByText("This computer · /chosen/repo")).toBeTruthy();
   expect(fake.waiting()).not.toContain("projects.clone");
   fireEvent.click(button("Cancel"));
   fireEvent.click(screen.getByRole("button", { name: "Add existing folder…" }));
@@ -460,18 +490,24 @@ test("each job updates at most four times a second, with no repeated announcemen
   for (let i = 0; i < 5; i++) {
     for (let j = 0; j < 5; j++) {
       await refresh(fake, [
-        { ...running(), phase: phases[i]!, percent: i * 25, received: 0 },
-        { ...running(2), name: "other", percent: i < 2 ? 0 : i },
+        { ...running(), phase: phases[i]!, percent: i * 20 + (j + 1) * 4, received: 0 },
+        { ...running(2), name: "other", percent: i === 0 ? 0 : i === 4 ? 60 : i * 20 - 4 + j },
       ]);
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(50);
+        await vi.advanceTimersByTimeAsync(j === 4 ? 49 : 50);
       });
     }
+    expect(counts[0]).toBe(i);
+    expect(counts[1]).toBe(i);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(rows[1]?.getAttribute("value")).toBe(String(Math.min(i, 3) * 20));
     expect(statuses[0]?.textContent).toContain(labels[i]);
-    expect(rows[0]?.getAttribute("value")).toBe(String(i * 25));
+    expect(rows[0]?.getAttribute("value")).toBe(String((i + 1) * 20));
     expect(statuses[0]?.textContent).toContain("0 bytes");
     expect(counts[0]).toBe(i + 1);
-    expect(counts[1]).toBe(Math.max(i, 1));
+    expect(counts[1]).toBe(Math.min(i + 1, 4));
   }
   await refresh(fake, [{ ...done, phase: "receiving", received: 23 }]);
   expect(statuses[0]?.textContent).toContain("Done · Receiving objects · 23 bytes");
@@ -514,4 +550,140 @@ test("multi-line pastes cannot turn into silently shortened names or addresses",
   fireEvent.keyDown(url(), { key: "Escape" });
   expect(getOverlays().addProject).toBeNull();
   expect(fake.waiting()).not.toContain("projects.clone");
+});
+
+test("another client's progress before the reservation cannot unlock a new job", async () => {
+  const { fake } = await desktop();
+  enter(url());
+  await refresh(fake, [running(2)]);
+  await act(async () => started(fake));
+  expect(form().queryByText(unknownClone)).toBeNull();
+  expect(url().disabled).toBe(true);
+  shortcut("1");
+  enter(name());
+  expect(fake.waiting()).not.toContain("projects.clone");
+  await refresh(fake, [running(2), running()]);
+  expect(button("Stop clone").disabled).toBe(false);
+  expect(name().disabled).toBe(true);
+  enter(name());
+  expect(fake.waiting()).not.toContain("projects.clone");
+});
+
+test("a synchronous second Enter cannot submit again before the form renders busy", async () => {
+  const { fake, source } = await desktop();
+  const submit = source.startClone.bind(source);
+  const field = url();
+  const start = vi.spyOn(source, "startClone").mockImplementationOnce((values) => {
+    enter(field);
+    return submit(values);
+  });
+  enter(field);
+  expect(start).toHaveBeenCalledOnce();
+  expect(fake.waiting().filter((m) => m === "projects.clone")).toHaveLength(1);
+});
+
+test("a picker drops an old refusal and can choose a fresh listing after reconnecting", async () => {
+  const { fake } = await desktop();
+  fireEvent.click(browse());
+  await act(async () => {
+    fake.setState(connectedState(2));
+    fake.subscribed(2, directory);
+    fake.replyTo("clones.subscribe", result({ clones: [] }, 2));
+    fake.replyTo("folders.list", {
+      outcome: "error",
+      code: "permission_denied",
+      message: "Old refusal",
+    });
+  });
+  expect(picker().queryByText("Old refusal")).toBeNull();
+  expect(picker().getByText(/connection changed/)).toBeTruthy();
+  expect(choose().disabled).toBe(true);
+  fireEvent.click(picker().getByRole("button", { name: "Home" }));
+  await act(async () =>
+    fake.replyTo("folders.list", result({ ...folderListing, path: "/new" }, 2)),
+  );
+  fireEvent.click(choose());
+  expect(form().getByText("This computer · /new/repo")).toBeTruthy();
+});
+
+test("the draft question survives history eviction and Keep preserves the original project", async () => {
+  const { fake } = await desktop();
+  act(() => remember({ project: "original", draft: "mine" }));
+  fireEvent.click(checkbox());
+  enter(name());
+  await act(async () => started(fake));
+  await act(async () => reveal(fake));
+  await refresh(fake, [done]);
+  expect(button("Change project")).toBeTruthy();
+  await refresh(fake, newerEndings);
+  fireEvent.click(button("Keep current project"));
+  expect(getMemory()).toMatchObject({ project: "original", draft: "mine" });
+  expect(getOverlays().settings).toBe("projects");
+  expect(getOverlays().addProject).toBeNull();
+  expect(fake.waiting()).not.toContain("sessions.start");
+});
+
+test.each(["closed", "worktree"])(
+  "the %s folder dialog does not subscribe to clone progress",
+  async (kind) => {
+    const source = createMockSource({ projects: [], sessions: [] });
+    const subscribe = vi.spyOn(source, "subscribeClones");
+    render(
+      <SourceProvider source={source}>
+        <FolderDialog open={kind === "worktree"} worktree={kind === "worktree"} onClose={vi.fn()} />
+      </SourceProvider>,
+    );
+    await act(async () => {});
+    expect(subscribe).not.toHaveBeenCalled();
+  },
+);
+
+test("a form still mounted after its overlay closes cannot take over New session", async () => {
+  resetNewSession();
+  openAddProject();
+  const fake = fakeServer(connectedState(1));
+  const source = createServerSource(fake.server);
+  await act(async () => {});
+  fake.subscribed(1, directory);
+  await act(async () => {});
+  render(
+    <SourceProvider source={source}>
+      <FolderDialog open onClose={vi.fn()} />
+    </SourceProvider>,
+  );
+  await act(async () => fake.replyTo("folders.list", result(folderListing)));
+  shortcut("2");
+  change(url(), input.url);
+  fireEvent.click(checkbox());
+  enter(name());
+  await act(async () => started(fake));
+  await act(async () => reveal(fake));
+  act(() => closeAddProject());
+  expect(getOverlays().addProject).toBeNull();
+  await refresh(fake, [done]);
+  expect(form().getByText(/Done ·/)).toBeTruthy();
+  expect(getMemory().project).toBeNull();
+});
+
+test("the first closing render removes the form even while the popup is leaving", async () => {
+  const source = createMockSource({ projects: [], sessions: [] });
+  const renders: boolean[] = [];
+  const dialog = (open: boolean) => (
+    <SourceProvider source={source}>
+      <Profiler
+        id="folder"
+        onRender={() => renders.push(!!screen.queryByLabelText("Repository URL"))}
+      >
+        <FolderDialog open={open} onClose={vi.fn()} />
+      </Profiler>
+    </SourceProvider>
+  );
+  const view = render(dialog(true));
+  await act(async () => {});
+  shortcut("2");
+  expect(url()).toBeTruthy();
+  renders.length = 0;
+  view.rerender(dialog(false));
+  expect(renders[0]).toBe(false);
+  expect(fireEvent.keyDown(document, { key: "2", ctrlKey: true })).toBe(true);
 });

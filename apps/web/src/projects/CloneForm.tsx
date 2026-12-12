@@ -15,7 +15,7 @@ import { PathText } from "../git/PathText";
 import { hasHiddenCharacters } from "../git/paths";
 import { showView } from "../history/history";
 import { newSessionKey, remember, useMemory } from "../new-session/memory";
-import { checkClone, unknownClone, type CloneInput } from "../sessions/clones";
+import { checkClone, unknownClone, type Clone, type CloneInput } from "../sessions/clones";
 import { useClones, useConnection, useSource, useSourceState } from "../sessions/data";
 import type { Failure } from "../sessions/project-actions";
 import {
@@ -100,11 +100,20 @@ export function CloneForm({
   const [failure, setFailure] = useState<Failure>();
   const [starting, setStarting] = useState(false);
   const sending = useRef(false);
-  const [follow, setFollow] = useState<{ id: string; revision: number }>();
-  const job = snapshot.clones.find((item) => item.id === follow?.id);
-  const missing = follow && !job && snapshot.current && snapshot.revision > follow.revision;
-  const busy =
-    starting || (!!follow && !missing && (!job || job.state === "running" || job.state === "done"));
+  const [follow, setFollow] = useState<{
+    id: string;
+    revision: number;
+    ended?: Exclude<Clone, { state: "running" }>;
+  }>();
+  const job = follow?.ended ?? snapshot.clones.find((item) => item.id === follow?.id);
+  if (follow && !follow.ended) {
+    if (job && job.state !== "running") setFollow({ ...follow, ended: job });
+    else if (!job && snapshot.current && snapshot.revision > follow.revision) {
+      setFollow(undefined);
+      setFailure({ message: unknownClone });
+    }
+  }
+  const busy = starting || (!!follow && (!job || job.state === "running" || job.state === "done"));
   const parent = picked ?? home ?? "";
   const validation = checkClone({ url, parent, name: edited });
   const { name } = validation;
@@ -162,7 +171,7 @@ export function CloneForm({
     const result = await source.startClone(validation.input);
     sending.current = false;
     setStarting(false);
-    if (result.ok) setFollow({ id: result.value, revision: snapshot.revision });
+    if (result.ok) setFollow({ id: result.value, revision: source.getClones().revision });
     else setFailure(result.failure);
   }
 
@@ -267,8 +276,8 @@ export function CloneForm({
         label="Start a session after cloning"
         description="Opens New session without sending a message. Closing this dialog leaves the clone running and skips this step."
       />
-      <Problem id={id + "-form"} message={missing ? unknownClone : error("form")} />
-      {(starting || (follow && !job && !missing)) && <p role="status">Starting clone…</p>}
+      <Problem id={id + "-form"} message={error("form")} />
+      {(starting || (follow && !job)) && <p role="status">Starting clone…</p>}
       {job && <CloneRow key={job.id} job={job} following onAdd={existing} />}
       {confirm && (
         <div role="alert" className="flex flex-col gap-2">

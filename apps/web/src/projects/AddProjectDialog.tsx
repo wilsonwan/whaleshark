@@ -4,6 +4,7 @@ import {
   useId,
   useRef,
   useState,
+  useSyncExternalStore,
   useLayoutEffect,
   type KeyboardEvent,
   type RefObject,
@@ -12,7 +13,7 @@ import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
 import { CloneForm } from "./CloneForm";
 import { Tabs } from "../ui/Tabs";
-import { useClones, useSource } from "../sessions/data";
+import { useSource } from "../sessions/data";
 import { entryPath, type FolderEntry, type FolderListing } from "../sessions/project-actions";
 import {
   closeAddProject,
@@ -99,6 +100,8 @@ export function AddProjectDialog() {
   return <FolderDialog key={opening} open={open} onClose={closeAddProject} />;
 }
 
+const noSubscription = () => () => {};
+
 export function FolderDialog({
   open,
   onClose,
@@ -115,10 +118,13 @@ export function FolderDialog({
   };
 }) {
   const source = useSource();
-  const { target } = useClones();
+  const addProject = !picker && !worktree;
+  const target = useSyncExternalStore(
+    open && addProject ? source.subscribeClones : noSubscription,
+    () => source.getClones().target,
+  );
   const [owner] = useState({ source, target });
   const abandoned = source !== owner.source || target !== owner.target;
-  const addProject = !picker && !worktree;
   const review = addProject ? getOverlays().cloneReview : undefined;
   const [tab, setTab] = useState<"existing" | "clone">(review ? "clone" : "existing");
   const [locked, setLocked] = useState(false);
@@ -225,7 +231,6 @@ export function FolderDialog({
     const after = source.getConnection();
     if (
       !worktree &&
-      outcome.ok &&
       before.source === "server" &&
       before.state.state === "connected" &&
       (after.source !== "server" ||

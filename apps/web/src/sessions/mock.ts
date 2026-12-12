@@ -1317,7 +1317,10 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   }
   for (const script of sample.scripts ?? []) play(script);
 
-  const { start: clone, ...clones } = mockClones(folders);
+  const { start: clone, ...clones } = mockClones(
+    folders,
+    () => state.projects.length >= maxProjects,
+  );
   return {
     ...clones,
     startClone(input) {
