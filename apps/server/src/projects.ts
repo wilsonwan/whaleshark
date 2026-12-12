@@ -163,11 +163,7 @@ export class Projects {
     this.#options.log(`Changed the worktree settings of the project ${id}`);
   }
 
-  /**
-   * Adds a folder, by its real path, as a project. It is refused when a project has the same path
-   * or the server holds its most projects.
-   */
-  add(realPath: string): StoredProject {
+  checkAdd(realPath: string): void {
     const existing = this.#byPath.get(realPath);
     if (existing) {
       throw new MethodError(
@@ -182,6 +178,14 @@ export class Projects {
         `The server already holds ${limit} projects, its most, so ${realPath} cannot be added`,
       );
     }
+  }
+
+  /**
+   * Adds a folder, by its real path, as a project. It is refused when a project has the same path
+   * or the server holds its most projects.
+   */
+  add(realPath: string): StoredProject {
+    this.checkAdd(realPath);
     const project = {
       id: randomUUID(),
       name: projectName(realPath),
