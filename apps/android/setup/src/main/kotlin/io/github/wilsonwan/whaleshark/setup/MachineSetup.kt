@@ -228,20 +228,18 @@ internal constructor(
         if (!refreshing) running.value = Progress(action)
         run.job =
             scope.launch(start = CoroutineStart.LAZY) {
-                val result =
-                    try {
-                        run.execute(answer)
-                    } catch (stop: Stop) {
-                        stop.failure
+                var result: Outcome = Outcome.Cancelled
+                try {
+                    result = run.execute(answer)
+                } catch (stop: Stop) {
+                    result = stop.failure
+                } finally {
+                    synchronized(lock) {
+                        run.finish(if (run.job.isActive) result else Outcome.Cancelled, answer)
                     }
-                synchronized(lock) { run.finish(result, answer) }
+                }
             }
-        run.job.invokeOnCompletion {
-            synchronized(lock) {
-                if (active === run) run.finish(Outcome.Cancelled, answer)
-                answer.complete(Outcome.Cancelled)
-            }
-        }
+        run.job.invokeOnCompletion { answer.complete(Outcome.Cancelled) }
         run.job.start()
         return answer
     }

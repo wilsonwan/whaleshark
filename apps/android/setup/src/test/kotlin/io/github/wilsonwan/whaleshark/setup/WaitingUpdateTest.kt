@@ -183,7 +183,8 @@ class WaitingUpdateTest : SetupFixture() {
     fun cancelWinsDuringLoginTheWakeProbeAndTheFinalDirectoryCall() = loopback {
         live()
         for (where in listOf("login", "probe", "directory")) {
-            assertEquals(Outcome.Waiting, setup.update(false))
+            val staged = setup.update(false)
+            assertEquals("stage for $where", Outcome.Waiting, staged)
             val entered = CompletableDeferred<Unit>()
             val release = CompletableDeferred<Unit>()
             val previous = peer.answer
@@ -201,10 +202,14 @@ class WaitingUpdateTest : SetupFixture() {
                         null
                     }
             }
-            setup.update(true)
+            assertEquals("wake for $where", Outcome.Waiting, setup.update(true))
             entered.await()
             try {
-                assertEquals(Outcome.Cancelled, setup.cancelUpdate())
+                assertEquals("cancel during $where", Outcome.Cancelled, setup.cancelUpdate())
+                val progress = setup.progress.value
+                assertEquals("result after $where", Outcome.Cancelled, progress.result)
+                assertFalse(progress.canCancel)
+                assertFalse(progress.waiting)
             } finally {
                 release.complete(Unit)
                 login = {}
