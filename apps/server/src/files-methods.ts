@@ -1,4 +1,3 @@
-import { relative } from "node:path";
 import {
   errorCode,
   type FilesFindResult,
@@ -9,14 +8,13 @@ import {
   type ParsedParams,
 } from "@whaleshark/protocol";
 import { isSystemError } from "./exit.ts";
-import { Abandoned, FileCall, filesTimeLimitMs, outsideFolder } from "./files-call.ts";
+import { Abandoned, FileCall, filesTimeLimitMs, privateDataPath } from "./files-call.ts";
 import { FileListings } from "./files-find.ts";
 import { bestMatches } from "./files-find-match.ts";
 import { listFolder } from "./files-list.ts";
 import { readFile, readHtmlFile } from "./files-read.ts";
 import { searchFolder, searchTimedOutMessage, searchTimeLimitMs } from "./files-search.ts";
 import { systemFiles, type FilesSystem } from "./files-system.ts";
-import { isInside } from "./folders.ts";
 import type { RunGit } from "./git-run.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
@@ -269,12 +267,9 @@ export class Files {
       throw error;
     }
     const { dataDir } = this.#options;
-    const path = root.toString();
-    if (isInside(path, dataDir) && !(worktree && path === folder && path !== dataDir))
-      throw outsideFolder();
     return new FileCall({
       root,
-      ...(isInside(dataDir, path) ? { dataPath: relative(path, dataDir) } : {}),
+      dataPath: privateDataPath(root.toString(), dataDir, worktree ? folder : undefined),
       system: this.#system,
       runGit: this.#options.runGit,
       startedAt,

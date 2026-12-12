@@ -111,8 +111,8 @@ class PresentationTest {
             )
         val rows = directory.sessions()
         assertEquals(listOf("a", "b", "old"), rows.map { it.id })
-        assertEquals("New session, Unknown project, Working", rows.first().label)
-        assertEquals("$title, work, Needs you: Approval", rows[1].label)
+        assertEquals("New session, Unknown project, agent, Working", rows.first().label("agent"))
+        assertEquals("$title, work, Human name, Needs you: Approval", rows[1].label("Human name"))
         assertEquals(1L, rows.last().at)
     }
 
