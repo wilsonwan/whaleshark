@@ -28,6 +28,7 @@ import {
   comparePiFiles,
   exercisePi,
   exercisePiConversation,
+  exercisePiUsage,
   piHashes,
   piHistory,
   resumed,
@@ -297,3 +298,35 @@ test("a late reply to the stand-in's expired question cannot settle the turn twi
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
   }
 }, 15000);
+
+test.each(["pi", "pi-old", "negative"])(
+  "the separate usage check requires a ready Pi, one model and a reported cost (%s)",
+  async (setup) => {
+    if (setup === "negative") await writeFile(join(home, "negative"), "");
+    const server = await start(setup === "negative" ? "pi" : setup);
+    const view = new CheckView();
+    const connection = await connectToServer(socketPath, view, "pi-usage-check");
+    const lines: string[] = [];
+    try {
+      const { client } = connection;
+      view.applyEntities((await client.call("directory.subscribe", {})).entities);
+      const run = exercisePiUsage(root, { client, view }, (line) => lines.push(line));
+      if (setup === "pi-old") {
+        await expect(run).rejects.toThrow("outdated");
+        expect(server.stderr()).not.toContain("Started the agent process");
+      } else if (setup === "negative") {
+        await expect(run).rejects.toThrow("a cost reported by Pi");
+      } else {
+        await run;
+        expect(lines).toEqual([
+          "Passed reply",
+          "Pi 1.10.0 example/vision used 10 input, 4 output, 2 cache read and 1 cache write tokens for 3 millionths of a dollar.",
+        ]);
+      }
+    } finally {
+      connection.close();
+      await stop(server);
+    }
+    await expect(readFile(join(home, "title-calls"))).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);

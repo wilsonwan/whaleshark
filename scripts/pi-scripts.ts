@@ -499,7 +499,10 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
       case "usage":
       case "usage-resume":
       case "Return":
-        usageStep = String(prompt.message);
+        usageStep =
+          script === "Return" && existsSync(join(process.env.HOME!, "negative"))
+            ? "usage unpriced"
+            : String(prompt.message);
         countUsage();
         send("turn_end");
         return;
