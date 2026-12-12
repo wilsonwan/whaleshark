@@ -1,0 +1,68 @@
+import type { FileChange, Tool } from "@whaleshark/protocol";
+import type { ProgramRunOptions, Version } from "./agent-versions.ts";
+
+/**
+ * Merged from a `tool_call` and every `tool_call_update` after it, with each text cut to the item
+ * limits.
+ */
+export interface AcpToolCall {
+  readonly title: string;
+  readonly name: string | null;
+  readonly kind: string | null;
+  readonly status: "pending" | "in_progress" | "completed" | "failed";
+  readonly input: {
+    readonly json: string | null;
+    /** A string `command`, or an array of strings joined with spaces. */
+    readonly command: string | null;
+    /** A string `query`, else a string `pattern`. */
+    readonly query: string | null;
+    readonly url: string | null;
+  };
+  /** `rawOutput` as JSON, and its integer `exitCode` or `exit_code`. */
+  readonly output: { readonly json: string | null; readonly exitCode: number | null };
+  /** The text of the `content` blocks joined with line breaks, an image as `[image]`; null when there are none. */
+  readonly text: string | null;
+  readonly changes: readonly FileChange[];
+  /** The first location's path. */
+  readonly path: string | null;
+}
+
+/**
+ * Returns a tool within the item model, or undefined to keep `mapped`. It holds no state. An item
+ * keeps the tool kind it was added with, so a later call of the hook cannot change it.
+ */
+export type AcpToolHook = (call: AcpToolCall, mapped: Tool) => Tool | undefined;
+
+/** Run without a shell. `signedIn` and `signedOut` are exit codes. */
+export interface AcpSignInCheck {
+  readonly args: readonly string[];
+  readonly signedIn: readonly number[];
+  readonly signedOut: readonly number[];
+}
+
+export interface AcpHooks {
+  /** A lowercase ASCII word of 1 to 64 characters. */
+  readonly id: string;
+  readonly name: string;
+  /**
+   * The program's file name, found in the folders of `PATH`, then `~/.local/bin`, then `folders`.
+   */
+  readonly program: { readonly file: string; readonly folders?: readonly string[] };
+  readonly args: readonly string[];
+  readonly minimumVersion: string;
+  /** Absent: `--version`, and the first `X.Y.Z` it prints. */
+  readonly readVersion?: (run: ProgramRunOptions) => Promise<Version | undefined>;
+  /** Absent: the check reports `ready` once the version is good. */
+  readonly signedIn?: AcpSignInCheck;
+  /**
+   * The authentication method to call `authenticate` with after `initialize`. It uses only the
+   * stored sign-in, opens no browser and asks nothing. Absent: `authenticate` is never called.
+   */
+  readonly authMethod?: string;
+  readonly tool?: AcpToolHook;
+  /**
+   * The agent's mode selected in full access: the one that asks least while still asking before it
+   * runs a command. Absent: the agent's mode is left as it starts.
+   */
+  readonly fullAccessBase?: string;
+}

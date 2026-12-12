@@ -1,0 +1,41 @@
+import type { AcpSignInCheck } from "./acp-hooks.ts";
+
+export const acpTexts = {
+  notInstalled: (name: string) =>
+    `${name} is not installed on this machine. Install it, then send the message again.`,
+  unreadableVersion: (name: string) =>
+    `Whaleshark could not read the version of ${name}, so it did not start it. Check that ${name} runs, then send the message again.`,
+  tooOld: (name: string, found: string, minimum: string) =>
+    `${name} ${found} is older than ${minimum}, the oldest version Whaleshark supports. Update ${name}, then send the message again.`,
+  untrusted: (name: string) =>
+    `${name} cannot run in a project that is not trusted yet. Trust the project, then send the message again.`,
+  protocolVersion: (name: string) =>
+    `${name} speaks a version of the Agent Client Protocol that Whaleshark does not support.`,
+  didNotStart: (name: string) => `${name} did not start.`,
+  noResume: (name: string) =>
+    `${name} cannot continue a conversation, so Whaleshark cannot run it.`,
+  signedOutTurn: (name: string) =>
+    `You are not signed in to ${name}. Sign in to ${name} in a terminal, then send the message again.`,
+  unreadableAnswer: (name: string) => `${name} gave an answer that Whaleshark cannot read.`,
+  onlyFullAccess: (name: string) => `${name} runs in full access only for now.`,
+  conversationGone: (name: string) => `${name} no longer has this conversation.`,
+  didNotAnswer: (name: string) => `${name} did not answer in time.`,
+  modelSwitch: (name: string) => `${name} does not switch its model through Whaleshark yet`,
+  permissionNotGranted: (name: string) =>
+    `${name} asked for a permission that Whaleshark could not grant once, so it was refused.`,
+  maxTokens: (name: string) => `${name} stopped: the reply reached the model's output limit.`,
+  maxTurnRequests: (name: string) =>
+    `${name} stopped: the turn reached its limit of model requests.`,
+  refusal: (name: string) => `${name} refused to continue.`,
+  unknownStopReason: (name: string) => `${name} stopped for a reason Whaleshark does not know.`,
+  missing: (name: string) =>
+    `${name} is not installed on this machine. Install it, then check again.`,
+  unknownVersion: (name: string) =>
+    `Whaleshark could not read the version of ${name}. Check that ${name} runs, then check again.`,
+  outdated: (name: string, found: string, minimum: string) =>
+    `${name} ${found} is older than ${minimum}, the oldest version Whaleshark supports. Update ${name}, then check again.`,
+  signedOut: (name: string) =>
+    `You are not signed in to ${name}. Sign in to ${name} in a terminal, then check again.`,
+  unknownSignIn: (name: string, program: string, check: AcpSignInCheck) =>
+    `Whaleshark could not tell whether you are signed in to ${name}. Check that \`${[program, ...check.args].join(" ")}\` runs, then check again.`,
+};

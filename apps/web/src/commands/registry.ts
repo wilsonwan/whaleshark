@@ -1,5 +1,5 @@
 import { canCompact } from "../agent-line/compact";
-import { showFailure } from "../composer/failures";
+import { sessionDraft } from "../composer/drafts";
 import { composerOf, focusComposer } from "../composer/focus";
 import {
   commitTarget,
@@ -175,8 +175,9 @@ export const commands: readonly Command[] = [
       const opened = openedSession();
       if (!opened) return;
       const { id } = opened.session;
+      const draft = sessionDraft(opened.source, id);
       void opened.source.stop(id).then((outcome) => {
-        if (!outcome.ok) showFailure(id, outcome.failure.message);
+        if (!outcome.ok) draft.update({ failure: outcome.failure.message });
       });
     },
   },
@@ -195,8 +196,9 @@ export const commands: readonly Command[] = [
       const opened = openedSession();
       if (!opened) return;
       const { id } = opened.session;
+      const draft = sessionDraft(opened.source, id);
       void opened.source.compact(id).then((outcome) => {
-        if (!outcome.ok) showFailure(id, outcome.failure.message);
+        if (!outcome.ok) draft.update({ failure: outcome.failure.message });
       });
     },
   },

@@ -45,7 +45,7 @@ export interface Machines {
 
 export type ChosenServer = Pick<
   ServerConnection,
-  "state" | "retry" | "acknowledge" | "attachPage" | "pageReset"
+  "state" | "retry" | "acknowledge" | "attachPage" | "pageReset" | "upload" | "dropUpload"
 > & {
   /** Refused unless `machine` is the chosen one: the page may not know yet that it changed. */
   request(
@@ -300,6 +300,9 @@ export class MachineRegistry {
         machine === current().id
           ? current().connection.request(method, params, options)
           : { outcome: "failure", machine: current().id, reason: "not_connected" },
+      upload: (params, bytes, id, machine) =>
+        current().connection.upload(params, bytes, id, machine),
+      dropUpload: (id, machine) => current().connection.dropUpload(id, machine),
       retry: () => void this.retry(current().id),
       acknowledge: (count) => current().connection.acknowledge(count),
       attachPage: (page) => {

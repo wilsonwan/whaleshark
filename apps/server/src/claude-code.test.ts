@@ -21,9 +21,9 @@ import {
   modelNotRestoredText,
   notInstalledText,
   readSignedIn,
-  StreamBatch,
   unreadableAttachmentText,
 } from "./claude-code.ts";
+import { StreamBatch } from "./stream-batch.ts";
 import {
   autoCompactText,
   compactErrorText,
