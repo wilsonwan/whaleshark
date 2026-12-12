@@ -19,6 +19,7 @@ export * from "./permissions.ts";
 export * from "./projects.ts";
 export * from "./pull-requests.ts";
 export * from "./reader.ts";
+export * from "./server-version.ts";
 export * from "./sessions.ts";
 export * from "./settings.ts";
 export * from "./terminals.ts";

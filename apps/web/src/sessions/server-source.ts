@@ -589,6 +589,10 @@ export function createServerSource(server: DesktopServer): ServerSource {
     const on = connection;
     subscribing = true;
     held = [];
+    if (live) {
+      live = false;
+      notifyConnection();
+    }
     void ask("directory.subscribe", cursor ? { cursor } : {}).then((outcome) => {
       if (generation !== subscription) return;
       subscribing = false;

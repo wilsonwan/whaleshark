@@ -66,7 +66,10 @@ export interface RequestOptions {
   timeoutMs?: number;
 }
 
+export type InstallResult = { ok: true; message?: string } | { ok: false; message: string };
+
 export interface DesktopServer {
+  install?: () => Promise<InstallResult>;
   /** The current state. A state the page cannot read comes back as `unavailable`. */
   getState(): Promise<ServerState>;
   request<M extends MethodName>(
@@ -294,7 +297,7 @@ const serverMethods = [
   The chosen machine is that of the newest state. An event from another machine is dropped, and a
   reply from another machine is a lost connection.
 */
-export function readServer(value: unknown): DesktopServer | undefined {
+export function readServer(value: unknown, canInstall = false): DesktopServer | undefined {
   const source = record(value);
   if (!source) return undefined;
   const raw: Record<string, (...args: unknown[]) => unknown> = {};
@@ -338,7 +341,28 @@ export function readServer(value: unknown): DesktopServer | undefined {
     const machine = machineOf(message);
     return machine === undefined || chosen === undefined || machine === chosen;
   };
+  const install = canInstall && source.install;
   return {
+    ...(typeof install === "function"
+      ? {
+          install: async (): Promise<InstallResult> => {
+            try {
+              const result = record(await install());
+              if (
+                result?.ok === true ||
+                (result?.ok === false && typeof result.message === "string")
+              ) {
+                return typeof result.message === "string"
+                  ? { ok: result.ok, message: result.message.slice(0, 4000) }
+                  : { ok: true };
+              }
+            } catch {
+              return { ok: false, message: "Could not contact the installer." };
+            }
+            return { ok: false, message: "Could not read the installer’s reply." };
+          },
+        }
+      : {}),
     getState: async () => {
       try {
         const state = stateOf(await raw.getState!());
