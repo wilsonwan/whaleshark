@@ -1,13 +1,18 @@
 import { entryPath, maxEndedClones, maxRunningClones, type Clone } from "@whaleshark/protocol";
 import { checkClone, cloneStore, type CloneInput } from "./clones";
 import type { SessionSource } from "./data";
-import type { MockFolders } from "./mock-folders";
 import { failed, ok, type Outcome } from "./project-actions";
 
 type Running = Extract<Clone, { state: "running" }>;
 type Ended = Exclude<Clone, Running>;
 
-export function mockClones(folders: MockFolders) {
+interface CloneFolders {
+  checkProjectFolder(path: string): Outcome<string>;
+  occupied(path: string): boolean;
+  checkout(parent: string, name: string): boolean;
+}
+
+export function mockClones(folders: CloneFolders) {
   const running = new Map<string, Running>();
   const ended: Ended[] = [];
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
