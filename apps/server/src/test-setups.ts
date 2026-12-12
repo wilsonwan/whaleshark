@@ -77,6 +77,8 @@ export type StandInFlag =
   | "no-cancel"
   | "keeps-queued"
   | "no-limits"
+  | "hold-usage"
+  | "ignore-usage-term"
   | "no-context"
   | "silent-context"
   | "no-commands"
@@ -846,6 +848,10 @@ export const testSetups: Record<string, ServerSetup> = {
   "opencode-foreground": onlyOpenCode("foreground"),
   "opencode-starting": onlyOpenCode("starting"),
   "opencode-taken": onlyOpenCode("taken"),
+  "claude-code-hold-usage": onlyClaudeCode(() => () => standIn(standInVersion, "hold-usage")),
+  "claude-code-ignore-usage-term": onlyClaudeCode(
+    () => () => standIn(standInVersion, "ignore-usage-term"),
+  ),
   "claude-code-missing": onlyClaudeCode(() => () => undefined),
   "claude-code-old": onlyClaudeCode(() => () => standIn(oldStandInVersion)),
   "claude-code-unreadable": onlyClaudeCode(() => () => standIn("unreadable")),

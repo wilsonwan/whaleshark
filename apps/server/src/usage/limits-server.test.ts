@@ -1,22 +1,49 @@
-import { mkdirSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vite-plus/test";
+import { startFoldersFile } from "../claude-code-stand-in-scripts.ts";
 import { openStorage } from "../storage.ts";
 import { migrations } from "../migrations.ts";
 import {
   connect,
   dataDir,
   folder,
+  home,
+  isRunning,
   refusal,
   start,
   startSession,
+  stop,
   timeline,
   turn,
   useSessionServers,
 } from "../test-session-server.ts";
 
 useSessionServers();
+
+test.each(["hold-usage", "ignore-usage-term"])(
+  "stopping the server during get_usage cleans up the %s child and directory",
+  async (flag) => {
+    const server = await start("claude-code-" + flag);
+    const client = await connect();
+    const reading = client.client.call("usage.limits", {}).catch(() => {});
+    const marker = join(home, "usage-started");
+    await expect.poll(() => existsSync(marker), { timeout: 20000 }).toBe(true);
+    const pid = Number(readFileSync(marker, "utf8"));
+    expect(pid).toBeGreaterThan(1);
+    try {
+      const dir = readFileSync(join(home, startFoldersFile), "utf8").trim();
+      expect(existsSync(dir)).toBe(true);
+      await stop(server);
+      await reading;
+      expect(isRunning(pid)).toBe(false);
+      expect(existsSync(dir)).toBe(false);
+    } finally {
+      if (isRunning(pid)) process.kill(pid, "SIGKILL");
+    }
+  },
+);
 
 test("the previous database is backed up with usage intact and no continues scheduled", async () => {
   const previous = migrations.findIndex(
@@ -44,6 +71,20 @@ test("the previous database is backed up with usage intact and no continues sche
       "INSERT INTO usage(session_id,project_id,agent,turn_seq,at,input,output,cache_read,cache_write) VALUES ('s','p','fake',1,?,42,1,0,0)",
     )
     .run(now);
+  old
+    .prepare("INSERT INTO word_list_terms VALUES ('t','p','Whaleshark','whaleshark','[]',?)")
+    .run(now);
+  old
+    .prepare(`INSERT INTO session_pull_requests (session_id,forge,host,owner,name,number,url,title,state,head,base,head_commit,checks,linked_by,linked_at,checked_at)
+    VALUES ('s','github','github.com','ada','app',42,'https://github.com/ada/app/pull/42','A title','open','topic','main',?,?,'branch',?,?)`)
+    .run(
+      "a".repeat(40),
+      JSON.stringify({ summary: "passed", counts: { failed: 0, pending: 0, passed: 1 } }),
+      now,
+      now,
+    );
+  const term = old.prepare("SELECT * FROM word_list_terms").get();
+  const link = old.prepare("SELECT * FROM session_pull_requests").get();
   old.close();
   await start();
   const backups = readdirSync(join(dataDir, "backups"));
@@ -57,6 +98,8 @@ test("the previous database is backed up with usage intact and no continues sche
       expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(version);
       expect(db.prepare("SELECT usage_so_far FROM sessions").get()?.usage_so_far).toBe(totals);
       expect(db.prepare("SELECT input FROM usage").get()?.input).toBe(42);
+      expect(db.prepare("SELECT * FROM word_list_terms").get()).toEqual(term);
+      expect(db.prepare("SELECT * FROM session_pull_requests").get()).toEqual(link);
       if (file === path)
         expect(db.prepare("SELECT continue_at,continue_count FROM sessions").get()).toEqual({
           continue_at: null,

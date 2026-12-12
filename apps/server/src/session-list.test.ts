@@ -9,6 +9,7 @@ import {
 import { describe, expect, test } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
 import { Settings } from "./settings.ts";
+import { ClaudeLimits } from "./claude-code-limits.ts";
 import { PlanLimits } from "./usage/limits.ts";
 import { AgentModels } from "./agent-models.ts";
 import { AgentModes } from "./agent-modes.ts";
@@ -1174,7 +1175,7 @@ describe("the worktree of a session", () => {
     return scene.sessions.start({ project: projectId, agent: "test" }, worktree).session.id;
   }
 
-  test.each(["send", "setting", "shutdown"] as const)(
+  test.each(["send", "setting", "shutdown", "clock"] as const)(
     "the reset rechecks a %s during the worktree wait",
     async (action) => {
       let release!: (present: boolean) => void;
@@ -1199,13 +1200,22 @@ describe("the worktree of a session", () => {
         scene.sessions.cancelContinues();
       }
       if (action === "shutdown") await scene.sessions.close();
+      if (action === "clock") scene.clock.jump(-minute);
       release(true);
       await tick();
       expect(continued(scene, session)).toHaveLength(0);
+      if (action === "clock") {
+        scene.clock.advance(minute);
+        await tick();
+        release(true);
+        await tick();
+        expect(continued(scene, session)).toHaveLength(1);
+      }
       expect(scene.failed).toEqual([]);
-      expect(scene.sessions.fetch({ session }).items.some((item) => item.kind === "notice")).toBe(
-        false,
-      );
+      if (action !== "clock")
+        expect(scene.sessions.fetch({ session }).items.some((item) => item.kind === "notice")).toBe(
+          false,
+        );
     },
   );
 
@@ -1389,6 +1399,83 @@ async function waiting(scene: ReturnType<typeof setup>, session = scene.start(),
 }
 
 describe("a turn stopped by a plan limit", () => {
+  test("a delayed reset from another session cannot bring a third session's continue forward", async () => {
+    const scene = setup();
+    const { sessions, clock, settings, start, last, report } = scene;
+    settings.update({ continueAfterLimit: true });
+    async function open() {
+      sessions.send({ session: start(), text: "go" });
+      await tick();
+      const { options } = last();
+      return new ClaudeLimits(
+        clock,
+        (limits) => options.report({ type: "limits", limits }),
+        options.latestLimits,
+      );
+    }
+    const a = await open();
+    report({
+      type: "limits",
+      limits: {
+        plan: null,
+        banked: null,
+        windows: [
+          {
+            id: "five-hour",
+            label: "Five hours",
+            scope: null,
+            percentUsed: 100,
+            resetsAt: null,
+            lengthMs: 18000000,
+          },
+        ],
+      },
+    });
+    const b = await open();
+    const now = clock.now();
+    const event = (seconds: number, rateLimitType = "five_hour") => ({
+      type: "rate_limit_event",
+      rate_limit_info: { status: "allowed", rateLimitType, resetsAt: now / 1000 + seconds },
+    });
+    a.message(event(3600));
+    a.message(event(3700));
+    a.message(event(9000, "seven_day"));
+    b.message(event(7200));
+    clock.advance(10000);
+    const session = start();
+    sessions.send({ session, text: "go" });
+    await tick();
+    expect(
+      last()
+        .options.latestLimits?.()
+        ?.windows.find((w) => w.id === "weekly")?.resetsAt,
+    ).toBe(now + 9000000);
+    report(limitStop(null));
+    clock.advance(3760000 - 10000);
+    expect(continued(scene, session)).toHaveLength(0);
+    expect(scene.data(session).limitWait).toEqual({ resetsAt: now + 7200000, action: "continue" });
+    clock.advance(3500000);
+    expect(continued(scene, session)).toHaveLength(1);
+  });
+
+  test("an undeclared limit stop is an ordinary failure", async () => {
+    const scene = setup();
+    scene.adapter.capabilities.limitStop = false;
+    const session = await waiting(scene);
+    expect(scene.data(session).limitWait).toBeNull();
+    expect(scene.sessions.fetch({ session }).items.at(-1)).not.toHaveProperty("limit");
+    scene.clock.advance(2 * minute);
+    expect(continued(scene, session)).toEqual([]);
+  });
+
+  test("a clock jump past the continue time is noticed within one minute", async () => {
+    const scene = setup();
+    const session = await waiting(scene, undefined, day);
+    scene.clock.jump(day + minute);
+    scene.clock.advance(minute);
+    expect(continued(scene, session)).toHaveLength(1);
+  });
+
   test.each([-1, 0, 8 * day + 1, 10 * day, 0.5])(
     "an unusable reset %i ms away never acts",
     async (delay) => {

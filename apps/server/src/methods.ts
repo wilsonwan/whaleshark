@@ -360,14 +360,14 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
   sessions.usage.start();
   sessionWorktrees.recover().catch(parts.fail);
   parts.onStop(async () => {
-    limits.close();
+    const readers = limits.close();
     checks.close();
     forges.stop();
     attachments.stop();
     sessions.pages.stop();
     sessions.usage.stop();
     terminals.stop();
-    await sessions.close();
+    await Promise.all([readers, sessions.close()]);
     rawLog.close();
   });
   const mcp = createMcpHandlers(parts, projects, files, options.adapters, sessionClock);

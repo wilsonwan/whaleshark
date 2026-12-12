@@ -4,7 +4,7 @@ import type { AgentAdapter, CheckOptions } from "../adapter.ts";
 import { ClaudeLimits } from "../claude-code-limits.ts";
 import { fakeAdapterWith } from "../fake-agent.ts";
 import { TestClock, testAdapter } from "../test-sessions.ts";
-import { PlanLimits, normaliseLimits } from "./limits.ts";
+import { PlanLimits, nextLimitObservation, normaliseLimits } from "./limits.ts";
 
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 const window = {
@@ -92,7 +92,9 @@ test("only four agents read together, queued readers share the ten-second reply 
     id: "a" + i,
     readLimits: (options: CheckOptions) => {
       calls.push(options);
-      return new Promise<Limits>(() => {});
+      return new Promise<Limits>((_, reject) => {
+        options.signal.addEventListener("abort", () => reject(options.signal.reason));
+      });
     },
   }));
   const { cache, clock } = setup(...adapters);
@@ -137,7 +139,7 @@ test("shutdown cancels the list, running reads and queued work", async () => {
   );
   const result = cache.list();
   await tick();
-  cache.close();
+  await cache.close();
   await result;
   await tick();
   expect(calls).toBe(4);
@@ -236,6 +238,17 @@ test("Claude Code updates only known figures and coalesces the newest reset with
   expect(cache.latest("fake")?.windows).toHaveLength(16);
 });
 
+test("a spend method alone does not offer a banked reset", async () => {
+  const adapter = testAdapter("other").adapter;
+  let attempts = 0;
+  adapter.spendReset = async () => {
+    attempts++;
+  };
+  const { cache } = setup(adapter);
+  await expect(cache.spend(adapter.id)).rejects.toMatchObject({ code: "unsupported" });
+  expect(attempts).toBe(0);
+});
+
 test("spend checks support and availability, and a second spend cannot race or cancel the first", async () => {
   const unsupported = testAdapter("other").adapter;
   const unavailable: AgentAdapter = {
@@ -326,4 +339,142 @@ test("session secrets are scrubbed before a reading reaches any client or log", 
   const result = await cache.list();
   expect(JSON.stringify([result, logs])).not.toContain(secret);
   expect(result.agents[0]?.limits?.windows[0]?.scope).toBe("[secret]");
+});
+
+test("timed out readers retain their slots through cleanup and release them in queue order", async () => {
+  const started: number[] = [];
+  const releases: (() => void)[] = [];
+  const { cache, clock } = setup(
+    ...Array.from({ length: 6 }, (_, i) => ({
+      ...fakeAdapterWith({}),
+      id: "a" + i,
+      async readLimits({ signal }: CheckOptions) {
+        started.push(i);
+        await new Promise<void>((resolve) => {
+          releases[i] = resolve;
+        });
+        signal.throwIfAborted();
+        return limits;
+      },
+    })),
+  );
+  const result = cache.list();
+  await tick();
+  clock.advance(30_000);
+  await result;
+  await tick();
+  expect(started).toEqual([0, 1, 2, 3]);
+  releases[2]!();
+  await tick();
+  expect(started).toEqual([0, 1, 2, 3, 4]);
+  releases[1]!();
+  await tick();
+  expect(started).toEqual([0, 1, 2, 3, 4, 5]);
+  for (const release of releases) release();
+  await tick();
+  expect((await cache.list()).agents.map((a) => a.state)).toEqual([
+    "failed",
+    "failed",
+    "failed",
+    "failed",
+    "ok",
+    "ok",
+  ]);
+});
+
+test("shutdown waits even for a reader already cleaning up after a timeout", async () => {
+  let release!: () => void;
+  const { cache, clock } = setup({
+    ...fakeAdapterWith({}),
+    async readLimits() {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return limits;
+    },
+  });
+  const result = cache.list();
+  await tick();
+  clock.advance(30000);
+  await result;
+  await tick();
+  expect((await cache.list()).agents[0]?.state).toBe("failed");
+  let closed = false;
+  const closing = cache.close().then(() => {
+    closed = true;
+  });
+  await tick();
+  expect(closed).toBe(false);
+  release();
+  await closing;
+  expect(cache.latest("fake")).toBeNull();
+});
+
+test("a refusal without a reset cannot borrow another window's reset", () => {
+  const claude = new ClaudeLimits(new TestClock(), () => {});
+  claude.message({
+    type: "rate_limit_event",
+    rate_limit_info: { rateLimitType: "seven_day", status: "allowed", resetsAt: 100 },
+  });
+  claude.message({
+    type: "rate_limit_event",
+    rate_limit_info: { rateLimitType: "five_hour", status: "rejected" },
+  });
+  expect(claude.stop()).toEqual({ resetsAt: null });
+  claude.message({
+    type: "rate_limit_event",
+    rate_limit_info: { rateLimitType: "seven_day", status: "allowed", resetsAt: 200 },
+  });
+  expect(claude.stop()).toEqual({ resetsAt: null });
+});
+
+test("a rejected overage is neither a window nor a limit stop", () => {
+  const events: Limits[] = [];
+  const claude = new ClaudeLimits(new TestClock(), (event) => events.push(event));
+  claude.message({
+    type: "rate_limit_event",
+    rate_limit_info: { rateLimitType: "overage", status: "rejected", resetsAt: 100 },
+  });
+  expect(claude.stop()).toBeUndefined();
+  expect(events).toEqual([]);
+});
+
+test("a fresh reading supersedes a queued event, even on the same clock tick", async () => {
+  const { cache, clock } = setup({ ...fakeAdapterWith({}), readLimits: async () => limits });
+  const claude = new ClaudeLimits(
+    clock,
+    (event) => cache.merge("fake", event),
+    () => cache.latest("fake"),
+  );
+  const send = (resetsAt: number) =>
+    claude.message({
+      type: "rate_limit_event",
+      rate_limit_info: { rateLimitType: "five_hour", status: "allowed", resetsAt },
+    });
+  send(5);
+  send(6);
+  await cache.spend("fake");
+  const readAt = clock.now();
+  clock.advance(10_000);
+  expect((await cache.list()).agents[0]).toMatchObject({ limits, readAt });
+});
+
+test("an event observed while the full reader cleans up keeps its newer reset", async () => {
+  let finish!: () => void;
+  const { cache } = setup({
+    ...fakeAdapterWith({}),
+    async readLimits() {
+      const observed = nextLimitObservation();
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      return { ...limits, observed };
+    },
+  });
+  const result = cache.list();
+  await tick();
+  const updated = { ...window, resetsAt: 500 };
+  cache.merge("fake", { plan: null, banked: null, windows: [updated] });
+  finish();
+  expect((await result).agents[0]?.limits).toEqual({ ...limits, windows: [updated] });
 });

@@ -40,7 +40,7 @@ export interface AgentAdapter {
    */
   listModels(options: CheckOptions): Promise<readonly ReportedModel[]>;
   /** No saved conversation, sign-in, MCP or model use. Reject with a safe diagnostic for people. */
-  readLimits?(options: CheckOptions): Promise<Limits>;
+  readLimits?(options: CheckOptions): Promise<Limits & { observed?: number }>;
   /** One attempt per explicit client request. Reject with a safe diagnostic for people. */
   spendReset?(options: CheckOptions): Promise<void>;
   /**
@@ -264,7 +264,7 @@ export type ReportedCommand = Readonly<Record<string, unknown>>;
 
 /** What an adapter reports, as one ordered stream per session. */
 export type AdapterEvent =
-  | { type: "limits"; limits: Limits }
+  | { type: "limits"; limits: ReportedLimits }
   | UsageEvent
   /** A new item, with a key of the adapter's own, unique within the session. */
   | { type: "item-added"; key: string; content: ReportedContent }
@@ -309,3 +309,6 @@ export type AdapterEvent =
   | { type: "commands"; commands: readonly ReportedCommand[] }
   /** The agent's process ended. The adapter session can do nothing more. */
   | { type: "exited"; code: number | null; signal: string | null };
+
+/** Per-window observation order before coalescing. Omit for immediate reports. */
+export type ReportedLimits = Limits & { observations?: ReadonlyMap<string, number> };

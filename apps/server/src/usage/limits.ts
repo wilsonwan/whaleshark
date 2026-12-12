@@ -10,7 +10,7 @@ import {
   type Limits,
   type LimitWindow,
 } from "@whaleshark/protocol";
-import type { AgentAdapter, CheckOptions } from "../adapter.ts";
+import type { AgentAdapter, CheckOptions, ReportedLimits } from "../adapter.ts";
 import type { AgentModelsOptions } from "../agent-models.ts";
 import { cutString } from "../item-size.ts";
 import { MethodError } from "../method-error.ts";
@@ -68,7 +68,15 @@ export function normaliseLimits(
   };
 }
 
+let observation = 0;
+
+export function nextLimitObservation() {
+  return ++observation;
+}
+
 interface Reading {
+  lastRead: number;
+  updates: Map<string, number>;
   value: AgentLimits;
   pending?: Promise<void>;
   retryAt: number;
@@ -84,12 +92,15 @@ export class PlanLimits {
   #queue: (() => void)[] = [];
   #stop = new Set<() => void>();
   #closed = false;
+  #running = new Set<Promise<void>>();
 
   constructor(options: AgentModelsOptions & { adapters: readonly AgentAdapter[] }) {
     this.#options = options;
     this.#agents = options.adapters.slice(0, maxAgents);
     for (const adapter of this.#agents) {
       this.#readings.set(adapter.id, {
+        lastRead: 0,
+        updates: new Map(),
         retryAt: 0,
         delay: 0,
         spending: false,
@@ -105,27 +116,37 @@ export class PlanLimits {
     }
   }
 
-  close() {
+  async close() {
     this.#closed = true;
     for (const stop of this.#stop) stop();
     for (const next of this.#queue.splice(0)) next();
+    await Promise.all(this.#running);
   }
 
   latest(agent: string) {
     return this.#readings.get(agent)?.value.limits;
   }
 
-  merge(agent: string, event: Limits, scrub?: (text: string) => string) {
+  merge(agent: string, event: ReportedLimits, scrub?: (text: string) => string) {
     const reading = this.#readings.get(agent);
     if (!reading || reading.value.state === "missing" || !Array.isArray(event?.windows)) return;
     const incoming = normaliseLimits(event, this.#options.log, scrub);
     const old = reading.value.limits;
     const windows = new Map(old?.windows.map((window) => [window.id, window]));
-    for (const window of incoming.windows) windows.set(window.id, window);
+    let changed = false;
+    for (const window of incoming.windows) {
+      const order = event.observations?.get(window.id) ?? nextLimitObservation();
+      if (order <= (reading.updates.get(window.id) ?? reading.lastRead)) continue;
+      if (windows.size >= maxLimitWindows && !windows.has(window.id)) continue;
+      reading.updates.set(window.id, order);
+      windows.set(window.id, window);
+      changed = true;
+    }
+    if (!changed && incoming.plan === null && incoming.banked === null) return;
     this.#accept(reading, {
       plan: incoming.plan ?? old?.plan ?? null,
       banked: incoming.banked ?? old?.banked ?? null,
-      windows: [...windows.values()].slice(0, maxLimitWindows),
+      windows: [...windows.values()],
     });
   }
 
@@ -182,17 +203,30 @@ export class PlanLimits {
     if (this.#active >= 4) await new Promise<void>((resolve) => this.#queue.push(resolve));
     else this.#active++;
     if (this.#closed) return;
+    const release = () => {
+      const next = this.#queue.shift();
+      if (next) next();
+      else this.#active--;
+    };
     try {
-      const value = await this.#run(adapter, (options) => adapter.readLimits!(options));
-      this.#accept(reading, normaliseLimits(value, this.#options.log));
+      const value = await this.#run(adapter, (options) => adapter.readLimits!(options), release);
+      const limits = normaliseLimits(value, this.#options.log);
+      reading.lastRead = value.observed ?? nextLimitObservation();
+      const windows = new Map(limits.windows.map((w) => [w.id, w]));
+      const updates = new Map<string, number>();
+      for (const window of reading.value.limits?.windows ?? []) {
+        const order = reading.updates.get(window.id);
+        if (order === undefined || order <= reading.lastRead) continue;
+        if (windows.size >= maxLimitWindows && !windows.has(window.id)) continue;
+        windows.set(window.id, window);
+        updates.set(window.id, order);
+      }
+      reading.updates = updates;
+      this.#accept(reading, { ...limits, windows: [...windows.values()] });
     } catch (error) {
       reading.delay = Math.min(60 * minute, reading.delay * 2 || 5 * minute);
       reading.retryAt = this.#options.clock.now() + reading.delay;
       reading.value = { ...reading.value, state: "failed", message: diagnostic(error) };
-    } finally {
-      const next = this.#queue.shift();
-      if (next) next();
-      else this.#active--;
     }
   }
 
@@ -225,7 +259,11 @@ export class PlanLimits {
     }
   }
 
-  async #run<T>(adapter: AgentAdapter, work: (options: CheckOptions) => Promise<T>) {
+  async #run<T>(
+    adapter: AgentAdapter,
+    work: (options: CheckOptions) => Promise<T>,
+    release?: () => void,
+  ) {
     const { check, environment, clock } = this.#options;
     const controller = new AbortController();
     const { signal } = controller;
@@ -253,8 +291,15 @@ export class PlanLimits {
       signal.throwIfAborted();
       return work({ env, signal });
     };
+    const operation = run();
+    const finished = () => {
+      this.#running.delete(cleanup);
+      release?.();
+    };
+    const cleanup = operation.then(finished, finished);
+    this.#running.add(cleanup);
     try {
-      return await Promise.race([run(), cancelled]);
+      return await Promise.race([operation, cancelled]);
     } finally {
       this.#stop.delete(stop);
       clock.clearTimeout(timer);

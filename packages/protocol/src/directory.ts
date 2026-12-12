@@ -246,7 +246,6 @@ export const entityKinds = {
       unread: z.boolean().optional(),
       /** When it was pinned, in milliseconds since the epoch. Absent from older servers: read as null. */
       pinnedAt: safeCount().nullable().optional(),
-      /** When it wakes, in milliseconds since the epoch. Absent from older servers: read as null. */
       limitWait: z
         .object({
           resetsAt: safeCount().nullable(),
@@ -254,6 +253,7 @@ export const entityKinds = {
         })
         .nullable()
         .optional(),
+      /** When it wakes, in milliseconds since the epoch. Absent from older servers: read as null. */
       snoozedUntil: safeCount().nullable().optional(),
       /** When it was archived, in milliseconds since the epoch. Absent from older servers: read as null. */
       archivedAt: safeCount().nullable().optional(),

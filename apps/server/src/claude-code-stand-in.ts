@@ -2,6 +2,7 @@ import { testTitle, titleAnswers } from "./test-title.ts";
 import type { McpServerConfigForProcessTransport } from "@anthropic-ai/claude-agent-sdk";
 import type { FakeTools, ToolsAccess } from "./fake-tool-scripts.ts";
 import { once } from "node:events";
+import { MessageChannel } from "node:worker_threads";
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -43,6 +44,8 @@ const behaviours = [
   "no-cancel",
   "keeps-queued",
   "no-limits",
+  "hold-usage",
+  "ignore-usage-term",
   "no-context",
   "silent-context",
   "no-commands",
@@ -523,6 +526,15 @@ function control(requestId: unknown, request: Record<string, unknown>): void {
   } else if (request.subtype === "get_usage") {
     if (!isolated || namesConversation || server || request.skip_behaviors !== true || running)
       return fail(requestId, "Unexpected usage options");
+    if (flags.includes("hold-usage") || flags.includes("ignore-usage-term")) {
+      if (flags.includes("ignore-usage-term")) {
+        lingering = true;
+        process.on("SIGTERM", () => {});
+        new MessageChannel().port1.on("message", () => {});
+      }
+      writeFileSync(join(homedir(), "usage-started"), String(process.pid));
+      return;
+    }
     const available = !flags.includes("no-limits");
     const window = { utilization: 29.4, resets_at: "2026-10-02T03:00:00Z" };
     answer(requestId, {
