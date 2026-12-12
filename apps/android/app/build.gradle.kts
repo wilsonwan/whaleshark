@@ -205,6 +205,7 @@ dependencies {
     implementation(libs.camera.view)
     implementation(libs.camera.camera2)
     implementation(libs.zxing.core)
+    implementation(libs.markdown)
 
     testImplementation(platform(libs.compose.bom))
     testImplementation(testFixtures(project(":sessions")))
@@ -214,6 +215,9 @@ dependencies {
     testImplementation(libs.robolectric)
     robolectricAndroidAll(libs.robolectric.androidAll)
 }
+
+val examples =
+    project(":protocol").layout.buildDirectory.dir("generated/testResources/protocolExamples")
 
 tasks.withType<Test>().configureEach {
     inputs.files(robolectricAndroidAll)
@@ -245,6 +249,10 @@ abstract class GenerateDesignTokens : DefaultTask() {
 val repository = rootProject.layout.projectDirectory.dir("../..")
 
 androidComponents.onVariants { variant ->
+    variant.hostTests.values.forEach { test ->
+        test.lifecycleTasks.registerPreBuild(":protocol:exportProtocolExamples")
+        test.sources.resources?.addStaticSourceDirectory(examples.get().asFile.path)
+    }
     val generate =
         tasks.register<GenerateDesignTokens>(
             "generate${variant.name.replaceFirstChar(Char::uppercase)}DesignTokens"
