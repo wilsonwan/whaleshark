@@ -21,6 +21,9 @@ export type DictationHandlers = Pick<
   Handlers,
   | "dictation.subscribe"
   | "dictation.configure"
+  | "dictation.setKey"
+  | "dictation.removeKey"
+  | "dictation.consent"
   | "dictation.download"
   | "dictation.cancelDownload"
   | "dictation.deleteModel"
@@ -70,7 +73,19 @@ export function createDictationHandlers(
         return dictation.state();
       },
       "dictation.configure": (params) => {
-        dictation.configure(params);
+        const pending = dictation.configure(params);
+        return pending ? pending.then(() => ({})) : {};
+      },
+      "dictation.setKey": ({ provider, key }) => {
+        dictation.setKey(provider, key);
+        return {};
+      },
+      "dictation.removeKey": ({ provider }) => {
+        dictation.removeKey(provider);
+        return {};
+      },
+      "dictation.consent": (params) => {
+        dictation.consent(params);
         return {};
       },
       "dictation.download": async (params) => {
@@ -106,7 +121,10 @@ export function createDictationHandlers(
         const recording = new Recording({
           id,
           model: next.offer.id,
-          hold: dictation.open(),
+          hold: dictation.open({
+            cancel: () => recording.cancel(),
+            notice: (text) => call.sendEvent("dictation.notice", { dictation: id, text }),
+          }),
           clock,
           models: options.list.models,
           send: (name, data) => call.sendEvent(name, data),

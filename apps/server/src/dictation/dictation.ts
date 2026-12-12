@@ -2,16 +2,20 @@ import {
   errorCode,
   maxDownloadMessageLength,
   maxEngineMessageLength,
-  type DictationDevice,
+  type CloudProvider,
   type DictationState,
   type EngineState,
   type GpuState,
   type ModelDownload,
+  type ParsedParams,
 } from "@whaleshark/protocol";
 import { join } from "node:path";
 import { MethodError } from "../method-error.ts";
 import { systemSessionClock, type SessionClock } from "../timeline.ts";
 import { ChildEngine, type EngineProgram } from "./child-engine.ts";
+import { Cloud, cloudOffer, type CloudEvents } from "./cloud.ts";
+import { checkAddress } from "./cloud-address.ts";
+import { providers } from "./cloud-providers.ts";
 import { httpsSource, type DownloadSource } from "./download-source.ts";
 import { DownloadCancelled, DownloadError, Downloader } from "./downloads.ts";
 import { messageText } from "./message-text.ts";
@@ -37,6 +41,8 @@ import {
 
 /** How long the engine's process lives after its last call while no dictation holds it. */
 export const idleCloseMs = 10 * 60_000;
+
+const voiceId = "cloud:voice";
 
 export interface DictationOptions {
   dataDir: string;
@@ -82,6 +88,7 @@ export class Dictation {
   #settingsPath: string;
   #gpuPath: string;
   #settings: DictationSettings;
+  #cloud: Cloud;
   #gpuFailure: GpuFailure | undefined;
   #files: ModelFiles;
   #downloader: Downloader;
@@ -105,6 +112,7 @@ export class Dictation {
     this.#clock = options.clock ?? systemSessionClock;
     this.#log = options.log;
     const folder = join(options.dataDir, "dictation");
+    this.#cloud = new Cloud(folder, this.#log, this.#clock);
     this.#settingsPath = join(folder, "settings.json");
     this.#gpuPath = join(folder, "gpu.json");
     this.#settings = readSettings(this.#settingsPath, options.list, options.log);
@@ -150,6 +158,12 @@ export class Dictation {
       using: this.#loaded?.device ?? null,
       gpu: this.#gpuState(),
       dictating: this.#dictating,
+      cloud: this.#cloud.state(
+        this.#settings,
+        this.#downloads.get(voiceId) ?? {
+          state: this.#files.isPresent(this.#options.list.voiceDetection) ? "ready" : "absent",
+        },
+      ),
     };
   }
 
@@ -159,12 +173,16 @@ export class Dictation {
     this.#emit();
   }
 
-  /**
-   * The model the next `open` holds: the one loaded or loading, else the chosen one. `present` is
-   * whether its file and the voice detection file are downloaded.
-   */
+  /** Checks cloud access before accepting audio. Only a local choice needs files in advance. */
   nextModel(): { offer: ModelOffer; name: string; present: boolean } {
-    const entry = this.#entry(this.#loaded?.id ?? this.#loading?.id ?? this.#settings.model);
+    const choice = this.#cloud.choice(this.#settings);
+    if (choice)
+      return {
+        offer: cloudOffer(choice.provider),
+        name: providers[choice.provider].name,
+        present: true,
+      };
+    const entry = this.#entry(this.#settings.model);
     const offered = this.#offers.get(entry.id);
     return {
       offer: {
@@ -182,13 +200,49 @@ export class Dictation {
     return () => this.#listeners.delete(listener);
   }
 
-  configure(change: { model?: string | undefined; device?: DictationDevice | undefined }): void {
+  setKey(provider: CloudProvider, key: string): void {
+    this.#cloud.access.setKey(provider, key);
+    this.#emit();
+  }
+
+  removeKey(provider: CloudProvider): void {
+    this.#cloud.access.removeKey(provider);
+    this.#emit();
+  }
+
+  consent(params: ParsedParams<"dictation.consent">): void {
+    this.#cloud.consent(params, this.#settings.customAddress);
+    this.#emit();
+  }
+
+  configure(change: ParsedParams<"dictation.configure"> & { customAddress?: null }): void;
+  configure(change: ParsedParams<"dictation.configure">): void | Promise<void>;
+  configure(change: ParsedParams<"dictation.configure">): void | Promise<void> {
+    if (typeof change.customAddress === "string") {
+      return checkAddress(change.customAddress).then(() => this.#configure(change));
+    }
+    this.#configure(change);
+  }
+
+  #configure(change: ParsedParams<"dictation.configure">): void {
     const model = change.model === undefined ? undefined : this.#entry(change.model).id;
     const next = {
       model: model ?? this.#settings.model,
       device: change.device ?? this.#settings.device,
+      provider: change.provider ?? this.#settings.provider,
+      cloudModels: { ...this.#settings.cloudModels, ...change.cloudModels },
+      customAddress:
+        change.customAddress === undefined ? this.#settings.customAddress : change.customAddress,
+      cloudFallback: change.cloudFallback ?? this.#settings.cloudFallback,
     };
-    const changed = next.model !== this.#settings.model || next.device !== this.#settings.device;
+    const changed =
+      next.model !== this.#settings.model ||
+      next.device !== this.#settings.device ||
+      next.provider !== this.#settings.provider;
+    const previous = this.#settings.customAddress;
+    if (previous !== next.customAddress && this.#cloud.access.consented("custom", previous)) {
+      this.#cloud.consent({ provider: "custom", given: false }, previous);
+    }
     writeSettings(this.#settingsPath, next);
     this.#settings = next;
     if (changed && (this.#loaded !== undefined || this.#loading !== undefined)) {
@@ -286,23 +340,44 @@ export class Dictation {
     this.#emit();
   }
 
-  /**
-   * Loads the chosen model when no model is loaded, and holds the engine until the hold is
-   * released. It rejects with a `MethodError` `not_found` when the model or the voice detection
-   * file is not downloaded, and with an `EngineError` when no device can load it.
-   */
-  async open(): Promise<DictationHold> {
+  /** Holds the selected model or the voice detector until release. Cloud access is checked before loading. */
+  async open(events?: CloudEvents): Promise<DictationHold> {
+    const settings = this.#settings;
+    const choice = this.#cloud.choice(settings);
+    if (!choice) return this.#engineHold(settings);
+    return this.#cloud.hold(
+      choice,
+      this.#engineHold(settings, cloudOffer(choice.provider)),
+      async () => {
+        if (
+          !settings.cloudFallback ||
+          this.#presence(this.#entry(settings.model)).state !== "ready"
+        )
+          return false;
+        try {
+          await this.#startLoading(settings.model, settings.device);
+          return true;
+        } catch (error) {
+          if (error instanceof MethodError && error.code === errorCode.notFound) return false;
+          throw error;
+        }
+      },
+      events,
+    );
+  }
+
+  async #engineHold(settings: DictationSettings, cloud?: ModelOffer): Promise<DictationHold> {
     this.#holds++;
     this.#stopIdleTimer();
     let loaded: Loaded;
     try {
-      loaded = this.#loaded ?? (await this.#startLoading());
+      loaded = await this.#startLoading(cloud ? voiceId : settings.model, settings.device);
     } catch (error) {
       this.#release();
       throw error;
     }
     let released = false;
-    const offer: ModelOffer = {
+    const offer: ModelOffer = cloud ?? {
       id: loaded.id,
       liveText: loaded.liveText,
       wordList: loaded.wordList,
@@ -331,22 +406,75 @@ export class Dictation {
   async close(): Promise<void> {
     this.#stopIdleTimer();
     this.#loaded = undefined;
+    this.#cloud.close();
     this.#download?.controller.abort(new Error("The server is stopping"));
     await this.#engine.shutDown();
     this.#setEngine({ state: "stopped" });
   }
 
-  #startLoading(): Promise<Loaded> {
-    if (this.#loading !== undefined) return this.#loading.promise;
-    const id = this.#settings.model;
-    const promise = this.#load(id).finally(() => {
+  async #startLoading(id: string, device: DictationSettings["device"]): Promise<Loaded> {
+    if (this.#loading) {
+      if (this.#loading.id === id) return this.#loading.promise;
+      await this.#loading.promise.catch(() => {});
+      return this.#startLoading(id, device);
+    }
+    if (this.#loaded?.id === id) return this.#loaded;
+    const promise = (id === voiceId ? this.#loadVoice() : this.#load(id, device)).finally(() => {
       this.#loading = undefined;
     });
     this.#loading = { id, promise };
     return promise;
   }
 
-  async #load(id: string): Promise<Loaded> {
+  async #loadVoice(): Promise<Loaded> {
+    const file = this.#options.list.voiceDetection;
+    this.#loaded = undefined;
+    this.#setEngine({ state: "loading" });
+    try {
+      if (!(await this.#files.verify(file))) await this.#downloadVoice();
+      await this.#engine.loadVoiceDetection(this.#files.path(file));
+      const loaded: Loaded = { id: voiceId, liveText: false, wordList: false, device: "cpu" };
+      this.#loaded = loaded;
+      this.#setEngine({ state: "ready" });
+      return loaded;
+    } catch (error) {
+      this.#setEngine(engineFailure(error));
+      throw error;
+    }
+  }
+
+  async #downloadVoice(): Promise<void> {
+    if (this.#download)
+      throw new MethodError(
+        errorCode.downloadBusy,
+        "Another model is downloading, so voice detection cannot start",
+      );
+    const controller = new AbortController();
+    this.#download = { id: voiceId, controller };
+    const file = this.#options.list.voiceDetection;
+    try {
+      await this.#downloader.checkSpace([file]);
+      const onProgress = (received: number, total: number) =>
+        this.#setDownload(voiceId, { state: "downloading", received, total });
+      onProgress(0, file.bytes);
+      await this.#downloader.download([file], { signal: controller.signal, onProgress });
+      this.#downloads.delete(voiceId);
+      for (const model of this.#options.list.models)
+        this.#downloads.set(model.id, this.#presence(model));
+      this.#emit();
+    } catch (error) {
+      this.#setDownload(voiceId, {
+        state: "failed",
+        code: error instanceof DownloadError ? error.code : errorCode.downloadFailed,
+        message: messageText(engineMessage(error), maxDownloadMessageLength),
+      });
+      throw error;
+    } finally {
+      this.#download = undefined;
+    }
+  }
+
+  async #load(id: string, device: DictationSettings["device"]): Promise<Loaded> {
     const entry = this.#entry(id);
     const voiceDetection = this.#options.list.voiceDetection;
     const usable = (await this.#files.verify(entry)) && (await this.#files.verify(voiceDetection));
@@ -354,11 +482,11 @@ export class Dictation {
       this.#setDownload(entry.id, this.#presence(entry));
       throw new MethodError(errorCode.notFound, `The model ${entry.name} is not downloaded`);
     }
-    return this.#loadOn(entry, await this.#chooseDevice());
+    return this.#loadOn(entry, await this.#chooseDevice(device));
   }
 
-  async #chooseDevice(): Promise<EngineDevice> {
-    if (this.#settings.device === "cpu") return "cpu";
+  async #chooseDevice(device: DictationSettings["device"]): Promise<EngineDevice> {
+    if (device === "cpu") return "cpu";
     this.#setEngine({ state: "starting" });
     try {
       this.#system = await this.#engine.describe();

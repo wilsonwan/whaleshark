@@ -347,6 +347,13 @@ describe("time limits", () => {
       await expectLimit(harness, call, 120_000);
     });
 
+    test("loading the detector alone has the CPU load limit", async () => {
+      const harness = await ready();
+      const call = harness.engine.loadVoiceDetection(modelPaths.voiceDetection);
+      await steps.waiting();
+      await expectLimit(harness, call, 120_000);
+    });
+
     test("a load on the GPU has 60 seconds", async () => {
       const harness = await ready();
       const call = harness.engine.load(modelPaths, "gpu");
