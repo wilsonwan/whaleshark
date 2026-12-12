@@ -33,6 +33,28 @@ const trustName = (value: unknown) =>
     value.replace(/[ _-]/gu, ""),
   );
 
+export function permissionKind(
+  call: { kind?: unknown; name?: unknown; title?: unknown },
+  meta: Fields,
+  params: Fields,
+) {
+  const requestMeta = isObject(params._meta) ? params._meta : {};
+  const kinds = [meta.kind, meta.type, requestMeta.kind, requestMeta.type].filter(
+    (value) => value !== undefined,
+  );
+  const ordinary =
+    typeof call.kind === "string" &&
+    ordinaryKinds.has(call.kind) &&
+    kinds.every((value) => value === call.kind);
+  const trust =
+    [call.name, ...kinds].some(trustName) ||
+    (!ordinary &&
+      /^trust (?:this |the )?(?:folder|workspace|project|directory)\??$/iu.test(
+        typeof call.title === "string" ? call.title.trim() : "",
+      ));
+  return { ordinary, trust };
+}
+
 const kinds = new Set(["allow_once", "reject_once", "allow_always", "reject_always"]);
 
 function usable(options: unknown[]) {
@@ -157,20 +179,7 @@ export class AcpRequests {
     const merged = this.#mapping.permission(toolCall, child, params.sessionId);
     if (!merged) return cancelled;
     const { call, subject, meta } = merged;
-    const requestMeta = isObject(params._meta) ? params._meta : {};
-    const kinds = [meta.kind, meta.type, requestMeta.kind, requestMeta.type].filter(
-      (value) => value !== undefined,
-    );
-    const ordinary =
-      call.kind !== null &&
-      ordinaryKinds.has(call.kind) &&
-      kinds.every((value) => value === call.kind);
-    const trust =
-      [call.name, ...kinds].some(trustName) ||
-      (!ordinary &&
-        /^trust (?:this |the )?(?:folder|workspace|project|directory)\??$/iu.test(
-          call.title.trim(),
-        ));
+    const { ordinary, trust } = permissionKind(call, meta, params);
     if (opening && (!trust || (call.kind !== null && call.kind !== "other"))) return cancelled;
     if (
       markedSecret(params) ||
