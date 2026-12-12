@@ -1,6 +1,14 @@
 import { describe, expect, test, vi } from "vite-plus/test";
-import { installMachinesBridge, installServerBridge, type ServerIpc } from "./server-bridge";
-import { machinesChannels, serverChannels } from "./server-channels";
+import { EventEmitter } from "node:events";
+import { AskpassServer } from "./ssh/askpass-server";
+import { entry, helper, temporaryFolder } from "./ssh/test-support";
+import {
+  installPromptsBridge,
+  installMachinesBridge,
+  installServerBridge,
+  type ServerIpc,
+} from "./server-bridge";
+import { promptChannels, machinesChannels, serverChannels } from "./server-channels";
 import type { PageSink } from "./server-connection";
 import type { Machines } from "./ssh/machines";
 
@@ -228,3 +236,77 @@ describe("the machines bridge", () => {
     expect(webContents.send).toHaveBeenCalledWith(machinesChannels.changed, []);
   });
 });
+
+test.each(["did-navigate", "render-process-gone", "closed"])(
+  "only the initiating main frame can act until %s",
+  async (event) => {
+    const { path, remove } = await temporaryFolder();
+    const prompts = new AskpassServer();
+    try {
+      expect(await prompts.listen(path, process.execPath, helper)).toBe(true);
+      const ipc = Object.assign(new EventEmitter(), { handle: vi.fn() });
+      const webContents = Object.assign(new EventEmitter(), {
+        mainFrame: {},
+        send: vi.fn(),
+        isDestroyed: () => false,
+      });
+      const window = Object.assign(new EventEmitter(), {
+        webContents,
+        isFocused: () => false,
+        isDestroyed: () => false,
+        flashFrame: vi.fn(),
+      });
+      const open = vi.fn(async () => {});
+      installPromptsBridge(ipc, window, prompts, open);
+      webContents.emit("did-navigate");
+      const cancel = vi.fn(() => attempt?.end());
+      const attempt = prompts.begin(entry, vi.fn(), cancel)!;
+      const address = "https://login.tailscale.com/a/one";
+      attempt.banner(address);
+      expect(window.flashFrame).toHaveBeenCalledWith(true);
+      window.emit("focus");
+      expect(window.flashFrame).toHaveBeenLastCalledWith(false);
+      window.emit("blur");
+      expect(window.flashFrame).toHaveBeenLastCalledWith(true);
+      const [channel, shown] = webContents.send.mock.calls[0];
+      expect(channel).toBe(promptChannels.changed);
+      expect(shown.address).toBe(address);
+      const own = { sender: webContents, senderFrame: webContents.mainFrame };
+      const args = [entry.id, shown.id];
+      const respond = vi.spyOn(prompts, "respond");
+      for (const stranger of [
+        { ...own, sender: {} },
+        { ...own, senderFrame: null },
+        { ...own, senderFrame: {} },
+      ]) {
+        ipc.emit(promptChannels.open, stranger, ...args);
+        ipc.emit(promptChannels.cancel, stranger, ...args);
+        ipc.emit(promptChannels.answer, stranger, ...args, "wrong");
+      }
+      ipc.emit(promptChannels.open, own, ...args, "https://example.test");
+      ipc.emit(promptChannels.answer, own, ...args);
+      ipc.emit(promptChannels.cancel, own);
+      expect(respond).not.toHaveBeenCalled();
+      ipc.emit(promptChannels.open, own, {}, shown.id);
+      ipc.emit(promptChannels.cancel, own, entry.id, []);
+      ipc.emit(promptChannels.answer, own, ...args, "yes");
+      expect(open).not.toHaveBeenCalled();
+      expect(cancel).not.toHaveBeenCalled();
+      ipc.emit(promptChannels.open, own, ...args);
+      expect(open).toHaveBeenCalledExactlyOnceWith(address);
+      webContents.mainFrame = {};
+      ipc.emit(
+        promptChannels.open,
+        { sender: webContents, senderFrame: webContents.mainFrame },
+        ...args,
+      );
+      (event === "closed" ? window : webContents).emit(event);
+      expect(cancel).toHaveBeenCalledExactlyOnceWith("Cancelled");
+      ipc.emit(promptChannels.open, own, ...args);
+      expect(open).toHaveBeenCalledOnce();
+    } finally {
+      prompts.close();
+      await remove();
+    }
+  },
+);

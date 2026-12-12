@@ -1,6 +1,7 @@
 import { spawn as nodeSpawn } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { ServerConnection, sshBackoff } from "../server-connection";
+import type { AskpassServer } from "./askpass-server";
 import { noAnswerMessage, sshCarrier } from "./carrier";
 import { endsWithApp, sshEnvironment } from "./command";
 import { describeMachine } from "./describe";
@@ -20,6 +21,7 @@ export interface SshLinkOptions {
   app: { name: string; version: string };
   env: NodeJS.ProcessEnv;
   instance?: string;
+  prompts?: AskpassServer;
   log: (line: string) => void;
   random?: () => number;
   nextConnection?: () => number;
@@ -33,6 +35,7 @@ export interface SshLinkOptions {
 
 export interface SshLinks {
   gate: OpenSshGate;
+  folder: string;
   connect: RegistryOptions["connect"];
   describe: RegistryOptions["describe"];
 }
@@ -42,13 +45,13 @@ export function sshLinks(options: SshLinkOptions): SshLinks {
   const env = sshEnvironment(options.env);
   const uid = options.uid ?? process.getuid?.() ?? 0;
   const gate = new OpenSshGate(env, spawn);
+  const folder = privateFolderPath({
+    env: options.env,
+    uid,
+    tmpdir: options.tmpdir ?? tmpdir(),
+    instance: options.instance ?? "app",
+  });
   const control = (id: string): ControlPathResult => {
-    const folder = privateFolderPath({
-      env: options.env,
-      uid,
-      tmpdir: options.tmpdir ?? tmpdir(),
-      instance: options.instance ?? "app",
-    });
     const made = ensurePrivateFolder(folder, uid);
     return made.ok ? controlPathFor(folder, id) : made;
   };
@@ -56,10 +59,12 @@ export function sshLinks(options: SshLinkOptions): SshLinks {
   const tailnet = { env, extraArgs: options.extraArgs, spawn };
   return {
     gate,
+    folder,
     connect: ({ id, socket, entry }) =>
       new ServerConnection({
         openCarrier: sshCarrier({
           entry,
+          prompts: options.prompts,
           openssh: () => gate.current(),
           control,
           hint: (target: MachineEntry) => tailnetHint(target, tailnet),

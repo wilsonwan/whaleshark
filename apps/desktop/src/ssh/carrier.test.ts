@@ -1,8 +1,11 @@
-import { existsSync, writeFileSync } from "node:fs";
+import { EventEmitter, once } from "node:events";
+import { connect, type Socket } from "node:net";
+import { statSync, readFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { ConnectFailure } from "../server-state";
 import {
+  BannerReader,
   killAfterMs,
   killRunningSsh,
   maxBytesBeforeStatus,
@@ -14,8 +17,9 @@ import {
   StatusReader,
   type SshCarrierDeps,
 } from "./carrier";
+import { AskpassServer, type Prompt } from "./askpass-server";
 import { sshArguments } from "./command";
-import { entry, fakeSpawn, temporaryFolder } from "./test-support";
+import { entry, fakeSpawn, helper, temporaryFolder } from "./test-support";
 
 const okLine = "WHALESHARK-ATTACH 1 ok\n";
 const unknownStatus = `${entry.name} answered with a status this app does not know. Update this app.`;
@@ -51,28 +55,31 @@ function setup(overrides: Partial<SshCarrierDeps> = {}) {
     closed: 0,
     order: [] as string[],
   };
-  const start = () =>
-    open({
-      drained: () => record.drained++,
-      connected: () => {
-        record.connected++;
-        record.order.push("connected");
+  const start = (kind: "person" | "background" = "background") =>
+    open(
+      {
+        drained: () => record.drained++,
+        connected: () => {
+          record.connected++;
+          record.order.push("connected");
+        },
+        failed: (failure) => {
+          record.failures.push(failure);
+          record.order.push("failed");
+        },
+        data: (bytes) => {
+          record.data.push(Buffer.from(bytes));
+          record.order.push("data");
+        },
+        closed: () => {
+          record.closed++;
+          record.order.push("closed");
+        },
       },
-      failed: (failure) => {
-        record.failures.push(failure);
-        record.order.push("failed");
-      },
-      data: (bytes) => {
-        record.data.push(Buffer.from(bytes));
-        record.order.push("data");
-      },
-      closed: () => {
-        record.closed++;
-        record.order.push("closed");
-      },
-    });
-  const run = async () => {
-    const carrier = start();
+      kind,
+    );
+  const run = async (kind: "person" | "background" = "background") => {
+    const carrier = start(kind);
     await settle();
     const child = spawned.at(-1)!.child;
     return { carrier, child };
@@ -803,4 +810,311 @@ test("reports the bytes waiting on the pipe and when it drains", async () => {
   child.stdin.emit("drain");
   expect(record.drained).toBe(1);
   carrier.close();
+});
+
+const url = "https://login.tailscale.com/a/example";
+test("a sign-in address is a complete word on a bounded line", () => {
+  const reader = new BannerReader();
+  for (const invalid of [
+    "http://login.tailscale.com/a",
+    "https://example@login.tailscale.com/a",
+    "https://login.tailscale.com:443/a",
+    "https://login.tailscale.com.evil/a",
+    "https://login.tailscale.com@evil/a",
+    url + "\\x",
+    url + "\x01",
+    url.padEnd(513, "x"),
+    "x".repeat(1025 - url.length - 1) + " " + url,
+  ])
+    expect(reader.push(Buffer.from(invalid + "\n"))).toBeUndefined();
+  expect(reader.push(Buffer.from("Go to https://login."))).toBeUndefined();
+  expect(reader.push(Buffer.from("tailscale.com/a/example\r\n"))).toBe(url);
+  const largest = url.padEnd(512, "x");
+  expect(reader.push(Buffer.from(" ".repeat(512) + largest + "\n"))).toBe(largest);
+});
+
+test("a background sign-in banner stops the ssh immediately", async () => {
+  const t = setup();
+  const { child } = await t.run();
+  child.err(url + "\n");
+  expect(child.signals).toEqual(["SIGTERM"]);
+  expect(t.record.failures[0].outcome).toEqual({
+    state: "needs-person",
+    reason: "auth",
+    message: "Tailscale asks you to sign in. Press Connect.",
+  });
+  expect(t.log.join("")).not.toContain(url);
+});
+
+test("a missing askpass server only prevents a person attempt", async () => {
+  const t = setup();
+  t.start("person");
+  await settle();
+  expect(t.spawned).toHaveLength(0);
+  expect(t.record.failures[0].outcome).toMatchObject({ state: "needs-person", reason: "auth" });
+  const { carrier } = await t.run();
+  expect(t.spawned).toHaveLength(1);
+  carrier.close();
+});
+
+describe("the private askpass listener", () => {
+  let folder: string;
+  let remove: () => Promise<void>;
+  let prompts: AskpassServer;
+  let visible: Prompt | null;
+  let path: string;
+  const changes = new EventEmitter();
+  const page = {
+    show: (prompt: Prompt | null) => {
+      visible = prompt;
+      changes.emit("show");
+    },
+    open: vi.fn(),
+  };
+  const sockets: Socket[] = [];
+  beforeEach(async () => {
+    ({ path: folder, remove } = await temporaryFolder());
+    path = join(folder, "askpass.sock");
+    prompts = new AskpassServer();
+    visible = null;
+    page.open.mockClear();
+    expect(await prompts.listen(folder, process.execPath, helper)).toBe(true);
+    prompts.attach(page);
+  });
+  afterEach(async () => {
+    prompts.close();
+    for (const socket of sockets.splice(0)) socket.destroy();
+    await remove();
+  });
+
+  async function start(machine = entry) {
+    const t = setup({
+      prompts,
+      entry: () => machine,
+      control: () => ({ ok: true, path: join(folder, machine.id + ".ctl") }),
+    });
+    const { child, carrier } = await t.run("person");
+    const token = t.spawned[0].options.env!.WHALESHARK_ASKPASS_TOKEN!;
+    const line = (prompt: string, kind?: string) => JSON.stringify({ token, prompt, kind }) + "\n";
+    return { ...t, child, carrier, line, token };
+  }
+
+  async function send(line: string) {
+    const socket = connect(path);
+    sockets.push(socket);
+    let reply = "";
+    socket.on("data", (data) => (reply += String(data)));
+    const closed = once(socket, "close").then(() => reply);
+    await once(socket, "connect");
+    if (line) socket.write(line);
+    return { socket, closed };
+  }
+  const received = async () => {
+    while (!visible) await once(changes, "show");
+    return visible;
+  };
+
+  test("the listener and launcher are private and a second app cannot replace either", async () => {
+    expect(statSync(folder).mode & 0o777).toBe(0o700);
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    const program = join(folder, "askpass");
+    expect(statSync(program).mode & 0o777).toBe(0o700);
+    const other = new AskpassServer();
+    expect(await other.listen(folder, process.execPath, helper)).toBe(false);
+    expect(readFileSync(program, "utf8")).toBe(
+      `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec '${process.execPath}' '${helper}' "$@"\n`,
+    );
+    expect(await (await send("wrong\n")).closed).toBe("");
+    for (const unsafe of ["/a'b", "/a\nb", "/a\rb", "relative"]) {
+      expect(await other.listen(join(folder, "new"), unsafe, helper)).toBe(false);
+      expect(await other.listen(join(folder, "new"), process.execPath, unsafe)).toBe(false);
+    }
+    expect(await other.listen(folder.padEnd(78, "x"), process.execPath, helper)).toBe(false);
+    expect(await other.listen(join(folder, "new"), process.execPath, join(folder, "missing"))).toBe(
+      false,
+    );
+    other.close();
+  });
+
+  test("refuses missing, malformed, unknown and expired requests with no reply", async () => {
+    const t = await start();
+    const good = t.line("password:");
+    for (const line of [
+      "null\n",
+      "{\n",
+      "{}\n",
+      '{"prompt":"password:"}\n',
+      good.replace(t.token, "0".repeat(64)),
+      t.line("x", "unknown"),
+      t.line("é".repeat(2048) + "!"),
+      good + good,
+      good.slice(0, -1).padEnd(8192, " ") + "\n",
+      "x".repeat(8192),
+    ])
+      expect(await (await send(line)).closed).toBe("");
+    t.child.out(okLine);
+    expect(await (await send(good)).closed).toBe("");
+    expect(visible).toBeNull();
+    t.carrier.close();
+  });
+
+  test("32 senders may wait five seconds, with no place for a 33rd", async () => {
+    const stalled = await Promise.all(Array.from({ length: 32 }, () => send("{")));
+    expect(await (await send("")).closed).toBe("");
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(stalled.every((s) => !s.socket.destroyed)).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await Promise.all(stalled.map((s) => s.closed))).toEqual(Array(32).fill(""));
+  });
+
+  test("accepts 8192 bytes including the newline and resumes only the unspent status time", async () => {
+    const t = await start();
+    await vi.advanceTimersByTimeAsync(12_000);
+    const text = "é".repeat(2048);
+    const line = t.line(text);
+    const { closed } = await send(
+      line.slice(0, -1) + " ".repeat(8192 - Buffer.byteLength(line)) + "\n",
+    );
+    const prompt = await received();
+    expect(prompt.text).toBe(text);
+    await vi.advanceTimersByTimeAsync(599_999);
+    expect(t.record.failures).toEqual([]);
+    prompts.respond(page, "answer", entry.id, prompt.id, "é".repeat(511));
+    expect(await closed).toBe(JSON.stringify({ answer: "é".repeat(511) }) + "\n");
+    await vi.advanceTimersByTimeAsync(17_999);
+    expect(t.record.failures).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(t.record.failures[0].outcome).toMatchObject({
+      state: "unavailable",
+      message: "Build box did not answer within 30 seconds",
+    });
+  });
+
+  test("a touch notification may disappear while another machine waits, and only that machine may answer next", async () => {
+    const a = await start();
+    const b = await start({ ...entry, id: "abcdef123456" });
+    const first = await send(a.line("Confirm presence", "none"));
+    const touch = await received();
+    expect(touch.kind).toBe("information");
+    prompts.respond(page, "answer", entry.id, touch.id, "");
+    expect(visible).toBe(touch);
+    const second = await send(b.line("Password:"));
+    await (
+      await send("bad\n")
+    ).closed;
+    expect(visible).toBe(touch);
+    first.socket.destroy();
+    await first.closed;
+    await (
+      await send("bad\n")
+    ).closed;
+    const next = await received();
+    expect(next.machine).toBe("abcdef123456");
+    for (const action of ["answer", "cancel", "open"] as const) {
+      prompts.respond(page, action, entry.id, next.id, "wrong");
+      prompts.respond({ ...page }, action, next.machine, next.id, "wrong");
+      prompts.respond(page, action, next.machine, touch.id, "wrong");
+    }
+    expect(visible).toBe(next);
+    prompts.respond(page, "answer", next.machine, next.id, "one");
+    prompts.respond(page, "answer", next.machine, next.id, "two");
+    expect(await second.closed).toBe('{"answer":"one"}\n');
+    expect(visible).toBeNull();
+    expect(a.record.failures).toEqual([]);
+    a.carrier.close();
+    b.carrier.close();
+  });
+
+  test("a further question withdraws a touch notification and a process exit revokes the whole attempt", async () => {
+    const t = await start();
+    const first = await send(t.line("Touch the key", "none"));
+    expect((await received()).kind).toBe("information");
+    const second = await send(t.line("Code?"));
+    expect(await first.closed).toBe('{"cancel":true}\n');
+    const next = await received();
+    expect(next.kind).toBe("question");
+    t.child.emit("exit", 255);
+    expect(visible).toBeNull();
+    prompts.respond(page, "answer", entry.id, next.id, "old");
+    expect(await second.closed).toBe('{"cancel":true}\n');
+    expect(await (await send(t.line("Password:"))).closed).toBe("");
+    t.child.emit("close", 255);
+  });
+
+  test("queue time counts toward each question's ten minutes", async () => {
+    const a = await start();
+    const b = await start({ ...entry, id: "abcdef123456" });
+    const one = await send(a.line("One?"));
+    await received();
+    await vi.advanceTimersByTimeAsync(10_000);
+    const two = await send(b.line("Two?"));
+    await (
+      await send("bad\n")
+    ).closed;
+    await vi.advanceTimersByTimeAsync(590_000);
+    expect(await one.closed).toBe('{"cancel":true}\n');
+    expect(a.record.failures[0].outcome).toMatchObject({ message: "The question timed out" });
+    expect(visible?.text).toBe("Two?");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await two.closed).toBe('{"cancel":true}\n');
+    expect(b.record.failures[0].outcome).toMatchObject({ message: "The question timed out" });
+    expect(visible).toBeNull();
+  });
+
+  test("losing an unanswered helper cancels its attempt", async () => {
+    const t = await start();
+    const { socket } = await send(t.line("Question?"));
+    await received();
+    socket.destroy();
+    await once(t.child, "exit");
+    expect(t.record.failures[0].outcome).toMatchObject({ message: "Cancelled" });
+    expect(visible).toBeNull();
+  });
+
+  test.each(["short", "ambiguous", "missing ending"])(
+    "refuses a %s host key question even with a confirmation hint",
+    async (bad) => {
+      const t = await start();
+      const fingerprint = "SHA256:" + "A".repeat(bad === "short" ? 42 : 43);
+      const text =
+        `The authenticity of host 'jump' can't be established.\nED25519 key fingerprint is ${fingerprint}.\n` +
+        (bad === "ambiguous" ? fingerprint + "\n" : "") +
+        (bad === "missing ending"
+          ? ""
+          : "Are you sure you want to continue connecting (yes/no/[fingerprint])? ");
+      expect(await (await send(t.line(text, "confirm"))).closed).toBe("");
+      expect(visible).toBeNull();
+      expect(t.record.failures[0].outcome).toMatchObject({ state: "needs-person" });
+    },
+  );
+
+  test.each(["timeout", "status", "cancel"])("browser sign-in ends on %s", async (how) => {
+    const t = await start();
+    t.child.err("Visit https://login.");
+    t.child.err("tailscale.com/a/example\n");
+    const shown = await received();
+    expect(shown).toMatchObject({ kind: "tailscale", address: url });
+    prompts.respond(page, "answer", entry.id, shown.id, "yes");
+    prompts.respond(page, "open", "wrong", shown.id);
+    expect(page.open).not.toHaveBeenCalled();
+    prompts.respond(page, "open", entry.id, shown.id);
+    expect(page.open).toHaveBeenCalledExactlyOnceWith(url);
+    await vi.advanceTimersByTimeAsync(299_999);
+    t.child.err(url + "\n");
+    expect(visible).toBe(shown);
+    if (how === "status") t.child.out(okLine);
+    if (how === "cancel") prompts.respond(page, "cancel", entry.id, shown.id);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(visible).toBeNull();
+    prompts.respond(page, "open", entry.id, shown.id);
+    expect(page.open).toHaveBeenCalledOnce();
+    if (how === "status") expect(t.record.connected).toBe(1);
+    else
+      expect(t.record.failures[0].outcome).toMatchObject({
+        reason: "auth",
+        message: how === "timeout" ? "Sign-in timed out" : "Cancelled",
+      });
+    expect(t.log.join("")).not.toContain(url);
+    t.carrier.close();
+  });
 });

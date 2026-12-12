@@ -1,7 +1,8 @@
 import type { ChildProcess } from "node:child_process";
 import { rmSync } from "node:fs";
-import type { Carrier, CarrierEvents, OpenCarrier } from "../server-connection";
+import type { AttemptKind, Carrier, CarrierEvents, OpenCarrier } from "../server-connection";
 import type { FailureOutcome } from "../server-state";
+import type { AskpassServer, SignIn } from "./askpass-server";
 import { sshArguments, sshSpawnOptions } from "./command";
 import type { ControlPathResult } from "./private-folder";
 import type { MachineEntry } from "./entry";
@@ -77,7 +78,36 @@ export function parseStatus(line: string): Status {
   return { kind: "unknown" };
 }
 
+export class BannerReader {
+  #line = Buffer.alloc(1024);
+  #length = 0;
+
+  push(chunk: Buffer): string | undefined {
+    for (const byte of chunk) {
+      if (byte !== 10) {
+        if (this.#length < this.#line.length) this.#line[this.#length] = byte;
+        this.#length++;
+        continue;
+      }
+      const length = this.#length;
+      this.#length = 0;
+      if (length > this.#line.length) continue;
+      const line = this.#line.toString("utf8", 0, length).replace(/\r$/, "");
+      for (const word of line.split(/[ \t]+/)) {
+        if (
+          Buffer.byteLength(word) <= 512 &&
+          /^https:\/\/login\.tailscale\.com(?:[/?#]|$)/.test(word) &&
+          !/[\\\p{Cc}\s\uFFFD]/u.test(word) &&
+          URL.canParse(word)
+        )
+          return word;
+      }
+    }
+  }
+}
+
 export interface SshCarrierDeps {
+  prompts?: AskpassServer;
   entry: () => MachineEntry;
   openssh: () => Promise<OpenSshCheck>;
   control: (id: string) => ControlPathResult;
@@ -119,29 +149,49 @@ class SshRun implements Carrier {
   #child: ChildProcess | undefined;
   #entry: MachineEntry | undefined;
   #reader = new StatusReader();
+  #banner = new BannerReader();
+  #signIn?: SignIn;
+  #remaining = statusDeadlineMs;
+  #startedAt = 0;
+  #browser = false;
   #stderr: Buffer = Buffer.alloc(0);
   #deadline: ReturnType<typeof setTimeout> | undefined;
   #killTimer: ReturnType<typeof setTimeout> | undefined;
   #resolveExited!: () => void;
   readonly exited: Promise<void>;
 
-  constructor(deps: SshCarrierDeps, events: CarrierEvents, previous: Promise<void>) {
+  constructor(
+    deps: SshCarrierDeps,
+    events: CarrierEvents,
+    previous: Promise<void>,
+    kind: AttemptKind,
+  ) {
     this.#deps = deps;
     this.#events = events;
     this.exited = new Promise((resolve) => (this.#resolveExited = resolve));
-    void this.#start(previous);
+    if (kind === "person") {
+      this.#signIn = deps.prompts?.begin(
+        deps.entry(),
+        (paused) => this.#pause(paused),
+        (message) => this.#needsPerson(message),
+      );
+    }
+    void this.#start(previous, kind);
   }
 
-  async #start(previous: Promise<void>): Promise<void> {
+  async #start(previous: Promise<void>, kind: AttemptKind): Promise<void> {
     const check = await this.#deps.openssh();
     if (this.#closed) return this.#resolveExited();
     const entry = this.#deps.entry();
     this.#entry = entry;
     if (!check.ok) return this.#fail("openssh", { state: "unavailable", message: check.message });
+    if (kind === "person" && !this.#signIn)
+      return this.#needsPerson("Whaleshark could not prepare the SSH prompts.");
     const control = this.#deps.control(entry.id);
     if (!control.ok)
       return this.#fail("control-path", { state: "unavailable", message: control.message });
     const command = sshArguments(entry, control.path, {
+      person: kind === "person",
       home: this.#deps.home,
       extraArgs: this.#deps.extraArgs,
     });
@@ -158,7 +208,11 @@ class SshRun implements Carrier {
     removeSocket(control.path);
     let child: ChildProcess;
     try {
-      child = this.#deps.spawn(program, args, sshSpawnOptions(this.#deps.env));
+      child = this.#deps.spawn(
+        program,
+        args,
+        sshSpawnOptions(this.#deps.env, this.#signIn?.askpass),
+      );
     } catch (error) {
       return this.#fail("spawn", {
         state: "unavailable",
@@ -168,17 +222,23 @@ class SshRun implements Carrier {
     this.#child = child;
     running.set(child, control.path);
     this.#phase = "status";
-    this.#deadline = setTimeout(() => {
-      if (this.#phase !== "status") return;
-      this.#fail("no-answer", {
-        state: "unavailable",
-        message: noAnswerMessage(entry.name),
-      });
-    }, statusDeadlineMs);
+    this.#resume();
     child.stdin?.on("drain", () => this.#events.drained?.());
     child.stdin?.on("error", () => {});
     child.stdout?.on("data", (chunk: Buffer) => this.#onOutput(chunk));
     child.stderr?.on("data", (chunk: Buffer) => {
+      if (this.#phase !== "status" || this.#closed) return;
+      if (!this.#browser) {
+        const address = this.#banner.push(chunk);
+        if (address) {
+          if (!this.#signIn)
+            return this.#needsPerson("Tailscale asks you to sign in. Press Connect.");
+          this.#browser = true;
+          clearTimeout(this.#deadline);
+          this.#deadline = setTimeout(() => this.#needsPerson("Sign-in timed out"), 300_000);
+          this.#signIn.banner(address);
+        }
+      }
       this.#stderr = Buffer.concat([this.#stderr, chunk]);
       if (this.#stderr.length > maxStderrBytes) {
         this.#stderr = this.#stderr.subarray(this.#stderr.length - maxStderrBytes);
@@ -196,12 +256,42 @@ class SshRun implements Carrier {
       });
     });
     child.once("exit", () => {
+      this.#endSignIn();
       running.delete(child);
       removeSocket(control.path);
       clearTimeout(this.#killTimer);
       this.#resolveExited();
     });
     child.once("close", (code, signal) => void this.#onClose(code, signal));
+  }
+
+  #needsPerson(message: string): void {
+    this.#fail("auth", { state: "needs-person", reason: "auth", message });
+  }
+
+  #resume(): void {
+    this.#startedAt = performance.now();
+    this.#deadline = setTimeout(() => {
+      this.#fail("no-answer", {
+        state: "unavailable",
+        message: noAnswerMessage(this.#entry!.name),
+      });
+    }, this.#remaining);
+  }
+
+  #pause(paused: boolean): void {
+    if (this.#browser || this.#phase !== "status" || this.#closed) return;
+    if (paused && this.#deadline !== undefined) {
+      clearTimeout(this.#deadline);
+      this.#deadline = undefined;
+      this.#remaining -= performance.now() - this.#startedAt;
+    } else if (!paused && this.#deadline === undefined) this.#resume();
+  }
+
+  #endSignIn(): void {
+    this.#signIn?.end();
+    this.#signIn = undefined;
+    clearTimeout(this.#deadline);
   }
 
   #onOutput(chunk: Buffer): void {
@@ -229,8 +319,8 @@ class SshRun implements Carrier {
     const status = parseStatus(scan.text);
     switch (status.kind) {
       case "ok":
-        clearTimeout(this.#deadline);
         this.#phase = "pipe";
+        this.#endSignIn();
         this.#events.connected();
         if (scan.rest.length > 0) this.#events.data(scan.rest);
         return;
@@ -265,7 +355,7 @@ class SshRun implements Carrier {
     const entry = this.#entry!;
     const exit = code ?? signal ?? "none";
     this.#phase = "ending";
-    clearTimeout(this.#deadline);
+    this.#endSignIn();
     if (code === usageExit) {
       return this.#fail("old-server", { state: "not-installed", reason: "old" }, exit);
     }
@@ -285,7 +375,8 @@ class SshRun implements Carrier {
   ): void {
     if (this.#phase === "done" || this.#closed) return;
     this.#phase = "done";
-    clearTimeout(this.#deadline);
+    this.#closed = true;
+    this.#endSignIn();
     this.#deps.log(`SSH ${this.#entry?.id ?? "unknown"}: ${classification} (exit ${exit})`);
     this.#events.failed({ message: "message" in outcome ? outcome.message : "", outcome });
     this.#terminate();
@@ -320,7 +411,7 @@ class SshRun implements Carrier {
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
-    clearTimeout(this.#deadline);
+    this.#endSignIn();
     this.#terminate();
     if (!this.#child) this.#resolveExited();
   }
@@ -329,8 +420,8 @@ class SshRun implements Carrier {
 /** Runs are serialised: a new `ssh` starts only after the one before it has exited. */
 export function sshCarrier(deps: SshCarrierDeps): OpenCarrier {
   let last: Promise<void> = Promise.resolve();
-  return (events) => {
-    const run = new SshRun(deps, events, last);
+  return (events, kind = "background") => {
+    const run = new SshRun(deps, events, last, kind);
     last = Promise.all([last, run.exited]).then(() => {});
     return run;
   };

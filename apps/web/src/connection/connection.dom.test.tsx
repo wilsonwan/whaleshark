@@ -266,7 +266,7 @@ describe("a machine reached over SSH", () => {
       desktop: { server: fake.server, machines: machines.part },
     });
     await flush();
-    return { ...rendered, fake };
+    return { ...rendered, fake, machines };
   }
 
   const needsPerson = (reason: "auth" | "host-key-unknown" | "host-key-changed") =>
@@ -313,25 +313,25 @@ describe("a machine reached over SSH", () => {
     [
       "needs-person auth",
       needsPerson("auth"),
-      "Forge refused the sign-in.",
-      /Add your key to the SSH agent/,
+      "Forge needs you to sign in.",
+      /Press Connect to sign in/,
     ],
     [
       "needs-person host-key-unknown",
       needsPerson("host-key-unknown"),
       "The host key of Forge is not known.",
-      /Connect to it once with ssh in a terminal/,
+      /Press Connect to check the host key/,
     ],
     [
       "needs-person host-key-changed",
       needsPerson("host-key-changed"),
       "The host key of Forge has changed.",
-      /remove the old key from your known_hosts/,
+      /The host key of Forge has changed/,
     ],
   ])(
     "the notice for %s names the machine, quotes the message and tells what to do",
     async (_n, state, title, advice) => {
-      const { fake, user } = await renderOnMachine(state);
+      const { machines, user } = await renderOnMachine(state);
       const area = within(listArea());
       expect(area.getByText(title)).toBeTruthy();
       expect(area.getByText(/Permission denied \(publickey\)\./).textContent).toBe(
@@ -339,8 +339,8 @@ describe("a machine reached over SSH", () => {
       );
       expect(area.getByText(advice)).toBeTruthy();
       expect(area.queryByText("No sessions yet")).toBeNull();
-      await user.click(area.getByRole("button", { name: "Try again" }));
-      expect(fake.retry).toHaveBeenCalledOnce();
+      await user.click(area.getByRole("button", { name: "Connect" }));
+      expect(machines.mocks.retry).toHaveBeenCalledExactlyOnceWith(forge);
     },
   );
 
@@ -358,12 +358,12 @@ describe("a machine reached over SSH", () => {
       "This app checks again every 5 minutes.",
     ],
   ])("the notice for a server that is %s", async (_name, state, title, advice) => {
-    const { fake, user } = await renderOnMachine(state);
+    const { machines, user } = await renderOnMachine(state);
     const area = within(listArea());
     expect(area.getByText(title)).toBeTruthy();
     expect(area.getByText(advice)).toBeTruthy();
     await user.click(area.getByRole("button", { name: "Try again" }));
-    expect(fake.retry).toHaveBeenCalledOnce();
+    expect(machines.mocks.retry).toHaveBeenCalledExactlyOnceWith(forge);
   });
 
   test("the notice for a server that is not running names the machine", async () => {
