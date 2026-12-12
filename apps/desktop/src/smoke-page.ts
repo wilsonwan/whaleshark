@@ -830,7 +830,7 @@ async function checkSecretAnswer(action: "Provide" | "Decline") {
     );
   await until(
     () => panelTitle(document) === "Secret requested" && field() !== null,
-    "the secret request",
+    `the secret request to ${action}`,
     turnTimeoutMs,
   );
   const value = crypto.randomUUID();
@@ -854,7 +854,7 @@ async function checkSecretAnswer(action: "Provide" | "Decline") {
   const empty = !pending.value;
   document.execCommand("redo");
   pending.disabled = true;
-  const cleared = empty && !pending.value;
+  if (!empty || pending.value) throw new Error(`Expected a fresh secret field after ${action}`);
   await until(() => panelTitle(document) === null, "the secret panel to go", turnTimeoutMs);
   if (action === "Provide") {
     await until(
@@ -863,7 +863,6 @@ async function checkSecretAnswer(action: "Provide" | "Decline") {
       turnTimeoutMs,
     );
   } else await untilDone("the declined secret request to finish");
-  return cleared;
 }
 
 async function checkAgentTools() {
@@ -874,10 +873,7 @@ async function checkAgentTools() {
     turnTimeoutMs,
   );
 
-  const provided = await checkSecretAnswer("Provide");
-  const declined = await checkSecretAnswer("Decline");
-  if (!provided || !declined)
-    throw new Error(`Secret edit history cleared after Provide: ${provided}, Decline: ${declined}`);
+  await checkSecretAnswer("Provide");
 
   await sendFromComposer("tools-hold");
   const marked = () =>
@@ -1112,6 +1108,8 @@ export async function checkSession() {
     () => `the conversation to show ${defaultTurnMissing(document) ?? "the session done"}`,
     turnTimeoutMs,
   );
+  // The fake waits for tool discovery once per process. Archiving closes this agent.
+  await checkSecretAnswer("Decline");
   await checkSessionList();
   await sendFromComposer("approval");
   await answerInPanel("Run a command", "Allow once");
