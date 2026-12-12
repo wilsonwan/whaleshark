@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/release.ts"
+    ".": "./src/release.ts",
+    "./setup": "./src/setup.ts"
   },
   "dependencies": {
     "@whaleshark/protocol": "workspace:*"

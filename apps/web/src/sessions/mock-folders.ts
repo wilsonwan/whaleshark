@@ -170,6 +170,8 @@ function refusal<T>(error: FsError, path: string): Outcome<T> {
 
 /** The folders of a tree, as the folder browser sees them through the server. */
 export interface MockFolders {
+  occupied(path: string): boolean;
+  checkout(parent: string, name: string): boolean;
   list(params: ListFolderParams): Outcome<FolderListing>;
   /**
     Checks a folder before it is added as a project, and returns its real path: it exists, is a
@@ -219,6 +221,16 @@ export function mockFolders(
   }
 
   return {
+    occupied(path) {
+      return !("error" in lookup(root, path, false));
+    },
+    checkout(parent, name) {
+      const found = lookup(root, parent, true);
+      if ("error" in found || found.node.kind !== "folder" || own(found.node.entries, name))
+        return false;
+      found.node.entries = { ...found.node.entries, [name]: repo() };
+      return true;
+    },
     list({ path = "~", hidden }) {
       const invalid = checkPath(path);
       if (invalid) return { ok: false, failure: invalid };

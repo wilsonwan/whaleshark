@@ -10,6 +10,13 @@ internal constructor(
     val id = entry.id
     val user = entry.user
 
+    fun sameTarget(other: VerifiedTarget) =
+        owner === other.owner &&
+            id == other.id &&
+            user == other.user &&
+            address == other.address &&
+            key == other.key
+
     internal fun belongsTo(identity: Any, entry: MachineEntry) =
         owner === identity && id == entry.id && user == entry.user && address in entry.addresses
 }

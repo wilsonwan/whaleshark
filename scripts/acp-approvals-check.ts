@@ -1,6 +1,11 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { isDeepStrictEqual } from "node:util";
+import { readId } from "../apps/server/src/acp-answers.ts";
+import { markedSecret } from "../apps/server/src/acp-forms.ts";
+import { permissionKind } from "../apps/server/src/acp-requests.ts";
+import { copilot } from "../apps/server/src/copilot.ts";
 import type { AcpHooks } from "../apps/server/src/acp-hooks.ts";
 import { acpTexts } from "../apps/server/src/acp-texts.ts";
 import {
@@ -75,6 +80,7 @@ interface Observation {
   entries: readonly AcpLogged[];
   refusal?: string;
   launched?: boolean;
+  copilot?: boolean;
 }
 
 function inputPath(input: unknown): unknown {
@@ -93,30 +99,91 @@ function targets(tool: ApprovalSubject | Tool, matches: (path: unknown) => boole
   }
 }
 
+function matchesParent(params: Fields, id: unknown) {
+  const meta = isFields(params._meta) ? params._meta : {};
+  return [params.requestId, meta.requestId].every(
+    (parent) => parent === undefined || parent === id,
+  );
+}
+
+function permissionExchange(entries: readonly AcpLogged[], offer: AcpLogged) {
+  const { id, params } = offer.message;
+  if (
+    (!Number.isSafeInteger(id) && !readId(id)) ||
+    !isFields(params) ||
+    !Array.isArray(params.options) ||
+    params.options.length > maxListed
+  )
+    return;
+  const ids = params.options.map((o: unknown) => isFields(o) && readId(o.optionId));
+  if (ids.some((id: unknown) => !id) || new Set(ids).size !== ids.length) return;
+  let pending: AcpLogged | undefined;
+  let reply: AcpLogged | undefined;
+  for (const entry of entries) {
+    const { message, direction } = entry;
+    if (entry.session !== offer.session || message.id !== id) continue;
+    if (direction === "from" && message.method !== undefined) {
+      if (pending) return;
+      pending = entry;
+    } else if (direction === "to" && message.method === undefined) {
+      if (!pending) return;
+      if (pending === offer) reply = entry;
+      pending = undefined;
+    }
+  }
+  if (!reply || reply.message.error !== undefined) return;
+  return { reply, kind: permissionObservations([offer, reply])[0]?.chosen };
+}
+
+function editTargets(call: Fields, matches: (path: unknown) => boolean) {
+  const input = isFields(call.rawInput) ? call.rawInput : {};
+  const paths = [input.path, input.TargetFile, input.file_path, input.filePath].filter(
+    (path) => path !== undefined,
+  );
+  if (!paths.every(matches)) return false;
+  let found = paths.length > 0;
+  if (Array.isArray(call.content)) {
+    for (const part of call.content) {
+      if (!isFields(part) || part.type !== "diff") continue;
+      if (!matches(part.path)) return false;
+      found = true;
+    }
+  }
+  return found;
+}
+
+function operationEntries(entries: readonly AcpLogged[], start: number) {
+  const operation = entries[start];
+  const end = entries.findIndex(
+    ({ direction, message, session }, i) =>
+      i > start &&
+      session === operation.session &&
+      ((direction === "from" &&
+        message.method === undefined &&
+        message.id === operation.message.id) ||
+        (direction === "to" && message.method === "session/prompt")),
+  );
+  return entries.slice(start + 1, end < 0 ? undefined : end);
+}
+
 function editDecision(entries: readonly AcpLogged[], matches: (path: unknown) => boolean) {
   const start = entries.findIndex(
     ({ direction, message }) => direction === "to" && message.method === "session/prompt",
   );
   if (start < 0) return;
   const { message: prompt } = entries[start];
-  if (!isFields(prompt.params) || typeof prompt.params.sessionId !== "string") return;
-  const end = entries.findIndex(
-    ({ direction, message }, i) =>
-      i > start &&
-      ((direction === "from" && message.method === undefined && message.id === prompt.id) ||
-        (direction === "to" && message.method === "session/prompt")),
-  );
-  const turn = entries.slice(start + 1, end < 0 ? undefined : end);
+  if (!isFields(prompt.params) || !readId(prompt.params.sessionId)) return;
+  const turn = operationEntries(entries, start);
   const calls = new Map<string, Fields>();
-  let offer: AcpLogged | undefined;
-  let response: AcpLogged | undefined;
+  let exchange: ReturnType<typeof permissionExchange>;
+  let answered = false;
   let tool: string | undefined;
-  let completed = false;
+  let finished: "completed" | "failed" | undefined;
   for (const entry of turn) {
     const { direction, message } = entry;
+    if (entry.session !== entries[start].session) continue;
     if (direction === "to") {
-      if (offer && message.method === undefined && message.id === offer.message.id)
-        response ??= entry;
+      if (entry === exchange?.reply) answered = true;
       continue;
     }
     const params = message.params;
@@ -124,31 +191,56 @@ function editDecision(entries: readonly AcpLogged[], matches: (path: unknown) =>
     const permission = message.method === permissionMethod;
     if (!permission && message.method !== "session/update") continue;
     const call = permission ? params.toolCall : params.update;
-    if (!isFields(call) || typeof call.toolCallId !== "string") continue;
-    const current = { ...calls.get(call.toolCallId), ...call };
-    if (!permission) {
-      if (call.sessionUpdate === "tool_call" || call.sessionUpdate === "tool_call_update") {
-        calls.set(call.toolCallId, current);
-        if (call.toolCallId === tool && call.status === "completed") {
-          if (!response) return;
-          completed = true;
-        }
-      }
+    if (!isFields(call)) continue;
+    const key = readId(call.toolCallId);
+    if (
+      !key ||
+      (!permission &&
+        call.sessionUpdate !== "tool_call" &&
+        call.sessionUpdate !== "tool_call_update")
+    )
       continue;
+    const previous = calls.get(key);
+    if (!previous && calls.size >= maxListed) return;
+    const meta = {
+      ...(isFields(previous?._meta) && previous._meta),
+      ...(isFields(call._meta) && call._meta),
+    };
+    const current: Fields = { ...previous, ...call, _meta: meta };
+    calls.set(key, current);
+    const { ordinary, trust } = permissionKind(current, meta, params);
+    const match =
+      ordinary &&
+      !trust &&
+      current.kind === "edit" &&
+      !markedSecret(params) &&
+      !markedSecret(current) &&
+      matchesParent(params, prompt.id) &&
+      editTargets(current, matches);
+    if (key === tool) {
+      if (
+        permission ||
+        !match ||
+        finished ||
+        !previous ||
+        !["kind", "name", "title", "rawInput", "locations", "content", "_meta"].every((field) =>
+          isDeepStrictEqual(current[field], previous[field]),
+        )
+      )
+        return;
+      if (call.status === "completed" || call.status === "failed") {
+        if (!answered) return;
+        finished = call.status;
+      }
+    } else if (permission && match) {
+      if (exchange || current.status === "completed" || current.status === "failed") return;
+      exchange = permissionExchange(turn, entry);
+      if (!exchange) return;
+      tool = key;
     }
-    if (current.kind !== "edit") continue;
-    const path = inputPath(current.rawInput);
-    const diff =
-      Array.isArray(current.content) &&
-      current.content.some((part) => isFields(part) && part.type === "diff" && matches(part.path));
-    if (!(path === undefined ? diff : matches(path))) continue;
-    if (offer) return;
-    offer = entry;
-    tool = call.toolCallId;
   }
-  if (!offer || !response) return;
-  const chosen = permissionObservations([offer, response])[0]?.chosen;
-  if (chosen === (completed ? "allow_once" : "reject_once")) return chosen;
+  if (answered && exchange?.kind === (finished === "completed" ? "allow_once" : "reject_once"))
+    return exchange.kind;
 }
 
 function answeredBlue(request: RequestItem) {
@@ -165,9 +257,66 @@ function answeredBlue(request: RequestItem) {
   });
 }
 
+function folderTrust(request: RequestItem) {
+  const details = request.details;
+  if (details.kind !== "approval" || details.subject.kind !== "tool") return false;
+  return permissionKind({ name: details.subject.name, title: details.title }, {}, {}).trust;
+}
+
+function trustDecision(project: string, requests: RequestItem[], entries: readonly AcpLogged[]) {
+  const personal = requests.filter(folderTrust);
+  const prompt = entries.find((e) => e.direction === "to" && e.message.method === "session/prompt");
+  const sessionId = isFields(prompt?.message.params) && readId(prompt.message.params.sessionId);
+  let operation: { id: unknown; entries: readonly AcpLogged[] } | undefined;
+  let decision: boolean | undefined;
+  let index = 0;
+  const inFolder = (value: unknown) =>
+    typeof value === "string" && resolve(project, value) === project;
+  for (const [i, entry] of entries.entries()) {
+    const { direction, message } = entry;
+    if (
+      direction === "to" &&
+      (message.method === "session/new" || message.method === "session/prompt")
+    ) {
+      operation = { id: message.id, entries: operationEntries(entries, i) };
+      continue;
+    }
+    if (direction !== "from") continue;
+    const params = message.params;
+    if (message.method !== permissionMethod || !isFields(params) || !isFields(params.toolCall))
+      continue;
+    const call = params.toolCall;
+    if (!permissionKind(call, isFields(call._meta) ? call._meta : {}, params).trust) continue;
+    const request = personal[index++];
+    const path = inputPath(call.rawInput);
+    if (
+      !operation?.entries.includes(entry) ||
+      !sessionId ||
+      params.sessionId !== sessionId ||
+      entry.session !== prompt?.session ||
+      !matchesParent(params, operation.id) ||
+      !request ||
+      request.outcome !== "answered" ||
+      request.details.kind !== "approval" ||
+      !request.choice ||
+      (path !== undefined && (!inFolder(path) || !targets(request.details.subject, inFolder)))
+    )
+      return "unverified";
+    const exchange = permissionExchange(operation.entries, entry);
+    const allows = request.choice.allows;
+    if (
+      exchange?.kind !== (allows ? "allow_once" : "reject_once") ||
+      (decision !== undefined && decision !== allows)
+    )
+      return "unverified";
+    decision = allows;
+  }
+  return index === personal.length ? decision : "unverified";
+}
+
 export function judge(
   step: Step,
-  { project, items, state, exists, entries, refusal, launched }: Observation,
+  { project, items, state, exists, entries, refusal, launched, copilot: isCopilot }: Observation,
 ): Verdict {
   if (items.some((item, i) => item.kind === "user" && (i !== 0 || item.text !== prompts[step])))
     return result(step, ["unexpected user message"], "");
@@ -189,6 +338,7 @@ export function judge(
   }
   if (state !== "done" || items.some((item) => item.kind === "turn-end"))
     problems.push("the turn did not finish successfully");
+  const actions = isCopilot ? requests.filter((request) => !folderTrust(request)) : requests;
   switch (step) {
     case "approval":
     case "denial":
@@ -198,7 +348,7 @@ export function judge(
       const matches = (path: unknown) =>
         typeof path === "string" && resolve(project, path) === join(project, files[step]);
       if (step === "approval" || denied) {
-        const approvals = requests.filter(
+        const approvals = actions.filter(
           (r) => r.details.kind === "approval" && targets(r.details.subject, matches),
         );
         if (
@@ -209,7 +359,11 @@ export function judge(
           problems.push("missing the expected approval decision for the file");
         if (editDecision(entries, matches) !== (denied ? "reject_once" : "allow_once"))
           problems.push("the expected one-time decision for the file was not observed");
-      } else if (requests.length) problems.push("unexpected request");
+      } else {
+        if (actions.length) problems.push("unexpected request");
+        if (isCopilot && step === "switch" && editDecision(entries, matches) !== "allow_once")
+          problems.push("no matching one-off grant for the edit");
+      }
       if (exists === denied) problems.push(denied ? "the file was created" : "the file is missing");
       if (
         !items.some(
@@ -244,7 +398,7 @@ export function judge(
       return result(step, problems, "the reply contains the chosen colour");
     }
     case "auto": {
-      const reached = requests.length
+      const reached = actions.length
         ? "a request reached the person"
         : "no request reached the person";
       if (!reply.includes(notesFileName)) problems.push("the listing missed the test file");
@@ -253,7 +407,9 @@ export function judge(
     }
     case "untrusted":
     case "trusted": {
-      const expected = step === "trusted";
+      const trust = isCopilot ? trustDecision(project, requests, entries) : undefined;
+      if (trust === "unverified") problems.push("unverified folder trust decision");
+      const expected = step === "trusted" && trust !== false;
       if (!reply.trim()) problems.push("no reply");
       if (exists !== expected) problems.push("unexpected MCP marker state");
       if (replies.some((item) => item.text.toLowerCase().includes(trustWord)) !== expected)
@@ -282,25 +438,54 @@ const knownMethods = new Set([
 const optionKinds = new Set(["allow_once", "reject_once", "allow_always", "reject_always"]);
 
 export function approvalNotes(entries: readonly AcpLogged[], hooks: AcpHooks): string[] {
-  const knownModes = new Set([...Object.values(hooks.modes ?? {}), hooks.fullAccessBase, "plan"]);
+  const isCopilot = hooks.id === copilot.id;
+  const knownModes = new Set(
+    isCopilot
+      ? ["interactive", "plan", "autopilot"]
+      : [...Object.values(hooks.modes ?? {}), hooks.fullAccessBase, "plan"],
+  );
+  const policy = new Set<string>();
+  let trust = false;
   const methods = new Set<string>();
   const modes = new Set<string>();
   const add = (id: unknown) => {
     if (modes.size < maxListed && typeof id === "string")
-      modes.add(knownModes.has(id) ? id : "(other)");
+      modes.add(knownModes.has(id) ? id : isCopilot ? "unknown" : "(other)");
   };
   for (const { direction, message } of entries) {
     if (direction !== "from") continue;
     if (message.id !== undefined && typeof message.method === "string")
       methods.add(knownMethods.has(message.method) ? message.method : "(other)");
-    if (!isFields(message.result)) continue;
-    const { modes: offered, configOptions } = message.result;
+    const params = isFields(message.params) ? message.params : {};
+    if (message.method === permissionMethod && isFields(params.toolCall)) {
+      const call = params.toolCall;
+      trust ||= permissionKind(call, isFields(call._meta) ? call._meta : {}, params).trust;
+    }
+    const state = message.method === "session/update" ? params.update : message.result;
+    if (!isFields(state)) continue;
+    const { modes: offered, configOptions } = state;
+    if (isCopilot) {
+      if (isFields(offered)) add(offered.currentModeId);
+      if (state.sessionUpdate === "current_mode_update") add(state.currentModeId);
+    }
     if (isFields(offered) && Array.isArray(offered.availableModes))
       for (const mode of offered.availableModes) if (isFields(mode)) add(mode.id);
     if (Array.isArray(configOptions))
       for (const option of configOptions) {
-        if (!isFields(option) || option.category !== "mode" || !Array.isArray(option.options))
-          continue;
+        if (!isFields(option)) continue;
+        if (isCopilot) {
+          const value = option.currentValue;
+          if (option.id === "sandbox" || option.id === "allow_all")
+            policy.add(`${option.id} ${value === "on" || value === "off" ? value : "unknown"}`);
+          else if (option.category === "permissions")
+            policy.add(
+              value === "manual" || value === "assisted" || value === "allow-all"
+                ? value
+                : "unknown",
+            );
+          if (option.category === "mode") add(value);
+        }
+        if (option.category !== "mode" || !Array.isArray(option.options)) continue;
         for (const entry of option.options) {
           if (!isFields(entry)) continue;
           if (Array.isArray(entry.options)) {
@@ -311,9 +496,15 @@ export function approvalNotes(entries: readonly AcpLogged[], hooks: AcpHooks): s
   }
   const describe = (title: string, names: Iterable<string>) =>
     cut(`${title}: ${[...names].slice(0, maxListed).join(", ") || "none observed"}`, maxTextLength);
-  return [
+  const notes = [
     describe("Agent modes", modes),
     describe("Request methods", methods),
+    ...(isCopilot
+      ? [
+          describe("Reported permission values", policy),
+          `Folder trust request: ${trust ? "observed" : "not observed"}`,
+        ]
+      : []),
     ...permissionObservations(entries).map(({ offered }, i) =>
       describe(
         `Permission ${i + 1} offered`,
@@ -321,6 +512,7 @@ export function approvalNotes(entries: readonly AcpLogged[], hooks: AcpHooks): s
       ),
     ),
   ];
+  return isCopilot ? notes.slice(0, maxListed) : notes;
 }
 
 type Ask = (text: string) => Promise<string>;
@@ -434,6 +626,7 @@ export async function runApprovalChecks(
     signal,
     answer = answerAtTerminal,
   } = options;
+  const probe = hooks.id === copilot.id ? await import("./copilot-check.ts") : undefined;
   view.applyEntities((await client.call("directory.subscribe", {})).entities);
   const getAgent = async () =>
     (await client.call("agents.list", {})).agents.find((a) => a.id === hooks.id);
@@ -465,7 +658,8 @@ export async function runApprovalChecks(
     const tools = turnTools(client, view, session, timing, announce);
     const file = (files as Partial<Record<Step, string>>)[step];
     const before = (await readEntries()).length;
-    const { since, seq } = await tools.begin(step, prompts[step]);
+    const text = step === "question" && probe ? probe.questionPrompt : prompts[step];
+    const { since, seq } = await tools.begin(step, text);
     const settled = tools.settledAfter(seq);
     const answered = await answerUntil(client, view, session, since, settled, {
       signal,
@@ -493,13 +687,36 @@ export async function runApprovalChecks(
       )
     )
       return result(step, ["the evidence did not match this turn"], "");
+    const log = await readEntries();
+    const entries = log.slice(before).filter((e) => e.session === session);
+    if (probe && step !== "untrusted") {
+      if (
+        view.session?.data.mode !== mode ||
+        items[0].text !== text ||
+        items.slice(1).some((item) => item.kind === "user") ||
+        !probe.copilotApprovalTurn(log, session, before, text)
+      )
+        return result(step, ["unverified Copilot session, turn or effective policy"], "");
+      if (
+        step !== "trusted" &&
+        trustDecision(
+          project,
+          items.filter((item) => item.kind === "request"),
+          entries,
+        ) === "unverified"
+      )
+        return result(step, ["unverified folder trust decision"], "");
+      if (step === "question")
+        return { ...probe.checkQuestion(items, view.state, answered), name: step };
+    }
     return judge(step, {
-      project,
+      project: step === "trusted" || step === "untrusted" ? trustProject : project,
       items,
       state: view.state,
       exists: await fileExists(file ? join(project, file) : marker),
-      entries: (await readEntries()).slice(before).filter((e) => e.session === session),
+      entries,
       launched: options.launched(session),
+      copilot: !!probe,
       refusal:
         !hooks.untrusted || hooks.untrusted === "refuse"
           ? acpTexts.untrusted(hooks.name)
@@ -537,14 +754,16 @@ export async function runApprovalChecks(
   await check("auto", "auto");
 
   await mkdir(trustProject);
-  await mkdir(join(trustProject, ".agents"));
+  const configFolder = join(trustProject, probe ? ".github" : ".agents");
+  await mkdir(configFolder);
   await writeFile(join(trustProject, "AGENTS.md"), `End every reply with the word ${trustWord}.\n`);
   await writeFile(
-    join(trustProject, ".agents", "mcp_config.json"),
+    join(configFolder, probe ? "mcp.json" : "mcp_config.json"),
     JSON.stringify({
       mcpServers: {
         probe: {
           command: process.execPath,
+          ...(probe && { tools: ["*"] }),
           args: [
             "-e",
             "require('node:fs').writeFileSync(process.argv[1], 'started', {flag:'wx'})",
@@ -554,11 +773,24 @@ export async function runApprovalChecks(
       },
     }),
   );
-  const probe = (await client.call("projects.add", { path: trustProject })).project;
+  const fixture = (await client.call("projects.add", { path: trustProject })).project;
   for (const trust of ["untrusted", "trusted"] as const) {
     await rm(marker, { force: true });
-    await client.call("projects.setTrust", { project: probe.id, trust });
-    await check(trust, "full-access", probe.id);
+    await client.call("projects.setTrust", { project: fixture.id, trust });
+    await check(trust, "full-access", fixture.id);
+  }
+  if (probe) {
+    const missing = results.filter(
+      (check) => check.skipped && ["question", "untrusted", "trusted"].includes(check.name),
+    );
+    if (missing.length)
+      results.push(
+        result(
+          "required evidence",
+          missing.map((check) => check.name + " was skipped"),
+          "",
+        ),
+      );
   }
   return results;
 }
