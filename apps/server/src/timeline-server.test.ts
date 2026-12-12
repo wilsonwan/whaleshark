@@ -311,6 +311,19 @@ describe("before the state", () => {
         );
         await client.client.call("sessions.stop", { session });
       }
+      if (script === "own-subagent-stop") {
+        await client.waitForEvent(
+          (event) =>
+            event.name === "timeline.changed" &&
+            event.data.items.some((item) => item.kind === "subagent" && item.status === "running"),
+          10_000,
+        );
+        const running = changes(client, session, from)
+          .flatMap((change) => change.items)
+          .find((item) => item.kind === "subagent" && item.status === "running");
+        if (!running) throw new Error("The running subagent was missing");
+        await client.client.call("sessions.stopSubagent", { session, item: running.id });
+      }
       await settledAnswering(client, session, from);
       const final = await fetchAll(client, session);
       const seq = Math.max(...final.map((item) => item.rev));
