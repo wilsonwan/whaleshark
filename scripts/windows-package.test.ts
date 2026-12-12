@@ -37,12 +37,15 @@ test("Windows builds just the client with pinned pnpm and stages an unsigned per
   expect(() => windowsBuild("ci", "list", "x64", program)).toThrow(/--build/);
   expect(() => windowsBuild(undefined, undefined, "arm64", program)).toThrow(/x64/);
   expect(() => windowsBuild(undefined, undefined, "x64", undefined)).toThrow(/pnpm/);
-  expect(windowsOptions.win).toMatchObject({
+  const version = "0.0.1+94c8adf1867a";
+  const options = windowsOptions(version);
+  expect(options.extraMetadata).toEqual({ description: "Whaleshark", version });
+  expect(options.win).toMatchObject({
     signExecutable: false,
     requestedExecutionLevel: "asInvoker",
   });
-  expect(windowsOptions.win.icon.endsWith(join("assets", "icon.png"))).toBe(true);
-  expect(windowsOptions.nsis).toMatchObject({
+  expect(options.win.icon.endsWith(join("assets", "icon.png"))).toBe(true);
+  expect(options.nsis).toMatchObject({
     oneClick: true,
     perMachine: false,
     createStartMenuShortcut: true,

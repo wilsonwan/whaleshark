@@ -70,24 +70,27 @@ export function writeWindowsRelease(resources: string, release?: Buffer) {
   if (release) writeFileSync(target, release);
 }
 
-export const windowsOptions = {
-  toolsets: { nsis: "1.2.1", winCodeSign: "1.1.0" },
-  win: {
-    icon: join(appDir, "assets/icon.png"),
-    signExecutable: false,
-    requestedExecutionLevel: "asInvoker",
-  },
-  nsis: {
-    oneClick: true,
-    perMachine: false,
-    allowElevation: false,
-    packElevateHelper: false,
-    createDesktopShortcut: false,
-    createStartMenuShortcut: true,
-    shortcutName: desktop.productName,
-    differentialPackage: false,
-  },
-} as const;
+export function windowsOptions(version: string) {
+  return {
+    extraMetadata: { description: desktop.productName, version },
+    toolsets: { nsis: "1.2.1", winCodeSign: "1.1.0" },
+    win: {
+      icon: join(appDir, "assets/icon.png"),
+      signExecutable: false,
+      requestedExecutionLevel: "asInvoker",
+    },
+    nsis: {
+      oneClick: true,
+      perMachine: false,
+      allowElevation: false,
+      packElevateHelper: false,
+      createDesktopShortcut: false,
+      createStartMenuShortcut: true,
+      shortcutName: desktop.productName,
+      differentialPackage: false,
+    },
+  } as const;
+}
 
 export async function packageDesktop(args: string[], list = process.env.WHALESHARK_RELEASE_LIST) {
   const {
@@ -165,7 +168,7 @@ export async function buildImage(version: string, list?: string) {
           if (list) cpSync(list, join(appOutDir, "resources/server-release.json"));
         },
         ...(windows
-          ? windowsOptions
+          ? windowsOptions(version)
           : {
               toolsets: { appimage: "1.0.3" },
               linux: {
