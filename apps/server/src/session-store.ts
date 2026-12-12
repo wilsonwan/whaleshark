@@ -51,6 +51,9 @@ export interface SessionRecord {
   unread: Unread;
   pinnedAt: number | null;
   snoozedUntil: number | null;
+  limit?: { resetsAt: number | null };
+  continueAt: number | null;
+  continueCount: number;
   archivedAt: number | null;
   pullRequest: PullRequestSummary | null;
   worktree: SessionWorktree | null;
@@ -157,15 +160,16 @@ export function inTransaction<T>(db: DatabaseSync, change: () => T): T {
 }
 
 const sessionColumns =
-  "id, project_id, agent, title, state, created, last_activity, seq, agent_reference, mode, queue_version, model, thinking_level, context_used, context_limit, title_by_user, unread_by, unread_seq, pinned_at, snoozed_until, archived_at";
+  "id, project_id, agent, title, state, created, last_activity, seq, agent_reference, mode, queue_version, model, thinking_level, context_used, context_limit, title_by_user, unread_by, unread_seq, pinned_at, snoozed_until, archived_at, continue_at, continue_count";
 
 const sessionAndWorktreeColumns = `${sessionColumns
   .split(", ")
   .concat("started_by")
   .map((column) => `s.${column}`)
-  .join(
-    ", ",
-  )}, pr.summary AS pull_request, s.worktree_id, w.branch AS worktree_branch, w.state AS worktree_state, w.folder AS worktree_folder, w.session_folder AS worktree_session_folder, w.repository AS worktree_repository`;
+  .join(", ")}, CASE WHEN s.state = 'error' THEN
+    (SELECT json_extract(body, '$.limit') FROM timeline_items WHERE session_id = s.id
+      AND json_extract(body, '$.kind') = 'turn-end' ORDER BY seq DESC LIMIT 1)
+    END AS last_limit, pr.summary AS pull_request, s.worktree_id, w.branch AS worktree_branch, w.state AS worktree_state, w.folder AS worktree_folder, w.session_folder AS worktree_session_folder, w.repository AS worktree_repository`;
 
 const sessionsAndWorktrees =
   "sessions s LEFT JOIN worktrees w ON w.id = s.worktree_id LEFT JOIN session_pull_requests pr ON pr.session_id = s.id";
@@ -210,6 +214,12 @@ function sessionRecord(row: Record<string, unknown>): SessionRecord {
     unread: storedUnread(row.unread_by, row.unread_seq),
     pinnedAt: nullableNumber(row.pinned_at),
     snoozedUntil: nullableNumber(row.snoozed_until),
+    limit:
+      typeof row.last_limit === "string"
+        ? (JSON.parse(row.last_limit) as SessionRecord["limit"])
+        : undefined,
+    continueAt: nullableNumber(row.continue_at),
+    continueCount: Number(row.continue_count),
     archivedAt: nullableNumber(row.archived_at),
     pullRequest:
       typeof row.pull_request !== "string"
@@ -292,7 +302,7 @@ export class SessionStore {
       "INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq, mode, model, thinking_level, started_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
     this.#updateSession = db.prepare(
-      "UPDATE sessions SET state = ?, last_activity = ?, seq = ?, title = ?, title_by_user = ?, unread_by = ?, unread_seq = ?, pinned_at = ?, snoozed_until = ?, archived_at = ? WHERE id = ?",
+      "UPDATE sessions SET state = ?, last_activity = ?, seq = ?, title = ?, title_by_user = ?, unread_by = ?, unread_seq = ?, pinned_at = ?, snoozed_until = ?, archived_at = ?, continue_at = ?, continue_count = ? WHERE id = ?",
     );
     this.#session = db.prepare(
       `SELECT ${sessionAndWorktreeColumns} FROM ${sessionsAndWorktrees} WHERE s.id = ?`,
@@ -461,6 +471,8 @@ export class SessionStore {
       session.pinnedAt,
       session.snoozedUntil,
       session.archivedAt,
+      session.continueAt,
+      session.continueCount,
       session.id,
     );
   }

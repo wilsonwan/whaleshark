@@ -354,7 +354,12 @@ describe("projects.setWorktreeSettings", () => {
 });
 
 describe("settings.update with the worktree settings", () => {
-  const newSettings = { defaultPermissionMode: "full-access", defaultProjectTrust: "ask" };
+  const newSettings = {
+    continueAfterLimit: false,
+    snoozeUntilLimit: false,
+    defaultPermissionMode: "full-access",
+    defaultProjectTrust: "ask",
+  };
 
   test("the settings entity starts with the defaults", async () => {
     await start("sessions", serverEnvironment);
@@ -422,7 +427,7 @@ describe("settings.update with the worktree settings", () => {
     await client.client.call("settings.update", { branchPrefix: "ada/" });
     await client.client.call("settings.update", { defaultProjectTrust: "trusted" });
     expect(await settings(client)).toEqual({
-      defaultPermissionMode: "full-access",
+      ...newSettings,
       defaultProjectTrust: "trusted",
       worktreeFolder: null,
       branchPrefix: "ada/",

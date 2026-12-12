@@ -122,7 +122,13 @@ const settings = (seq: number, defaultPermissionMode: string, defaultProjectTrus
   kind: "settings",
   id: "machine",
   seq,
-  data: { defaultPermissionMode, defaultProjectTrust, priceOverrides },
+  data: {
+    defaultPermissionMode,
+    defaultProjectTrust,
+    continueAfterLimit: true,
+    snoozeUntilLimit: false,
+    priceOverrides,
+  },
 });
 
 const sessionId = "8e2d4c6a-1f3b-4a5c-9d7e-0b1c2d3e4f5a";
@@ -225,6 +231,7 @@ const queuedSession = (seq: number, id: string, state: string, count: number, ve
 const listFields = {
   unread: false,
   pinnedAt: null,
+  limitWait: null,
   snoozedUntil: null,
   archivedAt: null,
 };
@@ -508,7 +515,13 @@ const directoryChanged = [
     epoch,
     previous: 22,
     seq: 23,
-    entities: [listedSession(23, sessionId, "error", { unread: true, snoozedUntil: null })],
+    entities: [
+      listedSession(23, sessionId, "error", {
+        unread: true,
+        snoozedUntil: null,
+        limitWait: { resetsAt: 1765522800000, action: "continue" },
+      }),
+    ],
   },
   // The user snoozed a session until the next morning.
   {
@@ -785,6 +798,9 @@ const agentsList = {
             models: false,
             compact: false,
             contextUsage: false,
+            limits: true,
+            limitStop: true,
+            spendReset: false,
             steer: false,
             images: false,
             files: false,
@@ -801,6 +817,9 @@ const agentsList = {
             models: false,
             compact: false,
             contextUsage: false,
+            limits: true,
+            limitStop: true,
+            spendReset: true,
             steer: true,
             images: false,
             files: false,
@@ -822,6 +841,9 @@ const agentsList = {
             models: false,
             compact: false,
             contextUsage: false,
+            limits: true,
+            limitStop: true,
+            spendReset: false,
             steer: false,
             images: false,
             files: false,
@@ -838,6 +860,9 @@ const agentsList = {
             models: true,
             compact: true,
             contextUsage: true,
+            limits: true,
+            limitStop: true,
+            spendReset: true,
             steer: true,
             images: false,
             files: false,
@@ -858,6 +883,9 @@ const agentsList = {
             models: false,
             compact: false,
             contextUsage: false,
+            limits: true,
+            limitStop: true,
+            spendReset: false,
             steer: false,
             images: false,
             files: false,
@@ -874,6 +902,9 @@ const agentsList = {
             models: true,
             compact: true,
             contextUsage: true,
+            limits: true,
+            limitStop: true,
+            spendReset: true,
             steer: true,
             images: true,
             files: true,
@@ -890,6 +921,9 @@ const agentsList = {
             models: false,
             compact: false,
             contextUsage: false,
+            limits: false,
+            limitStop: false,
+            spendReset: false,
             steer: false,
             images: false,
             files: true,
@@ -1053,6 +1087,7 @@ const settingsUpdate = {
     { worktreeFolder: "/home/ada/worktrees", branchPrefix: "ada/" },
     { worktreeFolder: null },
     { branchPrefix: "" },
+    { continueAfterLimit: true, snoozeUntilLimit: true },
     { priceOverrides },
     { priceOverrides: [] },
   ],
@@ -1768,6 +1803,24 @@ export const itemExamples: readonly unknown[] = [
     tokensAfter: null,
   },
   pageItem,
+  {
+    ...envelope(78),
+    kind: "turn-end",
+    outcome: "failed",
+    error: "Plan limit reached",
+    limit: { resetsAt: 1765522800000 },
+  },
+  {
+    ...envelope(79),
+    kind: "notice",
+    text: "Whaleshark continued this session because the usage limit reset.",
+  },
+  {
+    ...envelope(80),
+    kind: "user",
+    automatic: "limit-reset",
+    text: "Continue where you stopped. The usage limit that stopped your last turn has reset.",
+  },
 ];
 
 /**
@@ -1934,6 +1987,32 @@ const timelineChanged = [
   },
 ];
 
+const reading = {
+  agent: "fake",
+  state: "ok",
+  limits: {
+    plan: "Test",
+    banked: 2,
+    windows: [
+      {
+        id: "five-hour",
+        label: "Five hours",
+        scope: null,
+        percentUsed: 99.5,
+        resetsAt: 1765522800000,
+        lengthMs: 18000000,
+      },
+    ],
+  },
+  readAt: 1765504800000,
+  message: null,
+  spendReset: true,
+};
+const usageLimits = { params: [{}, { refresh: true }], result: [{ agents: [reading] }] };
+const usageSpendReset = {
+  params: [{ agent: "fake" }],
+  result: [{ ...reading, limits: { ...reading.limits, banked: 1 } }],
+};
 const usageFigures = {
   input: 10,
   output: 4,
@@ -3008,6 +3087,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("forge.account", 1700, forgeAccount.params),
     ...requests("pages.list", 1200, pagesList.params),
     ...requests("pages.read", 1210, pagesRead.params),
+    ...requests("usage.limits", 1780, usageLimits.params),
+    ...requests("usage.spendReset", 1782, usageSpendReset.params),
     ...requests("usage.report", 1370, usageReport.params),
     ...requests("sessions.worktree", 1100, sessionsWorktree.params),
     ...requests("worktrees.check", 1110, worktreesCheck.params),
@@ -3106,6 +3187,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     refusal(1707, "not_on_forge", "This repository's remote is not on GitHub."),
     ...replies(1200, pagesList.result),
     ...replies(1210, pagesRead.result),
+    ...replies(1780, usageLimits.result),
+    ...replies(1782, usageSpendReset.result),
+    refusal(1783, "failed", "The agent has no banked resets"),
     ...replies(1370, usageReport.result),
     refusal(1211, "page_removed", "This page was removed to make room."),
     ...attachmentRefusals,
@@ -3954,6 +4038,8 @@ export const methodExamples: Record<
   "attachments.upload": attachmentsUpload,
   "pages.list": pagesList,
   "pages.read": pagesRead,
+  "usage.limits": usageLimits,
+  "usage.spendReset": usageSpendReset,
   "usage.report": usageReport,
 };
 

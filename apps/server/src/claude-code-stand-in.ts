@@ -2,6 +2,7 @@ import { testTitle, titleAnswers } from "./test-title.ts";
 import type { McpServerConfigForProcessTransport } from "@anthropic-ai/claude-agent-sdk";
 import type { FakeTools, ToolsAccess } from "./fake-tool-scripts.ts";
 import { once } from "node:events";
+import { MessageChannel } from "node:worker_threads";
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -41,6 +42,9 @@ const behaviours = [
   ...titleAnswers.map((answer) => "title-" + answer),
   "no-cancel",
   "keeps-queued",
+  "no-limits",
+  "hold-usage",
+  "ignore-usage-term",
   "no-context",
   "silent-context",
   "no-commands",
@@ -128,6 +132,11 @@ appendFileSync(join(process.env.HOME ?? homedir(), startFoldersFile), `${process
 const resumed = argumentValue("--resume");
 const conversation = resumed ?? argumentValue("--session-id") ?? "stand-in-session";
 const namesConversation = resumed !== undefined || argumentValue("--session-id") !== undefined;
+const isolated =
+  started.settingSources.length === 0 &&
+  sdkArguments.includes("--strict-mcp-config") &&
+  argumentValue("--tools") === "" &&
+  argumentValue("--settings")?.includes('"disableAllHooks":true');
 const writingTitle = sdkArguments.includes("--safe-mode");
 let titleInstructions: unknown;
 const userOnly = started.settingSources.join(",") === "user";
@@ -458,7 +467,7 @@ function control(requestId: unknown, request: Record<string, unknown>): void {
     if (
       !writingTitle &&
       !namesConversation &&
-      !(sdkArguments.includes("--no-session-persistence") && userOnly)
+      !(sdkArguments.includes("--no-session-persistence") && (userOnly || isolated))
     ) {
       return fail(
         requestId,
@@ -468,6 +477,13 @@ function control(requestId: unknown, request: Record<string, unknown>): void {
     const servers = request.mcpServers as
       | Record<string, McpServerConfigForProcessTransport>
       | undefined;
+    if (
+      isolated &&
+      (Object.keys(servers ?? {}).length ||
+        Object.keys(request.hooks ?? {}).length ||
+        sdkArguments.includes("--mcp-config"))
+    )
+      return fail(requestId, "Unexpected integrations for the usage request");
     if (servers && process.env.WHALESHARK_FAKE_SINK) {
       void import("./fake-tool-scripts.ts").then(({ tell }) =>
         tell({ type: "mcp-servers", pid: process.pid, servers }),
@@ -515,6 +531,34 @@ function control(requestId: unknown, request: Record<string, unknown>): void {
       currentEffort = typeof settings.effortLevel === "string" ? settings.effortLevel : undefined;
     }
     answer(requestId, {});
+  } else if (request.subtype === "get_usage") {
+    if (!isolated || namesConversation || server || request.skip_behaviors !== true || running)
+      return fail(requestId, "Unexpected usage options");
+    if (flags.includes("hold-usage") || flags.includes("ignore-usage-term")) {
+      if (flags.includes("ignore-usage-term")) {
+        lingering = true;
+        process.on("SIGTERM", () => {});
+        new MessageChannel().port1.on("message", () => {});
+      }
+      writeFileSync(join(homedir(), "usage-started"), String(process.pid));
+      return;
+    }
+    const available = !flags.includes("no-limits");
+    const window = { utilization: 29.4, resets_at: "2026-10-02T03:00:00Z" };
+    answer(requestId, {
+      subscription_type: "pro",
+      rate_limits_available: available,
+      rate_limits: available
+        ? {
+            five_hour: window,
+            seven_day: { utilization: null, resets_at: null },
+            seven_day_opus: null,
+            seven_day_sonnet: { utilization: 105, resets_at: "bad" },
+            seven_day_oauth_apps: window,
+            model_scoped: [{ ...window, display_name: "Fable" }],
+          }
+        : null,
+    });
   } else if (request.subtype === "get_context_usage") {
     if (flags.includes("silent-context")) return;
     if (request.detail !== "summary") {
