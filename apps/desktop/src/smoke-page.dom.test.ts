@@ -674,20 +674,23 @@ test("the dictation smoke check waits for Transcription even when models are lis
       '<div role="radiogroup" aria-label="Model"><span role="radio"></span></div></div>',
   );
   document.body.append(root);
-  const frame = vi.fn<(callback: FrameRequestCallback) => number>(() => 1);
-  vi.stubGlobal("requestAnimationFrame", frame);
+  vi.useFakeTimers();
+  vi.stubGlobal("requestAnimationFrame", vi.fn());
   try {
-    const checking = checkDictation();
-    await Promise.resolve();
-    expect(frame).toHaveBeenCalledOnce();
+    const done = vi.fn();
+    const checking = checkDictation().then(done);
+    await vi.advanceTimersByTimeAsync(30);
+    expect(done).not.toHaveBeenCalled();
     root
       .querySelector('[role="dialog"]')!
       .insertAdjacentHTML("beforeend", "<section><h3>Transcription</h3></section>");
-    frame.mock.calls[0]![0](0);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(done).toHaveBeenCalledOnce();
     await checking;
   } finally {
     root.remove();
     vi.unstubAllGlobals();
+    vi.useRealTimers();
   }
 });
 

@@ -238,12 +238,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "agents.setupRuns": noAgents,
     "agents.models": noAgents,
     "sessions.start": noSessions,
-    "schedules.create": noSessions,
-    "schedules.update": noSessions,
-    "schedules.get": noSessions,
-    "schedules.delete": noSessions,
-    "schedules.runs": noSessions,
-    "schedules.runNow": noSessions,
+    "sessions.switchAgent": noSessions,
     "sessions.setMode": noSessions,
     "sessions.setModel": noSessions,
     "sessions.compact": noSessions,
@@ -325,6 +320,12 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "usage.report": noSessions,
     "attachments.upload": noAttachments,
     "files.find": noProjects,
+    "schedules.create": noSessions,
+    "schedules.update": noSessions,
+    "schedules.get": noSessions,
+    "schedules.delete": noSessions,
+    "schedules.runs": noSessions,
+    "schedules.runNow": noSessions,
   };
 };
 
@@ -789,6 +790,12 @@ export const testSetups: Record<string, ServerSetup> = {
       }),
     hostName: systemHostName,
   },
+  "switch-agent": withAdapters([
+    fakeAdapter,
+    { ...fakeAdapterWith({}), id: "other", name: "Other agent" },
+    piAdapter(() => piStandIn()),
+    openCodeAdapter({ locate: () => openCodeStandIn() }),
+  ]),
   "files-only": withAdapters([fakeAdapter, filesOnlyAdapter]),
   idle: {
     migrations,

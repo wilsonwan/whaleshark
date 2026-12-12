@@ -8,11 +8,11 @@ import {
   maxImageBytes,
   maxMessageAttachments,
   maxMessageAttachmentBytes,
-  maxMessageLength,
   maxCommandDescriptionLength,
   maxCommandHintLength,
   type AgentCommand,
 } from "@whaleshark/protocol";
+import { fitsPrompt } from "./handover.ts";
 import type { AdapterAttachment } from "./adapter.ts";
 import { kindOf } from "./attachments/kinds.ts";
 import { readCommands } from "./agent-commands.ts";
@@ -86,8 +86,7 @@ export function openCodeInput(
 ) {
   if (
     (!text && !attachments.length) ||
-    text.length > maxMessageLength * 2 ||
-    Array.from(text).length > maxMessageLength ||
+    !fitsPrompt(text, steer) ||
     attachments.length > maxMessageAttachments
   )
     throw new OpenCodeError(unreadable);

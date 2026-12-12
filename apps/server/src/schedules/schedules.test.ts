@@ -99,6 +99,7 @@ function setup(db = memoryDatabase(), clock = new TestClock(), maxQueued?: numbe
     directory,
     logs,
     agent,
+    high,
   };
 }
 
@@ -220,6 +221,74 @@ test("four occupied places leave two starting, edits apply to the next run and r
     automatic: "schedule",
     automaticId: id,
   });
+});
+
+test("a switch refuses a delivery waiting for a slot or starting in a new or existing session", async () => {
+  const { sessions, schedules, create, start, latest } = setup();
+  const session = start();
+  const ids = await Promise.all(Array.from({ length: 4 }, () => create()));
+  const id = await create(self(session));
+  const blocked = pause();
+  const sending = pause();
+  vi.spyOn(sessions, "inWorktree").mockImplementation((target, work, _params, active) =>
+    active ? work() : (target === session ? sending : blocked).promise.then(work),
+  );
+  for (const key of [...ids, id]) schedules.runNow(key);
+  await tick();
+  const change = (session: string) =>
+    sessions.switchAgent(
+      { session, agent: "high" },
+      { get: async () => ({ state: "ready", version: null }) },
+    );
+  expect(latest(id)).toMatchObject({ outcome: "starting", session: null });
+  await expect(change(session)).rejects.toMatchObject({ code: "session_busy" });
+  await expect(change(latest(ids[0]!).session!)).rejects.toMatchObject({ code: "session_busy" });
+  blocked.resolve();
+  await tick();
+  expect(latest(id).outcome).toBe("starting");
+  await expect(change(session)).rejects.toMatchObject({ code: "session_busy" });
+  sending.resolve();
+  await tick();
+  expect(latest(id)).toMatchObject({ outcome: "sent", session });
+});
+
+test("a due run fails during a switch and the next scheduled send delivers the handover once", async () => {
+  const { sessions, create, start, latest, clock, items, run, agent, high } = setup();
+  const session = start("full-access");
+  sessions.send({ session, text: "First" });
+  await tick();
+  agent.report({ type: "turn-ended", outcome: "done" });
+  const id = await create({ ...self(session), trigger: once(clock.now() + minute) });
+  clock.advance(minute - 1000);
+  const blocked = pause();
+  const change = sessions.switchAgent(
+    { session, agent: "high" },
+    {
+      get: async () => {
+        await blocked.promise;
+        return { state: "ready", version: null };
+      },
+    },
+  );
+  await tick();
+  clock.advance(1000);
+  await tick();
+  expect(latest(id)).toMatchObject({ outcome: "failed", reason: "session_busy" });
+  blocked.resolve();
+  await change;
+  const item = items(session).at(-1);
+  if (item?.kind !== "agent-switch") throw new Error("Missing agent switch");
+  expect((await run(id)).outcome).toBe("sent");
+  expect(items(session).at(-1)).toMatchObject({
+    kind: "user",
+    automatic: "schedule",
+    automaticId: id,
+    text: task.prompt,
+  });
+  high.report({ type: "turn-ended", outcome: "done" });
+  expect((await run(id)).outcome).toBe("sent");
+  expect(high.last().turns).toEqual([item.handover + "\n\n" + task.prompt, task.prompt]);
+  expect(agent.last().turns).toEqual(["First"]);
 });
 
 test("deleting a waiting run drops it, an active one finishes without restoring its history", async () => {

@@ -21,42 +21,60 @@ import {
 vi.setConfig({ testTimeout: 60_000 });
 useSessionServers();
 
-test("migrating version 22 backs up the queue and preserves the wait without adding origins", async () => {
-  mkdirSync(dataDir, { mode: 0o700 });
-  const options = { dataDir, uid: process.getuid!(), stopRequested: () => false };
-  const old = await openStorage({ ...options, migrations: migrations.slice(0, 22) });
-  old.db.prepare("INSERT INTO projects(id,name,path) VALUES('p','API',?)").run(folder);
-  old.db
-    .exec(`INSERT INTO sessions(id,project_id,agent,title,state,created,last_activity,seq,continue_at,continue_count)
+test.each([21, 22, 23])(
+  "migrating version %i backs up the queue and preserves the wait without adding origins",
+  async (version) => {
+    mkdirSync(dataDir, { mode: 0o700 });
+    const options = { dataDir, uid: process.getuid!(), stopRequested: () => false };
+    const old = await openStorage({ ...options, migrations: migrations.slice(0, version) });
+    old.db.prepare("INSERT INTO projects(id,name,path) VALUES('p','API',?)").run(folder);
+    old.db
+      .exec(`INSERT INTO sessions(id,project_id,agent,title,state,created,last_activity,seq,continue_at,continue_count)
     VALUES('s','p','fake','Review','error',1,1,0,420000,2);
     INSERT INTO queue_entries(session_id,id,position,kind,text,at) VALUES('s','m',1,'follow-up','go',1)`);
-  old.db.close();
-  const current = await openStorage({ ...options, migrations });
-  const backups = readdirSync(current.backupsFolder);
-  expect(backups).toEqual([expect.stringContaining("server-v22-")]);
-  const backup = new DatabaseSync(join(current.backupsFolder, backups[0]!), { readOnly: true });
-  try {
-    expect(backup.prepare("PRAGMA user_version").get()?.user_version).toBe(22);
-    for (const db of [backup, current.db]) {
-      expect(db.prepare("SELECT title,continue_at,continue_count FROM sessions").get()).toEqual({
-        title: "Review",
-        continue_at: 420000,
-        continue_count: 2,
-      });
-      expect(db.prepare("SELECT kind,text FROM queue_entries").get()).toEqual({
-        kind: "follow-up",
-        text: "go",
-      });
+    if (version === 23) old.db.exec("UPDATE sessions SET pending_handover=1");
+    old.db.close();
+    const current = await openStorage({ ...options, migrations });
+    const backups = readdirSync(current.backupsFolder);
+    expect(backups).toEqual([expect.stringContaining(`server-v${version}-`)]);
+    const backup = new DatabaseSync(join(current.backupsFolder, backups[0]!), { readOnly: true });
+    try {
+      expect(backup.prepare("PRAGMA user_version").get()?.user_version).toBe(version);
+      expect(current.db.prepare("PRAGMA user_version").get()?.user_version).toBe(migrations.length);
+      const fresh = new DatabaseSync(":memory:");
+      try {
+        for (const migration of migrations) migration.run(fresh);
+        const schema = "SELECT type,name,sql FROM sqlite_schema ORDER BY type,name";
+        expect(current.db.prepare(schema).all()).toEqual(fresh.prepare(schema).all());
+      } finally {
+        fresh.close();
+      }
+      expect(
+        current.db.prepare("SELECT pending_handover FROM sessions").get()?.pending_handover,
+      ).toBe(version === 23 ? 1 : null);
+      for (const db of [backup, current.db]) {
+        expect(db.prepare("SELECT title,continue_at,continue_count FROM sessions").get()).toEqual({
+          title: "Review",
+          continue_at: 420000,
+          continue_count: 2,
+        });
+        expect(db.prepare("SELECT kind,text FROM queue_entries").get()).toEqual({
+          kind: "follow-up",
+          text: "go",
+        });
+      }
+      for (const table of ["sessions", "queue_entries"]) {
+        expect(() => backup.prepare("SELECT schedule_id FROM " + table)).toThrow();
+        expect(
+          current.db.prepare("SELECT schedule_id FROM " + table).get()?.schedule_id,
+        ).toBeNull();
+      }
+    } finally {
+      backup.close();
+      current.db.close();
     }
-    for (const table of ["sessions", "queue_entries"]) {
-      expect(() => backup.prepare("SELECT schedule_id FROM " + table)).toThrow();
-      expect(current.db.prepare("SELECT schedule_id FROM " + table).get()?.schedule_id).toBeNull();
-    }
-  } finally {
-    backup.close();
-    current.db.close();
-  }
-});
+  },
+);
 
 test("socket methods create, edit, run, page and forget a schedule without accepting forged attribution", async () => {
   const server = await start("sessions", { WHALESHARK_TERMINAL_HOST: "detached" });

@@ -1,7 +1,10 @@
+import { agentText } from "./agent-identity.ts";
 import { z } from "zod";
 import { agentIdSchema, modelIdSchema, thinkingLevelIdSchema } from "./directory.ts";
 import { boundedText } from "./messages.ts";
 import { offeredModesSchema } from "./permissions.ts";
+
+export { maxAgentTextLength } from "./agent-identity.ts";
 
 /** The states of an agent this version knows. A later version adds a state by growth. */
 export const agentStates = ["ready", "missing", "outdated", "signed-out", "unknown"] as const;
@@ -9,8 +12,6 @@ export type AgentState = (typeof agentStates)[number];
 
 /** The most agents `agents.list` returns. */
 export const maxAgents = 64;
-/** The longest `name`, `version` or `message` of an agent, in characters. */
-export const maxAgentTextLength = 1024;
 
 /**
  * An agent's state as a client reads it. A state this version does not know is read as `unknown`,
@@ -20,13 +21,6 @@ export const agentStateSchema = z
   .string()
   .transform((state): AgentState =>
     (agentStates as readonly string[]).includes(state) ? (state as AgentState) : "unknown",
-  );
-
-const agentText = z
-  .string()
-  .refine(
-    (text) => Array.from(text).length <= maxAgentTextLength,
-    `expected at most ${maxAgentTextLength} characters`,
   );
 
 /**

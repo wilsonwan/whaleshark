@@ -50,7 +50,7 @@ export class Schedules {
   #store: ScheduleStore;
   #clock: SessionClock;
   #waiting: Job[] = [];
-  #active = new Set<Promise<void>>();
+  #active = new Map<Job, Promise<void>>();
   #stop = new AbortController();
   #rearm!: () => void;
 
@@ -76,7 +76,7 @@ export class Schedules {
   async close() {
     this.#stop.abort();
     this.#waiting = [];
-    await Promise.all(this.#active);
+    await Promise.all(this.#active.values());
   }
 
   #publish(id: string) {
@@ -215,6 +215,12 @@ export class Schedules {
     return { run: { ...run } };
   }
 
+  hasDelivery(session: string) {
+    const targets = ({ schedule: { target }, run }: Job) =>
+      target.kind === "self" ? target.session === session : run.session === session;
+    return this.#waiting.some(targets) || Array.from(this.#active.keys()).some(targets);
+  }
+
   earliest() {
     return this.#store.earliest();
   }
@@ -247,11 +253,11 @@ export class Schedules {
       if (!manual) this.#store.advance(schedule.id, nextTime(schedule.trigger.time, now, dueAt));
       return this.#store.insert(run);
     });
-    this.#publish(schedule.id);
     if (inserted) {
       if (missed) this.#log(run);
       else this.#waiting.push({ schedule, run });
     }
+    this.#publish(schedule.id);
     return run;
   }
 
@@ -262,12 +268,12 @@ export class Schedules {
       const job = this.#waiting.shift()!;
       const work = this.#run(job)
         .then(() => {
-          this.#active.delete(work);
+          this.#active.delete(job);
           this.#rearm();
           this.#pump();
         })
         .catch(this.#options.fail);
-      this.#active.add(work);
+      this.#active.set(job, work);
     }
   }
 

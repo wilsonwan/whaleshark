@@ -535,13 +535,8 @@ function serverHandlers(
     "agents.models": async (params) => ({
       models: await models.list(sessions.adapter(params.agent)),
     }),
-    "schedules.create": (params) => schedules.create(params),
-    "schedules.update": (params) => schedules.update(params),
-    "schedules.get": ({ id }) => schedules.get(id),
-    "schedules.delete": ({ id }) => schedules.delete(id),
-    "schedules.runs": (params) => schedules.runs(params),
-    "schedules.runNow": ({ id }) => schedules.runNow(id),
     "sessions.start": start,
+    "sessions.switchAgent": (params) => sessions.switchAgent(params, checks),
     "sessions.setMode": (params) => sessions.setMode(params),
     "sessions.setModel": (params) => sessions.setModel(params),
     "sessions.compact": (params) =>
@@ -647,6 +642,12 @@ function serverHandlers(
         if (!search.signal.aborted) call.unsubscribe(searchStream);
       }
     },
+    "schedules.create": (params) => schedules.create(params),
+    "schedules.update": (params) => schedules.update(params),
+    "schedules.get": ({ id }) => schedules.get(id),
+    "schedules.delete": ({ id }) => schedules.delete(id),
+    "schedules.runs": (params) => schedules.runs(params),
+    "schedules.runNow": ({ id }) => schedules.runNow(id),
   };
 }
 

@@ -21,6 +21,15 @@ describe("window options", () => {
     ).toEqual(["--smoke"]);
   });
 
+  test("disables background throttling only for smoke windows", () => {
+    expect(windowOptions("/p.cjs", true, largeScreen).webPreferences?.backgroundThrottling).toBe(
+      false,
+    );
+    expect(windowOptions("/p.cjs", false, largeScreen).webPreferences).not.toHaveProperty(
+      "backgroundThrottling",
+    );
+  });
+
   test("has no system frame", () => {
     expect(windowOptions("/p.cjs", false, largeScreen).frame).toBe(false);
   });

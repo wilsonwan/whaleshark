@@ -113,6 +113,8 @@ import {
   sessionsRenameResultSchema,
   sessionsSendParamsSchema,
   sessionsSendResultSchema,
+  sessionsSwitchAgentParamsSchema,
+  sessionsSwitchAgentResultSchema,
   sessionsSetModeParamsSchema,
   sessionsSetModeResultSchema,
   sessionsSetModelParamsSchema,
@@ -193,7 +195,6 @@ export interface MethodSpec {
  */
 export const methods = {
   ...mcpMethods,
-  ...scheduleMethods,
   /** Checks that the connection is alive and that the server answers. */
   ping: { params: z.object({}), result: z.object({}) },
   ...setupMethods,
@@ -231,6 +232,10 @@ export const methods = {
   "sessions.start": { params: sessionsStartParamsSchema, result: sessionsStartResultSchema },
   /** Sends a message to a session, which starts a turn. */
   "sessions.send": { params: sessionsSendParamsSchema, result: sessionsSendResultSchema },
+  "sessions.switchAgent": {
+    params: sessionsSwitchAgentParamsSchema,
+    result: sessionsSwitchAgentResultSchema,
+  },
   /** Switches a session to another permission mode its agent offers. */
   "sessions.setMode": { params: sessionsSetModeParamsSchema, result: sessionsSetModeResultSchema },
   /** Switches a session's model and thinking level together. */
@@ -434,6 +439,7 @@ export const methods = {
     params: attachmentsUploadParamsSchema,
     result: attachmentsUploadResultSchema,
   },
+  ...scheduleMethods,
 } as const satisfies Record<string, MethodSpec>;
 
 export type MethodName = keyof typeof methods;
