@@ -12,7 +12,7 @@ import { Abandoned, FileCall, filesTimeLimitMs } from "./files-call.ts";
 import { FileListings } from "./files-find.ts";
 import { bestMatches } from "./files-find-match.ts";
 import { listFolder } from "./files-list.ts";
-import { readFile } from "./files-read.ts";
+import { readFile, readHtmlFile } from "./files-read.ts";
 import { searchFolder, searchTimedOutMessage, searchTimeLimitMs } from "./files-search.ts";
 import { systemFiles, type FilesSystem } from "./files-system.ts";
 import type { RunGit } from "./git-run.ts";
@@ -31,7 +31,7 @@ export interface FilesOptions {
   system?: FilesSystem;
 }
 
-type FilesMethod = "files.list" | "files.read" | "files.search" | "files.find";
+type FilesMethod = "files.list" | "files.read" | "files.search" | "files.find" | "show_page";
 
 interface CallSettings {
   timeLimitMs: number;
@@ -107,6 +107,20 @@ export class Files {
         unloggedCode: errorCode.notFound,
       },
       (call) => readFile(call, params, maxBytes),
+    );
+  }
+
+  readPage(session: string, path: string, signal: AbortSignal): Promise<string> {
+    return this.#call(
+      "show_page",
+      { session },
+      {
+        timeLimitMs: filesTimeLimitMs,
+        timedOutMessage: "The file took longer than 10 seconds to read.",
+        unloggedCode: errorCode.notFound,
+        signal,
+      },
+      (call) => readHtmlFile(call, path),
     );
   }
 

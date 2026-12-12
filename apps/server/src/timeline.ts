@@ -199,7 +199,12 @@ export class Timeline {
     const parsed = itemContentSchema.safeParse(reported);
     if (!parsed.success) return "an item that fails its schema";
     const content = parsed.data;
-    if (content.kind === "user" || content.kind === "turn-end" || content.kind === "request") {
+    if (
+      content.kind === "user" ||
+      content.kind === "page" ||
+      content.kind === "turn-end" ||
+      content.kind === "request"
+    ) {
       return `an item of the kind ${content.kind}, which only the server adds`;
     }
     const entry = this.#entry(key, this.#withDuration(content, now, now), now);

@@ -20,7 +20,9 @@ import {
 } from "@whaleshark/protocol";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import type { Transfers } from "../connection.ts";
+import { isStorageError } from "../database.ts";
 import { MethodError } from "../method-error.ts";
+import * as storedFiles from "../stored-files.ts";
 import { memoryDatabase, setupConnection, setupHandlers } from "../test-connection.ts";
 import { TestClock, testAttachments } from "../test-sessions.ts";
 import {
@@ -297,6 +299,21 @@ describe("an upload", () => {
     for (const { outcome, settled } of again) await stored(outcome, settled);
   });
 
+  test("a failure to create the partial file refuses the upload and frees the transfer", () => {
+    const { upload, client, entries } = setup();
+    const create = vi.spyOn(storedFiles, "createPartial").mockImplementationOnce(() => {
+      throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+    });
+    try {
+      const error = refusedAtOnce(() => upload({ name: "x", size: 1, transfer: 1 }));
+      expect(error.code).toBe("storage_full");
+      expect(client.open.size).toBe(0);
+      expect(entries()).toEqual([]);
+    } finally {
+      create.mockRestore();
+    }
+  });
+
   test("that the disk cannot take fails with storage_full, or internal for another error, and leaves no file", async () => {
     let failing = "ENOSPC";
     const write: WriteBytes = (fd, bytes) => {
@@ -360,6 +377,31 @@ describe("the limits on open uploads", () => {
 
 describe("making room", () => {
   const store = 2 * 1024 * mebibyte;
+
+  test("a read-only database while making room escalates the storage error through the connection", () => {
+    const { db, row, attachments, entries } = setup({ limits: { storeBytes: 1 } });
+    row(serial(1), "sent", 1, 1);
+    db.exec("PRAGMA query_only = ON");
+    const errors: unknown[] = [];
+    const { hello, request, logs, sent, connection } = setupConnection({
+      handlers: {
+        ...setupHandlers(),
+        "attachments.upload": (params, call) => attachments.upload(params, call.transfers),
+      },
+      escalate: (error) => errors.push(error),
+    });
+    hello();
+    request(1, "attachments.upload", { name: "x", size: 1, transfer: 1 });
+    expect(errors).toHaveLength(1);
+    expect(isStorageError(errors[0])).toBe(true);
+    expect(logs).toContain("The method attachments.upload failed");
+    expect(sent.at(-1)).toMatchObject({ id: 1, error: { code: "internal" } });
+    expect(entries()).toEqual([]);
+    db.exec("PRAGMA query_only = OFF");
+    request(2, "attachments.upload", { name: "x", size: 1, transfer: 1 });
+    expect(entries()).toHaveLength(1);
+    connection.closed();
+  });
 
   test("an upload that fits the 2 GiB with what is stored and what is uploading removes nothing", () => {
     const { upload, row, store: rows } = setup();

@@ -13,6 +13,7 @@ export * from "./mcp.ts";
 export * from "./messages.ts";
 export * from "./methods.ts";
 export * from "./notifications.ts";
+export * from "./pages.ts";
 export * from "./paths.ts";
 export * from "./permissions.ts";
 export * from "./projects.ts";
