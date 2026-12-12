@@ -176,6 +176,18 @@ describe("archived sessions", () => {
     expect(source.getState()!.archived).toEqual(noArchived);
   });
 
+  test("a pull request update keeps an archived session hidden and ignores a removed one", async () => {
+    const { source, get } = setUp([session("a"), archived("z", hour)]);
+    const summary = { number: 12, state: "open", checks: "none", failed: 0, pending: 0 } as const;
+    source.remove({ sessions: ["a"] });
+    source.setPullRequest("a", summary);
+    source.setPullRequest("z", summary);
+    expect(source.getState()!.sessions).toEqual([]);
+    source.loadArchived();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(get("z")?.pullRequest).toEqual(summary);
+  });
+
   test(`pages of ${mockArchivedPageSize}, newest archived first, until the last`, async () => {
     const { source, changes } = setUp(many(mockArchivedPageSize + 5));
     source.loadArchived();

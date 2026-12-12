@@ -832,3 +832,93 @@ describe("the sample repositories", () => {
     });
   });
 });
+
+describe("sample pull requests", () => {
+  const fields = { title: "My change", body: "Details", draft: true };
+  test("the sample covers the five starting points and reports Publish and Refresh to the directory", async () => {
+    const onPullRequest = vi.fn();
+    const source = createMockGitSource({
+      repositories: sampleGitRepositories(["a", "b", "c", "d", "e"]),
+      onPullRequest,
+    });
+    const get = async (id: string) => value(await source.getPullRequest(id));
+    expect((await get("a")).pullRequest?.checks.summary).toBe("pending");
+    expect((await get("b")).pullRequest).toBeNull();
+    expect((await get("c")).pullRequest?.checks.summary).toBe("failed");
+    expect((await get("d")).pullRequest?.state).toBe("merged");
+    expect((await get("e")).repository).toBeNull();
+    expect(value(await source.refreshPullRequest("a")).pullRequest?.checks.summary).toBe("pending");
+    expect(value(await source.refreshPullRequest("a", true)).pullRequest?.checks.summary).toBe(
+      "passed",
+    );
+    expect(onPullRequest).toHaveBeenLastCalledWith(
+      "a",
+      expect.objectContaining({ checks: "passed", pending: 0 }),
+    );
+    const result = value(
+      await source.publish("b", { ...fields, commit: { message: "Save", all: false } }),
+    );
+    expect(result).toMatchObject({
+      created: true,
+      commit: expect.any(String),
+      pullRequest: { title: fields.title, state: "draft" },
+    });
+    expect((await get("b")).pullRequest).toEqual(result.pullRequest);
+    expect(onPullRequest).toHaveBeenLastCalledWith(
+      "b",
+      expect.objectContaining({ state: "draft", number: result.pullRequest.number }),
+    );
+    expect(value(await source.publish("b", { ...fields, title: "Other" }))).toMatchObject({
+      created: false,
+      pullRequest: { title: fields.title },
+    });
+  });
+  test("tests can hold and fail each action", async () => {
+    const source = make({}, { hold: true });
+    const answers = [
+      source.account(),
+      source.getPullRequest("s1"),
+      source.refreshPullRequest("s1"),
+      source.publish("s1", fields),
+    ];
+    expect(source.pending().map((call) => call.action)).toEqual([
+      "account",
+      "getPullRequest",
+      "refreshPullRequest",
+      "publish",
+    ]);
+    for (const call of source.pending()) {
+      source.fail({ action: call.action, code: "failure", message: "Try later" });
+      call.release();
+    }
+    for (const answer of answers)
+      expect(await answer).toEqual({
+        ok: false,
+        failure: { code: "failure", message: "Try later" },
+      });
+  });
+});
+
+test("the sample summary caps pending and failed separately at 99,999", async () => {
+  const repositories = sampleGitRepositories(["s1"]);
+  const counts = repositories.s1!.pullRequest!.checks.counts;
+  counts.pending = 99_999;
+  counts.failed = 100_000;
+  const onPullRequest = vi.fn();
+  const git = createMockGitSource({ repositories, onPullRequest });
+  expect(onPullRequest).toHaveBeenCalledWith(
+    "s1",
+    expect.objectContaining({ pending: 99_999, failed: 99_999 }),
+  );
+  git.edit("s1", (repo) => {
+    const checks = repo.pullRequest!.checks;
+    checks.summary = "failed";
+    checks.counts.failed = 99_998;
+    checks.counts.pending = 100_000;
+  });
+  await git.refreshPullRequest("s1", true);
+  expect(onPullRequest).toHaveBeenLastCalledWith(
+    "s1",
+    expect.objectContaining({ pending: 99_999, failed: 99_998 }),
+  );
+});

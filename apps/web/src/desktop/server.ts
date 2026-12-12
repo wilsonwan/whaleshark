@@ -212,10 +212,11 @@ export function readState(value: unknown): ServerState | undefined {
   }
 }
 
-/** The most characters of a server error's `message` or `code` the page keeps, cut from the end. */
+/** Default limit in code points for server error messages and codes. */
 export const maxErrorTextLength = 2000;
 
-const boundText = (text: string) => Array.from(text).slice(0, maxErrorTextLength).join("");
+const boundText = (text: string, limit = maxErrorTextLength) =>
+  Array.from(text).slice(0, limit).join("");
 
 const failureReasons = new Set(["not_connected", "connection_lost", "timeout"]);
 const invalidOutcome = { outcome: "failure", reason: "invalid" } as const;
@@ -240,7 +241,12 @@ export function readOutcome<M extends MethodName>(method: M, value: unknown): Re
         ? {
             outcome: "error",
             code: boundText(outcome.code),
-            message: boundText(outcome.message),
+            message: boundText(
+              outcome.message,
+              method.startsWith("pullRequests.") || method === "forge.account"
+                ? 4000
+                : maxErrorTextLength,
+            ),
           }
         : invalidOutcome;
     case "failure":

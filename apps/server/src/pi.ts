@@ -18,6 +18,13 @@ export function piAdapter(
   return {
     id: "pi",
     name: "Pi",
+    setup: {
+      install: {
+        command: "curl -fsSL https://pi.dev/install.sh | sh",
+        docs: "https://docs.pi.dev/latest/quickstart",
+      },
+      signIn: { program: locate, args: ["auth", "login", "{provider}", "--no-browser"] },
+    },
     permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],
     tools: "http",
     capabilities: {

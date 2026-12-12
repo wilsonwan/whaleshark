@@ -128,6 +128,7 @@ export class ServerConnection {
   #helloTimer: unknown;
   #failed = false;
   #handlers: Handlers;
+  #disconnect?: () => void;
   #escalate: (error: unknown) => void;
   /** The connection's subscription to each stream. */
   #subscriptions = new Map<string, { unsubscribe: () => void }>();
@@ -280,6 +281,10 @@ export class ServerConnection {
       this.#state = "open";
       this.#reader.helloAccepted();
       this.#features = featuresInUse(this.#hello, message);
+      this.#disconnect = this.#handlers.connected?.({
+        transfers: this.#transferPort,
+        sendEvent: (name, data) => this.#sendEvent(name, data),
+      });
       return;
     }
     switch (message.type) {
@@ -519,6 +524,8 @@ export class ServerConnection {
       );
     }
     this.#state = "closed";
+    this.#disconnect?.();
+    this.#disconnect = undefined;
     this.#clock.clearTimeout(this.#helloTimer);
     const transfers = [...this.#transfers.values()];
     this.#transfers.clear();

@@ -13,7 +13,7 @@ afterEach(() => {
 const tools = () => screen.getByRole("complementary", { name: "Tools" });
 const button = (name: string) => within(tools()).getByRole("button", { name });
 const loaded = () => screen.findByRole("button", { name: "Fetch" });
-const reads = (git: { calls: readonly { action: string; session: string }[] }) =>
+const reads = (git: { calls: readonly { action: string; session?: string }[] }) =>
   git.calls.filter((call) => call.action === "status").map((call) => call.session);
 
 async function start(options: Parameters<typeof startOpen>[0] = {}) {
