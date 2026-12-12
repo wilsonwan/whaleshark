@@ -5,7 +5,7 @@ import { agentWith, openSession, queueEntry, startApp } from "../test/agents";
 import { renderApp } from "../test/app";
 import { secretRequest } from "../test/requests";
 import { connectedState, liveSource, result, sessionEntity } from "../test/server";
-import { minute, needing, openItem, session, T0, useFakeClock } from "../test/sessions";
+import { day, minute, needing, openItem, session, T0, useFakeClock } from "../test/sessions";
 import { failed } from "./project-actions";
 
 const hold = { reason: "Build\u202e here", until: T0 + minute };
@@ -56,6 +56,31 @@ test("the held session shows the reason and local end, including while asking fo
   act(() => source.put({ sessions: [session("a", { state: "done" })] }));
   expect(document.body.textContent).not.toContain("In the background:");
   expect(screen.getByRole("button", { name: /Session a, .*Done/ })).toBeTruthy();
+});
+
+test("a new hold uses the local day at render time after a clock jump", async () => {
+  useFakeClock();
+  const { source } = startApp({ sessions: [session("a")] });
+  await openSession();
+  vi.setSystemTime(T0 + day);
+  act(() =>
+    source.put({ sessions: [{ ...working(), hold: { ...hold, until: hold.until + day } }] }),
+  );
+  expect(screen.getByRole("region", { name: "Conversation" }).textContent).toContain("until 12:01");
+});
+
+test("Stop checks the hold expiry again before the dialog redraws", async () => {
+  const { source, user } = startApp({ sessions: [working()] });
+  const action = vi.spyOn(source, "stop");
+  await openSession();
+  await user.click(stop());
+  const button = within(await confirm()).getByRole("button", { name: "Stop" });
+  act(() => {
+    source.put({ sessions: [{ ...working(), hold: { ...hold, until: hold.until + minute } }] });
+    button.click();
+  });
+  await closed();
+  expect(action).not.toHaveBeenCalled();
 });
 
 test.each([true, false])(
