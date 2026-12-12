@@ -1,3 +1,4 @@
+import { memoryDatabase } from "../test-connection.ts";
 import {
   cloudProviders,
   dictationStateSchema,
@@ -221,7 +222,12 @@ describe("the engine's process", () => {
     const dataDir = dataFolder();
     placeFiles(dataDir);
     const { dictation } = createDictationHandlers(
-      { dataDir, log: (line) => logs.push(line), onStop: (stop) => stops.push(stop) },
+      {
+        db: memoryDatabase(),
+        dataDir,
+        log: (line) => logs.push(line),
+        onStop: (stop) => stops.push(stop),
+      },
       { list, program: () => ({ backend: "fake", script: { name: "echo" } }), source: noNetwork },
     );
     dictations.push(dictation);
