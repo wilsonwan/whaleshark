@@ -50,6 +50,12 @@ function fixture() {
     readIssue: async () => issue,
     listPullRequests: async () => ({ items: [pull], next: null, total: 1, unreadable: 0 }),
     readPullRequestFull: async () => pull,
+    listChangedFiles: async () =>
+      methods["forge.changedFiles"].result.parse(methodExamples["forge.changedFiles"].result[0]),
+    readFileDiff: async () =>
+      methods["forge.fileDiff"].result.parse(methodExamples["forge.fileDiff"].result[0]),
+    readStartItem: async (_repo, kind, number) =>
+      kind === "issue" ? { ...issue, number, url: null } : { ...pull, number, url: null },
     listChoices: async () => choices,
     listComments: async (_repo, _n, cursor) => ({
       items: Array(50).fill(issue.commentPage.items[0]),
@@ -166,6 +172,37 @@ test("only the same list, repository, filter, page size and server accept the cu
       code: "invalid_params",
     });
     expect(listIssues).toHaveBeenCalledTimes(2);
+  } finally {
+    db.close();
+  }
+});
+
+test("file cursors are bound to the repository, number, method, page size and server", async () => {
+  const { db, read, forges, env } = fixture();
+  try {
+    const params = { target, number: 42 };
+    const files = read["forge.changedFiles"];
+    const page = await files(params);
+    expect(page.items[0]!.oldPath).toBe("src/a");
+    expect(page.next).not.toBe("next-files");
+    expect((await read["forge.fileDiff"]({ ...params, path: "lib/a" })).shown).toBe(true);
+    for (const kind of ["issue", "pullRequest"] as const) {
+      const { text } = await read["forge.startText"]({ ...params, kind });
+      expect(text).toContain(kind === "issue" ? "issue #42" : "pull request #42");
+    }
+    const cursor = page.next!;
+    expect(await files({ ...params, cursor })).toEqual(page);
+    const stale = {
+      code: "invalid_params",
+      message: "This list changed. Load it again from the start.",
+    };
+    await expect(files({ ...params, cursor, number: 41 })).rejects.toMatchObject(stale);
+    await expect(read["forge.comments"]({ ...params, cursor })).rejects.toMatchObject(stale);
+    await expect(
+      forgeReads(forges, db)["forge.changedFiles"]({ ...params, cursor }),
+    ).rejects.toMatchObject(stale);
+    git(env, folder, "remote", "set-url", "origin", "different");
+    await expect(files({ ...params, cursor })).rejects.toMatchObject(stale);
   } finally {
     db.close();
   }
