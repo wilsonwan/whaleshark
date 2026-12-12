@@ -91,6 +91,15 @@ interface Options {
 
 export type ForgeLocation = Awaited<ReturnType<Forges["locate"]>>;
 
+export class UnsupportedRemote extends MethodError {
+  readonly remote: string;
+
+  constructor(remote: string, message: string) {
+    super(errorCode.notOnForge, message);
+    this.remote = remote;
+  }
+}
+
 export class Forges {
   #options: Options;
   #stop = new AbortController();
@@ -182,6 +191,6 @@ export class Forges {
       const found = forge.repositoryOf(url);
       if (found) return { forge, repository: found };
     }
-    throw new MethodError(errorCode.notOnForge, notOnForge);
+    throw new UnsupportedRemote(remote, notOnForge);
   }
 }

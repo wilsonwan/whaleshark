@@ -207,7 +207,10 @@ test("an absent pull request leaves no link and a missing forge reports its erro
   expect((await refresh()).pullRequest).toBeNull();
   expect(gh.api()).toHaveLength(2);
   run("remote", "set-url", "origin", "git@other.example:acme/widget.git");
-  expect((await get()).repository).toBeNull();
+  run("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/release");
+  expect(await get()).toMatchObject({ repository: null, suggestedBase: "release" });
+  expect(await refresh(true)).toMatchObject({ repository: null, suggestedBase: "release" });
+  expect(gh.api()).toHaveLength(2);
 });
 
 test("a rejected database transaction leaves the directory unchanged and escalates in a background refresh", async () => {

@@ -4,7 +4,7 @@ import {
   type ParsedParams,
   type Result,
 } from "@whaleshark/protocol";
-import type { ForgeLocation, Forges } from "./forge.ts";
+import { UnsupportedRemote, type ForgeLocation, type Forges } from "./forge.ts";
 import { configValue, remoteHead } from "./git-remote.ts";
 import { readStatus } from "./git-status.ts";
 import {
@@ -129,16 +129,15 @@ export class PullRequests {
       await readStatus(location.run, location.folder, location.repository)
     ).repository;
     let target: Destination | undefined;
+    let remote: string | undefined;
     try {
       target = await forges.forTarget({ ...location, branch }, request);
+      remote = target.remote;
     } catch (error) {
-      if (
-        !(error instanceof MethodError) ||
-        (error.code !== errorCode.noRemote && error.code !== errorCode.notOnForge)
-      )
-        throw error;
+      if (error instanceof UnsupportedRemote) remote = error.remote;
+      else if (!(error instanceof MethodError) || error.code !== errorCode.noRemote) throw error;
     }
-    const suggestedBase = target ? await this.#suggest(session, location, target.remote) : null;
+    const suggestedBase = remote ? await this.#suggest(session, location, remote) : null;
     const repository = target
       ? { forge: target.forge.id, owner: target.repository.owner, name: target.repository.name }
       : null;
