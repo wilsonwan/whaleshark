@@ -37,6 +37,8 @@ import {
   dictationSubscribeParamsSchema,
   dictationSubscribeResultSchema,
   dictationTextSchema,
+  dictationWordListChangedSchema,
+  wordListMethods,
 } from "./dictation.ts";
 import {
   directoryChangedSchema,
@@ -296,6 +298,7 @@ export const methods = {
   "files.search": { params: filesSearchParamsSchema, result: filesSearchResultSchema },
   /** Finds the files of a working folder whose paths match what the user typed. */
   "files.find": { params: filesFindParamsSchema, result: filesFindResultSchema },
+  ...wordListMethods,
   /** Gives the dictation state, and starts sending each later one as a `dictation.changed` event. */
   "dictation.subscribe": {
     params: dictationSubscribeParamsSchema,
@@ -421,6 +424,7 @@ export const events = {
   "notifications.sent": { data: notificationsSentSchema },
   /** New versions of a session's items, sent to a connection that subscribed to its timeline. */
   "timeline.changed": { data: timelineChangedSchema },
+  "dictation.wordListChanged": { data: dictationWordListChangedSchema },
   /** The whole dictation state, sent to a connection that subscribed to it after each change. */
   "dictation.changed": { data: dictationChangedSchema },
   /** The text of one piece of a dictation, sent to the connection that began it, in piece order. */

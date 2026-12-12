@@ -1,3 +1,4 @@
+import { entityIdSchema } from "./directory.ts";
 import { z } from "zod";
 import { boundedText, safeCount } from "./messages.ts";
 
@@ -209,7 +210,84 @@ export const pcmSchema = z
     return bytes % 2 === 0 && bytes <= maxAudioChunkSamples * 2;
   }, `expected 1 to ${maxAudioChunkSamples} samples of 16-bit PCM in base64`);
 
-export const dictationBeginParamsSchema = z.object({});
+export const wordListLimit = 500;
+export const maxHeardAs = 8;
+export const dictationWord = /[\p{L}\p{Nd}]+(?:['._/-][\p{L}\p{Nd}]+)*/gu;
+
+const spelling = z
+  .string()
+  .refine(
+    (text) => !/[\p{Cc}\u2028\u2029]/u.test(text),
+    "expected no control characters or line breaks",
+  )
+  .transform((text) => text.normalize("NFC").trim().replace(/\s+/gu, " "))
+  .refine(
+    (text) => text.length > 0 && text.length <= 128 && Array.from(text).length <= 64,
+    "expected 1 to 64 characters",
+  )
+  .refine((text) => /[\p{L}\p{Nd}]/u.test(text), "expected a letter or digit")
+  .refine(
+    (text) => Array.from(text.matchAll(dictationWord)).length <= 4,
+    "expected at most four words",
+  );
+
+const termFields = {
+  term: spelling,
+  heardAs: z.array(spelling).max(maxHeardAs),
+};
+const distinct = ({ term, heardAs }: { term?: string; heardAs?: string[] }) =>
+  !heardAs?.some((value) => value.toLowerCase() === term?.toLowerCase());
+const distinctMessage = "a heard spelling must differ from its term";
+export const wordListEntrySchema = z.object(termFields).refine(distinct, distinctMessage);
+export const wordListTermSchema = z
+  .object({
+    id: entityIdSchema,
+    ...termFields,
+    updated: safeCount(),
+  })
+  .refine(distinct, distinctMessage);
+export type WordListTerm = z.output<typeof wordListTermSchema>;
+
+export const dictationWordListChangedSchema = z.object({ project: entityIdSchema.nullable() });
+export const wordListMethods = {
+  "dictation.wordList": {
+    params: dictationWordListChangedSchema,
+    result: dictationWordListChangedSchema.extend({
+      terms: z.array(wordListTermSchema).max(wordListLimit),
+      limit: z.literal(wordListLimit),
+    }),
+  },
+  "dictation.addTerm": {
+    params: dictationWordListChangedSchema.extend(termFields).refine(distinct, distinctMessage),
+    result: wordListTermSchema,
+  },
+  "dictation.updateTerm": {
+    params: z
+      .object({
+        id: entityIdSchema,
+        term: spelling.optional(),
+        heardAs: termFields.heardAs.optional(),
+      })
+      .refine(
+        (value) => value.term !== undefined || value.heardAs !== undefined,
+        "expected term or heardAs",
+      )
+      .refine(distinct, distinctMessage),
+    result: wordListTermSchema,
+  },
+  "dictation.removeTerm": {
+    params: z.object({ id: entityIdSchema }),
+    result: z.object({}),
+  },
+  "dictation.addHeardAs": {
+    params: dictationWordListChangedSchema
+      .extend({ term: spelling, heardAs: spelling })
+      .refine(({ term, heardAs }) => term.toLowerCase() !== heardAs.toLowerCase(), distinctMessage),
+    result: wordListTermSchema,
+  },
+};
+
+export const dictationBeginParamsSchema = z.object({ project: entityIdSchema.optional() });
 export const dictationBeginResultSchema = z.object({
   dictation: dictationIdSchema,
   model: dictationModelIdSchema,

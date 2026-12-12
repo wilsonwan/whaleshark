@@ -255,6 +255,24 @@ export const migrations: readonly Migration[] = [
       `);
     },
   },
+  {
+    number: 15,
+    name: "store personal and project dictation word lists",
+    run(db) {
+      db.exec(`
+        CREATE TABLE word_list_terms (
+          id TEXT NOT NULL PRIMARY KEY,
+          project_id TEXT REFERENCES projects (id) ON DELETE CASCADE,
+          term TEXT NOT NULL,
+          term_key TEXT NOT NULL,
+          heard_as TEXT NOT NULL,
+          updated INTEGER NOT NULL
+        ) STRICT;
+        CREATE UNIQUE INDEX word_list_spelling ON word_list_terms (ifnull(project_id, ''), term_key);
+        CREATE INDEX word_list_project ON word_list_terms (project_id);
+      `);
+    },
+  },
 ];
 
 /**
