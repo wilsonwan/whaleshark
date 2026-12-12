@@ -96,9 +96,12 @@ function MachineSetting<Value extends string>({
 }
 
 function SecurityDefaults() {
-  const settings = useSourceState()?.settings ?? null;
+  const state = useSourceState();
+  const owner = state?.machines.find((m) => m.id === (state.filter ?? "local"));
+  const settings = state?.settings ?? null;
   return (
     <SettingsGroup title="Security and session defaults">
+      {owner && <p className="px-3.5 text-muted">On {owner.name}</p>}
       <MachineSetting<PermissionMode>
         name="Default permission mode"
         description="New sessions start in this mode, or in the nearest mode their agent offers."

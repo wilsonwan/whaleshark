@@ -8,6 +8,7 @@ import type { RequestSummary } from "../requests/model";
 */
 
 export interface Project {
+  machine: string;
   id: string;
   name: string;
   /** The project's folder. */
@@ -33,6 +34,7 @@ export const sessionStates = ["needs-you", "error", "working", "done", "stopped"
 export type SessionState = (typeof sessionStates)[number];
 
 interface SessionFields {
+  machine: string;
   id: string;
   startedBy?: string | null;
   /** The id of its project. */

@@ -192,6 +192,10 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
     deleteModel: (model) => call("dictation.deleteModel", { model }),
     resetGpu: () => call("dictation.resetGpu", {}),
     close() {
+      stateSeen = true;
+      connection = undefined;
+      active = undefined;
+      publish(unavailable("not-connected"));
       stopStates();
       stopEvents();
       clearTimeout(retryTimer);

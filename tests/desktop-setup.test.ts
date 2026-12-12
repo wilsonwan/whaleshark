@@ -436,6 +436,7 @@ test.each([0, 1, 2, 4, 8])(
   "the installer exits with %i after changing current, and the row is checked again",
   async (code) => {
     f.remote({ INSTALL_EXIT: String(code) });
+    f.registry.machines.choose("local");
     const steps: Step[] = [];
     f.setup.progress = (event) => steps.push(event.step);
     const first = f.setup.invoke("install", entry.id);

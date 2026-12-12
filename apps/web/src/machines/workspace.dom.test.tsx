@@ -1,0 +1,706 @@
+import { act, fireEvent, renderHook, screen, waitFor } from "@testing-library/react";
+import { expect, test, vi } from "vite-plus/test";
+import { createMachinesStore } from "./store";
+import { createGitStore } from "../git/store";
+import { getOverlays, openPalette, reviewClone } from "../shell/overlays";
+import { toggleBottom } from "../layout/layout";
+import { draftFor } from "../composer/drafts";
+import { noMachine } from "../desktop/server";
+import { cleanupTarget } from "../sessions/current";
+import { plan, proposal } from "../test/cleanup";
+import { PageTabs } from "../pages/tabs";
+import { allSummary, directorySummary } from "../connection/status";
+import { getMemory } from "../new-session/memory";
+import { startNewSession } from "../new-session/start";
+import { useCloudRequests } from "../dictation/cloud-actions";
+import { createMockDictationSource } from "../dictation/mock-source";
+import { currentView, getHistory } from "../history/history";
+import { ok, failed, type Outcome } from "../sessions/project-actions";
+import { missingMachine } from "../sessions/whole-id";
+import { renderApp } from "../test/app";
+import { deferred } from "../test/agents";
+import { fakeMachines, forgeId, localSummary, sshState, sshSummary } from "../test/machines";
+import {
+  agent,
+  archivedEntity,
+  connectedState,
+  fakeServer,
+  machine,
+  result,
+  sessionEntity,
+} from "../test/server";
+import { createWorkspace } from "./workspace";
+
+const row = (key: string) =>
+  document.querySelector<HTMLButtonElement>('button[data-row-id="' + key + '"]');
+const button = (name: string) => screen.getByRole("button", { name });
+const build = "000000000001";
+const view = () => currentView(getHistory());
+
+test("the sample picker filters the sidebar and Projects without leaving a conversation or moving its recording", async () => {
+  const workspace = createWorkspace({});
+  const { user } = renderApp({ workspace });
+  const all = await screen.findByRole("button", { name: "Machines: all, 2 connected of 3" });
+  expect(all.querySelector(".bg-appr-badge-fg")).toBeTruthy();
+  expect(document.body.textContent).toContain("Sample data");
+  const state = workspace.source.getState()!;
+  expect(state.machines.map((m) => m.name)).toEqual(["This computer", "build-linux", "vps-eu"]);
+  expect(state.projects.filter((p) => p.name === "whaleshark").length).toBeGreaterThan(1);
+  const stale = row("000000000002/s03")!;
+  expect(stale.textContent).toContain("On vps-eu, Reconnecting, last known");
+  expect(stale.className).toContain("text-muted");
+  const id = build + "/s05";
+  const entry = row(id)!;
+  expect(entry.getAttribute("aria-label")).not.toContain("build-linux");
+  expect(document.getElementById(entry.getAttribute("aria-describedby")!)?.textContent).toContain(
+    "On build-linux, Connected",
+  );
+  const remote = workspace.tools.get(build)!.dictation;
+  const begin = vi.spyOn(remote, "begin"),
+    cancel = vi.spyOn(remote, "cancel");
+  const here = vi.spyOn(workspace.tools.get("local")!.dictation, "begin");
+  await user.click(entry);
+  expect(view()).toEqual({ kind: "session", id });
+  await user.click(button("Dictate"));
+  await waitFor(() => expect(begin).toHaveBeenCalledTimes(1));
+  expect(here).not.toHaveBeenCalled();
+  const history = getHistory();
+  fireEvent.keyDown(document, { key: "m", ctrlKey: true, shiftKey: true });
+  const choice = await screen.findByRole("menuitem", { name: "Machine: This computer, Connected" });
+  expect(screen.queryByRole("menuitem", { name: "Manage connections…" })).toBeNull();
+  await user.click(choice);
+  expect(row(id)).toBeNull();
+  expect(row("000000000002/s03")).toBeTruthy();
+  expect(row(build + "/s02")).toBeTruthy();
+  expect(getHistory()).toBe(history);
+  expect(cancel).not.toHaveBeenCalled();
+  expect(button("Dictate").getAttribute("aria-pressed")).toBe("true");
+  await user.click(button("Dictate"));
+  await user.click(button("Settings"));
+  await user.click(button("Projects"));
+  const projects = [...document.querySelectorAll<HTMLElement>("[data-project-id]")];
+  expect(projects.length).toBeGreaterThan(0);
+  expect(
+    projects.every(
+      (p) => p.dataset.projectId!.startsWith("local/") && p.textContent.includes("This computer"),
+    ),
+  ).toBe(true);
+  await user.keyboard("{Escape}");
+  await user.click(button("Machine: This computer, Connected"));
+  await user.click(await screen.findByRole("menuitem", { name: "All machines" }));
+  expect(row(id)).toBeTruthy();
+  expect(view()).toEqual({ kind: "session", id });
+});
+
+const raw = "s/1",
+  key = forgeId + "/" + raw;
+async function desktopApp() {
+  const local = localSummary();
+  const remote = sshSummary(forgeId, "Forge", connectedState(1, "1", [], forgeId));
+  const machines = fakeMachines([local, remote]);
+  const a = fakeServer(local.state),
+    b = fakeServer(remote.state);
+  machines.part.server = (id) => (id === "local" ? a.server : b.server);
+  const pages = {
+    open: vi.fn(),
+    close: vi.fn(),
+    place: vi.fn(),
+    focus: vi.fn(),
+    shortcuts: vi.fn(),
+    onChange: () => () => {},
+  };
+  const desktop = { server: a.server, machines: machines.part, pages };
+  const workspace = createWorkspace(desktop);
+  const { user } = renderApp({ desktop, workspace });
+  await waitFor(() => expect(b.waiting()).toContain("directory.subscribe"));
+  await act(async () => {
+    for (const fake of [b, a]) {
+      fake.replyTo("agents.list", result({ agents: [agent("fake", "Fake")] }));
+      fake.subscribed(1, {
+        epoch: "e",
+        seq: 1,
+        reset: true,
+        entities: [
+          machine("server", 1),
+          { kind: "project", id: "p1", seq: 1, data: { name: "Same", path: "/same" } },
+          sessionEntity(raw, 1),
+        ],
+      });
+    }
+  });
+  await screen.findByRole("button", { name: "Machines: all, 2 connected of 2" });
+  return { workspace, user, a, b, local, remote, machines, pages };
+}
+
+test("a link loss keeps a disabled conversation and retirement prunes its history and draft", async () => {
+  const { user, b, local, remote, machines } = await desktopApp();
+  await user.click(row(key)!);
+  expect(view()).toEqual({ kind: "session", id: key });
+  act(() => draftFor(key, forgeId).update({ text: "remote draft" }));
+  const lost = sshState(forgeId, { state: "unavailable", connectedBefore: true, message: "lost" });
+  act(() => {
+    b.setState(lost);
+    machines.set([local, { ...remote, state: lost }]);
+  });
+  await screen.findByText("Forge is not connected");
+  expect(row(key)?.textContent).toContain("Reconnecting, last known");
+  expect(screen.getByPlaceholderText("Send a message").hasAttribute("readonly")).toBe(true);
+  expect(view()).toEqual({ kind: "session", id: key });
+  act(() => machines.set([local, { ...remote, name: "Renamed", state: lost }]));
+  expect(row(key)?.textContent).toContain("On Renamed");
+  act(() => machines.set([local]));
+  expect(screen.getByRole("alert").textContent).toContain("Renamed was disconnected");
+  expect(row(key)).toBeNull();
+  expect(row("local/" + raw)).toBeTruthy();
+  expect(getHistory().views).not.toContainEqual({ kind: "session", id: key });
+  expect(draftFor(key, forgeId).read().text).toBe("");
+});
+
+test("Git, pull requests, Files, folders, uploads, fresh agents and setup use the owner's part", async () => {
+  const { workspace, a, b } = await desktopApp();
+  const { git, files } = workspace.tools.get(forgeId)!;
+  const source = workspace.source.forMachine!(forgeId);
+  const before = a.requests.length;
+  expect(await files.list("local/" + raw)).toEqual(failed(missingMachine));
+  expect(await git.status("local/" + raw)).toEqual(failed(missingMachine));
+  void git.status(key);
+  void git.account();
+  void git.getPullRequest(key);
+  void files.list(key);
+  void files.read(key, "path", 0);
+  void files.search(key, "text", { regex: false, caseSensitive: false });
+  const folder = source.listFolder({ hidden: false });
+  void source.listAgents();
+  void source.listAgents(true);
+  void source.setupInput({ run: "same", text: "answer" });
+  void source.setupStop({ run: "same" });
+  const bytes = new Uint8Array([1]);
+  const signal = new AbortController().signal;
+  b.upload.mockResolvedValueOnce({ outcome: "failure", reason: "timeout" });
+  await source.upload("test", bytes, signal);
+  expect(b.upload).toHaveBeenCalledWith({ name: "test", size: 1 }, bytes, signal);
+  expect(a.upload).not.toHaveBeenCalled();
+  expect(a.requests).toHaveLength(before);
+  for (const method of ["files.list", "files.read", "files.search", "git.status"]) {
+    expect(b.requests.find((r) => r.method === method)?.params).toMatchObject({
+      target: { session: raw },
+    });
+  }
+  expect(b.requests.find((r) => r.method === "pullRequests.get")?.params).toEqual({ session: raw });
+  expect(b.waiting()).toEqual(
+    expect.arrayContaining([
+      "forge.account",
+      "folders.list",
+      "agents.setupInput",
+      "agents.setupStop",
+    ]),
+  );
+  expect(b.waiting().filter((method) => method === "agents.list")).toHaveLength(2);
+  b.replyTo(
+    "folders.list",
+    result({
+      path: "/folder",
+      parent: "/",
+      home: "/folder",
+      project: "p1",
+      truncated: false,
+      entries: [{ name: "child", git: false, link: false, readable: true, project: "p/2" }],
+    }),
+  );
+  expect(await folder).toMatchObject({
+    value: { project: forgeId + "/p1", entries: [{ project: forgeId + "/p/2" }] },
+  });
+  source.retryConnection();
+  expect(b.retry).toHaveBeenCalledTimes(1);
+  expect(a.retry).not.toHaveBeenCalled();
+});
+
+test.each(["allow", "withdraw"])(
+  "%s finishes on its original provider after leaving Settings",
+  async (action) => {
+    const voice = () => createMockDictationSource({ ticker: () => () => {} });
+    const a = voice(),
+      b = voice();
+    const answer = deferred<Outcome<void>>();
+    const { result, rerender } = renderHook((source) => useCloudRequests(source), {
+      initialProps: b,
+    });
+    const local = vi.spyOn(a, "configure"),
+      remote = vi.spyOn(b, "configure");
+    const target = "openai";
+    const given = action === "allow";
+    const after = given ? target : "local";
+    const consent = vi.spyOn(b, "consent").mockReturnValue(answer.promise);
+    let request: Promise<void>;
+    act(() => {
+      request = result.current.run(
+        "consent",
+        target,
+        () => b.consent({ provider: target, given }),
+        after,
+      );
+    });
+    rerender(a);
+    expect(result.current.pending).toBe(false);
+    rerender(b);
+    expect(result.current.pending).toBe(true);
+    rerender(a);
+    await act(async () => {
+      answer.resolve(ok(undefined));
+      await request;
+    });
+    expect(consent).toHaveBeenCalledWith({ provider: target, given });
+    expect(remote).toHaveBeenCalledWith({ provider: after });
+    remote.mockClear();
+    expect(local).not.toHaveBeenCalled();
+    rerender(b);
+    const later = deferred<Outcome<void>>();
+    act(() => {
+      request = result.current.run("consent", target, () => later.promise, "local");
+    });
+    rerender(a);
+    await act(async () => {
+      await b.configure({ provider: "groq" });
+      later.resolve(ok(undefined));
+      await request;
+    });
+    expect(remote).not.toHaveBeenCalledWith({ provider: "local" });
+  },
+);
+
+test("a changed target abandons the start and preserves only that target's draft and upload", async () => {
+  const { workspace, machines, local, remote, a, b } = await desktopApp();
+  const field = () =>
+    screen.getByPlaceholderText("Describe a task or ask a question") as HTMLTextAreaElement;
+  const here = workspace.source.forMachine!("local");
+  const controller = new AbortController();
+  fireEvent.change(field(), { target: { value: "local text" } });
+  act(() =>
+    draftFor("", "local").update({
+      chips: [{ state: "uploading", file: { name: "test", size: 1, kind: "file" }, controller }],
+    }),
+  );
+  const response = deferred<{ outcome: "started"; session: string }>();
+  vi.spyOn(here, "startSession").mockReturnValue(response.promise);
+  let started: ReturnType<typeof startNewSession>;
+  act(() => {
+    started = startNewSession(here, {
+      project: "local/p1",
+      agent: "fake",
+      text: "local text",
+      mode: null,
+      model: null,
+      thinkingLevel: null,
+    });
+  });
+  expect(getMemory().starting).toBe(true);
+  act(() => machines.set([local, { ...remote, selection: 1 }]));
+  expect(getMemory().starting).toBe(false);
+  expect(field().value).toBe("");
+  expect(draftFor("", forgeId).read().chips).toEqual([]);
+  fireEvent.change(field(), { target: { value: "other text" } });
+  await act(async () => {
+    response.resolve({ outcome: "started", session: "local/" + raw });
+    await started;
+  });
+  expect(view().kind).toBe("new");
+  expect(field().value).toBe("other text");
+  act(() => machines.set([local, remote]));
+  expect(field().value).toBe("local text");
+  expect(controller.signal.aborted).toBe(false);
+  expect(draftFor("", "local").read().chips).toHaveLength(1);
+  expect([...a.waiting(), ...b.waiting()]).not.toContain("sessions.send");
+});
+
+test("page keys keep a whole session in the tab and only its suffix in the isolated read", () => {
+  const desktop = {
+    open: vi.fn(),
+    close: vi.fn(),
+    place: vi.fn(),
+    focus: vi.fn(),
+    shortcuts: vi.fn(),
+    onChange: vi.fn(),
+  };
+  const tabs = new PageTabs(forgeId, key, desktop, raw);
+  tabs.show({ page: "page", title: "Chart", removed: false });
+  const tab = tabs.snapshot()[0]!;
+  tabs.load(tab);
+  expect(tab.value).toContain(key);
+  expect(desktop.open).toHaveBeenCalledWith(
+    expect.objectContaining({ machine: forgeId, session: raw, page: "page" }),
+  );
+  tabs.close(tab);
+});
+
+test("the All machines dot follows the worst active state, including a directory that has not caught up", () => {
+  const statuses = [
+    ["needs-person", "Needs you"],
+    ["incompatible", "Server incompatible"],
+    ["unavailable", "Cannot reach the server"],
+    ["not-installed", "Server needs an update"],
+    ["not-running", "Server not running"],
+    ["connecting", "Connecting"],
+    ["connected", "Connected"],
+  ] as const;
+  const summaries = statuses.map(([state]) => ({
+    ...localSummary(),
+    archivedCount: null,
+    settings: null,
+    connection: {
+      source: "server" as const,
+      machine: null,
+      live: true,
+      tooOld: false,
+      state: sshState("local", { state, reason: "old" }),
+    },
+  }));
+  const live = summaries.at(-1)!;
+  const syncing = { ...live, connection: { ...live.connection, live: false } };
+  const old = { ...syncing, connection: { ...syncing.connection, tooOld: true } };
+  expect(allSummary([live, syncing]).text).toBe("Syncing");
+  expect(allSummary([syncing, old]).text).toBe("Server needs an update");
+  for (const [index, [, text]] of statuses.entries()) {
+    expect(allSummary(summaries.slice(index).reverse()).text).toBe(text);
+    expect(allSummary(summaries.slice(index)).text).toBe(text);
+  }
+  expect(allSummary([syncing, summaries[4]!]).text).toBe("Server not running");
+  expect(allSummary([old, summaries[2]!]).text).toBe("Cannot reach the server");
+  expect(allSummary([summaries[4]!, old]).text).toBe("Server needs an update");
+  const off = { ...summaries[0]!, active: false };
+  expect(directorySummary(off).text).toBe("Not connected");
+  expect(allSummary([off, live]).text).toBe("Connected");
+});
+
+test("All on a client without a local server shows the remote directory but never guesses a start target", async () => {
+  const forge = sshSummary(forgeId, "Forge", connectedState(1, "1", [], forgeId));
+  const machines = fakeMachines([forge]);
+  const fake = fakeServer(forge.state);
+  const server = vi.fn(() => fake.server);
+  machines.part.server = server;
+  const desktop = {
+    localServer: false,
+    server: fakeServer(noMachine).server,
+    machines: machines.part,
+  };
+  const workspace = createWorkspace(desktop);
+  const { user } = renderApp({ desktop, workspace });
+  await waitFor(() => expect(fake.waiting()).toContain("directory.subscribe"));
+  await act(async () => {
+    fake.subscribed(1, {
+      epoch: "e",
+      seq: 1,
+      reset: true,
+      entities: [machine("server", 1), sessionEntity(raw, 1)],
+    });
+  });
+  await screen.findByRole("button", { name: "Machines: all, 1 connected of 1" });
+  expect(screen.getByText("Choose a machine to start a session.")).toBeTruthy();
+  expect(workspace.source.getConnection()).toMatchObject({ state: noMachine });
+  expect(server).toHaveBeenCalledExactlyOnceWith(forgeId);
+  expect(document.body.textContent).not.toContain("This computer");
+  await user.click(row(key)!);
+  expect(view()).toEqual({ kind: "session", id: key });
+  expect(fake.waiting()).toContain("timeline.subscribe");
+  expect(fake.waiting()).not.toContain("sessions.start");
+});
+
+test("cleanup follows one explicit machine, qualifying reports and rejecting mixed selections", async () => {
+  const { workspace, machines, a, b, local, remote } = await desktopApp();
+  expect(cleanupTarget()?.source).toBe(workspace.source.forMachine!("local"));
+  act(() => machines.set([local, { ...remote, selection: 1 }]));
+  const target = cleanupTarget()!.source;
+  expect(target).toBe(workspace.source.forMachine!(forgeId));
+  const report = target.cleanupPlan();
+  b.replyTo(
+    "worktrees.cleanupPlan",
+    result({
+      ...plan,
+      proposed: [proposal(raw)],
+      skipped: [{ session: "other", branch: "other", reason: "recent", message: "Recent" }],
+    }),
+  );
+  await waitFor(() => expect(b.waiting()).toContain("sessions.get"));
+  b.replyTo(
+    "sessions.get",
+    result({ epoch: "e", sessions: [sessionEntity("other", 1)], missing: [] }),
+  );
+  const reply = await report;
+  expect(reply).toMatchObject({
+    value: { proposed: [{ session: key }], skipped: [{ session: forgeId + "/other" }] },
+  });
+  expect(reply.ok && reply.value.names?.get(forgeId + "/other")?.project).toBe(forgeId + "/p1");
+  const selection = { plan: plan.plan, remove: [key], deleteBranches: [key] };
+  for (const field of ["remove", "deleteBranches"]) {
+    expect(await target.cleanUp({ ...selection, [field]: ["local/" + raw] })).toEqual(
+      failed(missingMachine),
+    );
+  }
+  expect(b.waiting()).not.toContain("worktrees.cleanUp");
+  act(() => machines.set([local, remote]));
+  const resultOfCleanup = target.cleanUp(selection);
+  expect(b.requests.find((r) => r.method === "worktrees.cleanUp")?.params).toEqual({
+    plan: plan.plan,
+    remove: [raw],
+    deleteBranches: [raw],
+  });
+  b.replyTo("worktrees.cleanUp", result({ results: [{ session: raw, outcome: "changed" }] }));
+  expect(await resultOfCleanup).toEqual(ok({ results: [{ session: key, outcome: "changed" }] }));
+  expect(a.waiting()).not.toContain("worktrees.cleanUp");
+});
+
+test.each(["filter", "route"])("a clone retry closes when its %s changes", async (change) => {
+  const { workspace, machines, local, remote } = await desktopApp();
+  const retry = { url: "https://example.test/repo.git", parent: "/work", name: "repo" };
+  act(() => reviewClone(retry, workspace.source.forMachine!("local")));
+  await screen.findByDisplayValue(retry.url);
+  act(() =>
+    machines.set(
+      change === "filter" ? [local, { ...remote, selection: 1 }] : [{ ...local, route: 2 }, remote],
+    ),
+  );
+  expect(getOverlays().addProject).toBeNull();
+  expect(getOverlays().cloneReview).toBeUndefined();
+});
+
+test("a retry cannot reopen on a route replaced in the same update", async () => {
+  const { workspace, machines, local, remote } = await desktopApp();
+  const original = workspace.source.forMachine!("local");
+  act(() => {
+    reviewClone({ url: "https://example.test/a.git", parent: "/work", name: "a" }, original);
+    machines.set([{ ...local, route: 2 }, remote]);
+  });
+  expect(getOverlays().cloneReview).toBeUndefined();
+});
+
+test("opening another waiting session marks it read on its own machine", async () => {
+  const { user, a, b } = await desktopApp();
+  act(() => {
+    for (const fake of [a, b])
+      fake.changed(1, "e", 1, 2, [
+        sessionEntity(raw, 2, {
+          state: "needs-you",
+          unread: fake === b,
+          request: { id: "r", kind: "approval", at: 1, seq: 1 },
+        }),
+      ]);
+  });
+  await waitFor(() => expect(row(key)?.textContent).toContain("Approval"));
+  await user.click(row("local/" + raw)!);
+  await user.click(await screen.findByRole("button", { name: "1 other session waiting" }));
+  expect(view()).toEqual({ kind: "session", id: key });
+  expect(b.requests).toContainEqual(
+    expect.objectContaining({ method: "sessions.markRead", params: { session: raw } }),
+  );
+  expect(a.waiting()).not.toContain("sessions.markRead");
+});
+
+const lost = () =>
+  sshState(forgeId, { state: "unavailable", connectedBefore: true, message: "lost" });
+function reconnect(b: ReturnType<typeof fakeServer>) {
+  b.setState(connectedState(2, "1", [], forgeId));
+  b.replyTo("agents.list", result({ agents: [agent("fake", "Fake")] }, 2));
+}
+function caughtUp(b: ReturnType<typeof fakeServer>) {
+  b.subscribed(2, { epoch: "e", seq: 1, reset: false, entities: [] });
+}
+
+test("an unchanged palette query searches a machine once its directory catches up", async () => {
+  const { a, b, workspace } = await desktopApp();
+  act(() => b.setState(lost()));
+  await waitFor(() => expect(workspace.source.getState()?.archived.incomplete).toEqual(["Forge"]));
+  act(() => openPalette());
+  fireEvent.change(await screen.findByRole("combobox"), { target: { value: "needle" } });
+  await screen.findByText(/Incomplete on Forge/);
+  await waitFor(() => expect(a.waiting()).toContain("sessions.archived"));
+  await act(async () =>
+    a.replyTo("sessions.archived", result({ epoch: "e", sessions: [], next: null })),
+  );
+  act(() => reconnect(b));
+  expect(b.waiting()).not.toContain("sessions.archived");
+  await act(async () => caughtUp(b));
+  await waitFor(() => expect(a.waiting()).toContain("sessions.archived"));
+  await act(async () =>
+    a.replyTo("sessions.archived", result({ epoch: "e", sessions: [], next: null })),
+  );
+  await waitFor(() =>
+    expect(b.requests.find((r) => r.method === "sessions.archived")?.params).toEqual({
+      query: "needle",
+    }),
+  );
+});
+
+test("Enter leaves an offline draft untouched", async () => {
+  const { user, workspace, b } = await desktopApp();
+  await user.click(row(key)!);
+  const send = vi.spyOn(workspace.source.forMachine!(forgeId), "send");
+  const draft = draftFor(key, forgeId);
+  act(() => {
+    draft.update({ text: "   hello   " });
+    b.setState(lost());
+  });
+  await screen.findByText("Forge is not connected");
+  fireEvent.keyDown(screen.getByPlaceholderText("Send a message"), { key: "Enter" });
+  expect(send).not.toHaveBeenCalled();
+  expect(draft.read().text).toBe("   hello   ");
+});
+
+test("attached Git refreshes once the reconnected directory is live", async () => {
+  const { workspace, b } = await desktopApp();
+  const store = createGitStore(workspace.tools.get(forgeId)!.git, key);
+  const detach = store.attach();
+  try {
+    const reply = async (connection: number) =>
+      act(async () =>
+        b.replyTo("git.status", result({ folder: "/work", repository: null }, connection)),
+      );
+    await reply(1);
+    expect(store.getSnapshot().status.kind).toBe("shown");
+    act(() => b.setState(lost()));
+    await act(async () => reconnect(b));
+    expect(b.waiting()).not.toContain("git.status");
+    await act(async () => caughtUp(b));
+    await waitFor(() => expect(b.waiting()).toContain("git.status"));
+    await reply(2);
+    expect(store.getSnapshot().status.kind).toBe("shown");
+  } finally {
+    detach();
+    store.dispose();
+  }
+});
+
+test("the page provider opens the raw session suffix on its machine", async () => {
+  const { user, b, pages } = await desktopApp();
+  await user.click(row(key)!);
+  await act(async () =>
+    b.replyTo(
+      "timeline.fetch",
+      result({
+        items: [
+          {
+            kind: "page",
+            id: "item",
+            page: "page",
+            title: "Chart",
+            seq: 1,
+            rev: 1,
+            time: 1,
+            size: 6,
+            removed: false,
+          },
+        ],
+        older: false,
+      }),
+    ),
+  );
+  await user.click(await screen.findByRole("button", { name: "Open page Chart" }));
+  expect(pages.open).toHaveBeenCalledWith(
+    expect.objectContaining({ machine: forgeId, session: raw, page: "page" }),
+  );
+});
+
+test("the terminal pane lists the raw session suffix on its machine", async () => {
+  const { user, b, a } = await desktopApp();
+  await user.click(row(key)!);
+  act(() => toggleBottom());
+  await waitFor(() =>
+    expect(b.requests.find((r) => r.method === "terminals.list")?.params).toEqual({
+      target: { session: raw },
+      watch: true,
+    }),
+  );
+  expect(a.waiting()).not.toContain("terminals.list");
+});
+
+test("a late initial machine list cannot replace a newer route or restore its drafts", async () => {
+  const local = localSummary(),
+    remote = sshSummary(forgeId, "Forge");
+  const machines = fakeMachines([local, remote]);
+  const initial = deferred<(typeof local)[]>();
+  machines.part.list = () => initial.promise;
+  const store = createMachinesStore(machines.part);
+  const stop = store.start();
+  try {
+    machines.set([local, remote]);
+    const controller = new AbortController();
+    draftFor(key, forgeId).update({
+      text: "old",
+      chips: [{ state: "uploading", controller, file: { name: "test", kind: "file", size: 1 } }],
+    });
+    draftFor("local/" + raw, "local").update({ text: "keep" });
+    const next = [local, { ...remote, route: 3 }];
+    machines.set(next);
+    initial.resolve([local, remote]);
+    await initial.promise;
+    expect(store.get().machines).toEqual(next);
+    expect(controller.signal.aborted).toBe(true);
+    expect(draftFor(key, forgeId).read().text).toBe("");
+    expect(draftFor("local/" + raw, "local").read().text).toBe("keep");
+  } finally {
+    stop();
+  }
+});
+
+test("a filtered-out conversation looks up and opens its own archived launcher with hidden characters revealed", async () => {
+  const { a, b, user, local, remote, machines } = await desktopApp();
+  const launcher = "origin/" + "🐋".repeat(193);
+  act(() => {
+    a.changed(1, "e", 1, 2, [sessionEntity(launcher, 2, { title: "Local copy" })]);
+    b.changed(1, "e", 1, 2, [
+      { kind: "project", id: "other", seq: 2, data: { name: "Build\u202e", path: "/other" } },
+      sessionEntity(raw, 2, { startedBy: launcher }),
+    ]);
+  });
+  const description = () =>
+    document.getElementById(row(key)!.getAttribute("aria-describedby")!)!.textContent;
+  await waitFor(() => expect(description()).toContain("Started by another session"));
+  expect(description()).toContain("On Forge, Connected");
+  await user.click(row(key)!);
+  act(() => machines.set([{ ...local, selection: 1 }, remote]));
+  expect(row(key)).toBeNull();
+  expect(b.requests.filter((r) => r.method === "sessions.get").map((r) => r.params)).toEqual([
+    { sessions: [launcher] },
+  ]);
+  expect(a.waiting()).not.toContain("sessions.get");
+  await act(async () =>
+    b.replyTo(
+      "sessions.get",
+      result({
+        epoch: "e",
+        missing: [],
+        sessions: [
+          archivedEntity(launcher, 2, 1, { project: "other", title: "Plan\u200b", unread: true }),
+        ],
+      }),
+    ),
+  );
+  const link = await screen.findByRole("button", {
+    name: "Open session Plan[U+200B] (Build[U+202E])",
+  });
+  expect(b.waiting()).not.toContain("sessions.markRead");
+  await user.click(link);
+  expect(view()).toEqual({ kind: "session", id: forgeId + "/" + launcher });
+  expect(b.requests.find((r) => r.method === "sessions.markRead")?.params).toEqual({
+    session: launcher,
+  });
+  expect(a.waiting()).not.toContain("sessions.markRead");
+});
+
+test("the sample keeps launchers, queued senders and question handlers on their sessions' machines", async () => {
+  const workspace = createWorkspace({});
+  const { user } = renderApp({ workspace });
+  await screen.findByRole("button", { name: "Machines: all, 2 connected of 3" });
+  const sessions = () => workspace.source.getState()!.sessions;
+  const first = sessions().find((s) => s.id.endsWith("/s01"))!;
+  await user.click(row(first.id)!);
+  await screen.findByRole("button", { name: "Open session Set up the workspace" });
+  const entries = await workspace.source.queue(first.id);
+  expect(entries.ok && entries.value.map((entry) => entry.from?.session)).toEqual([
+    first.machine + "/s09",
+    first.machine + "/s05",
+  ]);
+  for (const id of ["s09", "s05", "s20"])
+    expect(sessions().some((s) => s.id === first.machine + "/" + id)).toBe(true);
+  const handled = sessions().find((s) => s.id.endsWith("/s06"))!;
+  expect(sessions().some((s) => s.id === handled.machine + "/s02")).toBe(true);
+  expect(handled.startedBy).toBe(handled.machine + "/s02");
+});

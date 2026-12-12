@@ -16,8 +16,10 @@ export function setCommandSource(next: SessionSource | null) {
 }
 
 export function cleanupTarget(): CleanupTarget | null {
-  const connection = source?.getConnection();
-  return source && connection && connected(connection) ? { source, connection } : null;
+  if (!source) return null;
+  const target = source.forMachine?.(source.getState()?.filter ?? "local") ?? source;
+  const connection = target.getConnection();
+  return connected(connection) ? { source: target, connection } : null;
 }
 
 /** The session the centre area shows, as the source has it now, with the source. */
@@ -25,7 +27,7 @@ export function openedSession(): { source: SessionSource; session: Session } | n
   const view = currentView(getHistory());
   if (!source || view.kind !== "session") return null;
   const session = source.getState()?.sessions.find((candidate) => candidate.id === view.id);
-  return session ? { source, session } : null;
+  return session ? { source: source.forMachine?.(session.machine) ?? source, session } : null;
 }
 
 /** Whether the agent of a session is running a reply: working, or waiting on the user. */

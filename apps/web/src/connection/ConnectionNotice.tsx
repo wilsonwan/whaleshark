@@ -49,9 +49,13 @@ function Notice({ title, children }: { title: string; children?: ReactNode }) {
 export function ConnectionNotice({ hasData }: { hasData: boolean }) {
   const status = useConnection();
   const machine = useNoticeMachine(status.source === "server" ? status.state : undefined);
-  const result = useSetupResult();
+  const localResult = useSetupResult();
+  const separate = !!useSource().forMachine && !machine.local;
+  const result = separate ? undefined : localResult;
   const rows = useSetupRows();
-  if (status.source !== "server" || status.state.state === "no-machine") return null;
+  const store = useMachinesStore();
+  if (store?.sample || status.source !== "server" || status.state.state === "no-machine")
+    return null;
   const { state } = status;
   const text = hasData ? undefined : noticeText(state, machine, status.tooOld);
   const row = rows[state.machine];
@@ -84,14 +88,16 @@ export function ConnectionNotice({ hasData }: { hasData: boolean }) {
       ) : null}
       {!machine.local ? <SetupMessage id={state.machine} /> : null}
       {(text || show) && !machine.local && result ? <p>Server setup on this computer</p> : null}
-      <SetupMessage>
-        {result && !result.ok && !localRetry ? (
-          <Retry
-            id={localMachine}
-            label={machine.local ? "Try again" : "Try again on this computer"}
-          />
-        ) : null}
-      </SetupMessage>
+      {!separate && (
+        <SetupMessage>
+          {result && !result.ok && !localRetry ? (
+            <Retry
+              id={localMachine}
+              label={machine.local ? "Try again" : "Try again on this computer"}
+            />
+          ) : null}
+        </SetupMessage>
+      )}
     </Notice>
   );
 }

@@ -98,7 +98,7 @@ export function NewSessionView() {
   const source = useSource();
   const state = useSourceState();
   const {
-    draft,
+    draft: rememberedDraft,
     project: rememberedProject,
     agent: rememberedAgent,
     starting,
@@ -106,7 +106,12 @@ export function NewSessionView() {
   } = useMemory();
   const { list, reload } = useAgentList(source);
   useListAgentsWhenShown(source, newSessionKey);
-  const projects = state?.projects ?? [];
+  const noLocalTarget =
+    !!state && state.filter === null && !state.machines.some((row) => row.kind === "local");
+  const projects =
+    state?.projects.filter(
+      (row) => !source.forMachine || row.machine === (state.filter ?? "local"),
+    ) ?? [];
   const project = startingProject(projects, rememberedProject);
   const agents = list.status === "listed" ? list.agents : [];
   const agent = startingAgent(agents, rememberedAgent);
@@ -137,8 +142,9 @@ export function NewSessionView() {
     picked?.agent === agent && offered.some((entry) => entry.mode === picked.mode)
       ? picked.mode
       : starts;
+  const { draft: inputs, machine, chips, text } = useDraft(newSessionKey);
+  const draft = source.forMachine ? text : rememberedDraft;
   const message = messageText(draft);
-  const { draft: inputs, machine, chips } = useDraft(newSessionKey);
   const reason = blockedBy(chips, chosenAgent?.capabilities);
   const tree = useWorktreeChoice(project, starting);
   const inputsKey = useMemo(
@@ -206,7 +212,8 @@ export function NewSessionView() {
             focusKey={newSessionKey}
             value={draft}
             onChange={(next) => {
-              clearNewSessionAttachments(next ? inputs : undefined);
+              if (source.forMachine) inputs.update({ text: next });
+              else clearNewSessionAttachments(next ? inputs : undefined);
               remember({ draft: next });
               inputs.update({ failure: null });
             }}
@@ -226,7 +233,9 @@ export function NewSessionView() {
           {unavailable && agent === null ? (
             <p className="px-3 text-small text-muted">{unavailable}</p>
           ) : null}
-          {projects.length === 0 ? (
+          {noLocalTarget ? (
+            <p className="px-3 text-small text-muted">Choose a machine to start a session.</p>
+          ) : projects.length === 0 ? (
             <div className="flex items-center gap-3 px-3 text-small text-muted">
               <span>Add a project to start a session</span>
               <Button onClick={() => runCommand(commandById("project.add"))}>Add project</Button>
@@ -237,7 +246,14 @@ export function NewSessionView() {
                 <Select
                   aria-label="Project"
                   icon={<Folder aria-hidden />}
-                  items={projects.map((entry) => ({ value: entry.id, label: entry.name }))}
+                  items={projects.map((entry) => ({
+                    value: entry.id,
+                    label: source.forMachine
+                      ? entry.name +
+                        " · " +
+                        state?.machines.find((m) => m.id === entry.machine)?.name
+                      : entry.name,
+                  }))}
                   disabled={starting}
                   value={project}
                   onValueChange={(id) => remember({ project: id })}
