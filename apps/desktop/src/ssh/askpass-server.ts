@@ -1,3 +1,4 @@
+import { linux, type Platform } from "../platform";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import {
@@ -134,7 +135,23 @@ export class AskpassServer {
   #paths?: Pick<Askpass, "program" | "socket">;
   #page?: PromptPage;
 
-  async listen(folder: string, executable: string, helper: string): Promise<boolean> {
+  async listen(
+    folder: string,
+    executable: string,
+    helper: string,
+    platform: Platform = linux,
+  ): Promise<boolean> {
+    if (!platform.sshMultiplexing) {
+      try {
+        this.#paths = await platform.listen(this.#server, helper);
+        if (!this.#paths) return false;
+        this.#server.on("error", () => this.close());
+        return true;
+      } catch {
+        this.close();
+        return false;
+      }
+    }
     const uid = process.getuid?.() ?? 0;
     const socket = join(folder, "askpass.sock");
     const program = join(folder, "askpass");

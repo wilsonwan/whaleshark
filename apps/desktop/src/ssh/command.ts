@@ -1,3 +1,4 @@
+import { linux, type Platform } from "../platform";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { checkEntry, sshHost, type MachineEntry } from "./entry";
@@ -5,7 +6,11 @@ import { runLimited, type Spawn } from "./run-limited";
 
 export const remoteCommand = `sh -c 'p="\${XDG_DATA_HOME:-}"; case "$p" in /*) ;; *) p="$HOME/.local/share";; esac; d="$p/whaleshark/server/current"; if [ -x "$d/node" ]; then exec "$d/node" "$d/lib/main.js" attach; else echo "WHALESHARK-ATTACH 1 not-installed"; fi'`;
 
-export function forcedOptions(controlPath: string, person = false, client = false): string[] {
+export function forcedOptions(
+  controlPath: string | undefined,
+  person = false,
+  client = false,
+): string[] {
   const option = (setting: string) => ["-o", setting];
   return [
     ...option(person ? "BatchMode=no" : "BatchMode=yes"),
@@ -21,11 +26,11 @@ export function forcedOptions(controlPath: string, person = false, client = fals
     ...option("ForwardX11=no"),
     ...option("ClearAllForwardings=yes"),
     ...option("PermitLocalCommand=no"),
-    ...option(client ? "ControlMaster=no" : "ControlMaster=yes"),
+    ...option(client || !controlPath ? "ControlMaster=no" : "ControlMaster=yes"),
     // OpenSSH otherwise falls back to a fresh connection when the master disappears.
     ...(client ? option("ProxyCommand=false") : []),
-    ...option("ControlPersist=no"),
-    ...option(`ControlPath=${controlPath.replace(/%/g, "%%")}`),
+    ...(controlPath ? option("ControlPersist=no") : []),
+    ...option(`ControlPath=${controlPath?.replace(/%/g, "%%") ?? "none"}`),
     ...option("LogLevel=INFO"),
   ];
 }
@@ -34,7 +39,7 @@ export type CommandResult = { ok: true; args: string[] } | { ok: false; message:
 
 export function sshArguments(
   entry: MachineEntry,
-  controlPath: string,
+  controlPath: string | undefined,
   options: {
     setup?: "direct" | "client";
     person?: boolean;
@@ -94,10 +99,14 @@ export function sshEnvironment(env: NodeJS.ProcessEnv, askpass?: Askpass): NodeJ
   return clean;
 }
 
-export function sshSpawnOptions(env: NodeJS.ProcessEnv, askpass?: Askpass) {
+export function sshSpawnOptions(
+  env: NodeJS.ProcessEnv,
+  askpass?: Askpass,
+  platform: Platform = linux,
+) {
   return {
     // A new session has no terminal, so `ssh` cannot ask on the one the app was started from.
-    detached: true,
+    ...platform.child,
     stdio: ["pipe", "pipe", "pipe"] as ["pipe", "pipe", "pipe"],
     env: sshEnvironment(env, askpass),
   };

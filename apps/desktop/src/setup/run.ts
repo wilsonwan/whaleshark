@@ -44,7 +44,7 @@ export interface Local {
 }
 
 const marker = Buffer.from("WHALESHARK-SETUP\n");
-const prefix = "printf 'WHALESHARK-SETUP\\n'\nprintf 'WHALESHARK-SETUP\\n' >&2\n";
+export const prefix = "printf 'WHALESHARK-SETUP\\n'\nprintf 'WHALESHARK-SETUP\\n' >&2\n";
 export const outputLimit = 65536;
 export const stageLineLimit = 4104;
 
