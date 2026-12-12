@@ -17,10 +17,15 @@ interface Delivery {
   queued: boolean;
   seen: boolean;
   inQueue: boolean;
+  identified: boolean;
 }
 
 function fingerprint(text: string) {
   return createHash("sha256").update(text, "utf16le").digest("hex");
+}
+
+function contains(queue: unknown[], message: string) {
+  return queue.some((text) => typeof text === "string" && fingerprint(text) === message);
 }
 
 function userText(content: unknown) {
@@ -42,16 +47,17 @@ export class PiSteering {
   #ended = false;
   #initial = true;
   #last?: string;
+  #queueLength = 0;
   #rpc: PiRpc;
   #output: Pick<AdapterOpenOptions, "report" | "log">;
-  #images: () => boolean;
-  #extension: (name: string) => boolean;
+  #images: () => boolean | undefined;
+  #extension: (name: string) => boolean | undefined;
   #resume: () => void;
   constructor(
     rpc: PiRpc,
     output: Pick<AdapterOpenOptions, "report" | "log">,
-    images: () => boolean,
-    extension: (name: string) => boolean,
+    images: () => boolean | undefined,
+    extension: (name: string) => boolean | undefined,
     resume: () => void,
   ) {
     this.#rpc = rpc;
@@ -64,12 +70,12 @@ export class PiSteering {
   add(entry: Entry) {
     if (this.#ended || this.#waiting.length + Number(!!this.#current) >= maxSessionQueue) return;
     this.#waiting.push(entry);
-    this.#send();
+    this.flush();
   }
 
   start() {
     this.#started = true;
-    this.#send();
+    this.flush();
   }
 
   stop() {
@@ -79,17 +85,32 @@ export class PiSteering {
     return !this.#current ? "empty" : this.#current.queued ? "unconfirmed" : "pending";
   }
 
-  #send() {
+  cleared(data: unknown) {
+    const current = this.#current;
+    return (
+      !current ||
+      (current.queued &&
+        fields(data) &&
+        Array.isArray(data.steering) &&
+        contains(data.steering, current.message))
+    );
+  }
+
+  flush() {
     if (!this.#started || this.#ended || this.#current) return;
     while (this.#waiting.length) {
-      const { key, text, attachments } = this.#waiting.shift()!;
-      if (text.startsWith("/") && this.#extension(text.slice(1).split(/\s/, 1)[0]!)) continue;
+      const { key, text, attachments } = this.#waiting[0]!;
+      const images = this.#images();
+      const extension = text.startsWith("/") && this.#extension(text.slice(1).split(/\s/, 1)[0]!);
+      if (images === undefined || extension === undefined) return;
+      this.#waiting.shift();
+      if (extension) continue;
       try {
         this.#rpc.send(
           "steer",
           (record) => this.#reply(record),
           (id) => {
-            const input = piInput(id, "steer", text, attachments, this.#images());
+            const input = piInput(id, "steer", text, attachments, images);
             const message = fingerprint(input.message);
             this.#current = {
               key,
@@ -97,6 +118,7 @@ export class PiSteering {
               message,
               queued: false,
               seen: false,
+              identified: false,
               inQueue: message === this.#last,
             };
             return input;
@@ -126,7 +148,7 @@ export class PiSteering {
       if (current.seen) this.#taken();
     }
     if (this.#ended) this.#resume();
-    else this.#send();
+    else this.flush();
   }
 
   #taken() {
@@ -138,11 +160,20 @@ export class PiSteering {
 
   observe(record: Fields) {
     const current = this.#current;
-    if (record.type === "queue_update" && current && Array.isArray(record.steering)) {
+    if (record.type === "queue_update" && Array.isArray(record.steering)) {
       const queue = record.steering as unknown[];
-      current.inQueue = queue.length > 0;
-      const text = queue[0];
-      if (queue.length === 1 && typeof text === "string") current.message = fingerprint(text);
+      const appended = queue.length === this.#queueLength + 1 ? queue.at(-1) : undefined;
+      this.#queueLength = queue.length;
+      if (!current) return;
+      current.inQueue = contains(queue, current.message);
+      if (!current.identified && !current.inQueue && typeof appended === "string") {
+        current.message = fingerprint(appended);
+        current.inQueue = true;
+      }
+      if (current.inQueue) {
+        current.identified = true;
+        current.seen = false;
+      }
     }
     if (record.type === "message_update" || record.type === "tool_execution_start")
       this.#initial = false;
@@ -155,7 +186,7 @@ export class PiSteering {
     current.seen = true;
     if (current.queued) {
       this.#taken();
-      this.#send();
+      this.flush();
     }
   }
 }

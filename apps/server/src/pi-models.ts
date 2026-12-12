@@ -1,4 +1,5 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtempSync, rmSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -10,7 +11,7 @@ import {
   type AgentModel,
 } from "@whaleshark/protocol";
 import type { CheckOptions, ModelSwitch } from "./adapter.ts";
-import { startAgentProcess, type AgentProcess } from "./agent-process.ts";
+import { killProcessGroup, startAgentProcess, type AgentProcess } from "./agent-process.ts";
 import { cutString } from "./item-size.ts";
 import type { PiProgram } from "./pi-program.ts";
 import { dialog, fields, PiLines, PiRpc, type Fields } from "./pi-rpc.ts";
@@ -107,6 +108,19 @@ export function piModels(rows: unknown[], state: Fields, offered: unknown[]): Ag
   return models;
 }
 
+const listings = new Map<string, number | undefined>();
+
+function stopListings() {
+  for (const pid of listings.values()) if (pid !== undefined) killProcessGroup(pid);
+  for (const folder of listings.keys()) {
+    try {
+      rmSync(folder, { recursive: true, force: true });
+    } catch {
+      continue;
+    }
+  }
+}
+
 async function probe<T>(
   program: PiProgram,
   { env, signal }: CheckOptions,
@@ -115,10 +129,12 @@ async function probe<T>(
   inspect: (rpc: PiRpc, state: Fields) => Promise<T>,
 ) {
   signal.throwIfAborted();
-  const folder = await mkdtemp(join(tmpdir(), "whaleshark-pi-"));
+  const folder = mkdtempSync(join(tmpdir(), "whaleshark-pi-"));
   let agent: AgentProcess | undefined;
   let rpc: PiRpc | undefined;
   const abort = () => rpc?.close();
+  if (!listings.size) process.once("exit", stopListings);
+  listings.set(folder, undefined);
   const lines = new PiLines((line) => {
     try {
       const record: unknown = JSON.parse(line);
@@ -150,7 +166,10 @@ async function probe<T>(
       folder,
       env,
       sessionId: "the Pi model listing",
-      processes: { add: () => {}, remove: () => {} },
+      processes: {
+        add: (pid) => listings.set(folder, pid),
+        remove: () => listings.set(folder, undefined),
+      },
       log: () => {},
       rawLog: () => {},
       onOutput: (text) => lines.push(text),
@@ -166,7 +185,12 @@ async function probe<T>(
     signal.removeEventListener("abort", abort);
     rpc?.close();
     await agent?.close();
-    await rm(folder, { recursive: true, force: true });
+    try {
+      await rm(folder, { recursive: true, force: true });
+    } finally {
+      listings.delete(folder);
+      if (!listings.size) process.off("exit", stopListings);
+    }
   }
 }
 
@@ -202,6 +226,8 @@ export function listPiModels(program: PiProgram, options: CheckOptions, clock: S
   });
 }
 
+class PiModelRefusal extends Error {}
+
 export function piDefaults(
   program: PiProgram,
   options: CheckOptions,
@@ -211,16 +237,21 @@ export function piDefaults(
   return probe(program, options, clock, model, async (_, state) => {
     const defaults = selection(state);
     if (!defaults || (model !== null && model !== defaults.id))
-      throw new Error("Pi could not select the requested model.");
+      throw new PiModelRefusal("Pi could not select the requested model.");
     return defaults;
   });
 }
 
 const mismatch = "Pi could not use the requested model and thinking level.";
 type Pair = Pick<Selection, "id" | "level">;
+interface Change {
+  previous?: Selection;
+  changed: boolean;
+}
 
 export class PiSelection {
   current?: Selection;
+  #change?: Change;
   #rpc: PiRpc;
   #failed: (error: string) => void;
   constructor(rpc: PiRpc, failed: (error: string) => void) {
@@ -228,35 +259,60 @@ export class PiSelection {
     this.#failed = failed;
   }
 
-  async #apply(pair: Pair) {
+  get switching() {
+    return this.#change !== undefined;
+  }
+
+  async #apply(pair: Pair, change: Change) {
     const model = await this.#rpc.request("set_model", modelParts(pair.id), (record) => {
-      if (!record.success) return;
+      if (!record.success || change !== this.#change) return;
+      change.changed = true;
       const actual = identity(record.data);
       this.current = actual && { ...actual, level: pair.level };
     });
     if (!model.success) return piError(model.error, mismatch);
-    if (this.current?.id !== pair.id) return mismatch;
+    if (change !== this.#change || this.current?.id !== pair.id) return mismatch;
     const thinking = await this.#rpc.request("set_thinking_level", { level: pair.level });
     if (!thinking.success) return piError(thinking.error, mismatch);
-    const state = await this.#rpc.request("get_state");
-    const selected = selection(state.data);
-    if (!state.success || selected?.id !== pair.id || selected.level !== pair.level)
-      return mismatch;
-    this.current = selected;
+    if (change !== this.#change) return mismatch;
+    let confirmed = false;
+    await this.#rpc.request("get_state", {}, (record) => {
+      if (!record.success || change !== this.#change) return;
+      const selected = selection(record.data);
+      this.current = selected;
+      confirmed = selected?.id === pair.id && selected.level === pair.level;
+    });
+    if (!confirmed) return mismatch;
   }
 
-  async switch(pair: Pair): Promise<ModelSwitch> {
-    const original = this.current;
-    const previous = original && { ...original };
+  async switch(target: Pair | Promise<Selection>): Promise<ModelSwitch> {
+    const previous = this.#change ? this.#change.previous : this.current && { ...this.current };
+    const change = { previous, changed: !!this.#change };
+    this.#change = change;
     try {
-      const refusal = await this.#apply(pair);
+      let pair: Pair;
+      try {
+        pair = target instanceof Promise ? await target : target;
+      } catch (error) {
+        if (change === this.#change && change.changed) this.#failed(mismatch);
+        return error instanceof PiModelRefusal
+          ? { outcome: "refused", text: error.message }
+          : { outcome: "failed", text: "Pi could not read its default model and thinking level." };
+      }
+      if (change !== this.#change) return { outcome: "refused", text: mismatch };
+      const refusal = await this.#apply(pair, change);
+      if (change !== this.#change) return { outcome: "refused", text: mismatch };
       if (!refusal) return { outcome: "switched" };
-      if (this.current !== original && (!previous || (await this.#apply(previous)))) {
-        this.#failed("Pi could not restore the previous model and thinking level.");
+      if (change.changed) {
+        const failed = !previous || (await this.#apply(previous, change));
+        if (failed && change === this.#change)
+          this.#failed("Pi could not restore the previous model and thinking level.");
       }
       return { outcome: "refused", text: cutString(refusal, maxAgentTextLength) };
     } catch {
       return { outcome: "failed", text: "Pi stopped answering during the model switch." };
+    } finally {
+      if (this.#change === change) this.#change = undefined;
     }
   }
 }

@@ -174,6 +174,13 @@ export class PiRpc {
     return id;
   }
 
+  compactionEnded() {
+    for (const pending of this.#pending.values()) {
+      if (pending.type === "compact" && pending.timer === undefined)
+        pending.timer = this.#clock.setTimeout(() => this.#fail(), 30000);
+    }
+  }
+
   cancel(id: string) {
     this.#write({ id, type: "extension_ui_response", cancelled: true });
   }

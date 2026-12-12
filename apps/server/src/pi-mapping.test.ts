@@ -1,4 +1,4 @@
-import { mkdtempSync, truncateSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, mkdtempSync, truncateSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -170,6 +170,33 @@ test("file and aggregate limits are inclusive, including on a file-only message"
     });
     expect(() => input(file(20 * mib + 1))).toThrow();
     expect(() => input(first, first, file(10 * mib + 1))).toThrow();
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test.each(["folder", "file"])("a link in the attachment %s is refused", (component) => {
+  const folder = mkdtempSync(join(tmpdir(), "pi-input-"));
+  try {
+    const storage = join(folder, "attachments");
+    const id = join(storage, "id");
+    const path = join(id, "name");
+    mkdirSync(storage);
+    writeFileSync(join(folder, "name"), "abcd");
+    if (component === "folder") symlinkSync(folder, id);
+    else {
+      mkdirSync(id);
+      symlinkSync(join(folder, "name"), path);
+    }
+    expect(() =>
+      piInput(
+        "1",
+        "prompt",
+        "",
+        [{ kind: "file", name: "name", size: 4, mediaType: null, path }],
+        false,
+      ),
+    ).toThrow("could not read");
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

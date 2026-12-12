@@ -11,6 +11,7 @@ import {
   refusal,
   folder,
   home,
+  isRunning,
   known,
   kinds,
   root,
@@ -617,4 +618,44 @@ test("images and file paths reach Pi, and unsupported or oversized messages neve
     model: "example/plain",
     text: "2",
   });
+});
+
+test("a default probe selecting another listed model refuses the switch", async () => {
+  const { client, session } = await open();
+  expect(await turn(client, session, "models")).toBe("done");
+  writeFileSync(join(home, "wrong-default"), "");
+  const result = await refusal(
+    client.client.call("sessions.setModel", {
+      session,
+      model: "other/reason/v2",
+      thinkingLevel: null,
+    }),
+  );
+  expect(result).toMatchObject({ code: "model_unavailable" });
+  expect(await turn(client, session, "models")).toBe("done");
+  expect(known(await timeline(client, session)).at(-1)).toMatchObject({ model: "Vision" });
+});
+
+test("server shutdown removes a running listing and its temporary folder even if it ignores EOF", async () => {
+  const server = await start("pi");
+  const client = await connect();
+  writeFileSync(join(home, "hold-listing"), "");
+  const listing = client.client.call("agents.models", { agent: "pi" }).catch(() => {});
+  const trace = await vi.waitFor(
+    () =>
+      JSON.parse(readFileSync(join(home, "pi-listings"), "utf8")) as {
+        pid: number;
+        folder: string;
+      },
+    { timeout: 10000 },
+  );
+  try {
+    await stop(server);
+    await listing;
+    expect(existsSync(trace.folder)).toBe(false);
+    await waitUntilGone(trace.pid);
+  } finally {
+    if (isRunning(trace.pid)) process.kill(trace.pid, "SIGKILL");
+    rmSync(trace.folder, { recursive: true, force: true });
+  }
 });

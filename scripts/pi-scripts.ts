@@ -55,7 +55,13 @@ async function play(script: string, args: string[], history: number) {
   const path = "notes.txt";
   switch (script) {
     case "Reply":
-      message(history === 0 || history === 1 ? "ok" : "blue");
+      message(
+        existsSync(join(process.env.HOME!, "negative"))
+          ? "not ok"
+          : history === 0 || history === 1
+            ? "ok"
+            : "blue",
+      );
       break;
     case "Run":
       tool("bash", { command: "cat notes.txt" }, "red green");
@@ -259,6 +265,10 @@ export async function runStandIn([version, auth, ...args]: string[]) {
         pid: process.pid,
       }) + "\n",
     );
+    if (existsSync(join(process.env.HOME!, "hold-listing"))) {
+      setInterval(() => {}, 60000);
+      return;
+    }
     if (version === "hang-listing") {
       process.stdin.resume();
       await once(process.stdin, "end");
@@ -268,6 +278,8 @@ export async function runStandIn([version, auth, ...args]: string[]) {
   const argument = (name: string) =>
     args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
   let model = models.find((m) => m.provider + "/" + m.id === argument("--model")) ?? models[0]!;
+  if (listing && argument("--model") && existsSync(join(process.env.HOME!, "wrong-default")))
+    model = models[0]!;
   let thinkingLevel = argument("--thinking") ?? (model.reasoning ? "medium" : "off");
   let stats = 0;
   let prompt: RecordData = {};

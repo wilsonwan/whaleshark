@@ -1,4 +1,4 @@
-import { constants, closeSync, fstatSync, openSync, readSync } from "node:fs";
+import { constants, closeSync, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import {
   imageMediaTypes,
@@ -19,6 +19,7 @@ const tooLarge = "These images are too large to send together. Try fewer or smal
 function read({ path, size, kind }: AdapterAttachment) {
   let fd: number | undefined;
   try {
+    if (realpathSync.native(path) !== path) throw new Error(unreadable);
     fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
     const stat = fstatSync(fd);
     if (!stat.isFile() || stat.size !== size) throw new Error(unreadable);

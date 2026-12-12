@@ -101,6 +101,11 @@ function requireResult(ok: boolean, message: string): asserts ok {
   if (!ok) throw new Error(message);
 }
 
+function repliesOk(items: TimelineItem[]) {
+  const replies = items.filter((item) => item.kind === "agent");
+  return replies.length === 1 && replies[0]!.text.trim().toLowerCase() === "ok";
+}
+
 function says(items: TimelineItem[], word: string) {
   return items.some((item) => item.kind === "agent" && item.text.toLowerCase().includes(word));
 }
@@ -201,7 +206,7 @@ export async function exercisePi(root: string, connect: () => Promise<Connection
   out(`Pi ${pi.version} ready with full access enforced by the agent`);
   const run = turns(first, id, out);
   const reply = "Reply with the single word ok.";
-  await run.check("reply", reply, (items) => says(items, "ok"));
+  await run.check("reply", reply, (items) => repliesOk(items));
   await run.check(
     "command",
     "Run `cat notes.txt` in this folder, then reply with its first word.",
@@ -242,7 +247,7 @@ export async function exercisePi(root: string, connect: () => Promise<Connection
   await turns(second, other, out).check(
     "untrusted context",
     reply,
-    (items) => says(items, "ok") && !says(items, marker),
+    (items) => repliesOk(items) && !says(items, marker),
   );
   requireResult(!(await fileExists(store)), "The project session folder was used");
   out("Passed untrusted session storage");
@@ -301,7 +306,7 @@ export async function exercisePiConversation(
   async function answer(text: string) {
     const result = await tools.observed("model", text);
     requireResult(
-      "items" in result && result.state === "done" && says(result.items, "ok"),
+      "items" in result && result.state === "done" && repliesOk(result.items),
       "Pi did not reply ok.",
     );
     for (const item of result.items)

@@ -163,10 +163,11 @@ test("the history report names a tool beyond the turn limit", () => {
   expect(output).toContain('Dropped tool "read" × 1');
 });
 
-test.each(["pi", "pi-old"])(
+test.each(["pi", "pi-old", "negative"])(
   "the separate conversation check uses %s and spends no turn on outdated Pi",
   async (setup) => {
-    const server = await start(setup);
+    if (setup === "negative") await writeFile(join(home, "negative"), "");
+    const server = await start(setup === "negative" ? "pi" : setup);
     const view = new CheckView();
     const connection = await connectToServer(socketPath, view, "pi-conversation-check");
     const lines: string[] = [];
@@ -181,6 +182,10 @@ test.each(["pi", "pi-old"])(
       if (setup === "pi-old") {
         await expect(run).rejects.toThrow("outdated");
         expect(server.stderr()).not.toContain("Started the agent process");
+        return;
+      }
+      if (setup === "negative") {
+        await expect(run).rejects.toThrow("Pi did not reply ok.");
         return;
       }
       await run;

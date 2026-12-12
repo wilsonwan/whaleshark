@@ -24,6 +24,7 @@ interface Active {
   turn: PiTurn;
   manual: boolean;
   steering: PiSteering;
+  prompt?: () => void;
   stats?: string;
   ending?: ReportedTurnEnd;
   cleared?: boolean;
@@ -80,13 +81,20 @@ export class PiConversation {
 
   async setModel(model: string | null, level: string | null): Promise<ModelSwitch> {
     try {
-      if (!this.#ready && !(await this.#opening)) return { outcome: "failed", text: unanswered };
+      if ((!this.#ready && !(await this.#opening)) || this.#closed)
+        return { outcome: "failed", text: unanswered };
       const pair =
-        model !== null && level !== null ? { id: model, level } : await this.#defaults?.(model);
-      if (!pair || this.#closed) return { outcome: "failed", text: unanswered };
+        model !== null && level !== null ? { id: model, level } : this.#defaults?.(model);
+      if (!pair) return { outcome: "failed", text: unanswered };
       return await this.#selection.switch(pair);
     } catch {
       return { outcome: "failed", text: "Pi could not read its default model and thinking level." };
+    } finally {
+      const active = this.#active;
+      if (active && !this.#selection.switching) {
+        active.prompt?.();
+        active.steering.flush();
+      }
     }
   }
 
@@ -110,8 +118,8 @@ export class PiConversation {
       steering: new PiSteering(
         this.#rpc,
         this.#output,
-        () => !!this.#selection.current?.images,
-        (name) => this.#extensions.has(name),
+        () => (this.#selection.switching ? undefined : !!this.#selection.current?.images),
+        (name) => (this.#commands === undefined ? undefined : this.#extensions.has(name)),
         () => this.#finish(active),
       ),
       turn: new PiTurn(++this.#number, {
@@ -129,6 +137,11 @@ export class PiConversation {
     this.#active = active;
     const prompt = () => {
       if (this.#active !== active) return;
+      if (this.#selection.switching) {
+        active.prompt = prompt;
+        return;
+      }
+      active.prompt = undefined;
       if (text === undefined) {
         active.phase = "running";
         this.#rpc.send("compact", (record) => {
@@ -240,6 +253,11 @@ export class PiConversation {
       if (this.#active !== active) return;
       if (!response.success)
         return this.#fail(piError(response.error, "Pi could not clear the queue."));
+      if (!active.steering.cleared(response.data)) {
+        this.#end({ outcome: "interrupted" });
+        this.#shutdown();
+        return;
+      }
       active.cleared = true;
       this.#rpc.send("abort", () => {});
     });
@@ -341,6 +359,7 @@ export class PiConversation {
       if (encoded === this.#commands) return;
       this.#commands = encoded;
       this.#output.report({ type: "commands", commands: list.commands });
+      this.#active?.steering.flush();
     });
     if (startup) this.#startupCommands = id;
     else this.#commandId = id;
@@ -494,7 +513,10 @@ export class PiConversation {
         return false;
       if (record.type === "compaction_start") active.turn.compactStart(trigger);
       else {
-        if (record.type === "compaction_end")
+        if (record.type === "compaction_end" && active.manual) {
+          active.turn.manualEvent(record);
+          this.#rpc.compactionEnded();
+        } else if (record.type === "compaction_end")
           active.turn.compactEnd(
             trigger,
             record.result,

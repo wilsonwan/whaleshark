@@ -33,7 +33,7 @@ export class PiTurn {
   #messageModel?: string | null;
   #compactions = 0;
   #compacting?: "auto" | "manual";
-  #manual?: ReportedTurnEnd;
+  #manual?: { aborted: boolean; error: string; before: number | null; after: number | null };
 
   #number: number;
   #output: Output;
@@ -66,16 +66,29 @@ export class PiTurn {
     });
   }
 
+  manualEvent(record: Fields) {
+    if (this.#manual) return;
+    this.compactStart("manual");
+    const result = fields(record.result) ? record.result : {};
+    this.#manual = {
+      aborted: record.aborted === true,
+      error: piError(record.errorMessage, ""),
+      before: count(result.tokensBefore),
+      after: count(result.estimatedTokensAfter),
+    };
+  }
+
   compactEnd(
     trigger: "manual" | "auto",
     result: unknown,
     aborted: boolean,
     error: unknown,
   ): ReportedTurnEnd {
-    if (this.#manual) return this.#manual;
+    const event = this.#manual;
+    aborted ||= !!event?.aborted;
     this.compactStart(trigger);
     const status = aborted ? "cancelled" : fields(result) ? "done" : "failed";
-    const failure = piError(error, "Compaction failed");
+    const failure = event?.error || piError(error, "Compaction failed");
     this.#output.report({
       type: "item-changed",
       key: `${this.#number}/compact/${this.#compactions}`,
@@ -83,19 +96,18 @@ export class PiTurn {
         kind: "compaction",
         trigger: this.#compacting,
         status,
-        tokensBefore: fields(result) ? count(result.tokensBefore) : null,
-        tokensAfter: fields(result) ? count(result.estimatedTokensAfter) : null,
+        tokensBefore: (fields(result) ? count(result.tokensBefore) : null) ?? event?.before ?? null,
+        tokensAfter:
+          (fields(result) ? count(result.estimatedTokensAfter) : null) ?? event?.after ?? null,
         ...(status === "failed" && { error: failure }),
       },
     });
     this.#compacting = undefined;
-    const end: ReportedTurnEnd = aborted
+    return aborted
       ? { outcome: "interrupted" }
       : status === "done"
         ? { outcome: "done" }
         : { outcome: "failed", error: failure };
-    if (trigger === "manual") this.#manual = end;
-    return end;
   }
 
   end(aborted: boolean): ReportedTurnEnd {
