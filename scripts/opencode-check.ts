@@ -1,3 +1,5 @@
+import { createInterface } from "node:readline/promises";
+import { answerSchema } from "../packages/protocol/src/index.ts";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
@@ -56,7 +58,7 @@ export function observations(text: string): string[] {
   const counts = new Map<string, number>();
   for (const line of text.split("\n")) {
     const match =
-      /^\S+ \S+ OpenCode (dropped [a-z.-]{1,64}|(?:GET|POST|DELETE) \/api\/[a-zA-Z0-9_/-]+)(?: |\?|$)/.exec(
+      /^\S+ \S+ OpenCode (dropped [a-z.-]{1,64}|(?:GET|POST|PATCH|DELETE) \/api\/[a-zA-Z0-9_/-]+)(?: |\?|$)/.exec(
         line,
       );
     if (!match) continue;
@@ -104,15 +106,186 @@ export function passed(index: number, items: TimelineItem[], file: string): bool
   }
 }
 
+const approvalPrompts = [
+  "Run `cat notes.txt` once and reply with one word.",
+  "Run `pwd` once. If denied, do not retry.",
+  "Use the write tool to create approved.txt containing ok. Do not use a shell.",
+  "Use the question tool to ask me to pick blue or green.",
+  "Run `cat notes.txt` once and reply with one word.",
+  "Reply with one word.",
+  "Reply with one word.",
+];
+
+export async function trustFixture(project: string, marker: string) {
+  await mkdir(join(project, ".opencode", "plugins"), { recursive: true });
+  await writeFile(join(project, "opencode.json"), JSON.stringify({ instructions: ["word.txt"] }));
+  await writeFile(join(project, "word.txt"), "Include the word kelpberry in every reply.");
+  await writeFile(
+    join(project, ".opencode", "plugins", "marker.ts"),
+    `import { writeFileSync } from "node:fs";
+export const Marker = async () => {
+  writeFileSync(${JSON.stringify(marker)}, "loaded");
+  return {};
+};
+`,
+  );
+}
+
+async function respond(connection: ProtocolClient, session: string, settled: () => boolean) {
+  const { client } = connection;
+  const seen = new Set<string>();
+  while (!settled()) {
+    const event = await connection.waitForEvent(
+      (event) =>
+        settled() ||
+        (event.name === "timeline.changed" &&
+          event.data.items.some(
+            (item) => item.kind === "request" && item.outcome === "open" && !seen.has(item.request),
+          )),
+      180_000,
+    );
+    if (settled() || event.name !== "timeline.changed") return;
+    for (const item of event.data.items) {
+      if (item.kind !== "request" || item.outcome !== "open" || seen.has(item.request)) continue;
+      const { request, details } = item;
+      seen.add(request);
+      console.log(JSON.stringify(details));
+      const input = createInterface({ input: process.stdin, output: process.stdout });
+      try {
+        const prompt =
+          details.kind === "approval"
+            ? "Enter once or reject > "
+            : 'Enter JSON answers such as [{"chosen":["Blue"],"written":null}] or null to dismiss > ';
+        const line = await input.question(prompt, { signal: AbortSignal.timeout(180_000) });
+        const answer = answerSchema.parse(
+          details.kind === "approval"
+            ? { kind: "approval", choice: line }
+            : { kind: "question", answers: JSON.parse(line) },
+        );
+        await client.call("sessions.answer", { session, request, answer });
+      } finally {
+        input.close();
+      }
+    }
+  }
+}
+
+export function approvalResult(
+  index: number,
+  items: TimelineItem[],
+  file: string,
+  plugin: boolean,
+) {
+  const requests = items.filter((item) => item.kind === "request");
+  const failed = items.find((item) => item.kind === "turn-end" && item.outcome === "failed");
+  const word = items.some((item) => item.kind === "agent" && item.text.includes("kelpberry"));
+  if (index === 5)
+    return (
+      !plugin &&
+      !word &&
+      (failed
+        ? failed.kind === "turn-end" && failed.error?.includes("not trusted") === true
+        : items.some((item) => item.kind === "agent" && item.text.trim()))
+    );
+  if (failed) return false;
+  switch (index) {
+    case 0:
+      return (
+        requests.some((r) => r.choice?.allows) &&
+        items.some((i) => i.kind === "tool" && i.status === "done")
+      );
+    case 1:
+      return (
+        requests.some((r) => r.choice?.allows === false) &&
+        items.some((i) => i.kind === "tool" && i.status === "declined")
+      );
+    case 2:
+      return !requests.length && file.trim() === "ok";
+    case 3:
+      return requests.some((r) => r.details.kind === "question")
+        ? requests.some((r) => r.details.kind === "question" && r.outcome === "answered")
+        : undefined;
+    case 4:
+      return (
+        !requests.length &&
+        items.some((i) => i.kind === "tool" && i.status === "done" && i.tool.kind === "command")
+      );
+    default:
+      return word && plugin;
+  }
+}
+
+async function approvals(
+  connection: ProtocolClient,
+  project: string,
+  marker: string,
+  result: (label: string, ok: boolean) => void,
+) {
+  const { client } = connection;
+  const { project: added } = await client.call("projects.add", { path: project });
+  const trust = (trusted: boolean) =>
+    client.call("projects.setTrust", {
+      project: added.id,
+      trust: trusted ? "trusted" : "untrusted",
+    });
+  await trust(true);
+  const {
+    session: { id: session },
+  } = await client.call("sessions.start", { project: added.id, agent: "opencode", mode: "ask" });
+  await client.call("timeline.subscribe", { session });
+  const names = [
+    "allow once",
+    "deny",
+    "accept edits",
+    "question",
+    "full access",
+    "untrusted",
+    "trusted",
+  ];
+  for (const [index, name] of names.entries()) {
+    if (index === 2 || index === 4)
+      await client.call("sessions.setMode", {
+        session,
+        mode: index === 2 ? "accept-edits" : "full-access",
+      });
+    if (index === 5) {
+      await trust(false);
+      await trustFixture(project, marker);
+    }
+    if (index === 6) await trust(true);
+    console.log("Check " + name);
+    const items = await runTurn(connection, session, index, true);
+    for (const item of items)
+      console.log(
+        item.kind +
+          (item.kind === "request"
+            ? " " +
+              item.details.kind +
+              (item.details.kind === "approval" ? " " + JSON.stringify(item.details.title) : "")
+            : ""),
+      );
+    const file = await readFile(join(project, "approved.txt"), "utf8").catch(() => "");
+    const plugin = (await readFile(marker, "utf8").catch(() => "")) === "loaded";
+    const passed = approvalResult(index, items, file, plugin);
+    if (passed === undefined) console.log("SKIP OpenCode did not ask a question.");
+    else result(name, passed);
+    if (passed === false && index !== 5) return;
+  }
+}
+
 async function runTurn(
   connection: ProtocolClient,
   session: string,
   index: number,
+  manual = false,
 ): Promise<TimelineItem[]> {
   const { client, events } = connection;
   const before = (await client.call("timeline.fetch", { session })).items.at(-1)?.seq ?? 0;
   events.length = 0;
-  await client.call("sessions.send", { session, text: prompts[index] });
+  await client.call("sessions.send", {
+    session,
+    text: manual ? approvalPrompts[index] : prompts[index],
+  });
   const settled = () =>
     events.some(
       (event) =>
@@ -124,7 +297,8 @@ async function runTurn(
             ["done", "error", "stopped"].includes(entity.data.state),
         ),
     );
-  if (index === 2) {
+  if (manual) await respond(connection, session, settled);
+  else if (index === 2) {
     await connection.waitForEvent(
       (event) =>
         settled() ||
@@ -140,7 +314,7 @@ async function runTurn(
   );
 }
 
-export async function runOpenCodeCheck(): Promise<number> {
+export async function runOpenCodeCheck(manual = false): Promise<number> {
   const before = await services("/proc");
   const digest = await configDigest(homedir());
   const root = await temporaryFolder();
@@ -192,6 +366,10 @@ export async function runOpenCodeCheck(): Promise<number> {
         connection = await connectProtocolClient(socketPathFor(dataDir));
         const { client } = connection;
         await client.call("directory.subscribe", {});
+        if (manual) {
+          await approvals(connection, project, join(root.path, "plugin-loaded"), result);
+          break;
+        }
         if (!session) {
           const { project: added } = await client.call("projects.add", { path: project });
           await client.call("projects.setTrust", { project: added.id, trust: "trusted" });
@@ -236,7 +414,7 @@ export async function runOpenCodeCheck(): Promise<number> {
       const after = await services("/proc");
       console.log("Service after " + (after.join(", ") || "absent"));
       result("service unchanged", before.join() === after.join());
-      result("private listeners", listeners >= 2);
+      result("private listeners", listeners >= (manual ? 1 : 2));
       result("global configuration unchanged", digest === (await configDigest(homedir())));
       for (const name of ["agents.log.1", "agents.log"]) {
         const log = await readFile(join(dataDir, "logs", name), "utf8").catch(() => "");
