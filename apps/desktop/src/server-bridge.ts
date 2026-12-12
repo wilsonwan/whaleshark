@@ -1,6 +1,7 @@
 import type { AskpassServer, PromptPage } from "./ssh/askpass-server";
 import type { IpcMainEvent, IpcMainInvokeEvent } from "electron";
-import { machinesChannels, promptChannels, serverChannels } from "./server-channels";
+import type { Setup } from "./setup/actions";
+import { setupChannels, machinesChannels, promptChannels, serverChannels } from "./server-channels";
 import type { ChosenServer, Machines } from "./ssh/machines";
 import { fromOwnPage, type ControlledWindow } from "./window-controls";
 
@@ -34,7 +35,9 @@ export function installServerBridge(
 ): void {
   const own = (event: Pick<IpcMainEvent, "sender" | "senderFrame">) =>
     !window.isDestroyed() && fromOwnPage(window, event);
-  ipc.handle(serverChannels.install, (event) => (own(event) ? install?.() : undefined));
+  ipc.handle(serverChannels.install, (event, ...args) =>
+    own(event) && !args.length ? install?.() : undefined,
+  );
   ipc.handle(serverChannels.getState, (event) => (own(event) ? connection.state : undefined));
   ipc.handle(serverChannels.request, (event, method, params, options, machine) =>
     own(event) ? connection.request(method, params, options, machine) : undefined,
@@ -156,4 +159,20 @@ export function installPromptsBridge(
       }
     });
   }
+}
+
+export function installSetupBridge(
+  ipc: ServerIpc,
+  window: BridgedWindow,
+  setup: Pick<Setup, "invoke" | "progress">,
+) {
+  ipc.handle(setupChannels.action, (event, action, machine, ...args) =>
+    !window.isDestroyed() && fromOwnPage(window, event)
+      ? setup.invoke(action, machine, ...args)
+      : undefined,
+  );
+  setup.progress = (progress) => {
+    if (!window.isDestroyed() && !window.webContents.isDestroyed())
+      window.webContents.send(setupChannels.progress, progress);
+  };
 }

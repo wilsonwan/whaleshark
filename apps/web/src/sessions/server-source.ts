@@ -270,6 +270,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
   let subscribing = false;
   /** Events that arrived while a subscription was in flight. */
   let held: ServerEventMessage[] = [];
+  let heldBytes = 0;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let status: ConnectionStatus = currentStatus();
   let stateSeen = false;
@@ -588,6 +589,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
     const generation = ++subscription;
     const on = connection;
     subscribing = true;
+    heldBytes = 0;
     held = [];
     if (live) {
       live = false;
@@ -841,6 +843,11 @@ export function createServerSource(server: DesktopServer): ServerSource {
     if (event.kind === "invalid") followAll();
     if (tooOld) return;
     if (subscribing) {
+      heldBytes += new TextEncoder().encode(JSON.stringify(event)).length;
+      if (held.length >= 1000 || heldBytes > 8 * 1024 * 1024) {
+        cursor = undefined;
+        return subscribe();
+      }
       held.push(event);
       return;
     }

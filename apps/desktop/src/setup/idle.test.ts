@@ -1,0 +1,426 @@
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { FakeSocket } from "../fake-socket";
+import { ServerConnection } from "../server-connection";
+import { serverReleaseFileName } from "@whaleshark/server-release";
+import { sshCarrier } from "../ssh/carrier";
+import { entry, fakeSpawn, temporaryFolder } from "../ssh/test-support";
+import { MachineStore } from "../ssh/store";
+import { MachineRegistry } from "../ssh/machines";
+import { Setup } from "./actions";
+
+const advance = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+async function fixture() {
+  const { path: home, remove } = await temporaryFolder();
+  const sockets: FakeSocket[] = [];
+  const remote: FakeSocket[] = [];
+  const store = new MachineStore(home);
+  store.write({ machines: [entry] });
+  function connection(machine: string) {
+    return new ServerConnection({
+      machine,
+      app: { name: "app", version: "2.0.0" },
+      socket: "fake",
+      random: () => 0,
+      openCarrier: (events) => {
+        const fake = new FakeSocket(events);
+        (machine === "local" ? sockets : remote).push(fake);
+        return {
+          write: (b) => fake.write(b),
+          unsentBytes: () => 0,
+          close: () => {
+            fake.closed = true;
+          },
+        };
+      },
+    });
+  }
+  const local = connection("local");
+  const registry = new MachineRegistry({
+    store,
+    local,
+    gate: { refresh: async () => ({ ok: true }) },
+    connect: ({ id }) => connection(id),
+    describe: async () => ({ error: "unused" }),
+  });
+  const install = vi.fn(async () => ({ ok: true as const, message: "Skipped menu entry" }));
+  const setup = new Setup({
+    home,
+    env: { HOME: home },
+    registry,
+    commands: new WeakMap(),
+    local: { version: "2.0.0", install },
+  });
+  const socket = () => sockets.at(-1)!;
+  const requests = () => socket().requests();
+  const sent = vi.fn();
+  registry.server.attachPage({ state: () => {}, event: sent });
+  registry.start();
+  socket().hello(undefined, "1.0.0");
+  await advance();
+  const entities = (state: string, seq: number) => [
+    {
+      kind: "session",
+      id: "session",
+      seq,
+      data: { agent: "fake", project: "p", title: "s", state, created: 1, lastActivity: 1 },
+    },
+  ];
+  function reply(seq = 1, state = "idle") {
+    socket().send({
+      type: "reply",
+      id: requests().at(-1)!.id,
+      result: { epoch: "e", seq, reset: true, entities: entities(state, seq) },
+    });
+    return advance();
+  }
+  function changed(previous: number, state: string) {
+    socket().send({
+      type: "event",
+      name: "directory.changed",
+      data: { epoch: "e", previous, seq: previous + 1, entities: entities(state, previous + 1) },
+    });
+  }
+  const update = (when: "now" | "idle") => setup.invoke("update", "local", when);
+  const watch = async () => {
+    await setup.invoke("probe", "local", "background");
+    await reply();
+  };
+  return {
+    registry,
+    remote,
+    home,
+    local,
+    install,
+    setup,
+    socket,
+    requests,
+    sent,
+    reply,
+    changed,
+    update,
+    watch,
+    dispose: async () => {
+      registry.close();
+      await remove();
+    },
+  };
+}
+let f: Awaited<ReturnType<typeof fixture>>;
+beforeEach(async () => {
+  vi.useFakeTimers();
+  f = await fixture();
+});
+afterEach(async () => {
+  vi.useRealTimers();
+  await f.dispose();
+});
+
+test.each(["needs-you", "working"])(
+  "share the page subscription and refuse %s even when it arrives before the reply",
+  async (state) => {
+    const page = f.registry.server.request("directory.subscribe", {}, undefined, "local");
+    await f.setup.invoke("probe", "local", "background");
+    expect(f.requests()).toHaveLength(1);
+    f.changed(1, state);
+    await f.reply();
+    expect(await page).toMatchObject({ outcome: "result" });
+    expect(f.sent).toHaveBeenCalledOnce();
+    expect(f.local.directory.activity).toBe("busy");
+    expect(await f.update("now")).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("working"),
+    });
+    expect(await f.setup.localInstall()).toMatchObject({ ok: false });
+    f.changed(2, "done");
+    const update = f.update("now");
+    await advance();
+    expect(f.requests()).toHaveLength(2);
+    f.changed(3, state);
+    await f.reply(3);
+    expect(await update).toMatchObject({ ok: false });
+    expect(f.install).not.toHaveBeenCalled();
+  },
+);
+test("an idle wait stays with the original machine, resets on activity and rechecks after 60 seconds", async () => {
+  await f.watch();
+  const update = f.update("idle");
+  await advance(59999);
+  expect(f.requests()).toHaveLength(1);
+  f.registry.choose(entry.id);
+  expect(await f.registry.server.request("ping", {}, undefined, "local")).toMatchObject({
+    reason: "not_connected",
+  });
+  f.changed(1, "needs-you");
+  await advance(60000);
+  f.changed(2, "done");
+  await advance(59999);
+  expect(f.requests()).toHaveLength(1);
+  await advance(1);
+  expect(f.requests()).toHaveLength(2);
+  f.changed(3, "working");
+  await f.reply(3);
+  expect(f.install).not.toHaveBeenCalled();
+  f.changed(4, "done");
+  await advance(60000);
+  expect(f.requests()).toHaveLength(3);
+  await f.reply(5);
+  expect(await update).toMatchObject({ ok: true, message: "Skipped menu entry" });
+  expect(f.install).toHaveBeenCalledOnce();
+  expect(f.sent).not.toHaveBeenCalled();
+  expect(f.registry.machines.chosen()).toBe(entry.id);
+});
+test("a gap and a dropped connection each discard elapsed idle time", async () => {
+  await f.watch();
+  const update = f.update("idle");
+  await advance(50000);
+  f.changed(2, "idle");
+  expect(f.local.directory.activity).toBe("unknown");
+  await advance(5000);
+  await f.reply(3);
+  await advance(55000);
+  expect(f.requests()).toHaveLength(2);
+  f.socket().end();
+  expect(f.local.directory.activity).toBe("unknown");
+  await advance(90000);
+  f.socket().hello(undefined, "1.0.0");
+  await advance();
+  await f.reply();
+  await advance(59999);
+  expect(f.requests()).toHaveLength(1);
+  expect(f.install).not.toHaveBeenCalled();
+  await advance(1);
+  await f.reply();
+  expect((await update).ok).toBe(true);
+});
+test.each(["cancel", "quit", "now"])("%s ends the wait", async (why) => {
+  await f.watch();
+  const update = f.update("idle");
+  await advance();
+  expect(await f.setup.invoke("rollbackPreview", "local")).toMatchObject({
+    ok: false,
+    message: expect.stringContaining("already running"),
+  });
+  if (why === "cancel") expect(await f.setup.invoke("cancelUpdate", "local")).toEqual({ ok: true });
+  if (why === "quit") f.registry.close();
+  if (why === "now") {
+    const now = f.update("now");
+    await advance();
+    expect(f.requests()).toHaveLength(2);
+    await f.reply();
+    expect((await now).ok).toBe(true);
+  }
+  await update;
+  await advance(100000);
+  expect(f.install).toHaveBeenCalledTimes(why === "now" ? 1 : 0);
+});
+test("a missing directory method never authorizes an update", async () => {
+  await f.setup.invoke("probe", "local");
+  f.socket().send({
+    type: "reply",
+    id: f.requests()[0]!.id,
+    error: { code: "unknown_method", message: "too old" },
+  });
+  await advance();
+  expect(f.local.directory.activity).toBe("unknown");
+  expect((await f.update("now")).ok).toBe(false);
+  expect((await f.setup.invoke("update", "local", "now", true)).ok).toBe(false);
+  expect(f.install).not.toHaveBeenCalled();
+});
+test.each([1000, 1001])("hold at most 1000 events before the reply (%i)", async (count) => {
+  await f.setup.invoke("probe", "local");
+  for (let i = 1; i <= count; i++) f.changed(i, "idle");
+  await f.reply();
+  expect(f.local.directory.activity).toBe(count === 1000 ? "idle" : "unknown");
+});
+test("no setup for an instance without a local bundle, no install through the update channel", async () => {
+  const setup = new Setup({ registry: f.registry, home: f.home, env: {}, commands: new WeakMap() });
+  expect((await setup.localInstall()).ok).toBe(false);
+  for (const action of [
+    "probe",
+    "install",
+    "update",
+    "rollbackPreview",
+    "rollback",
+    "enableLinger",
+  ])
+    expect((await setup.invoke(action, "local")).ok).toBe(false);
+  expect((await f.setup.invoke("install", "local")).ok).toBe(false);
+  expect((await f.setup.invoke("enableLinger", "local")).ok).toBe(false);
+  expect((await f.setup.invoke("rollback", "local")).ok).toBe(false);
+  expect((await f.setup.invoke("update", "local", "idle", true)).ok).toBe(false);
+  expect((await f.setup.invoke("update", "local", "now", "yes")).ok).toBe(false);
+  expect((await f.setup.invoke("probe", entry.id, "person")).ok).toBe(false);
+  expect((await f.setup.invoke("update", "not a machine", "now")).ok).toBe(false);
+  expect(f.install).not.toHaveBeenCalled();
+});
+
+test("Cancel still stops the update while the final directory check is outstanding", async () => {
+  await f.watch();
+  const update = f.update("idle");
+  await advance(60000);
+  expect(f.requests()).toHaveLength(2);
+  expect(await f.setup.invoke("cancelUpdate", "local")).toEqual({ ok: true });
+  expect(await update).toMatchObject({ ok: true, message: "Update cancelled." });
+  await f.reply();
+  expect(f.install).not.toHaveBeenCalled();
+});
+test("a page joining after a held event gets a new snapshot on the same connection", async () => {
+  await f.setup.invoke("probe", "local");
+  f.changed(1, "working");
+  const page = f.registry.server.request("directory.subscribe", {}, undefined, "local");
+  expect(f.requests()).toHaveLength(1);
+  await f.reply();
+  expect(f.requests()).toHaveLength(2);
+  await f.reply(2, "working");
+  expect(await page).toMatchObject({ outcome: "result", result: { seq: 2 } });
+  expect(f.local.directory.activity).toBe("busy");
+});
+
+async function remoteSetup() {
+  const remote = f.remote[0]!;
+  remote.hello(undefined, "1.0.0");
+  await advance();
+  const { spawn, spawned } = fakeSpawn();
+  const target = f.registry.target(entry.id)!;
+  const deps = {
+    entry: () => entry,
+    env: { PATH: "/fixture" },
+    openssh: async () => ({ ok: true as const }),
+    control: () => ({ ok: true as const, path: f.home + "/example.ctl" }),
+    log: vi.fn(),
+    hint: async () => undefined,
+    spawn,
+  };
+  const open = sshCarrier(deps);
+  open({ connected: vi.fn(), data: vi.fn(), closed: vi.fn(), failed: vi.fn() });
+  await advance();
+  spawned[0]!.child.out("WHALESHARK-ATTACH 1 ok\n");
+  const version = "2.0.0";
+  const file = { size: 1, sha256: "a".repeat(64) };
+  const setup = new Setup({
+    registry: f.registry,
+    home: f.home,
+    env: {},
+    commands: new WeakMap([[target.connection, open.setup]]),
+    release: {
+      version,
+      files: {
+        "linux-x64": { ...file, name: serverReleaseFileName(version, "x64") },
+        "linux-arm64": { ...file, name: serverReleaseFileName(version, "arm64") },
+      },
+    },
+  });
+  async function finish(text: string, code = 0) {
+    const child = spawned.at(-1)!.child;
+    child.out("WHALESHARK-SETUP\n" + text);
+    child.end(code);
+    await advance();
+  }
+  function reply(seq = 1) {
+    remote.send({
+      type: "reply",
+      id: remote.requests().at(-1)!.id,
+      result: { epoch: "e", seq, reset: true, entities: [] },
+    });
+    return advance();
+  }
+  const facts =
+    "os=Linux\narch=x86_64\nlibc=glibc 2.28\nsystemd=yes\nlinger=yes\nfetch=curl\ntools=sha256sum tar gzip\nfree=900000\ncurrent=1.0.0\n";
+  const probe = setup.invoke("probe", entry.id, "background");
+  await advance();
+  await reply();
+  await finish(facts);
+  expect((await probe).ok).toBe(true);
+  return { setup, spawned, remote, reply, finish, facts };
+}
+test.each(["idle", "busy", "lost"] as const)(
+  "the live setup client stages for the unchosen directory and handles %s",
+  async (kind) => {
+    const { setup, spawned, remote, reply, finish, facts } = await remoteSetup();
+    const update = setup.invoke("update", entry.id, kind === "idle" ? "idle" : "now");
+    await advance();
+    await finish(facts);
+    const stage = spawned.at(-1)!.child.written[0]!.toString();
+    expect(stage).toContain("STEP download");
+    if (kind === "busy")
+      remote.send({
+        type: "event",
+        name: "directory.changed",
+        data: {
+          epoch: "e",
+          previous: 1,
+          seq: 2,
+          entities: [
+            {
+              kind: "session",
+              id: "s",
+              seq: 2,
+              data: {
+                agent: "fake",
+                project: "p",
+                title: "s",
+                state: "working",
+                created: 1,
+                lastActivity: 1,
+              },
+            },
+          ],
+        },
+      });
+    await finish("STEP download\nSTAGED /hostile-path\n", kind === "lost" ? 255 : 0);
+    if (kind === "idle") {
+      await advance(59999);
+      expect(remote.requests()).toHaveLength(1);
+      await advance(1);
+      expect(remote.requests()).toHaveLength(2);
+      await reply();
+      const install = spawned.at(-1)!;
+      expect(install.args).toContain("ControlMaster=no");
+      expect(install.args).toContain("BatchMode=yes");
+      expect(install.options.env?.SSH_ASKPASS).toBeUndefined();
+      const script = install.child.written[0]!.toString();
+      expect(script).toContain("STEP install");
+      expect(script).not.toContain("hostile-path");
+      expect(script).toContain(stage.match(/run='[a-f0-9]{12}'/)![0]);
+      await finish("STEP install\nSTEP cleanup\n");
+      await finish(facts.replace("1.0.0", "2.0.0"));
+      expect(await update).toMatchObject({ ok: true, report: { current: "2.0.0" } });
+    } else {
+      if (kind === "lost") await finish(facts);
+      expect(await update).toMatchObject({
+        ok: false,
+        message: expect.stringContaining(kind === "busy" ? "working" : "unknown"),
+      });
+      expect(spawned.some((c) => c.child.written[0]?.toString().includes("STEP install"))).toBe(
+        false,
+      );
+    }
+    expect(f.requests()).toHaveLength(0);
+    expect(f.registry.machines.chosen()).toBe("local");
+    spawned[0]!.child.end(0);
+  },
+);
+test("a rollback rechecks the target, reports an interrupted change and probes without replay", async () => {
+  const { setup, spawned, remote, reply, finish, facts } = await remoteSetup();
+  const preview = setup.invoke("rollbackPreview", entry.id);
+  await advance();
+  await finish(JSON.stringify({ from: "1.0.0", to: "0.9.0", restoresBackupFrom: null }));
+  expect((await preview).ok).toBe(true);
+  const rollback = setup.invoke("rollback", entry.id);
+  await advance();
+  expect(remote.requests()).toHaveLength(2);
+  await reply();
+  expect(spawned.at(-1)!.child.written[0]!.toString()).toContain("rollback --json");
+  await finish("", 255);
+  await finish(facts);
+  expect(await rollback).toMatchObject({
+    ok: false,
+    report: { current: "1.0.0" },
+    message: expect.stringContaining("unknown"),
+  });
+  expect((await setup.invoke("rollback", entry.id)).ok).toBe(false);
+  expect(
+    spawned.filter((c) => c.child.written[0]?.toString().includes("rollback --json")),
+  ).toHaveLength(1);
+  spawned[0]!.child.end(0);
+});

@@ -36,6 +36,7 @@ export interface SshLinkOptions {
 export interface SshLinks {
   gate: OpenSshGate;
   folder: string;
+  commands: WeakMap<ServerConnection, ReturnType<typeof sshCarrier>["setup"]>;
   connect: RegistryOptions["connect"];
   describe: RegistryOptions["describe"];
 }
@@ -57,24 +58,27 @@ export function sshLinks(options: SshLinkOptions): SshLinks {
   };
   const launcher = endsWithApp(env, spawn);
   const tailnet = { env, extraArgs: options.extraArgs, spawn };
+  const commands: SshLinks["commands"] = new WeakMap();
   return {
+    commands,
     gate,
     folder,
-    connect: ({ id, socket, entry }) =>
-      new ServerConnection({
-        openCarrier: sshCarrier({
-          entry,
-          prompts: options.prompts,
-          openssh: () => gate.current(),
-          control,
-          hint: (target: MachineEntry) => tailnetHint(target, tailnet),
-          spawn,
-          launcher: () => launcher,
-          env: options.env,
-          extraArgs: options.extraArgs,
-          home: options.home ?? homedir(),
-          log: options.log,
-        }),
+    connect: ({ id, socket, entry }) => {
+      const openCarrier = sshCarrier({
+        entry,
+        prompts: options.prompts,
+        openssh: () => gate.current(),
+        control,
+        hint: (target: MachineEntry) => tailnetHint(target, tailnet),
+        spawn,
+        launcher: () => launcher,
+        env: options.env,
+        extraArgs: options.extraArgs,
+        home: options.home ?? homedir(),
+        log: options.log,
+      });
+      const connection = new ServerConnection({
+        openCarrier,
         socket,
         machine: id,
         backoff: sshBackoff,
@@ -83,7 +87,10 @@ export function sshLinks(options: SshLinkOptions): SshLinks {
         random: options.random,
         nextConnection: options.nextConnection,
         noHelloMessage: () => noAnswerMessage(entry().name),
-      }),
+      });
+      commands.set(connection, openCarrier.setup);
+      return connection;
+    },
     describe: (entry) => describeMachine(entry, tailnet),
   };
 }

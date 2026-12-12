@@ -1,0 +1,194 @@
+import { compareVersions, parseVersion } from "@whaleshark/protocol";
+import {
+  maxVersionBytes,
+  programDir,
+  type ServerRelease,
+  type BundleArch,
+} from "@whaleshark/server-release";
+import { opendirSync, readlinkSync } from "node:fs";
+import { join } from "node:path";
+import { SetupError, type Local, type Result } from "./run";
+import type { ConnectionState } from "../server-state";
+
+export const noRelease = "This build of the app carries no server release.";
+const malformed = "Could not read the machine's setup information.";
+interface Versions {
+  current: string | null;
+  versions: string[];
+}
+export interface Facts extends Versions {
+  os: string;
+  arch: string;
+  libc: string;
+  systemd: boolean;
+  linger: "yes" | "no" | "unknown";
+  fetch: "curl" | "wget" | "none";
+  tools: string[];
+  free: number;
+}
+export interface Report extends Versions {
+  previous?: string;
+  version?: string;
+  size?: number;
+  unsupported?: string;
+  missing?: string;
+  system?: Facts;
+}
+
+export function version(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    Buffer.byteLength(value) <= maxVersionBytes &&
+    !!parseVersion(value)
+  );
+}
+
+export function compare(a: string, b: string) {
+  return compareVersions(parseVersion(a)!, parseVersion(b)!);
+}
+
+export function localVersions(local: Local): Versions {
+  const dir = programDir(local);
+  let current: string | null = null;
+  const versions: string[] = [];
+  try {
+    current = readlinkSync(join(dir, "current"));
+    if (!version(current)) throw new SetupError(malformed);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new SetupError(malformed);
+  }
+  try {
+    const folder = opendirSync(dir);
+    try {
+      while (versions.length < 8) {
+        const item = folder.readSync();
+        if (!item) break;
+        if (item.isDirectory() && version(item.name)) versions.push(item.name);
+      }
+    } finally {
+      folder.closeSync();
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new SetupError(malformed);
+  }
+  return { current, versions };
+}
+
+export function parseProbe({ output, code }: Result): Facts {
+  if (code) throw output.failure(code, "Could not check the machine.");
+  const fields = new Map<string, string>();
+  const versions: string[] = [];
+  if (output.truncated || !output.text.endsWith("\n")) throw new SetupError(malformed);
+  for (const line of output.stdout.toString().split("\n")) {
+    const at = line.indexOf("=");
+    if (at < 1) continue;
+    const key = line.slice(0, at),
+      value = line.slice(at + 1);
+    if (key === "versions") {
+      if (versions.length < 8 && version(value)) versions.push(value);
+      continue;
+    }
+    if (fields.has(key) || Buffer.byteLength(value) > 256 || /[\p{Cc}\uFFFD]/u.test(value))
+      throw new SetupError(malformed);
+    fields.set(key, value);
+  }
+  function read(key: string) {
+    const value = fields.get(key);
+    if (!value) throw new SetupError(malformed);
+    return value;
+  }
+  const os = read("os"),
+    arch = read("arch"),
+    libc = read("libc"),
+    systemd = read("systemd"),
+    linger = read("linger"),
+    fetch = read("fetch"),
+    current = read("current"),
+    free = read("free");
+  const tools = fields.get("tools")?.split(" ").filter(Boolean);
+  if (
+    (current !== "none" && !version(current)) ||
+    (systemd !== "yes" && systemd !== "no") ||
+    (linger !== "yes" && linger !== "no" && linger !== "unknown") ||
+    (fetch !== "curl" && fetch !== "wget" && fetch !== "none") ||
+    !tools ||
+    tools.length > 3 ||
+    tools.some((tool) => !["tar", "gzip", "sha256sum"].includes(tool)) ||
+    !/^\d+$/.test(free) ||
+    !Number.isSafeInteger(Number(free))
+  )
+    throw new SetupError(malformed);
+  return {
+    os,
+    arch,
+    libc,
+    systemd: systemd === "yes",
+    linger,
+    fetch,
+    tools,
+    current: current === "none" ? null : current,
+    versions,
+    free: Number(free),
+  };
+}
+
+export function cpu(arch: string): BundleArch | undefined {
+  if (arch === "x86_64") return "x64";
+  if (arch === "aarch64" || arch === "arm64") return "arm64";
+}
+
+function unsupported(name: string, f: Facts) {
+  if (f.os !== "Linux") return `${name} runs ${f.os}. The server runs on Linux.`;
+  if (!cpu(f.arch)) return `${name} runs on ${f.arch}; the server runs on x64 and arm64.`;
+  const match = /^glibc (\d+)\.(\d+)(?:\.\d+)?$/.exec(f.libc);
+  if (!match || Number(match[1]) < 2 || (Number(match[1]) === 2 && Number(match[2]) < 28))
+    return `${name} has ${f.libc}. The server needs glibc 2.28 or newer.`;
+  if (!f.systemd)
+    return `${name} has no systemd user service manager. The server needs one to keep running.`;
+}
+
+export function report(local: Versions, carried?: string): Report {
+  const { current, versions } = local;
+  const previous = current
+    ? versions
+        .filter((v) => compare(v, current) < 0)
+        .sort(compare)
+        .at(-1)
+    : undefined;
+  return { current, versions, previous, version: carried };
+}
+export function remoteReport(name: string, f: Facts, release?: ServerRelease): Report {
+  const arch = cpu(f.arch);
+  const missing = ["sha256sum", "tar", "gzip"].filter((tool) => !f.tools.includes(tool));
+  if (f.fetch === "none") missing.unshift("curl or wget");
+  return {
+    ...report(f, release?.version),
+    size: arch ? release?.files[`linux-${arch}`].size : undefined,
+    system: f,
+    unsupported: unsupported(name, f),
+    missing: missing.length ? `${name} needs ${missing.join(", ")}.` : undefined,
+  };
+}
+
+export function tooOld(state: ConnectionState) {
+  return (
+    (state.state === "incompatible" && state.serverProtocol < state.appProtocol) ||
+    (state.state === "not-installed" && state.reason === "old")
+  );
+}
+
+export function checkChange(info: Report, state: ConnectionState, update: boolean) {
+  if (info.unsupported || info.missing || !info.version)
+    throw new SetupError(info.unsupported ?? info.missing ?? noRelease);
+  const running =
+    state.state === "connected" || state.state === "incompatible"
+      ? state.server.version
+      : undefined;
+  const installed = info.system ? info.current : (running ?? info.current);
+  const newer = [info.current, running].some((v) => version(v) && compare(v, info.version!) > 0);
+  if (newer || (state.state === "incompatible" && !tooOld(state)))
+    throw new SetupError("The server is newer than this app. Update this app.");
+  const older = tooOld(state) || (version(installed) && compare(installed, info.version) < 0);
+  if (update ? !older : !!installed || tooOld(state))
+    throw new SetupError("The installed server changed. Check again.");
+}

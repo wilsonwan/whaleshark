@@ -28,6 +28,7 @@ export interface Desktop {
   /** Speaks to the chosen machine's server. */
   server?: DesktopServer;
   machines?: DesktopMachines;
+  setup?: DesktopSetup;
   prompts?: DesktopPrompts;
 }
 
@@ -106,6 +107,7 @@ export function readDesktop(source: unknown): Desktop {
   const server = part((value) => readServer(value, !!carriedServer), "server");
   const prompts = part(readPrompts, "prompts");
   const machines = part(readMachines, "machines");
+  const setup = part(readSetup, "setup");
   return {
     ...(instance ? { instance } : {}),
     ...(app ? { app } : {}),
@@ -114,6 +116,7 @@ export function readDesktop(source: unknown): Desktop {
     ...(server ? { server } : {}),
     ...(prompts ? { prompts } : {}),
     ...(machines ? { machines } : {}),
+    ...(setup ? { setup } : {}),
   };
 }
 
@@ -204,5 +207,179 @@ function readPrompts(value: unknown): DesktopPrompts | undefined {
     answer: (machine, id, value) => answer(machine, id, value),
     cancel: (machine, id) => cancel(machine, id),
     openInBrowser: (machine, id) => openInBrowser(machine, id),
+  };
+}
+
+export interface SetupReport {
+  current: string | null;
+  previous?: string;
+  version?: string;
+  size?: number;
+  unsupported?: string;
+  missing?: string;
+  system?: {
+    os: string;
+    arch: string;
+    libc: string;
+    systemd: boolean;
+    linger: "yes" | "no" | "unknown";
+    free: number;
+    fetch: "curl" | "wget" | "none";
+    tools: string[];
+  };
+}
+export interface RollbackPreview {
+  from: string;
+  to: string;
+  restoresBackupFrom: string | null;
+}
+export type SetupReply = ({ ok: true; message?: string } | { ok: false; message: string }) & {
+  report?: SetupReport;
+  preview?: RollbackPreview;
+};
+export const stepNames = {
+  probe: "Checking the machine",
+  space: "Checking free space",
+  download: "Downloading",
+  verify: "Verifying the download",
+  unpack: "Unpacking",
+  install: "Installing",
+  cleanup: "Cleaning up",
+  update: "Updating",
+  rollbackPreview: "Checking the previous version",
+  rollback: "Rolling back",
+  enableLinger: "Turning on lingering",
+};
+export type Progress = { machine: string; step: keyof typeof stepNames; waiting?: boolean };
+export interface DesktopSetup {
+  probe(machine: string, automatic?: "background"): Promise<SetupReply>;
+  install(machine: string): Promise<SetupReply>;
+  update(machine: string, when: "now" | "idle", confirmedAnyway?: boolean): Promise<SetupReply>;
+  cancelUpdate(machine: string): Promise<SetupReply>;
+  rollbackPreview(machine: string): Promise<SetupReply>;
+  rollback(machine: string): Promise<SetupReply>;
+  enableLinger(machine: string): Promise<SetupReply>;
+  onProgress(listener: (progress: Progress) => void): () => void;
+}
+
+function validVersion(value: unknown): value is string {
+  return typeof value === "string" && value.length <= 64 && !!parseVersion(value);
+}
+function textField(value: unknown, max = 4000): value is string {
+  return (
+    typeof value === "string" && value.length <= max && !/\p{Cc}/u.test(value.replaceAll("\n", ""))
+  );
+}
+function validReport(value: unknown): value is SetupReport {
+  const info = record(value);
+  if (
+    !info ||
+    (info.current !== null && !validVersion(info.current)) ||
+    (info.previous !== undefined && !validVersion(info.previous)) ||
+    (info.version !== undefined && !validVersion(info.version)) ||
+    (info.size !== undefined &&
+      (!Number.isSafeInteger(info.size) ||
+        Number(info.size) < 1 ||
+        Number(info.size) > 160 * 1024 * 1024)) ||
+    (info.unsupported !== undefined && !textField(info.unsupported)) ||
+    (info.missing !== undefined && !textField(info.missing))
+  )
+    return false;
+  if (info.system === undefined) return true;
+  const system = record(info.system);
+  return (
+    !!system &&
+    textField(system.os, 256) &&
+    textField(system.arch, 256) &&
+    textField(system.libc, 256) &&
+    typeof system.systemd === "boolean" &&
+    (system.linger === "yes" || system.linger === "no" || system.linger === "unknown") &&
+    (system.fetch === "curl" || system.fetch === "wget" || system.fetch === "none") &&
+    Array.isArray(system.tools) &&
+    system.tools.length <= 3 &&
+    system.tools.every((tool) => tool === "sha256sum" || tool === "tar" || tool === "gzip") &&
+    Number.isSafeInteger(system.free) &&
+    Number(system.free) >= 0
+  );
+}
+function validPreview(value: unknown): value is RollbackPreview {
+  const data = record(value);
+  return (
+    !!data &&
+    validVersion(data.from) &&
+    validVersion(data.to) &&
+    (data.restoresBackupFrom === null ||
+      (typeof data.restoresBackupFrom === "string" &&
+        /^\d{8}T\d{6}Z$/.test(data.restoresBackupFrom)))
+  );
+}
+
+function readSetup(value: unknown): DesktopSetup | undefined {
+  const source = record(value);
+  if (
+    !source ||
+    ![
+      "probe",
+      "install",
+      "update",
+      "cancelUpdate",
+      "rollbackPreview",
+      "rollback",
+      "enableLinger",
+      "onProgress",
+    ].every((k) => typeof source[k] === "function")
+  )
+    return;
+  const raw = source as unknown as DesktopSetup;
+  const bad: SetupReply = { ok: false, message: "Could not read the server setup reply." };
+  const call = async (
+    action: Exclude<keyof DesktopSetup, "onProgress">,
+    args: unknown[],
+  ): Promise<SetupReply> => {
+    try {
+      const reply = record(await Reflect.apply(raw[action], raw, args));
+      if (
+        !reply ||
+        typeof reply.ok !== "boolean" ||
+        ((reply.ok === false || reply.message !== undefined) && !textField(reply.message)) ||
+        (reply.report !== undefined && !validReport(reply.report)) ||
+        (reply.preview !== undefined && !validPreview(reply.preview)) ||
+        (reply.ok && action === "probe" && !reply.report) ||
+        (reply.ok && action === "rollbackPreview" && !reply.preview)
+      )
+        return bad;
+      return reply as SetupReply;
+    } catch {
+      return bad;
+    }
+  };
+  return {
+    probe: (...args) => call("probe", args),
+    install: (...args) => call("install", args),
+    update: (...args) => call("update", args),
+    cancelUpdate: (...args) => call("cancelUpdate", args),
+    rollbackPreview: (...args) => call("rollbackPreview", args),
+    rollback: (...args) => call("rollback", args),
+    enableLinger: (...args) => call("enableLinger", args),
+    onProgress(listener) {
+      try {
+        const off = raw.onProgress((event) => {
+          if (
+            event &&
+            typeof event.machine === "string" &&
+            /^(local|[a-f0-9]{12})$/.test(event.machine) &&
+            typeof event.step === "string" &&
+            Object.hasOwn(stepNames, event.step) &&
+            (event.waiting === undefined || typeof event.waiting === "boolean")
+          )
+            listener(event);
+        });
+        return () => {
+          if (typeof off === "function") off();
+        };
+      } catch {
+        return () => {};
+      }
+    },
   };
 }

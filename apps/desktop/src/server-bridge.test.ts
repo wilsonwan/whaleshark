@@ -3,12 +3,13 @@ import { EventEmitter } from "node:events";
 import { AskpassServer } from "./ssh/askpass-server";
 import { entry, helper, temporaryFolder } from "./ssh/test-support";
 import {
+  installSetupBridge,
   installPromptsBridge,
   installMachinesBridge,
   installServerBridge,
   type ServerIpc,
 } from "./server-bridge";
-import { promptChannels, machinesChannels, serverChannels } from "./server-channels";
+import { setupChannels, promptChannels, machinesChannels, serverChannels } from "./server-channels";
 import type { PageSink } from "./server-connection";
 import type { Machines } from "./ssh/machines";
 
@@ -60,7 +61,17 @@ function setup() {
   const send = (channel: string, event: unknown, ...args: unknown[]) =>
     listeners.get(channel)!(event, ...args);
   const own = { sender: webContents, senderFrame: mainFrame };
-  return { connection, install, send, own, webContents, page: () => page!, navigations };
+  return {
+    ipc,
+    window,
+    connection,
+    install,
+    send,
+    own,
+    webContents,
+    page: () => page!,
+    navigations,
+  };
 }
 
 describe("the server bridge", () => {
@@ -317,3 +328,22 @@ test.each(["did-navigate", "render-process-gone", "closed"])(
     }
   },
 );
+
+test("only the main frame can change a machine or receive progress", async () => {
+  const { ipc, window, send, own, webContents, install } = setup();
+  const invoke = vi.fn(async () => ({ ok: true as const }));
+  const setupPart = { invoke, progress: (_value: import("./setup/actions").Progress) => {} };
+  installSetupBridge(ipc, window, setupPart);
+  const args = ["update", entry.id, "now", true];
+  expect(send(setupChannels.action, { ...own, senderFrame: {} }, ...args)).toBeUndefined();
+  expect(await send(setupChannels.action, own, ...args)).toEqual({ ok: true });
+  expect(invoke).toHaveBeenCalledExactlyOnceWith(...args);
+  const event = { machine: entry.id, step: "install" as const };
+  setupPart.progress(event);
+  window.isDestroyed = () => true;
+  setupPart.progress(event);
+  expect(webContents.send).toHaveBeenCalledExactlyOnceWith(setupChannels.progress, event);
+  expect(send(setupChannels.action, own, ...args)).toBeUndefined();
+  expect(send(serverChannels.install, own, entry.id)).toBeUndefined();
+  expect(install).not.toHaveBeenCalled();
+});

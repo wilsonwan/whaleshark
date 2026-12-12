@@ -1,3 +1,9 @@
+import {
+  maxReleaseListBytes,
+  parseServerRelease,
+  releaseListFileName,
+} from "@whaleshark/server-release";
+
 import { parseVersion } from "@whaleshark/protocol";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
@@ -121,4 +127,20 @@ export function installer(
       });
     return pending;
   };
+}
+
+export function carriedRelease(
+  packaged: boolean,
+  resources: string,
+  appVersion: string,
+  server?: { version: string },
+) {
+  if (!packaged || (server && appVersion !== server.version)) return;
+  try {
+    const release = parseServerRelease(
+      readBounded(join(resources, releaseListFileName), maxReleaseListBytes),
+    );
+    if (release.version === appVersion) return release;
+  } catch {}
+  return;
 }

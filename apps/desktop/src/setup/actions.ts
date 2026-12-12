@@ -1,0 +1,411 @@
+import { randomBytes } from "node:crypto";
+import type { ServerRelease } from "@whaleshark/server-release";
+import type { InstallResult } from "../carried-server";
+import type { AttemptKind } from "../server-connection";
+import type { SshLinks } from "../ssh/link";
+import { gone, type MachineRegistry } from "../ssh/machines";
+import { plainText } from "../ssh/text";
+import {
+  checkChange,
+  cpu,
+  localVersions,
+  noRelease,
+  parseProbe,
+  remoteReport,
+  report,
+  tooOld,
+  type Report,
+} from "./probe";
+import { rollbackResult, type Preview } from "./rollback";
+import { localRollback, runRemote, SetupError, type Step, type Local, type RemoteRun } from "./run";
+import { lingerScript, probeScript, rollbackScript, scripts } from "./scripts";
+
+export type Reply = InstallResult & { report?: Report; preview?: Preview };
+export type Progress = { machine: string; step: Step; waiting?: boolean };
+type Target = NonNullable<ReturnType<MachineRegistry["target"]>>;
+interface Options extends Local {
+  registry: MachineRegistry;
+  commands: SshLinks["commands"];
+  release?: ServerRelease;
+  local?: { version: string; install: () => Promise<InstallResult> };
+}
+type Action =
+  | "probe"
+  | "install"
+  | "update"
+  | "cancelUpdate"
+  | "rollbackPreview"
+  | "rollback"
+  | "enableLinger"
+  | "localInstall";
+type Request = { action: Action; kind: AttemptKind; when?: "now" | "idle"; confirmed?: boolean };
+type Waiting = "cancel" | "now" | "elapsed";
+interface Job {
+  target: Target;
+  request: Request;
+  result: Promise<Reply>;
+  wake?: (why: Waiting) => void;
+  report?: Report;
+}
+
+function fail(message: string): Reply {
+  return { ok: false, message: plainText(message).slice(0, 4000) };
+}
+function idleProblem({ name, connection }: Target) {
+  return connection.directory.activity === "busy"
+    ? `A session is working on ${name}. Update when it finishes.`
+    : `The app cannot tell whether ${name} is idle.`;
+}
+
+function wait(job: Job) {
+  const {
+    connection: { directory },
+    signal,
+  } = job.target;
+  return new Promise<Waiting>((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function changed() {
+      clearTimeout(timer);
+      if (directory.activity === "idle") timer = setTimeout(() => finish("elapsed"), 60000);
+    }
+    const off = directory.onChange(changed);
+    const abort = () => finish("cancel");
+    function finish(why: Waiting) {
+      off();
+      clearTimeout(timer);
+      signal.removeEventListener("abort", abort);
+      job.wake = undefined;
+      resolve(why);
+    }
+    job.wake = finish;
+    if (signal.aborted) return abort();
+    signal.addEventListener("abort", abort, { once: true });
+    changed();
+  });
+}
+
+export class Setup {
+  #options: Options;
+  #jobs = new Map<string, Job>();
+  #previews = new WeakMap<AbortSignal, Preview>();
+  progress: (event: Progress) => void = () => {};
+  constructor(options: Options) {
+    this.#options = options;
+  }
+
+  async invoke(action: unknown, id: unknown, ...args: unknown[]): Promise<Reply> {
+    if (typeof id !== "string" || !/^(local|[a-f0-9]{12})$/.test(id)) return fail(gone);
+    const target = this.#options.registry.target(id);
+    if (!target) return fail(gone);
+    const invalid = fail("Invalid setup request.");
+    if (id === "local" && !this.#options.local) return invalid;
+    const [when, confirmed] = args;
+    if (action === "update") {
+      if (
+        args.length > 2 ||
+        (when !== "idle" && when !== "now") ||
+        (confirmed !== undefined && typeof confirmed !== "boolean") ||
+        (when === "idle" && confirmed)
+      )
+        return invalid;
+      return this.#start(target, { action, kind: "person", when, confirmed: confirmed === true });
+    }
+    if (action === "probe" && args.length === 1 && when === "background")
+      return this.#start(target, { action, kind: "background" });
+    if (
+      args.length ||
+      (action !== "probe" &&
+        action !== "install" &&
+        action !== "enableLinger" &&
+        action !== "rollbackPreview" &&
+        action !== "rollback" &&
+        action !== "cancelUpdate")
+    )
+      return invalid;
+    if (id === "local" && (action === "install" || action === "enableLinger")) return invalid;
+    return this.#start(target, { action, kind: "person" });
+  }
+  localInstall() {
+    const target = this.#options.registry.target("local");
+    if (!target || !this.#options.local) return Promise.resolve(fail(gone));
+    return this.#start(target, { action: "localInstall", kind: "person" });
+  }
+  async #start(target: Target, request: Request): Promise<Reply> {
+    const { id, signal, connection, name } = target;
+    const { action } = request;
+    const job = this.#jobs.get(id);
+    if (job && !job.target.signal.aborted) {
+      if (job.wake && action === "cancelUpdate") {
+        job.wake("cancel");
+        return { ok: true };
+      }
+      if (job.wake && request.when === "now" && !request.confirmed) {
+        if (connection.directory.activity !== "idle") return fail(idleProblem(target));
+        job.wake("now");
+        return job.result;
+      }
+      if (action === "probe" && request.kind === "background" && job.request.action === "probe")
+        return job.result;
+      return fail(`Setup is already running on ${name}.`);
+    }
+    if (action === "cancelUpdate") return fail("There is no waiting update.");
+    const current: Job = { target, request, result: Promise.resolve({ ok: true }) };
+    this.#jobs.set(id, current);
+    current.result = Promise.resolve()
+      .then(async () => {
+        signal.throwIfAborted();
+        connection.directory.watch();
+        const reply = await this.#execute(current);
+        return signal.aborted ? fail(gone) : reply;
+      })
+      .catch((error: unknown) =>
+        fail(
+          signal.aborted
+            ? gone
+            : error instanceof SetupError
+              ? error.message
+              : "Could not complete server setup.",
+        ),
+      )
+      .then((reply) => {
+        if (this.#jobs.get(id) === current) this.#jobs.delete(id);
+        return current.report && !signal.aborted ? { ...reply, report: current.report } : reply;
+      });
+    return current.result;
+  }
+
+  #progress(job: Job, step: Step, waiting = false) {
+    if (!job.target.signal.aborted) this.progress({ machine: job.target.id, step, waiting });
+  }
+  #remote(job: Job, options: Omit<RemoteRun, "signal" | "progress">) {
+    const { connection, signal } = job.target;
+    const queue = this.#options.commands.get(connection);
+    if (!queue) throw new SetupError(gone);
+    signal.throwIfAborted();
+    const live = connection.state.state === "connected" && connection.attempting;
+    return queue((deps, client) =>
+      runRemote(deps, client, {
+        ...options,
+        liveOnly: options.liveOnly || live,
+        signal,
+        progress: (step) => this.#progress(job, step),
+      }),
+    );
+  }
+  async #probe(job: Job, kind: AttemptKind) {
+    const { id, name, signal } = job.target;
+    signal.throwIfAborted();
+    const info =
+      id === "local"
+        ? report(localVersions(this.#options), this.#options.local?.version)
+        : remoteReport(
+            name,
+            parseProbe(await this.#remote(job, { action: "probe", kind, script: probeScript })),
+            this.#options.release,
+          );
+    signal.throwIfAborted();
+    job.report = info;
+    return info;
+  }
+  async #refresh(job: Job, retry: boolean) {
+    if (job.target.signal.aborted) return;
+    if (retry) await this.#options.registry.retry(job.target.id, "background");
+    job.report = undefined;
+    try {
+      await this.#probe(job, "background");
+    } catch {}
+  }
+
+  async #execute(job: Job): Promise<Reply> {
+    const {
+      target,
+      request: { action, kind },
+    } = job;
+    const { id, connection, name, signal } = target;
+    if (action === "probe") {
+      await this.#probe(job, kind);
+      return { ok: true };
+    }
+    if (action === "localInstall") {
+      this.#previews.delete(signal);
+      if (connection.state.state !== "not-running" || connection.attempting)
+        throw new SetupError("The server state changed. Check again.");
+      return this.#local(job);
+    }
+    if (action === "enableLinger") {
+      const { code } = await this.#remote(job, { action, kind, script: lingerScript });
+      if (code !== 0)
+        return fail(
+          `${name} needs an administrator for this. Run sudo loginctl enable-linger <user> on ${name}, then press Check again.`,
+        );
+      await this.#probe(job, "background");
+      return { ok: true, message: "Checked lingering on " + name + "." };
+    }
+    if (action === "rollbackPreview" || action === "rollback") {
+      const preview = action === "rollbackPreview";
+      const allowed = this.#previews.get(signal);
+      this.#previews.delete(signal);
+      if (!preview && !allowed) return fail("Preview the rollback first.");
+      if (tooOld(connection.state)) return fail(idleProblem(target));
+      const guard = preview ? undefined : await this.#idle(target);
+      const run = { action, signal, guard, progress: (step: Step) => this.#progress(job, step) };
+      try {
+        const result =
+          id === "local"
+            ? await localRollback(this.#options, { ...run, action })
+            : await this.#remote(job, {
+                ...run,
+                kind,
+                script: rollbackScript(preview),
+                liveOnly: !preview,
+              });
+        const reply = rollbackResult(result, preview);
+        if (reply.preview) this.#previews.set(signal, reply.preview);
+        return { ok: true, ...reply };
+      } finally {
+        if (!preview) await this.#refresh(job, true);
+      }
+    }
+    this.#previews.delete(signal);
+    return this.#change(job);
+  }
+
+  async #local(job: Job) {
+    this.#progress(job, "install");
+    const result = await this.#options.local!.install();
+    await this.#refresh(job, false);
+    return result;
+  }
+
+  async #idle(target: Target) {
+    const { connection, signal } = target;
+    const { directory } = connection;
+    const state = connection.state;
+    const revision = directory.revision;
+    if (state.state !== "connected" || directory.activity !== "idle" || !(await directory.fresh()))
+      throw new SetupError(idleProblem(target));
+    const guard = () => {
+      signal.throwIfAborted();
+      if (
+        connection.state !== state ||
+        directory.revision !== revision ||
+        directory.activity !== "idle"
+      )
+        throw new SetupError(idleProblem(target));
+    };
+    guard();
+    return guard;
+  }
+
+  async #change(job: Job): Promise<Reply> {
+    const { target, request } = job;
+    const { id, connection, signal, name } = target;
+    const update = request.action === "update";
+    if (id !== "local" && !this.#options.release) return fail(noRelease);
+    const original = connection.state;
+    const exception = tooOld(original);
+    const waitForIdle = request.when === "idle";
+    if (exception !== !!request.confirmed || (exception && (!update || waitForIdle)))
+      return fail("The version problem changed. Check again before updating.");
+    if (update && !exception && !waitForIdle && connection.directory.activity !== "idle")
+      return fail(idleProblem(target));
+    const info = await this.#probe(job, "person");
+    checkChange(info, connection.state, update);
+    let install: string | undefined;
+    if (info.system) {
+      const pair = scripts(
+        this.#options.release!,
+        cpu(info.system.arch)!,
+        randomBytes(6).toString("hex"),
+      );
+      try {
+        const { output, code } = await this.#remote(job, {
+          action: "stage",
+          kind: "person",
+          script: pair.stage,
+        });
+        const space = /^SPACE (\d+) (.+)$/m.exec(output.text);
+        if (code && space)
+          throw new SetupError(
+            `${name} needs 700 MiB free in ${space[2]}; it has ${space[1]} KiB.`,
+          );
+        if (code || !output.completeStage)
+          throw output.failure(code, "Could not stage the server. Nothing was installed.");
+        install = pair.install;
+      } catch (error) {
+        await this.#refresh(job, false);
+        throw error;
+      }
+    }
+    const checkVersion = () => {
+      signal.throwIfAborted();
+      if (connection.attempting || connection.state !== original || !tooOld(connection.state))
+        throw new SetupError("The version problem changed. Check again before updating.");
+    };
+    let guard: (() => void) | undefined;
+    if (waitForIdle) {
+      for (;;) {
+        this.#progress(job, "update", true);
+        const why = await wait(job);
+        if (why === "cancel") return { ok: true, message: "Update cancelled." };
+        let immediate = why === "now";
+        const cancel = new Promise<undefined>((resolve) => {
+          job.wake = (request) => {
+            if (request === "cancel") resolve(undefined);
+            else immediate = true;
+          };
+        });
+        try {
+          guard = await Promise.race([this.#idle(target), cancel]);
+          if (!guard) return { ok: true, message: "Update cancelled." };
+          break;
+        } catch (error) {
+          if (signal.aborted || immediate) throw error;
+        } finally {
+          job.wake = undefined;
+        }
+      }
+    } else if (exception) guard = checkVersion;
+    else if (update || original.state === "connected" || connection.state.state === "connected")
+      guard = await this.#idle(target);
+    else
+      guard = () => {
+        if (
+          connection.state.state === "connected" ||
+          connection.state.state === "incompatible" ||
+          tooOld(connection.state)
+        )
+          throw new SetupError("The server state changed. Check again.");
+      };
+    guard();
+    if (id === "local") return this.#local(job);
+    let success = false;
+    try {
+      const { code, output } = await this.#remote(job, {
+        action: "install",
+        kind: waitForIdle ? "background" : "person",
+        script: install!,
+        guard,
+        liveOnly: waitForIdle || (!exception && update),
+      });
+      if (code) {
+        const reasons: Record<number, string> = {
+          1: "Check the service and executable.",
+          2: "The installer rejected the command.",
+          4: "The bundle or program folder is unusable.",
+          8: `${name} already runs a newer server.`,
+        };
+        throw output.failure(code, reasons[code] ?? "Installation failed.");
+      }
+      success = true;
+    } finally {
+      await this.#refresh(job, success);
+    }
+    return {
+      ok: true,
+      message: job.report?.current
+        ? `Installed server ${job.report.current} on ${name}.`
+        : "The installer finished. Check again for the installed version.",
+    };
+  }
+}

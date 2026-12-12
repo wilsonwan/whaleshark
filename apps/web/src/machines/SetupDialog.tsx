@@ -1,0 +1,147 @@
+import { useRef, useState } from "react";
+import type { RollbackPreview, SetupReport } from "../desktop/desktop";
+import { Button } from "../ui/Button";
+import { Dialog } from "../ui/Dialog";
+
+export type Change = "install" | "update" | "rollback" | "enableLinger";
+export type Choice = Change | "now" | "idle" | "anyway";
+interface Props {
+  action: Change;
+  name: string;
+  local: boolean;
+  info: SetupReport;
+  exception: boolean;
+  hold?: string;
+  preview?: RollbackPreview;
+  failure?: string;
+  busy?: string;
+  close: () => void;
+  choose: (choice: Choice) => void;
+}
+const titles = {
+  install: "Install the server on",
+  update: "Update the server on",
+  rollback: "Roll back the server on",
+  enableLinger: "Turn on lingering on",
+};
+
+export function SetupDialog({
+  action,
+  name,
+  local,
+  info,
+  exception,
+  hold,
+  preview,
+  failure,
+  busy,
+  close,
+  choose,
+}: Props) {
+  const [warn, setWarn] = useState(false);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const warning = warn && exception;
+  const change = action === "update" || action === "install";
+  const updateNow = () => {
+    if (exception) {
+      setWarn(true);
+      cancel.current?.focus();
+    } else choose("now");
+  };
+  return (
+    <Dialog
+      open
+      initialFocus={cancel}
+      title={warning ? `Update anyway on ${name}?` : `${titles[action]} ${name}`}
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+      footer={
+        <>
+          <Button ref={cancel} onClick={close}>
+            Cancel
+          </Button>
+          {warning ? (
+            <Button variant="primary" onClick={() => choose("anyway")}>
+              Update anyway
+            </Button>
+          ) : action === "update" ? (
+            <>
+              {!exception ? <Button onClick={() => choose("idle")}>Update when idle</Button> : null}
+              <Button variant="primary" disabled={!!hold && !exception} onClick={updateNow}>
+                Update now
+              </Button>
+            </>
+          ) : action === "rollback" ? (
+            preview ? (
+              <Button variant="primary" disabled={!!hold || !!busy} onClick={() => choose(action)}>
+                Roll back
+              </Button>
+            ) : null
+          ) : (
+            <Button
+              variant="primary"
+              disabled={action === "install" && !!hold}
+              onClick={() => choose(action)}
+            >
+              {action === "install" ? "Install the server" : "Turn on lingering"}
+            </Button>
+          )}
+        </>
+      }
+    >
+      <div className="flex flex-col gap-2 text-small [overflow-wrap:anywhere]">
+        {warning ? (
+          <p>
+            The server on {name} is too old for this app to see whether a session is working there.
+            Without that information, Update when idle would wait forever. Updating restarts the
+            server. Any turn running there will be cut short and recorded as interrupted.
+          </p>
+        ) : change ? (
+          <>
+            <p>
+              Version {info.version}{" "}
+              {local
+                ? "comes with this app"
+                : `will download on ${name} (${info.size?.toLocaleString()} bytes)`}
+              . It installs a user service that starts with the machine and can replace an existing
+              service, including one running from a checkout.
+            </p>
+            <p>
+              Program folder <code>~/.local/share/whaleshark/server</code> or{" "}
+              <code>$XDG_DATA_HOME/whaleshark/server</code> when configured. Data folder{" "}
+              <code>~/.whaleshark</code>.
+            </p>
+            {action === "update" && !exception ? (
+              <p>
+                Updating restarts the server. Update when idle waits for 60 seconds without a
+                working session. Keep this app open while it waits.
+              </p>
+            ) : null}
+          </>
+        ) : action === "enableLinger" ? (
+          <p>Keep the server running after you log out of {name}?</p>
+        ) : preview ? (
+          <>
+            <p>
+              Roll back {name} from {preview.from} to {preview.to}? If the service is installed, the
+              server will try to stop and restart it.
+            </p>
+            {preview.restoresBackupFrom ? (
+              <p>
+                Rolling back may restore the database backup taken on {preview.restoresBackupFrom}.
+                Changes since then will be missing from the restored database. The server keeps the
+                newer database beside it.
+              </p>
+            ) : null}
+          </>
+        ) : null}
+        {busy ? <p role="status">{busy}</p> : null}
+        {failure ? <p role="alert">{failure}</p> : null}
+        {hold && !exception && action !== "enableLinger" && (action !== "rollback" || preview) ? (
+          <p>{hold}</p>
+        ) : null}
+      </div>
+    </Dialog>
+  );
+}

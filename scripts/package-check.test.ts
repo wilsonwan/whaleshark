@@ -1,3 +1,4 @@
+import { writeServerRelease } from "./server-release.ts";
 import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +7,7 @@ import { writeManifest } from "./server-bundle.ts";
 import { checkSize, fromDesktop } from "./desktop-package.ts";
 import {
   checkArchive,
+  checkRelease,
   checkEntry,
   checkExtractedServer,
   newestImage,
@@ -87,9 +89,6 @@ test("a damaged server in the extraction fails the package check", ({ onTestFini
   writeFileSync(join(folder, entry), "tampered");
   expect(() => checkExtractedServer(folder)).toThrow(/main.js.*SHA-256/);
 });
-
-import { checkRelease } from "./package-check.ts";
-import { writeServerRelease } from "./server-release.ts";
 
 test("the extracted list is optional locally and matches this build's x64 archive", ({
   onTestFinished,
