@@ -17,6 +17,7 @@ import {
   text,
   unreadable,
 } from "./forge-github-fields.ts";
+import { hasFooter } from "./forge-bodies.ts";
 import { redact } from "./forge-run.ts";
 import { MethodError } from "./method-error.ts";
 
@@ -365,6 +366,11 @@ export function pullDetail(
         (pull.state === "open" || pull.state === "draft"),
     },
   };
+}
+
+export function commentBody(value: unknown) {
+  if (typeof value !== "string") invalid();
+  return { ...body(value), fromApp: hasFooter(value) };
 }
 
 export function body(value: unknown) {

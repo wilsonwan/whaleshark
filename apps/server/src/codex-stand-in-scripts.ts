@@ -63,6 +63,8 @@ export const startModes = [
   "reject-compact",
   "stop-compact",
   "fail-compact",
+  "limit-compact",
+  "limit-windows",
   "early-compact",
   "hang-compact",
   "startup",
@@ -80,6 +82,8 @@ export const startModes = [
 export type StartMode = (typeof startModes)[number];
 
 export const releaseFileName = "release";
+
+const limitResetSeconds = 1_765_453_200;
 
 export const standInModel = "codex-stand-in";
 
@@ -405,25 +409,23 @@ async function begin(player: StandInPlayer, text: string): Promise<void> {
   await item(player, "completed", user);
 }
 
-const emptyUsage = {
-  totalTokens: 2,
-  inputTokens: 1,
-  cachedInputTokens: 0,
-  cacheWriteInputTokens: 0,
-  outputTokens: 1,
-  reasoningOutputTokens: 0,
-};
+function counts(calls: number) {
+  return {
+    totalTokens: 30 * calls,
+    inputTokens: 20 * calls,
+    cachedInputTokens: 5 * calls,
+    cacheWriteInputTokens: 3 * calls,
+    outputTokens: 10 * calls,
+    reasoningOutputTokens: 4 * calls,
+  };
+}
 
 export async function finish(
   player: StandInPlayer,
   status: "completed" | "interrupted" | "failed" = "completed",
   error: Fields | null = null,
 ): Promise<void> {
-  await player.notify("thread/tokenUsage/updated", {
-    threadId: player.thread,
-    turnId: player.turn,
-    tokenUsage: { total: emptyUsage, last: emptyUsage, modelContextWindow: null },
-  });
+  await usage(player, 3);
   await player.notify("turn/completed", {
     threadId: player.thread,
     turn: player.turnObject(status, error),
@@ -522,16 +524,36 @@ async function playOne(
   await finish(player);
 }
 
-function usage(player: StandInPlayer, totalTokens: number) {
+function usage(player: StandInPlayer, call: number, context?: number, threadId = player.thread) {
   return player.notify("thread/tokenUsage/updated", {
-    threadId: player.thread,
+    threadId,
     turnId: player.turn,
     tokenUsage: {
-      total: { ...emptyUsage, totalTokens: 10000 },
-      last: { ...emptyUsage, totalTokens },
-      modelContextWindow: 4096,
+      total: counts(player.priorTurns * 3 + call),
+      last: { ...counts(1), totalTokens: context ?? 30 },
+      modelContextWindow: context === undefined ? null : 4096,
     },
   });
+}
+
+async function limitStop(player: StandInPlayer, update: boolean) {
+  const error = errorOf("Allowance exhausted", "usageLimitExceeded");
+  if (update) {
+    await player.notify("account/rateLimits/updated", {
+      rateLimits: {
+        primary: { usedPercent: 100, resetsAt: limitResetSeconds },
+        credits: { hasCredits: true, unlimited: false, balance: "private account data" },
+      },
+    });
+    return finish(player, "failed", error);
+  }
+  await player.notify("error", {
+    threadId: player.thread,
+    turnId: player.turn,
+    willRetry: false,
+    error,
+  });
+  return finish(player, "failed");
 }
 
 function describeInput(params: Fields): string {
@@ -794,15 +816,56 @@ export const standInScripts: Record<string, StandInScript> = {
     await player.notify("model/rerouted", {
       threadId: player.thread,
       turnId: player.turn,
+      fromModel: player.params.model,
+      reason: "highRiskCyberActivity",
       toModel: "large",
     });
     await say(player, ["Rerouted"], true);
     await finish(player);
   },
-  async usage(player) {
-    await begin(player, "usage");
-    for (const count of [30, 40, 50]) await usage(player, count);
+  async "usage-check"(player) {
+    await begin(player, "usage-check");
+    await usage(player, 1);
     await finish(player);
+  },
+  async usage(player) {
+    await usage(player, 1, 30);
+    await begin(player, "usage");
+    await usage(player, 1000, undefined, "child");
+    await usage(player, 2, 40);
+    await usage(player, 2);
+    await usage(player, 1);
+    await usage(player, 3, 50);
+    await finish(player);
+    await usage(player, 1000);
+  },
+  async "usage-switch"(player) {
+    await begin(player, "usage-switch");
+    await say(player, ["First call"], false);
+    await player.waitForFile("release");
+    await usage(player, 1);
+    await usage(player, 2);
+    await player.notify("model/rerouted", {
+      threadId: player.thread,
+      turnId: player.turn,
+      fromModel: "large",
+      reason: "highRiskCyberActivity",
+      toModel: "gpt-5.3-codex",
+    });
+    await finish(player);
+  },
+  async "usage-exit"(player) {
+    await begin(player, "usage-exit");
+    await usage(player, 3);
+    await player.exit(1);
+  },
+  async "limit-stop"(player) {
+    await begin(player, "limit-stop");
+    await limitStop(player, true);
+  },
+  async "limit-stop-no-reset"(player) {
+    await begin(player, "limit-stop-no-reset");
+    await limitStop(player, false);
   },
   async skills(player) {
     await begin(player, "skills");
@@ -818,13 +881,14 @@ export const standInScripts: Record<string, StandInScript> = {
       threadId: player.thread,
       turn: player.turnObject("inProgress", null),
     });
-    await usage(player, 2000);
+    await usage(player, 1, 2000);
+    if (player.mode === "limit-compact") return limitStop(player, false);
     const compact = contextCompaction(player.itemId());
     await item(player, "started", compact);
     if (player.mode === "stop-compact") await player.waitForFile("release");
     if (player.mode === "fail-compact")
       return finish(player, "failed", { message: "Cannot compact" });
-    await usage(player, 120);
+    await usage(player, 3, 120);
     await item(player, "completed", compact);
     await player.notify("thread/compacted", { threadId: player.thread, turnId: player.turn });
     await finish(player);
@@ -1288,6 +1352,7 @@ export const standInScripts: Record<string, StandInScript> = {
 export const deafScripts: ReadonlySet<string> = new Set(["deaf"]);
 
 export function standInScriptName(text: string): string {
+  if (text === "Reply with just OK. Do not use tools.") return "usage-check";
   if (text.startsWith("Call Whaleshark show_message")) return "mcp-message";
   if (text.startsWith("Call Whaleshark find_tools")) return "mcp-length";
   if (text.startsWith("Call Whaleshark keep_working with minutes 1")) return "mcp-hold";

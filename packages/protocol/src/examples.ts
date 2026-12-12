@@ -3292,6 +3292,100 @@ const running = {
   startedAt: forgeTimes.createdAt,
   completedAt: null,
 };
+const destination = {
+  target: forgeProject,
+  repository: pullReading.repository,
+  login: forgePerson.login,
+};
+const existingIssue = { ...destination, number: 41 };
+const issueResult = { issue: issueSummary };
+const forgeWriteExamples = {
+  "forge.createIssue": {
+    params: [
+      {
+        ...destination,
+        title: issueSummary.title,
+        body: "Login expires after one minute.",
+        labels: ["bug"],
+        assignees: ["river"],
+        milestone: 2,
+        parent: 12,
+      },
+    ],
+    result: [
+      issueResult,
+      {
+        ...issueResult,
+        metadataFailed: "GitHub did not apply the labels.",
+        parentFailed: "GitHub refused the link.",
+      },
+    ],
+  },
+  "forge.editIssue": {
+    params: [
+      {
+        ...existingIssue,
+        title: issueSummary.title,
+        body: "",
+        expectedUpdatedAt: forgeTimes.updatedAt,
+      },
+    ],
+    result: [issueResult],
+  },
+  "forge.setIssueState": {
+    params: [
+      {
+        ...existingIssue,
+        state: "closed",
+        reason: "duplicate",
+        duplicateOf: 12,
+        comment: "Tracked in #12.",
+      },
+      { ...existingIssue, state: "open" },
+    ],
+    result: [
+      { issue: { ...issueSummary, state: "closed", stateReason: "duplicate" } },
+      issueResult,
+    ],
+  },
+  "forge.addComment": {
+    params: [{ ...existingIssue, body: forgeComment.body }],
+    result: [
+      {
+        comment: {
+          ...forgeComment,
+          body: forgeComment.body + "\n\n<sub>Sent from Whaleshark</sub>",
+          fromApp: true,
+        },
+      },
+    ],
+  },
+  "forge.setLabels": {
+    params: [{ ...existingIssue, labels: ["bug"] }],
+    result: [{ labels: [forgeLabel] }],
+  },
+  "forge.setAssignees": {
+    params: [{ ...existingIssue, assignees: ["river"] }],
+    result: [{ assignees: [forgePerson] }],
+  },
+  "forge.setMilestone": {
+    params: [{ ...existingIssue, milestone: null }],
+    result: [{ milestone: null }],
+  },
+  "forge.addSubIssue": {
+    params: [{ ...existingIssue, child: 45 }],
+    result: [{ subIssues: issueSummary.subIssues }],
+  },
+  "forge.removeSubIssue": {
+    params: [{ ...existingIssue, child: 45 }],
+    result: [{ subIssues: { total: 0, completed: 0 } }],
+  },
+  "forge.rerunRun": {
+    params: [{ ...destination, run: "1001", failedOnly: true }],
+    result: [{ run: runSummary }],
+  },
+  "forge.cancelRun": { params: [{ ...destination, run: "1001" }], result: [{ run: runSummary }] },
+};
 const forgeExamples = {
   "forge.issues": {
     params: [
@@ -3628,6 +3722,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("worktrees.remove", 1120, worktreesRemove.params),
     ...requests("worktrees.cleanupPlan", 1125, cleanupPlan.params),
     ...requests("worktrees.cleanUp", 1126, cleanUp.params),
+    ...Object.entries(forgeWriteExamples).flatMap(([name, examples], index) =>
+      requests(name as MethodName, 2700 + index * 10, examples.params),
+    ),
     ...requests("mcp.add", 1502, [registration]),
     ...requests("mcp.setSecret", 1542, [manualSecret]),
     ...Object.entries(oauthExamples).flatMap(([name, examples], index) =>
@@ -3785,6 +3882,14 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
         message: "The reply to directory.subscribe does not fit in one frame",
       },
     },
+    ...Object.values(forgeWriteExamples).flatMap((examples, index) =>
+      replies(2700 + index * 10, examples.result),
+    ),
+    refusal(
+      2810,
+      "forge_conflict",
+      "This issue changed on GitHub since you opened it. Load it again, then make your change.",
+    ),
     ...replies(1502, [registeredServer]),
     ...Object.values(oauthExamples).flatMap((examples, index) =>
       replies(7200 + index * 10, examples.result),
@@ -4617,6 +4722,7 @@ export const methodExamples: Record<
   "usage.limits": usageLimits,
   "usage.spendReset": usageSpendReset,
   "usage.report": usageReport,
+  ...forgeWriteExamples,
   ...oauthExamples,
 };
 
