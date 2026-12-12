@@ -40,7 +40,10 @@ import { Projects } from "./projects.ts";
 import { RawLog } from "./raw-log.ts";
 import { activeSender, maxQueued, Sessions } from "./sessions.ts";
 import { heldWorktreeNames } from "./session-store.ts";
+import { SessionStore } from "./session-store.ts";
 import { SessionWorktrees } from "./session-worktrees.ts";
+import { WorktreeCleanup } from "./worktree-cleanup.ts";
+import { CleanupChecks } from "./cleanup-check.ts";
 import { Settings } from "./settings.ts";
 import { PlanLimits } from "./usage/limits.ts";
 import { usageReport } from "./usage/report.ts";
@@ -389,6 +392,7 @@ function serverHandlers(
     log: parts.log,
   });
   const sessionWorktrees = new SessionWorktrees({
+    recovered: () => cleanup.start(),
     db: parts.db,
     sessions,
     worktrees,
@@ -412,6 +416,20 @@ function serverHandlers(
         nodePath: process.execPath,
       }),
   });
+  const cleanup = new WorktreeCleanup({
+    clock: sessionClock,
+    store: new SessionStore(parts.db),
+    sessions,
+    terminals,
+    sessionWorktrees,
+    worktrees,
+    checks: new CleanupChecks({ clock: sessionClock, runGit, targets: gitTargets, sessions }),
+    pullRequests,
+    settings: () => settings.values,
+    log: parts.log,
+    fail: parts.fail,
+  });
+  parts.onStop(() => cleanup.close());
   settings.load();
   sessions.recover();
   projects.load();
@@ -521,6 +539,7 @@ function serverHandlers(
     "usage.report": (params) => usageReport(sessions.usage, params, settings.values.priceOverrides),
     "settings.update": (params) => {
       settings.update(params);
+      if (params.worktreeSweep !== undefined) cleanup.settingsChanged();
       if (params.continueAfterLimit === false) sessions.cancelContinues();
       return {};
     },
@@ -576,6 +595,8 @@ function serverHandlers(
     "sessions.worktree": (params) => sessionWorktrees.details(params),
     "worktrees.check": (params) => sessionWorktrees.check(params),
     "worktrees.remove": (params) => sessionWorktrees.remove(params),
+    "worktrees.cleanupPlan": () => cleanup.plan(),
+    "worktrees.cleanUp": (params) => cleanup.cleanUp(params),
     "projects.setWorktreeSettings": (params) => {
       projects.setWorktreeSettings(params);
       return {};

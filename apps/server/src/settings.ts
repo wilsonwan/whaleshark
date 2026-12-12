@@ -18,6 +18,8 @@ import { inTransaction } from "./session-store.ts";
 export const defaultSettings: SettingsValues = {
   continueAfterLimit: false,
   snoozeUntilLimit: false,
+  worktreeSweep: false,
+  worktreeIdleDays: 14,
   defaultPermissionMode: "full-access",
   defaultProjectTrust: "ask",
   worktreeFolder: null,
@@ -36,6 +38,8 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
   priceOverrides: priceOverridesSchema,
   continueAfterLimit: z.boolean(),
   snoozeUntilLimit: z.boolean(),
+  worktreeSweep: z.boolean(),
+  worktreeIdleDays: z.int().min(1).max(365),
 };
 
 const unloggedValues: ReadonlySet<keyof SettingsValues> = new Set([

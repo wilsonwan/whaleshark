@@ -518,6 +518,7 @@ export class Sessions implements ToolSessions {
       let returned: string[] = [];
       inTransaction(this.#options.db, () => {
         this.usage.settle(record.id, now);
+        this.#store.endWorktreeTurn(record, now);
         let seq = record.seq;
         for (const item of this.#store.openItems(record.id)) {
           const closedItem = closeStored(item, ++seq);
@@ -2299,6 +2300,7 @@ export class Sessions implements ToolSessions {
       if (state === "stopped") live.timeline.stopSubagents(now);
       ended = live.timeline.settle(now, turnEnd);
       const used = this.usage.settle(live.record.id, now);
+      this.#store.endWorktreeTurn(live.record, now);
       if (used && live.usageTurn && live.timeline.seq < live.usageTurn.seq) {
         const content = {
           kind: "compaction",
@@ -2748,12 +2750,12 @@ export class Sessions implements ToolSessions {
    * Removes a session's worktree with `remove`, once the session runs no turn and is not held
    * working. While it runs, sends, draining and the session's working folder wait for it. `remove`
    * calls `close` once nothing refuses the removal: the agent's process ends, then the session's
-   * terminals close. When `remove` reports the worktree removed, it is marked so; when it fails,
-   * the worktree's state stays.
+   * terminals close unless preserved. Only a successful removal changes the worktree's state.
    */
   async removeWorktree<T extends { removed: boolean }>(
     sessionId: string,
     remove: (project: string, worktree: SessionWorktree, close: () => Promise<void>) => Promise<T>,
+    terminals: "close" | "preserve" = "close",
   ): Promise<T> {
     const live = this.#get(sessionId);
     const { project, worktree } = this.worktreeOf(sessionId, "refused");
@@ -2771,11 +2773,11 @@ export class Sessions implements ToolSessions {
     try {
       const result = await remove(project, worktree, async () => {
         await this.#closeAgent(live, "its worktree is being removed");
-        await this.#options.closeTerminals?.(sessionId);
+        if (terminals === "close") await this.#options.closeTerminals?.(sessionId);
       });
       if (result.removed) {
         this.#setWorktreeState(this.#get(sessionId), "removed");
-        await this.#options.closeTerminals?.(sessionId);
+        if (terminals === "close") await this.#options.closeTerminals?.(sessionId);
       }
       return result;
     } finally {
