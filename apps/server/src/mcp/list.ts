@@ -57,10 +57,10 @@ export class McpList {
   #switches: McpSwitch[] = [];
   changed?: (credential?: string) => void;
 
-  commands(project: string, agent: string) {
+  enabled(project: string, agent: string) {
     return Array.from(this.#servers.values()).flatMap((server) =>
-      server.transport.kind === "command" && enabledFor(server, this.#switches, project, agent)
-        ? [{ id: server.id, name: server.name, command: server.transport }]
+      enabledFor(server, this.#switches, project, agent)
+        ? [{ id: server.id, name: server.name, transport: server.transport }]
         : [],
     );
   }
@@ -70,14 +70,10 @@ export class McpList {
     return this.#secrets.hasShortCredential(id, transport);
   }
 
-  environment(id: string) {
-    const { transport } = this.#get(id);
-    if (transport.kind === "command") {
-      const env = this.#secrets.values(id, transport);
-      if (!env) this.refresh();
-      return env;
-    }
-    return;
+  values(id: string) {
+    const values = this.#secrets.values(id, this.#get(id).transport);
+    if (!values) this.refresh();
+    return values;
   }
 
   constructor({
