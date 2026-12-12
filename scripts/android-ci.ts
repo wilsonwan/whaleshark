@@ -1,11 +1,15 @@
-import { spawnSync, type SpawnSyncOptionsWithStringEncoding } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import type { Readable, Writable } from "node:stream";
 import { setTimeout } from "node:timers/promises";
+
+const diagnosticCharacters = 64 * 1024;
 
 type Run = (
   command: string,
   args: string[],
-  options: SpawnSyncOptionsWithStringEncoding,
-) => { status: number | null; stderr: string; error?: Error };
+  options: { cwd: string; stdio: ["ignore", "inherit", "pipe"] },
+) => ChildProcess & { stderr: Readable };
 
 function failedDownload(stderr: string) {
   if (
@@ -23,26 +27,24 @@ function failedDownload(stderr: string) {
 }
 
 export async function runAndroidChecks(
-  run: Run = spawnSync,
+  run: Run = spawn,
   pause: (ms: number) => Promise<void> = setTimeout,
-  log: (message: string) => void = console.error,
+  output: Writable = process.stderr,
 ) {
   for (let attempt = 1; ; attempt++) {
-    log(`Gradle attempt ${attempt} of 3`);
-    const result = run(
+    output.write(`Gradle attempt ${attempt} of 3\n`);
+    const child = run(
       "./gradlew",
       ["check", "assembleDebug", "assembleRelease", "--no-build-cache", "--info"],
-      {
-        cwd: "apps/android",
-        encoding: "utf8",
-        stdio: ["ignore", "inherit", "pipe"],
-        maxBuffer: 1024 * 1024,
-      },
+      { cwd: "apps/android", stdio: ["ignore", "inherit", "pipe"] },
     );
-    if (result.stderr) log(result.stderr);
-    if (result.error) throw result.error;
-    if (result.status !== 1 || attempt === 3 || !failedDownload(result.stderr))
-      return result.status ?? 1;
+    let tail = "";
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      tail = (tail + chunk).slice(-diagnosticCharacters);
+    });
+    child.stderr.pipe(output, { end: false });
+    await once(child, "close");
+    if (child.exitCode !== 1 || attempt === 3 || !failedDownload(tail)) return child.exitCode ?? 1;
     await pause(attempt * 10_000);
   }
 }
