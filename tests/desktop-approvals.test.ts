@@ -50,6 +50,8 @@ describe("approvals and permissions through a real server", () => {
       defaultProjectTrust: "ask",
       worktreeFolder: null,
       branchPrefix: "ws/",
+      worktreeIdleDays: 14,
+      worktreeSweep: false,
     });
 
     const started = await source.startSession({
@@ -149,6 +151,8 @@ describe("approvals and permissions through a real server", () => {
       defaultProjectTrust: "trusted",
       worktreeFolder: null,
       branchPrefix: "ws/",
+      worktreeIdleDays: 14,
+      worktreeSweep: false,
     });
   }, 60_000);
 });
