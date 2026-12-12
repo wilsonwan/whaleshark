@@ -1,3 +1,4 @@
+import { useSource } from "../sessions/data";
 import { Button } from "@base-ui/react/button";
 import { useRef, useState } from "react";
 import {
@@ -56,6 +57,7 @@ const pages = settingsCategories.flatMap((category) => category.pages);
 
 export function SettingsWindow() {
   const { settings } = useOverlays();
+  const source = useSource();
   // The page stays on screen while the window closes.
   const [lastPage, setLastPage] = useState<SettingsPage>(settings ?? "general");
   if (settings !== null && settings !== lastPage) setLastPage(settings);
@@ -111,7 +113,12 @@ export function SettingsWindow() {
           <DialogTitle className="min-w-0 flex-1 truncate text-title">{page.title}</DialogTitle>
           <DialogCloseButton />
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-5.5 py-4">{page.render()}</div>
+        <div
+          key={page.id === "connections" ? page.id : source.routeKey}
+          className="min-h-0 flex-1 overflow-y-auto px-5.5 py-4"
+        >
+          {page.render()}
+        </div>
       </div>
     </DialogFrame>
   );

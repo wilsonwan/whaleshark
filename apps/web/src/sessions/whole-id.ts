@@ -1,0 +1,43 @@
+import { entityIdSchema } from "@whaleshark/protocol";
+import { validMachine } from "../desktop/server";
+import type { TimelineItem, TimelinePage } from "../timeline/model";
+import type { Project, Session } from "./model";
+
+export const missingMachine = "That machine is no longer in the list of connections.";
+
+export function splitId(whole: string) {
+  const slash = whole.indexOf("/");
+  if (slash !== 5 && slash !== 12) return;
+  const machine = whole.slice(0, slash);
+  const id = whole.slice(slash + 1);
+  if (validMachine(machine) && entityIdSchema.safeParse(id).success) return { machine, id };
+}
+
+export function translated(machine: string) {
+  const key = (id: string) => machine + "/" + id;
+  const projects = new WeakMap<Project, Project>();
+  const sessions = new WeakMap<Session, Session>();
+  function project(row: Project) {
+    const saved = projects.get(row);
+    if (saved) return saved;
+    const next = { ...row, machine, id: key(row.id) };
+    projects.set(row, next);
+    return next;
+  }
+  function session(row: Session) {
+    const saved = sessions.get(row);
+    if (saved) return saved;
+    const next = { ...row, machine, id: key(row.id), project: key(row.project) };
+    sessions.set(row, next);
+    return next;
+  }
+  function item(row: TimelineItem): TimelineItem {
+    return row.kind === "user" && row.from
+      ? { ...row, from: { session: key(row.from.session) } }
+      : row;
+  }
+  function page(value: TimelinePage): TimelinePage {
+    return { ...value, items: value.items.map(item) };
+  }
+  return { key, project, session, item, page };
+}

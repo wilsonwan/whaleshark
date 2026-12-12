@@ -13,6 +13,8 @@ import {
   Square,
 } from "lucide-react";
 import { useId, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { machineDescription, directorySummary } from "../connection/status";
+import type { SourceMachine } from "./data";
 import { plainText } from "../git/paths";
 import { Tooltip } from "../ui/Tooltip";
 import { PathText } from "../git/PathText";
@@ -196,6 +198,7 @@ function Details({ session, project }: { session: Session; project: string }) {
 }
 
 export interface SessionRowProps {
+  machine?: SourceMachine;
   session: Session;
   project: string;
   section: Section;
@@ -211,6 +214,7 @@ export interface SessionRowProps {
 
 /** A session row. Two lines: title and time, then project and state. */
 export function SessionRow({
+  machine,
   session,
   project,
   section,
@@ -242,7 +246,7 @@ export function SessionRow({
       type="button"
       data-row-id={session.id}
       aria-label={rowName(session, project)}
-      aria-describedby={session.pullRequest || tree ? descriptionId : undefined}
+      aria-describedby={machine || session.pullRequest || tree ? descriptionId : undefined}
       aria-current={current ? "page" : undefined}
       tabIndex={tabbable ? 0 : -1}
       onClick={onOpen}
@@ -251,7 +255,12 @@ export function SessionRow({
         event.preventDefault();
         onContextMenu({ x: event.clientX, y: event.clientY });
       }}
-      className={cx(rowBase, rowLook(section, current), "cursor-default select-none")}
+      className={cx(
+        rowBase,
+        rowLook(section, current),
+        "cursor-default select-none",
+        machine && directorySummary(machine).tone !== "connected" && "text-muted [&_*]:text-muted",
+      )}
     >
       <TitleLine session={session} time={rowTime(session, section, now)}>
         <span
@@ -264,9 +273,16 @@ export function SessionRow({
         </span>
       </TitleLine>
       <Details session={session} project={project} />
-      {session.pullRequest || tree ? (
+      {machine && (
+        <span className="truncate text-meta text-muted">{machineDescription(machine)}</span>
+      )}
+      {machine || session.pullRequest || tree ? (
         <span id={descriptionId} className="sr-only">
-          {[session.pullRequest && pullRequestDescription(session.pullRequest), tree]
+          {[
+            session.pullRequest && pullRequestDescription(session.pullRequest),
+            tree,
+            machine && machineDescription(machine),
+          ]
             .filter(Boolean)
             .join(", ")}
         </span>
@@ -291,6 +307,7 @@ export function SessionRow({
 
 /** The row while its title is edited. Enter or leaving the field saves, Escape cancels. */
 export function RenamingRow({
+  machine,
   session,
   project,
   section,
@@ -336,6 +353,9 @@ export function RenamingRow({
         />
       </TitleLine>
       <Details session={session} project={project} />
+      {machine && (
+        <span className="truncate text-meta text-muted">{machineDescription(machine)}</span>
+      )}
     </div>
   );
 }

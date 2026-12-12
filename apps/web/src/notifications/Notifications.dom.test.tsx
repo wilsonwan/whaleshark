@@ -6,6 +6,7 @@ import { readDesktop } from "../desktop/desktop";
 import { currentView, getHistory, resetHistory, showView } from "../history/history";
 import { getLayout, toggleDrawer, toggleSidebar } from "../layout/layout";
 import { createMachinesStore } from "../machines/store";
+import { mergedSource } from "../sessions/merged-source";
 import { createServerSource } from "../sessions/server-source";
 import { renderApp } from "../test/app";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
@@ -611,4 +612,41 @@ test("stopping the watcher unsubscribes from a live source that continues to rec
   await directory(fake, [sessionEntity(id, 1, needs)], 2);
   expect(fake.waiting()).not.toContain("notifications.subscribe");
   source.close();
+});
+
+test("the merged directory delivers events, clicks and badge counts outside the filter", async () => {
+  const a = server(),
+    b = server(forgeId);
+  const { part, click } = bridge();
+  const machines = fakeMachines([{ ...local, selection: 1 }, remote]);
+  const store = createMachinesStore(machines.part);
+  const source = mergedSource(store, (row) => (row.id === "local" ? a.source : b.source));
+  const end = store.start();
+  const stop = watchNotifications(part, [source.root], store, () => undefined, vi.fn());
+  await settle();
+  for (const { fake } of [a, b]) {
+    await directory(fake, [sessionEntity(id, 1, needs)]);
+    await snapshot(fake);
+    send(fake, waiting);
+  }
+  await vi.advanceTimersByTimeAsync(100);
+  expect(source.getState()?.filter).toBe("local");
+  expect(part.show.mock.calls.map(([n]) => n.key)).toEqual([key, remoteKey]);
+  expect(part.setBadge).toHaveBeenLastCalledWith(2);
+  click(key);
+  expect(currentView(getHistory())).toEqual({ kind: "session", id: key });
+  click(remoteKey);
+  expect(currentView(getHistory())).toEqual({ kind: "session", id: remoteKey });
+  for (const { fake } of [a, b]) {
+    expect(fake.waiting()).toContain("sessions.markRead");
+    send(fake, { ...waiting, id: "again" });
+  }
+  await vi.advanceTimersByTimeAsync(100);
+  part.close.mockClear();
+  machines.set([local]);
+  expect(part.close).toHaveBeenCalledExactlyOnceWith(remoteKey);
+  expect(part.setBadge).toHaveBeenLastCalledWith(1);
+  stop();
+  source.close();
+  end();
 });

@@ -16,9 +16,27 @@ const day = 24 * hour;
 
 /** The sample projects. Their folders are in the sample folder tree. */
 export const sampleProjects: readonly Project[] = [
-  { id: "whaleshark", name: "whaleshark", path: "/home/dev/code/whaleshark", trust: "trusted" },
-  { id: "api-gateway", name: "api-gateway", path: "/home/dev/code/api-gateway", trust: "ask" },
-  { id: "docs-site", name: "docs-site", path: "/home/dev/code/docs-site", trust: "untrusted" },
+  {
+    machine: "local",
+    id: "whaleshark",
+    name: "whaleshark",
+    path: "/home/dev/code/whaleshark",
+    trust: "trusted",
+  },
+  {
+    machine: "local",
+    id: "api-gateway",
+    name: "api-gateway",
+    path: "/home/dev/code/api-gateway",
+    trust: "ask",
+  },
+  {
+    machine: "local",
+    id: "docs-site",
+    name: "docs-site",
+    path: "/home/dev/code/docs-site",
+    trust: "untrusted",
+  },
 ];
 
 interface Draft {
@@ -343,6 +361,7 @@ function build(
   const held = queueOf(draft.id, start);
   const figure = agent === "sample-ready" ? figures[draft.id] : undefined;
   const fields = {
+    machine: "local",
     id: draft.id,
     project: draft.project,
     agent,

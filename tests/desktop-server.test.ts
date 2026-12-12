@@ -45,6 +45,7 @@ describe("the desktop app and a real server", () => {
     const first = await live(desktop);
     expect(status(desktop).machine).toBe(machineName(hostname()));
     expect(desktop.source.getState()).toEqual({
+      machines: [],
       projects: [],
       sessions: [],
       settings: {
@@ -66,6 +67,7 @@ describe("the desktop app and a real server", () => {
     expect(status(desktop).live).toBe(false);
     expect(status(desktop).machine).toBe(machineName(hostname()));
     expect(desktop.source.getState()).toEqual({
+      machines: [],
       projects: [],
       sessions: [],
       settings: {
@@ -179,6 +181,7 @@ describe("projects through a real server", () => {
     });
     expect(source.getState()?.projects).toEqual([
       {
+        machine: "local",
         id: added.value.id,
         name: "Whale app",
         path: join(realHome, "code", "whale"),

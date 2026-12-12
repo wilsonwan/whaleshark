@@ -36,6 +36,7 @@ describe("mock source", () => {
     const sample = { projects: [project("p1")], sessions: [session("a")] };
     expect(createMockSource(sample).getState()).toEqual({
       ...sample,
+      machines: [],
       settings: sampleSettings,
       archivedCount: 0,
       archived: noArchived,

@@ -32,7 +32,9 @@ import {
 } from "../apps/server/src/test-support";
 import type { TimelineItem } from "../apps/web/src/timeline/model";
 import { ClientConnection } from "../packages/protocol/src/index";
-import { connectPage, live, status, until } from "./desktop-support";
+import { createMachinesStore } from "../apps/web/src/machines/store";
+import { mergedSource } from "../apps/web/src/sessions/merged-source";
+import { pageBridge, live, status, until } from "./desktop-support";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 });
 
@@ -43,7 +45,7 @@ let removeRoot: () => Promise<void>;
 let bin: string;
 let env: NodeJS.ProcessEnv;
 let registry: MachineRegistry | undefined;
-let page: ReturnType<typeof connectPage> | undefined;
+let page: ReturnType<typeof connectMachines> | undefined;
 let host: ChildProcess | undefined;
 const processes = trackedSpawn();
 const clients: ProtocolClient[] = [];
@@ -57,7 +59,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  page?.source.close();
+  page?.close();
   page = undefined;
   registry?.close();
   registry = undefined;
@@ -95,6 +97,21 @@ function reachOverSsh(remote: Machine) {
   setStandIn(bin, { home: remote.home });
 }
 
+function connectMachines(registry: MachineRegistry) {
+  const bridge = pageBridge(registry.server, registry.machines);
+  const store = createMachinesStore(bridge.desktop.machines!);
+  const source = mergedSource(store);
+  const stop = store.start();
+  return {
+    ...bridge,
+    source,
+    close() {
+      stop();
+      source.close();
+    },
+  };
+}
+
 function startApp(local: Machine, remote: Machine) {
   reachOverSsh(remote);
   const store = new MachineStore(join(root, "app"));
@@ -111,35 +128,41 @@ function startApp(local: Machine, remote: Machine) {
     store,
     ...sshLinks({ app, env, spawn: processes.spawn, log: () => {}, nextConnection }),
   });
-  page = connectPage(registry.server, registry.machines);
+  page = connectMachines(registry);
   registry.start();
   return { machines: registry.machines, page };
 }
 
-const projectNames = (shown: ReturnType<typeof connectPage>) =>
+const projectNames = (shown: ReturnType<typeof connectMachines>) =>
   shown.source.getState()?.projects.map(({ name }) => name);
 
-test("the page shows the chosen machine's server only, and every link stays open", async () => {
+test("the page follows both directories once and keeps both links through filter changes", async () => {
   const { machines, page } = startApp(await startMachine("here"), await startMachine("there"));
   const here = await live(page);
-  expect(projectNames(page)).toEqual(["here-project"]);
   await until(
-    () => machines.list().every(({ state }) => state.state === "connected"),
-    "both machines to connect",
+    () =>
+      page.source
+        .getState()
+        ?.machines.filter((row) => row.connection.source === "server" && row.connection.live)
+        .length === 2,
+    "both directories",
   );
-
+  expect(page.source.getState()?.filter).toBeNull();
+  const names = ["here-project", "there-project"];
+  expect(projectNames(page)).toEqual(names);
+  expect(page.source.getState()?.projects.map((p) => p.machine)).toEqual(["local", entry.id]);
   machines.choose(entry.id);
-  expect(page.source.getState()).toBeUndefined();
-  await until(() => status(page).live, "the other machine's directory");
-  expect(projectNames(page)).toEqual(["there-project"]);
-  const { state } = status(page);
-  expect(state).toMatchObject({ state: "connected", machine: entry.id });
-  expect(state).not.toMatchObject({ connection: here });
-
+  expect(page.source.getState()?.filter).toBe(entry.id);
+  expect(projectNames(page)).toEqual(names);
+  expect(status(page).state).toMatchObject({ state: "connected", machine: entry.id });
+  expect(status(page).state).not.toMatchObject({ connection: here });
   machines.choose("local");
-  await until(() => status(page).live, "this computer's directory");
-  expect(projectNames(page)).toEqual(["here-project"]);
+  expect(page.source.getState()?.filter).toBe("local");
+  expect(projectNames(page)).toEqual(names);
   expect(status(page).state).toMatchObject({ connection: here });
+  machines.choose(null);
+  expect(page.source.getState()?.filter).toBeNull();
+  expect(page.outcomesOf("directory.subscribe")).toHaveLength(2);
   expect(standInLinks(bin)).toHaveLength(1);
 });
 
@@ -151,10 +174,11 @@ test("with a conversation open, the page holds what happened while the link was 
     agent: "fake",
   });
   machines.choose(entry.id);
+  await until(() => page.source.getState()?.filter === entry.id, "the saved filter");
   const first = await live(page);
   const items: TimelineItem[] = [];
   let reloads = 0;
-  page.source.subscribeTimeline(session.id, {
+  page.source.subscribeTimeline(entry.id + "/" + session.id, {
     item: (item) => items.push(item),
     reload: () => reloads++,
   });
@@ -169,7 +193,7 @@ test("with a conversation open, the page holds what happened while the link was 
 
   await live(page, first);
   await until(() => JSON.stringify(items).includes("said while away"), "the missed message");
-  expect(projectNames(page)).toEqual(["renamed while away"]);
+  expect(projectNames(page)).toEqual(["here-project", "renamed while away"]);
   expect(reloads).toBe(1);
 });
 

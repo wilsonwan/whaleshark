@@ -19,7 +19,7 @@ export function openedSession(): { source: SessionSource; session: Session } | n
   const view = currentView(getHistory());
   if (!source || view.kind !== "session") return null;
   const session = source.getState()?.sessions.find((candidate) => candidate.id === view.id);
-  return session ? { source, session } : null;
+  return session ? { source: source.forMachine?.(session.machine) ?? source, session } : null;
 }
 
 /** Whether the agent of a session is running a reply: working, or waiting on the user. */

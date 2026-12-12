@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { readDesktop } from "../desktop/desktop";
 import { noMachine } from "../desktop/server";
-import { chooseSource } from "../sessions/choose";
+import { createWorkspace } from "./workspace";
 import { deferred } from "../test/agents";
 import { renderApp } from "../test/app";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
@@ -22,15 +22,17 @@ test("waits for the first list, keeps the store warning and lets the person add,
     localServer: false,
     sshMultiplexing: false,
     app,
-    server: { ...fakeServer(noMachine).server, dropUpload: vi.fn() },
+    server: {
+      ...fakeServer(noMachine).server,
+      getState: (id: string) => machines.part.server(id).getState(),
+      dropUpload: vi.fn(),
+    },
     machines: machines.part,
   });
-  const source = chooseSource(desktop, () => {
-    throw Error("sample");
-  });
-  const { user } = renderApp({ desktop, source });
+  const workspace = createWorkspace(desktop);
+  const { user } = renderApp({ desktop, workspace });
   expect(screen.queryByRole("heading", { name: heading })).toBeNull();
-  expect(source.getConnection()).toMatchObject({ source: "server", state: noMachine });
+  expect(workspace.source.getConnection()).toMatchObject({ source: "server", state: noMachine });
   await act(async () => machines.set([]));
   expect(await screen.findByRole("heading", { name: heading })).toBeTruthy();
   expect(
@@ -80,10 +82,8 @@ test("removing the last connection in Settings focuses Name when Settings closes
     server: { ...fakeServer(forge.state).server, dropUpload: vi.fn() },
     machines: machines.part,
   });
-  const source = chooseSource(desktop, () => {
-    throw Error("sample");
-  });
-  const { user } = renderApp({ desktop, source });
+  const workspace = createWorkspace(desktop);
+  const { user } = renderApp({ desktop, workspace });
   await screen.findByRole("button", { name: "Machine: Forge, Connecting" });
   await user.click(button("Settings"));
   await user.click(button("Connections"));
@@ -108,10 +108,8 @@ test.each([true, false])("General and Connections with local server %s", async (
     server: { ...fakeServer().server, dropUpload: vi.fn() },
     machines: machines.part,
   });
-  const source = chooseSource(desktop, () => {
-    throw Error("sample");
-  });
-  const { user } = renderApp({ desktop, source });
+  const workspace = createWorkspace(desktop);
+  const { user } = renderApp({ desktop, workspace });
   await user.click(button("Settings"));
   const general = within(await screen.findByRole("dialog", { name: "General" }));
   expect(general.getByText("App version")).toBeTruthy();
@@ -134,11 +132,9 @@ test("an unreadable list cannot switch the client to sample or local data", asyn
     throw Error("failed");
   });
   const desktop = readDesktop({ localServer: false, machines: { ...machines.part, list } });
-  const source = chooseSource(desktop, () => {
-    throw Error("sample");
-  });
-  renderApp({ desktop, source });
+  const workspace = createWorkspace(desktop);
+  renderApp({ desktop, workspace });
   expect(await screen.findByRole("heading", { name: heading })).toBeTruthy();
-  expect(source.getConnection()).toMatchObject({ source: "server", state: noMachine });
-  expect(source.getState()).toBeUndefined();
+  expect(workspace.source.getConnection()).toMatchObject({ source: "server", state: noMachine });
+  expect(workspace.source.getState()).toMatchObject({ machines: [], sessions: [], projects: [] });
 });

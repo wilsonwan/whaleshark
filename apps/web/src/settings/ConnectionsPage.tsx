@@ -9,7 +9,7 @@ import type { MachineSummary, MachineView } from "../machines/interface";
 import { RemoveDialog } from "../machines/RemoveDialog";
 import { StateDot } from "../machines/StateDot";
 import { subscribeAddRequest, takeAddRequest } from "../machines/request";
-import { useConnection, useSource } from "../sessions/data";
+import { useConnection, useSource, useSourceState } from "../sessions/data";
 import { Button } from "../ui/Button";
 import { PairAndroid } from "./PairAndroid";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
@@ -176,6 +176,7 @@ export function ConnectionsPage() {
   const { localServer } = useDesktop();
   const source = useSource();
   const status = useConnection();
+  const directory = useSourceState();
   const store = useMachinesStore();
   const { machines, storeProblem } = useMachines();
   const [dialog, setDialog] = useState<DialogState | null>(null);
@@ -186,7 +187,7 @@ export function ConnectionsPage() {
     take();
     return subscribeAddRequest(take);
   }, []);
-  if (status.source === "sample") {
+  if (status.source === "sample" || store?.sample) {
     return (
       <SettingsPageBody>
         <p className="text-muted">
@@ -204,15 +205,24 @@ export function ConnectionsPage() {
   };
   const rows: Row[] =
     store && machines.length > 0
-      ? machines.map((machine) => ({
-          id: machine.id,
-          name: machine.name,
-          ...(machine.kind === "ssh" ? { entry: machine } : {}),
-          active: machine.active,
-          ...(machine.id === chosen && machine.active
-            ? chosenRow
-            : { state: machine.state, summary: machineSummary(machine), serverName: null }),
-        }))
+      ? machines.map((machine) => {
+          const connection = directory?.machines.find((row) => row.id === machine.id)?.connection;
+          return {
+            id: machine.id,
+            name: machine.name,
+            ...(machine.kind === "ssh" ? { entry: machine } : {}),
+            active: machine.active,
+            ...(machine.active && connection?.source === "server"
+              ? {
+                  state: connection.state,
+                  summary: connectionSummary(connection),
+                  serverName: connection.machine,
+                }
+              : machine.id === chosen && machine.active
+                ? chosenRow
+                : { state: machine.state, summary: machineSummary(machine), serverName: null }),
+          };
+        })
       : localServer === false || !chosen
         ? []
         : [{ id: chosen, name: "This computer", active: true, ...chosenRow }];

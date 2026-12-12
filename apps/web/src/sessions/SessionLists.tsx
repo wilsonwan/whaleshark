@@ -20,7 +20,7 @@ import { AnchoredMenu } from "../ui/Menu";
 import { ScrollArea } from "../ui/ScrollArea";
 import { useSessionActions } from "../worktrees/SessionWorktree";
 import { ActionNotice } from "./ActionNotice";
-import { noArchived, useSource, useSourceState, type ArchivedList } from "./data";
+import { SourceProvider, noArchived, useSource, useSourceState, type ArchivedList } from "./data";
 import { arrange, sectionOf, type Section, type Session } from "./model";
 import { openSession } from "./open";
 import { RowMenuItems } from "./RowMenu";
@@ -152,7 +152,13 @@ function useArchivedPages(
   list: React.RefObject<HTMLUListElement | null>,
 ) {
   useEffect(() => {
-    if (open && !archived.loaded && !archived.loading && !archived.failure) load();
+    if (
+      open &&
+      (!archived.loaded || (archived.more && !archived.full && !archived.sessions.length)) &&
+      !archived.loading &&
+      !archived.failure
+    )
+      load();
   }, [load, open, archived]);
   useEffect(() => {
     if (!open || !archived.more || archived.full || archived.loading || archived.failure) return;
@@ -182,7 +188,16 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   const view = currentView(history);
   const openId = view.kind === "session" ? view.id : null;
 
-  const arranged = useMemo(() => arrange(state?.sessions ?? [], now), [state, now]);
+  const arranged = useMemo(
+    () =>
+      arrange(
+        state?.sessions.filter(
+          (row) => !state.filter || row.machine === state.filter || row.state === "needs-you",
+        ) ?? [],
+        now,
+      ),
+    [state, now],
+  );
   const archived = state?.archived ?? noArchived;
   const archivedCount = state?.archivedCount ?? null;
   const projects = useMemo(
@@ -205,7 +220,9 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   }, [archived, sessions, now]);
   const drawers = (["snoozed", "archived"] as const).filter((drawer) =>
     drawer === "archived"
-      ? archivedRows.length > 0 || (archivedCount ?? 0) > 0
+      ? archivedRows.length > 0 ||
+        (state?.filter !== undefined && archivedCount === null) ||
+        (archivedCount ?? 0) > 0
       : arranged.snoozed.length > 0,
   );
   const shownDrawer =
@@ -347,7 +364,14 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   const rows = (section: Section, list: readonly Session[]) =>
     list.map((session) => {
       const project = projects.get(session.project) ?? "Unknown project";
-      const common = { session, project, section, now, current: session.id === openId };
+      const common = {
+        machine: state?.machines.find((m) => m.id === session.machine),
+        session,
+        project,
+        section,
+        now,
+        current: session.id === openId,
+      };
       return (
         <li
           key={session.id}
@@ -404,7 +428,12 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
 
   const needsYou = arranged["needs-you"];
   const listed = arranged.sessions;
-  const empty = state !== undefined && state.sessions.length === 0 && !archivedCount;
+  const empty =
+    state !== undefined &&
+    !needsYou.length &&
+    !listed.length &&
+    !arranged.snoozed.length &&
+    !archivedCount;
   const dismissNotice = () => {
     dismiss();
     const { tabbable: row } = latest.current;
@@ -418,7 +447,19 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         {/* The scroll content is as wide as its widest child. Containment keeps a long title
             from widening it, so the title is cut instead. */}
         <div className="[contain:inline-size]">
-          <ConnectionNotice hasData={state !== undefined} />
+          {source.forMachine ? (
+            state?.machines
+              .filter((m) => m.active || state.filter === m.id)
+              .map((m) => (
+                <SourceProvider key={m.id} source={source.forMachine!(m.id)}>
+                  <ConnectionNotice
+                    hasData={m.connection.source === "sample" || m.connection.live}
+                  />
+                </SourceProvider>
+              ))
+          ) : (
+            <ConnectionNotice hasData={state !== undefined} />
+          )}
           {empty ? <p className="px-4 py-2 text-muted">No sessions yet</p> : null}
           {needsYou.length > 0 ? (
             <section
@@ -460,6 +501,11 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
                 listRef={archivedList}
               >
                 {rows(drawer, archivedRows)}
+                {!!archived.incomplete?.length && (
+                  <li className="px-2 text-muted">
+                    Partial results. Incomplete on {archived.incomplete.join(", ")}.
+                  </li>
+                )}
                 <ArchivedEnd archived={archived} onRetry={loadArchived} />
               </DrawerPart>
             ) : (
