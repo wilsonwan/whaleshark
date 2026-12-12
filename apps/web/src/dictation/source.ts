@@ -1,10 +1,4 @@
-import type {
-  DictationDevice,
-  DictationState,
-  KnownEvent,
-  Params,
-  Result,
-} from "@whaleshark/protocol";
+import type { DictationState, KnownEvent, Params, Result } from "@whaleshark/protocol";
 import {
   createContext,
   createElement,
@@ -30,14 +24,12 @@ export type DictationStatus =
 
 export type DictationEvent = Extract<
   KnownEvent,
-  { name: "dictation.preview" | "dictation.text" | "dictation.ended" }
+  { name: "dictation.notice" | "dictation.preview" | "dictation.text" | "dictation.ended" }
 >;
 export type DictationListener = (event: DictationEvent) => void;
 
-export interface DictationChange {
-  model?: string;
-  device?: DictationDevice;
-}
+export type DictationChange = Params<"dictation.configure">;
+export type CloudSettings = NonNullable<MachineDictation["cloud"]>;
 
 /** No action changes the state itself: what it does reaches the UI as a new state. */
 export interface DictationSource {
@@ -51,6 +43,9 @@ export interface DictationSource {
   finish: (dictation: string) => Promise<Outcome<void>>;
   cancel: (dictation: string) => Promise<Outcome<void>>;
   configure: (change: DictationChange) => Promise<Outcome<void>>;
+  setKey: (params: Params<"dictation.setKey">) => Promise<Outcome<void>>;
+  removeKey: (params: Params<"dictation.removeKey">) => Promise<Outcome<void>>;
+  consent: (params: Params<"dictation.consent">) => Promise<Outcome<void>>;
   download: (model: string) => Promise<Outcome<void>>;
   cancelDownload: (model: string) => Promise<Outcome<void>>;
   deleteModel: (model: string) => Promise<Outcome<void>>;

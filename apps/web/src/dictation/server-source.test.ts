@@ -379,3 +379,99 @@ test.each(["begin", "outstanding", "next"])(
     expect(release).toHaveBeenCalledOnce();
   },
 );
+
+test("cloud actions send only the requested settings and never repeat a key or consent", async () => {
+  const { fake, source } = await subscribed();
+  const address = "https://example.test/v1";
+  const changes = [
+    { provider: "custom" },
+    { cloudModels: { custom: "my/model" } },
+    { customAddress: address },
+    { cloudFallback: false },
+  ] as const;
+  for (const change of changes) {
+    const saving = source.configure(change);
+    expect(fake.requests[0]?.params).toStrictEqual(change);
+    fake.replyTo("dictation.configure", { outcome: "result", connection: 1, result: {} });
+    expect((await saving).ok).toBe(true);
+  }
+  const key = "dummy-only";
+  const setting = source.setKey({ provider: "custom", key });
+  expect(fake.requests.map(({ method, params }) => [method, params])).toEqual([
+    ["dictation.setKey", { provider: "custom", key }],
+  ]);
+  fake.replyTo("dictation.setKey", { outcome: "error", code: "invalid_params", message: key });
+  const refusal = await setting;
+  expect(refusal.ok).toBe(false);
+  expect(JSON.stringify(refusal).includes(key)).toBe(false);
+  const removing = source.removeKey({ provider: "custom" });
+  expect(fake.requests[0]?.params).toStrictEqual({ provider: "custom" });
+  fake.replyTo("dictation.removeKey", { outcome: "result", connection: 1, result: {} });
+  expect((await removing).ok).toBe(true);
+  const params = { provider: "custom", given: true, address } as const;
+  const consenting = source.consent(params);
+  expect(fake.requests[0]?.params).toStrictEqual(params);
+  fake.setState(withDictation(2));
+  fake.replyTo("dictation.consent", { outcome: "result", connection: 1, result: {} });
+  expect(await consenting).toMatchObject({ ok: false, failure: { code: "connection_lost" } });
+  fake.replyTo("dictation.subscribe", { outcome: "result", connection: 2, result: machineState() });
+  await flush();
+  expect(fake.waiting()).toEqual([]);
+  expect(source.state()).toMatchObject({ state: { cloud: { provider: "local" } } });
+  const cloud = { ...sampleDictation().cloud!, provider: "xai" as const };
+  fake.emit({
+    kind: "event",
+    connection: 2,
+    name: "dictation.changed",
+    data: machineState({ cloud }),
+  });
+  expect(source.state()).toMatchObject({ state: { cloud } });
+});
+
+test("only the current recording receives a fallback notice", async () => {
+  const { fake, source } = await subscribed();
+  const listener = vi.fn();
+  const begin = source.begin(listener);
+  fake.replyTo("dictation.begin", {
+    outcome: "result",
+    connection: 1,
+    result: { dictation: "ours", model: "cloud.groq", liveText: false },
+  });
+  await begin;
+  const notice = (connection: number, dictation: string) =>
+    fake.emit({
+      kind: "event",
+      connection,
+      name: "dictation.notice",
+      data: { dictation, text: "Using local" },
+    });
+  notice(2, "ours");
+  notice(1, "theirs");
+  expect(listener).not.toHaveBeenCalled();
+  notice(1, "ours");
+  expect(listener).toHaveBeenCalledWith(
+    expect.objectContaining({
+      name: "dictation.notice",
+      data: { dictation: "ours", text: "Using local" },
+    }),
+  );
+  fake.emit({
+    kind: "event",
+    connection: 1,
+    name: "dictation.ended",
+    data: { dictation: "ours", reason: "finished", message: null },
+  });
+  notice(1, "ours");
+  expect(listener).toHaveBeenCalledTimes(2);
+});
+
+test("older servers receive local changes only", async () => {
+  const { source, fake } = await subscribed(machineState({ cloud: undefined }));
+  expect((await source.configure({ provider: "openai" })).ok).toBe(false);
+  expect((await source.consent({ provider: "openai", given: true })).ok).toBe(false);
+  expect((await source.setKey({ provider: "openai", key: "dummy" })).ok).toBe(false);
+  expect((await source.removeKey({ provider: "openai" })).ok).toBe(false);
+  void source.configure({ model: "cohere-2" });
+  expect(fake.waiting()).toEqual(["dictation.configure"]);
+  expect(fake.requests[0]?.params).toStrictEqual({ model: "cohere-2" });
+});
