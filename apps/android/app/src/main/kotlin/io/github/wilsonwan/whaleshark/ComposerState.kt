@@ -8,7 +8,7 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import java.util.Locale
 import kotlinx.coroutines.launch
 
-internal data class DraftKey(val machine: String, val session: String)
+internal data class DraftKey(val machine: String, val session: String?)
 
 internal class Draft(val text: String = "", val attempted: Int? = null) {
     fun edit(value: String, limit: Int): Draft {
@@ -33,6 +33,25 @@ internal class Draft(val text: String = "", val attempted: Int? = null) {
 internal class Drafts {
     private var entries by mutableStateOf<Map<DraftKey, Draft>>(emptyMap())
     private val empty = Draft()
+    private val starts = mutableSetOf<Start>()
+
+    inner class Start(private val source: DraftKey) : AutoCloseable {
+        @Volatile private var destination: DraftKey? = null
+
+        init {
+            starts.add(this)
+        }
+
+        fun created(id: String) {
+            destination = DraftKey(source.machine, id)
+        }
+
+        fun protects(key: DraftKey) = key == source || key == destination
+
+        override fun close() {
+            starts.remove(this)
+        }
+    }
 
     operator fun get(key: DraftKey) = entries[key] ?: empty
 
@@ -41,7 +60,13 @@ internal class Drafts {
         entries =
             when {
                 draft.text.isEmpty() && draft.attempted == null -> next
-                next.size == 32 -> next - next.keys.first() + (key to draft)
+                next.size == 32 -> {
+                    val oldest =
+                        next.keys.firstOrNull { candidate ->
+                            starts.none { it.protects(candidate) }
+                        } ?: return
+                    next - oldest + (key to draft)
+                }
                 else -> next + (key to draft)
             }
     }
@@ -56,22 +81,11 @@ internal fun Agent.offers() =
         .distinctBy { it.mode }
         .sortedBy { it.mode }
 
-internal class AgentList(private val machine: MachineSessions) {
-    private var source by mutableStateOf<Connected?>(null)
-    private var result by mutableStateOf<SessionResult<List<Agent>>?>(null)
-
-    fun current(connection: Connected?) = result.takeIf { connection === source }
-
-    fun refresh(connection: Connected) {
-        if (connection !== machine.connection || (source === connection && result == null)) return
-        source = connection
-        result = null
-        machine.scope.launch {
-            val read = machine.actions.agents()
-            if (machine.connection === connection) result = read
-        }
-    }
-}
+internal val Agent.displayName
+    get() =
+        name.oneLine().takeUnless { text ->
+            text.all { it.isWhitespace() || it in hiddenCharacters }
+        } ?: id
 
 internal enum class Operation {
     SEND,
