@@ -58,6 +58,7 @@ export interface ToolCall<Input> {
   terminals?: Terminals;
   conversation?: Conversation;
   logDetail?: (detail: string) => void;
+  started?: number;
   now: () => number;
   /** Adds tools to the calling MCP session's list, and tells the agent that its list changed. */
   load: (names: readonly string[]) => void;

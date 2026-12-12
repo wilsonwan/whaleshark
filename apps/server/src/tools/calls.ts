@@ -135,6 +135,7 @@ export class ToolCalls {
             logDetail: (detail) => {
               logDetail = detail;
             },
+            started,
             now: () => clock.now(),
             load: request.load,
           }),
