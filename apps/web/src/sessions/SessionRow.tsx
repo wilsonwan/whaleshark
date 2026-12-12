@@ -1,5 +1,17 @@
-import { Check, CircleAlert, LoaderCircle, Pin, Square } from "lucide-react";
-import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import {
+  Check,
+  CircleAlert,
+  CircleCheck,
+  CircleDashed,
+  CircleX,
+  Clock,
+  GitMerge,
+  GitPullRequestClosed,
+  LoaderCircle,
+  Pin,
+  Square,
+} from "lucide-react";
+import { useId, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { Badge } from "../ui/Badge";
 import { cx } from "../ui/classes";
 import { cut } from "../ui/cut";
@@ -120,6 +132,39 @@ function TitleLine({
   );
 }
 
+type Summary = NonNullable<Session["pullRequest"]>;
+
+const pullRequestIcons = {
+  none: <CircleDashed className="text-muted" data-icon="none" />,
+  pending: <Clock className="text-working" data-icon="pending" />,
+  failed: <CircleX className="text-error" data-icon="failed" />,
+  passed: <CircleCheck className="text-done" data-icon="passed" />,
+  merged: <GitMerge className="text-done" data-icon="merged" />,
+  closed: <GitPullRequestClosed className="text-muted" data-icon="closed" />,
+};
+
+function pullRequestDescription({ number, state, checks, failed, pending }: Summary) {
+  const status = {
+    none: "no checks",
+    pending: `${pending} ${pending === 1 ? "check" : "checks"} pending`,
+    failed: `${failed} ${failed === 1 ? "check" : "checks"} failed`,
+    passed: "checks passed",
+  };
+  return `pull request ${number}, ${state}, ${status[checks]}`;
+}
+
+function PullRequestBadge({ summary }: { summary: Summary }) {
+  const { number, state, checks } = summary;
+  const icon = state === "merged" || state === "closed" ? state : checks;
+  return (
+    <Badge className="shrink-0">
+      <span aria-hidden className="flex items-center gap-1 [&_svg]:size-3">
+        {pullRequestIcons[icon]}#{number}
+      </span>
+    </Badge>
+  );
+}
+
 function DetailLine({ session, project }: { session: Session; project: string }) {
   return (
     <span className="flex min-w-0 items-center gap-2">
@@ -131,6 +176,7 @@ function DetailLine({ session, project }: { session: Session; project: string })
           <Revealed text={cut(session.agentName, agentNameBound)} />
         </span>
       </span>
+      {session.pullRequest ? <PullRequestBadge summary={session.pullRequest} /> : null}
       <StateDisplay session={session} />
     </span>
   );
@@ -162,6 +208,7 @@ export function SessionRow({
   onContextMenu,
   keys,
 }: SessionRowProps) {
+  const descriptionId = useId();
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     const plain = !event.ctrlKey && !event.altKey && !event.metaKey;
     if (!plain) return;
@@ -181,6 +228,7 @@ export function SessionRow({
       type="button"
       data-row-id={session.id}
       aria-label={rowName(session, project)}
+      aria-describedby={session.pullRequest ? descriptionId : undefined}
       aria-current={current ? "page" : undefined}
       tabIndex={tabbable ? 0 : -1}
       onClick={onOpen}
@@ -202,6 +250,11 @@ export function SessionRow({
         </span>
       </TitleLine>
       <DetailLine session={session} project={project} />
+      {session.pullRequest ? (
+        <span id={descriptionId} className="sr-only">
+          {pullRequestDescription(session.pullRequest)}
+        </span>
+      ) : null}
     </button>
   );
 }
