@@ -50,8 +50,8 @@ export function connectPage(connection: MachineServers | ServerConnection, machi
         plain(await connection.upload(...plain(args))),
       dropUpload: (...args: Parameters<MachineServers["dropUpload"]>) =>
         connection.dropUpload(...args),
-      retry: (machine: unknown) =>
-        "getState" in connection ? connection.retry(machine) : connection.retry(),
+      retry: (...args: Parameters<MachineServers["retry"]>) =>
+        "getState" in connection ? connection.retry(...args) : connection.retry(),
       onStateChange: (listener: (value: unknown) => void) => listen(stateListeners, listener),
       onEvent: (listener: (value: unknown) => void) => listen(eventListeners, listener),
     },

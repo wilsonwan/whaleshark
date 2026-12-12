@@ -228,14 +228,35 @@ describe("the chosen machine", () => {
     expect(sent()).toEqual(before);
   });
 
+  test("the current selection number cannot authorize another connected machine", async () => {
+    const t = setup({ entries: [machine(1)] });
+    await connected(t, "local");
+    await connected(t, id(1));
+    const reply = t.server.request(
+      "ping",
+      {},
+      undefined,
+      id(1),
+      2,
+      t.machines.list()[0]!.selection,
+    );
+    await settle();
+    expect(t.last(id(1)).requests()).toHaveLength(0);
+    expect(await reply).toMatchObject({ reason: "connection_lost" });
+  });
+
   test("choosing keeps both machines attached to the page", async () => {
     const t = setup({ entries: [machine(1)] });
     await connected(t, "local");
     await connected(t, id(1));
     t.last("local").send(directoryChanged);
     expect(t.pageEvents.map((event) => event.machine)).toEqual(["local"]);
+    const choices = vi.fn();
+    t.machines.onChange((list) => choices(list.find((row) => row.selection !== undefined)?.state));
     t.machines.choose(id(1));
-    expect(t.pageStates.at(-1)).toMatchObject({ state: "connected", machine: id(1) });
+    expect(choices).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ state: "connected", machine: id(1) }),
+    );
     t.last("local").send({
       ...directoryChanged,
       data: { ...directoryChanged.data, seq: 2, previous: 1 },
@@ -577,10 +598,78 @@ describe("connect, disconnect and Try again", () => {
   test("the server part retries a background machine without prompting", async () => {
     const t = setup({ entries: [machine(1)], chosen: "local" });
     t.last(id(1)).events.failed({ message: "", outcome: { state: "unavailable", message: "x" } });
-    t.server.retry(id(1));
+    t.server.retry(id(1), t.machines.list()[1]!.route);
+    t.machines.choose(id(1));
     await settle();
     expect(t.gate.refresh).toHaveBeenCalledOnce();
     expect(t.count(id(1))).toBe(2);
+    expect(t.attempts).toEqual(["background", "background"]);
+  });
+
+  test("a retry needs the route of its own machine and the chooser must still name it", async () => {
+    const t = setup({ entries: [machine(1)] });
+    t.last(id(1)).events.failed({ message: "", outcome: { state: "unavailable", message: "x" } });
+    const [local, row] = t.machines.list();
+    for (const route of [undefined, local!.route, String(row!.route)]) t.server.retry(id(1), route);
+    t.server.retry(id(1), row!.route, local!.selection);
+    await settle();
+    expect(t.gate.refresh).not.toHaveBeenCalled();
+    expect(t.attempts).toEqual(["background"]);
+  });
+
+  test.each(["away", "back", "before delivery"])(
+    "a chooser retry expires on a switch %s",
+    async (when) => {
+      const t = setup({ entries: [machine(1)], chosen: id(1) });
+      t.last(id(1)).events.failed({ message: "", outcome: { state: "unavailable", message: "x" } });
+      const row = t.machines.list()[1]!;
+      const retry = () => t.server.retry(row.id, row.route, row.selection);
+      if (when !== "before delivery") retry();
+      t.machines.choose("local");
+      if (when !== "away") t.machines.choose(row.id);
+      if (when === "before delivery") retry();
+      await settle();
+      expect(t.gate.refresh).toHaveBeenCalledTimes(when === "before delivery" ? 0 : 1);
+      expect(t.attempts).toEqual(["background"]);
+    },
+  );
+
+  test.each(["edited", "disconnected"])(
+    "a delayed retry cannot act on a route that was %s",
+    async (when) => {
+      const t = setup({ entries: [machine(1)], chosen: id(1) });
+      const fail = () =>
+        t
+          .last(id(1))
+          .events.failed({ message: "", outcome: { state: "unavailable", message: "x" } });
+      fail();
+      const row = t.machines.list()[1]!;
+      if (when === "edited")
+        expect(t.machines.save(machine(1, { host: "other.example.test" })).ok).toBe(true);
+      else {
+        t.machines.disconnect(row.id);
+        t.machines.connect(row.id);
+      }
+      fail();
+      t.server.retry(row.id, row.route, row.selection);
+      await settle();
+      expect(t.gate.refresh).not.toHaveBeenCalled();
+      expect(t.attempts).toEqual(["background", "person"]);
+      t.server.retry(row.id, t.machines.list()[1]!.route, row.selection);
+      await settle();
+      expect(t.attempts).toEqual(["background", "person", "background"]);
+    },
+  );
+
+  test("a new failed attempt during refresh supersedes the original retry", async () => {
+    const t = setup({ entries: [machine(1)] });
+    const fail = (message: string) =>
+      t.last(id(1)).events.failed({ message: "", outcome: { state: "unavailable", message } });
+    fail("first");
+    const pending = t.machines.retry(id(1));
+    t.registry.networkBack();
+    fail("second");
+    await pending;
     expect(t.attempts).toEqual(["background", "background"]);
   });
 
@@ -913,7 +1002,7 @@ describe("the page on every link", () => {
     await connected(t, "local");
     expect(t.server.getState(id(1))).toMatchObject({ state: "unavailable", machine: id(1) });
     for (const target of [id(1), id(2), undefined, null, ["local"], "LOCAL"]) {
-      t.server.retry(target);
+      t.server.retry(target, t.machines.list()[1]?.route);
       expect(await t.server.request("ping", {}, undefined, target, undefined)).toMatchObject({
         reason: "not_connected",
       });
@@ -966,7 +1055,7 @@ describe("the page on every link", () => {
     socket.send(directoryChanged);
     expect(t.pageEvents.map((e) => e.machine)).toEqual([target]);
     expect(t.server.getState(target)).toBeUndefined();
-    t.server.retry(target);
+    t.server.retry(target, t.machines.list()[1]?.route);
     expect(await t.server.request("ping", {}, undefined, target, 1)).toMatchObject({
       outcome: "failure",
     });

@@ -174,6 +174,28 @@ test("an idle wait stays with the original machine, resets on activity and reche
   expect(f.sent).toHaveBeenCalledTimes(4);
   expect(f.registry.machines.chosen()).toBe(entry.id);
 });
+test("only known idle activity starts the minute timer", async () => {
+  await f.watch();
+  f.changed(1, "working");
+  const timer = vi.spyOn(globalThis, "setTimeout");
+  try {
+    const update = f.update("idle");
+    await advance();
+    expect(timer).not.toHaveBeenCalledWith(expect.any(Function), 60000);
+    f.changed(3, "idle");
+    expect(f.local.directory.activity).toBe("unknown");
+    await advance(5000);
+    expect(timer).not.toHaveBeenCalledWith(expect.any(Function), 60000);
+    await f.reply(4);
+    expect(timer).toHaveBeenCalledWith(expect.any(Function), 60000);
+    await advance(60000);
+    await f.reply(4);
+    expect(await update).toMatchObject({ ok: true });
+  } finally {
+    timer.mockRestore();
+  }
+});
+
 test("a gap and a dropped connection each discard elapsed idle time", async () => {
   await f.watch();
   const update = f.update("idle");

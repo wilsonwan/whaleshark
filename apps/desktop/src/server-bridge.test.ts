@@ -99,6 +99,7 @@ describe("the server bridge", () => {
   });
   test("acts on every message from the window's own page", async () => {
     const { connection, send, own } = setup();
+    expect(send(serverChannels.install, own, "local")).toBeUndefined();
     expect(await send(serverChannels.install, own)).toEqual({ ok: true });
     expect(send(serverChannels.getState, own, "local")).toBe(connection.state);
     expect(connection.getState).toHaveBeenCalledWith("local");
@@ -134,8 +135,8 @@ describe("the server bridge", () => {
     expect(connection.upload).toHaveBeenCalledWith(params, bytes, 3, "local", 5, undefined);
     send(serverChannels.dropUpload, own, 3, "local", 5);
     expect(connection.dropUpload).toHaveBeenCalledWith(3, "local", 5);
-    send(serverChannels.retry, own, "local");
-    expect(connection.retry).toHaveBeenCalledExactlyOnceWith("local");
+    send(serverChannels.retry, own, "local", 5, 7);
+    expect(connection.retry).toHaveBeenCalledExactlyOnceWith("local", 5, 7);
     send(serverChannels.acknowledge, own, 3, "local", 5);
     expect(connection.acknowledge).toHaveBeenCalledWith(3, "local", 5);
   });

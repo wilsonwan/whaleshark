@@ -299,8 +299,8 @@ test("addresses reads and retries and acknowledges once after every delivery", (
   const remote = "abcdef012345";
   void server.getState!(remote);
   expect(ipcRenderer.invoke).toHaveBeenCalledWith(serverChannels.getState, remote);
-  server.retry!(remote);
-  expect(ipcRenderer.send).toHaveBeenCalledWith(serverChannels.retry, remote);
+  server.retry!(remote, 5, 7);
+  expect(ipcRenderer.send).toHaveBeenCalledWith(serverChannels.retry, remote, 5, 7);
   const forward = ipcRenderer.on.mock.calls.find(
     ([channel]) => channel === serverChannels.event,
   )![1];

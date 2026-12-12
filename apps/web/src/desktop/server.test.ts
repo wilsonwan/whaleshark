@@ -1,3 +1,6 @@
+import { setImmediate } from "node:timers/promises";
+import { createServerSource } from "../sessions/server-source";
+import { fakeMachines, localSummary, sshSummary } from "../test/machines";
 import { maxFileBytes } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { readDesktop } from "./desktop";
@@ -237,6 +240,7 @@ const local = {
   id: "local",
   kind: "local",
   name: "Here",
+  route: 10,
   active: true,
   state: { ...connected, connection: 1 },
 };
@@ -245,6 +249,7 @@ const remote = (id: string, connection: number) => ({
   kind: "ssh",
   host: "box",
   name: "Box",
+  route: connection + 10,
   active: true,
   state: { ...connected, machine: id, connection },
 });
@@ -416,6 +421,194 @@ describe("machines sharing one bridge", () => {
     expect(raw.onEvent).toHaveBeenCalledOnce();
   });
 
+  test("a chooser and a bound source both subscribe when the first list follows a push", async () => {
+    const initial = deferred();
+    const { raw, machines, server, pushState } = desktop(initial.promise);
+    raw.getState.mockResolvedValue(box.state);
+    raw.request.mockImplementation(async (method) => ({
+      outcome: "result",
+      machine: forge,
+      connection: 2,
+      result:
+        method === "directory.subscribe"
+          ? { epoch: "e", seq: 1, reset: true, entities: [] }
+          : { agents: [] },
+    }));
+    const bound = machines.server(forge);
+    const sources = [createServerSource(server), createServerSource(bound)];
+    const listener = vi.fn();
+    bound.onStateChange(listener);
+    try {
+      pushState(box.state);
+      const early = listener.mock.calls.length;
+      initial.resolve([{ ...box, selection: 1 }, local]);
+      await setImmediate();
+      for (const source of sources) expect(source.getConnection()).toMatchObject({ live: true });
+      expect(early).toBe(0);
+      expect(listener).toHaveBeenCalledExactlyOnceWith(box.state);
+      for (const method of ["directory.subscribe", "agents.list"])
+        expect(raw.request.mock.calls.filter(([name]) => name === method)).toHaveLength(2);
+    } finally {
+      for (const source of sources) source.close();
+    }
+  });
+
+  test.each(["before", "during"])(
+    "a push %s the initial read beats a stale answer",
+    async (when) => {
+      const initial = deferred();
+      const { raw, machines, server, pushState, pushEvent } = desktop(initial.promise);
+      const bound = machines.server(forge);
+      const latest = { ...box.state, connection: 5 };
+      const event = vi.fn();
+      bound.onEvent(event);
+      raw.getState.mockResolvedValue(box.state);
+      if (when === "before") pushState(latest);
+      const reads = [bound.getState(), server.getState()];
+      if (when === "during") pushState(latest);
+      initial.resolve([{ ...box, selection: 1 }, local]);
+      expect(await Promise.all(reads)).toEqual([latest, latest]);
+      pushEvent(changed(forge, 2));
+      pushEvent(changed(forge, 5));
+      expect(event).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ connection: 5 }));
+    },
+  );
+
+  test("unsubscribing one state listener leaves the other in place", () => {
+    const { choose, machines, pushState } = desktop();
+    choose(forge, 1);
+    const bound = machines.server(forge);
+    const first = vi.fn();
+    const second = vi.fn();
+    const stop = bound.onStateChange(first);
+    bound.onStateChange(second);
+    pushState(box.state);
+    stop();
+    pushState({ ...box.state, connection: 5 });
+    expect(first).toHaveBeenCalledExactlyOnceWith(box.state);
+    expect(second).toHaveBeenCalledTimes(2);
+    expect(second).toHaveBeenLastCalledWith({ ...box.state, connection: 5 });
+  });
+
+  test("a malformed reply id is invalid only for the caller", async () => {
+    const { choose, raw, server, machines } = desktop();
+    choose(forge, 1);
+    raw.request
+      .mockResolvedValueOnce({ ...ping, machine: 3, connection: 2 })
+      .mockResolvedValueOnce({ ...ping, machine: "local" });
+    expect(await server.request("ping", {})).toEqual({ outcome: "failure", reason: "invalid" });
+    expect(await machines.server("local").request("ping", {})).toEqual(ping);
+  });
+
+  test("a matching reply arriving after the connection ended or changed is lost", async () => {
+    const { choose, raw, server, pushState } = desktop();
+    choose(forge, 1);
+    raw.request.mockResolvedValue({ ...ping, machine: forge, connection: 2 });
+    const disconnected = server.request("ping", {});
+    pushState({ machine: forge, state: "connecting", socket });
+    expect(await disconnected).toEqual(lost);
+    pushState(box.state);
+    const replaced = server.request("ping", {});
+    pushState({ ...box.state, connection: 3 });
+    expect(await replaced).toEqual(lost);
+  });
+
+  test.each(["state", "event"])(
+    "removal during %s delivery stops remaining callbacks",
+    (kind) => {
+      const { choose, machines, update, pushEvent, pushState } = desktop();
+      choose("local", 1);
+      const bound = machines.server(forge);
+      const listener = vi.fn();
+      const remove = () => update([{ ...local, selection: 1 }]);
+      if (kind === "state") {
+        bound.onStateChange((state) => {
+          if (state.state === "connected") remove();
+        });
+        bound.onStateChange(listener);
+        pushState(box.state);
+        expect(listener).toHaveBeenCalledExactlyOnceWith({ ...unreadableState, machine: forge });
+      } else {
+        bound.onEvent(remove);
+        bound.onEvent(listener);
+        pushEvent(changed(forge, 2));
+        expect(listener).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  test("before the list only local and 32 valid saved ids can retain listeners", () => {
+    const { machines, update } = desktop();
+    const invalid = vi.fn();
+    machines.server("ABCDEFGHIJKL").onStateChange(invalid);
+    const saved = vi.fn();
+    for (let i = 0; i < 32; i++)
+      machines.server(i.toString(16).padStart(12, "0")).onStateChange(saved);
+    const overflow = vi.fn();
+    machines.server(forge).onStateChange(overflow);
+    update([local]);
+    expect(invalid).not.toHaveBeenCalled();
+    expect(saved).toHaveBeenCalledTimes(32);
+    expect(overflow).not.toHaveBeenCalled();
+  });
+
+  test("without local the list still stops at 32 saved machines", async () => {
+    const rows = Array.from({ length: 33 }, (_, i) =>
+      remote(i.toString(16).padStart(12, "0"), i + 1),
+    );
+    expect(await desktop(Promise.resolve(rows)).machines.list()).toEqual(rows.slice(0, 32));
+  });
+
+  test("only the chooser carries its selection on a retry, even while offline", () => {
+    const { update, server, machines, raw } = desktop();
+    update([
+      local,
+      { ...box, selection: 4, state: { state: "connecting", machine: forge, socket } },
+    ]);
+    server.retry();
+    machines.server(forge).retry();
+    expect(raw.retry.mock.calls).toEqual([
+      [forge, 12, 4],
+      [forge, 12, undefined],
+    ]);
+  });
+
+  test("a missing or malformed route cannot authorize a retry", () => {
+    const { update, server, raw } = desktop();
+    for (const route of [undefined, "1", 0, 1.5, 2 ** 53]) {
+      update([{ ...box, selection: 1, route }]);
+      server.retry();
+    }
+    expect(raw.retry).not.toHaveBeenCalled();
+    update([{ ...box, selection: 1, route: Number.MAX_SAFE_INTEGER }]);
+    server.retry();
+    expect(raw.retry).toHaveBeenCalledExactlyOnceWith(forge, Number.MAX_SAFE_INTEGER, 1);
+  });
+
+  test("fake machine parts follow their own state and retire on removal", async () => {
+    const row = sshSummary(forge, "Forge");
+    const fake = fakeMachines([localSummary(), row]);
+    const { part } = fake;
+    const bound = part.server(forge);
+    expect(part.server(forge)).toBe(bound);
+    expect(await part.server(anvil).getState()).toEqual({ ...unreadableState, machine: anvil });
+    const states = vi.fn();
+    bound.onStateChange(states);
+    fake.set([
+      localSummary(),
+      sshSummary(forge, "Forge", { ...localSummary().state, machine: forge }),
+    ]);
+    expect(await bound.getState()).toMatchObject({ state: "connected", machine: forge });
+    const pending = bound.request("ping", {});
+    fake.set([localSummary()]);
+    expect(await pending).toEqual(lost);
+    expect(await bound.request("ping", {})).toEqual(offline);
+    expect(await bound.getState()).toEqual({ ...unreadableState, machine: forge });
+    fake.set([localSummary(), row]);
+    expect(part.server(forge)).not.toBe(bound);
+    expect(states).toHaveBeenCalledTimes(2);
+  });
+
   test("a pushed state wins even before the first list arrives", async () => {
     const initial = deferred();
     const { server, raw, pushState } = desktop(initial.promise);
@@ -546,7 +739,7 @@ describe("machines sharing one bridge", () => {
     expect(raw.request).not.toHaveBeenCalled();
     update([{ ...local, selection: 1 }, box]);
     bound.retry();
-    expect(raw.retry).toHaveBeenCalledExactlyOnceWith(forge);
+    expect(raw.retry).toHaveBeenCalledExactlyOnceWith(forge, 12, undefined);
     const listener = vi.fn();
     bound.onEvent(listener);
     const pending = bound.request("ping", {});
@@ -569,7 +762,7 @@ describe("machines sharing one bridge", () => {
     expect(await machines.list()).toEqual(list.slice(0, 33));
     server.retry();
     for (const row of rows) machines.server(row.id).retry();
-    expect(raw.retry.mock.calls.flat()).toEqual(list.slice(0, 33).map((row) => row.id));
+    expect(raw.retry.mock.calls.map(([id]) => id)).toEqual(list.slice(0, 33).map((row) => row.id));
     expect(await machines.server(rows[32]!.id).request("ping", {})).toEqual(offline);
     rows[31]!.name += "a";
     expect(await machines.list()).toHaveLength(32);
@@ -631,6 +824,7 @@ describe("uploading through the preload", () => {
     raw.upload.mockResolvedValue(answer);
     const first = server.upload(params, bytes, cancelled.signal);
     const second = server.upload(params, bytes, switched.signal);
+    expect(raw.upload.mock.calls.map((call) => call[2])).toEqual([1, 2]);
     cancelled.abort();
     expect(raw.dropUpload.mock.calls).toEqual([[1, forge, 2]]);
     expect(await first).toEqual(lost);

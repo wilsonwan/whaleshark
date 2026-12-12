@@ -1,5 +1,5 @@
 import { vi } from "vite-plus/test";
-import type { ServerState } from "../desktop/server";
+import { unavailableServer, unreadableState, type ServerState } from "../desktop/server";
 import type {
   DesktopMachines,
   MachineEntryInput,
@@ -67,9 +67,18 @@ export function fakeMachines(
     describe: vi.fn(async (_id: string) => view),
     storeProblem: vi.fn(async () => options.storeProblem ?? null),
   };
+  const servers = new Map<string, ReturnType<typeof fakeServer>>();
   const part: DesktopMachines = {
     ...mocks,
-    server: (id) => fakeServer(list.find((machine) => machine.id === id)?.state).server,
+    server(id) {
+      const existing = servers.get(id);
+      if (existing) return existing.server;
+      const row = list.find((machine) => machine.id === id);
+      if (!row) return unavailableServer(id);
+      const fake = fakeServer(row.state);
+      servers.set(id, fake);
+      return fake.server;
+    },
     list: async () => list,
     onChange: (listener) => {
       listeners.add(listener);
@@ -83,6 +92,17 @@ export function fakeMachines(
     mocks,
     set(next: MachineSummary[]) {
       list = next;
+      for (const [id, fake] of servers) {
+        const row = next.find((machine) => machine.id === id);
+        if (row) fake.setState(row.state);
+        else {
+          servers.delete(id);
+          Object.assign(fake.server, unavailableServer(id));
+          fake.setState({ ...unreadableState, machine: id });
+          for (const request of fake.requests.splice(0))
+            request.resolve({ outcome: "failure", reason: "connection_lost" });
+        }
+      }
       for (const listener of listeners) listener(next);
     },
   };

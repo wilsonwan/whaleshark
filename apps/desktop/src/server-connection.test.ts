@@ -535,6 +535,22 @@ describe("a slow page", () => {
     };
   }
 
+  test("late events from a failed carrier cannot reach its replacement", async () => {
+    const { connection, last, events } = setup();
+    const old = last();
+    old.hello();
+    await settle();
+    old.events.failed({ message: "gone", code: "ENOENT" });
+    connection.retry();
+    last().hello();
+    await settle();
+    old.send(changed(0, "old"));
+    last().send(changed(0, "new"));
+    expect(events).toEqual([
+      { machine: "local", connection: 2, name: "directory.changed", data: changed(0, "new").data },
+    ]);
+  });
+
   test("events reach the page with their connection number", async () => {
     const { last, events } = setup();
     last().hello();

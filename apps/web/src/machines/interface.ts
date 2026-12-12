@@ -13,6 +13,7 @@ export interface MachineSummary {
   kind: "local" | "ssh";
   /** False after Disconnect, when the app keeps no link. */
   active: boolean;
+  route?: number;
   selection?: number;
   state: ServerState;
   activity?: "idle" | "busy" | "unknown";
@@ -110,6 +111,8 @@ function readSummary(value: unknown): MachineSummary | undefined {
   const checked = record(summary.state)?.machine === id ? readState(summary.state) : undefined;
   const state = checked ?? { ...unreadableState, machine: id };
   const read: MachineSummary = { id, name, kind, active, state };
+  if (typeof summary.route === "number" && Number.isSafeInteger(summary.route) && summary.route > 0)
+    read.route = summary.route;
   if (
     typeof summary.selection === "number" &&
     Number.isSafeInteger(summary.selection) &&

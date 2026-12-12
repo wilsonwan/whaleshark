@@ -353,6 +353,8 @@ function channels() {
 interface Link {
   id: string;
   active: boolean;
+  route?: number;
+  pushed?: boolean;
   state?: ServerState;
   changes: ReturnType<typeof channels>;
   nextUpload: number;
@@ -422,6 +424,7 @@ export function readServers(
 
   function update(list: MachineSummary[]) {
     const ids = new Set(list.map(({ id }) => id));
+    const first = !listed;
     listed = true;
     for (const [id, link] of links) {
       if (ids.has(id)) continue;
@@ -435,7 +438,9 @@ export function readServers(
     for (const summary of list) {
       const link = linkFor(summary.id);
       link.active = summary.active;
+      link.route = summary.route;
       link.state ??= summary.state;
+      if (first && link.pushed) link.changes.states.send(link.state);
     }
     const selected = list.find((summary) => summary.selection !== undefined);
     const next = selected && links.get(selected.id);
@@ -465,6 +470,8 @@ export function readServers(
     const checked = readState(value);
     const state = checked?.machine === id ? checked : { ...unreadableState, machine: id };
     link.state = state;
+    link.pushed = true;
+    if (machines && !listed) return;
     link.changes.states.send(state);
     if (link === current) chosen.states.send(state);
   });
@@ -508,6 +515,7 @@ export function readServers(
         return lost;
       const machine = machineOfMessage(reply);
       if (!record(reply) || (machine === undefined && !machines)) return invalidOutcome;
+      if (machine !== undefined && !validMachine(machine)) return invalidOutcome;
       if (machine !== link.id) return lost;
       const number = record(reply)?.connection;
       if (isCount(number) && number !== connection) return lost;
@@ -521,6 +529,7 @@ export function readServers(
         const link = fixed ?? current;
         if (!link || links.get(link.id) !== link)
           return { ...unreadableState, machine: link?.id ?? "" };
+        if (link.pushed && link.state) return link.state;
         const choice = selection;
         const before = link.state;
         let value: unknown;
@@ -568,7 +577,10 @@ export function readServers(
       },
       retry() {
         const link = fixed ?? current;
-        if (link?.active) raw.retry!(link.id);
+        if (!link?.active) return;
+        if (!machines) raw.retry!(link.id);
+        else if (link.route !== undefined)
+          raw.retry!(link.id, link.route, fixed ? undefined : selection);
       },
       onStateChange: changes.states.add,
       onEvent: changes.events.add,

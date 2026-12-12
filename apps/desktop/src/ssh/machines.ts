@@ -12,6 +12,7 @@ export interface MachineSummary {
   kind: "local" | "ssh";
   /** False after Disconnect, when the app keeps no link. */
   active: boolean;
+  route: number;
   selection?: number;
   state: ConnectionState;
   activity?: "idle" | "busy" | "unknown";
@@ -60,6 +61,7 @@ export interface RegistryOptions {
 }
 
 interface Link {
+  routeNumber: number;
   route: AbortController;
   signIn: AbortController;
   id: string;
@@ -81,6 +83,7 @@ export class MachineRegistry {
   #closed = false;
   #pageNumber = 0;
   #selection = 1;
+  #nextRoute = 1;
 
   constructor(options: RegistryOptions) {
     this.#options = options;
@@ -91,11 +94,12 @@ export class MachineRegistry {
     this.#current = this.#links.get(read.data.chosen ?? "") ?? this.#current;
   }
 
-  #addLink(link: Omit<Link, "off" | "route" | "signIn">): Link {
+  #addLink(link: Omit<Link, "off" | "route" | "routeNumber" | "signIn">): Link {
     const offState = link.connection.onStateChange(() => this.#changed());
     const offActivity = link.connection.directory.onChange(() => this.#changed());
     const full: Link = {
       ...link,
+      routeNumber: this.#nextRoute++,
       route: new AbortController(),
       signIn: new AbortController(),
       off: () => {
@@ -200,6 +204,7 @@ export class MachineRegistry {
         name: entry?.name ?? localName,
         kind: entry ? "ssh" : "local",
         active: link.active,
+        route: link.routeNumber,
         state: link.connection.pageState,
       };
       if (link === this.#current) summary.selection = this.#selection;
@@ -234,6 +239,7 @@ export class MachineRegistry {
       const before = editing.entry;
       editing.entry = entry;
       if (!sameRoute(before, entry)) {
+        editing.routeNumber = this.#nextRoute++;
         editing.route.abort();
         editing.route = new AbortController();
         editing.connection.restart(endpointOf(entry), "person");
@@ -272,21 +278,37 @@ export class MachineRegistry {
     const link = this.#link(id);
     if (!link?.entry || !link.active) return;
     link.active = false;
+    link.routeNumber = this.#nextRoute++;
     link.signIn.abort();
     link.signIn = new AbortController();
     link.connection.stop();
     this.#changed();
   }
 
-  async retry(id: unknown, kind: AttemptKind = "person"): Promise<void> {
+  #matchesChoice(link: Link, selection: unknown) {
+    return selection === undefined || (link === this.#current && selection === this.#selection);
+  }
+
+  async retry(
+    id: unknown,
+    kind: AttemptKind = "person",
+    origin?: { route: unknown; selection: unknown },
+  ): Promise<void> {
     const link = this.#link(id);
     if (!link) return;
+    const current = () =>
+      !origin ||
+      (link.active &&
+        link.routeNumber === origin.route &&
+        this.#matchesChoice(link, origin.selection));
+    if (!current()) return;
     if (!link.active) return this.#activate(link, kind);
     if (link.connection.attempting) return;
     const page = this.#pageNumber;
     const state = link.connection.state;
     if (link.entry) await this.#options.gate.refresh();
-    if (page === this.#pageNumber && state === link.connection.state) link.connection.retry(kind);
+    if (page === this.#pageNumber && state === link.connection.state && current())
+      link.connection.retry(kind);
   }
 
   choose(id: unknown): void {
@@ -321,8 +343,7 @@ export class MachineRegistry {
   #connected(machine: unknown, number: unknown, selection?: unknown) {
     const link = this.#link(machine);
     if (!link?.active || this.#closed || typeof number !== "number") return;
-    if (selection !== undefined && (link !== this.#current || selection !== this.#selection))
-      return;
+    if (!this.#matchesChoice(link, selection)) return;
     const state = link.connection.pageState;
     if (state.state === "connected" && state.connection === number) return link.connection;
   }
@@ -386,8 +407,8 @@ export class MachineRegistry {
         ),
       dropUpload: (id: unknown, machine: unknown, number: unknown) =>
         this.#connected(machine, number)?.dropUpload(id, machine),
-      retry: (machine: unknown) => {
-        if (this.#link(machine)?.active) void this.retry(machine, "background");
+      retry: (machine: unknown, route: unknown, selection?: unknown) => {
+        void this.retry(machine, "background", { route, selection });
       },
       acknowledge: (count: unknown, machine: unknown, number: unknown) =>
         this.#connected(machine, number)?.acknowledge(count),
