@@ -6,7 +6,6 @@ import {
   CodexEndedError,
   CodexRpc,
   CodexSilentError,
-  maxCodexLine,
   maxErrorLength,
   maxPendingRequests,
   maxUnreadBytes,
@@ -85,8 +84,8 @@ describe("the lines Codex writes", () => {
 
   test("a line of exactly 16 MiB is read", () => {
     const { rpc, notifications, drops, raw } = setup();
-    const line = lineOfLength(maxCodexLine);
-    expect(line).toHaveLength(maxCodexLine);
+    const line = lineOfLength(16_777_216);
+    expect(Buffer.byteLength(line)).toBe(16_777_216);
     rpc.push(`${line}\n`);
     expect(notifications.map(([method]) => method)).toEqual(["big"]);
     expect(drops).toEqual([]);
@@ -95,11 +94,38 @@ describe("the lines Codex writes", () => {
 
   test("a line of 16 MiB and one more character is skipped and dropped once, with a note in the raw log", () => {
     const { rpc, notifications, drops, raw } = setup();
-    rpc.push(`${lineOfLength(maxCodexLine + 1)}\n{"method":"after"}\n`);
+    rpc.push(`${lineOfLength(16_777_217)}\n{"method":"after"}\n`);
     expect(notifications).toEqual([["after", undefined]]);
     expect(drops).toEqual(["a line from Codex over 16 MiB"]);
     expect(raw).toEqual(["(a line over 16 MiB was left out)", '{"method":"after"}']);
   });
+
+  test.each([
+    ["two bytes", "é"],
+    ["three bytes", "鯨"],
+    ["four bytes", "🐋"],
+  ])(
+    "a line of characters of %s is measured in bytes: 16 MiB is read, one more byte is skipped",
+    (_name, character) => {
+      const frame = '{"method":"big","params":""}';
+      const fill = (bytes: number) => {
+        const size = Buffer.byteLength(character);
+        const left = bytes - frame.length;
+        const text = character.repeat(Math.floor(left / size)) + "p".repeat(left % size);
+        return `${frame.slice(0, -2)}${text}"}`;
+      };
+      const { rpc, notifications, drops, raw } = setup();
+      expect(Buffer.byteLength(fill(16_777_216))).toBe(16_777_216);
+      rpc.push(`${fill(16_777_216)}\n`);
+      expect(notifications.map(([method]) => method)).toEqual(["big"]);
+      expect(drops).toEqual([]);
+      raw.length = 0;
+      rpc.push(`${fill(16_777_217)}\n{"method":"after"}\n`);
+      expect(notifications.map(([method]) => method)).toEqual(["big", "after"]);
+      expect(drops).toEqual(["a line from Codex over 16 MiB"]);
+      expect(raw).toEqual(["(a line over 16 MiB was left out)", '{"method":"after"}']);
+    },
+  );
 
   test("a line of 17 MiB that arrives in pieces is skipped to its line feed, and the lines after it are read", () => {
     const { rpc, notifications, drops, raw } = setup();
@@ -451,7 +477,7 @@ describe("the end of Codex's output", () => {
 
   test("a long line that did not end is dropped once, and not read at the end", () => {
     const { rpc, notifications, drops } = setup();
-    rpc.push(lineOfLength(maxCodexLine + 5));
+    rpc.push(lineOfLength(16_777_221));
     rpc.end();
     expect(notifications).toEqual([]);
     expect(drops).toEqual(["a line from Codex over 16 MiB"]);

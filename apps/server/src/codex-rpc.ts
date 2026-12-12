@@ -2,7 +2,7 @@ import { LineSplitter } from "./agent-process.ts";
 import { cutString } from "./item-size.ts";
 import type { SessionClock } from "./timeline.ts";
 
-/** In UTF-16 code units. */
+/** In bytes of UTF-8. */
 export const maxCodexLine = 16 * 1024 * 1024;
 
 export const maxPendingRequests = 16;
@@ -61,6 +61,7 @@ export class CodexRpc {
         options.rawLog("(a line over 16 MiB was left out)");
         options.drop("a line from Codex over 16 MiB");
       },
+      (piece) => Buffer.byteLength(piece),
     );
   }
 
