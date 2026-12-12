@@ -207,6 +207,7 @@ dependencies {
     implementation(libs.zxing.core)
 
     testImplementation(platform(libs.compose.bom))
+    testImplementation(testFixtures(project(":sessions")))
     testImplementation(libs.compose.ui.test.junit4)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
@@ -216,6 +217,7 @@ dependencies {
 
 tasks.withType<Test>().configureEach {
     inputs.files(robolectricAndroidAll)
+    inputs.file(rootProject.file("../../packages/protocol/README.md"))
     systemProperty("robolectric.offline", "true")
     jvmArgumentProviders.add(
         CommandLineArgumentProvider {

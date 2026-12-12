@@ -5,10 +5,12 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.retain.RetainedEffect
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,6 +84,7 @@ internal fun ShellScreen(shell: Shell) {
     val machines by shell.machines.collectAsState()
     val message by shell.message.collectAsState()
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    var session by rememberSaveable { mutableStateOf<String?>(null) }
     var over by rememberSaveable { mutableStateOf<String?>(null) }
     val permission =
         rememberLauncherForActivityResult(RequestPermission()) { granted ->
@@ -97,6 +100,7 @@ internal fun ShellScreen(shell: Shell) {
     }
     val open: (MachineEntry) -> Unit = {
         selected = it.id
+        session = null
         over = null
     }
     val addState by shell.addState.collectAsState()
@@ -107,17 +111,44 @@ internal fun ShellScreen(shell: Shell) {
             connect(saved.entry)
         }
     }
-    val back: () -> Unit = { if (over != null) over = null else selected = null }
+    val back: () -> Unit = {
+        when {
+            over != null -> over = null
+            session != null -> session = null
+            else -> selected = null
+        }
+    }
     val all = machines
     Surface(Modifier.fillMaxSize()) {
         if (all != null)
             BoxWithConstraints(Modifier.fillMaxSize()) {
-                val wide = maxWidth >= 600.dp
-                val machine = all.find { it.entry.id == selected }
+                val wide by rememberUpdatedState(maxWidth >= 600.dp)
+                val machine by rememberUpdatedState(all.find { it.entry.id == selected })
+                val sessions = machine?.sessions
+                val opened = if (machine != null) session else null
+                if (sessions != null && opened != null) {
+                    RetainedEffect(sessions, opened) {
+                        sessions.selected.value = opened
+                        onRetire { sessions.selected.compareAndSet(opened, null) }
+                    }
+                }
+                val listState = key(selected) { rememberLazyListState() }
                 val stack =
-                    listOfNotNull("machines", machine?.entry?.id?.let { "machine/$it" }, over)
+                    listOfNotNull(
+                        "machines",
+                        machine?.entry?.id?.let { "machine/$it" },
+                        opened?.let { "session/$it" },
+                        over,
+                    )
                 val list: @Composable () -> Unit = {
-                    MachinesList(all, selected, open, connect, { over = "add" }, { over = "key" })
+                    MachinesList(
+                        machines.orEmpty(),
+                        selected,
+                        open,
+                        connect,
+                        { over = "add" },
+                        { over = "key" },
+                    )
                 }
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                     message?.let { text ->
@@ -132,42 +163,53 @@ internal fun ShellScreen(shell: Shell) {
                     NavDisplay(backStack = stack, onBack = back, modifier = Modifier.weight(1f)) {
                         route ->
                         NavEntry(route) {
+                            val current = machine
                             when (route) {
                                 "machines" -> list()
                                 "key" -> PhoneKeyScreen(shell.keys, back)
                                 "add",
                                 "settings" -> {
-                                    val old = if (route == "settings") machine?.entry else null
+                                    val old = if (route == "settings") current?.entry else null
                                     if (route == "add" || old != null)
                                         MachineForm(
                                             shell,
-                                            all.map { it.entry },
+                                            machines.orEmpty().map { it.entry },
                                             old,
                                             back,
                                             open,
                                             onEdited = { removed ->
                                                 over = null
-                                                if (removed) selected = null
+                                                if (removed) {
+                                                    selected = null
+                                                    session = null
+                                                }
                                             },
                                         )
                                 }
                                 else ->
-                                    all.find { "machine/${it.entry.id}" == route }
-                                        ?.let { item ->
-                                            Row(Modifier.fillMaxSize()) {
-                                                if (wide) {
-                                                    Box(Modifier.weight(0.42f)) { list() }
-                                                    VerticalDivider()
-                                                }
-                                                Box(Modifier.weight(0.58f)) {
-                                                    MachinePane(
-                                                        item,
-                                                        back,
-                                                        { connect(item.entry) },
-                                                        { over = "settings" },
-                                                    )
+                                    if (current != null)
+                                        key(current.sessions) {
+                                            val id =
+                                                if (route.startsWith("session/"))
+                                                    route.removePrefix("session/")
+                                                else null
+                                            val sessionsList: @Composable () -> Unit = {
+                                                MachinePane(
+                                                    current,
+                                                    if (id == null) back else null,
+                                                    { connect(current.entry) },
+                                                    { over = "settings" },
+                                                    listState,
+                                                    id,
+                                                ) {
+                                                    session = it
                                                 }
                                             }
+                                            if (id == null) Panes(wide, list, sessionsList)
+                                            else
+                                                Panes(wide, sessionsList) {
+                                                    ConversationPane(current, id, back)
+                                                }
                                         }
                             }
                         }
@@ -175,5 +217,16 @@ internal fun ShellScreen(shell: Shell) {
                 }
             }
         PromptDialogs(shell.prompts)
+    }
+}
+
+@Composable
+private fun Panes(wide: Boolean, list: @Composable () -> Unit, detail: @Composable () -> Unit) {
+    Row(Modifier.fillMaxSize()) {
+        if (wide) {
+            Box(Modifier.weight(0.42f)) { list() }
+            VerticalDivider()
+        }
+        Box(Modifier.weight(0.58f)) { detail() }
     }
 }

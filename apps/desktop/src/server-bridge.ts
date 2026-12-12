@@ -30,9 +30,11 @@ export function installServerBridge(
   ipc: ServerIpc,
   window: BridgedWindow,
   connection: ChosenServer,
+  install?: () => Promise<unknown>,
 ): void {
   const own = (event: Pick<IpcMainEvent, "sender" | "senderFrame">) =>
     !window.isDestroyed() && fromOwnPage(window, event);
+  ipc.handle(serverChannels.install, (event) => (own(event) ? install?.() : undefined));
   ipc.handle(serverChannels.getState, (event) => (own(event) ? connection.state : undefined));
   ipc.handle(serverChannels.request, (event, method, params, options, machine) =>
     own(event) ? connection.request(method, params, options, machine) : undefined,
