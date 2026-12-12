@@ -244,6 +244,10 @@ export function forgeCommentText(value: string) {
     if (!end.endsWith(forgeCommentFooter)) return text;
     const before = end.slice(0, -forgeCommentFooter.length);
     if (!before) return "";
+    if (before.endsWith("\n\n")) {
+      text = before.slice(0, -2);
+      continue;
+    }
     if (!/[\r\n]$/.test(before)) return text;
     text = before.slice(0, before.endsWith("\r\n") ? -2 : -1);
     let line = text.length;

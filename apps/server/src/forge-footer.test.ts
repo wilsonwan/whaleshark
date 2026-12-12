@@ -21,6 +21,12 @@ import { root, useSessionServers } from "./test-session-server.ts";
 
 useSessionServers();
 
+test("the two LF separator preserves a final bare carriage return", () => {
+  const marked = withFooter("hello\r");
+  expect(marked).toBe("hello\r\n\n" + footer);
+  expect(withFooter(marked)).toBe(marked);
+});
+
 test("normalise only a whole final footer line and its separator", () => {
   expect(footer).toBe("<sub>Sent from Whaleshark</sub>");
   expect(withFooter("")).toBe(footer);

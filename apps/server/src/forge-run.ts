@@ -44,19 +44,23 @@ export type Mutation = {
   invalidate: () => void;
 };
 
+const issueReplies = [
+  "issueTarget",
+  "commentTarget",
+  "createIssue",
+  "editIssue",
+  "setIssueState",
+  "setLabels",
+  "setAssignees",
+  "setMilestone",
+  "addSubIssue",
+  "removeSubIssue",
+] as const;
+
 type Operation =
-  | "issueTarget"
-  | "commentTarget"
+  | (typeof issueReplies)[number]
   | "issueLabels"
-  | "createIssue"
-  | "editIssue"
-  | "setIssueState"
   | "addComment"
-  | "setLabels"
-  | "setAssignees"
-  | "setMilestone"
-  | "addSubIssue"
-  | "removeSubIssue"
   | "rerunRun"
   | "cancelRun"
   | (typeof browserReads)[number]
@@ -458,7 +462,7 @@ class RateLimit extends MethodError {
 
 function exactId(key: string, value: unknown, context?: { source?: string }) {
   if (
-    (key === "id" || key === "run_id") &&
+    (key === "id" || key === "run_id" || key === "number") &&
     typeof value === "number" &&
     context?.source !== String(value)
   )
@@ -486,9 +490,7 @@ function response(stdout: Buffer, operation: Operation) {
       decodeLine(stdout) ?? "",
       operation === "readRun" ||
         operation === "listRuns" ||
-        operation === "issueTarget" ||
-        operation === "commentTarget" ||
-        operation === "createIssue"
+        issueReplies.some((reply) => reply === operation)
         ? exactId
         : undefined,
     );
@@ -531,6 +533,15 @@ function missingMessage(operation: Operation, mutation?: Mutation) {
   return "GitHub has no such pull request, or this sign-in cannot see it.";
 }
 
+function refusedMutation(detail: unknown) {
+  const item = record(detail);
+  const path = item?.path;
+  if (path !== undefined && !(Array.isArray(path) && path.length === 1 && path[0] === "addComment"))
+    return false;
+  const code = item?.type ?? record(item?.extensions)?.code;
+  return code === "FORBIDDEN" || code === "NOT_FOUND" || code === "RATE_LIMITED";
+}
+
 function apiReply(
   { code, stdout, stderr }: Output,
   folders: string[],
@@ -568,15 +579,15 @@ function apiReply(
       throw new MethodError(errorCode.forgeFailed, "GitHub gave an answer the server cannot read.");
     return json;
   }
+  const details: unknown[] = Array.isArray(errors) ? errors : [];
+  const graphRefusal =
+    graphError && http === "200" && details.length > 0 && details.every(refusedMutation);
   if (
     !(graphError && data?.data != null) &&
-    (code === 4 ||
-      (http?.startsWith("4") && http !== "408") ||
-      (graphError && Array.isArray(errors)))
+    (code === 4 || (http?.startsWith("4") && http !== "408") || graphRefusal)
   )
     refusedChange();
   if (code === 4 || http === "401") throw new MethodError(errorCode.forgeSignedOut, signedOut);
-  const details: unknown[] = Array.isArray(errors) ? errors : [];
   const first = record(details[0])?.message ?? details[0];
   const message =
     typeof first === "string" ? first : typeof data?.message === "string" ? data.message : "";

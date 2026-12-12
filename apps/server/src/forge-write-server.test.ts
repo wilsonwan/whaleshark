@@ -238,13 +238,19 @@ test("reject invalid fields, changed destinations and stale edits before mutatio
     message:
       "This issue changed on GitHub since you opened it. Load it again, then make your change.",
   });
+
+  gh.answer({ status: 401 });
+  expect((await refusal(edit())).code).toBe("forge_signed_out");
+  expect(changes(gh)).toEqual([]);
+});
+
+test("a changed login stops before reading the issue", async () => {
+  const { client, gh, params } = await setup();
   expect(
     (await refusal(client.call("forge.setLabels", { ...params, login: "someone", labels: [] })))
       .code,
   ).toBe("forge_conflict");
-  gh.answer({ status: 401 });
-  expect((await refusal(edit())).code).toBe("forge_signed_out");
-  expect(changes(gh)).toEqual([]);
+  expect(gh.api().map((call) => call.args[1])).toEqual(["user"]);
 });
 
 test("a second step rechecks the sign-in and never hides the first outcome", async () => {

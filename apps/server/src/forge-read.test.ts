@@ -104,6 +104,31 @@ function fixture() {
   return { db, forge, forges, env, cache, read: forgeReads(forges, db), listRuns, listIssues };
 }
 
+test.each([
+  { field: "owner", owner: "other", name: "local" },
+  { field: "name", owner: "bay", name: "other" },
+  { field: "provider", owner: "bay", name: "local" },
+])("a changed $field stops before the sign-in read", async ({ field, owner, name }) => {
+  const { db, forge, forges } = fixture();
+  const account = vi.spyOn(forge, "account");
+  const repository = { forge: forge.id, owner, name };
+  if (field === "provider") Object.assign(forge, { id: "other" });
+  try {
+    await expect(
+      forgeWrites(forges)["forge.addComment"]({
+        target,
+        repository,
+        login: "river",
+        number: 41,
+        body: "hello",
+      }),
+    ).rejects.toMatchObject({ code: "forge_conflict" });
+    expect(account).not.toHaveBeenCalled();
+  } finally {
+    db.close();
+  }
+});
+
 test("each write reaches the selected forge once on the request used to check the sign-in", async () => {
   const { db, forge, forges, cache } = fixture();
   const write = forgeWrites(forges);

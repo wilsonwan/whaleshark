@@ -216,6 +216,138 @@ test("forty digits stay exact, including on the sole result read", async () => {
   expect(gh.api().map((c) => c.args[1])).toEqual([path + "/rerun", path]);
 });
 
+const bodyFailure = {
+  data: null,
+  errors: [
+    {
+      type: "INTERNAL",
+      message: "Resolution failed",
+      path: ["addComment", "commentEdge", "node", "body"],
+    },
+  ],
+};
+
+test.each([
+  { status: 200, json: bodyFailure },
+  { status: 500, json: bodyFailure },
+  { status: 502, json: { errors: [{ message: "Upstream failed" }] } },
+])(
+  "a comment with an uncertain HTTP $status GraphQL reply drops the old page and is never resent",
+  async (reply) => {
+    const cache = gh.forge.cache;
+    const page = (body: string) =>
+      cache.read(repository, login, ["forge.comments", 42, null], false, async () => ({ body }));
+    await page("old");
+    const invalidate = vi.spyOn(cache, "invalidate");
+    gh.answer({}, { ...answers, AddComment: reply });
+    const error = await add().catch((error: unknown) => error);
+    expect(changes(gh)).toHaveLength(1);
+    expect.soft(error).toMatchObject({ ...failure, ...uncertain });
+    expect.soft(invalidate).toHaveBeenCalledExactlyOnceWith(repository);
+    expect(await page("new")).toEqual({ body: "new" });
+  },
+);
+
+const roundedIssue = JSON.stringify(issue).replace('"number":42', '"number":42.000000000000001');
+const roundedMilestone = JSON.stringify(issue).replace(
+  '"number":4,',
+  '"number":4.0000000000000001,',
+);
+
+test("a rounded issue number cannot identify a comment target", async () => {
+  gh.answer({}, { ...answers, [item]: { stdout: roundedIssue } });
+  await expect(add()).rejects.toMatchObject({ code: "not_found" });
+  expect(changes(gh)).toHaveLength(0);
+});
+
+test("a rounded issue number cannot identify a parent or a newly created child", async () => {
+  gh.answer(
+    {},
+    {
+      ...answers,
+      [item]: { stdout: roundedIssue },
+      ["POST " + issues]: { status: 201, stdout: roundedIssue },
+    },
+  );
+  await expect(gh.forge.addSubIssue(repository, 42, 7, request())).rejects.toMatchObject({
+    code: "not_found",
+  });
+  await expect(create()).rejects.toMatchObject({ ...failure, ...uncertain });
+  expect(changes(gh).map((change) => change.endpoint)).toEqual([issues]);
+});
+
+test("a rounded issue number cannot confirm a patch or a link", async () => {
+  const response = { status: 200, stdout: roundedIssue };
+  gh.answer(
+    {},
+    { ...answers, ["PATCH " + item]: response, ["POST " + item + "/sub_issues"]: response },
+  );
+  await expect(gh.forge.setAssignees(repository, 42, ["wave"], request())).rejects.toMatchObject({
+    code: "not_found",
+    ...uncertain,
+  });
+  await expect(gh.forge.addSubIssue(repository, 42, 7, request())).rejects.toMatchObject({
+    code: "not_found",
+    ...uncertain,
+  });
+  expect(changes(gh)).toHaveLength(2);
+});
+
+test("a rounded milestone number cannot verify a replacement", async () => {
+  gh.answer({}, { ...answers, ["PATCH " + item]: { status: 200, stdout: roundedMilestone } });
+  await expect(gh.forge.setMilestone(repository, 42, 4, request())).rejects.toMatchObject({
+    ...failure,
+    message: expect.stringContaining("milestone"),
+  });
+  expect(changes(gh)).toHaveLength(1);
+});
+
+test("a rounded milestone on a created issue is reported as missing", async () => {
+  gh.answer({}, { ...answers, ["POST " + issues]: { status: 201, stdout: roundedMilestone } });
+  const result = await create();
+  expect(result.metadataFailed).toContain("milestone");
+  expect(result.issue.milestone).toBeNull();
+});
+
+test.each([
+  {
+    status: 200,
+    errors: [{ type: "FORBIDDEN", path: ["addComment", "commentEdge", "node", "body"] }],
+  },
+  { status: 200, errors: [{ type: "FORBIDDEN" }, { type: "INTERNAL" }] },
+  { status: 200, errors: [{ type: "FORBIDDEN", path: ["other"] }] },
+  { status: 500, errors: [{ type: "FORBIDDEN" }] },
+  { status: 200, errors: "unreadable" },
+])(
+  "an uncertain comment is never treated as a definite refusal ($status, $errors)",
+  async ({ status, errors }) => {
+    const invalidate = vi.spyOn(gh.forge.cache, "invalidate");
+    gh.answer({}, { ...answers, AddComment: { status, json: { data: null, errors } } });
+    await expect(add()).rejects.toMatchObject(uncertain);
+    expect(invalidate).toHaveBeenCalledExactlyOnceWith(repository);
+    expect(changes(gh)).toHaveLength(1);
+  },
+);
+
+test("a missing mutation target is a definite refusal", async () => {
+  const invalidate = vi.spyOn(gh.forge.cache, "invalidate");
+  gh.answer(
+    {},
+    {
+      ...answers,
+      AddComment: {
+        status: 200,
+        json: { data: null, errors: [{ type: "NOT_FOUND", path: ["addComment"] }] },
+      },
+    },
+  );
+  await expect(add()).rejects.toMatchObject({
+    code: "not_found",
+    message: expect.not.stringContaining("may have happened"),
+  });
+  expect(invalidate).not.toHaveBeenCalled();
+});
+
 test("GraphQL checks every error for rate limits ahead of permission, and invalidates a partial result", async () => {
   const invalidate = vi.spyOn(gh.forge.cache, "invalidate");
   const forbidden = { extensions: { code: "FORBIDDEN" } };
@@ -228,6 +360,7 @@ test("GraphQL checks every error for rate limits ahead of permission, and invali
   await expect(add()).rejects.toMatchObject({ code: "forge_no_permission", ...uncertain });
   expect(invalidate).toHaveBeenCalledExactlyOnceWith(repository);
   await expect(add()).rejects.toMatchObject({ code: "forge_rate_limited" });
+  expect(invalidate).toHaveBeenCalledTimes(1);
   await expect(branch()).rejects.toMatchObject({ code: "forge_rate_limited" });
   expect(gh.api()).toHaveLength(6);
 });

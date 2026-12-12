@@ -38,7 +38,7 @@ interface Answer {
   base64?: string;
   stderr?: string;
   code?: number;
-  wait?: "file" | "forever";
+  wait?: "file" | "probe" | "forever";
   bytes?: number;
   child?: boolean;
 }
@@ -97,10 +97,10 @@ function reply() {
   process.exitCode = answer.code ?? 0;
   if (answer.wait === "forever") setInterval(() => {}, 60000);
 }
-if (answer.wait === "file") {
+if (answer.wait === "file" || answer.wait === "probe") {
   const watcher = fs.watch(root, check);
   function check() {
-    if (fs.existsSync(root + "/release")) {
+    if (fs.existsSync(root + (answer.wait === "probe" ? "/probe" : "/release"))) {
       watcher.close();
       reply();
     }
@@ -168,6 +168,7 @@ export function standIn(root: string, installed = true) {
     api,
     waitFor,
     release,
+    releaseProbe: () => writeFileSync(join(config, "probe"), ""),
     controller,
   };
 }
