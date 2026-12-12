@@ -44,7 +44,7 @@ private fun clock(period: Long, now: () -> Long = System::currentTimeMillis): Lo
 @Composable internal fun Machine.state() = sessions?.link?.state?.collectAsState()?.value
 
 @Composable
-private fun ConnectionStatus(state: MachineState?, stale: Boolean = false) {
+internal fun ConnectionStatus(state: MachineState?, stale: Boolean = false) {
     val status =
         state?.status(if (state is MachineState.Reconnecting) clock(1000) else 0)
             ?: Status("Needs you · local network permission", ColorTokens.statusApprBadgeFg)
@@ -70,6 +70,7 @@ internal fun MachinesList(
     connect: (MachineEntry) -> Unit,
     add: () -> Unit,
     key: () -> Unit,
+    dialogs: ServerDialogs,
 ) {
     Column(Modifier.fillMaxSize().testTag("machines")) {
         Header("Machines", menu = mapOf("Phone key" to key))
@@ -113,6 +114,8 @@ internal fun MachinesList(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 ConnectionStatus(state)
+                                if (machine.server != null)
+                                    ServerRow(machine, state, machine.server, dialogs)
                                 if (state == null || state is MachineState.NeedsPerson)
                                     Action("Connect", "connect-${entry.id}") { connect(entry) }
                             }
@@ -155,12 +158,16 @@ internal fun MachinePane(
     listState: LazyListState,
     selected: String?,
     newSession: (() -> Unit)?,
+    dialogs: ServerDialogs,
+    server: () -> Unit,
     open: (String) -> Unit,
 ) {
     val project by machine.project.collectAsState()
+    val state = machine.state()
+    val panel = machine.server
     SessionPane(
         machine.entry.name,
-        machine.state(),
+        state,
         machine.directory(),
         back,
         connect,
@@ -172,6 +179,10 @@ internal fun MachinePane(
         { machine.project.value = it },
         machine.sessions?.agents,
         newSession,
+        server = server.takeIf { panel != null && !state.needsServerCard() },
+        card = {
+            if (panel != null && state.needsServerCard()) ServerCard(machine, panel, dialogs)
+        },
     )
 }
 
@@ -190,6 +201,8 @@ internal fun SessionPane(
     filter: (String?) -> Unit,
     agents: AgentList? = null,
     newSession: (() -> Unit)? = null,
+    server: (() -> Unit)? = null,
+    card: @Composable () -> Unit = {},
     currentTime: () -> Long = System::currentTimeMillis,
 ) {
     val connected = state is MachineState.Connected
@@ -198,6 +211,7 @@ internal fun SessionPane(
     val list = remember(directory, project) { directory.sessionList(project) }
     val menu = buildMap {
         if (!connected) put("Connect", connect)
+        if (server != null) put("Server", server)
         put("Machine settings", settings)
     }
     Column(Modifier.fillMaxSize().testTag("machine")) {
@@ -224,6 +238,7 @@ internal fun SessionPane(
                             )
                             Text("Server version ${state.server.version.oneLine()}")
                         }
+                        card()
                         if (directory.cursor != null) {
                             if (!hasProjects) Text("Add a project on $name to start a session.")
                             else if (list.needsYou.isEmpty() && list.others.isEmpty())

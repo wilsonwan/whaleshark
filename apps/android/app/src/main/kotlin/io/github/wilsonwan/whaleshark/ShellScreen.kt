@@ -11,6 +11,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.retain.RetainedEffect
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -118,6 +119,7 @@ internal fun ShellScreen(shell: Shell) {
             else -> selected = null
         }
     }
+    val dialogs = retain { ServerDialogs() }
     val all = machines
     Surface(Modifier.fillMaxSize()) {
         if (all != null)
@@ -140,6 +142,20 @@ internal fun ShellScreen(shell: Shell) {
                         over = null
                     }
                 }
+                val panel = machine?.server
+                val inline =
+                    key(panel) { machine?.state() }.needsServerCard() &&
+                        (opened == null || wide) &&
+                        (over == null || (over == "new" && wide))
+                if (panel != null && (over == "server" || inline)) {
+                    RetainedEffect(panel) {
+                        panel.send(ServerCommand.OPEN, panel.current())
+                        onRetire {}
+                    }
+                }
+                LaunchedEffect(panel, over) {
+                    if (over == "server" && panel == null) over = null
+                }
                 val listState = key(selected) { rememberLazyListState() }
                 val stack =
                     listOfNotNull(
@@ -156,6 +172,7 @@ internal fun ShellScreen(shell: Shell) {
                         connect,
                         { over = "add" },
                         { over = "key" },
+                        dialogs,
                     )
                 }
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -174,6 +191,7 @@ internal fun ShellScreen(shell: Shell) {
                             val current = machine
                             when (route) {
                                 "machines" -> list()
+                                "server" -> current?.let { ServerScreen(it, dialogs, back) }
                                 "key" -> PhoneKeyScreen(shell.keys, back)
                                 "add",
                                 "settings" -> {
@@ -217,6 +235,8 @@ internal fun ShellScreen(shell: Shell) {
                                                     listState,
                                                     id,
                                                     if (creating) null else create,
+                                                    dialogs,
+                                                    { over = "server" },
                                                 ) {
                                                     over = null
                                                     session = it
@@ -237,6 +257,7 @@ internal fun ShellScreen(shell: Shell) {
                     }
                 }
             }
+        if (all != null) dialogs.Show(shell, all)
         PromptDialogs(shell.prompts)
     }
 }
