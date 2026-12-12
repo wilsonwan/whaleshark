@@ -62,6 +62,7 @@ class FakePhone(private val test: TestScope, fixture: AttachFixture) {
     val server = ScriptedServer()
     val attempts = Channel<FakeAttempt>(Channel.UNLIMITED)
     val links = mutableListOf<FakeSshLink>()
+    var verifiedKey: HostKey? = null
     var vpnIsActive = false
     var shortening = 0.0
     var running = 0
@@ -92,7 +93,7 @@ class FakePhone(private val test: TestScope, fixture: AttachFixture) {
             running++
             try {
                 attempts.send(attempt)
-                Attachment(attempt.outcome.await()())
+                Attachment(attempt.outcome.await()(), verifiedKey)
             } finally {
                 runsHere = false
                 running--

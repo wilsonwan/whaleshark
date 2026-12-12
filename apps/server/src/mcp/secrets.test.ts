@@ -196,3 +196,111 @@ test("a retained header file binds its origin even when its contents cannot be r
   store.set("id", "header", "Authorization", null);
   edit("https://other.org/");
 });
+
+test("an interrupted OAuth publication keeps the previous generation intact", () => {
+  const id = randomUUID();
+  const target = { ...transport, secretHeaders: [] };
+  const client = {
+    issuer: "https://issuer.example",
+    tokenEndpoint: "https://issuer.example/token",
+    clientId: "test",
+    dynamic: true,
+    auth: "client_secret_post" as const,
+    clientSecret: randomUUID(),
+    resource: target.url,
+  };
+  const tokens = { access: randomUUID(), refreshToken: randomUUID(), expires: null };
+  const generation = store.publish(id, target, client, tokens, false);
+  const dir = join(dataDir, "mcp", "secrets", id);
+  const before = readdirSync(dir);
+  const write = store.set.bind(store);
+  const fail = vi.spyOn(store, "set").mockImplementation((server, kind, name, value) => {
+    if (name === "current") throw new Error("interrupted");
+    write(server, kind, name, value);
+  });
+  try {
+    expect(() =>
+      store.publish(
+        id,
+        target,
+        client,
+        { access: randomUUID(), refreshToken: randomUUID(), expires: null },
+        true,
+      ),
+    ).toThrow("interrupted");
+  } finally {
+    fail.mockRestore();
+  }
+  expect(readdirSync(dir)).toEqual(before);
+  const kept = new Secrets(dataDir, process.getuid!()).current(id, target);
+  expect(
+    kept?.generation === generation &&
+      kept.access === tokens.access &&
+      kept.refreshToken === tokens.refreshToken,
+  ).toBe(true);
+  expect(store.current(id, { ...target, url: target.url + "mcp" }) === undefined).toBe(true);
+  expect(store.current(id, { ...target, clientId: "test" }) === undefined).toBe(true);
+  expect(store.current(id, { ...target, auth: "none" }) === undefined).toBe(true);
+  const backup = join(dataDir, "other");
+  for (const name of before) {
+    const file = join(dir, name);
+    const bytes = readFileSync(file);
+    chmodSync(file, 0o644);
+    expect(!!store.current(id, target)).toBe(false);
+    chmodSync(file, 0o600);
+    linkSync(file, backup);
+    expect(!!store.current(id, target)).toBe(false);
+    rmSync(file);
+    symlinkSync(backup, file);
+    expect(!!store.current(id, target)).toBe(false);
+    rmSync(file);
+    rmSync(backup);
+    expect(!!store.current(id, target)).toBe(false);
+    for (const bad of [Buffer.from([255]), Buffer.alloc(16385, 65), ""]) {
+      writeFileSync(file, bad, { mode: 0o600 });
+      expect(!!store.current(id, target)).toBe(false);
+    }
+    writeFileSync(file, bytes);
+    expect(!!store.current(id, target)).toBe(true);
+  }
+  const pointer = join(dir, "oauth-current");
+  const record = readFileSync(pointer, "utf8");
+  for (const bad of [
+    "{}",
+    record.replace(generation, "../../other"),
+    record.replace(id, randomUUID()),
+    record.replace("https://issuer", "http://issuer"),
+    record.replace('"refresh":true', '"refresh":true,"refresh":false'),
+  ]) {
+    writeFileSync(pointer, bad);
+    expect(!!store.current(id, target)).toBe(false);
+  }
+  store.prune(new Map([[id, { transport: target }]]));
+  expect(readdirSync(dir)).toEqual([]);
+});
+
+test("a manual secret can only be used with the row, destination and client that saved it", () => {
+  const id = randomUUID();
+  const target = { ...transport, secretHeaders: [], clientId: "private" };
+  const dir = join(dataDir, "mcp", "secrets", id);
+  const secret = randomUUID();
+  store.replaceClient(id, target, secret);
+  expect(store.manual(id, target).clientSecret === secret).toBe(true);
+  for (const next of [
+    { ...target, url: target.url + "other" },
+    { ...target, clientId: "other" },
+  ]) {
+    expect(() => store.manual(id, next)).toThrow();
+    expect(store.list(id, next)).toMatchObject({ clientSecretSet: false });
+  }
+  const binding = join(dir, "oauth-binding");
+  writeFileSync(binding, "{}");
+  expect(() => store.manual(id, target)).toThrow();
+  store.pruneServer(id, target);
+  expect(readdirSync(dir)).toEqual([]);
+  store.replaceClient(id, target, secret);
+  writeFileSync(join(dir, "oauth-clientSecret"), randomUUID());
+  expect(() => store.manual(id, target)).toThrow();
+  store.pruneServer(id, target);
+  expect(readdirSync(dir)).toEqual([]);
+});
