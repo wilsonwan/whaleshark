@@ -41,7 +41,7 @@ internal val itemExamples
     get() = ExportedExamples.root.objects("items")
 
 class SessionExamplesTest {
-    private val deferred = setOf("compaction", "page", "secret")
+    private val deferred = setOf("compaction", "page", "secret", "subagent")
 
     @Test
     fun noticesCountUnicodeCodePoints() {

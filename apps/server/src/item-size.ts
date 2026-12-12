@@ -1,6 +1,7 @@
 import {
   maxCompactionErrorLength,
   maxItemBytes,
+  subagentLimits,
   maxNoticeLength,
   maxOptionDescriptionLength,
   maxQuestionHeaderLength,
@@ -98,7 +99,10 @@ export function cutString(text: string, max = maxOtherStringLength): string {
   let kept = 0;
   for (const character of text) {
     count++;
-    if (count > max) return `${text.slice(0, kept)}…`;
+    if (count > max) {
+      const prefix = Buffer.from(text.slice(0, kept), "utf16le").toString("utf16le");
+      return `${prefix}…`;
+    }
     index += character.length;
     if (count === max - 1) kept = index;
   }
@@ -175,6 +179,25 @@ function cutStrings(content: ItemContent): ItemContent {
       return content;
     case "notice":
       return { ...content, text: cutString(content.text, maxNoticeLength) };
+    case "subagent": {
+      const { progress } = content;
+      const result = cutNullable(content.result, subagentLimits.result);
+      return {
+        ...content,
+        name: cutNullable(content.name, subagentLimits.name),
+        description: cutString(content.description, subagentLimits.description),
+        progress: progress && {
+          ...progress,
+          lastTool: cutNullable(progress.lastTool, subagentLimits.lastTool),
+          summary: cutNullable(progress.summary, subagentLimits.summary),
+        },
+        result,
+        resultCut: content.resultCut || result !== content.result,
+        ...(content.error !== undefined && {
+          error: cutString(content.error, subagentLimits.error),
+        }),
+      };
+    }
     case "compaction":
       return content.error === undefined
         ? content

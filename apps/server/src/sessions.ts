@@ -318,6 +318,7 @@ interface Live {
   referenceReported: boolean;
   idleTimer?: unknown;
   switching: Set<SwitchKind>;
+  stoppingSubagents: Map<string, () => void>;
   closeAfterTurn: boolean;
   takesOnlyItems: boolean;
   queue: QueuedEntry[];
@@ -490,6 +491,17 @@ export class Sessions implements ToolSessions {
       this.#options.log(`Recorded the turn of session ${record.id} as interrupted`);
       this.#logReturned(record.id, returned);
     }
+    for (const record of this.#store.sessionsWithOpenSubagents()) {
+      inTransaction(this.#options.db, () => {
+        let seq = record.seq;
+        for (const item of this.#store.openItems(record.id)) {
+          if (this.#store.itemKind(record.id, item.id) === "subagent") {
+            this.#store.updateItem(record.id, closeStored(item, ++seq).item);
+          }
+        }
+        this.#store.updateSession({ ...record, seq });
+      });
+    }
   }
 
   /**
@@ -593,6 +605,55 @@ export class Sessions implements ToolSessions {
       `Started the session ${record.id} in the project ${record.project} with the agent ${record.agent}`,
     );
     return { session: session(record, undefined, 0) };
+  }
+
+  async stopSubagent({
+    session,
+    item,
+  }: ParsedParams<"sessions.stopSubagent">): Promise<Result<"sessions.stopSubagent">> {
+    const live = this.#get(session);
+    if (this.#store.itemKind(session, item) !== "subagent") {
+      throw new MethodError(errorCode.notFound, "No such subagent in this session");
+    }
+    if (!this.adapter(live.record.agent).capabilities.stopSubagent) {
+      throw new MethodError(errorCode.unsupported, "This agent cannot stop a subagent");
+    }
+    const key = live.timeline.runningSubagent(item);
+    const adapter = live.adapter;
+    if (key === undefined || !adapter) {
+      throw new MethodError(errorCode.invalidParams, "The subagent is no longer running");
+    }
+    if (live.stoppingSubagents.has(key)) {
+      throw new MethodError(errorCode.sessionBusy, "The subagent is already being stopped");
+    }
+    const unavailable = new MethodError(
+      errorCode.agentUnavailable,
+      "The agent could not stop the subagent",
+    );
+    if (!adapter.stopSubagent) throw unavailable;
+    const deadline = this.#deadline();
+    let cancel!: () => void;
+    const closed = new Promise<void>((resolve) => {
+      cancel = resolve;
+    });
+    live.stoppingSubagents.set(key, cancel);
+    try {
+      const result = await Promise.race([deadline.expired, closed, adapter.stopSubagent(key)]);
+      if (result === "timed-out")
+        throw new MethodError(
+          errorCode.timedOut,
+          "The agent did not confirm the stop within 10 seconds",
+        );
+      if (!result || live.adapter !== adapter) throw unavailable;
+      if (result.outcome === "failed") {
+        const text = live.secrets.scrub(result.text).replace(/\p{Cc}/gu, " ");
+        throw new MethodError(errorCode.agentUnavailable, cutString(text, maxAgentTextLength));
+      }
+      return {};
+    } finally {
+      deadline.cancel();
+      if (live.stoppingSubagents.get(key) === cancel) live.stoppingSubagents.delete(key);
+    }
   }
 
   /**
@@ -1147,6 +1208,7 @@ export class Sessions implements ToolSessions {
       drops: 0,
       referenceReported: false,
       switching: new Set(),
+      stoppingSubagents: new Map(),
       closeAfterTurn: false,
       takesOnlyItems: false,
       queue: [],
@@ -1598,8 +1660,7 @@ export class Sessions implements ToolSessions {
     switch (event.type) {
       case "exited": {
         this.#cancelIdle(live);
-        live.adapter = undefined;
-        live.generation++;
+        this.#forgetAdapter(live);
         if (turn) {
           this.#settle(
             live,
@@ -1680,31 +1741,30 @@ export class Sessions implements ToolSessions {
         return;
       }
       case "conversation-gone": {
-        const { adapter } = live;
         this.#cancelIdle(live);
-        live.adapter = undefined;
-        live.generation++;
-        try {
-          if (live.record.reference !== undefined) this.#changeReference(live, undefined);
-          if (turn) {
-            this.#settle(
-              live,
-              turn.stop ? { kind: "stopped" } : { kind: "failed", error: conversationGoneText },
-            );
-          }
-        } finally {
-          void adapter?.close();
+        void this.#closeWithLastItems(live);
+        if (live.record.reference !== undefined) this.#changeReference(live, undefined);
+        if (turn) {
+          this.#settle(
+            live,
+            turn.stop ? { kind: "stopped" } : { kind: "failed", error: conversationGoneText },
+          );
         }
         return;
       }
       case "item-added":
       case "item-changed":
       case "text-appended": {
-        if (!turn) return this.#drop(live, "an item event while no turn runs");
+        const subagent = event.type !== "text-appended" && event.content?.kind === "subagent";
+        if (subagent && !this.adapter(live.record.agent).capabilities.subagents)
+          return this.#drop(live, "a subagent from an agent that reports none");
+        if (!turn && !(subagent && event.type === "item-changed"))
+          return this.#drop(live, "an item event while no turn runs");
         const { timeline } = live;
         let reason: string | undefined;
         if (typeof event.key !== "string") reason = "an item event with no key";
-        else if (event.type === "item-added") reason = timeline.add(event.key, event.content, now);
+        else if (event.type === "item-added")
+          reason = timeline.add(event.key, event.content, now, event.replacesSubagent);
         else if (event.type === "item-changed")
           reason = timeline.change(event.key, event.content, now, event.keepOutput);
         else if (typeof event.text !== "string") reason = "appended text that is not a string";
@@ -1923,9 +1983,7 @@ export class Sessions implements ToolSessions {
         `Cannot interrupt the turn of session ${live.record.id}: ${describe(interruptError)}`,
       );
     }
-    live.adapter = undefined;
-    live.generation++;
-    void adapter?.close();
+    void this.#closeWithLastItems(live);
     this.#settle(live, turn.stop ? { kind: "stopped" } : { kind: "failed", error });
   }
 
@@ -2019,9 +2077,7 @@ export class Sessions implements ToolSessions {
     const adapter = live.adapter;
     if (this.#closed || adapter === undefined) return;
     this.#options.log(`Closed the agent of session ${live.record.id}: ${reason}`);
-    live.adapter = undefined;
-    live.generation++;
-    await adapter.close();
+    await this.#closeWithLastItems(live);
   }
 
   #stopTimedOut(live: Live, turn: Turn): void {
@@ -2041,9 +2097,16 @@ export class Sessions implements ToolSessions {
     live.takesOnlyItems = true;
     const closing = live.adapter?.close();
     live.takesOnlyItems = false;
+    this.#forgetAdapter(live);
+    return closing ?? Promise.resolve();
+  }
+
+  #forgetAdapter(live: Live): void {
     live.adapter = undefined;
     live.generation++;
-    return closing ?? Promise.resolve();
+    for (const cancel of live.stoppingSubagents.values()) cancel();
+    live.stoppingSubagents.clear();
+    this.#guard(() => live.timeline.forgetSubagents(this.#clock.now()));
   }
 
   /**
@@ -2079,6 +2142,7 @@ export class Sessions implements ToolSessions {
       for (const request of requests) {
         this.#writeClosed(live, request, { outcome: "cancelled" }, now);
       }
+      if (state === "stopped") live.timeline.stopSubagents(now);
       ended = live.timeline.settle(now, turnEnd);
       const used = this.usage.settle(live.record.id, now);
       if (used && live.usageTurn && live.timeline.seq < live.usageTurn.seq) {

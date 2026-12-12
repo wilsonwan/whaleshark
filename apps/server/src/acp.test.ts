@@ -148,6 +148,8 @@ describe("the adapter's members", () => {
         limits: false,
         limitStop: false,
         spendReset: false,
+        subagents: false,
+        stopSubagent: false,
         steer: false,
         commands: false,
         images: false,

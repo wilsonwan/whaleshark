@@ -19,6 +19,9 @@ export function checkAdapterModes(adapters: readonly AgentAdapter[]): void {
     const refuse = (problem: string): never => {
       throw new ExitError(exitCode.failed, `The agent ${adapter.id} ${problem}`);
     };
+    if (adapter.capabilities.stopSubagent && !adapter.capabilities.subagents) {
+      refuse("offers to stop subagents without reporting them");
+    }
     if (adapter.permissionModes.length === 0) refuse("offers no permission mode");
     let previous = -1;
     for (const { mode, enforcedBy } of adapter.permissionModes) {

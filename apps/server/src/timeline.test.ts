@@ -105,3 +105,25 @@ describe("a commit over several timelines", () => {
     expect(published).toHaveLength(1);
   });
 });
+
+test("the timeline keeps at most 64 subagents and makes room with a finished one", () => {
+  const { timeline, clock } = setup();
+  const history = timeline("a");
+  const content = {
+    kind: "subagent",
+    name: null,
+    description: "Review",
+    depth: null,
+    progress: null,
+    result: null,
+    resultCut: false,
+    status: "running",
+    duration: null,
+  } as const;
+  for (let i = 0; i < 64; i++) expect(history.add(String(i), content, clock.now())).toBeUndefined();
+  expect(history.add("extra", content, clock.now())).toBe("too many running subagents");
+  expect(history.change("12", { ...content, status: "done" }, clock.now())).toBeUndefined();
+  expect(history.add("extra", content, clock.now())).toBeUndefined();
+  expect(history.change("12", content, clock.now())).toBeDefined();
+  expect(history.change("0", content, clock.now())).toBeUndefined();
+});

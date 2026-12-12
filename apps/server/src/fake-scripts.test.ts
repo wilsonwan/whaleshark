@@ -36,6 +36,7 @@ function play(
     check: () => {},
     exit: () => Promise.reject(new Error("The script ended the program")),
     key: () => `key-${++keys}`,
+    waitForStop: async () => {},
     answer: async () => options.answer ?? { kind: "approval", choice: "once" },
     take: async () => {
       for (let text = kept.shift(); text !== undefined; text = kept.shift()) {

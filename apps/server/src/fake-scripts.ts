@@ -68,6 +68,7 @@ export interface Player {
   exit(code: number): Promise<never>;
   /** A key no other item or request of the session has. */
   key(): string;
+  waitForStop(key: string): Promise<void>;
   /** Waits for a person's answer to the request with this key. It throws when the turn is interrupted. */
   answer(key: string): Promise<Answer>;
   /** Takes every steered message kept so far, in the order they arrived. */
@@ -515,6 +516,56 @@ const usage = {
   cost: null,
 };
 
+function ownSubagents(outcome: "done" | "failed" | "stopped", count = 1): Script {
+  return async (player) => {
+    for (let index = 0; index < count; index++) {
+      const key = player.key();
+      const content = {
+        kind: "subagent",
+        name: "reviewer",
+        description: "Review the changes",
+        depth: 1,
+        status: "running",
+        progress: null,
+        result: null,
+        resultCut: false,
+        duration: null,
+      };
+      await player.emit({ type: "item-added", key, content });
+      if (outcome === "stopped") await player.waitForStop(key);
+      if (count === 1 && outcome === "done") {
+        for (const tokens of [1, 2, 3]) {
+          await player.emit({
+            type: "item-changed",
+            key,
+            content: {
+              ...content,
+              progress: { tokens, toolUses: tokens, lastTool: "Read", summary: null },
+            },
+          });
+        }
+      }
+      await player.emit({
+        type: "item-changed",
+        key,
+        content: {
+          ...content,
+          status: outcome,
+          duration: 100,
+          ...(outcome === "failed" && { error: "The review failed" }),
+          ...(outcome === "done" &&
+            count === 1 && {
+              result: "x".repeat(16_000),
+              resultCut: true,
+              progress: { tokens: 3, toolUses: 3, lastTool: "Read", summary: null },
+            }),
+        },
+      });
+    }
+    await player.emit(done);
+  };
+}
+
 export function fakeLimits() {
   const now = Date.now();
   return {
@@ -551,6 +602,10 @@ function stopped(resetsAt: number | null) {
 }
 
 export const scripts: Record<string, Script> = {
+  "own-subagent": ownSubagents("done"),
+  "own-subagent-stop": ownSubagents("stopped"),
+  "own-subagent-fail": ownSubagents("failed"),
+  "own-subagent-many": ownSubagents("done", 70),
   async "limit-event"(player) {
     const limits = fakeLimits();
     await player.emit({
