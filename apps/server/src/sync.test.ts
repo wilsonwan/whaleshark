@@ -113,6 +113,7 @@ describe("on the real server", () => {
           snoozeUntilLimit: false,
           worktreeSweep: false,
           worktreeIdleDays: 14,
+          allowPortForwardStreams: true,
         },
       },
       {
