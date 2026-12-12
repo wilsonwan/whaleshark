@@ -36,7 +36,7 @@ export interface Desktop {
   carriedServer?: { version: string };
   /** Missing in a plain browser, or when the desktop interface lacks a part. */
   window?: DesktopWindow;
-  /** Speaks to the chosen machine's server. */
+  /** Speaks to this computer’s server. */
   server?: DesktopServer;
   machines?: DesktopMachines;
   pages?: DesktopPages;
@@ -137,9 +137,10 @@ export function readDesktop(source: unknown): Desktop {
     (value) => readServers(value, !!carriedServer, registry, localServer),
     "server",
   );
-  const server = servers?.chosen ?? (localServer === false ? unavailableServer(null) : undefined);
+  const server = localServer === false ? unavailableServer(null) : servers?.server("local");
   const machines = registry && {
     ...registry,
+    ...(servers && { list: servers.list, onChange: servers.onChange }),
     server: (id: string) =>
       localServer === false && id === "local"
         ? unavailableServer(null)

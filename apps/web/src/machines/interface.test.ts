@@ -270,14 +270,14 @@ describe("the actions", () => {
     expect(raw.choose).toHaveBeenCalledWith("local");
   });
 
-  test("the chosen machine is text, and this computer when the answer is not", async () => {
+  test("the chosen machine is text, and All when the answer is not", async () => {
     const { raw } = rawMachines();
     const machines = readMachines(raw)!;
     expect(await machines.chosen()).toBe(id);
     raw.chosen.mockResolvedValueOnce(7);
-    expect(await machines.chosen()).toBe("local");
+    expect(await machines.chosen()).toBeNull();
     raw.chosen.mockRejectedValueOnce(new Error("bridge"));
-    expect(await machines.chosen()).toBe("local");
+    expect(await machines.chosen()).toBeNull();
   });
 
   test("the view of a connection is read, or an error", async () => {
@@ -345,7 +345,7 @@ test("rejects invalid machine ids, mismatched kinds and names outside the saved 
     localSummary,
   ]);
   raw.chosen.mockResolvedValueOnce("invalid");
-  expect(await machines.chosen()).toBe("local");
+  expect(await machines.chosen()).toBeNull();
   raw.remove.mockResolvedValueOnce({ ok: true, id: "invalid" });
   expect(await machines.remove(id)).toEqual({ ok: false, message: unreadableResultText });
 });

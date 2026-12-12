@@ -6,6 +6,7 @@ import { createMockTerminalSource } from "../terminals/mock-source";
 import type { TerminalSource } from "../terminals/source";
 import { createMockFilesSource } from "../files/mock-source";
 import type { FilesSource } from "../files/source";
+import type { Workspace } from "../machines/workspace";
 import { App } from "../App";
 import type { Desktop, DesktopWindow } from "../desktop/desktop";
 import { createMockDictationSource } from "../dictation/mock-source";
@@ -79,15 +80,17 @@ export function fakeDesktopWindow() {
   source is empty unless the test gives its own.
 */
 export function renderApp({
+  workspace,
   desktop = {},
   width = 1440,
   height = 900,
-  source = createMockSource({ projects: [], sessions: [] }),
+  source = workspace?.source ?? createMockSource({ projects: [], sessions: [] }),
   dictation = createMockDictationSource({ ticker: () => () => {} }),
   terminals = chooseTerminalSource(desktop, () => createMockTerminalSource(source)),
   files = createMockFilesSource({}),
   git = createMockGitSource({ repositories: {} }),
 }: {
+  workspace?: Workspace;
   desktop?: Desktop;
   width?: number;
   height?: number;
@@ -106,7 +109,14 @@ export function renderApp({
   const user = userEvent.setup();
   const result = render(
     <DictationProvider source={dictation}>
-      <App desktop={desktop} source={source} git={git} files={files} terminals={terminals} />
+      <App
+        workspace={workspace}
+        desktop={desktop}
+        source={source}
+        git={git}
+        files={files}
+        terminals={terminals}
+      />
     </DictationProvider>,
   );
   return { user, source, git, files, terminals, ...result };

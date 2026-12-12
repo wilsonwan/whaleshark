@@ -71,7 +71,7 @@ export function watchNotifications(
   function resolve(key: string) {
     const slash = key.indexOf("/");
     const entry = followed.get(key.slice(0, slash));
-    const id = key.slice(slash + 1);
+    const id = entry?.source.forMachine ? key : key.slice(slash + 1);
     return { source: entry?.source, session: entry?.sessions.get(id) };
   }
 
@@ -115,11 +115,22 @@ export function watchNotifications(
     void retired.then(forget, forget);
   }
 
+  const merged = new Map<SessionSource, () => void>();
   function refresh() {
     const active = new Set<string>();
     for (const source of sources) {
       const status = source.getConnection();
       const state = source.getState();
+      if (source.forMachine && state) {
+        for (const machine of state.machines) {
+          if (!machine.active) continue;
+          active.add(machine.id);
+          followed.set(machine.id, { source, name: machine.name, sessions: new Map() });
+        }
+        for (const session of state.sessions)
+          followed.get(session.machine)?.sessions.set(session.id, session);
+        continue;
+      }
       if (status.source !== "server" || status.state.machine === null || !state) continue;
       const id = status.state.machine;
       const summary = machines?.get().machines.find((machine) => machine.id === id);
@@ -137,6 +148,21 @@ export function watchNotifications(
     }
     if (supported) {
       for (const [id, entry] of followed) {
+        if (entry.source.forMachine) {
+          if (!merged.has(entry.source))
+            merged.set(
+              entry.source,
+              entry.source.subscribeNotifications((item, first) => {
+                const slash = item.session.indexOf("/");
+                receive(
+                  item.session.slice(0, slash),
+                  { ...item, session: item.session.slice(slash + 1) },
+                  first,
+                );
+              }),
+            );
+          continue;
+        }
         entry.stop ??= entry.source.subscribeNotifications((item, first) =>
           receive(id, item, first),
         );
@@ -183,6 +209,7 @@ export function watchNotifications(
   return () => {
     stopped = true;
     for (const end of ends) end();
+    for (const stop of merged.values()) stop();
     for (const entry of followed.values()) entry.stop?.();
     followed.clear();
     closeOld();

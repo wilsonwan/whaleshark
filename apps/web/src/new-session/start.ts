@@ -117,7 +117,8 @@ export async function startNewSession(
           failure: failure.message,
         });
       }
-      clearNewSessionAttachments();
+      if (source.forMachine) draft.update({ chips: [], text: "", failure: null });
+      else clearNewSessionAttachments();
       remember({ starting: false, draft: "", choice: undefined });
       if (currentView(getHistory()).kind !== "new") return;
       openSession(source, session);

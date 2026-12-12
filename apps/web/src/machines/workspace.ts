@@ -1,0 +1,260 @@
+import type { Desktop } from "../desktop/desktop";
+import { unavailableServer, type MachineState } from "../desktop/server";
+import { retireCloudRequests } from "../dictation/cloud-actions";
+import { createDictationServerSource } from "../dictation/server-source";
+import { chooseDictationSource } from "../dictation/choose";
+import { createMockDictationSource, intervalTicker } from "../dictation/mock-source";
+import type { DictationSource } from "../dictation/source";
+import { createMockFilesSource, sampleFolder, sampleFilePaths } from "../files/mock-source";
+import { createFilesServerSource } from "../files/server-source";
+import type { FilesSource } from "../files/source";
+import { createMockGitSource } from "../git/mock-source";
+import { sampleGitRepositories } from "../git/sample-repositories";
+import { createGitServerSource } from "../git/server-source";
+import type { GitSource } from "../git/source";
+import type { ConnectionStatus, SessionSource } from "../sessions/data";
+import { mergedSource, ready } from "../sessions/merged-source";
+import { createMockSource } from "../sessions/mock";
+import { failed, appFailures, type Outcome } from "../sessions/project-actions";
+import { sampleSet } from "../sessions/sample";
+import { createServerSource } from "../sessions/server-source";
+import { missingMachine, splitId } from "../sessions/whole-id";
+import { createMockTerminalSource } from "../terminals/mock-source";
+import { createTerminalServerSource, type TerminalSource } from "../terminals/source";
+import type { DesktopMachines, MachineSummary } from "./interface";
+import { createMachinesStore } from "./store";
+
+export interface Tools {
+  git: GitSource;
+  files: FilesSource;
+  terminals: TerminalSource;
+  dictation: DictationSource;
+}
+
+function sampleMachines(desktopServer?: Desktop["server"], client = false) {
+  let rows: MachineSummary[] = ["This computer", "build-linux", "vps-eu"].map((name, i) => {
+    const id = ["local", "000000000001", "000000000002"][i]!;
+    const state: MachineState =
+      i === 2
+        ? {
+            state: "unavailable",
+            machine: id,
+            socket: "",
+            message: "Reconnecting",
+            connectedBefore: true,
+          }
+        : {
+            state: "connected",
+            machine: id,
+            socket: "",
+            connection: 1,
+            server: { name, version: "" },
+            features: [],
+            protocol: 1,
+          };
+    return { id, kind: i ? "ssh" : "local", name, active: true, state };
+  });
+  if (client) rows = [];
+  else if (desktopServer) rows = rows.slice(0, 1);
+  const listeners = new Set<(list: MachineSummary[]) => void>();
+  const unavailable = async () => ({ ok: false as const, message: "Sample data" });
+  const desktop: DesktopMachines = {
+    list: async () => rows,
+    onChange(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    choose(id) {
+      rows = rows.map((row) => ({ ...row, selection: row.id === id ? 1 : undefined }));
+      for (const listener of listeners) listener(rows);
+    },
+    chosen: async () => rows.find((row) => row.selection)?.id ?? null,
+    server: (id) => desktopServer ?? unavailableServer(id),
+    save: unavailable,
+    remove: unavailable,
+    connect() {},
+    disconnect() {},
+    retry() {},
+    describe: async () => ({ error: "Sample data" }),
+    storeProblem: async () => null,
+  };
+  return desktop;
+}
+
+function samplePart(row: MachineSummary, index: number) {
+  const sample = sampleSet(Date.now());
+  const linkedSessions = new Set(["s01", "s02", "s05", "s06", "s09", "s20"]);
+  const sessions = sample.sessions.filter(
+    ({ id }, i) => (linkedSessions.has(id) ? 1 : i % 3) === index,
+  );
+  const projects = sample.projects.filter((p) => sessions.some((s) => s.project === p.id));
+  const ids = new Set(sessions.map((s) => s.id));
+  const scripts = sample.scripts?.filter((script) => ids.has(script.session));
+  const timelines = Object.fromEntries(
+    Object.entries(sample.timelines ?? {}).filter(([id]) => ids.has(id)),
+  );
+  const queues = Object.fromEntries(
+    Object.entries(sample.queues ?? {}).filter(([id]) => ids.has(id)),
+  );
+  const folder = sampleFolder();
+  const source = createMockSource(
+    { ...sample, sessions, projects, scripts, timelines, queues },
+    { filePaths: sampleFilePaths(folder) },
+  );
+  const status: ConnectionStatus = {
+    source: "server",
+    state: row.state,
+    machine: row.name,
+    live: row.state.state === "connected",
+    tooOld: false,
+  };
+  source.getConnection = () => status;
+  const git = createMockGitSource({
+    onPullRequest: (id, summary) => source.setPullRequest(id, summary),
+    repositories: sampleGitRepositories(sessions.map((s) => s.id)),
+  });
+  const terminals = createMockTerminalSource(
+    source,
+    !ids.has("s01")
+      ? []
+      : [
+          {
+            id: "sample-agent",
+            target: { session: "s01" },
+            folder: projects[0]!.path,
+            name: "Terminal 1",
+            startedBy: "agent",
+            agentInputAt: null,
+            createdAt: Date.now(),
+            cols: 80,
+            rows: 24,
+            offset: 0,
+            title: null,
+            state: "running",
+          },
+        ],
+  );
+  return {
+    source,
+    git,
+    terminals,
+    files: createMockFilesSource(folder),
+    dictation: createMockDictationSource({ ticker: intervalTicker(400) }),
+  };
+}
+
+function bindTools(machine: string, tools: Tools, source: SessionSource): Tools {
+  const { git, files } = tools;
+  async function call<T>(
+    whole: string,
+    run: (id: string) => Promise<Outcome<T>>,
+  ): Promise<Outcome<T>> {
+    const target = splitId(whole);
+    if (!target || target.machine !== machine) return failed(missingMachine);
+    if (!ready(source.getConnection())) return failed(appFailures.not_connected);
+    return run(target.id);
+  }
+  return {
+    terminals: tools.terminals,
+    dictation: tools.dictation,
+    git: {
+      ...git,
+      machine: () => machine,
+      connection: () => {
+        const status = source.getConnection();
+        if (!ready(status)) return null;
+        return status.source === "server" && status.state.state === "connected"
+          ? status.state.connection
+          : git.connection();
+      },
+      subscribeConnection: source.subscribeConnection,
+      account: (refresh) =>
+        ready(source.getConnection())
+          ? git.account(refresh)
+          : Promise.resolve(failed(appFailures.not_connected)),
+      status: (id) => call(id, (key) => git.status(key)),
+      diff: (id, request) => call(id, (key) => git.diff(key, request)),
+      stage: (id, change) => call(id, (key) => git.stage(key, change)),
+      unstage: (id, change) => call(id, (key) => git.unstage(key, change)),
+      commit: (id, text) => call(id, (key) => git.commit(key, text)),
+      fetch: (id) => call(id, (key) => git.fetch(key)),
+      pull: (id) => call(id, (key) => git.pull(key)),
+      push: (id) => call(id, (key) => git.push(key)),
+      getPullRequest: (id) => call(id, (key) => git.getPullRequest(key)),
+      refreshPullRequest: (id, force) => call(id, (key) => git.refreshPullRequest(key, force)),
+      generate: (id, comparison) => call(id, (key) => git.generate(key, comparison)),
+      publish: (id, fields) => call(id, (key) => git.publish(key, fields)),
+    },
+    files: {
+      list: (id, path) => call(id, (key) => files.list(key, path)),
+      read: (id, ...args) => call(id, (key) => files.read(key, ...args)),
+      search: (id, ...args) => call(id, (key) => files.search(key, ...args)),
+    },
+  };
+}
+
+export function createWorkspace(desktop: Desktop) {
+  const sample = !desktop.server && !desktop.machines;
+  const store = createMachinesStore(
+    desktop.machines ?? sampleMachines(desktop.server, desktop.localServer === false),
+  );
+  store.sample = sample;
+  const tools = new Map<string, Tools>();
+  const merged = mergedSource(store, (row, slots) => {
+    const { id } = row;
+    if (sample) {
+      const part = samplePart(row, store.get().machines.indexOf(row));
+      tools.set(id, bindTools(id, part, part.source));
+      return part.source;
+    }
+    const server = store.desktop.server(id);
+    const source = createServerSource(server, true, slots, id);
+    const git = createGitServerSource(server);
+    const dictation = chooseDictationSource({ ...desktop, server }, () => {
+      throw Error("No server");
+    });
+    tools.set(
+      id,
+      bindTools(
+        id,
+        {
+          git,
+          dictation,
+          files: createFilesServerSource(server),
+          terminals: createTerminalServerSource(server),
+        },
+        source,
+      ),
+    );
+    const close = source.close.bind(source);
+    source.close = () => {
+      close();
+      git.close();
+      dictation.close?.();
+      retireCloudRequests(dictation);
+      tools.delete(id);
+    };
+    return source;
+  });
+  const offline = unavailableServer(null);
+  const fallback = {
+    git: createGitServerSource(offline),
+    files: createFilesServerSource(offline),
+    terminals: createTerminalServerSource(offline),
+    dictation: createDictationServerSource(offline),
+  };
+  return {
+    store,
+    source: merged.root,
+    tools,
+    fallback,
+    close() {
+      merged.close();
+      fallback.git.close();
+      fallback.dictation.close();
+      retireCloudRequests(fallback.dictation);
+      tools.clear();
+    },
+  };
+}
+export type Workspace = ReturnType<typeof createWorkspace>;

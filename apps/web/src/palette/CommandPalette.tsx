@@ -1,4 +1,5 @@
 import { downloadAction } from "../update/current";
+import { machineDescription } from "../connection/status";
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { useFileMatches } from "../files/finder";
 import { openFile, viewerTarget } from "../files/context";
@@ -53,6 +54,7 @@ function Hint({ keys, children }: { keys: string; children: ReactNode }) {
 }
 
 function ItemContent({ item }: { item: PaletteItem }) {
+  const state = useSourceState();
   if (item.kind === "file") {
     const { name, folder } = splitPath(item.path);
     return (
@@ -74,8 +76,10 @@ function ItemContent({ item }: { item: PaletteItem }) {
       </>
     );
   }
+  const machine = state?.machines.find((m) => m.id === item.session.machine);
   return (
     <>
+      {machine && <span className="truncate text-muted">{machineDescription(machine)}</span>}
       <span className={cx("min-w-0 shrink truncate", !item.session.title && "text-muted")}>
         <TitleText title={item.session.title} />
       </span>
@@ -87,10 +91,20 @@ function ItemContent({ item }: { item: PaletteItem }) {
 }
 
 /** Makes the source hold the archived sessions that match. They arrive in its state. */
-function useArchivedSearch(source: SessionSource, open: boolean, query: string) {
+function useArchivedSearch(
+  source: SessionSource,
+  open: boolean,
+  query: string,
+  searchRevision?: number,
+) {
   useEffect(() => {
-    if (open && query.trim()) void source.searchArchived(query);
-  }, [source, open, query]);
+    if (!open || !query.trim()) return;
+    void source.searchArchived(query);
+    if (source.forMachine)
+      return () => {
+        void source.searchArchived("");
+      };
+  }, [source, open, query, searchRevision]);
 }
 
 interface Highlight {
@@ -130,7 +144,7 @@ export function CommandPalette() {
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const list = useRef<HTMLDivElement>(null);
-  useArchivedSearch(source, palette && !fileMode, query);
+  useArchivedSearch(source, palette && !fileMode, query, state?.archived.searchRevision);
   const files = useFileMatches(palette, fileMode, query);
   useLayoutEffect(() => {
     if (palette && fileMode) input.current?.focus();
@@ -226,6 +240,20 @@ export function CommandPalette() {
           <KeyHint>Esc</KeyHint>
         </div>
         <div ref={list} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5">
+          {!fileMode && query.trim() && state?.filter !== undefined && (
+            <>
+              {!!state.archived.incomplete?.length && (
+                <p className="px-2.5 text-muted">
+                  Partial results. Incomplete on {state.archived.incomplete.join(", ")}.
+                </p>
+              )}
+              {state.archived.searchFailure && (
+                <p role="status" className="px-2.5 text-muted">
+                  {state.archived.searchFailure}
+                </p>
+              )}
+            </>
+          )}
           {!files ? (
             <Autocomplete.Empty className="px-2.5 py-6 text-center text-muted empty:hidden">
               No matches

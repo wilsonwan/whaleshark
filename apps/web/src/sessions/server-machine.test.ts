@@ -100,7 +100,8 @@ describe("a change of machine", () => {
     });
     await flush();
     expect(source.getState()).toEqual({
-      projects: [{ id: "p2", name: "Two", path: "/code/p2", trust: null }],
+      machines: [],
+      projects: [{ machine: "forge-id", id: "p2", name: "Two", path: "/code/p2", trust: null }],
       sessions: [],
       settings: null,
       archivedCount: null,

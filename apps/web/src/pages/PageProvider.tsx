@@ -10,6 +10,7 @@ import { useMachines } from "../machines/context";
 import { useSource, useConnection, useSourceState } from "../sessions/data";
 import type { Session } from "../sessions/model";
 import type { DesktopPages } from "./desktop";
+import { splitId } from "../sessions/whole-id";
 import { PageTabs } from "./tabs";
 
 const Context = createContext<PageTabs | null>(null);
@@ -40,8 +41,9 @@ export function PageProvider({
     () =>
       id === null || machine === null
         ? null
-        : (saved.get(key) ?? new PageTabs(machine, id, desktop)),
-    [id, machine, desktop, key, saved],
+        : (saved.get(key) ??
+          new PageTabs(machine, id, desktop, source.forMachine ? splitId(id)?.id : id)),
+    [id, machine, desktop, key, saved, source],
   );
   useLayoutEffect(() => {
     if (!tabs) return;
@@ -51,14 +53,14 @@ export function PageProvider({
   useLayoutEffect(() => {
     for (const [name, book] of saved) {
       if (
-        machine === null ||
+        (!source.forMachine && machine === null) ||
         (machines.length && !machines.some((m) => m.id === book.machine && m.active)) ||
-        (book.machine === machine &&
+        ((source.forMachine || book.machine === machine) &&
           state &&
           !state.sessions.some((s) => s.id === book.session && s.archivedAt === null))
       )
         saved.delete(name);
     }
-  }, [state, machine, machines, saved]);
+  }, [state, machine, machines, saved, source]);
   return <Context.Provider value={tabs}>{children}</Context.Provider>;
 }

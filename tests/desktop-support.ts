@@ -18,7 +18,7 @@ import { createServerSource } from "../apps/web/src/sessions/server-source";
 
 const plain = <T>(value: T): T => structuredClone(value);
 
-export function connectPage(connection: MachineServers | ServerConnection, machines?: Machines) {
+export function pageBridge(connection: MachineServers | ServerConnection, machines?: Machines) {
   const stateListeners = new Set<(value: unknown) => void>();
   const eventListeners = new Set<(value: unknown) => void>();
   connection.attachPage({
@@ -35,7 +35,7 @@ export function connectPage(connection: MachineServers | ServerConnection, machi
     set.add(listener);
     return () => set.delete(listener);
   };
-  const { server } = readDesktop({
+  const desktop = readDesktop({
     machines,
     server: {
       getState: async (machine: unknown) =>
@@ -56,12 +56,18 @@ export function connectPage(connection: MachineServers | ServerConnection, machi
       onEvent: (listener: (value: unknown) => void) => listen(eventListeners, listener),
     },
   });
+  const { server } = desktop;
   if (!server) throw new Error("The stand-in for the bridge is not a valid server part");
   return {
-    source: createServerSource(server),
+    desktop,
     server,
     outcomesOf: (method: string): readonly RequestOutcome[] => outcomes.get(method) ?? [],
   };
+}
+
+export function connectPage(connection: ServerConnection) {
+  const bridge = pageBridge(connection);
+  return { ...bridge, source: createServerSource(bridge.server) };
 }
 
 export function connectDesktop(socketPath: string) {
@@ -95,14 +101,16 @@ export async function until(condition: () => boolean, what: string, timeoutMs = 
   }
 }
 
-export function status(desktop: Pick<Desktop, "source">) {
+type Page = { source: Pick<Desktop["source"], "getConnection"> };
+
+export function status(desktop: Page) {
   const connection = desktop.source.getConnection();
   if (connection.source !== "server") throw new Error("Not a server source");
   return connection;
 }
 
 /** Waits until the source is live on a connection, and returns its number. */
-export async function live(desktop: Pick<Desktop, "source">, after = 0): Promise<number> {
+export async function live(desktop: Page, after = 0): Promise<number> {
   await until(() => {
     const { state, live } = status(desktop);
     return state.state === "connected" && state.connection > after && live;

@@ -1,5 +1,8 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { fakeMachines, localSummary, sshSummary, forgeId } from "../test/machines";
+import { createMachinesStore } from "../machines/store";
+import { mergedSource } from "./merged-source";
 import { renderApp } from "../test/app";
 import {
   archivedEntity,
@@ -276,4 +279,33 @@ describe("the Archived drawer", () => {
     await user.keyboard("{ArrowDown}");
     expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Old 20,/ }));
   });
+});
+
+test("a partial drawer keeps paging healthy rows and retries only the failed machine", async () => {
+  const machines = fakeMachines([localSummary(), sshSummary(forgeId, "Forge")]);
+  const store = createMachinesStore(machines.part);
+  const failing = createMockSource(
+    { projects, sessions: archivedSessions(1) },
+    { gate: (action) => (action === "load archived" ? { message: "No" } : undefined) },
+  );
+  const healthy = createMockSource({ projects, sessions: archivedSessions(25) });
+  const retry = vi.spyOn(failing, "loadArchived");
+  const load = vi.spyOn(healthy, "loadArchived");
+  const source = mergedSource(store, ({ id }) => (id === "local" ? failing : healthy));
+  const stop = store.start();
+  try {
+    const { user } = renderApp({ source: source.root });
+    await user.click(await screen.findByRole("button", { name: /^Archived/ }));
+    await waitFor(() => expect(archivedTitles()).toHaveLength(20));
+    expect(screen.getByText(/Incomplete on This computer/)).toBeTruthy();
+    act(() => lastObserved()!.show());
+    await waitFor(() => expect(archivedTitles()).toHaveLength(25));
+    expect(retry).toHaveBeenCalledTimes(1);
+    await user.click(within(archivedList()).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(retry).toHaveBeenCalledTimes(2));
+    expect(load).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+    source.close();
+  }
 });

@@ -42,6 +42,8 @@ export function drawerSessions(
 
 export function keepIdentity(before: ArchivedList, next: ArchivedList): ArchivedList {
   const same =
+    before.next?.at === next.next?.at &&
+    before.next?.id === next.next?.id &&
     before.loaded === next.loaded &&
     before.more === next.more &&
     before.full === next.full &&
