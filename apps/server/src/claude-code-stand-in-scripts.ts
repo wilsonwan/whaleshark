@@ -1280,6 +1280,17 @@ export const standInScripts: Record<string, StandInScript> = {
   "usage-three": usageResult(0.000023, 35, 9, 0.000012, 0.00001),
   "usage-reset": usageResult(0.000004, 1, 2),
   "usage-zero": (player) => success(player, "zero"),
+  async "mcp-relayed"(player) {
+    const tool = "mcp__notes__show_message";
+    const input = { text: "test" };
+    const { answer } = await player.ask({
+      tool,
+      input,
+      toolUseId: player.next("tool"),
+      mcpServer: { name: "notes", source: "dynamic" },
+    });
+    await closeWith(player, (await answer).behavior);
+  },
   async "mcp-message"(player) {
     await closeWith(player, await callWhaleshark(player, "show_message", { text: "tools check" }));
   },

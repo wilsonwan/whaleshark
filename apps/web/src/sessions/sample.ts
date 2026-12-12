@@ -28,6 +28,7 @@ interface Draft {
   state: SessionState;
   /** Ago. */
   activity: number;
+  worktree?: Session["worktree"];
   unread?: boolean;
   /** Ago. */
   pinned?: number;
@@ -71,6 +72,7 @@ const drafts: readonly Draft[] = [
   },
   {
     id: "s05",
+    worktree: { branch: "ws/release", state: "ready" },
     project: "whaleshark",
     title: "Release checklist v0.0.1",
     state: "idle",
@@ -79,6 +81,7 @@ const drafts: readonly Draft[] = [
   },
   {
     id: "s06",
+    worktree: { branch: "ws/openapi", state: "ready" },
     project: "api-gateway",
     title: "Update OpenAPI spec",
     state: "done",
@@ -127,6 +130,7 @@ const drafts: readonly Draft[] = [
   },
   {
     id: "s13",
+    worktree: { branch: "ws/ci", state: "missing" },
     project: "whaleshark",
     title: "Tune CI cache keys",
     state: "done",
@@ -134,6 +138,7 @@ const drafts: readonly Draft[] = [
   },
   {
     id: "s14",
+    worktree: { branch: "ws/memory", state: "removed" },
     project: "api-gateway",
     title: "Review container memory limits",
     state: "idle",
@@ -353,6 +358,7 @@ function build(
     model: figure?.model ?? null,
     thinkingLevel: figure?.thinkingLevel ?? null,
     context: contextOf(figure),
+    worktree: draft.worktree ?? null,
     pullRequest: null,
   };
   if (draft.state === "needs-you") {
@@ -379,6 +385,8 @@ export function sampleSet(start: number): SampleSet {
   };
   return {
     projects: sampleProjects,
+    bases: { "docs-site": null },
+    changedWorktrees: ["s05"],
     sessions: drafts.map((draft, index) => build(draft, start, index, timelines[draft.id] ?? [])),
     timelines,
     queues: Object.fromEntries(Object.keys(queues).map((id) => [id, queueOf(id, start)])),

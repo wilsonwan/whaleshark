@@ -22,14 +22,34 @@ function readGrant() {
   }
   if (size === bytes.length) return;
   const input = bytes.toString("utf8", 0, size);
-  if (input.match(/"\s*:/gu)?.length !== 2) return;
+
   const grant: unknown = JSON.parse(input);
   if (!grant || typeof grant !== "object" || !("url" in grant) || !("token" in grant)) return;
   const { url, token } = grant;
   if (typeof url !== "string" || typeof token !== "string" || !/^[\w-]{43}$/u.test(token)) return;
   const match = /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})\/mcp$/u.exec(url);
   if (!match || Number(match[1]) > 65535) return;
-  return { url, token };
+  const servers: [string, string][] = [];
+  const seen = new Set(["whaleshark"]);
+  if ("servers" in grant) {
+    if (!Array.isArray(grant.servers) || grant.servers.length > 50) return;
+    for (const pair of grant.servers) {
+      if (!Array.isArray(pair) || pair.length !== 2) return;
+      const [name, id] = pair;
+      if (
+        typeof name !== "string" ||
+        typeof id !== "string" ||
+        !/^[a-z][a-z0-9_-]{0,31}$/.test(name) ||
+        seen.has(name) ||
+        !/^[a-f0-9-]{36}$/.test(id)
+      )
+        return;
+      seen.add(name);
+      servers.push([name, id]);
+    }
+  }
+  if (input.trim() !== JSON.stringify({ url, token, ...(servers.length && { servers }) })) return;
+  return { url, token, servers };
 }
 
 let loaded = false;
@@ -53,6 +73,19 @@ export default function register(pi: Pi) {
         timeout: 86400,
       });
       reply = "1";
+      for (const [name, id] of grant.servers) {
+        try {
+          pi.registerMcpServer(name, {
+            url: grant.url + "/s/" + id,
+            headers: { Authorization: "Bearer " + grant.token },
+            exposure: "direct",
+            timeout: 300,
+          });
+          reply += "1";
+        } catch {
+          reply += "0";
+        }
+      }
     }
   } catch {
     reply = "0";
