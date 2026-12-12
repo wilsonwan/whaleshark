@@ -289,12 +289,19 @@ interface Live {
   idleTimer?: unknown;
   switching: Set<SwitchKind>;
   closeAfterTurn: boolean;
+  takesOnlyItems: boolean;
   queue: QueuedEntry[];
   unwrittenContext?: { figure: SessionContext; timer: unknown };
   hold?: SessionHold & { timer: unknown; adapterGeneration: number };
   secrets: GivenSecrets;
   pageCalls: Map<unknown, number>;
 }
+
+const itemEvents: ReadonlySet<AdapterEvent["type"]> = new Set([
+  "item-added",
+  "item-changed",
+  "text-appended",
+]);
 
 /**
  * The sessions: each belongs to one project and one agent, is stored in the database and is put
@@ -961,13 +968,11 @@ export class Sessions implements ToolSessions {
    */
   async close(): Promise<void> {
     if (this.#closed) return;
-    const closing: Promise<void>[] = [];
-    for (const live of [...this.#sessions.values(), ...this.#heldArchived.values()]) {
-      if (live.adapter) closing.push(live.adapter.close());
-    }
     this.#closed = true;
     this.#clock.clearTimeout(this.#wakeTimer);
+    const closing: Promise<void>[] = [];
     for (const live of [...this.#sessions.values(), ...this.#heldArchived.values()]) {
+      closing.push(this.#closeWithLastItems(live));
       if (live.turn?.stop) this.#clock.clearTimeout(live.turn.stop.timer);
       this.#guard(() => live.timeline.flushAll());
       this.#guard(() => this.#writeContext(live));
@@ -976,9 +981,7 @@ export class Sessions implements ToolSessions {
       this.#endDrops(live);
       if (live.hold) this.#clock.clearTimeout(live.hold.timer);
       live.hold = undefined;
-      live.generation++;
       if (live.opening) closing.push(live.opening.then((opened) => opened?.close()));
-      live.adapter = undefined;
     }
     await Promise.all(closing);
   }
@@ -1010,6 +1013,7 @@ export class Sessions implements ToolSessions {
       referenceReported: false,
       switching: new Set(),
       closeAfterTurn: false,
+      takesOnlyItems: false,
       queue: [],
       secrets,
       pageCalls: new Map(),
@@ -1394,7 +1398,8 @@ export class Sessions implements ToolSessions {
    * such as a database error, is escalated, and never thrown back into the adapter.
    */
   #report(live: Live, generation: number, event: AdapterEvent): void {
-    if (this.#closed || generation !== live.generation) return;
+    if (generation !== live.generation) return;
+    if (live.takesOnlyItems ? !itemEvents.has(event.type) : this.#closed) return;
     this.#guard(() => this.#apply(live, event));
   }
 
@@ -1807,10 +1812,18 @@ export class Sessions implements ToolSessions {
     this.#options.log(
       `Closed the agent of session ${live.record.id}: it did not end its turn within ${stopTimeoutMs / 1000} seconds of the stop`,
     );
-    void live.adapter?.close();
+    void this.#closeWithLastItems(live);
+    this.#settle(live, { kind: "stopped" });
+  }
+
+  /** Of what the adapter reports while its close begins, only items are taken. */
+  #closeWithLastItems(live: Live): Promise<void> {
+    live.takesOnlyItems = true;
+    const closing = live.adapter?.close();
+    live.takesOnlyItems = false;
     live.adapter = undefined;
     live.generation++;
-    this.#settle(live, { kind: "stopped" });
+    return closing ?? Promise.resolve();
   }
 
   /**

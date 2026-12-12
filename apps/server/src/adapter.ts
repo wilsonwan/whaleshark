@@ -169,8 +169,8 @@ export interface AdapterSession {
   setModel(model: string | null, thinkingLevel: string | null): Promise<ModelSwitch>;
   /**
    * Ends the agent's process and frees what the session holds. It can be called at any time and
-   * more than once, never fails, and resolves once the process has ended. It reports no
-   * turn end. Items it reports before it first waits may still count, and nothing after that does.
+   * more than once, never fails, and resolves once the process has ended. Items it
+   * reports before it first waits may still count, and nothing else it reports does.
    */
   close(): Promise<void>;
 }
