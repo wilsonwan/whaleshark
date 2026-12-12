@@ -268,7 +268,7 @@ fun encodeMessage(message: Message): ByteArray {
  * A lone surrogate has no UTF-8 form. JSON text holds one only inside a string, where `\uXXXX`
  * writes it as JavaScript's `JSON.stringify` does.
  */
-private fun escapeLoneSurrogates(json: String): String {
+internal fun escapeLoneSurrogates(json: String): String {
     if (json.indices.none { isLoneSurrogate(json, it) }) return json
     return buildString {
         json.forEachIndexed { i, char ->

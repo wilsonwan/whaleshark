@@ -1,0 +1,279 @@
+package io.github.wilsonwan.whaleshark.protocol
+
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+
+/** [encodedBytes] includes fields this version does not understand. */
+data class TimelineItem(
+    val id: String,
+    val seq: Long,
+    val rev: Long,
+    val time: Long,
+    val content: ItemContent,
+    val encodedBytes: Int,
+)
+
+sealed interface ItemContent {
+    data object Unknown : ItemContent
+
+    data class User(val text: String) : ItemContent
+
+    data class Agent(
+        val author: String,
+        val model: String?,
+        val text: String,
+        val streaming: Boolean,
+    ) : ItemContent
+
+    data class Thinking(val text: String, val streaming: Boolean) : ItemContent
+
+    data class ToolRun(val tool: Tool, val status: ToolStatus, val duration: Long?) : ItemContent
+
+    data class TurnEnd(val outcome: TurnOutcome, val error: String?) : ItemContent
+
+    data class Request(
+        val request: String,
+        val details: RequestDetails,
+        val outcome: RequestOutcome,
+        val choice: ChosenApproval?,
+        val answers: List<QuestionAnswer>?,
+        val trusted: Boolean?,
+    ) : ItemContent
+}
+
+enum class TurnOutcome {
+    STOPPED,
+    INTERRUPTED,
+    FAILED,
+}
+
+enum class ToolStatus {
+    RUNNING,
+    DONE,
+    FAILED,
+    DECLINED,
+    CANCELLED,
+}
+
+enum class ChangeKind {
+    ADDED,
+    MODIFIED,
+    DELETED,
+    RENAMED,
+}
+
+enum class LineKind {
+    CONTEXT,
+    ADDED,
+    REMOVED,
+}
+
+data class DiffLine(val kind: LineKind, val text: String)
+
+data class Hunk(val oldStart: Long, val newStart: Long, val lines: List<DiffLine>)
+
+data class FileChange(
+    val change: ChangeKind,
+    val path: String,
+    val oldPath: String?,
+    val binary: Boolean,
+    val hunks: List<Hunk>?,
+    val linesOmitted: Long,
+)
+
+data class Lines(val first: Long, val last: Long)
+
+data class ToolOutput(val output: String?, val outputTruncated: Boolean)
+
+sealed interface Tool {
+    data class Command(val command: String, val output: ToolOutput, val exitCode: Long?) : Tool
+
+    data class Edit(val changes: List<FileChange>, val changesOmitted: Long) : Tool, ApprovalSubject
+
+    data class Read(val path: String, val lines: Lines?) : Tool
+
+    data class Search(
+        val query: String,
+        val path: String?,
+        val results: Long?,
+        val output: ToolOutput,
+    ) : Tool
+
+    data class Fetch(val url: String, val output: ToolOutput) : Tool
+
+    data class Other(
+        val name: String,
+        val summary: String?,
+        val input: String?,
+        val output: ToolOutput,
+    ) : Tool
+}
+
+internal fun <T> Fields.list(
+    key: String,
+    min: Int = 0,
+    max: Int = Int.MAX_VALUE,
+    read: (Fields) -> T,
+): List<T> {
+    val values = array(key)
+    if (values.size !in min..max) invalid(at(key), "unexpected number of entries")
+    return values.mapIndexed { i, v ->
+        val path = "${at(key)}[$i]"
+        read(Fields(readObject(v, path), path))
+    }
+}
+
+internal fun <T> Fields.orNull(key: String, read: (JsonElement, String) -> T): T? =
+    required(key).takeUnless { it is JsonNull }?.let { read(it, at(key)) }
+
+internal fun Fields.presentIf(key: String, expected: Boolean) {
+    if ((key in json) != expected) invalid(at(key), if (expected) "required" else "unexpected")
+}
+
+internal inline fun <reified E : Enum<E>> Fields.enum(key: String): E {
+    val raw = string(key)
+    return enumValues<E>().firstOrNull { it.name.lowercase() == raw }
+        ?: invalid(at(key), "unknown value")
+}
+
+private fun readChange(f: Fields): FileChange {
+    val kind = f.enum<ChangeKind>("change")
+    val binary = f.boolean("binary")
+    f.presentIf("oldPath", kind == ChangeKind.RENAMED)
+    f.presentIf("hunks", !binary)
+    val hunks =
+        if (binary) null
+        else
+            f.list("hunks") { h ->
+                Hunk(
+                    h.count("oldStart"),
+                    h.count("newStart"),
+                    h.list("lines") { DiffLine(it.enum("kind"), it.string("text")) },
+                )
+            }
+    return FileChange(
+        kind,
+        f.string("path"),
+        f.optional("oldPath", ::readString),
+        binary,
+        hunks,
+        f.count("linesOmitted"),
+    )
+}
+
+internal fun readEdit(f: Fields) =
+    Tool.Edit(f.list("changes", min = 1, read = ::readChange), f.count("changesOmitted"))
+
+private fun readTool(f: Fields): Tool {
+    fun output() = ToolOutput(f.orNull("output", ::readString), f.boolean("outputTruncated"))
+    return when (f.string("kind")) {
+        "command" ->
+            Tool.Command(f.string("command"), output(), f.orNull("exitCode", ::readInteger))
+        "edit" -> readEdit(f)
+        "read" ->
+            Tool.Read(
+                f.string("path"),
+                f.orNull("lines") { v, p ->
+                    val lines = Fields(readObject(v, p), p)
+                    Lines(lines.count("first"), lines.count("last"))
+                },
+            )
+        "search" ->
+            Tool.Search(
+                f.string("query"),
+                f.orNull("path", ::readString),
+                f.orNull("results", ::readCount),
+                output(),
+            )
+        "fetch" -> Tool.Fetch(f.string("url"), output())
+        "other" ->
+            Tool.Other(
+                f.string("name"),
+                f.orNull("summary", ::readString),
+                f.orNull("input", ::readString),
+                output(),
+            )
+        else -> invalid(f.at("kind"), "unknown tool")
+    }
+}
+
+private fun readContent(kind: String, f: Fields): ItemContent =
+    when (kind) {
+        "user" -> ItemContent.User(f.string("text"))
+        "agent" ->
+            ItemContent.Agent(
+                f.string("author"),
+                f.orNull("model", ::readString),
+                f.string("text"),
+                f.boolean("streaming"),
+            )
+        "thinking" -> ItemContent.Thinking(f.string("text"), f.boolean("streaming"))
+        "tool" ->
+            ItemContent.ToolRun(
+                readTool(f.fields("tool")),
+                f.enum("status"),
+                f.orNull("duration", ::readCount),
+            )
+        "turn-end" -> {
+            val outcome = f.enum<TurnOutcome>("outcome")
+            f.presentIf("error", outcome == TurnOutcome.FAILED)
+            ItemContent.TurnEnd(outcome, f.optional("error", ::readString))
+        }
+        "request" -> readRequestItem(f)
+        else -> ItemContent.Unknown
+    }
+
+internal fun readItem(f: Fields): TimelineItem {
+    val id = f.text("id", ProtocolLimits.MAX_ITEM_ID_LENGTH)
+    val seq = f.count("seq")
+    val rev = f.count("rev")
+    val time = f.count("time")
+    val kind = f.string("kind")
+    val content =
+        try {
+            readContent(kind, f)
+        } catch (_: JsonReadException) {
+            ItemContent.Unknown
+        }
+    return TimelineItem(
+        id,
+        seq,
+        rev,
+        time,
+        content,
+        escapeLoneSurrogates(f.json.toString()).encodeToByteArray().size,
+    )
+}
+
+data class TimelinePage(val items: List<TimelineItem>, val older: Boolean)
+
+data class TimelineSubscription(
+    val epoch: String,
+    val seq: Long,
+    val reset: Boolean,
+    val items: List<TimelineItem>,
+    val older: Boolean,
+)
+
+data class TimelineChange(
+    val session: String,
+    val epoch: String,
+    val previous: Long,
+    val seq: Long,
+    val items: List<TimelineItem>,
+)
+
+fun readTimelineChange(data: JsonObject): TimelineChange {
+    val f = Fields(data, "data")
+    val previous = f.count("previous")
+    val seq = f.count("seq")
+    if (seq <= previous) invalid(f.at("seq"), "expected seq to be above previous")
+    return TimelineChange(
+        f.text("session", ProtocolLimits.MAX_ENTITY_ID_LENGTH),
+        f.text("epoch", ProtocolLimits.MAX_EPOCH_LENGTH),
+        previous,
+        seq,
+        f.list("items", read = ::readItem),
+    )
+}

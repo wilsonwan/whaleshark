@@ -1,0 +1,281 @@
+package io.github.wilsonwan.whaleshark.protocol
+
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+internal fun JsonObject.objects(name: String) =
+    getValue(name).jsonArray.map { it.jsonObject }.also { assertTrue(name, it.isNotEmpty()) }
+
+internal fun JsonObject.str(name: String) = getValue(name).jsonPrimitive.content
+
+internal fun JsonObject.num(name: String) = getValue(name).jsonPrimitive.long
+
+internal fun JsonObject.flag(name: String) = getValue(name).jsonPrimitive.boolean
+
+internal fun JsonObject.obj(name: String) = getValue(name).jsonObject
+
+internal fun JsonObject.item() = readItem(Fields(this, "item"))
+
+internal fun JsonObject.with(name: String, value: JsonElement) = JsonObject(this + (name to value))
+
+internal fun JsonObject.with(name: String, value: String) = with(name, JsonPrimitive(value))
+
+internal val itemExamples
+    get() = ExportedExamples.root.objects("items")
+
+class SessionExamplesTest {
+    private val deferred = setOf("notice", "compaction", "page", "secret")
+
+    private fun compareItem(raw: JsonObject, item: TimelineItem) {
+        assertEquals(raw.str("id"), item.id)
+        assertEquals(raw.num("seq"), item.seq)
+        assertEquals(raw.num("rev"), item.rev)
+        assertEquals(raw.num("time"), item.time)
+        val kind = raw.str("kind")
+        val later =
+            kind in deferred || kind == "request" && raw.obj("details").str("kind") in deferred
+        assertEquals(raw.str("id"), later, item.content == ItemContent.Unknown)
+        when (val c = item.content) {
+            ItemContent.Unknown -> Unit
+            is ItemContent.User -> {
+                assertEquals("user", kind)
+                assertEquals(raw.str("text"), c.text)
+            }
+            is ItemContent.Thinking ->
+                assertEquals(ItemContent.Thinking(raw.str("text"), raw.flag("streaming")), c)
+            is ItemContent.Agent ->
+                assertEquals(
+                    ItemContent.Agent(
+                        raw.str("author"),
+                        raw["model"]?.jsonPrimitive?.contentOrNull,
+                        raw.str("text"),
+                        raw.flag("streaming"),
+                    ),
+                    c,
+                )
+            is ItemContent.TurnEnd -> {
+                assertEquals(raw.str("outcome"), c.outcome.name.lowercase())
+                assertEquals(raw["error"]?.jsonPrimitive?.content, c.error)
+            }
+            is ItemContent.ToolRun -> {
+                assertEquals(raw.str("status"), c.status.name.lowercase())
+                assertEquals(raw["duration"]?.jsonPrimitive?.longOrNull, c.duration)
+                val tool = raw.obj("tool")
+                assertEquals(tool.str("kind"), c.tool.javaClass.simpleName.lowercase())
+                compareFields(tool, c.tool)
+            }
+            is ItemContent.Request -> {
+                assertEquals(raw.obj("details").str("kind"), c.details.kind)
+                compareFields(raw, c)
+            }
+        }
+    }
+
+    private fun compareFields(raw: JsonElement?, value: Any?) {
+        when (value) {
+            null -> assertTrue("$raw", raw == null || raw == JsonNull)
+            is String -> assertEquals(JsonPrimitive(value), raw)
+            is Number -> assertEquals(JsonPrimitive(value), raw)
+            is Boolean -> assertEquals(JsonPrimitive(value), raw)
+            is Enum<*> -> assertEquals(JsonPrimitive(value.name.lowercase().replace('_', '-')), raw)
+            is List<*> -> {
+                val list = checkNotNull(raw).jsonArray
+                assertEquals(list.size, value.size)
+                list.forEachIndexed { i, element -> compareFields(element, value[i]) }
+            }
+            else -> {
+                val fields = checkNotNull(raw).jsonObject
+                value.javaClass.declaredFields
+                    .filterNot { java.lang.reflect.Modifier.isStatic(it.modifiers) }
+                    .forEach {
+                        it.isAccessible = true
+                        val field = it.get(value)
+                        compareFields(if (field is ToolOutput) fields else fields[it.name], field)
+                    }
+            }
+        }
+    }
+
+    @Test
+    fun itemsAndUnknownPairs() {
+        for (raw in itemExamples) compareItem(raw, raw.item())
+        for (pair in ExportedExamples.root.objects("unknownItems")) {
+            val item = pair.obj("item").item()
+            val expected = pair.obj("read")
+            assertEquals("unknown", expected.str("kind"))
+            assertEquals(expected.item().copy(encodedBytes = item.encodedBytes), item)
+        }
+    }
+
+    private fun compareItems(raw: JsonObject, items: List<TimelineItem>) {
+        val array = raw.getValue("items").jsonArray
+        assertEquals(array.size, items.size)
+        items.forEachIndexed { i, item -> compareItem(array[i].jsonObject, item) }
+    }
+
+    @Test
+    fun changesGoThroughTheConnection() {
+        val server = FakeServer().apply { accept() }
+        val changes = mutableListOf<TimelineChange>()
+        server.connection.addEventListener { changes += (it as KnownEvent.TimelineChanged).change }
+        for (raw in ExportedExamples.table("events").objects("timeline.changed")) {
+            server.receive(encodeMessage(Event("timeline.changed", raw.with("new", "field"))))
+            val change = changes.single()
+            assertEquals(raw.str("session"), change.session)
+            assertEquals(raw.str("epoch"), change.epoch)
+            assertEquals(raw.num("seq"), change.seq)
+            assertEquals(raw.num("previous"), change.previous)
+            compareItems(raw, change.items)
+            changes.clear()
+        }
+    }
+
+    private fun params(name: String, p: JsonObject): SessionCall<*>? {
+        fun session() = p.str("session")
+        fun mode() = PermissionMode.entries.single { it.wire == p.str("mode") }
+        return when (name) {
+            "agents.list" -> listAgents()
+            "sessions.start" ->
+                if ("model" in p || "worktree" in p) null
+                else
+                    startSession(
+                        p.str("project"),
+                        p.str("agent"),
+                        if ("mode" in p) mode() else null,
+                    )
+            "sessions.stop" -> stopSession(session())
+            "sessions.setMode" -> setMode(session(), mode())
+            "sessions.send" ->
+                if ("delivery" in p || "attachments" in p) null
+                else sendMessage(session(), p.str("text"))
+            "sessions.answer" -> {
+                val a = p.obj("answer")
+                val answer =
+                    when (a.str("kind")) {
+                        "secret" -> return null
+                        "approval" -> Answer.Approval(a.str("choice"))
+                        "trust" -> Answer.Trust(a.flag("trusted"))
+                        "question" ->
+                            if (a["answers"] == JsonNull) Answer.Dismiss
+                            else
+                                Answer.Questions(
+                                    a.objects("answers").map {
+                                        readQuestionAnswer(Fields(it, "answer"))
+                                    }
+                                )
+                        else -> error("missing answer")
+                    }
+                val request = p.str("request")
+                val open =
+                    itemExamples
+                        .map { it.item().content }
+                        .filterIsInstance<ItemContent.Request>()
+                        .single { it.request == request && it.outcome == RequestOutcome.OPEN }
+                answerRequest(session(), request, open.details, answer)
+            }
+            "timeline.subscribe" ->
+                subscribeTimeline(
+                    session(),
+                    p["cursor"]?.jsonObject?.let { Cursor(it.str("epoch"), it.num("seq")) },
+                )
+            "timeline.fetch" -> fetchTimeline(session(), p["before"]?.jsonPrimitive?.long)
+            "timeline.unsubscribe" -> unsubscribeTimeline(session())
+            else -> error(name)
+        }
+    }
+
+    @Test
+    fun allMethodExamples() {
+        val expected =
+            setOf(
+                "agents.list",
+                "sessions.start",
+                "sessions.send",
+                "sessions.answer",
+                "sessions.stop",
+                "sessions.setMode",
+                "timeline.subscribe",
+                "timeline.unsubscribe",
+                "timeline.fetch",
+            )
+        assertEquals(expected, SessionMethods.readers.keys)
+        for ((name, method) in SessionMethods.readers) {
+            val table = ExportedExamples.table("methods").obj(name)
+            val calls =
+                table.objects("params").mapNotNull { raw ->
+                    params(name, raw)?.also {
+                        assertEquals(method, it.method)
+                        assertEquals(raw, it.params)
+                    }
+                }
+            assertTrue(name, calls.isNotEmpty())
+            for (raw in table.objects("result")) {
+                when (val result = method.result(raw.with("later", "field"))) {
+                    is TimelinePage -> {
+                        compareItems(raw, result.items)
+                        assertEquals(raw.flag("older"), result.older)
+                    }
+                    is TimelineSubscription -> {
+                        compareItems(raw, result.items)
+                        assertEquals(raw.str("epoch"), result.epoch)
+                        assertEquals(raw.num("seq"), result.seq)
+                        assertEquals(raw.flag("reset"), result.reset)
+                        assertEquals(raw.flag("older"), result.older)
+                    }
+                    is StartedSession -> compareFields(raw["session"], result)
+                    is List<*> -> {
+                        val agents = raw.getValue("agents").jsonArray
+                        assertEquals(agents.size, result.size)
+                        result.forEachIndexed { i, entry ->
+                            val agent = agents[i].jsonObject
+                            val modes = agent["permissionModes"] ?: JsonArray(emptyList())
+                            val steer =
+                                agent["capabilities"]?.jsonObject?.get("steer")
+                                    ?: JsonPrimitive(false)
+                            compareFields(
+                                agent.with("permissionModes", modes).with("steer", steer),
+                                entry,
+                            )
+                        }
+                    }
+                    else -> assertEquals(Unit, result)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun badResultsAndEventsEndOnlyTheirOwnConnection() = runTest {
+        val other = FakeServer().apply { accept() }
+        for (method in
+            listOf("timeline.fetch", "timeline.subscribe", "sessions.start", "agents.list")) {
+            val server = FakeServer().apply { accept() }
+            val call =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    runCatching { server.connection.call(method) }
+                }
+            server.send("""{"type":"reply","id":0,"result":{}}""")
+            assertTrue(
+                (call.await().exceptionOrNull() as CallException).failure is CallFailure.Ended
+            )
+            assertEquals("protocol_error", server.lastSent.str("reason"))
+        }
+        val data = ExportedExamples.table("events").objects("timeline.changed").first()
+        for (bad in
+            listOf(
+                data.with("items", "x"),
+                data.with("seq", data.getValue("previous")),
+                data.with("seq", JsonPrimitive(0)),
+            )) {
+            val server = FakeServer().apply { accept() }
+            server.connection.addEventMessageListener { fail() }
+            server.receive(encodeMessage(Event("timeline.changed", bad)))
+            assertEquals("protocol_error", server.lastSent.str("reason"))
+        }
+        assertTrue(other.connection.state.value is ConnectionState.Open)
+    }
+}
