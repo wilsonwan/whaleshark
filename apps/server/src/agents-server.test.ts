@@ -311,6 +311,24 @@ describe("the production server on a machine without Claude Code", () => {
         version: null,
         message: expect.stringContaining("not installed"),
       },
+      {
+        id: "opencode",
+        name: "OpenCode",
+        tools: false,
+        permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],
+        capabilities: {
+          models: false,
+          compact: false,
+          contextUsage: false,
+          steer: false,
+          images: false,
+          files: false,
+          commands: false,
+        },
+        state: "missing",
+        version: null,
+        message: "OpenCode is not installed on this machine. Install it, then check again.",
+      },
     ]);
     const project = await addProject(client);
     expect(

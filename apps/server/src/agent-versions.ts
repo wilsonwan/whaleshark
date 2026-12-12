@@ -5,7 +5,8 @@ import type { SessionClock } from "./timeline.ts";
 
 export type Version = readonly [number, number, number];
 
-export const minimumVersions: { readonly claudecode: Version } = {
+export const minimumVersions: { readonly claudecode: Version; readonly opencode: Version } = {
+  opencode: [2, 5, 1],
   claudecode: [2, 1, 341],
 };
 

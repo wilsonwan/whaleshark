@@ -9,6 +9,7 @@ import { serverEnvironmentReader } from "./agent-environment.ts";
 import { claudeCodeAdapter, type ClaudeCodeProgram } from "./claude-code.ts";
 import { createDictationHandlers } from "./dictation/handlers.ts";
 import { fakeDictation, testDictation } from "./dictation/test-dictation.ts";
+import { openCodeAdapter } from "./opencode.ts";
 import { fakeAdapter, fakeAdapterWith } from "./fake-agent.ts";
 import { fakeModels, refusedModelPrefix } from "./fake-scripts.ts";
 import { firstTools } from "./tools/first-tools.ts";
@@ -342,6 +343,26 @@ function withAdapters(adapters: readonly AgentAdapter[]): ServerSetup {
   };
 }
 
+export function openCodeStandIn(scenario = "normal", version = "2.5.1") {
+  return {
+    command: process.execPath,
+    args: [
+      "--disable-sigusr1",
+      fileURLToPath(new URL("./opencode-stand-in.ts", import.meta.url)),
+      version,
+      scenario,
+    ],
+  };
+}
+
+function onlyOpenCode(scenario = "normal", version = "2.5.1"): ServerSetup {
+  return withAdapters([
+    openCodeAdapter({
+      locate: () => (scenario === "missing" ? undefined : openCodeStandIn(scenario, version)),
+    }),
+  ]);
+}
+
 function diskFull(): number {
   throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
 }
@@ -611,6 +632,14 @@ export const testSetups: Record<string, ServerSetup> = {
   "app-enforced-auto": withAdapters([
     modesAdapter("app-auto", [{ mode: "auto", enforcedBy: "app" } satisfies OfferedMode]),
   ]),
+  opencode: onlyOpenCode(),
+  "opencode-old": onlyOpenCode("normal", "1.9.0"),
+  "opencode-unknown": onlyOpenCode("normal", "unreadable"),
+  "opencode-missing": onlyOpenCode("missing"),
+  "opencode-nonloopback": onlyOpenCode("nonloopback"),
+  "opencode-unprotected": onlyOpenCode("unprotected"),
+  "opencode-never": onlyOpenCode("never"),
+  "opencode-taken": onlyOpenCode("taken"),
   "claude-code-missing": onlyClaudeCode(() => () => undefined),
   "claude-code-old": onlyClaudeCode(() => () => standIn(oldStandInVersion)),
   "claude-code-unreadable": onlyClaudeCode(() => () => standIn("unreadable")),

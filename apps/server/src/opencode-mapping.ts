@@ -1,0 +1,271 @@
+import type { ItemContent, Tool } from "@whaleshark/protocol";
+import type { AdapterOpenOptions, ReportedTurnEnd } from "./adapter.ts";
+import { cutString, fitContent } from "./item-size.ts";
+import {
+  errorMessage,
+  fields,
+  outputText,
+  startTool,
+  text,
+  toolResult,
+  type Fields,
+} from "./opencode-tools.ts";
+
+type Sink = Pick<AdapterOpenOptions, "report" | "log" | "drop">;
+type Group = "text" | "reasoning";
+type ToolCall = { name: string; tool: Tool };
+type OpenPart = "streaming" | "rebuilt" | ToolCall;
+const maxParts = 1000;
+
+function id(value: unknown): string {
+  const result = text(value);
+  if (!result.length || result.length > 1024) throw new Error("Invalid OpenCode id");
+  return result;
+}
+
+function messageID(value: unknown): string {
+  const result = id(value);
+  if (!result.startsWith("msg_")) throw new Error("Invalid OpenCode message id");
+  return result;
+}
+
+function modelName(value: unknown): string {
+  const model = fields(value);
+  text(model.providerID);
+  return cutString(text(model.id));
+}
+
+function textKey(message: string, group: Group, ordinal: unknown): string {
+  if (typeof ordinal !== "number" || !Number.isSafeInteger(ordinal) || ordinal < 0) {
+    throw new Error("Invalid OpenCode ordinal");
+  }
+  return JSON.stringify([message, group, ordinal]);
+}
+
+function toolKey(message: string, callID: unknown): string {
+  return JSON.stringify([message, "tool", id(callID)]);
+}
+
+function failure(error: unknown): ReportedTurnEnd {
+  return { outcome: "failed", error: cutString(errorMessage(error), 2000) };
+}
+
+export class OpenCodeTurn {
+  #sink: Sink;
+  #open = new Map<string, OpenPart>();
+  #finished = new Set<string>();
+  #step?: { id: string; model: string };
+  #ended = false;
+
+  constructor(sink: Sink) {
+    this.#sink = sink;
+  }
+
+  end(result: ReportedTurnEnd): void {
+    if (this.#ended) return;
+    this.#ended = true;
+    this.#open.clear();
+    this.#finished.clear();
+    this.#sink.report({ type: "turn-ended", ...result });
+  }
+
+  event(type: string, data: Fields): void {
+    if (this.#ended) return;
+    try {
+      switch (type) {
+        case "session.idle":
+        case "session.execution.succeeded":
+          return this.end({ outcome: "done" });
+        case "session.execution.interrupted":
+          if (!["user", "shutdown", "superseded", "inactivity"].includes(text(data.reason))) break;
+          return this.end({ outcome: "interrupted" });
+        case "session.execution.failed":
+          return this.end(failure(data.error));
+        case "session.step.started":
+          this.#step = { id: messageID(data.assistantMessageID), model: modelName(data.model) };
+          return;
+        case "session.text.started":
+        case "session.text.delta":
+        case "session.text.ended":
+          return this.#fragment("text", type, data);
+        case "session.reasoning.started":
+        case "session.reasoning.delta":
+        case "session.reasoning.ended":
+          return this.#fragment("reasoning", type, data);
+        case "session.tool.input.started":
+        case "session.tool.input.delta":
+        case "session.tool.input.ended":
+        case "session.tool.called":
+        case "session.tool.progress":
+        case "session.tool.success":
+        case "session.tool.failed":
+          return this.#toolEvent(type, data);
+        case "session.step.ended":
+        case "session.step.streamed":
+        case "session.step.failed":
+        case "session.step.first-token":
+        case "session.tool.durable":
+        case "session.status":
+        case "session.inbox.enqueued":
+        case "session.inbox.delivered":
+          return;
+        default:
+          return this.#sink.drop("an unknown OpenCode event");
+      }
+    } catch {
+      return this.#sink.drop("a malformed OpenCode event");
+    }
+    this.#sink.drop("a malformed OpenCode turn end");
+  }
+
+  #publish(key: string, content: ItemContent, part?: OpenPart): void {
+    if (this.#finished.has(key)) return;
+    const known = this.#open.has(key);
+    if (part === undefined) {
+      this.#open.delete(key);
+      if (this.#finished.size < maxParts) this.#finished.add(key);
+    } else {
+      if (!known && this.#open.size >= maxParts)
+        return this.#sink.drop("too many open OpenCode parts");
+      this.#open.set(key, part);
+    }
+    this.#sink.report({ type: known ? "item-changed" : "item-added", key, content });
+  }
+
+  #fragment(group: Group, type: string, data: Fields): void {
+    const message = messageID(data.assistantMessageID);
+    const key = textKey(message, group, data.ordinal);
+    if (this.#finished.has(key) || type.endsWith(".started")) return;
+    const model = this.#step?.id === message ? this.#step.model : null;
+    if (type.endsWith(".ended")) return this.#text(key, group, model, text(data.text));
+    const delta = text(data.delta);
+    const current = this.#open.get(key);
+    // OpenCode overlays live text on message reads. Queued deltas may already be
+    // in that snapshot. The next .ended replaces it with the authoritative text.
+    if (current === "rebuilt") return;
+    if (!current) this.#text(key, group, model, "", "streaming");
+    if (this.#open.has(key)) this.#sink.report({ type: "text-appended", key, text: delta });
+  }
+
+  #text(
+    key: string,
+    group: Group,
+    model: string | null,
+    value: string,
+    part?: "streaming" | "rebuilt",
+  ): void {
+    const streaming = part !== undefined;
+    this.#publish(
+      key,
+      group === "text"
+        ? { kind: "agent", author: "OpenCode", model, text: value, streaming }
+        : { kind: "thinking", text: value, streaming },
+      part,
+    );
+  }
+
+  #toolEvent(type: string, data: Fields): void {
+    const key = toolKey(messageID(data.assistantMessageID), data.id);
+    if (this.#finished.has(key)) return;
+    const call = this.#open.get(key);
+    if (type === "session.tool.input.started") {
+      const name = id(data.name);
+      if (!call) this.#tool(key, name, startTool(name), "running");
+      return;
+    }
+    if (!call || typeof call === "string")
+      return this.#sink.drop("an OpenCode tool event without a call");
+    if (type === "session.tool.input.delta" || type === "session.tool.input.ended") {
+      text(type === "session.tool.input.delta" ? data.delta : data.text);
+      return;
+    }
+    if (type === "session.tool.progress") {
+      fields(data.metadata);
+      return;
+    }
+    if (typeof data.executed !== "boolean")
+      return this.#sink.drop("an invalid OpenCode tool event");
+    if (type === "session.tool.called") {
+      return this.#tool(key, call.name, startTool(call.name, fields(data.input)), "running");
+    }
+    this.#result(key, call, type === "session.tool.success", data);
+  }
+
+  #result(key: string, call: ToolCall, success: boolean, data: Fields): void {
+    const output = success ? outputText(data.content) : errorMessage(data.error);
+    const metadata = data.metadata === undefined ? {} : fields(data.metadata);
+    const tool = toolResult(call.tool, output, metadata, this.#sink.log);
+    this.#tool(key, call.name, tool, success ? "done" : "failed");
+  }
+
+  #tool(key: string, name: string, tool: Tool, status: "running" | "done" | "failed"): void {
+    const content = { kind: "tool", tool, status, duration: null } as const;
+    if (status !== "running") return this.#publish(key, content);
+    const fitted = fitContent(content).content;
+    if (fitted.kind === "tool") this.#publish(key, fitted, { name, tool: fitted.tool });
+  }
+
+  /** Reads the current prompt's messages, oldest first. */
+  rebuild(messages: unknown[]): void {
+    let remaining = maxParts;
+    for (const value of messages) {
+      if (this.#ended) return;
+      try {
+        const message = fields(value);
+        if (message.type === "idle") {
+          if (message.outcome === "succeeded") return this.end({ outcome: "done" });
+          if (message.outcome === "interrupted") return this.end({ outcome: "interrupted" });
+          if (message.outcome === "failed")
+            return this.end(
+              message.error === undefined
+                ? { outcome: "failed", error: "OpenCode reported an error." }
+                : failure(message.error),
+            );
+          this.#sink.drop("an invalid OpenCode idle message");
+          continue;
+        }
+        if (message.type !== "assistant") continue;
+        const messageId = messageID(message.id);
+        const model = modelName(message.model);
+        const completed = typeof fields(message.time).completed === "number";
+        if (!Array.isArray(message.content)) throw new Error("Invalid OpenCode message");
+        this.#step = { id: messageId, model };
+        const ordinals = { text: 0, reasoning: 0 };
+        for (const item of message.content) {
+          if (remaining <= 0) {
+            if (remaining === 0) this.#sink.drop("too many OpenCode parts to rebuild");
+            remaining = -1;
+            break;
+          }
+          remaining--;
+          try {
+            const part = fields(item);
+            if (part.type === "tool") this.#rebuildTool(messageId, part);
+            else if (part.type === "text" || part.type === "reasoning") {
+              const key = textKey(messageId, part.type, ordinals[part.type]++);
+              this.#text(key, part.type, model, text(part.text), completed ? undefined : "rebuilt");
+            } else this.#sink.drop("an unknown OpenCode part");
+          } catch {
+            this.#sink.drop("a malformed OpenCode part");
+          }
+        }
+      } catch {
+        this.#sink.drop("a malformed OpenCode message");
+      }
+    }
+  }
+
+  #rebuildTool(message: string, part: Fields): void {
+    const key = toolKey(message, part.id);
+    if (this.#finished.has(key)) return;
+    const name = id(part.name);
+    const state = fields(part.state);
+    const running = state.status === "running" || state.status === "streaming";
+    if (!running && state.status !== "completed" && state.status !== "error") {
+      return this.#sink.drop("an unknown OpenCode tool state");
+    }
+    const tool = startTool(name, state.status === "streaming" ? undefined : fields(state.input));
+    if (running) return this.#tool(key, name, tool, "running");
+    this.#result(key, { name, tool }, state.status === "completed", state);
+  }
+}

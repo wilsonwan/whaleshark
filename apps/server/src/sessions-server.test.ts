@@ -720,7 +720,7 @@ describe("the production entry", () => {
     const production = await start("production", { PATH: "/usr/bin:/bin" });
     client = await connect();
     const { agents } = await client.client.call("agents.list", {});
-    expect(agents.map((agent) => agent.id)).toEqual([claudeCodeId]);
+    expect(agents.map((agent) => agent.id)).toEqual([claudeCodeId, "opencode"]);
     expect(await refusal(client.client.call("sessions.start", { project, agent: "fake" }))).toEqual(
       {
         code: "unknown_agent",
