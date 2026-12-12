@@ -1,0 +1,122 @@
+import { readFileSync } from "node:fs";
+import { expect, test } from "vite-plus/test";
+
+const workflow = readFileSync(".github/workflows/android-release.yml", "utf8");
+const ci = readFileSync(".github/workflows/check.yml", "utf8");
+const [header, ...steps] = workflow.trimEnd().split("\n      - ");
+const secrets = [
+  "ANDROID_RELEASE_KEYSTORE",
+  "ANDROID_RELEASE_STORE_PASSWORD",
+  "ANDROID_RELEASE_KEY_ALIAS",
+  "ANDROID_RELEASE_KEY_PASSWORD",
+];
+
+test("only a called or manually dispatched release can sign, with read-only access", () => {
+  expect(workflow).not.toMatch(/pull_request_target|set -x|secrets: inherit/i);
+  expect(header).toBe(`name: Android release
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+    secrets:
+${secrets.map((name) => `      ${name}:\n        required: false`).join("\n")}
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version without the leading v
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  sign:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release
+    steps:`);
+});
+
+test("release steps use the same pinned actions as CI and only call repository scripts", () => {
+  const commands = [];
+  for (const step of steps) {
+    const [command, ...options] = step.split("\n");
+    expect(options.every((line) => line.startsWith("        "))).toBe(true);
+    expect(options.join("\n")).not.toMatch(/\b(?:run|uses|permissions|environment):/);
+    if (command.startsWith("uses: ")) {
+      if (command !== "uses: ./.github/actions/install") {
+        expect(command).toMatch(/^uses: actions\/[\w-]+@[a-f0-9]{40} # v[\d.]+$/);
+      }
+      expect(ci).toContain(command);
+    } else {
+      expect(command).toMatch(/^run: node scripts\/[\w-]+\.ts(?: [\w./-]+)*$/);
+      commands.push(command.slice("run: node scripts/".length));
+    }
+  }
+  expect(commands).toEqual([
+    "check-gradle-wrapper.ts",
+    "android-sdk.ts",
+    "android-release.ts version",
+    "android-release.ts keystore",
+    "android-release.ts build",
+    "verify-apk.ts apps/android/app/build/outputs/apk/release/app-release.apk apps/android/signing-certificate.txt",
+    "android-release.ts package",
+    "android-release.ts clean",
+  ]);
+  expect(steps.at(-1)).toBe("run: node scripts/android-release.ts clean\n        if: always()");
+});
+
+test("only the keystore and Gradle steps receive signing secrets, each by name", () => {
+  const withSecrets = (command: string, names: string[]) =>
+    [
+      `run: node scripts/android-release.ts ${command}`,
+      "        env:",
+      ...names.map((name) => `          ${name}: \${{ secrets.${name} }}`),
+    ].join("\n");
+  expect(steps.filter((step) => /\bsecrets\b/i.test(step))).toEqual([
+    withSecrets("keystore", secrets.slice(0, 1)),
+    withSecrets("build", secrets.slice(1)),
+  ]);
+});
+
+test("only the verified APK, checksum and private mapping are uploaded", () => {
+  const name = "whaleshark-android-${{ inputs.version }}";
+  const path = "apps/android/app/build/outputs";
+  const uploads = steps.filter((step) => step.startsWith("uses: actions/upload-artifact@"));
+  expect(steps.slice(-3, -1)).toEqual(uploads);
+  expect(
+    uploads.map((step) =>
+      step
+        .split("\n")
+        .slice(1)
+        .map((line) => line.trim()),
+    ),
+  ).toEqual([
+    [
+      "with:",
+      `name: ${name}`,
+      "path: |",
+      `${path}/apk/release/${name}.apk`,
+      `${path}/apk/release/${name}.apk.sha256`,
+      "retention-days: 30",
+      "if-no-files-found: error",
+    ],
+    [
+      "with:",
+      `name: ${name}-mapping`,
+      `path: ${path}/mapping/release/mapping.txt`,
+      "retention-days: 90",
+      "if-no-files-found: error",
+    ],
+  ]);
+});
+
+test("the Android check proves signing and always removes its test files", () => {
+  expect(ci).toContain(`      - run: ./gradlew check assembleDebug assembleRelease --no-build-cache
+        working-directory: apps/android
+      - run: node scripts/android-release.ts check
+      - run: node scripts/android-release.ts clean
+        if: always()`);
+});

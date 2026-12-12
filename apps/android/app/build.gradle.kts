@@ -16,6 +16,32 @@ val appVersion =
         text to major * 1_000_000 + minor * 1_000 + patch
     }
 
+class ReleaseSigning(
+    val store: File,
+    val storePassword: String,
+    val alias: String,
+    val keyPassword: String,
+)
+
+fun releaseSigning(env: Map<String, String>): ReleaseSigning? {
+    val names =
+        listOf(
+            "WHALESHARK_SIGNING_KEYSTORE",
+            "WHALESHARK_SIGNING_STORE_PASSWORD",
+            "WHALESHARK_SIGNING_KEY_ALIAS",
+            "WHALESHARK_SIGNING_KEY_PASSWORD",
+        )
+    val missing = names.filter { env[it].isNullOrEmpty() }
+    if (missing.size == names.size) return null
+    if (missing.isNotEmpty()) {
+        throw GradleException("Release signing needs all of: ${missing.joinToString()}.")
+    }
+    val (path, storePassword, alias, keyPassword) = names.map(env::getValue)
+    val store = File(path)
+    if (!store.isFile) throw GradleException("The release keystore file does not exist.")
+    return ReleaseSigning(store, storePassword, alias, keyPassword)
+}
+
 android {
     namespace = "io.github.wilsonwan.whaleshark"
     compileSdk {
@@ -38,6 +64,18 @@ android {
             versionNameSuffix = "-debug"
         }
         release {
+            releaseSigning(System.getenv())?.let { signing ->
+                signingConfig =
+                    signingConfigs.create("release") {
+                        storeFile = signing.store
+                        storePassword = signing.storePassword
+                        keyAlias = signing.alias
+                        keyPassword = signing.keyPassword
+                        enableV1Signing = false
+                        enableV2Signing = true
+                        enableV3Signing = true
+                    }
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
@@ -58,6 +96,39 @@ android {
 
     testOptions { unitTests { isIncludeAndroidResources = true } }
 }
+
+val testReleaseSigning =
+    tasks.register("testReleaseSigning") {
+        val existing = rootProject.file("version.txt")
+        doLast {
+            val env =
+                mapOf(
+                    "WHALESHARK_SIGNING_KEYSTORE" to existing.path,
+                    "WHALESHARK_SIGNING_STORE_PASSWORD" to "test-store",
+                    "WHALESHARK_SIGNING_KEY_ALIAS" to "test-alias",
+                    "WHALESHARK_SIGNING_KEY_PASSWORD" to "test-key",
+                )
+            check(releaseSigning(emptyMap()) == null)
+            check(releaseSigning(env.mapValues { "" }) == null)
+            val signing = checkNotNull(releaseSigning(env))
+            check(signing.store == existing && signing.alias == "test-alias")
+            check(signing.storePassword == "test-store" && signing.keyPassword == "test-key")
+            val partial = env - "WHALESHARK_SIGNING_KEY_ALIAS" - "WHALESHARK_SIGNING_KEY_PASSWORD"
+            val message = runCatching { releaseSigning(partial) }.exceptionOrNull()?.message
+            check(
+                message ==
+                    "Release signing needs all of: WHALESHARK_SIGNING_KEY_ALIAS, WHALESHARK_SIGNING_KEY_PASSWORD."
+            )
+            check(partial.values.none { message.contains(it) })
+            val absent = env + ("WHALESHARK_SIGNING_KEYSTORE" to existing.resolve("missing").path)
+            check(
+                runCatching { releaseSigning(absent) }.exceptionOrNull()?.message ==
+                    "The release keystore file does not exist."
+            )
+        }
+    }
+
+tasks.named("check") { dependsOn(testReleaseSigning) }
 
 kotlin { compilerOptions { allWarningsAsErrors = true } }
 

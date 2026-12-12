@@ -92,7 +92,7 @@ function packageName(line: string) {
   return line.trim().split(/[\s|]/)[0]!.replaceAll("/", ";");
 }
 
-function readVersions(toml: string): Map<string, string> {
+export function readVersions(toml: string): Map<string, string> {
   const versions = new Map<string, string>();
   let inVersions = false;
   for (const line of toml.split(/\r?\n/)) {
