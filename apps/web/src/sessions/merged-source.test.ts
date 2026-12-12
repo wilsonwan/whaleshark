@@ -493,6 +493,24 @@ test("a bound source stops only its own copy of the same session and item", asyn
   expect(await remoteStop).toEqual(failed("Busy", "session_busy"));
 });
 
+test("a press before the merged list publishes a reconnect cannot reach the new connection", async () => {
+  const { source, b } = await live();
+  const paint = vi.fn();
+  vi.stubGlobal("requestAnimationFrame", paint.mockReturnValue(1));
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  const target = source.forMachine(forgeId);
+  b.setState(connected(forgeId, 2));
+  directory(b, "restart", 2);
+  await tick();
+  const stale = target.stopSubagent(key, "run");
+  expect(b.waiting()).not.toContain("sessions.stopSubagent");
+  expect(await stale).toEqual(failed(appFailures.connection_lost));
+  paint.mock.calls[0]![0]();
+  const fresh = target.stopSubagent(key, "run");
+  b.replyTo("sessions.stopSubagent", result({}, 2));
+  expect(await fresh).toEqual(ok(undefined));
+});
+
 test("translate timeline references but keep the server's item ids and unknown items", async () => {
   const { source, b, a } = await live();
   const listener = { item: vi.fn(), reload: vi.fn() };
