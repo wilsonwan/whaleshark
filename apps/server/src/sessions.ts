@@ -937,6 +937,9 @@ export class Sessions implements ToolSessions {
    * runs closes when the turn ends. The next message resumes the conversation.
    */
   trustChanged(projectId: string): void {
+    this.#commands.clearWhere(
+      (id) => (this.#find(id)?.record ?? this.#store.session(id))?.project === projectId,
+    );
     for (const live of this.#sessions.values()) {
       if (live.record.project !== projectId) continue;
       if (live.adapter === undefined && live.opening === undefined) continue;
@@ -1442,6 +1445,7 @@ export class Sessions implements ToolSessions {
       case "context":
         return this.#reportContext(live, event.used, event.limit);
       case "commands": {
+        if (live.closeAfterTurn) return;
         if (!this.adapter(live.record.agent).capabilities.commands) {
           return this.#drop(live, "a list of commands from an agent that lists none");
         }

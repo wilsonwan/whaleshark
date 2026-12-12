@@ -22,7 +22,14 @@ export function isFields(value: unknown): value is Fields {
 }
 
 /** The message is Codex's own. */
-export class CodexAnswerError extends Error {}
+export class CodexAnswerError extends Error {
+  readonly code?: number;
+
+  constructor(message: string, code?: number) {
+    super(message);
+    this.code = code;
+  }
+}
 
 export class CodexSilentError extends Error {}
 
@@ -39,6 +46,7 @@ export interface CodexRpcOptions {
 }
 
 interface PendingRequest {
+  onResult?: (result: unknown) => void;
   method: string;
   resolve: (result: unknown) => void;
   reject: (error: Error) => void;
@@ -74,7 +82,12 @@ export class CodexRpc {
    * Rejects with `CodexAnswerError` on an error answer, `CodexSilentError` on a timeout or too many
    * open requests, and `CodexEndedError` after `end`.
    */
-  request(method: string, params: Fields, timeoutMs: number): Promise<unknown> {
+  request(
+    method: string,
+    params: Fields,
+    timeoutMs: number,
+    onResult?: (result: unknown) => void,
+  ): Promise<unknown> {
     if (this.#ended) return Promise.reject(new CodexEndedError("Codex has ended"));
     if (this.#pending.size >= maxPendingRequests) {
       return Promise.reject(new CodexSilentError("Codex leaves too many requests unanswered"));
@@ -88,7 +101,7 @@ export class CodexRpc {
         this.#pending.delete(id);
         reject(new CodexSilentError(`Codex did not answer ${method} in time`));
       }, timeoutMs);
-      this.#pending.set(id, { method, resolve, reject, timer });
+      this.#pending.set(id, { method, resolve, reject, timer, onResult });
       this.#send(line);
     });
   }
@@ -151,8 +164,21 @@ export class CodexRpc {
     }
     this.#pending.delete(id as number);
     this.#options.clock.clearTimeout(pending.timer);
-    if ("error" in message) pending.reject(new CodexAnswerError(errorText(message.error)));
-    else pending.resolve(message.result);
+    if ("error" in message) {
+      const error = message.error;
+      const code = isFields(error) && typeof error.code === "number" ? error.code : undefined;
+      if (
+        "result" in message ||
+        !isFields(error) ||
+        !Number.isSafeInteger(code) ||
+        typeof error.message !== "string"
+      ) {
+        pending.reject(new Error(errorText(error)));
+      } else pending.reject(new CodexAnswerError(errorText(error), code));
+      return;
+    }
+    pending.onResult?.(message.result);
+    pending.resolve(message.result);
   }
 
   #refuse(id: unknown): void {

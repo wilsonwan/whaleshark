@@ -202,7 +202,7 @@ interface RunningTurn {
   controller: AbortController;
   deaf: boolean;
   over: boolean;
-  pending: Fields[];
+  pending: { params: Fields; answer(): Promise<void> }[];
   script: string;
 }
 
@@ -231,6 +231,13 @@ function initialize(id: unknown, params: Fields): void {
 function openThread(id: unknown, method: ThreadRequest["method"], params: Fields): void {
   if (startMode === "thread-error") {
     void fail(id, internalError, threadError);
+    return;
+  }
+  if (method === "thread/start" && params.ephemeral === true) {
+    const thread = randomUUID();
+    const answer = threadAnswer(thread, 0, false);
+    const ephemeral = { ...threadObject(thread, 0, false), ephemeral: true, model: standInModel };
+    void respond(id, { ...answer, thread: ephemeral, model: standInModel });
     return;
   }
   threadRequest = { method, fields: Object.keys(params).sort(), params };
@@ -384,6 +391,18 @@ function interrupt(id: unknown, params: Fields): void {
 
 let skillsReads = 0;
 
+const levels = new Map([
+  [standInModel, ["low", "medium", "high"]],
+  ["large", ["low", "high"]],
+  ["small", []],
+  ["hidden", ["high"]],
+]);
+function validPair(model: unknown, effort: unknown): boolean {
+  if (typeof model !== "string" || typeof effort !== "string" || model === "hidden") return false;
+  const supported = levels.get(model);
+  return supported?.length === 0 ? effort === "none" : supported?.includes(effort) === true;
+}
+
 function listModels(id: unknown, params: Fields): void {
   if (!params.cursor)
     appendFileSync(
@@ -392,13 +411,13 @@ function listModels(id: unknown, params: Fields): void {
     );
   if (startMode === "hang-models") return;
   if (startMode === "fail-models") return void fail(id, internalError, "Listing failed");
-  const model = (model: string, levels: string[], effort: string) => ({
+  const model = (model: string, effort: string) => ({
     model,
     displayName: model,
     isDefault: model === standInModel,
     hidden: model === "hidden",
     description: "",
-    supportedReasoningEfforts: levels.map((reasoningEffort) => ({ reasoningEffort })),
+    supportedReasoningEfforts: levels.get(model)!.map((reasoningEffort) => ({ reasoningEffort })),
     defaultReasoningEffort: effort,
     inputModalities: model === "small" ? ["text"] : ["text", "image"],
   });
@@ -406,14 +425,11 @@ function listModels(id: unknown, params: Fields): void {
     id,
     params.cursor === "next"
       ? {
-          data: [model("small", [], "none"), model("large", ["low", "high"], "low")],
+          data: [model("small", "none"), model("large", "low")],
           nextCursor: null,
         }
       : {
-          data: [
-            model(standInModel, ["low", "medium", "high"], "medium"),
-            model("hidden", ["high"], "high"),
-          ],
+          data: [model(standInModel, "medium"), model("hidden", "high")],
           nextCursor: "next",
         },
   );
@@ -435,9 +451,12 @@ function steer(id: unknown, params: Fields): void {
     void fail(id, invalidRequest, "Too late");
     return;
   }
-  turn.pending.push(params);
-  if (startMode === "hang-steer") return;
-  void respond(id, { turnId: turn.turn });
+  turn.pending.push({
+    params,
+    answer: async () => {
+      if (startMode !== "hang-steer") await respond(id, { turnId: turn.turn });
+    },
+  });
 }
 
 function request(id: unknown, method: string, params: Fields): void {
@@ -446,7 +465,8 @@ function request(id: unknown, method: string, params: Fields): void {
     else initialize(id, params);
   } else if (!ready) {
     void fail(id, notInitialized, notInitializedText);
-  } else if (method === "model/list") listModels(id, params);
+  } else if (method === "thread/unsubscribe") void respond(id, { status: "unsubscribed" });
+  else if (method === "model/list") listModels(id, params);
   else if (method === "skills/list") {
     skillsReads++;
     const skills = (skillsReads === 1 ? ["example"] : ["example", "changed"]).map((name) => ({
@@ -459,8 +479,18 @@ function request(id: unknown, method: string, params: Fields): void {
     void respond(id, { data: [{ cwd: process.cwd(), skills }] });
   } else if (method === "turn/steer") steer(id, params);
   else if (method === "turn/settings/update") {
-    if (startMode === "live-model") void respond(id, { status: "applied" });
-    else if (startMode === "refuse-model") void fail(id, invalidRequest, "Cannot switch models");
+    if (startMode === "live-model") {
+      if (
+        !running ||
+        running.over ||
+        params.threadId !== running.thread ||
+        params.turnId !== running.turn
+      )
+        void respond(id, { status: "targetUnavailable" });
+      else if (!validPair(params.model, params.effort))
+        void fail(id, invalidRequest, "Cannot switch models");
+      else void respond(id, { status: "applied" });
+    } else if (startMode === "refuse-model") void fail(id, invalidRequest, "Cannot switch models");
     else
       void fail(
         id,

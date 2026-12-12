@@ -14,7 +14,7 @@ export interface StandInPlayer {
   readonly thread: string;
   readonly params: Fields;
   readonly mode: StartMode | undefined;
-  take(): Fields | undefined;
+  take(): { params: Fields; answer(): Promise<void> } | undefined;
   readonly turn: string;
   readonly folder: string;
   readonly priorTurns: number;
@@ -545,12 +545,13 @@ async function steer(player: StandInPlayer) {
       const user = {
         type: "userMessage",
         id: player.itemId(),
-        clientId: message.clientUserMessageId,
-        content: message.input,
+        clientId: message.params.clientUserMessageId,
+        content: message.params.input,
       };
       await item(player, "started", user);
       await item(player, "completed", user);
-      await say(player, [describeInput(message)], false);
+      await message.answer();
+      await say(player, [describeInput(message.params)], false);
     }
   }
   await finish(player);

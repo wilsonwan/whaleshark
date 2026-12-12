@@ -986,6 +986,8 @@ describe("resume", () => {
       "initialized",
       "model/list",
       "model/list",
+      "thread/start",
+      "thread/unsubscribe",
       "thread/resume",
       "skills/list",
       "turn/start",
@@ -1462,17 +1464,45 @@ describe("Codex conversations", () => {
   function step(n: number) {
     writeFileSync(join(standInFolder(), "step-" + n), "");
   }
+  test("withdrawing trust hides skills immediately and keeps the running turn's steer", async () => {
+    await start("codex");
+    const client = await connect();
+    const project = await addProject(client);
+    const session = await codex(client, project);
+    await client.client.call("sessions.send", { session, text: "steer" });
+    const commands = async () =>
+      (await client.client.call("sessions.commands", { session })).commands;
+    await vi.waitFor(async () => expect(await commands()).toMatchObject([{ name: "example" }]), {
+      timeout: 10000,
+    });
+    await client.client.call("projects.setTrust", { project, trust: "untrusted" });
+    expect(await commands()).toEqual([]);
+    await client.client.call("sessions.send", { session, text: "/example", delivery: "steer" });
+    await waitForSteers(1);
+    step(1);
+    step(2);
+    await waitForState(client, session, "done");
+    expect(lastAgentText(await timeline(client, session))).toContain("skill example");
+    expect(await commands()).toEqual([]);
+  });
   test("two identical steers are taken once each at successive tools in the same turn", async () => {
     const { client, session } = await ready();
     await client.client.call("sessions.send", { session, text: "steer" });
     for (let i = 0; i < 2; i++)
       await client.client.call("sessions.send", { session, delivery: "steer", text: "same" });
-    await waitForSteers(2);
+    await waitForSteers(1);
+    const first = sentRequests(session).find((c) => c.method === "turn/steer");
+    expect(
+      rawEntries(session).some((line) =>
+        line.startsWith('{"id":' + String(first?.id) + ',"result":'),
+      ),
+    ).toBe(false);
     expect(await queue(client, session)).toHaveLength(2);
     step(1);
     await vi.waitFor(async () => expect(await queue(client, session)).toHaveLength(1), {
       timeout: 10000,
     });
+    await waitForSteers(2);
     step(2);
     await waitForState(client, session, "done");
     const items = known(await timeline(client, session));
@@ -1489,6 +1519,25 @@ describe("Codex conversations", () => {
     const calls = sentRequests(session).filter((call) => call.method?.startsWith("turn/"));
     expect(new Set(calls.map((call) => call.params?.clientUserMessageId)).size).toBe(3);
     expect(calls.filter((call) => call.method === "turn/start")).toHaveLength(1);
+    const replies = rawEntries(session)
+      .filter((line) => line.startsWith("{"))
+      .map(
+        (line) =>
+          JSON.parse(line) as {
+            id?: unknown;
+            method?: string;
+            params?: { item?: { clientId?: string } };
+          },
+      );
+    for (const call of calls.filter((c) => c.method === "turn/steer")) {
+      const receipt = replies.findIndex(
+        (r) =>
+          r.method === "item/started" &&
+          r.params?.item?.clientId === call.params?.clientUserMessageId,
+      );
+      expect(receipt).toBeGreaterThan(-1);
+      expect(replies.findIndex((r) => r.id === call.id)).toBeGreaterThan(receipt);
+    }
   });
   test.each(["stop", "hang-steer", "restart"])(
     "%s with a steer still pending leaves a follow-up without starting it",
@@ -1607,6 +1656,14 @@ describe("Codex conversations", () => {
       if (mode === "refuse-model")
         expect(await refusal(change)).toMatchObject({ code: errorCode.modelUnavailable });
       else await change;
+      const live = sentRequests(session).find((call) => call.method === "turn/settings/update");
+      const steer = sentRequests(session).find((call) => call.method === "turn/steer");
+      expect(live?.params).toEqual({
+        threadId: steer?.params?.threadId,
+        turnId: steer?.params?.expectedTurnId,
+        model: "large",
+        effort: "high",
+      });
       step(1);
       step(2);
       await waitForState(client, session, "done");
@@ -1619,6 +1676,34 @@ describe("Codex conversations", () => {
       );
     },
   );
+  test("does not retry a disabled live switch on a later turn", async () => {
+    const { client, session } = await ready();
+    await client.client.call("sessions.send", { session, text: "steer" });
+    await client.client.call("sessions.send", { session, text: "reply", delivery: "steer" });
+    await waitForSteers(1);
+    await client.client.call("sessions.setModel", {
+      session,
+      model: "large",
+      thinkingLevel: "low",
+    });
+    await client.client.call("sessions.stop", { session });
+    const [entry] = await queue(client, session);
+    await client.client.call("sessions.unqueue", { session, entry: entry!.id });
+    await client.client.call("sessions.send", { session, text: "steer" });
+    await client.client.call("sessions.send", { session, text: "other", delivery: "steer" });
+    await waitForSteers(2);
+    await client.client.call("sessions.setModel", {
+      session,
+      model: "large",
+      thinkingLevel: "high",
+    });
+    expect(sentRequests(session).filter((c) => c.method === "turn/settings/update")).toHaveLength(
+      1,
+    );
+    step(1);
+    step(2);
+    await waitForState(client, session, "done");
+  });
   test.each(["normal", "early-compact", "fail-compact", "reject-compact", "stop-compact"] as const)(
     "manual compaction (%s) runs without a user turn",
     async (mode) => {

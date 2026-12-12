@@ -106,6 +106,13 @@ describe("model list", () => {
   ])("rejects invalid pages and repeated or oversized cursors", async (response) => {
     await expect(readModels(async () => response)).rejects.toThrow();
   });
+  test("a cursor past 4096 characters is rejected before another request", async () => {
+    let calls = 0;
+    await expect(
+      readModels(async () => ({ data: [], nextCursor: ++calls === 1 ? "x".repeat(4097) : null })),
+    ).rejects.toThrow("cursor");
+    expect(calls).toBe(1);
+  });
   test("accepts a 4096-character cursor", async () => {
     const cursor = "x".repeat(4096);
     const result = await readModels(async (params) =>
@@ -295,6 +302,18 @@ describe("steering", () => {
       expect(taken).toEqual([]);
     },
   );
+  test("the wrong returned turn fails even after a matching receipt", async () => {
+    const { steers, writes, taken, ends } = steering();
+    steers.start("turn");
+    steers.add("a", "message", []);
+    await vi.waitFor(() => expect(writes).toHaveLength(1));
+    const write = writes[0]!;
+    steers.receipt(write.id);
+    write.resolve({ turnId: "wrong" });
+    steers.end({ outcome: "done" });
+    await vi.waitFor(() => expect(ends).toEqual(["failed"]));
+    expect(taken).toEqual(["a"]);
+  });
   test("stopping before start drops pending writes", async () => {
     const { steers, writes } = steering();
     steers.add("a", "message", []);
@@ -371,6 +390,7 @@ describe("manual compaction", () => {
       });
     mapping.threadOpened("a", "m");
     mapping.turnStarting(true);
+    mapping.compactAcknowledged();
     end("completed");
     sample(99);
     mapping.turnStarted("t");
@@ -410,6 +430,7 @@ describe("manual compaction", () => {
       content: { status: "failed", tokensBefore: 200, error: "x".repeat(3999) + "…" },
     });
     mapping.turnStarting(true);
+    mapping.compactAcknowledged();
     mapping.turnStarted("t");
     end("completed");
     expect(events.at(-2)).toMatchObject({
@@ -456,4 +477,42 @@ describe("manual compaction", () => {
       await session.close();
     }
   });
+});
+
+test("only complete user receipts on an unused item id count", () => {
+  const receipts: string[] = [];
+  const mapping = new CodexMapping({
+    report: () => {},
+    drop: () => {},
+    receipt: (id) => receipts.push(id),
+  });
+  mapping.threadOpened("thread", "model");
+  mapping.turnStarting();
+  mapping.turnStarted("turn");
+  const emit = (item: unknown) =>
+    mapping.notification("item/started", { threadId: "thread", turnId: "turn", item });
+  emit({ type: "agentMessage", id: "busy", text: "" });
+  emit({ type: "userMessage", id: "busy", clientId: "busy", content: [] });
+  emit({ type: "userMessage", id: "other", clientId: "bad", content: {} });
+  emit({ type: "userMessage", id: "real", clientId: "ok", content: [] });
+  expect(receipts).toEqual(["ok"]);
+});
+test("automatic compactions ignore older duplicates and bound completed ids", () => {
+  const events: AdapterEvent[] = [];
+  const mapping = new CodexMapping({ report: (e) => events.push(e), drop: () => {} });
+  mapping.threadOpened("thread", "model");
+  mapping.turnStarting();
+  mapping.turnStarted("turn");
+  const complete = (id: string) =>
+    mapping.notification("item/completed", {
+      threadId: "thread",
+      turnId: "turn",
+      item: { type: "contextCompaction", id },
+    });
+  complete("a");
+  complete("b");
+  complete("a");
+  expect(events).toHaveLength(4);
+  for (let i = 2; i <= 1000; i++) complete(String(i));
+  expect(events).toHaveLength(2000);
 });

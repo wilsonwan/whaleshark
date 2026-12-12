@@ -193,11 +193,8 @@ type Choice = Pick<AdapterOpenOptions, "model" | "thinkingLevel">;
 interface Turn {
   steers?: CodexSteers;
   images?: boolean;
-  compact?: {
-    timer?: unknown;
-    acknowledged: boolean;
-    ended?: Extract<AdapterEvent, { type: "turn-ended" }>;
-  };
+  starting?: Promise<void>;
+  compact?: { timer?: unknown; candidate?: string };
   id: string | undefined;
   interrupt: "none" | "asked" | "sent";
 }
@@ -217,7 +214,7 @@ class CodexSession implements AdapterSession {
   #reading = false;
   #again = false;
   #liveSwitch = true;
-  #previous: string | undefined;
+  #previous = new Set<string>();
   #turn: Turn | undefined;
   #failure: string | undefined;
   #over = false;
@@ -254,13 +251,7 @@ class CodexSession implements AdapterSession {
       report: (event) => {
         if (this.#failure !== undefined) return;
         const turn = this.#turn;
-        if (event.type === "turn-ended" && turn) {
-          if (turn.steers) return turn.steers.end(event);
-          if (turn.compact && !turn.compact.acknowledged) {
-            turn.compact.ended = event;
-            return;
-          }
-        }
+        if (event.type === "turn-ended" && turn?.steers) return turn.steers.end(event);
         this.#report(event);
       },
       receipt: (id) => this.#turn?.steers?.receipt(id),
@@ -280,7 +271,10 @@ class CodexSession implements AdapterSession {
   }
 
   startTurn(text: string, attachments: readonly AdapterAttachment[]): void {
-    const turn: Turn = { id: undefined, interrupt: "none" };
+    const turn: Turn = {
+      id: undefined,
+      interrupt: "none",
+    };
     turn.steers = new CodexSteers({
       input: (message) => codexInput(message.text, message.attachments, this.#paths, turn.images),
       send: (expectedTurnId, clientUserMessageId, input) =>
@@ -306,12 +300,12 @@ class CodexSession implements AdapterSession {
   }
 
   compact(): void {
-    this.#start({ id: undefined, interrupt: "none", compact: { acknowledged: false } }, "", []);
+    this.#start({ id: undefined, interrupt: "none", compact: {} }, "", []);
   }
 
   #start(turn: Turn, text: string, attachments: readonly AdapterAttachment[]): void {
     this.#turn = turn;
-    this.#run(turn, text, attachments).catch((error: unknown) => {
+    turn.starting = this.#run(turn, text, attachments).catch((error: unknown) => {
       if (this.#turn === turn) this.#giveUp(this.#failureOf(error));
     });
   }
@@ -356,26 +350,43 @@ class CodexSession implements AdapterSession {
     const failed = { outcome: "failed", text: "Codex ended before it switched its model" } as const;
     if (this.#over || this.#failure) return failed;
     const choice = { model, thinkingLevel };
+    const turn = this.#turn;
+    let updating = false;
     try {
+      if (turn?.steers && !turn.id) await turn.starting;
+      if (this.#over || this.#failure) return failed;
       if (this.#thread) {
+        if (model === null) await this.#resolveDefault();
         const pair = this.#selection(choice);
-        const turn = this.#turn;
-        if (this.#liveSwitch && turn?.id && turn.steers && turn.interrupt === "none") {
-          const result = await this.#request("turn/settings/update", {
-            threadId: this.#thread,
-            turnId: turn.id,
-            ...pair,
-          });
+        if (
+          this.#liveSwitch &&
+          turn?.id &&
+          turn === this.#turn &&
+          turn.steers &&
+          turn.interrupt === "none"
+        ) {
+          updating = true;
+          const result = await this.#rpc.request(
+            "turn/settings/update",
+            {
+              threadId: this.#thread,
+              turnId: turn.id,
+              ...pair,
+            },
+            requestTimeoutMs,
+            (answer) => {
+              if (isFields(answer) && answer.status === "applied" && turn === this.#turn) {
+                turn.images = this.#find(pair.model)?.images;
+                this.#mapping.setModel(pair.model);
+              }
+            },
+          );
           if (
             !isFields(result) ||
             (result.status !== "applied" && result.status !== "targetUnavailable")
           ) {
             this.#giveUp(unreadableAnswerText);
             return { outcome: "failed", text: unreadableAnswerText };
-          }
-          if (result.status === "applied" && turn === this.#turn) {
-            turn.images = this.#find(pair.model)?.images;
-            this.#mapping.setModel(pair.model);
           }
         }
       }
@@ -384,7 +395,11 @@ class CodexSession implements AdapterSession {
         this.#giveUp(this.#failureOf(error));
         return failed;
       }
-      if (error.message !== "turn settings updates require the step_model_switching feature") {
+      if (
+        !updating ||
+        (error.code !== -32601 &&
+          error.message !== "turn settings updates require the step_model_switching feature")
+      ) {
         return { outcome: "refused", text: error.message };
       }
       this.#liveSwitch = false;
@@ -398,7 +413,10 @@ class CodexSession implements AdapterSession {
     const turn = this.#turn;
     this.#turn = undefined;
     if (turn?.interrupt === "sent") this.#rpc.interrupted();
-    if (turn?.id) this.#previous = turn.id;
+    if (turn?.id) {
+      this.#previous.add(turn.id);
+      if (this.#previous.size > 1000) this.#previous.delete(this.#previous.values().next().value!);
+    }
     if (turn?.compact?.timer !== undefined) this.#clock.clearTimeout(turn.compact.timer);
     turn?.steers?.stop();
   }
@@ -425,8 +443,7 @@ class CodexSession implements AdapterSession {
           requestTimeoutMs,
         );
         await this.#request("thread/compact/start", { threadId: this.#thread });
-        turn.compact.acknowledged = true;
-        if (turn.compact.ended && this.#turn === turn) this.#report(turn.compact.ended);
+        if (this.#turn === turn) this.#mapping.compactAcknowledged();
         return;
       }
       const pair = this.#selection(this.#choice);
@@ -477,26 +494,50 @@ class CodexSession implements AdapterSession {
       return;
     }
     const turn = this.#turn;
-    if (
-      method === "turn/started" &&
-      turn?.compact?.timer !== undefined &&
-      !turn.id &&
-      isFields(params) &&
-      params.threadId === this.#thread &&
-      isFields(params.turn) &&
-      params.turn.status === "inProgress"
-    ) {
-      const id = params.turn.id;
+    if (turn?.compact?.timer !== undefined) {
+      if (!isFields(params) || params.threadId !== this.#thread) return;
+      const compact = turn.compact;
       if (
-        typeof id === "string" &&
-        id !== "" &&
-        id.length <= maxTurnIdLength &&
-        id !== this.#previous
+        method === "turn/started" &&
+        isFields(params.turn) &&
+        params.turn.status === "inProgress"
       ) {
-        this.#clock.clearTimeout(turn.compact.timer);
-        this.#started(turn, id);
+        const id = params.turn.id;
+        if (
+          typeof id === "string" &&
+          id !== "" &&
+          id.length <= maxTurnIdLength &&
+          !this.#previous.has(id)
+        ) {
+          compact.candidate = structuredClone(id);
+          this.#sendInterrupt(turn);
+        }
+        return;
       }
-      return;
+      const candidate = compact.candidate;
+      if (!candidate) return;
+      if (method === "thread/tokenUsage/updated" && params.turnId === candidate) {
+        this.#mapping.holdUsage(params);
+        return;
+      }
+      const item = params.item;
+      const begins =
+        (method === "item/started" || method === "item/completed") &&
+        params.turnId === candidate &&
+        isFields(item) &&
+        item.type === "contextCompaction" &&
+        typeof item.id === "string" &&
+        item.id !== "" &&
+        item.id.length <= maxTurnIdLength;
+      const ends =
+        method === "turn/completed" &&
+        isFields(params.turn) &&
+        params.turn.id === candidate &&
+        (params.turn.status === "failed" || params.turn.status === "interrupted");
+      if (!begins && !ends) return;
+      this.#clock.clearTimeout(compact.timer);
+      compact.timer = undefined;
+      this.#started(turn, candidate);
     }
     this.#mapping.notification(method, params);
   }
@@ -507,20 +548,39 @@ class CodexSession implements AdapterSession {
       return;
     }
     this.#reading = true;
-    try {
-      const answer = await this.#request("skills/list", { cwds: [this.#open.folder] });
-      const { commands, paths } = readSkills(answer, this.#open.folder, this.#open.drop);
-      this.#paths = paths;
-      this.#report({ type: "commands", commands });
-    } catch {
-      if (!this.#over) this.#open.log("Whaleshark could not read the skills of Codex");
-    } finally {
-      this.#reading = false;
-      if (this.#again && !this.#over && !this.#failure) {
-        this.#again = false;
-        void this.#skills();
+    const deadline = this.#clock.now() + requestTimeoutMs;
+    do {
+      this.#again = false;
+      try {
+        const answer = await this.#rpc.request(
+          "skills/list",
+          { cwds: [this.#open.folder] },
+          deadline - this.#clock.now(),
+        );
+        const { commands, paths } = readSkills(answer, this.#open.folder, this.#open.drop);
+        if (!this.#again) {
+          this.#paths = paths;
+          this.#report({ type: "commands", commands });
+        }
+      } catch {
+        if (!this.#over) this.#open.log("Whaleshark could not read the skills of Codex");
       }
-    }
+    } while (this.#again && !this.#over && !this.#failure && this.#clock.now() < deadline);
+    this.#reading = false;
+  }
+
+  async #resolveDefault(): Promise<string> {
+    if (this.#defaultModel) return this.#defaultModel;
+    const result = await this.#request("thread/start", { ...fullAccess, ephemeral: true });
+    const id = threadIdOf(result);
+    if (!isFields(result) || !id || id === this.#thread || id === this.#open.reference)
+      throw new Error(unreadableAnswerText);
+    await this.#request("thread/unsubscribe", { threadId: id });
+    const model = typeof result.model === "string" ? this.#find(result.model) : undefined;
+    if (!model || accessMismatch(result))
+      throw new CodexAnswerError("Codex did not give a usable default model");
+    this.#defaultModel = model.listed.id;
+    return this.#defaultModel;
   }
 
   async #openThread(): Promise<string | undefined> {
@@ -528,10 +588,8 @@ class CodexSession implements AdapterSession {
     this.#initialized = true;
     const { reference } = this.#open;
     this.#models = await readModels((params) => this.#request("model/list", params));
-    this.#defaultModel = this.#models.find((entry) => entry.listed.default)?.listed.id;
-    const model = this.#choice.model ?? (reference === undefined ? undefined : this.#defaultModel);
-    if (reference !== undefined && !model)
-      throw new CodexAnswerError("Codex did not give a default model to resume with");
+    const model =
+      this.#choice.model ?? (reference === undefined ? undefined : await this.#resolveDefault());
     const settings = { ...fullAccess, ...(model && { model }) };
     let result: unknown;
     try {
@@ -574,19 +632,18 @@ class CodexSession implements AdapterSession {
   }
 
   #sendInterrupt(turn: Turn): void {
+    const turnId = turn.id ?? turn.compact?.candidate;
     if (
       this.#turn !== turn ||
       turn.interrupt !== "asked" ||
-      turn.id === undefined ||
+      turnId === undefined ||
       this.#thread === undefined
     )
       return;
     turn.interrupt = "sent";
-    this.#request("turn/interrupt", { threadId: this.#thread, turnId: turn.id }).catch(
-      (error: unknown) => {
-        if (this.#turn === turn) this.#giveUp(this.#failureOf(error));
-      },
-    );
+    this.#request("turn/interrupt", { threadId: this.#thread, turnId }).catch((error: unknown) => {
+      if (this.#turn === turn) this.#giveUp(this.#failureOf(error));
+    });
   }
 
   #failureOf(error: unknown): string {
@@ -596,14 +653,14 @@ class CodexSession implements AdapterSession {
 
   #giveUp(text: string): void {
     if (this.#over || this.#failure !== undefined) return;
-    if (this.#turn?.compact && this.#turn.interrupt === "none") this.#mapping.turnRefused(text);
+    if (this.#turn?.interrupt === "none") this.#mapping.turnRefused(text);
     this.#failure = text;
     void this.#agent?.close();
   }
 
   #exited(exit: ProcessExit): void {
     this.#rpc.end();
-    if (this.#turn?.compact && this.#turn.interrupt === "none" && !this.#failure)
+    if (this.#turn?.interrupt === "none" && !this.#failure)
       this.#mapping.turnRefused("Compaction failed");
     const failure = this.#failure ?? (this.#initialized ? undefined : notStartedText);
     if (this.#turn !== undefined && failure !== undefined) {

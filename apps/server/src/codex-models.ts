@@ -117,11 +117,14 @@ export async function listCodexModels(
   signal.throwIfAborted();
   const folder = await mkdtemp(join(tmpdir(), "whaleshark-models-"));
   let agent: AgentProcess | undefined;
+  let startedThread = false;
   const rpc = new CodexRpc({
     clock,
     write: (text) => agent?.write(text),
     unreadBytes: () => agent?.stdin.writableLength ?? 0,
-    onNotification: () => {},
+    onNotification: (method) => {
+      if (method === "thread/started" || method === "turn/started") startedThread = true;
+    },
     drop: () => {},
     rawLog: () => {},
   });
@@ -145,6 +148,7 @@ export async function listCodexModels(
     const models = await readModels((params) =>
       rpc.request("model/list", params, requestTimeoutMs),
     );
+    if (startedThread) throw new Error("Codex started a thread while listing models");
     return models.map((model) => model.listed);
   } finally {
     signal.removeEventListener("abort", abort);

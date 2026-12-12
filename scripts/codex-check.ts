@@ -484,6 +484,12 @@ export function tallyCodexDropped(entries: readonly CodexLogEntry[]): CodexTally
     const { id, method } = message;
     if (fromAdapter) {
       if (typeof method !== "string" || id === undefined) continue;
+      if (
+        method === "thread/start" &&
+        isFields(message.params) &&
+        message.params.ephemeral === true
+      )
+        continue;
       pending.set(id, method);
       if (
         method === "turn/steer" &&
@@ -525,6 +531,7 @@ export function tallyCodexDropped(entries: readonly CodexLogEntry[]): CodexTally
     const answered = pending.get(id);
     pending.delete(id);
     const result = isFields(message.result) ? message.result : undefined;
+    if (answered === "thread/compact/start" && result) mapping.compactAcknowledged();
     if (answered === "turn/start") {
       const turn = isFields(result?.turn) ? result.turn : {};
       if (typeof turn.id === "string") mapping.turnStarted(turn.id);

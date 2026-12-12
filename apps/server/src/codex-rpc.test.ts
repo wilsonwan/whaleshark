@@ -518,3 +518,15 @@ test("a stopped turn releases the steer and interrupt slots without disturbing a
   rpc.push('{"id":1,"result":{}}\n');
   expect(await skills).toEqual({});
 });
+
+test.each([null, {}, { code: -32600, message: "refusal" }])(
+  "a result and an error never count as an unambiguous steer refusal",
+  async (error) => {
+    const { rpc } = setup();
+    const response = rpc.request("turn/steer", {}, 1000);
+    rpc.push(JSON.stringify({ id: 1, error, result: { turnId: "t" } }) + "\n");
+    const problem = await failure(response);
+    expect(problem).toBeInstanceOf(Error);
+    expect(problem).not.toBeInstanceOf(CodexAnswerError);
+  },
+);

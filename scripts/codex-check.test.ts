@@ -855,6 +855,8 @@ if (args[0] === "--version") {
     if (method === "initialize") send({ id, result: { userAgent: "scripted" } });
     else if (method === "model/list") send({id,result:{data:[{model:"gpt-fake",isDefault:true,defaultReasoningEffort:"low"}],nextCursor:null}});
     else if (method === "skills/list") send({id,result:{data:[{cwd:process.cwd(),skills:[]}]}});
+    else if (method === "thread/unsubscribe") send({id,result:{status:"unsubscribed"}});
+    else if (method === "thread/start" && params.ephemeral) opened(id,"temporary");
     else if (method === "thread/start") {
       const state = readState();
       const thread = crypto.randomUUID();
@@ -1181,6 +1183,11 @@ describe("the conversation selection", () => {
       thinkingLevels: [{ id: "low", name: "Low" }],
     };
     const [first, second] = selectModels([{ ...model, id: "other" }, model]);
+    const both = {
+      ...model,
+      thinkingLevels: [...model.thinkingLevels, { id: "high", name: "High" }],
+    };
+    expect(selectModels([both, { ...both, id: "other" }])[1].thinkingLevel).toBe("high");
     expect(first.model).toBe("mini");
     expect(second.model).toBe("other");
     expect(() => selectModels([])).toThrow();
@@ -1232,6 +1239,14 @@ describe("the conversation selection", () => {
     judgeSteer(list, "extra");
     expect(() => judgeSteer(list.slice(0, 3), "extra")).toThrow();
     judgeReply(list, "done", ["marker", "red", "word"], "absent", "mini");
+    const final = item({
+      kind: "agent",
+      model: "mini",
+      author: "Codex",
+      streaming: false,
+      text: "done",
+    });
+    expect(() => judgeReply([...list, final], "done", ["marker"], "absent", "mini")).toThrow();
     expect(() => judgeReply(list, "done", ["mark"], "absent", "mini")).toThrow();
     expect(() => judgeReply(list, "done", ["missing"], "absent", "mini")).toThrow();
     expect(() => judgeReply(list, "done", [], "marker", "mini")).toThrow();

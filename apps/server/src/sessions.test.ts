@@ -4920,6 +4920,38 @@ describe("slash commands", () => {
     expect(sessions.commands({ session: id })).toEqual({ commands: [], known: false });
   });
 
+  test.each(["running", "idle", "exited", "archived"])(
+    "a trust change clears commands until a new adapter reports (%s)",
+    async (state) => {
+      const { sessions, projects, running, report, last } = setup({
+        capabilities: { commands: true, steer: true },
+      });
+      const session = await running();
+      report(list("example"));
+      if (state !== "running") report({ type: "turn-ended", outcome: "done" });
+      if (state === "exited") report({ type: "exited", code: 0, signal: null });
+      if (state === "archived") await sessions.archive({ session, archived: true });
+      projects.setTrust(projectId, "untrusted");
+      sessions.trustChanged(projectId);
+      expect(sessions.commands({ session }).commands).toEqual([]);
+      if (state === "archived") await sessions.archive({ session, archived: false });
+      last().options.report(list("old"));
+      expect(sessions.commands({ session }).commands).toEqual([]);
+      if (state === "running") {
+        sessions.send({ session, text: "/example", delivery: "steer" });
+        expect(last().steers[0]?.text).toBe("/example");
+        report({ type: "message-taken", key: last().steers[0]!.key });
+        report({ type: "turn-ended", outcome: "done" });
+      }
+      sessions.send({ session, text: "again" });
+      await tick();
+      expect(last().options.trusted).toBe(false);
+      expect(sessions.commands({ session }).commands).toEqual([]);
+      report(list("new"));
+      expect(sessions.commands({ session }).commands).toEqual([command("new")]);
+    },
+  );
+
   test("a list reported while a turn runs is returned, and each report replaces the one before", async () => {
     const { running, report, sessions } = setup(withCommands);
     const id = await running();

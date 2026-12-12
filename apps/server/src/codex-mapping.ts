@@ -46,6 +46,7 @@ type ItemReader = (
 type DeltaTarget = "agentMessage" | "reasoning" | "commandExecution";
 
 interface OpenItem {
+  model: string | null;
   type: string;
   hasText: boolean;
 }
@@ -178,7 +179,9 @@ export class CodexMapping {
   #compaction:
     | { key: string; before: number | null; after: number | null; completed: boolean }
     | undefined;
-  #lastCompactKey: string | undefined;
+  #finishedCompactions = new Set<string>();
+  #waitingForReply = false;
+  #pendingEnd: ReportedTurnEnd | undefined;
 
   constructor(sink: MappingSink) {
     this.#sink = sink;
@@ -196,6 +199,7 @@ export class CodexMapping {
   turnStarting(manual = false): void {
     this.#manual = manual;
     this.#reset();
+    this.#waitingForReply = manual;
     this.#turn = { state: "starting" };
   }
 
@@ -209,13 +213,22 @@ export class CodexMapping {
     this.#earlyLength = 0;
   }
 
+  compactAcknowledged(): void {
+    this.#waitingForReply = false;
+    const end = this.#pendingEnd;
+    this.#pendingEnd = undefined;
+    if (end) this.#finishTurn(end);
+  }
+
   turnRefused(error?: string): void {
-    if (this.#manual && this.#turn.state !== "none" && error) this.#failedCompaction(error);
+    if ((this.#manual || this.#compaction) && this.#turn.state !== "none" && error)
+      this.#failedCompaction(error);
     this.#turn = { state: "none" };
     this.#reset();
   }
 
   notification(method: string, params: unknown): void {
+    if (this.#pendingEnd) return;
     try {
       this.#map(method, params);
     } catch {
@@ -258,13 +271,19 @@ export class CodexMapping {
     this.#error = undefined;
     this.#used = null;
     this.#compaction = undefined;
-    this.#lastCompactKey = undefined;
+    this.#finishedCompactions.clear();
+    this.#waitingForReply = false;
+    this.#pendingEnd = undefined;
   }
 
   #isCurrent(thread: string, turn: string, method: string, params: unknown): boolean {
     if (thread !== this.#thread) return false;
     if (this.#turn.state === "starting" && !this.#manual) this.#hold(method, params);
     return this.#turn.state === "running" && turn === this.#turn.id;
+  }
+
+  holdUsage(params: Fields): void {
+    this.#hold("thread/tokenUsage/updated", params);
   }
 
   #hold(method: string, params: unknown): void {
@@ -302,7 +321,8 @@ export class CodexMapping {
       if (typeof type === "string" && unshownItems.has(type)) return;
       return this.#sink.drop("an item from Codex of an unknown type");
     }
-    const read = reader(item, phase, this.#model);
+    const open = this.#open.get(key);
+    const read = reader(item, phase, open ? open.model : this.#model);
     if (read === undefined) {
       return this.#sink.drop("an item from Codex that does not match its schema");
     }
@@ -339,7 +359,9 @@ export class CodexMapping {
   }
 
   #compact(key: string, phase: ItemPhase): void {
-    if (key === this.#lastCompactKey) return;
+    if (this.#finishedCompactions.has(key)) return;
+    if (this.#finishedCompactions.size >= maxOpenItems)
+      return this.#sink.drop("too many compactions in one Codex turn");
     const open = this.#open.get(key);
     if (open && open.type !== "contextCompaction")
       return this.#sink.drop("a compaction from Codex with another item's id");
@@ -369,7 +391,7 @@ export class CodexMapping {
     const compact = this.#compaction;
     if (!compact) return;
     this.#completed(compact.key, "contextCompaction", { content: this.#compactContent("done") });
-    this.#lastCompactKey = compact.key;
+    this.#finishedCompactions.add(compact.key);
     this.#used = compact.after;
     this.#compaction = undefined;
   }
@@ -391,7 +413,7 @@ export class CodexMapping {
     if (this.#open.size >= maxOpenItems) {
       return this.#sink.drop(`an item from Codex past the ${maxOpenItems} open at once`);
     }
-    this.#open.set(key, { type, hasText: false });
+    this.#open.set(key, { type, hasText: false, model: this.#model });
     this.#sink.report({ type: "item-added", key, content: fit(read.content) });
   }
 
@@ -479,10 +501,18 @@ export class CodexMapping {
       return this.#sink.drop("a turn's end from Codex that does not match its schema");
     }
     if (!this.#isCurrent(thread, id, "turn/completed", params)) return;
-    let end = this.#endOf(turn);
+    const end = this.#endOf(turn);
     if (end === undefined) {
       return this.#sink.drop("a turn's end from Codex with an unknown status");
     }
+    if (this.#waitingForReply) {
+      this.#pendingEnd ??= end;
+      return;
+    }
+    this.#finishTurn(end);
+  }
+
+  #finishTurn(end: ReportedTurnEnd): void {
     if (end.outcome !== "interrupted" && (this.#manual || this.#compaction)) {
       if (end.outcome === "done" && this.#compaction?.completed) this.#finishCompact();
       else {
