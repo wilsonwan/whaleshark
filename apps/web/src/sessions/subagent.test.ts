@@ -1,12 +1,14 @@
 import { expect, test } from "vite-plus/test";
 import { itemExamples, timelineItemSchema } from "@whaleshark/protocol";
 import { readOutcome } from "../desktop/server";
-import { connectedState, fakeServer } from "../test/server";
+import { deferred } from "../test/agents";
+import { connectedState, fakeServer, result as reply } from "../test/server";
 import { session, T0 } from "../test/sessions";
 import { openFeed } from "../timeline/feed";
 import { createMockSource } from "./mock";
 import { appFailures } from "./project-actions";
 import { sampleSet } from "./sample";
+import { timelineItem } from "./server-items";
 import { createServerSource } from "./server-source";
 
 const method = "sessions.stopSubagent";
@@ -22,6 +24,34 @@ function connected() {
   fake.requests.length = 0;
   return { fake, source };
 }
+
+test("an unfamiliar or out-of-bounds run keeps only its timeline position", () => {
+  const { id, seq, rev, time } = running;
+  const progress = { toolUses: 0, tokens: 0, lastTool: null, summary: null };
+  const item = { ...running, status: "failed", error: "", duration: 0, progress };
+  const read = (fields: object) => timelineItem(timelineItemSchema.parse({ ...item, ...fields }));
+  expect(read({})).toEqual(item);
+  const long = (limit: number) => "🐋".repeat(limit + 1);
+  for (const fields of [
+    { kind: "future-subagent" },
+    { status: "paused" },
+    { name: long(100) },
+    { description: long(1000) },
+    { result: long(16000) },
+    { error: long(1000) },
+    { progress: { ...progress, lastTool: long(200) } },
+    { progress: { ...progress, summary: long(400) } },
+    { depth: 0 },
+    { depth: 17 },
+    { depth: 1.5 },
+    ...[-1, 1.5, Number.MAX_SAFE_INTEGER + 1].flatMap((value) => [
+      { duration: value },
+      { progress: { ...progress, tokens: value } },
+      { progress: { ...progress, toolUses: value } },
+    ]),
+  ])
+    expect(read(fields)).toEqual({ id, seq, rev, time, kind: "unknown" });
+});
 
 test("Stop sends only the two opaque ids, including at their code point limits", async () => {
   const { fake, source } = connected();
@@ -87,21 +117,19 @@ test("a lost reply and replies from a different connection never repeat Stop", a
 
 test("a fetched page, live progress and catch-up across a turn end revise the same run", async () => {
   const { fake, source } = connected();
-  let flush = () => {};
+  let frame = deferred<() => void>();
   const feed = openFeed(source, "s", {
     frame: (callback) => {
-      flush = callback;
+      frame.resolve(callback);
       return () => {};
     },
   });
   const run = { ...running, seq: 1, rev: 1 };
   const change = new Promise<void>((resolve) => feed.subscribe(resolve));
-  fake.replyTo("timeline.subscribe", {
-    outcome: "result",
-    connection: 1,
-    result: { epoch: "e", seq: 1, reset: false, older: false, items: [] },
-  });
-  await Promise.resolve();
+  fake.replyTo(
+    "timeline.subscribe",
+    reply({ epoch: "e", seq: 1, reset: false, older: false, items: [] }),
+  );
   const updated = {
     ...run,
     rev: 2,
@@ -121,14 +149,11 @@ test("a fetched page, live progress and catch-up across a turn end revise the sa
     connection: 1,
     data: { session: "s", epoch: "e", previous: 1, seq: 3, items: [updated, end] },
   });
-  fake.replyTo("timeline.fetch", {
-    outcome: "result",
-    connection: 1,
-    result: { items: [run], older: false },
-  });
+  fake.replyTo("timeline.fetch", reply({ items: [run], older: false }));
   await change;
   expect(feed.latest(run.id)).toEqual(updated);
-  flush();
+  (await frame.promise)();
+  frame = deferred<() => void>();
   expect(feed.getView().timeline.items).toEqual([updated, end]);
   fake.setState(connectedState(2));
   expect(fake.requests.find((request) => request.method === "timeline.subscribe")?.params).toEqual({
@@ -136,14 +161,12 @@ test("a fetched page, live progress and catch-up across a turn end revise the sa
     cursor: { epoch: "e", seq: 3 },
   });
   const done = { ...updated, rev: 4, status: "done", duration: 0 } as const;
-  fake.replyTo("timeline.subscribe", {
-    outcome: "result",
-    connection: 2,
-    result: { epoch: "e", seq: 4, reset: false, older: false, items: [done] },
-  });
-  await Promise.resolve();
-  await Promise.resolve();
-  flush();
+  fake.replyTo(
+    "timeline.subscribe",
+    reply({ epoch: "e", seq: 4, reset: false, older: false, items: [done] }, 2),
+  );
+  (await frame.promise)();
+  frame = deferred<() => void>();
   expect(feed.getView().timeline.items).toEqual([done, end]);
   const report = { ...done, rev: 5, result: "" };
   fake.emit({
@@ -152,7 +175,7 @@ test("a fetched page, live progress and catch-up across a turn end revise the sa
     connection: 2,
     data: { session: "s", epoch: "e", previous: 4, seq: 5, items: [report] },
   });
-  flush();
+  (await frame.promise)();
   expect(feed.getView().timeline.items).toEqual([report, end]);
   feed.close();
   source.close();

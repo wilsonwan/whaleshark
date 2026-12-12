@@ -273,6 +273,21 @@ test("a queued end, a changed agent and a withdrawn capability block a press bef
   expect(document.activeElement).toBe(disclosure());
 });
 
+test.each(["reset", "reconnect"])(
+  "a press during %s cannot reach a new run with the same id",
+  async (change) => {
+    const { source, stop, reset } = await show();
+    const button = stopButton();
+    act(() => {
+      if (change === "reset") reset();
+      else source.reconnect();
+      button.click();
+    });
+    expect(stop).not.toHaveBeenCalled();
+    expect(stopButton()).not.toBe(button);
+  },
+);
+
 test("a temporary loss of Stop does not free a pending action for another press", async () => {
   const { source, stop, user } = await show();
   const response = deferred<Outcome<void>>();
