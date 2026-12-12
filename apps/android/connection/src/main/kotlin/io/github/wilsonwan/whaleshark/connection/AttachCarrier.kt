@@ -35,6 +35,8 @@ data class CarrierEnd(val reason: CarrierEndReason, val message: String)
 private val EXIT_STATUS_WAIT = 1.seconds
 
 internal sealed interface StatusLine {
+    data object CommandRefused : StatusLine
+
     class Read(val status: AttachStatus, val rest: ByteArray) : StatusLine
 
     data class Broken(val failure: StatusLineFailure) : StatusLine

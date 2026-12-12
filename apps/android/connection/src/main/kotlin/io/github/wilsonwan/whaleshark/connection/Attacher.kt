@@ -145,20 +145,32 @@ class Attacher(
                     return it
                 }
                 note("signed in")
-                val command =
+                val line =
                     try {
-                        connection.run(ATTACH_COMMAND)
+                        withTimeoutOrNull(limits.statusLine) {
+                            val command = connection.run(ATTACH_COMMAND)
+                            if (command == null) {
+                                StatusLine.CommandRefused
+                            } else {
+                                AttachCarrier(scope, connection, command, entry.name, limits) {
+                                        note(it)
+                                    }
+                                    .also { carrier = it }
+                                    .readStatusLine()
+                            }
+                        }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
                         return failure("The connection to ${entry.name} was lost.")
-                    } ?: return failure("${entry.name} refused to run the server's command.")
-                carrier = AttachCarrier(scope, connection, command, entry.name, limits) { note(it) }
-                readStatus(carrier)?.let {
-                    return it
+                    }
+                val started = carrier
+                if (started != null && line is StatusLine.Read && line.status == AttachStatus.Ok) {
+                    started.start(line.rest)
+                    attached = true
+                    return AttachResult.Attached(started)
                 }
-                attached = true
-                return AttachResult.Attached(carrier)
+                return statusFailure(line)
             } finally {
                 if (!attached) {
                     val started = carrier
@@ -174,28 +186,17 @@ class Attacher(
             }
         }
 
-        /** Starts the carrier and returns null when the server answered `ok`. */
-        private suspend fun readStatus(carrier: AttachCarrier): AttachResult.Failure? {
-            val line =
-                try {
-                    withTimeoutOrNull(limits.statusLine) { carrier.readStatusLine() }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    return failure("The connection to ${entry.name} was lost.")
-                }
-            return when (line) {
+        private fun statusFailure(line: StatusLine?): AttachResult.Failure =
+            when (line) {
                 null ->
                     failure(
                         "${entry.name} did not answer within " +
                             "${limits.statusLine.inWholeSeconds} seconds."
                     )
-                is StatusLine.Read -> {
+                StatusLine.CommandRefused ->
+                    failure("${entry.name} refused to run the server's command.")
+                is StatusLine.Read ->
                     when (val status = line.status) {
-                        AttachStatus.Ok -> {
-                            carrier.start(line.rest)
-                            null
-                        }
                         AttachStatus.NotInstalled ->
                             AttachResult.NotInstalled(NotInstalledReason.Missing)
                         AttachStatus.NotRunning -> AttachResult.NotRunning
@@ -204,13 +205,13 @@ class Attacher(
                                 "The server on ${entry.name} cannot open its socket" +
                                     "${status.code?.let { " ($it)" }.orEmpty()}."
                             )
+                        AttachStatus.Ok,
                         AttachStatus.Unknown ->
                             failure(
                                 "${entry.name} answered with a status this app does not know. " +
                                     "Update this app."
                             )
                     }
-                }
                 is StatusLine.Broken ->
                     when (line.failure) {
                         StatusLineFailure.TooMuchBeforeLine ->
@@ -233,7 +234,6 @@ class Attacher(
                         )
                     }
             }
-        }
 
         private fun failure(message: String) = AttachResult.Failed(cutMessage(message))
     }

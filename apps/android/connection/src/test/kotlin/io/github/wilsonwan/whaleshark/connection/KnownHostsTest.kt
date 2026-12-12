@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark.connection
 
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermission
 import java.util.Base64
@@ -185,7 +186,7 @@ class KnownHostsTest {
             val before = if (file.exists()) fileText() else ""
             try {
                 hosts.trust("c$count", address, big)
-            } catch (_: IllegalStateException) {
+            } catch (_: IOException) {
                 assertEquals(before, fileText())
                 break
             }

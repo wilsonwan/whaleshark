@@ -86,7 +86,7 @@ data class AttachLimits(
      */
     val personSignIn: Duration = 2.minutes,
     val signInAnswer: Duration = 2.minutes,
-    /** From the command's start to the end of its status line. */
+    /** From asking for the command to the end of its status line. */
     val statusLine: Duration = 30.seconds,
     val keepAlive: KeepAlive = KeepAlive(),
     val unsentBytes: Long = MAX_UNSENT_BYTES,

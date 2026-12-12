@@ -250,6 +250,20 @@ class AttachLimitsTest {
     }
 
     @Test
+    fun aServerThatNeverStartsTheCommandIsGivenUpOnAfter30Seconds() = runTest {
+        val ssh =
+            object : FakeSsh() {
+                override suspend fun run(command: String) = stop()
+            }
+        givesUpAfter(
+            30.seconds,
+            AttachResult.Failed("Workbench did not answer within 30 seconds."),
+            ssh,
+        )
+        assertEquals(1, ssh.closed)
+    }
+
+    @Test
     fun cancellingAnAttemptClosesItsConnection() = runTest {
         val signingIn = StalledSignIn()
         val waiting = StalledCommand()

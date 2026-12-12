@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark.connection
 
 import java.io.File
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.file.Files
@@ -76,7 +77,9 @@ class KnownHosts(private val folder: File) {
 
     private fun save(hosts: Map<String, Map<String, HostKey>>) {
         val text = encode(hosts).toByteArray(Charsets.UTF_8)
-        check(text.size <= MAX_KNOWN_HOSTS_BYTES) { "The known host keys no longer fit their file" }
+        if (text.size > MAX_KNOWN_HOSTS_BYTES) {
+            throw IOException("The known host keys no longer fit their file")
+        }
         writePrivateFile(file, text)
     }
 
