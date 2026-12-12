@@ -67,15 +67,13 @@ export class McpList {
 
   hasShortCredential(id: string) {
     const { transport } = this.#get(id);
-    return (
-      transport.kind === "command" && this.#secrets.hasShortCredential(id, transport.secretEnv)
-    );
+    return this.#secrets.hasShortCredential(id, transport);
   }
 
   environment(id: string) {
     const { transport } = this.#get(id);
     if (transport.kind === "command") {
-      const env = this.#secrets.environment(id, transport);
+      const env = this.#secrets.values(id, transport);
       if (!env) this.refresh();
       return env;
     }
