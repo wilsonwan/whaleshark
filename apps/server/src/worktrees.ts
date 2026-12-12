@@ -168,6 +168,7 @@ export interface RemovalOptions {
   close?: () => Promise<void>;
   cleanup?: {
     window: CleanupWindow;
+    started(): void;
     confirm(check: WorktreeCheck): Promise<boolean>;
     ready(): boolean;
   };
@@ -415,6 +416,7 @@ export class Worktrees {
     worktree: WorktreeRecord,
     options: RemovalOptions,
   ): Promise<RemovalResult> {
+    options.cleanup?.started();
     return this.#logged("remove", project, async () => {
       const budget = this.#budget(
         removeTimeLimitMs,
@@ -1291,7 +1293,7 @@ export class Worktrees {
       branchDeleted:
         tip !== null &&
         (check.branch.delete || options.deleteUnpushed) &&
-        (await this.#deleteBranch(outer, located, worktree, tip, cleanup !== undefined).catch(
+        (await this.#deleteBranch(outer, located, worktree, tip, options).catch(
           (error: unknown) => {
             if (!cleanup || !(error instanceof MethodError)) throw error;
             return false;
@@ -1347,20 +1349,16 @@ export class Worktrees {
       }
     }
     if (cleanup && !cleanup.ready()) return false;
+    const gone = async () =>
+      cleanup && !(await exists(worktree.folder)) && (await findRecord(worktree)) === null;
     let output: GitOutput;
     try {
       output = await remove(false);
     } catch (error) {
-      if (
-        cleanup &&
-        error instanceof MethodError &&
-        error.code === errorCode.timedOut &&
-        !(await exists(worktree.folder)) &&
-        (await findRecord(worktree)) === null
-      )
-        return true;
+      if (error instanceof MethodError && (await gone())) return true;
       throw error;
     }
+    if (output.code !== 0 && (await gone())) return true;
     if (output.code !== 0 && output.stderr.includes(gitSubmodulesRefusal)) {
       throw new MethodError(errorCode.notAllowed, submodulesMessage);
     }
@@ -1378,7 +1376,7 @@ export class Worktrees {
     located: Located,
     worktree: WorktreeRecord,
     tip: string,
-    cleanup = false,
+    { cleanup, deleteUnpushed }: RemovalOptions,
   ): Promise<boolean> {
     const { branch } = worktree;
     const kept = await this.#branchUse(budget, located, worktree, false);
@@ -1386,13 +1384,31 @@ export class Worktrees {
       this.#logKept(worktree, kept);
       return false;
     }
-    const deleted = await budget.git({
-      cwd: located.root,
-      args: ["update-ref", "-d", `refs/heads/${branch}`, tip],
-      maxStdout: maxSmallOutputBytes,
-      overflow: "fail",
-    });
+    const ref = "refs/heads/" + branch;
+    const cwd = located.root;
+    let transaction: Buffer | undefined;
+    if (cleanup) {
+      if (!(await directBranch(budget.run, cwd, branch))) return false;
+      const verify = deleteUnpushed ? "" : await otherBranch(budget.run, cwd, ref, tip);
+      if (verify === undefined) return false;
+      transaction = Buffer.from(verify + "option no-deref\0delete " + ref + "\0" + tip + "\0");
+    }
+    let deleted: GitOutput;
+    try {
+      deleted = await budget.git({
+        cwd,
+        ...(transaction
+          ? { args: ["update-ref", "--stdin", "-z"], input: transaction }
+          : { args: ["update-ref", "-d", ref, tip] }),
+        maxStdout: maxSmallOutputBytes,
+        overflow: "fail",
+      });
+    } catch (error) {
+      if (!cleanup || !(error instanceof MethodError)) throw error;
+      return this.#branchGone(cwd, ref);
+    }
     if (deleted.code !== 0) {
+      if (cleanup && (await this.#branchGone(cwd, ref))) return true;
       this.#logKept(worktree, "it moved on, or Git could not delete it");
       return false;
     }
@@ -1407,6 +1423,55 @@ export class Worktrees {
         if (!cleanup) throw error;
       });
     return true;
+  }
+
+  async #branchGone(cwd: string, ref: string) {
+    const { runGit, clock } = this.#options;
+    const result = await runGit({
+      cwd,
+      args: ["show-ref", "--verify", "--quiet", ref],
+      localOnly: true,
+      startedAt: clock.now(),
+      timeLimitMs: 1000,
+      maxStdout: maxSmallOutputBytes,
+      overflow: "fail",
+    });
+    return result.code === 1;
+  }
+}
+
+export async function directBranch(run: Run, cwd: string, branch: string) {
+  const result = await run({
+    cwd,
+    args: ["symbolic-ref", "-q", "refs/heads/" + branch],
+    maxStdout: maxSmallOutputBytes,
+    overflow: "fail",
+  });
+  return result.code === 1;
+}
+
+async function otherBranch(run: Run, cwd: string, ref: string, tip: string) {
+  const output = await run({
+    cwd,
+    args: [
+      "for-each-ref",
+      "--contains=" + tip,
+      "--format=%(objectname)%00%(refname)%00%(symref)",
+      "refs/heads/",
+      "refs/remotes/",
+    ],
+    maxStdout: maxListingBytes,
+    overflow: "fail",
+  });
+  if (output.code !== 0 || output.cut) return;
+  const listing = decodeLine(output.stdout);
+  if (!listing?.endsWith("\n")) return;
+  for (const line of listing.split("\n")) {
+    const [id, name, symbolic, ...rest] = line.split("\0");
+    if (!name || name === ref || symbolic !== "" || rest.length || !id || !commitId.test(id))
+      continue;
+    if (name.startsWith("refs/heads/") || name.startsWith("refs/remotes/"))
+      return "verify " + name + "\0" + id + "\0";
   }
 }
 

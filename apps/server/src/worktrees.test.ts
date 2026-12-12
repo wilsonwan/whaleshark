@@ -2058,10 +2058,11 @@ test("the remaining cleanup budget includes the repository queue and prevents a 
   await vi.waitFor(() => expect(planned).toBe(true), { timeout: 10_000 });
   const window = new CleanupWindow(clock, 15_000, new AbortController().signal);
   const waiting = vi.spyOn(clock, "setTimeout");
+  const started = vi.fn();
   const removing = scene.worktrees.remove(scene.project, record(made), {
     fingerprint: check.fingerprint,
     deleteUnpushed: false,
-    cleanup: { window, ready: () => true, confirm: async () => true },
+    cleanup: { window, started, ready: () => true, confirm: async () => true },
   });
   await vi.waitFor(
     () =>
@@ -2070,6 +2071,7 @@ test("the remaining cleanup budget includes the repository queue and prevents a 
   );
   clock.advance(15_000);
   await expect(removing).rejects.toMatchObject({ code: "timed_out" });
+  expect(started).toHaveBeenCalledTimes(1);
   waiting.mockRestore();
   release();
   await creation;

@@ -1830,6 +1830,199 @@ describe("reviewing worktree cleanup", () => {
     ]);
   });
 
+  test.each(["tag", "branch"])(
+    "a local %s cannot stand in for a missing remote target",
+    async (kind) => {
+      remoteWithClone();
+      const clock = new TestClock();
+      const scene = await open({ clock });
+      const session = await scene.start({
+        branch: "topic",
+        base: { kind: "remote", remote: "origin", branch: "main", fetch: false },
+      });
+      commit((await scene.details(session)).folder, "work");
+      git(env, repo, "branch", "also", "topic");
+      const ref = "refs/remotes/origin/main";
+      git(env, repo, "update-ref", "-d", ref);
+      git(env, repo, kind, ref, "topic");
+      clock.jump(2 * 3_600_000);
+      expect((await plan(scene)).proposed).toEqual([]);
+    },
+  );
+
+  test.each([
+    ["before", "present"],
+    ["after", "present"],
+    ["before", "absent"],
+    ["after", "absent"],
+  ])(
+    "a symbolic branch %s review of a %s checkout cannot remove the main branch",
+    async (when, presence) => {
+      const clock = new TestClock();
+      const scene = await open({ clock });
+      const session = await scene.start({ branch: "topic" });
+      const { folder } = await scene.details(session);
+      if (presence === "absent") rmSync(folder, { recursive: true });
+      clock.jump(15 * day);
+      const link = () => git(env, repo, "symbolic-ref", "refs/heads/topic", "refs/heads/main");
+      if (when === "before") link();
+      const review = await plan(scene);
+      if (when === "after") {
+        link();
+        expect((await batch(scene, review.plan, [session])).results).toEqual([
+          { session, outcome: "changed" },
+        ]);
+      } else {
+        expect(review.proposed).toEqual([]);
+        expect(review.skipped).toMatchObject([{ session, reason: "not_on_branch" }]);
+      }
+      expect(branches()).toContain("main");
+      expect(existsSync(folder)).toBe(presence === "present");
+    },
+  );
+
+  test("a symbolic branch created just after checkout removal is kept", async () => {
+    const bin = join(root, "bin");
+    writeGitWrapper(
+      bin,
+      env,
+      `case " $* " in *" worktree remove "*)
+      "$real" "$@" || exit $?
+      exec "$real" symbolic-ref refs/heads/topic refs/heads/main
+      ;; esac`,
+    );
+    const clock = new TestClock();
+    const scene = await open({ clock, environment: { ...env, PATH: pathWith(env, bin) } });
+    const session = await scene.start({ branch: "topic" });
+    clock.jump(15 * day);
+    const review = await plan(scene);
+    expect((await batch(scene, review.plan, [session])).results).toEqual([
+      { session, outcome: "removed", folderLeft: false, branchDeleted: false },
+    ]);
+    expect(branches()).toEqual(["main", "topic"]);
+  });
+
+  test("a branch that becomes the last copy just after checkout removal stays", async () => {
+    const bin = join(root, "bin");
+    writeGitWrapper(
+      bin,
+      env,
+      `case " $* " in *" worktree remove "*)
+      "$real" "$@" || exit $?
+      exec "$real" branch -D holder
+      ;; esac`,
+    );
+    const clock = new TestClock();
+    const scene = await open({ clock, environment: { ...env, PATH: pathWith(env, bin) } });
+    const session = await scene.start({ branch: "topic" });
+    commit((await scene.details(session)).folder, "only");
+    git(env, repo, "branch", "holder", "topic");
+    clock.jump(15 * day);
+    const review = await plan(scene);
+    expect(review.proposed).toMatchObject([{ branchKept: false }]);
+    expect((await batch(scene, review.plan, [session])).results).toEqual([
+      { session, outcome: "removed", branchDeleted: false, folderLeft: false },
+    ]);
+    expect(branches()).toEqual(["main", "topic"]);
+  });
+
+  test.each(["last copy", "symbolic branch", "symbolic copy"])(
+    "deletion protects the %s even during the final Git command",
+    async (change) => {
+      const clock = new TestClock();
+      const steps = steppedGit(["update-ref"]);
+      const scene = await open({ clock, environment: steps.environment });
+      const session = await scene.start({ branch: "topic" });
+      if (change !== "symbolic branch") {
+        commit((await scene.details(session)).folder, "only");
+        git(env, repo, "branch", "holder", "topic");
+      }
+      clock.jump(15 * day);
+      const review = await plan(scene);
+      const running = batch(scene, review.plan, [session]);
+      await waitForStep(steps, "update-ref");
+      if (change === "last copy") git(env, repo, "branch", "-D", "holder");
+      if (change === "symbolic branch")
+        git(env, repo, "symbolic-ref", "refs/heads/topic", "refs/heads/main");
+      if (change === "symbolic copy")
+        git(env, repo, "symbolic-ref", "refs/heads/holder", "refs/heads/topic");
+      steps.open("update-ref");
+      const { results } = await running;
+      expect(branches()).toContain("main");
+      if (change !== "symbolic branch") {
+        expect(branches()).toContain("topic");
+        expect(results).toEqual([
+          { session, outcome: "removed", branchDeleted: false, folderLeft: false },
+        ]);
+      }
+    },
+  );
+
+  test.each(["worktree remove", "update-ref"])(
+    "a failed reply after %s reports the actual removal",
+    async (command) => {
+      const clock = new TestClock();
+      const bin = join(root, "bin");
+      writeGitWrapper(
+        bin,
+        env,
+        `case " $* " in *" ${command} "*) "$real" "$@" || exit $?; exit 1;; esac`,
+      );
+      const scene = await open({ clock, environment: { ...env, PATH: pathWith(env, bin) } });
+      const session = await scene.start({ branch: "topic" });
+      clock.jump(15 * day);
+      const review = await plan(scene);
+      expect((await batch(scene, review.plan, [session])).results).toEqual([
+        { session, outcome: "removed", branchDeleted: true, folderLeft: false },
+      ]);
+      expect((await scene.details(session)).state).toBe("removed");
+      expect(branches()).toEqual(["main"]);
+    },
+  );
+
+  test("expiry after branch deletion reports the deletion", async () => {
+    const steps = steppedGit(["after-delete"]);
+    const clock = new TestClock();
+    const bin = join(root, "bin");
+    writeGitWrapper(
+      bin,
+      env,
+      `case " $* " in *" update-ref "*)
+      "$real" "$@" || exit $?
+      PATH='${steps.environment.PATH}' exec git after-delete
+      ;; esac`,
+    );
+    const scene = await open({ clock, environment: { ...env, PATH: pathWith(env, bin) } });
+    const session = await scene.start({ branch: "topic" });
+    clock.jump(15 * day);
+    const review = await plan(scene);
+    const running = batch(scene, review.plan, [session]);
+    await waitForStep(steps, "after-delete");
+    const timer = vi.spyOn(clock, "setTimeout");
+    clock.advance(300_000);
+    expect((await running).results).toEqual([
+      { session, outcome: "removed", branchDeleted: true, folderLeft: false },
+    ]);
+    expect((await scene.details(session)).state).toBe("removed");
+    expect(branches()).toEqual(["main"]);
+    expect(timer).toHaveBeenCalledWith(expect.any(Function), 1000);
+    timer.mockRestore();
+  });
+
+  test("nested paths escape direction changes and controls", async () => {
+    write(repo, ".gitignore", "vendor/\n");
+    commitAll(env, repo);
+    const clock = new TestClock();
+    const scene = await open({ clock });
+    const session = await scene.start({ branch: "nested" });
+    const { folder } = await scene.details(session);
+    mkdirSync(join(folder, "vendor/\u0001\u202ex/.git"), { recursive: true });
+    clock.jump(15 * day);
+    expect((await plan(scene)).skipped).toMatchObject([
+      { reason: "nested_repository", message: expect.stringContaining("vendor/\\u0001\\u202ex") },
+    ]);
+  });
+
   test("the branch tick is separate and an ordinary check has its own cache", async () => {
     const clock = new TestClock();
     const scene = await open({ clock });
@@ -2121,11 +2314,36 @@ test.each(["missing", "old"])(
   },
 );
 
+test("a sweep logs a failed Git removal only once and leaves the session alone", async () => {
+  remoteWithClone();
+  git(env, repo, "remote", "set-head", "origin", "main");
+  const bin = join(root, "bin");
+  writeGitWrapper(bin, env, `case " $* " in *" worktree remove "*) exit 1;; esac`);
+  const clock = new TestClock();
+  const scene = await open({ clock, environment: { ...env, PATH: pathWith(env, bin) } });
+  const session = await scene.start({ branch: "swept" });
+  const { folder } = await scene.details(session);
+  write(folder, "new");
+  commitAll(env, folder);
+  git(env, repo, "push", "origin", "swept:main");
+  clock.jump(15 * 86_400_000);
+  await scene.call("settings.update", { worktreeSweep: true });
+  clock.advance(60_000);
+  await vi.waitFor(
+    () => expect(scene.logs).toContain("Automatic worktree cleanup removed 0, changed 0, failed 1"),
+    { timeout: 10_000 },
+  );
+  expect(scene.logs.filter((line) => line.includes("git_failed"))).toHaveLength(1);
+  expect((await scene.call("timeline.fetch", { session })).items).toEqual([]);
+  expect((await scene.details(session)).state).toBe("ready");
+  expect(existsSync(folder)).toBe(true);
+});
+
 test("a sweep deletes only the merged checkout and reports a branch that moves during deletion", async () => {
   remoteWithClone();
   git(env, repo, "remote", "set-head", "origin", "main");
   const clock = new TestClock();
-  const steps = steppedGit(["update-ref -d"]);
+  const steps = steppedGit(["update-ref"]);
   const scene = await open({ clock, environment: steps.environment });
   const session = await scene.start({ branch: "swept" });
   const idle = await scene.start({ branch: "idle" });
@@ -2136,10 +2354,10 @@ test("a sweep deletes only the merged checkout and reports a branch that moves d
   clock.jump(15 * 86_400_000);
   await scene.call("settings.update", { worktreeSweep: true });
   clock.advance(60_000);
-  await waitForStep(steps, "update-ref -d");
+  await waitForStep(steps, "update-ref");
   expect(existsSync(folder)).toBe(false);
   git(env, repo, "update-ref", "refs/heads/swept", head(repo));
-  steps.open("update-ref -d");
+  steps.open("update-ref");
   await vi.waitFor(
     () => expect(scene.logs).toContain("Automatic worktree cleanup removed 1, changed 0, failed 0"),
     { timeout: 10_000 },
@@ -2158,7 +2376,7 @@ test("a sweep deletes only the merged checkout and reports a branch that moves d
   expect(steps.calls().some((line) => line.includes(" fetch "))).toBe(false);
 });
 
-test.each(["after-remove", "update-ref -d"])(
+test.each(["after-remove", "update-ref"])(
   "expiry at %s records the removed checkout even when the branch stays",
   async (step) => {
     const clock = new TestClock();

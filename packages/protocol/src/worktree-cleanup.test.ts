@@ -44,7 +44,10 @@ test("both selections are sets, with branch deletion confined to selected sessio
 
 test("the largest escaped plan and batches fit in one frame", () => {
   const escaped = "\u0001";
-  const session = (i: number) => String(i).padStart(200, escaped);
+  const session = (i: number) =>
+    String(i)
+      .replace(/\d/g, (d) => String.fromCharCode(14 + Number(d)))
+      .padStart(200, escaped);
   const branch = '"'.repeat(255);
   const message = escaped.repeat(500);
   const proposed = Array.from({ length: 100 }, (_, i) => ({
@@ -54,7 +57,7 @@ test("the largest escaped plan and batches fit in one frame", () => {
     present: false,
     why: "merged",
     branchKept: true,
-    evidence: { kind: "git", ref: "refs/remotes/" + branch + "/" + branch },
+    evidence: { kind: "git", ref: escaped.repeat(524) },
     unpushed: {
       count: 1000,
       more: false,
@@ -83,7 +86,7 @@ test("the largest escaped plan and batches fit in one frame", () => {
     encodeMessage({ type: "reply", id: Number.MAX_SAFE_INTEGER, result }).byteLength;
   const bytes = [size(worktreesCleanupPlanResultSchema.parse(plan))];
   for (const result of [
-    { outcome: "refused", code: "operation_in_progress", message },
+    { outcome: "refused", code: escaped.repeat(64), message },
     { outcome: "changed" },
     { outcome: "removed", branchDeleted: false, folderLeft: false },
   ]) {
@@ -96,10 +99,10 @@ test("the largest escaped plan and batches fit in one frame", () => {
   expect(Math.max(...bytes)).toBeLessThan(8 * 1024 * 1024);
   expect(bytes).toMatchInlineSnapshot(`
    [
-     5521811,
-     427016,
-     122616,
-     126716,
+     5741276,
+     464266,
+     123566,
+     127666,
    ]
  `);
   for (const extra of [

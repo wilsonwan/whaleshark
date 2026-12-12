@@ -170,7 +170,7 @@ test("only exit one against the base and zero against a bounded target prove anc
       expect(localOnly).toBe(true);
       expect(maxStdout).toBe(1_048_576);
       expect(timeLimitMs).toBe(10_000);
-      if (args[0] === "rev-parse")
+      if (args[0] === "show-ref")
         return result((args.at(-1) === "refs/heads/topic" ? tip : "c".repeat(40)) + "\n");
       if (args[0] === "merge-base") return result("", args.at(-1) === base ? own : target);
       if (args[0] === "remote") return result("origin\n");
@@ -211,6 +211,7 @@ test("a cut, partial, warning or timed-out ignored listing cannot pass the check
     result("ignored/repo/\0"),
     null,
   ]) {
+    runGit.mockResolvedValueOnce(result("", 1));
     runGit.mockResolvedValueOnce(result("refs/heads/topic\n"));
     if (output) runGit.mockResolvedValueOnce(output);
     else runGit.mockRejectedValueOnce(new MethodError(errorCode.timedOut, "too late"));

@@ -469,6 +469,7 @@ export class WorktreeCleanup {
       generation === undefined
         ? new CleanupWindow(clock, removeTimeLimitMs, outer.signal, outer.end)
         : new CleanupWindow(clock, removeTimeLimitMs, this.#stop.signal);
+    let enteredRemover = false;
     const ready = () => {
       window.check();
       const skip = this.#excluded(record) ?? (this.#terminal(session) ? terminal : undefined);
@@ -486,6 +487,9 @@ export class WorktreeCleanup {
         deleteUnpushed,
         cleanup: {
           window,
+          started: () => {
+            enteredRemover = true;
+          },
           ready,
           confirm: async (check) => {
             if (!ready() || (generation !== undefined && !sweepable(check))) return false;
@@ -508,6 +512,8 @@ export class WorktreeCleanup {
       };
     } catch (error) {
       const problem = cleanupFailure(error);
+      if (generation !== undefined && !enteredRemover)
+        this.#options.log("Automatic worktree removal failed with " + problem.code);
       return {
         session,
         outcome: "refused",

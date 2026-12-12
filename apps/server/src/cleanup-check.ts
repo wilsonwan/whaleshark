@@ -15,12 +15,13 @@ import {
   type Run,
 } from "./git-target.ts";
 import { refCommit } from "./git-write.ts";
+import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
 import type { StoredWorktree } from "./session-store.ts";
 import type { Sessions } from "./sessions.ts";
 import type { SessionClock } from "./timeline.ts";
 import { linkedRecord } from "./worktree-presence.ts";
-import type { WorktreeCheck } from "./worktrees.ts";
+import { directBranch, type WorktreeCheck } from "./worktrees.ts";
 
 export type Candidate = StoredWorktree & { session: string; lastUsed: number };
 export type Plan = Result<"worktrees.cleanupPlan">;
@@ -93,7 +94,7 @@ async function nestedPath(
 function nested(message: string): Skip {
   return {
     reason: "nested_repository",
-    message: safeMessage("Nested Git repository at " + message),
+    message: safeMessage("Nested Git repository at " + quote(message, 200)),
   };
 }
 
@@ -171,6 +172,8 @@ export class CleanupChecks {
     const blocked = blocker(check);
     if (blocked) return blocked;
     const cwd = record.folder;
+    const run = this.#run(window, 60_000);
+    if (!(await directBranch(run, record.repository, record.branch))) return offBranch;
     if (!check.present) {
       try {
         await lstat(cwd);
@@ -181,7 +184,6 @@ export class CleanupChecks {
       return { reason: "check_failed", message: "Something else is at the worktree's path." };
     }
     if (!(await owned(record))) return { reason: "check_failed", message: unreadable };
-    const run = this.#run(window, 60_000);
     const head = await run({
       cwd,
       args: ["symbolic-ref", "-q", "HEAD"],
@@ -209,7 +211,7 @@ export class CleanupChecks {
     if (!repository) return;
     const scene = { run, repository };
     const cwd = repository.root;
-    const tip = await refCommit(scene, "refs/heads/" + record.branch);
+    const tip = await refCommit(scene, "refs/heads/" + record.branch, "exact");
     if (!tip || tip === record.baseCommit) return;
     const ancestor = async (target: string) =>
       (
@@ -232,7 +234,7 @@ export class CleanupChecks {
         ? `refs/remotes/${base.remote}/${base.branch}`
         : undefined;
     const inRef = async (ref: string) => {
-      const target = await refCommit(scene, ref);
+      const target = await refCommit(scene, ref, "exact");
       if (target && (await ancestor(target)) === 0) return matched({ kind: "git", ref });
     };
     if (baseRef) {

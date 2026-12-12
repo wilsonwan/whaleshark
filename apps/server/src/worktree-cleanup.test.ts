@@ -192,7 +192,9 @@ test("plans expire, the fifth evicts the oldest, and validation precedes the sin
   await expect(batch(id)).rejects.toMatchObject(invalid);
   expect((await first).results[0]?.outcome).toBe("removed");
   clock.advance(1);
-  await expect(batch(plans[4]!)).rejects.toMatchObject(invalid);
+  const expired = expect(batch(plans[4]!)).rejects.toMatchObject(invalid);
+  expect(clock.pending).toBe(0);
+  await expired;
   expect(removed).toHaveBeenCalledTimes(1);
 });
 
@@ -235,10 +237,14 @@ test("working, held, needs-you, starting, recent and adopting or opening termina
   options.sessionWorktrees.starting = (id) => id === "4";
   db.prepare("UPDATE worktrees SET created=? WHERE id='5'").run(clock.now() - 59 * minute);
   const adoption = gate();
-  options.terminals.settleSession = () => adoption.wait;
+  let adopted = false;
+  options.terminals.settleSession = async () => {
+    await adoption.wait;
+    adopted = true;
+  };
   options.terminals.opening = (id) => id === "6";
   options.terminals.list = (target) =>
-    target?.session === "7" ? [{} as Result<"terminals.list">["terminals"][number]] : [];
+    adopted && target?.session === "7" ? [{} as Result<"terminals.list">["terminals"][number]] : [];
   const plan = cleanup.plan();
   await tick();
   adoption.release();
@@ -252,6 +258,22 @@ test("working, held, needs-you, starting, recent and adopting or opening termina
     "recent",
   ]);
   expect(merged).not.toHaveBeenCalled();
+});
+
+test("a sweep logs one refusal when a terminal starts opening during settlement", async () => {
+  const { clock, options, logs, toggle, removed, notices } = setup();
+  let settlements = 0;
+  options.terminals.settleSession = async () => {
+    settlements++;
+  };
+  options.terminals.opening = () => settlements === 2;
+  toggle(true);
+  clock.advance(minute);
+  await tick();
+  expect(logs.filter((line) => line.includes("session_busy"))).toHaveLength(1);
+  expect(logs).toContain("Automatic worktree cleanup removed 0, changed 0, failed 1");
+  expect(removed).not.toHaveBeenCalled();
+  expect(notices).not.toHaveBeenCalled();
 });
 
 test("an opening terminal during removal refuses it without waiting inside the guard", async () => {
@@ -334,13 +356,24 @@ test("570 seconds includes queueing, caps each attempt and leaves later rows uns
     starts++;
     return blocked.wait;
   };
-  const run = batch(plan.plan);
+  let finished = false;
+  const run = batch(plan.plan).finally(() => {
+    finished = true;
+  });
   await tick();
   expect(starts).toBe(4);
-  clock.advance(300_000);
+  clock.advance(299_999);
+  await tick();
+  expect(starts).toBe(4);
+  clock.advance(1);
   await tick();
   expect(starts).toBe(8);
-  clock.advance(270_000);
+  clock.advance(269_999);
+  await tick();
+  expect(finished).toBe(false);
+  clock.advance(1);
+  await tick();
+  expect(finished).toBe(true);
   const { results } = await run;
   expect(results.slice(0, 8)).toMatchObject(
     Array(8).fill({ outcome: "refused", code: "timed_out" }),
