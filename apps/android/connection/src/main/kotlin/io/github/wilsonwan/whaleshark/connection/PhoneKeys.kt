@@ -4,6 +4,7 @@ import com.google.crypto.tink.subtle.Ed25519Sign
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.Base64
 
 const val SSH_KEY_TYPE = "ssh-ed25519"
@@ -54,11 +55,15 @@ sealed interface PhoneKeyState {
     data class Present(val key: PhoneKey) : PhoneKeyState
 }
 
-/** Keeps the phone's one key in [folder], its seed sealed by [sealer]. */
+/**
+ * Keeps the phone's one key in [folder], its seed sealed by [sealer]. Every call blocks on files
+ * and the sealer.
+ */
 class PhoneKeys(
     private val folder: File,
     private val sealer: KeySealer,
     private val deviceModel: String,
+    private val random: SecureRandom = SecureRandom(),
 ) {
     private val lock = Any()
     private val publicFile = folder.resolve(PUBLIC_FILE)
@@ -118,18 +123,16 @@ class PhoneKeys(
             } catch (e: Exception) {
                 throw KeyUnreadableException("The phone's key cannot be opened", e)
             }
-        var pair: Ed25519Sign.KeyPair? = null
         try {
             if (seed.size != SEED_BYTES)
                 throw KeyUnreadableException("The phone's key has the wrong size")
-            pair = Ed25519Sign.KeyPair.newKeyPairFromSeed(seed)
+            val pair = Ed25519Sign.KeyPair.newKeyPairFromSeed(seed)
             if (!MessageDigest.isEqual(pair.publicKey, publicKey)) {
                 throw KeyUnreadableException("The phone's key does not match its public half")
             }
             return use(seed, PhoneKey(publicKey, deviceModel))
         } finally {
             seed.fill(0)
-            pair?.privateKey?.fill(0)
         }
     }
 
@@ -147,9 +150,10 @@ class PhoneKeys(
     }
 
     private fun make(): PhoneKey {
-        val pair = Ed25519Sign.KeyPair.newKeyPair()
-        val seed = pair.privateKey
+        val seed = ByteArray(SEED_BYTES)
         try {
+            random.nextBytes(seed)
+            val publicKey = Ed25519Sign.KeyPair.newKeyPairFromSeed(seed).publicKey
             val sealed =
                 try {
                     sealer.seal(seed)
@@ -159,12 +163,11 @@ class PhoneKeys(
             if (sealed.isEmpty() || sealed.size > MAX_SEALED_BYTES) {
                 throw KeyUnreadableException("The phone's key cannot be sealed")
             }
-            writePrivateFile(publicFile, pair.publicKey)
+            writePrivateFile(publicFile, publicKey)
             writePrivateFile(sealedFile, sealed)
-            return PhoneKey(pair.publicKey, deviceModel)
+            return PhoneKey(publicKey, deviceModel)
         } finally {
             seed.fill(0)
-            pair.privateKey.fill(0)
         }
     }
 

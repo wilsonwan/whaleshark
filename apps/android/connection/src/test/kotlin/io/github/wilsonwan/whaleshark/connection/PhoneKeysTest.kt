@@ -1,11 +1,13 @@
 package io.github.wilsonwan.whaleshark.connection
 
+import com.google.crypto.tink.subtle.Ed25519Sign
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermission
 import java.security.KeyFactory
 import java.security.MessageDigest
+import java.security.SecureRandom
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
@@ -539,5 +541,38 @@ class PhoneKeysTest {
         assertEquals(PhoneKeyState.Unreadable, keys(recording).read())
         assertEquals(1, handed.size)
         assertArrayEquals(ByteArray(32), handed.single())
+    }
+
+    @Test
+    fun theGeneratedSeedIsTheOneSealedAndItsArrayIsCleared() {
+        val arrays = mutableListOf<ByteArray>()
+        val seeds = mutableListOf<ByteArray>()
+        val random =
+            object : SecureRandom() {
+                override fun nextBytes(bytes: ByteArray) {
+                    super.nextBytes(bytes)
+                    arrays += bytes
+                    seeds += bytes.copyOf()
+                }
+            }
+        val keys = PhoneKeys(folder, sealer, "Pixel 9", random)
+        keys.getOrMake()
+        assertArrayEquals(seeds.single(), seedOf())
+        keys.makeNew()
+        assertArrayEquals(seeds.last(), seedOf())
+        assertEquals(2, arrays.size)
+        for (array in arrays) assertArrayEquals(ByteArray(32), array)
+        thrown<KeyUnreadableException> {
+            PhoneKeys(folder, FailingSealer(sealing = true), "Pixel 9", random).makeNew()
+        }
+        assertArrayEquals(ByteArray(32), arrays.last())
+    }
+
+    @Test
+    fun clearingTheSeedClearsItInTinksKeyPairToo() {
+        val seed = ByteArray(32) { 7 }
+        val pair = Ed25519Sign.KeyPair.newKeyPairFromSeed(seed)
+        seed.fill(0)
+        assertArrayEquals(ByteArray(32), pair.privateKey)
     }
 }
