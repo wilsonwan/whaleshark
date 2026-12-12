@@ -519,6 +519,7 @@ function serverHandlers(
       if (worktree !== undefined) return sessionWorktrees.start({ ...params, worktree });
       return sessions.start(params);
     },
+    "sessions.switchAgent": (params) => sessions.switchAgent(params, checks),
     "sessions.setMode": (params) => sessions.setMode(params),
     "sessions.setModel": (params) => sessions.setModel(params),
     "sessions.compact": (params) =>
@@ -582,7 +583,6 @@ function serverHandlers(
     "forge.account": (params) => forges.account(params),
     ...forgeReads(forges, parts.db),
     ...forgeWrites(forges),
-    ...forgePullWrites(forges, parts.db, pullRequests),
     "git.status": (params) => git.status(params),
     "git.diff": (params) => git.diff(params),
     "git.stage": (params) => gitWriter.stage(params),
@@ -626,6 +626,7 @@ function serverHandlers(
         if (!search.signal.aborted) call.unsubscribe(searchStream);
       }
     },
+    ...forgePullWrites(forges, parts.db, pullRequests),
   };
 }
 

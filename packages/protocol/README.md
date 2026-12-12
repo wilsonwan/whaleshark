@@ -154,6 +154,7 @@ The server also treats any message of a known type other than `hello` before the
 | `agents.list`           | None.                                                                                             | `agents`: up to 64 entries, each with `id`, `name`, `state`, `version`, `message` and `permissionModes`. See [Agents](#agents).   |
 | `sessions.start`        | `project`: a project's id. `agent`: an agent's id. `mode`, `model` and `thinkingLevel`, optional. | `session`: the new session's `id` and `data`, as in the directory. See [Sessions](#sessions).                                     |
 | `sessions.send`         | `session`: a session's id. `text`: the user's message.                                            | An empty object.                                                                                                                  |
+| `sessions.switchAgent`  | `session` and `agent`, both ids.                                                                  | An empty object. See [Switching agents](#switching-agents).                                                                       |
 | `sessions.setMode`      | `session`: a session's id. `mode`: a mode.                                                        | An empty object. See [Permission modes](#permission-modes).                                                                       |
 | `sessions.setModel`     | `session`: a session's id. `model` and `thinkingLevel`: each an id or `null`.                     | An empty object. See [Model and thinking level](#model-and-thinking-level).                                                       |
 | `sessions.compact`      | `session`: a session's id.                                                                        | An empty object. See [Compaction](#compaction).                                                                                   |
@@ -448,6 +449,51 @@ A later version adds a state by growth. A client that meets a `state` it does no
 - Each change to a session is one directory change, made before the reply, so a subscriber on the same connection sees it first.
 - `sessions.rename`, `sessions.pin`, `sessions.snooze`, `sessions.archive`, `sessions.markRead` and `sessions.markUnread` fail with `not_found` when no session has the id. One that changes nothing makes no directory change. Each that archives or unarchives a session is followed by the `machine`'s change, before the reply. The server logs each archive, unarchive and snooze woken by its time, and never a title or a query.
 - A turn cut by a server stop or crash is settled when the server next starts: its open items close, an `interrupted` turn end is added, and the session is `stopped`. Nothing resumes on its own; the next send starts a new turn.
+
+### Switching agents
+
+A client calls `sessions.switchAgent` with the session id and a different agent id.
+The session may be archived. It must have an empty queue, including held messages,
+no turn, request, hold or active subagent, and a ready worktree if it uses one.
+Conflicting changes fail with `session_busy`. The server admits four switches at a
+time, allows 30 seconds per call and waits up to 10 seconds for the old process
+to close. An unavailable agent or a failed handover or close gives
+`agent_unavailable`. A timeout of the whole call gives `timed_out`.
+
+The server chooses the highest offered mode no higher than the current mode
+or any parent's mode. With no such mode the call fails with `mode_unavailable`.
+On success it appends one immutable `agent-switch` item before publishing the
+directory change. The session keeps its history, ownership, state and archive.
+The new agent starts with its default model and level. The previous conversation
+stays in the old agent's history. Switching back creates a fresh conversation.
+
+The item carries `from` and `to`, each with an agent `id` and display `name`,
+the exact `handover` string and a nonnegative `leftOut` count. Whaleshark builds
+the text locally without a model call. A fixed warning introduces a
+`<record>` block with one compact JSON array per line. The first element labels
+a message, reply, tool status, approval, question, trust decision, note, turn
+outcome, subagent status or earlier switch. Variable text stays quoted. Angle
+brackets and invisible characters are escaped. The record omits secret requests
+and answers, thinking, streaming replies, tool arguments and output, pages,
+compactions and previous handovers. Ordinary messages can contain sensitive text.
+
+The record reserves the first message and retains the most recent entries
+that fit in 60,000 Unicode code points including the warning and tags.
+Message and question text is cut to an opening and ending past 4,000 code
+points. Short fields are limited to 300. The scan reads the newest 10,000 rows
+or 8 MiB, whichever comes first. The gap line `["Earlier entries left out",n]`
+counts omitted eligible entries and all rows outside the scan except the
+reserved message. Skipped kinds inside the scan do not count.
+
+The switch starts no turn. The next message reaches the agent with the stored
+record and two LF characters before its text. The timeline and title use the
+original message, and only its own attachments travel with it. A live steer
+gets no prefix. Compaction fails with `invalid_params` until a prefixed turn
+finishes normally. A reference alone confirms no delivery. After a failure,
+stop, interruption, lost conversation or restart, the next message carries
+the same record again, even if an earlier attempt reached the agent. The server
+never replays that attempt's message or files. A further switch replaces the
+pending record.
 
 ### The follow-up queue
 
@@ -1709,6 +1755,8 @@ A client therefore holds the `directory.changed` events that arrive while a `dir
 in milliseconds. The range can span up to 400 days. Filter by `project` or
 `agent` and group `by` `model`, `project` or `session`. Pass `next` as `offset`
 for another page. Totals cover the whole range and count a turn once across models.
+Grouping by `session` gives one row per session and agent pair. Both the id and
+title refer to the original session. Returning to an agent adds to its earlier row.
 
 Costs are millionths of a US dollar. Integer amounts larger than the largest
 safe JSON integer use decimal strings. `reportedCostMicros` comes from agents.

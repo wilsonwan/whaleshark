@@ -223,3 +223,29 @@ test("a late event during a report cannot leave half of a turn at an older value
   expect(result.totals).toMatchObject({ turns: 1, input: 4 });
   expect(result.rows).toMatchObject([{ input: 2 }, { input: 2 }]);
 });
+
+test("one session can cross a page boundary with different agents and their own prices", async () => {
+  const { history } = setup();
+  for (let index = 1; index <= 201; index++)
+    history.record(
+      { ...session, agent: "agent" + index },
+      { seq: index, at: 12 },
+      { ...event, input: index },
+    );
+  const bySession = { ...params, by: "session" as const };
+  const rates = [{ ...rate, agent: "agent201", input: 2 }, rate];
+  const first = await usageReport(history, bySession, rates);
+  expect(first.rows).toHaveLength(200);
+  expect(first.rows[0]).toMatchObject({
+    title: "First",
+    session: "s",
+    agent: "agent201",
+    turns: 1,
+    estimatedCostMicros: 402,
+  });
+  expect(first.next).toBe(200);
+  const last = await usageReport(history, { ...bySession, offset: 200 }, rates);
+  expect(last.rows).toMatchObject([{ session: "s", title: "First", agent: "agent1", turns: 1 }]);
+  expect(last.totals).toEqual(first.totals);
+  expect(last.next).toBeNull();
+});
