@@ -8,6 +8,7 @@ import {
   type RequestPermissionResponse,
   type Stream,
 } from "@agentclientprotocol/sdk";
+import { AcpOutput } from "./acp-output.ts";
 import { markedSecret, sensitive } from "./acp-forms.ts";
 import { readId } from "./acp-answers.ts";
 import { LineSplitter } from "./agent-process.ts";
@@ -17,10 +18,12 @@ import type { SessionClock } from "./timeline.ts";
 
 export const maxLineBytes = 16 * 1024 * 1024;
 
+function requestLine(id: number, method: string, params: unknown) {
+  return JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n";
+}
+
 export function promptBytes(id: number, params: unknown) {
-  return (
-    Buffer.byteLength(JSON.stringify({ jsonrpc: "2.0", id, method: "session/prompt", params })) + 1
-  );
+  return Buffer.byteLength(requestLine(id, "session/prompt", params));
 }
 
 export const maxOwnRequests = 16;
@@ -48,6 +51,7 @@ export type RpcId = number | string;
 type Reply<T> = T | Promise<T>;
 
 export interface AcpLinkOptions {
+  token?: string;
   write: (text: string, written: () => void) => void;
   pauseOutput: () => void;
   resumeOutput: () => void;
@@ -122,6 +126,7 @@ function classify(value: unknown): Classified | undefined {
 /** Drops the lines that the library would fail on or print to the console. */
 export class AcpLink {
   #options: AcpLinkOptions;
+  #output?: AcpOutput;
   #lines: LineSplitter;
   #batch: StreamBatch;
   #input: ReadableStreamDefaultController<Uint8Array> | undefined;
@@ -155,6 +160,7 @@ export class AcpLink {
 
   constructor(options: AcpLinkOptions) {
     this.#options = options;
+    if (options.token?.length === 43) this.#output = new AcpOutput(options.token);
     this.#batch = new StreamBatch((text) => options.rawLog(text));
     this.#lines = new LineSplitter(
       maxLineBytes,
@@ -179,7 +185,14 @@ export class AcpLink {
           this.#received.get(replyId)?.queued?.();
           this.#received.delete(replyId);
         }
-        if (isRecord(sent) && isRecord(sent.result) && sent.result.action === "accept") {
+        if (isRecord(sent) && isRecord(sent.params) && Array.isArray(sent.params.mcpServers)) {
+          for (const server of sent.params.mcpServers) {
+            if (isRecord(server) && Array.isArray(server.headers))
+              for (const header of server.headers)
+                if (isRecord(header)) Object.assign(header, { value: "[token]" });
+          }
+          this.writeRaw("to the agent: " + JSON.stringify(sent));
+        } else if (isRecord(sent) && isRecord(sent.result) && sent.result.action === "accept") {
           this.writeRaw(
             `to the agent: ${JSON.stringify({ id: sent.id, result: { action: "accept" } })}`,
           );
@@ -291,6 +304,14 @@ export class AcpLink {
     }
   }
 
+  stderr(text: string) {
+    this.writeRaw(this.#output?.stderr(text) ?? text);
+  }
+
+  finishText() {
+    this.#output?.finish(this.#options.onUpdate);
+  }
+
   writeRaw(text: string): void {
     this.#batch.flush();
     this.#options.rawLog(text);
@@ -304,6 +325,7 @@ export class AcpLink {
 
   finishReplay(): number {
     this.#replaying = false;
+    this.#output?.finish(() => {});
     this.writeRaw(`(${this.#replayed} updates of a replayed conversation were left out)`);
     return this.#replayed;
   }
@@ -318,8 +340,10 @@ export class AcpLink {
       throw new TooManyRequests();
     }
     // Stable ACP v1 assigns sequential numeric ids from zero, including cancelled requests.
-    if (method === "session/prompt" && promptBytes(this.#nextId, params) > maxLineBytes)
-      throw new PromptTooLarge();
+    const line = requestLine(this.#nextId, method, params);
+    if (Buffer.byteLength(line) > maxLineBytes) throw new PromptTooLarge();
+    if (method === "session/prompt" && this.#options.token && line.includes(this.#options.token))
+      throw new RequestError(-32602, "The message contains private session data.");
     this.#nextId++;
     this.#queued++;
     const controller = new AbortController();
@@ -447,8 +471,16 @@ export class AcpLink {
     let parsed: unknown;
     try {
       parsed = JSON.parse(line);
+      if (this.#output) {
+        parsed = this.#output.incoming(parsed);
+        if (parsed === undefined) {
+          this.#options.drop("an unusable or private message from the agent");
+          return false;
+        }
+        line = JSON.stringify(parsed);
+      }
     } catch {
-      this.writeRaw(line);
+      this.writeRaw(this.#output ? "(an unreadable line was left out)" : line);
       this.#options.drop("a line from the agent that is not JSON");
       return false;
     }

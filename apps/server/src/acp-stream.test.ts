@@ -663,3 +663,150 @@ test("the outbound limit includes the SDK envelope, multi-digit id and newline",
   run.link.push(response(10, { stopReason: "end_turn" }));
   await expect(reply).resolves.toEqual({ stopReason: "end_turn" });
 }, 30000);
+
+describe("an ACP link with a private grant", () => {
+  const token = "a" + "b".repeat(42);
+  const chunk = (text: string, messageId: string, sessionId = "s") =>
+    update({
+      sessionId,
+      update: { sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text } },
+    }) + "\n";
+  test("2,000 streams each hold at most a 42-character prefix, overflow redacts and a mismatch releases ordinary text", () => {
+    const made = harness({ token });
+    for (let n = 0; n <= 2000; n++) made.link.push(chunk(token.slice(0, 42), String(n)));
+    const pieces = () =>
+      made.updates.map((u) => (u as { update: { content: { text: string } } }).update.content.text);
+    expect(
+      pieces()
+        .slice(0, 2000)
+        .every((text) => !text),
+    ).toBe(true);
+    expect(pieces()[2000]).toBe("[secret]");
+    made.link.push(chunk(token.slice(42), "1999"));
+    expect(pieces().at(-1)).toBe("[secret]");
+    made.link.push(chunk("!", "99"));
+    expect(pieces().at(-1) === token.slice(0, 42) + "!").toBe(true);
+    made.link.finishText();
+    expect(made.updates).toHaveLength(4001);
+    made.link.close();
+    expect(made.raw.join("").includes(token)).toBe(false);
+  });
+
+  test("a resource URI and a text block in the same stream cannot reassemble a token", () => {
+    const made = harness({ token });
+    for (const content of [
+      { type: "resource_link", name: "link", uri: token.slice(0, 30) },
+      { type: "resource", resource: { uri: token.slice(0, 30), text: "file" } },
+    ]) {
+      made.link.push(
+        update({ update: { sessionUpdate: "agent_message_chunk", messageId: "id", content } }) +
+          "\n" +
+          chunk(token.slice(30), "id"),
+      );
+    }
+    made.link.close();
+    expect(
+      made.updates.map((u) => (u as { update: { content: { text: string } } }).update.content.text),
+    ).toEqual(["", "[secret]", "", "[secret]"]);
+    expect(made.raw.join("").includes(token.slice(0, 30))).toBe(false);
+  });
+
+  test("neither session nor message ids can grow the saved prefix beyond its bounds", () => {
+    const made = harness({ token });
+    const exact = "i".repeat(1024);
+    made.link.push(
+      chunk("a", exact, exact) + chunk("a", exact + "i") + chunk("a", "m", exact + "i"),
+    );
+    made.link.finishText();
+    expect(
+      made.updates.map((u) => (u as { update: { content: { text: string } } }).update.content.text),
+    ).toEqual(["", "[secret]", "[secret]", "a"]);
+  });
+
+  test("changed ids and actions cannot be replayed, selected or recorded", async () => {
+    const made = harness({ token });
+    const line = (value: object) => JSON.stringify({ jsonrpc: "2.0", ...value }) + "\n";
+    const call = {
+      method: "session/request_permission",
+      params: { sessionId: "s", toolCall: { toolCallId: "t", rawInput: { path: token } } },
+    };
+    made.link.push(
+      line({ ...call, id: token }) +
+        line({ ...call, id: "keep" }) +
+        line({ id: "form", method: "elicitation/create", params: { message: token } }),
+    );
+    for (const key of ["toolCallId", "messageId", "sessionId"])
+      made.link.push(update({ update: { sessionUpdate: "tool_call", [key]: token } }) + "\n");
+    made.link.push(chunk("text", "m", token));
+    made.link.push(line({ method: token, id: "unknown" }));
+    made.link.push(token + "\n" + chunk("\\u0061" + token.slice(1), "escaped"));
+    await made.link.settled();
+    await made.link.repliesQueued();
+    expect(made.permissions).toEqual([{}]);
+    expect(made.updates).toEqual([]);
+    expect(made.written.map((line) => JSON.parse(line))).toEqual([
+      { jsonrpc: "2.0", id: "keep", result: { outcome: { outcome: "cancelled" } } },
+      { jsonrpc: "2.0", id: "form", result: { action: "cancel" } },
+    ]);
+    const pending = made.link.request("session/new", {});
+    await sent(made, 1);
+    made.link.push(response(0, { sessionId: token }));
+    await expect(pending).rejects.toThrow("private data");
+    expect(JSON.stringify([made.raw, made.logs, made.written]).includes(token.slice(1))).toBe(
+      false,
+    );
+  });
+
+  test("replay prefixes cannot reach a live turn, and a prompt cannot send the token back", async () => {
+    const made = harness({ token });
+    made.link.startReplay();
+    made.link.push(chunk("a", "id"));
+    expect(made.link.finishReplay()).toBe(1);
+    made.link.push(chunk("live", "id"));
+    made.link.finishText();
+    expect(made.updates).toMatchObject([{ update: { content: { text: "live" } } }]);
+    await expect(
+      made.link.request("session/prompt", { prompt: [{ type: "text", text: token }] }),
+    ).rejects.toThrow("private session data");
+    expect(made.written).toHaveLength(0);
+    expect(made.link.nextId).toBe(0);
+  });
+
+  test("stderr is protected across lines and JSON escapes, even after close", () => {
+    const made = harness({ token });
+    made.link.stderr("stderr: \\u0061" + token.slice(1, 20) + "\r");
+    made.link.close();
+    made.link.stderr("stderr: " + token.slice(20));
+    expect(made.raw).toEqual(["stderr: ", "stderr: [secret]"]);
+  });
+
+  test("a session request fits exactly including its newline and masks all headers", async () => {
+    const run = harness({ token });
+    const params = (cwd: string) => ({
+      cwd,
+      mcpServers: [
+        {
+          headers: [
+            { name: "first", value: "one" },
+            { name: "second", value: "two" },
+          ],
+        },
+      ],
+    });
+    const request = (cwd: string) => run.link.request("session/load", params(cwd));
+    const encoded = JSON.stringify({
+      jsonrpc: "2.0",
+      method: "session/load",
+      id: 0,
+      params: params("é"),
+    });
+    const exact = "é" + "x".repeat(maxLineBytes - 1 - Buffer.byteLength(encoded));
+    await expect(request(exact + "x")).rejects.toThrow();
+    const reply = request(exact);
+    await vi.waitFor(() => expect(run.written).toHaveLength(1), { timeout: 10000 });
+    expect(Buffer.byteLength(run.written[0]!)).toEqual(maxLineBytes);
+    expect(run.raw[0]!.match(/"value":"\[token\]"/gu)).toHaveLength(2);
+    run.link.push(response(0));
+    await reply;
+  }, 30000);
+});
