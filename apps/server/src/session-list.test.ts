@@ -25,6 +25,7 @@ import {
   wakeCheckMs,
 } from "./sessions.ts";
 import { memoryDatabase } from "./test-connection.ts";
+import { temporaryFolder } from "./test-support.ts";
 import {
   MemoryProcesses,
   TestClock,
@@ -57,6 +58,7 @@ const approval = {
 function setup(
   options: {
     db?: DatabaseSync;
+    dataDir?: string;
     clock?: TestClock;
     limit?: number;
     maxQueued?: number;
@@ -106,7 +108,7 @@ function setup(
     idleCloseMs,
     maxQueued: options.maxQueued ?? maxQueued,
     attachments: testAttachments(db, clock),
-    pages: testPages,
+    pages: { ...testPages, dataDir: options.dataDir ?? testPages.dataDir },
     models: new AgentModels({
       check: async () => ({ state: "ready", version: null }),
       environment: () => Promise.resolve({}),
@@ -1259,5 +1261,145 @@ describe("the worktree of a session", () => {
     ended();
     await removing;
     expect(scene.closedTerminals).toEqual([id]);
+  });
+});
+
+describe("automatic titles", () => {
+  async function pendingTitles() {
+    const folder = await temporaryFolder();
+    const scene = setup({ dataDir: folder.path });
+    const calls: { text: string; signal: AbortSignal; answer: (value: string) => void }[] = [];
+    scene.adapter.title = ({ text, signal }) =>
+      new Promise((answer) => {
+        calls.push({ text, signal, answer });
+        signal.addEventListener("abort", () => answer("Too late"));
+      });
+    const close = async () => {
+      await scene.sessions.close();
+      await folder.remove();
+    };
+    return { ...scene, calls, close };
+  }
+
+  test.each(["start", "queue", "steer"] as const)(
+    "a first %s without a title operation keeps its title across a restart",
+    async (delivery) => {
+      const { sessions, start, data, db, report } = setup();
+      const session = start();
+      sessions.send({ session, text: " Fix\n  this ", delivery });
+      expect(data(session)).toMatchObject({ title: "Fix this", state: "working" });
+      await tick();
+      report({ type: "turn-ended", outcome: "done" });
+      await sessions.close();
+      const next = setup({ db });
+      next.sessions.send({ session, text: "Change it" });
+      expect(next.data(session).title).toBe("Fix this");
+      await next.sessions.close();
+    },
+  );
+
+  test("a rename before the send prevents a call and a rename during it wins even with the same text", async ({
+    onTestFinished,
+  }) => {
+    const { sessions, start, data, calls, logs, close } = await pendingTitles();
+    onTestFinished(close);
+    const named = start();
+    sessions.rename({ session: named, title: "Mine" });
+    sessions.send({ session: named, text: "Not mine" });
+    const session = start();
+    const text = "🐋".repeat(2000);
+    sessions.send({ session, text: text + "hidden" });
+    expect(calls).toHaveLength(0);
+    await expect.poll(() => calls.map((call) => call.text)).toEqual([text]);
+    const title = data(session).title;
+    sessions.rename({ session, title });
+    calls[0].answer("Lost answer");
+    await expect
+      .poll(() => logs.filter((line) => line.includes("renamed")))
+      .toEqual([`Dropped the agent's title for session ${session} because the user renamed it`]);
+    expect(data(session).title).toBe(title);
+    expect(data(named).title).toBe("Mine");
+    expect(logs.join(" ")).not.toMatch(/🐋|Lost answer|Mine/);
+  });
+
+  test("an archived session gets the answer even when its first title was empty", async ({
+    onTestFinished,
+  }) => {
+    const { sessions, start, data, calls, report, close } = await pendingTitles();
+    onTestFinished(close);
+    const session = start();
+    sessions.send({ session, text: "\u0001" });
+    await expect.poll(() => calls.length).toBe(1);
+    report({ type: "turn-ended", outcome: "done" });
+    await sessions.archive({ session, archived: true });
+    expect(data(session).title).toBe("");
+    calls[0].answer("Title: Fix the build.");
+    await expect
+      .poll(() => data(session))
+      .toMatchObject({
+        title: "Fix the build",
+        archivedAt: expect.any(Number),
+        state: "done",
+      });
+  });
+
+  test("an unchanged answer makes no write and a failed write escalates", async ({
+    onTestFinished,
+  }) => {
+    const { sessions, start, data, db, calls, failed, changes, close } = await pendingTitles();
+    onTestFinished(close);
+    const session = start();
+    sessions.send({ session, text: "First" });
+    sessions.send({ session: start(), text: "Same" });
+    await expect.poll(() => calls.length).toBe(2);
+    const from = changes.length;
+    readOnly(db);
+    for (const call of calls) call.answer(call.text === "Same" ? "Same" : "Replacement");
+    await expect.poll(() => failed.length).toBe(1);
+    expect(failed[0]).toSatisfy(isStorageError);
+    expect(changes.length).toBe(from);
+    expect(data(session).title).toBe("First");
+  });
+
+  test("two run and fifty wait in order, with a deadline from each send", async ({
+    onTestFinished,
+  }) => {
+    const { sessions, start, data, clock, logs, calls, close } = await pendingTitles();
+    onTestFinished(close);
+    const ids = Array.from({ length: 60 }, (_, i) => {
+      const session = start();
+      sessions.send({ session, text: String(i) });
+      return session;
+    });
+    expect(logs.filter((line) => line.includes("50 titles"))).toEqual(
+      ids.slice(52).map((id) => `Skipped the title of session ${id} because 50 titles are waiting`),
+    );
+    await expect.poll(() => calls.map((call) => call.text).sort()).toEqual(["0", "1"]);
+    clock.advance(119_999);
+    calls[0].answer("The first answer");
+    await expect.poll(() => calls[2]?.text).toBe("2");
+    expect(calls).toHaveLength(3);
+    expect(calls[1].signal.aborted).toBe(false);
+    clock.advance(1);
+    expect(calls[1].signal.aborted).toBe(true);
+    expect(calls[2].signal.aborted).toBe(true);
+    await sessions.close();
+    expect(calls).toHaveLength(3);
+    expect(logs.filter((line) => line.includes("timed out"))).toHaveLength(51);
+    expect(data(ids[3]).title).toBe("3");
+    expect(data(ids[52]).title).toBe("52");
+  });
+
+  test("a late answer after sleep cannot start an overdue request", async ({ onTestFinished }) => {
+    const { sessions, start, clock, calls, logs, close } = await pendingTitles();
+    onTestFinished(close);
+    for (let i = 0; i < 3; i++) sessions.send({ session: start(), text: "One" });
+    await expect.poll(() => calls.length).toBe(2);
+    clock.jump(120_000);
+    calls[0].answer("Late");
+    await expect.poll(() => logs.filter((line) => line.includes("timed out")).length).toBe(2);
+    await sessions.close();
+    expect(calls).toHaveLength(2);
+    expect(calls[1].signal.aborted).toBe(true);
   });
 });
