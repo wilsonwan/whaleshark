@@ -26,19 +26,32 @@ import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.ReaderException
+import com.google.zxing.ResultMetadataType
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
+import java.nio.charset.CharacterCodingException
 import java.util.concurrent.Executors
 
 internal fun decodeQr(bytes: ByteArray, stride: Int, width: Int, height: Int): String? {
     val source = PlanarYUVLuminanceSource(bytes, stride, height, 0, 0, width, height, false)
     return try {
-        QRCodeReader()
-            .decode(
-                BinaryBitmap(HybridBinarizer(source)),
-                mapOf(DecodeHintType.CHARACTER_SET to "UTF-8"),
-            )
-            .text
+        val result =
+            QRCodeReader()
+                .decode(
+                    BinaryBitmap(HybridBinarizer(source)),
+                    mapOf(DecodeHintType.CHARACTER_SET to "UTF-8"),
+                )
+        val segments = result.resultMetadata?.get(ResultMetadataType.BYTE_SEGMENTS) as? List<*>
+        var offset = 0
+        for (segment in segments.orEmpty()) {
+            val text = (segment as ByteArray).decodeToString(throwOnInvalidSequence = true)
+            val start = result.text.indexOf(text, offset)
+            if (start < 0) return null
+            offset = start + text.length
+        }
+        result.text
+    } catch (_: CharacterCodingException) {
+        null
     } catch (_: ReaderException) {
         null
     }

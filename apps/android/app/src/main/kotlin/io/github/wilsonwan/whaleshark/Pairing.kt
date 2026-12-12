@@ -78,13 +78,13 @@ internal data class Form(
     }
 
     fun entry(id: String) = MachineEntry(id, name.trim(), user, endpoints.map { it.address() })
-}
 
-internal data class Pairing(val form: Form, val pins: Map<Address, HostKey>) {
     fun duplicate(entries: List<MachineEntry>) = entries.find {
-        it.user == form.user && it.addresses.first().same(pins.keys.first())
+        it.user == user && it.addresses.first().same(endpoints.first().address())
     }
 }
+
+internal data class Pairing(val form: Form, val pins: Map<Address, HostKey>)
 
 internal fun oversizedMessage(text: String): String {
     val prefix = text.take(MAX_CODE_BYTES).toByteArray().take(MAX_CODE_BYTES)

@@ -22,13 +22,20 @@ internal const val MAX_FILE_BYTES = 64 * 1024
 internal data class Saved(val entries: List<MachineEntry>, val damaged: Boolean = false)
 
 internal class SavedMachines(
-    folder: File,
+    private val folder: () -> File,
     private val known: KnownHosts,
     private val limit: Int = MAX_FILE_BYTES,
 ) {
-    private val file = folder.resolve("machines.json")
+    constructor(
+        folder: File,
+        known: KnownHosts,
+        limit: Int = MAX_FILE_BYTES,
+    ) : this({ folder }, known, limit)
+
+    private fun machinesFile() = folder().resolve("machines.json")
 
     fun read(): Saved {
+        val file = machinesFile()
         if (!file.exists()) return Saved(emptyList())
         try {
             val bytes = file.inputStream().use { it.readNBytes(limit + 1) }
@@ -109,6 +116,7 @@ internal class SavedMachines(
         validate(entries)
         val bytes = encode(entries).toString().toByteArray()
         if (bytes.size > limit) throw IOException("The machines file is full.")
+        val file = machinesFile()
         val temporary = Files.createTempFile(file.parentFile!!.toPath(), "machines", ".tmp")
         val inserted = mutableListOf<Address>()
         try {

@@ -32,7 +32,7 @@ class PairingTest {
         assertEquals(addresses, result.pins.keys.toList())
         val key = HostKey("ssh-ed25519", PhoneKey(ByteArray(32) { 1 }).blob)
         assertEquals(listOf(key, key), result.pins.values.toList())
-        assertEquals("studio", result.duplicate(listOf(result.form.entry("id")))?.name)
+        assertEquals("studio", result.form.duplicate(listOf(result.form.entry("id")))?.name)
     }
 
     private fun address(host: String, type: String = "ssh-ed25519", size: Int = 51): String {
@@ -119,6 +119,19 @@ class PairingTest {
         assertNull(base.copy(endpoints = List(4) { Endpoint("a$it") }).error(emptyList()))
         assertNotNull(base.copy(endpoints = List(5) { Endpoint("a$it") }).error(emptyList()))
         assertNotNull(base.copy(endpoints = emptyList()).error(emptyList()))
+    }
+
+    @Test
+    fun onlyUtf8ByteSegmentsAreAccepted() {
+        val text = EXAMPLE.replace("studio", "étude")
+        val latin1 = mapOf(EncodeHintType.CHARACTER_SET to "ISO-8859-1")
+        val conflictingText = String(text.toByteArray(), Charsets.ISO_8859_1)
+        for ((payload, hints) in
+            listOf(text to emptyMap(), text to latin1, conflictingText to latin1)) {
+            val matrix = QRCodeWriter().encode(payload, BarcodeFormat.QR_CODE, 600, 600, hints)
+            val bytes = ByteArray(600 * 600) { if (matrix[it % 600, it / 600]) 0 else -1 }
+            assertNull(decodeQr(bytes, 600, 600, 600))
+        }
     }
 
     @Test

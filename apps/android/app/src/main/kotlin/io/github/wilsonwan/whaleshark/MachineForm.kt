@@ -58,9 +58,10 @@ internal fun MachineForm(
     old: MachineEntry?,
     back: () -> Unit,
     open: (MachineEntry) -> Unit,
-    onSaved: (MachineEntry?) -> Unit,
+    onEdited: (removed: Boolean) -> Unit,
 ) {
     val adding = old == null
+    val addState by shell.addState.collectAsState()
     val full = adding && all.size >= MAX_MACHINES
     val scope = rememberCoroutineScope()
     var form by
@@ -81,11 +82,12 @@ internal fun MachineForm(
     }
     val parsed = remember(text) { if (text.isEmpty()) null else runCatching { parsePairing(text) } }
     val code = parsed?.getOrNull()
-    val duplicate = code?.duplicate(all)
+    val duplicate = if (code != null) form.duplicate(all) else null
     val invalid = form.error(all.filterNot { it.id == old?.id })
     val canSave =
         !full &&
             !busy &&
+            addState == AddState.Idle &&
             oversized == null &&
             duplicate == null &&
             invalid == null &&
@@ -110,14 +112,26 @@ internal fun MachineForm(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                error = "Could not save the change. Check the host keys and available storage."
+                error = SAVE_FAILED
             } finally {
                 busy = false
             }
         }
     }
-    fun save(remove: Boolean = false) = change {
-        onSaved(shell.save(old, if (remove) null else form, code?.pins.orEmpty()))
+    fun save(remove: Boolean = false, confirmed: Map<Address, HostKey> = emptyMap()) {
+        if (old == null) {
+            shell.add(form, code?.pins.orEmpty())
+            return
+        }
+        val edited = if (remove) null else form
+        change {
+            val confirmation = shell.edit(old, edited, confirmed)
+            if (confirmation == null) onEdited(remove)
+            else {
+                known = confirmation.pins
+                dialog = "addresses"
+            }
+        }
     }
     val removed =
         known.orEmpty().keys.filter { key ->
@@ -199,7 +213,7 @@ internal fun MachineForm(
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Button(
-                onClick = { if (removed.isEmpty()) save() else dialog = "addresses" },
+                onClick = { save() },
                 enabled = canSave,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("save"),
             ) {
@@ -222,7 +236,7 @@ internal fun MachineForm(
                     "Forget and save",
                     close,
                 ) {
-                    save()
+                    save(confirmed = known.orEmpty().filterKeys { it in removed })
                 }
         else ->
             if (old != null)

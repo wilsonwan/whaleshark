@@ -1,9 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
-import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.HostKey
 import io.github.wilsonwan.whaleshark.connection.KnownHosts
-import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import java.io.IOException
 import org.junit.Assert.*
 import org.junit.Rule
@@ -104,46 +102,5 @@ class SavedMachinesTest {
             store.write(listOf(entry, entry.copy(name = "new")))
         }
         assertEquals(entries, store.read().entries)
-    }
-
-    @Test
-    fun permissionFiltersOnlyLanWithoutChangingSavedAddresses() {
-        val lan =
-            listOf(
-                "10.1.2.3",
-                "172.16.0.0",
-                "172.31.255.255",
-                "192.168.1.2",
-                "169.254.0.1",
-                "fc00::1",
-                "fdff::",
-                "fe80::1%wlan0",
-                "febf::",
-                "x.LOCAL.",
-            )
-        val public =
-            listOf(
-                "100.64.0.1",
-                "FD7A:115C:A1E0::1",
-                "work.ts.net",
-                "172.15.0.1",
-                "172.32.0.1",
-                "169.255.0.1",
-                "fbff::1",
-                "fec0::1",
-                "10.1.2.256",
-                "notlocal",
-            )
-        for (host in lan + public) {
-            val machine = MachineEntry("id", "office", "sam", listOf(Address(host, 22)))
-            assertEquals(host in lan, machine.needsPermission(37, false))
-            assertFalse(machine.needsPermission(36, false))
-            assertFalse(machine.needsPermission(37, true))
-            assertEquals(host in lan, machine.reachable(37, false) == null)
-            assertSame(machine, machine.reachable(36, false))
-            assertSame(machine, machine.reachable(37, true))
-        }
-        assertEquals(listOf(first), entry.reachable(37, false)?.addresses)
-        assertEquals(2, entry.addresses.size)
     }
 }

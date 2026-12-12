@@ -1,12 +1,21 @@
 package io.github.wilsonwan.whaleshark
 
+import android.net.InetAddresses
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import java.net.Inet4Address
 
 internal fun Address.isLan(): Boolean {
     val name = host.lowercase().removeSuffix(".")
     if (name.endsWith(".local")) return true
     if (':' in name) {
+        val literal =
+            try {
+                InetAddresses.parseNumericAddress(name.substringBefore('%'))
+            } catch (_: IllegalArgumentException) {
+                return false
+            }
+        if (literal is Inet4Address) return literal.isSiteLocalAddress || literal.isLinkLocalAddress
         if (name.startsWith("fd7a:115c:a1e0:")) return false
         val first = name.substringBefore(':').toIntOrNull(16) ?: return false
         return first in 0xfc00..0xfdff || first in 0xfe80..0xfebf

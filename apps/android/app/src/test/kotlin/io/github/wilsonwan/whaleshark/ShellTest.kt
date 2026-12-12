@@ -7,17 +7,23 @@ import android.content.Intent
 import android.os.Looper
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.*
 import io.github.wilsonwan.whaleshark.machines.Machines
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
+import java.io.File
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Before
@@ -31,6 +37,17 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 class ScriptedApp : WhalesharkApp() {
+    val storageThreads = CopyOnWriteArrayList<Thread>()
+    @Volatile var handshake: CompletableDeferred<Unit>? = null
+
+    @Volatile var pauseStorage: (() -> Unit)? = null
+
+    override fun getNoBackupFilesDir(): File {
+        pauseStorage?.invoke()
+        storageThreads.add(Thread.currentThread())
+        return super.getNoBackupFilesDir()
+    }
+
     var discards = 0
     val offered = HostKey("ssh-ed25519", PhoneKey(ByteArray(32) { 1 }).blob)
     val received = CompletableDeferred<String?>()
@@ -69,6 +86,7 @@ class ScriptedApp : WhalesharkApp() {
                 override suspend fun close() = Unit
             }
         val client = SshClient { _, _, trusts ->
+            handshake?.await()
             if (trusts(offered)) SshConnectResult.Connected(remote)
             else SshConnectResult.HostKeyRefused
         }
@@ -127,6 +145,183 @@ class ShellTest {
         tag("host0").performTextInput("work.example")
         tag("save").assertIsEnabled().performScrollTo().performClick()
         awaitTag("trust")
+    }
+
+    private fun openSavedMachine(): MachineEntry {
+        val entry = MachineEntry("m", "office", "sam", listOf(Address("work.example", 22)))
+        val current = shell
+        SavedMachines(app.noBackupFilesDir, app.engine.knownHosts).write(listOf(entry))
+        runBlocking { current.load() }
+        awaitTag("open-m")
+        return entry
+    }
+
+    @Test
+    fun storageOpensOffMain() {
+        assertTrue(app.storageThreads.isNotEmpty())
+        assertFalse(app.storageThreads.contains(Looper.getMainLooper().thread))
+    }
+
+    @Test
+    fun writesMachinesOffMain() {
+        app.storageThreads.clear()
+        addManual()
+        assertTrue(app.storageThreads.isNotEmpty())
+        assertFalse(app.storageThreads.contains(Looper.getMainLooper().thread))
+        tap("cancel")
+    }
+
+    @Test
+    fun rotateWhileAddingAPairedMachine() {
+        tap("add")
+        tag("paste").performTextReplacement(EXAMPLE.replace("192.168.1.20", "work.example"))
+        val started = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val application = app
+        application.pauseStorage = {
+            started.countDown()
+            check(resume.await(30, TimeUnit.SECONDS))
+        }
+        try {
+            tag("save").performScrollTo().performClick()
+            compose.waitUntil(10000) { started.count == 0L }
+            compose.activityRule.scenario.recreate()
+            awaitTag("save")
+            tag("save").assertIsNotEnabled()
+        } finally {
+            application.pauseStorage = null
+            resume.countDown()
+        }
+        awaitTag("answer")
+        tap("cancel")
+        awaitTag("machine")
+        tag("save").assertDoesNotExist()
+        val entry = shell.machines.value!!.single().entry
+        assertEquals(2, runBlocking { shell.pins(entry) }.size)
+    }
+
+    @Test
+    fun connectOnlyAppearsWhenTheMachineNeedsSomeone() {
+        val gate = CompletableDeferred<Unit>()
+        app.handshake = gate
+        openSavedMachine()
+        compose.waitUntil(10000) {
+            compose.onAllNodesWithText("Connecting…").fetchSemanticsNodes().isNotEmpty()
+        }
+        tag("connect-m").assertDoesNotExist()
+        gate.complete(Unit)
+        awaitTag("connect-m")
+        compose.onNodeWithText("Needs you · unknown host key").assertExists()
+    }
+
+    @Test
+    fun settingsAsksAboutAKeyTrustedAfterOpening() {
+        val entry = openSavedMachine()
+        awaitTag("connect-m")
+        val gate = CompletableDeferred<Unit>()
+        app.handshake = gate
+        tap("connect-m")
+        tap("open-m")
+        tap("menu-office")
+        tap("menu-Machine settings")
+        compose.waitUntil(10000) {
+            compose
+                .onAllNodes(hasTestTag("save") and isEnabled())
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        gate.complete(Unit)
+        awaitTag("trust")
+        tap("trust")
+        awaitTag("answer")
+        tap("cancel")
+        tag("host0").performTextReplacement("new.example")
+        tag("save").performScrollTo().performClick()
+        awaitTag("confirm")
+        compose
+            .onNodeWithText("Forget the host key of work.example?", substring = true)
+            .assertExists()
+        tap("cancel")
+        assertEquals(app.offered, runBlocking { shell.pins(entry) }[entry.addresses.first()])
+        assertEquals(entry, shell.machines.value!!.single().entry)
+        tag("save").performScrollTo().performClick()
+        awaitTag("confirm")
+        tap("confirm")
+        awaitTag("machine")
+        assertTrue(runBlocking { shell.pins(entry) }.isEmpty())
+        assertEquals("new.example", shell.machines.value!!.single().entry.addresses.single().host)
+    }
+
+    @Test
+    fun pairingChecksTheEditedUser() {
+        openSavedMachine()
+        tap("add")
+        val code =
+            EXAMPLE.replace("100.101.102.103", "WORK.EXAMPLE").replace("user sam", "user joe")
+        tag("paste").performTextReplacement(code)
+        tag("save").assertIsEnabled()
+        tag("user").performTextReplacement("sam")
+        tag("save").assertIsNotEnabled()
+        compose.onNodeWithText("This machine is already saved as office.").assertExists()
+        tag("user").performTextReplacement("joe")
+        tag("open-saved").assertDoesNotExist()
+        tag("save").assertIsEnabled()
+        tag("user").performTextReplacement("sam")
+        tap("open-saved")
+        awaitTag("machine")
+        assertEquals(1, shell.machines.value!!.size)
+    }
+
+    @Test
+    fun pairedSaveChecksTheLatestEntries() {
+        val code = parsePairing(EXAMPLE.replace("100.101.102.103", "WORK.EXAMPLE"))
+        val original = openSavedMachine()
+        shell.add(code.form, code.pins)
+        compose.waitUntil(10000) { shell.addState.value != AddState.Saving }
+        assertEquals(SAVE_FAILED, shell.message.value)
+        assertEquals(AddState.Idle, shell.addState.value)
+        assertEquals(original, shell.machines.value!!.single().entry)
+    }
+
+    @Test
+    fun echoControlsTheDisplayedAnswer() {
+        val queue = shell.prompts
+        for (echo in listOf(true, false)) {
+            val prompt =
+                Prompt.Answer(SignInQuestion("work", "Code", echo, null), CompletableDeferred())
+            queue.pending.value = listOf(prompt)
+            awaitTag("answer")
+            val value = UUID.randomUUID().toString()
+            tag("answer").performTextInput(value)
+            val layouts = mutableListOf<TextLayoutResult>()
+            tag("answer").performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+                assertTrue(it(layouts))
+            }
+            val shown = layouts.single().layoutInput.text.text
+            assertEquals(value.length, shown.length)
+            assertEquals(echo, shown == value)
+            if (!echo) assertEquals(1, shown.toSet().size)
+            tap("cancel")
+            queue.dismiss(prompt)
+        }
+    }
+
+    @Test
+    fun browserOnlyAcceptsACompleteTailscaleLink() {
+        for (link in
+            listOf(
+                "https://example.com",
+                "http://login.tailscale.com/a",
+                "https://login.tailscale.com.example.com/a",
+                "https://login.tailscale.com/a trailing",
+                "https://login.tailscale.com/" + "x".repeat(512),
+            )) {
+            shell.prompts.notice(SignInNotice("office", "Sign in", link))
+            awaitTag("close")
+            tag("browser").assertDoesNotExist()
+            tap("close")
+        }
+        assertNull(shadowOf(app).nextStartedActivity)
     }
 
     @Test
@@ -295,7 +490,7 @@ class ShellTest {
         awaitTag("forget0")
         tag("remove0").performScrollTo().performClick()
         tag("save").performScrollTo().performClick()
-        tag("confirm").assertExists()
+        awaitTag("confirm")
         assertEquals(2, runBlocking { current.pins(entry) }.size)
         tap("confirm")
         compose.waitUntil(10000) {

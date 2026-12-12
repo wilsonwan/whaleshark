@@ -99,6 +99,14 @@ internal fun ShellScreen(shell: Shell) {
         selected = it.id
         over = null
     }
+    val addState by shell.addState.collectAsState()
+    LaunchedEffect(addState) {
+        val saved = addState as? AddState.Saved ?: return@LaunchedEffect
+        if (shell.addState.compareAndSet(saved, AddState.Idle)) {
+            open(saved.entry)
+            connect(saved.entry)
+        }
+    }
     val back: () -> Unit = { if (over != null) over = null else selected = null }
     val all = machines
     Surface(Modifier.fillMaxSize()) {
@@ -137,13 +145,9 @@ internal fun ShellScreen(shell: Shell) {
                                             old,
                                             back,
                                             open,
-                                            onSaved = { entry ->
+                                            onEdited = { removed ->
                                                 over = null
-                                                if (entry == null) selected = null
-                                                else if (old == null) {
-                                                    open(entry)
-                                                    connect(entry)
-                                                }
+                                                if (removed) selected = null
                                             },
                                         )
                                 }
