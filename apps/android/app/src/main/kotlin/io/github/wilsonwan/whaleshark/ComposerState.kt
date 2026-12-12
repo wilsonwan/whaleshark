@@ -75,6 +75,9 @@ internal class Drafts {
 internal val EntityData.Session.running
     get() = state == SessionState.WORKING || state == SessionState.NEEDS_YOU
 
+internal val EntityData.Session.canCompact
+    get() = !running && state != SessionState.IDLE && hold == null
+
 internal fun Agent.offers() =
     permissionModes
         .filter { it.mode != PermissionMode.AUTO || it.enforcedBy == ModeEnforcer.AGENT }
@@ -91,6 +94,8 @@ internal enum class Operation {
     SEND,
     STOP,
     MODE,
+    MODEL,
+    COMPACT,
 }
 
 internal class ComposerState(val machine: MachineSessions, val id: String, val epoch: String) {
@@ -115,6 +120,10 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
                 machine.connection !== connection
         )
             return null
+        return session()
+    }
+
+    private fun session(): EntityData.Session? {
         val snapshot = machine.link.directory.snapshot.value
         if (snapshot.cursor?.epoch != epoch) return null
         return snapshot.entities[EntityKey("session", id)]?.data as? EntityData.Session
@@ -138,16 +147,49 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
         write(connection, Operation.MODE, ::offered) { setMode(id, mode) }
     }
 
+    fun changeModel(connection: Connected, shown: EntityData.Session, choice: ModelChoice) {
+        fun offered(session: EntityData.Session): Boolean {
+            if (session.agent != shown.agent || session.choice != shown.choice) return false
+            val models = machine.models.offered(connection, session.agent) ?: return false
+            return choice.offeredBy(models)
+        }
+        write(connection, Operation.MODEL, ::offered, agent = shown.agent) {
+            setModel(id, choice.model, choice.level)
+        }
+    }
+
+    var contextFor by mutableStateOf<String?>(null)
+        private set
+
+    var compactFailure by mutableStateOf<String?>(null)
+        private set
+
+    fun showContext(agent: String?) {
+        contextFor = agent
+        compactFailure = null
+    }
+
+    fun compact(connection: Connected, agent: String) {
+        fun allowed(session: EntityData.Session) =
+            session.agent == agent &&
+                session.canCompact &&
+                machine.agents.agent(connection, agent)?.compact == true
+        write(connection, Operation.COMPACT, ::allowed, agent = agent) { compact(id) }
+    }
+
     private fun write(
         connection: Connected,
         operation: Operation,
         allowed: (EntityData.Session) -> Boolean,
         sent: Draft? = null,
+        agent: String? = null,
         call: suspend SessionActions.Writes.() -> SessionResult<Unit>,
     ) {
         fun eligible() = live(connection)?.let(allowed) == true
         if (busy(operation) || !eligible()) return
+        val dialog = contextFor
         pending += operation
+        if (operation == Operation.COMPACT) compactFailure = null
         failure = null
         machine.scope.launch {
             try {
@@ -162,10 +204,14 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
                         machine.link.directory.snapshot.value.cursor?.epoch == epoch
                 )
                     draft = Draft()
+                val inDialog =
+                    operation == Operation.COMPACT && dialog != null && contextFor == dialog
+                if (inDialog && result is SessionResult.Success) showContext(null)
                 if (result is SessionResult.Failure) {
-                    failure =
-                        if (result.replyLost) "The connection was lost. The outcome is unknown."
-                        else result.message
+                    if (!result.replyLost && agent != null && session()?.agent != agent)
+                        return@launch
+                    if (inDialog) compactFailure = result.displayMessage()
+                    if (!inDialog || result.replyLost) failure = result.displayMessage()
                     if (result.code == ErrorCodes.MODE_UNAVAILABLE)
                         machine.agents.refresh(connection)
                 }

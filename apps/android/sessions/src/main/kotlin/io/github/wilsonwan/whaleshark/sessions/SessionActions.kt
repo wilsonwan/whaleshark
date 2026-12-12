@@ -5,12 +5,15 @@ import io.github.wilsonwan.whaleshark.protocol.Answer
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.SessionRequest
 import io.github.wilsonwan.whaleshark.protocol.answerRequest
+import io.github.wilsonwan.whaleshark.protocol.compactSession
 import io.github.wilsonwan.whaleshark.protocol.listAgents
+import io.github.wilsonwan.whaleshark.protocol.listModels
 import io.github.wilsonwan.whaleshark.protocol.listPages
 import io.github.wilsonwan.whaleshark.protocol.matches
 import io.github.wilsonwan.whaleshark.protocol.readPage
 import io.github.wilsonwan.whaleshark.protocol.sendMessage
 import io.github.wilsonwan.whaleshark.protocol.setMode as modeChange
+import io.github.wilsonwan.whaleshark.protocol.setModel as modelChange
 import io.github.wilsonwan.whaleshark.protocol.startSession
 import io.github.wilsonwan.whaleshark.protocol.stopSession
 import io.github.wilsonwan.whaleshark.protocol.validMessage
@@ -58,12 +61,17 @@ class SessionActions(
     suspend fun agents(connection: Connected? = null) =
         withContext(dispatcher) { client.call(listAgents(), writeOn = connection) }
 
+    suspend fun models(connection: Connected, agent: String) =
+        withContext(dispatcher) { client.call(listModels(agent), writeOn = connection) }
+
     suspend fun start(
         project: String,
         agent: String,
         text: String,
         mode: PermissionMode? = null,
         connection: Connected? = client.online,
+        model: String? = null,
+        thinkingLevel: String? = null,
         onCreated: (String) -> Unit = {},
         eligible: () -> Boolean = { true },
     ): StartResult =
@@ -80,7 +88,10 @@ class SessionActions(
                     )
                 when (
                     val result =
-                        client.call(startSession(project, agent, mode), writeOn = connection)
+                        client.call(
+                            startSession(project, agent, mode, model, thinkingLevel),
+                            writeOn = connection,
+                        )
                 ) {
                     is Failure ->
                         if (result.replyLost) StartResult.Uncertain(result)
@@ -134,6 +145,12 @@ class SessionActions(
             else invalidText
 
         suspend fun stop(session: String) = client.call(stopSession(session), writeOn = connection)
+
+        suspend fun setModel(session: String, model: String?, thinkingLevel: String?) =
+            client.call(modelChange(session, model, thinkingLevel), writeOn = connection)
+
+        suspend fun compact(session: String) =
+            client.call(compactSession(session), writeOn = connection)
 
         suspend fun setMode(session: String, mode: PermissionMode) =
             client.call(modeChange(session, mode), writeOn = connection)
