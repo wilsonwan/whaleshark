@@ -11,12 +11,14 @@ export const minimumVersions: {
   readonly antigravity: Version;
   readonly pi: Version;
   readonly opencode: Version;
+  readonly copilot: Version;
 } = {
   claudecode: [2, 1, 341],
   codex: [0, 177, 1],
   antigravity: [1, 5, 29],
   pi: [1, 10, 0],
   opencode: [2, 5, 1],
+  copilot: [1, 0, 125],
 };
 
 const readLimitMs = 10_000;

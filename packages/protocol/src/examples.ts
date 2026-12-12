@@ -1310,6 +1310,7 @@ const sessionsQueue = {
     { entries: [followUpEntry] },
     { entries: [] },
     { entries: [attachedEntry, attachmentOnlyEntry] },
+    { entries: [{ ...followUpEntry, from: { session: otherSessionId } }] },
   ],
 };
 
@@ -1759,6 +1760,7 @@ export const itemExamples: readonly unknown[] = [
     request: "d4e5f6a7-b8c9-4d0e-8f1a-2b3c4d5e6f7a",
     details: questionDetails,
     outcome: "answered",
+    answeredBy: { session: otherSessionId },
     answers: [
       { chosen: ["Vitest"], written: null },
       { chosen: ["Unit", "End to end"], written: "Also the smoke check" },

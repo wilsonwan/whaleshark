@@ -423,6 +423,7 @@ describe("request examples", () => {
     );
     expect(new Set(subjects)).toEqual(new Set(["command", "edit", "tool"]));
     expect(requests.some((item) => item.choice?.allows === false)).toBe(true);
+    expect(requests.some((item) => item.details.kind === "question" && item.answeredBy)).toBe(true);
     expect(requests.some((item) => item.answers?.some((answer) => answer.written !== null))).toBe(
       true,
     );
@@ -445,6 +446,41 @@ describe("the request item", () => {
   const noChosen = { chosen: [], written: null };
   const answeredQuestionWithTrusted = () =>
     requestItem({ ...answeredQuestion([noChosen, noChosen]), trusted: true });
+
+  test("only answered and dismissed questions may name the session that answered", () => {
+    const answeredBy = { session: "🐋".repeat(200) };
+    const dismissed = { details: questions(question()), outcome: "dismissed" };
+    for (const fields of [answeredQuestion([noChosen, noChosen]), dismissed]) {
+      const item = requestItem({ ...fields, answeredBy });
+      expect(requestItemSchema.parse(item)).toEqual(item);
+      for (const bad of [null, {}, { session: "" }, { session: answeredBy.session + "x" }]) {
+        expect(accepts(requestItemSchema, { ...item, answeredBy: bad })).toBe(false);
+      }
+    }
+    for (const fields of [
+      { details: questions(question()) },
+      { details: questions(question()), outcome: "cancelled" },
+      answeredApproval,
+      {
+        details: { kind: "trust", folder: "/project", why: null },
+        outcome: "answered",
+        trusted: true,
+      },
+      { details: { kind: "secret", label: "Token", reason: null }, outcome: "dismissed" },
+    ]) {
+      expect(accepts(requestItemSchema, requestItem(fields))).toBe(true);
+      expect(accepts(requestItemSchema, requestItem({ ...fields, answeredBy }))).toBe(false);
+    }
+    const answer = { kind: "question", answers: null };
+    expect(
+      sessionsAnswerParamsSchema.parse({
+        session: id,
+        request: requestId,
+        answer: { ...answer, answeredBy },
+        answeredBy,
+      }),
+    ).toEqual({ session: id, request: requestId, answer });
+  });
 
   test("each valid combination is accepted", () => {
     for (const fields of [
@@ -531,6 +567,7 @@ describe("the request item", () => {
     test("an answered one carries no other field, as an item or in a timeline", () => {
       for (const extra of [
         { value: "not-a-real-token-0000" },
+        { answeredBy: { session: id } },
         { foo: 1 },
         { choice: { label: "Yes", allows: true } },
         { answers: [] },

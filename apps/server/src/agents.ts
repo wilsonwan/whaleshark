@@ -3,6 +3,7 @@ import type { AgentAdapter } from "./adapter.ts";
 import { antigravity } from "./antigravity.ts";
 import { claudeCodeAdapter, installedClaudeCode } from "./claude-code.ts";
 import { codexAdapter, installedCodex } from "./codex.ts";
+import { copilot } from "./copilot.ts";
 import { installedOpenCode, openCodeAdapter } from "./opencode.ts";
 import { piAdapter } from "./pi.ts";
 
@@ -13,4 +14,5 @@ export const agents: readonly AgentAdapter[] = [
   acpAdapter(antigravity),
   piAdapter(),
   openCodeAdapter({ locate: installedOpenCode }),
+  acpAdapter(copilot),
 ];

@@ -299,6 +299,8 @@ export type QuestionAnswer = z.output<typeof questionAnswerSchema>;
 export const requestOutcomes = ["open", "answered", "dismissed", "cancelled"] as const;
 export type RequestOutcome = (typeof requestOutcomes)[number];
 
+export const sessionAttributionSchema = z.object({ session: boundedText(200) });
+
 const requestItemFields = {
   kind: z.literal("request"),
   request: requestIdSchema,
@@ -306,10 +308,20 @@ const requestItemFields = {
   outcome: z.enum(requestOutcomes),
   choice: z.object({ label: boundedText(maxChoiceLabelLength), allows: z.boolean() }).optional(),
   answers: z.array(questionAnswerSchema).optional(),
+  answeredBy: sessionAttributionSchema.optional(),
   trusted: z.boolean().optional(),
 };
 
-const secretItemKeys = new Set(["id", "seq", "rev", "time", ...Object.keys(requestItemFields)]);
+const secretItemKeys = new Set([
+  "id",
+  "seq",
+  "rev",
+  "time",
+  "kind",
+  "request",
+  "details",
+  "outcome",
+]);
 
 /**
  * A request item: added `open`, and changed once, when it closes. An answered approval carries
@@ -334,6 +346,16 @@ export const requestItemSchema = z
       }
     }
     const answered = item.outcome === "answered";
+    if (
+      item.answeredBy !== undefined &&
+      (item.details.kind !== "question" || (!answered && item.outcome !== "dismissed"))
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["answeredBy"],
+        message: "expected answeredBy only on an answered or dismissed question",
+      });
+    }
     const approval = item.details.kind === "approval";
     if ((answered && approval) !== (item.choice !== undefined)) {
       context.addIssue({
@@ -432,7 +454,7 @@ export type Subagent = z.output<typeof subagentSchema>;
 export const itemContentSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("user"),
-    from: z.object({ session: boundedText(200) }).optional(),
+    from: sessionAttributionSchema.optional(),
     automatic: z.literal("limit-reset").optional(),
     text: z.string(),
     /** Present only when the message has at least one. */

@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { closeSync, lstatSync, readdirSync, unlinkSync, writeSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import {
   errorCode,
   maxConnectionUploads,
+  maxAttachmentNameLength,
+  maxFileBytes,
   maxImageBytes,
   maxMessageAttachmentBytes,
   maxServerUploads,
@@ -19,6 +21,8 @@ import type { AdapterAttachment } from "../adapter.ts";
 import { preparePrivateFolder } from "../backup.ts";
 import type { Transfers } from "../connection.ts";
 import { isSystemError, osReason } from "../exit.ts";
+import type { FilesSystem } from "../files-system.ts";
+import { cutString } from "../item-size.ts";
 import { quote } from "../log.ts";
 import { MethodError } from "../method-error.ts";
 import { inTransaction } from "../session-store.ts";
@@ -31,11 +35,13 @@ import {
   writeBytes,
 } from "../stored-files.ts";
 import type { SessionClock } from "../timeline.ts";
+import { CopyError, checkCopy, readSource, type CopyOptions } from "./copy.ts";
 import { kindOf, signatureLength } from "./kinds.ts";
 import { attachmentName, fileNameOf } from "./names.ts";
 import { AttachmentStore, publicAttachment, type StoredAttachment } from "./store.ts";
 
 export const attachmentsFolderName = "attachments";
+export { CopyError };
 
 /** How long a pending attachment is kept from its upload, or from its return to pending. */
 export const pendingKeepMs = 60 * 60_000;
@@ -43,6 +49,7 @@ export const pendingKeepMs = 60 * 60_000;
 export const sentKeepMs = 30 * 24 * 60 * 60_000;
 
 export interface AttachmentLimits {
+  fileBytes: number;
   imageBytes: number;
   messageBytes: number;
   connectionUploads: number;
@@ -52,6 +59,7 @@ export interface AttachmentLimits {
 }
 
 export const attachmentLimits: AttachmentLimits = {
+  fileBytes: maxFileBytes,
   imageBytes: maxImageBytes,
   messageBytes: maxMessageAttachmentBytes,
   connectionUploads: maxConnectionUploads,
@@ -74,6 +82,7 @@ export interface AttachmentsOptions {
   fail: (error: unknown) => void;
   limits?: AttachmentLimits;
   write?: WriteBytes;
+  files?: Pick<FilesSystem, "open" | "realPath">;
 }
 
 export interface SessionAttachments {
@@ -127,6 +136,7 @@ function mebibytes(bytes: number): string {
 }
 
 function sizeText(bytes: number): string {
+  if (bytes < mebibyte) return `${bytes} bytes`;
   return bytes >= 1024 * mebibyte && bytes % (1024 * mebibyte) === 0
     ? `${bytes / (1024 * mebibyte)} GiB`
     : mebibytes(bytes);
@@ -142,7 +152,7 @@ export class Attachments implements SessionAttachments {
   #write: WriteBytes;
   #store: AttachmentStore;
   #folder: string;
-  #uploads = new Set<Upload>();
+  #uploads = new Set<Pick<Upload, "id" | "size">>();
   #perConnection = new Map<Transfers, number>();
   #heldBy = new Map<object, readonly string[]>();
   #held = new Map<string, number>();
@@ -165,6 +175,85 @@ export class Attachments implements SessionAttachments {
     this.#stopPrune?.();
   }
 
+  #checkSlot(): void {
+    const { serverUploads } = this.#limits;
+    if (this.#uploads.size >= serverUploads) {
+      throw new CopyError(
+        errorCode.tooManyUploads,
+        `The server already has ${serverUploads} uploads open, its most`,
+      );
+    }
+  }
+
+  async copy(paths: readonly string[], options: CopyOptions): Promise<Attachment[]> {
+    const copied: Attachment[] = [];
+    const { clock, dataDir, files } = this.#options;
+    let total = 0;
+    try {
+      for (const [index, path] of paths.entries()) {
+        checkCopy(options, clock);
+        this.#checkSlot();
+        const slot = { id: randomUUID(), size: 0 };
+        const partial = join(this.#folder, slot.id + partialSuffix);
+        let fd: number | undefined;
+        this.#uploads.add(slot);
+        try {
+          const format = await readSource(path, index, {
+            ...options,
+            clock,
+            dataDir,
+            files,
+            limits: this.#limits,
+            total,
+            reserve: (size) => {
+              this.#makeRoom(size);
+              slot.size = size;
+              this.#prepareFolder();
+              fd = this.#createPartial(partial);
+            },
+            write: (bytes) => {
+              try {
+                writeBytes(fd!, bytes, this.#write);
+              } catch (error) {
+                throw this.#writeError(error);
+              }
+            },
+          });
+          checkCopy(options, clock);
+          const name =
+            cutString(options.scrub(attachmentName(basename(path))), maxAttachmentNameLength) ||
+            "attachment";
+          const attachment = { ...slot, ...format, name };
+          const ready = fd!;
+          fd = undefined;
+          this.#storePending(attachment, ready, partial);
+          copied.push(attachment);
+          total += slot.size;
+        } finally {
+          this.#uploads.delete(slot);
+          if (fd !== undefined) {
+            try {
+              closeSync(fd);
+            } catch {}
+            this.#removePath(partial);
+          }
+        }
+      }
+      checkCopy(options, clock);
+      return copied;
+    } catch (error) {
+      this.discard(copied.map(({ id }) => id));
+      throw error;
+    }
+  }
+
+  discard(ids: readonly string[]): void {
+    const unused = ids
+      .map((id) => this.#store.get(id))
+      .filter((row): row is StoredAttachment => row?.state === "pending");
+    this.#remove(unused);
+  }
+
   /**
    * Starts an upload: it registers the transfer before it returns, and resolves once all `size`
    * bytes are stored. It fails at once when a limit does not hold or the transfer is open, and
@@ -181,12 +270,7 @@ export class Attachments implements SessionAttachments {
         `This connection already has ${limits.connectionUploads} uploads open, its most`,
       );
     }
-    if (this.#uploads.size >= limits.serverUploads) {
-      throw new MethodError(
-        errorCode.tooManyUploads,
-        `The server already has ${limits.serverUploads} uploads open, its most`,
-      );
-    }
+    this.#checkSlot();
     const id = randomUUID();
     let settle!: Pick<Upload, "resolve" | "reject">;
     const result = new Promise<Result<"attachments.upload">>((resolve, reject) => {
@@ -401,7 +485,7 @@ export class Attachments implements SessionAttachments {
       freed += attachment.size;
     }
     if (freed < over) {
-      throw new MethodError(
+      throw new CopyError(
         errorCode.storageFull,
         `Attachments would take more than ${sizeText(this.#limits.storeBytes)} on this machine, and none can be removed to make room`,
       );
@@ -505,23 +589,29 @@ export class Attachments implements SessionAttachments {
     return false;
   }
 
+  #storePending(attachment: Attachment, fd: number, partial: string): void {
+    const file = fileNameOf(attachment.name);
+    const folder = join(this.#folder, attachment.id);
+    try {
+      finishPartial(fd, attachment.size, partial, join(folder, file), folder);
+    } catch (error) {
+      this.#removePath(folder);
+      this.#removePath(partial);
+      throw this.#writeError(error);
+    }
+    try {
+      inTransaction(this.#options.db, () =>
+        this.#store.insert({ ...attachment, file, since: this.#options.clock.now() }),
+      );
+    } catch (error) {
+      this.#removePath(folder);
+      throw error;
+    }
+  }
+
   #finish(upload: Upload): void {
     if (upload.kind === undefined && !this.#decideKind(upload)) return;
     const kind = upload.kind ?? kindOf(upload.head);
-    const file = fileNameOf(upload.name);
-    const folder = join(this.#folder, upload.id);
-    try {
-      const fd = upload.fd as number;
-      upload.fd = undefined;
-      finishPartial(fd, upload.size, upload.partial, join(folder, file), folder);
-    } catch (error) {
-      this.#removePath(folder);
-      return this.#fail(
-        upload,
-        `storing its file failed: ${osReason(error)}`,
-        this.#writeError(error),
-      );
-    }
     const attachment: Attachment = {
       id: upload.id,
       kind: kind.kind,
@@ -530,11 +620,11 @@ export class Attachments implements SessionAttachments {
       mediaType: kind.mediaType,
     };
     try {
-      inTransaction(this.#options.db, () =>
-        this.#store.insert({ ...attachment, file, since: this.#options.clock.now() }),
-      );
+      const fd = upload.fd as number;
+      upload.fd = undefined;
+      this.#storePending(attachment, fd, upload.partial);
     } catch (error) {
-      this.#removePath(folder);
+      if (error instanceof MethodError) return this.#fail(upload, "storing its file failed", error);
       this.#end(upload);
       this.#options.log(
         `The upload of attachment ${upload.id} failed: its row could not be written`,
@@ -585,7 +675,7 @@ export class Attachments implements SessionAttachments {
 
   #writeError(error: unknown): MethodError {
     if (isSystemError(error) && (error.code === "ENOSPC" || error.code === "EDQUOT")) {
-      return new MethodError(
+      return new CopyError(
         errorCode.storageFull,
         "The disk is full, so the attachment could not be stored",
       );

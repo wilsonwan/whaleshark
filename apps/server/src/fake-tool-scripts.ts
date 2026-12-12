@@ -2,6 +2,7 @@
  * With `WHALESHARK_FAKE_SINK` set to a Unix socket path, the fake reports to it the address, token
  * and pid it received, and how each tool call ended.
  */
+import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { createConnection } from "node:net";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -285,6 +286,43 @@ export const toolScripts: Record<string, ToolScript> = {
     await player.emit(done);
   },
   "tools-launch": launchSession({}),
+  async "tools-launch-question"(player, tools) {
+    await tools.call("find_tools", {
+      query: "session_start session_wait session_read session_answer",
+    });
+    const started = await tools.call("session_start", { text: "question" });
+    const session = (JSON.parse(started.text) as { session: { id: string } }).session.id;
+    await tools.call("session_wait", { sessions: [session] });
+    const read = await tools.call("session_read", { session });
+    const { items } = JSON.parse(read.text) as {
+      items: { id: string; kind: string; questions?: { options: string[] }[] }[];
+    };
+    const request = items.find((item) => item.kind === "request")!;
+    await tools.call("session_answer", {
+      session,
+      request: request.id,
+      answers: request.questions!.map(({ options }) => ({
+        chosen: options.slice(0, 1),
+        written: null,
+      })),
+    });
+    await tools.call("session_wait", { sessions: [session] });
+    await player.emit(done);
+  },
+  async "tools-launch-files"(player, tools) {
+    await tools.call("find_tools", { query: "session_start session_wait session_send" });
+    const attachments = ["image.png", "file.txt"].map((name) => join(process.cwd(), name));
+    const started = await tools.call("session_start", { text: "attachments", attachments });
+    const session = (JSON.parse(started.text) as { session: { id: string } }).session.id;
+    await tools.call("session_wait", { sessions: [session] });
+    await tools.call("session_send", {
+      session,
+      text: "attachments",
+      attachments: attachments.reverse(),
+    });
+    await tools.call("session_wait", { sessions: [session] });
+    await player.emit(done);
+  },
   "tools-launch-worktree": launchSession({ worktree: true, title: "Check login" }),
   "tools-launch-folder": launchSession({ worktree: false }),
   async "tools-launch-secret"(player, tools, interrupted) {
@@ -305,7 +343,13 @@ export const toolScripts: Record<string, ToolScript> = {
     await tools.call("show_page", { title: "Example", html: "<p>Hello</p>" });
     await tools.call("find_tools", { query: secretFindQuery });
     await tools.call(secretTool, {});
-    await tools.call("find_tools", { query: "agent_list project_list session" });
+    for (const query of [
+      "agent_list project_list",
+      "session_list session_search session_read session_wait session_start",
+      "session_send session_stop session_update session_set_model",
+      "session_queue session_unqueue session_answer",
+    ])
+      await tools.call("find_tools", { query });
     for (const name of await tools.names()) {
       if (name === "agent_list" || name === "project_list" || name.startsWith("session_"))
         await tools.call(name, {});
