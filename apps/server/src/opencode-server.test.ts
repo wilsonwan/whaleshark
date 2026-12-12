@@ -113,7 +113,7 @@ test.each([
         compact: true,
         contextUsage: true,
         limits: false,
-        limitStop: false,
+        limitStop: true,
         spendReset: false,
         steer: true,
         images: true,
@@ -1321,4 +1321,29 @@ test("a stopped turn keeps zero cost and a failed turn without cost stays unpric
   });
   expect(await turn(client, session, "usage fail")).toBe("error");
   expect((await report()).totals).toMatchObject({ turns: 2, input: 20, unpricedTokens: 20 });
+});
+
+test("live and recovered quota failures keep only the structured reset and a scrubbed message", async () => {
+  const { client, session } = await conversation();
+  for (const arg of ["reset", "unknown", "recover-reset", "recover", "ordinary"]) {
+    const start = Date.now();
+    expect(await turn(client, session, "limit-stop " + arg)).toBe("error");
+    const end = (await timeline(client, session)).findLast((item) => item.kind === "turn-end");
+    expect(end).toMatchObject({
+      kind: "turn-end",
+      outcome: "failed",
+      error: "Usage limit reached. [hidden]",
+    });
+    const { limitWait } = await entityData(client, "session", session);
+    if (arg === "ordinary") {
+      expect(end).not.toHaveProperty("limit");
+      expect(limitWait).toBeNull();
+      continue;
+    }
+    if (arg.endsWith("reset")) {
+      expect(limitWait?.resetsAt).toBeGreaterThanOrEqual(start + 600_000);
+      expect(limitWait?.resetsAt).toBeLessThanOrEqual(Date.now() + 600_000);
+    } else expect(limitWait?.resetsAt).toBeNull();
+    expect(end).toMatchObject({ limit: { resetsAt: limitWait?.resetsAt } });
+  }
 });

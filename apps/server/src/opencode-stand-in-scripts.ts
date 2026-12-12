@@ -376,6 +376,24 @@ export class OpenCodeScripts {
         await this.#send("session.compaction.started", { reason: "auto" });
         await this.#send("session.compaction.ended", { reason: "auto", text: "Summary" });
         break;
+      case "limit-stop": {
+        const error = {
+          type: arg === "ordinary" ? "provider.rate-limit" : "provider.go-limit",
+          message: "Usage limit reached. " + process.env.OPENCODE_PASSWORD,
+          retryAfterMs: arg?.endsWith("reset") ? 600_000 : undefined,
+        };
+        if (arg?.startsWith("recover")) {
+          this.#messages.unshift({
+            type: "idle",
+            time: { created: Date.now() },
+            outcome: "failed",
+            error,
+          });
+          this.stream?.end();
+          return;
+        }
+        return this.#send("session.execution.failed", { error });
+      }
       case "usage": {
         await this.#send("session.usage.updated", { tokens: { input: 9999 } });
         await this.#send("session.usage.recorded", { source: "title", ...usage });

@@ -753,3 +753,72 @@ test("excess models share the last history row", () => {
   expect(events[30]).toEqual({ ...usage, model: "test/30" });
   expect(events[31]).toMatchObject({ type: "usage", model: null, cost: 9, input: 12 });
 });
+
+test.each([
+  "provider.quota",
+  "provider.free-limit",
+  "provider.budget-limit",
+  "provider.model-budget-limit",
+  "provider.go-limit",
+  "provider.chatgpt-limit",
+  "provider.chatgpt-workspace-limit",
+])("only a failed execution or idle with %s carries a limit", (type) => {
+  const { turn, events, send } = run();
+  const created = 1800000000123;
+  const failure = { type, message: "Stopped.\n", retryAfterMs: 5000 };
+  send("step.failed", { ...message, error: failure });
+  expect(events).toEqual([]);
+  turn.event("session.execution.failed", { error: failure }, false, undefined, created);
+  const expected = {
+    type: "turn-ended",
+    outcome: "failed",
+    error: "Stopped. ",
+    limit: { resetsAt: created + 5000 },
+  };
+  expect(events).toEqual([expected]);
+  const recovered = run();
+  recovered.turn.rebuild([{ type: "idle", outcome: "failed", time: { created }, error: failure }]);
+  expect(recovered.events).toEqual([expected]);
+});
+
+test("a quota reset uses the error's dated reset before a retry delay and ignores prose", () => {
+  for (const [body, retryAfterMs, resetsAt] of [
+    ['{"error":{"resetsAt":"2026-01-01T00:00:00Z"}}', 5000, 1767225600000],
+    ['{"resetsAt":"2026-01-01T01:00:00+01:00"}', undefined, 1767225600000],
+    ['{"resetsAt":123}', -1, null],
+    ["not JSON", 0.5, null],
+    ['{"resetsAt":"yesterday"}', Number.MAX_SAFE_INTEGER, null],
+    ['{"resetsAt":"1960-01-01T00:00:00Z"}', 0, 12],
+    ["bad", 3888000001, null],
+  ] as const) {
+    const { turn, events } = run();
+    turn.event(
+      "session.execution.failed",
+      {
+        error: {
+          type: "provider.quota",
+          message: 'reset "resetsAt":"2026-01-01T00:00:00Z"',
+          response: { body },
+          retryAfterMs,
+        },
+      },
+      false,
+      undefined,
+      12,
+    );
+    expect(events).toMatchObject([{ limit: { resetsAt } }]);
+  }
+});
+
+test.each([
+  "provider",
+  "provider.rate-limit",
+  "provider.auth",
+  "output-limit",
+  "provider.go-access",
+])("a %s error is no quota signal", (type) => {
+  const { send, events } = run();
+  const message = "Quota exceeded. Usage limit reached.";
+  send("execution.failed", { error: { type, message, status: 429, retryAfterMs: 10 } });
+  expect(events).toEqual([{ type: "turn-ended", outcome: "failed", error: message }]);
+});

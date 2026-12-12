@@ -61,7 +61,7 @@ const supported: AgentCapabilities = {
   compact: true,
   contextUsage: true,
   limits: false,
-  limitStop: false,
+  limitStop: true,
   spendReset: false,
   commands: true,
   images: true,
@@ -860,7 +860,11 @@ export class OpenCodeSession {
         http.sentFiles ||
         this.#open.reference !== undefined ||
         (fields(value) &&
-          (value.type === "session.text.ended" || value.type === "session.reasoning.ended"))
+          (value.type === "session.text.ended" ||
+            value.type === "session.reasoning.ended" ||
+            value.type === "session.step.ended" ||
+            value.type === "session.step.failed" ||
+            value.type === "session.execution.failed"))
       )
         this.#open.rawLog(
           fields(value) && typeof value.type === "string" && /^[a-z.-]{1,64}$/.test(value.type)
