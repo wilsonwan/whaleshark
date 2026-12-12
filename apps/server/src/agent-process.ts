@@ -147,12 +147,7 @@ export class AgentProcess {
     this.started.catch(() => {});
     child.stdin?.on("error", () => {});
     child.stdout?.setEncoding("utf8").on("data", (text: string) => options.onOutput(text));
-    if (options.onOutputEnd) {
-      child.stdout?.once("end", options.onOutputEnd);
-      child.stdout?.once("close", () => {
-        if (!child.stdout?.readableEnded) options.onOutputEnd?.();
-      });
-    }
+    if (options.onOutputEnd) child.stdout?.once("end", options.onOutputEnd);
     const stderr = new LineSplitter(
       maxStderrLine,
       (line) => {
@@ -207,10 +202,10 @@ export class AgentProcess {
   }
 
   /** Writes text to the process's input. Nothing happens once it has ended. */
-  write(text: string): void {
+  write(text: string, written?: () => void): void {
     const stdin = this.#child.stdin;
-    if (this.#hasEnded || !stdin || stdin.destroyed || stdin.writableEnded) return;
-    stdin.write(text);
+    if (this.#hasEnded || !stdin || stdin.destroyed || stdin.writableEnded) return written?.();
+    stdin.write(text, written);
   }
 
   /**

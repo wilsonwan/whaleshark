@@ -677,3 +677,74 @@ test("a clamped thinking level fails before sending the prompt", () => {
   ]);
   expect(closed()).toBe(1);
 });
+
+const dialog = { type: "extension_ui_request", id: "q", title: "Choose", method: "select" };
+
+test.each([undefined, "", 1, "🐋".repeat(512) + "x"])(
+  "a dialog with unusable id %# ends the session",
+  (id) => {
+    const f = fixture();
+    f.running();
+    f.send({ ...dialog, id, options: ["OK"] });
+    expect(f.events.slice(1)).toMatchObject([{ type: "turn-ended", outcome: "failed" }]);
+    expect(f.closed()).toBe(1);
+    expect(f.commands).toHaveLength(3);
+  },
+);
+
+test("a duplicate live dialog id fails the turn and cancels the original once", () => {
+  const f = fixture();
+  f.running();
+  f.send({ ...dialog, method: "input", timeout: 1000 });
+  f.send({ ...dialog, method: "confirm" });
+  expect(f.events.slice(1)).toMatchObject([
+    { type: "request" },
+    { type: "turn-ended", outcome: "failed" },
+  ]);
+  expect(f.commands.slice(3)).toEqual([
+    { type: "extension_ui_response", id: "q", cancelled: true },
+  ]);
+  expect(f.clock.pending).toBe(0);
+  expect(f.closed()).toBe(1);
+});
+
+test.each([
+  { title: "", method: "confirm" },
+  { title: null, method: "editor" },
+  { method: "input", placeholder: false },
+  { method: "editor", prefill: [] },
+  { method: "confirm", message: 1 },
+  { method: "input", timeout: -1 },
+  { method: "input", timeout: "2000" },
+  {},
+  { options: "one" },
+  { options: [] },
+  { options: [""] },
+  { options: ["a", null] },
+  { options: Array.from({ length: 17 }, (_, i) => String(i)) },
+  { options: ["a", "a"] },
+  { options: ["🐋".repeat(200) + "x", "🐋".repeat(200) + "y"] },
+])("invalid dialog %# is cancelled with a notice and no request", (invalid) => {
+  const f = fixture();
+  f.running();
+  f.send({ ...dialog, ...invalid });
+  expect(f.commands.slice(3)).toEqual([
+    { type: "extension_ui_response", id: "q", cancelled: true },
+  ]);
+  expect(f.events.slice(1)).toMatchObject([{ type: "item-added", content: { kind: "notice" } }]);
+  expect(f.logs).toContain("Cancelled a Pi extension question");
+  expect(f.clock.pending).toBe(0);
+});
+
+test("only recognised dialogs receive a response and notify remains a notice", () => {
+  const f = fixture();
+  f.running();
+  for (const method of ["setTitle", "setStatus", "setWidget", "set_editor_text", "other", null])
+    f.send({ ...dialog, method });
+  f.send({ ...dialog, method: "notify", message: "Ready" });
+  expect(f.drops).toHaveLength(6);
+  expect(f.events.slice(1)).toMatchObject([
+    { type: "item-added", content: { kind: "notice", text: "Ready" } },
+  ]);
+  expect(f.commands).toHaveLength(3);
+});

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { constants as flags } from "node:fs";
+import { mkdir, mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import { constants, homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AcpHooks } from "../apps/server/src/acp-hooks.ts";
@@ -79,13 +80,15 @@ const handledUpdates = new Set([
   "tool_call",
   "tool_call_update",
   "notice",
+  "current_mode_update",
+  "config_option_update",
 ]);
 const mappedToolKinds = new Set(["execute", "edit", "delete", "move", "read", "search", "fetch"]);
 const maxToolCalls = 100_000;
 const maxSessionIds = 20;
 const maxIdLength = 200;
-const maxListed = 50;
-const maxTextLength = 600;
+export const maxListed = 50;
+export const maxTextLength = 600;
 const maxServerLogLines = 40;
 const sendMethods = new Set(["session/resume", "session/load"]);
 const toAgentPrefix = /^(\S+ \S+ )to the agent: (.*)$/;
@@ -127,7 +130,7 @@ export function readAcpRawLog(files: readonly string[]): AcpRawLog {
 
 function idOf(message: Fields): string | undefined {
   return typeof message.id === "string" || typeof message.id === "number"
-    ? String(message.id)
+    ? `${typeof message.id}:${message.id}`
     : undefined;
 }
 
@@ -164,7 +167,8 @@ export function tallyAcp(entries: readonly AcpLogged[]): AcpTally {
     if (method === undefined) continue;
     if (method !== updateMethod) {
       if (idOf(message) === undefined) bump(tally.notifications, method);
-      else if (method !== permissionMethod) bump(tally.requests, method);
+      else if (method !== permissionMethod && method !== "elicitation/create")
+        bump(tally.requests, method);
       continue;
     }
     const params = paramsOf(message);
@@ -229,25 +233,29 @@ export interface PermissionObservation {
 }
 
 export function permissionObservations(entries: readonly AcpLogged[]): PermissionObservation[] {
-  const pending = new Map<string, { observation: PermissionObservation; optionKinds: Fields }>();
+  const pending = new Map<
+    string,
+    { observation: PermissionObservation; optionKinds: Map<string, string> }
+  >();
   const found: PermissionObservation[] = [];
   for (const { session, direction, message } of entries) {
     const id = idOf(message);
     if (id === undefined) continue;
     const key = `${session}:${id}`;
     if (direction === "from" && methodOf(message) === permissionMethod) {
+      if (pending.has(key) || found.length >= maxListed) continue;
       const options = paramsOf(message).options;
-      const kindById: Record<string, string> = {};
+      const kindById = new Map<string, string>();
       const offered: string[] = [];
       for (const option of Array.isArray(options) ? options.slice(0, maxListed) : []) {
         if (!isFields(option)) continue;
         const kind = nameOf(option.kind, "(no kind)");
         offered.push(cut(kind, 60));
-        if (typeof option.optionId === "string") kindById[option.optionId] = kind;
+        if (typeof option.optionId === "string") kindById.set(option.optionId, kind);
       }
       const observation = { offered, chosen: undefined };
       pending.set(key, { observation, optionKinds: kindById });
-      if (found.length < maxListed) found.push(observation);
+      found.push(observation);
     } else if (direction === "to" && methodOf(message) === undefined) {
       const entry = pending.get(key);
       if (!entry) continue;
@@ -256,7 +264,7 @@ export function permissionObservations(entries: readonly AcpLogged[]): Permissio
       if (isFields(outcome) && outcome.outcome === "selected") {
         const optionId = typeof outcome.optionId === "string" ? outcome.optionId : "";
         entry.observation.chosen = cut(
-          nameOf(entry.optionKinds[optionId], "(an unknown option)"),
+          nameOf(entry.optionKinds.get(optionId), "(an unknown option)"),
           60,
         );
       } else if (isFields(outcome)) {
@@ -520,6 +528,7 @@ export function formatReport(report: Report): string[] {
 
 export interface CheckOptions {
   agent?: string;
+  approvals?: boolean;
   /** The environment the server runs in. The current one when missing. */
   env?: NodeJS.ProcessEnv;
   out?: (line: string) => void;
@@ -533,12 +542,88 @@ const stopSignals = ["SIGINT", "SIGTERM"] as const;
 
 type Client = Pick<ClientConnection, "call">;
 
-async function readBytes(path: string): Promise<Uint8Array | undefined> {
-  try {
-    return await readFile(path);
-  } catch {
-    return undefined;
+const maxSettingsBytes = 1024 * 1024;
+
+interface Configuration {
+  hashes: FileHashes;
+  unchecked: Set<string>;
+  trusted: boolean[] | undefined;
+}
+
+export async function configuration(
+  paths: readonly string[],
+  projects: readonly string[],
+): Promise<Configuration> {
+  const unchecked = new Set<string>();
+  let trusted: boolean[] | undefined;
+  const hashes = await hashFiles(paths, async (path) => {
+    let bytes: Buffer;
+    try {
+      const file = await open(path, flags.O_RDONLY | flags.O_NONBLOCK);
+      try {
+        const info = await file.stat();
+        if (!info.isFile() || info.size > maxSettingsBytes) {
+          unchecked.add(path);
+          return;
+        }
+        bytes = Buffer.alloc(info.size);
+        let offset = 0;
+        while (offset < bytes.length) {
+          const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, offset);
+          if (!bytesRead) break;
+          offset += bytesRead;
+        }
+        if (offset !== bytes.length || (await file.stat()).size !== offset) {
+          unchecked.add(path);
+          return;
+        }
+      } finally {
+        await file.close();
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") unchecked.add(path);
+      else if (path.endsWith("/settings.json")) trusted = projects.map(() => false);
+      return;
+    }
+    if (path.endsWith("/settings.json")) {
+      try {
+        const settings: unknown = JSON.parse(bytes.toString("utf8"));
+        if (isFields(settings)) {
+          const list = settings.trustedWorkspaces ?? [];
+          if (Array.isArray(list) && list.every((entry) => typeof entry === "string"))
+            trusted = projects.map((project) => list.includes(project));
+        }
+      } catch {}
+    }
+    return bytes;
+  });
+  return { hashes, unchecked, trusted };
+}
+
+export function configurationNotes(before: Configuration, after: Configuration): string[] {
+  const unchecked = new Set([...before.unchecked, ...after.unchecked]);
+  const checked = new Map([...before.hashes].filter(([path]) => !unchecked.has(path)));
+  const notes = [
+    hashChanges(checked, after.hashes).length
+      ? "Checked settings changed."
+      : "No change detected in checked settings.",
+  ];
+  if (unchecked.size)
+    notes.push(`${unchecked.size} file(s) unchecked (over 1 MiB, unreadable or changing).`);
+  for (const [i, name] of ["Test project", "Trust probe"].entries()) {
+    const was = before.trusted?.[i];
+    const now = after.trusted?.[i];
+    const state =
+      was === undefined || now === undefined
+        ? "unknown"
+        : was === now
+          ? "unchanged"
+          : now
+            ? "added"
+            : "removed";
+    notes.push(`${name} in the agent’s trusted workspaces: ${state}.`);
   }
+  return notes;
 }
 
 async function stopTurn(
@@ -660,10 +745,14 @@ export async function runResumeTurn(
  */
 export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
   const out = options.out ?? ((line) => console.log(line));
+  if (options.approvals && (!process.stdin.isTTY || !process.stderr.isTTY)) {
+    out("Run the approvals check in an interactive terminal to answer the requests.");
+    return 1;
+  }
   const agentId = options.agent ?? defaultAgentId;
   const checked = Object.hasOwn(checkedAgents, agentId) ? checkedAgents[agentId] : undefined;
   if (!checked) {
-    out(`No agent called ${cut(agentId, 64)}. Known: ${Object.keys(checkedAgents).join(", ")}`);
+    out(`Unknown agent. Known: ${Object.keys(checkedAgents).join(", ")}`);
     return 1;
   }
   const signals = options.signals ?? process;
@@ -678,7 +767,9 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
   let interrupted: NodeJS.Signals | undefined;
   const current: { server?: RunningServer } = {};
   let tempRoot: string | undefined;
+  const controller = new AbortController();
   const onSignal = (signal: NodeJS.Signals) => {
+    controller.abort();
     interrupted ??= signal;
     view.abort(`received ${signal}`);
     if (current.server?.running) current.server.child.kill("SIGTERM");
@@ -691,7 +782,8 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     current.server = started;
     const listening = await waitUntilListening(started, log, () => interrupted !== undefined);
     if (listening) return started;
-    if (!interrupted) {
+    if (!interrupted && options.approvals) out("The server did not start listening.");
+    else if (!interrupted) {
       out("The server did not start listening. The end of its log:");
       for (const line of log.tail().slice(-maxServerLogLines)) out(`  ${line}`);
     }
@@ -715,13 +807,49 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
         ),
       ).then((texts) => texts.filter((text) => text !== undefined));
     const readEntries = async () => readAcpRawLog(await rawLogFiles()).entries;
-    const configBefore = await hashFiles(configPaths, readBytes);
+    const trustProject = join(tempRoot, "trust");
+    const projects = [project, trustProject];
+    const configBefore = await configuration(configPaths, projects);
     const announce = (name: string) => out(`Running ${name}`);
 
     const first = await startListening(dataDir);
     if (interrupted) return interruptedCode();
     if (!first) return 1;
     connection = await connectToServer(socketPathFor(dataDir), view);
+    if (options.approvals) {
+      const { runApprovalChecks, approvalNotes } = await import("./acp-approvals-check.ts");
+      const results = await runApprovalChecks(connection.client, view, checked.hooks, {
+        project,
+        trustProject,
+        readEntries,
+        announce,
+        launched: (session) =>
+          log
+            .tail()
+            .some(
+              (line) =>
+                line.includes("Started the agent process ") &&
+                line.endsWith("for session " + session),
+            ),
+        signal: controller.signal,
+        timing: options.timing ?? defaultTiming,
+      });
+      connection.close();
+      connection = undefined;
+      results.push(await stopServer(first, "server shutdown"));
+      if (interrupted) return interruptedCode();
+      for (const check of results) {
+        const mark = !check.passed ? "FAIL" : check.skipped ? "skip" : "pass";
+        out(cut(`${mark}  ${check.name}: ${check.reason}`, maxTextLength));
+      }
+      for (const line of approvalNotes(await readEntries(), checked.hooks)) out(line);
+      for (const line of configurationNotes(
+        configBefore,
+        await configuration(configPaths, projects),
+      ))
+        out(line);
+      return results.every((check) => check.passed) ? 0 : 1;
+    }
     const results: CheckResult[] = [];
     let notes: string[];
     let session: string;
@@ -762,7 +890,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     if (interrupted) return interruptedCode();
 
     const reading = readAcpRawLog(await rawLogFiles());
-    const configAfter = await hashFiles(configPaths, readBytes);
+    const configAfter = await configuration(configPaths, projects);
     for (const line of formatReport({
       agent: checked.hooks.name,
       version,
@@ -771,13 +899,20 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
       notes,
       tally: tallyAcp(reading.entries),
       toolShapes: toolCallShapes(reading.entries),
-      configChanges: hashChanges(configBefore, configAfter),
-      configFiles: configPaths.filter((path) => configBefore.get(path) !== undefined),
+      configChanges: hashChanges(configBefore.hashes, configAfter.hashes),
+      configFiles: configPaths.filter((path) => configBefore.hashes.get(path) !== undefined),
       reading,
     })) {
       out(line);
     }
+    if (configBefore.unchecked.size || configAfter.unchecked.size)
+      out("Some files were unchecked (over 1 MiB, unreadable or changing).");
     return results.every((check) => check.passed) ? 0 : 1;
+  } catch (error) {
+    if (interrupted) return interruptedCode();
+    if (!options.approvals) throw error;
+    out("Could not complete the approvals check.");
+    return 1;
   } finally {
     connection?.close();
     if (current.server?.running) {

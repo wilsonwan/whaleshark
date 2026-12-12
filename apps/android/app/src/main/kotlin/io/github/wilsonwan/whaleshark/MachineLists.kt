@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
@@ -153,6 +154,7 @@ internal fun MachinePane(
     settings: () -> Unit,
     listState: LazyListState,
     selected: String?,
+    newSession: (() -> Unit)?,
     open: (String) -> Unit,
 ) {
     val project by machine.project.collectAsState()
@@ -168,6 +170,8 @@ internal fun MachinePane(
         open,
         project,
         { machine.project.value = it },
+        machine.sessions?.agents,
+        newSession,
     )
 }
 
@@ -184,6 +188,8 @@ internal fun SessionPane(
     open: (String) -> Unit,
     project: String?,
     filter: (String?) -> Unit,
+    agents: AgentList? = null,
+    newSession: (() -> Unit)? = null,
     currentTime: () -> Long = System::currentTimeMillis,
 ) {
     val connected = state is MachineState.Connected
@@ -201,8 +207,14 @@ internal fun SessionPane(
             filter(it)
             listState.requestScrollToItem(0)
         }
-        Box {
-            LazyColumn(Modifier.fillMaxWidth().testTag("sessions"), state = listState) {
+        val hasProjects = list.projects.any { it.id != null }
+        val action = newSession?.takeIf { hasProjects }
+        Box(Modifier.fillMaxSize()) {
+            LazyColumn(
+                Modifier.fillMaxWidth().testTag("sessions"),
+                state = listState,
+                contentPadding = PaddingValues(bottom = if (hasProjects) 92.dp else 0.dp),
+            ) {
                 item {
                     Column(Modifier.padding(16.dp)) {
                         ConnectionStatus(state, !connected && directory.cursor != null)
@@ -212,25 +224,33 @@ internal fun SessionPane(
                             )
                             Text("Server version ${state.server.version.oneLine()}")
                         }
-                        if (
-                            directory.cursor != null &&
-                                list.needsYou.isEmpty() &&
-                                list.others.isEmpty()
-                        )
-                            Text(list.emptyText(name))
+                        if (directory.cursor != null) {
+                            if (!hasProjects) Text("Add a project on $name to start a session.")
+                            else if (list.needsYou.isEmpty() && list.others.isEmpty())
+                                Text(list.emptyText(name))
+                        }
                     }
                 }
                 if (list.needsYou.isNotEmpty()) {
                     item { SectionHeading("Needs you (${list.needsYou.size})") }
                     items(list.needsYou, key = { it.id }) { row ->
-                        SessionItem(row, now, selected == row.id, open)
+                        SessionItem(row, row.agentName(agents), now, selected == row.id, open)
                     }
                 }
                 if (list.others.isNotEmpty()) {
                     item { SectionHeading("Sessions") }
                     items(list.others, key = { it.id }) { row ->
-                        SessionItem(row, now, selected == row.id, open)
+                        SessionItem(row, row.agentName(agents), now, selected == row.id, open)
                     }
+                }
+            }
+            if (action != null) {
+                FloatingActionButton(
+                    onClick = action,
+                    modifier =
+                        Modifier.align(Alignment.BottomEnd).padding(16.dp).testTag("new-session"),
+                ) {
+                    Text("New session", Modifier.padding(horizontal = 18.dp))
                 }
             }
             SessionAnnouncements(list, listState, selected)
@@ -307,7 +327,34 @@ private fun BoxScope.SessionAnnouncements(
 }
 
 @Composable
-private fun SessionItem(row: SessionRow, now: Long, selected: Boolean, open: (String) -> Unit) {
+internal fun AgentLine(label: String, agent: String, style: TextStyle = LocalTextStyle.current) {
+    Row {
+        Text(
+            label,
+            Modifier.weight(1f, fill = false),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = style,
+        )
+        Text(" · ", style = style)
+        Text(
+            agent,
+            Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = style,
+        )
+    }
+}
+
+@Composable
+private fun SessionItem(
+    row: SessionRow,
+    agent: String,
+    now: Long,
+    selected: Boolean,
+    open: (String) -> Unit,
+) {
     HorizontalDivider()
     Surface(
         color =
@@ -319,25 +366,28 @@ private fun SessionItem(row: SessionRow, now: Long, selected: Boolean, open: (St
                 .heightIn(min = 48.dp)
                 .testTag("session-${row.id}")
                 .selectable(selected) { open(row.id) }
-                .clearAndSetSemantics { contentDescription = row.label }
+                .clearAndSetSemantics { contentDescription = row.label(agent) }
                 .padding(16.dp)
         ) {
-            Text(
-                row.title,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Text(
-                remember(row.background, row.project) {
-                    row.background?.let(::revealHidden)
-                        ?: androidx.compose.ui.text.AnnotatedString(row.project)
-                },
-                inlineContent = marks,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            val typography = MaterialTheme.typography
+            if (row.background == null) {
+                Text(
+                    row.title,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = typography.titleMedium,
+                )
+                AgentLine(row.project, agent, typography.bodyMedium)
+            } else {
+                AgentLine(row.title, agent, typography.titleMedium)
+                Text(
+                    remember(row.background) { revealHidden(row.background) },
+                    inlineContent = marks,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = typography.bodyMedium,
+                )
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val color = LocalWhalesharkColors.current[row.status.color]
                 if (

@@ -16,6 +16,7 @@ import {
   known,
   kinds,
   root,
+  socketPath,
   start,
   startSession,
   states,
@@ -24,10 +25,15 @@ import {
   turn,
   useSessionServers,
   waitForAgentItem,
+  waitForOpenRequests,
   waitForState,
   waitUntilGone,
 } from "../apps/server/src/test-session-server.ts";
-import { residentBytes, withTimeout } from "../apps/server/src/test-support.ts";
+import {
+  connectProtocolClient,
+  residentBytes,
+  withTimeout,
+} from "../apps/server/src/test-support.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 useSessionServers();
@@ -162,14 +168,152 @@ test("one Pi serves messages, all built-ins, failed tools and extension UI", asy
     { status: "failed", tool: { name: "extension", input: '{"x":1}', output: "error" } },
     { text: "finished" },
   ]);
-  expect(await turn(client, session, "ui")).toBe("done");
+  const from = client.events.length;
+  await client.client.call("sessions.send", { session, text: "ui" });
+  const [request] = await waitForOpenRequests(client, session);
+  expect(request?.details).toMatchObject({ kind: "question", questions: [{ text: "Continue?" }] });
+  await client.client.call("sessions.answer", {
+    session,
+    request: request!.id,
+    answer: { kind: "question", answers: null },
+  });
+  await waitForState(client, session, "done", from);
   expect(known(await timeline(client, session)).slice(-3)).toMatchObject([
     { kind: "notice", text: "Notice" },
-    { kind: "notice", text: expect.stringContaining("cannot show") },
+    { kind: "request", outcome: "dismissed" },
     { text: "cancelled" },
   ]);
   expect(agentPids(server, session)).toHaveLength(1);
   expect(readdirSync(home)).toEqual(["pi-sessions", "title-calls"]);
+});
+
+test.each(["answer", "dismiss"])(
+  "a reconnected client can %s all four Pi questions",
+  async (action) => {
+    const { client, session } = await open();
+    const bytes: Buffer[] = [];
+    const observe = (chunk: Buffer) => bytes.push(chunk);
+    client.socket.prependListener("data", observe);
+    await client.client.call("timeline.subscribe", { session });
+    await client.client.call("sessions.send", { session, text: "ask four questions" });
+    const requests = await waitForOpenRequests(client, session, 4);
+    expect(requests.map((item) => item.details)).toMatchObject([
+      { questions: [{ text: "Colour", options: [{ label: "Blue" }, { label: "Green" }] }] },
+      { questions: [{ text: "Continue?\nCheck the colour." }] },
+      { questions: [{ text: "Name", written: true }] },
+      { questions: [{ text: "Notes\nA first draft", written: true }] },
+    ]);
+    client.close();
+    const next = await connectProtocolClient(socketPath);
+    next.socket.prependListener("data", observe);
+    try {
+      expect((await entityData(next, "session", session)).state).toBe("needs-you");
+      const snapshot = await next.client.call("timeline.subscribe", { session });
+      expect(snapshot.items.slice(1)).toEqual(requests);
+      const answers = [
+        { chosen: ["Green"], written: null },
+        { chosen: ["Yes"], written: null },
+        { chosen: [], written: "Alex" },
+        { chosen: [], written: "A second draft" },
+      ];
+      for (const [i, item] of [...requests.entries()].reverse())
+        await next.client.call("sessions.answer", {
+          session,
+          request: item.id,
+          answer: { kind: "question", answers: action === "answer" ? [answers[i]!] : null },
+        });
+      await waitForState(next, session, "done");
+      const items = known(await timeline(next, session));
+      expect(items.slice(1, 5).map((item) => item.kind === "request" && item.outcome)).toEqual(
+        Array(4).fill(action === "answer" ? "answered" : "dismissed"),
+      );
+      expect(items.at(-1)).toMatchObject({
+        text:
+          action === "answer"
+            ? "select Green\nconfirm true\ninput Alex\neditor A second draft"
+            : "select cancelled\nconfirm cancelled\ninput cancelled\neditor cancelled",
+      });
+      const wire = Buffer.concat(bytes).toString();
+      expect(wire).toContain('"outcome":"open"');
+      expect(wire).toContain(
+        action === "answer" ? '"outcome":"answered"' : '"outcome":"dismissed"',
+      );
+      expect(wire).not.toContain("personOnly");
+    } finally {
+      next.close();
+    }
+  },
+);
+
+test.each(["answer", "expire"])(
+  "a timed Pi select can %s and refuses a later answer",
+  async (action) => {
+    const { client, session } = await open();
+    await client.client.call("sessions.send", {
+      session,
+      text: action === "expire" ? "ask-timeout hold" : "ask-timeout",
+    });
+    const [request] = await waitForOpenRequests(client, session);
+    const answer = () =>
+      client.client.call("sessions.answer", {
+        session,
+        request: request!.id,
+        answer: { kind: "question", answers: [{ chosen: ["Blue"], written: null }] },
+      });
+    if (action === "answer") await answer();
+    else {
+      await waitForAgentItem(client, session);
+      await expect
+        .poll(async () => (await entityData(client, "session", session)).state, { timeout: 5000 })
+        .toBe("working");
+      expect(await refusal(answer())).toMatchObject({ code: "request_closed" });
+      await client.client.call("sessions.send", { session, text: "finish", delivery: "steer" });
+    }
+    await waitForState(client, session, "done");
+    expect(await refusal(answer())).toMatchObject({ code: "request_closed" });
+    expect(known(await timeline(client, session)).slice(1, 3)).toMatchObject([
+      { kind: "request", outcome: action === "answer" ? "answered" : "cancelled" },
+      { kind: "agent", text: action === "answer" ? "select Blue" : "unanswered" },
+    ]);
+  },
+);
+
+test("an oversized select gives Pi a cancellation and shows only a notice", async () => {
+  const { client, session } = await open();
+  expect(await turn(client, session, "ask-many")).toBe("done");
+  expect(known(await timeline(client, session)).slice(1)).toMatchObject([
+    { kind: "notice", text: expect.stringContaining("cancelled") },
+    { kind: "agent", text: "select cancelled" },
+  ]);
+});
+
+test("the seventeenth question is cancelled and the other sixteen can be answered", async () => {
+  const { client, session } = await open();
+  await client.client.call("sessions.send", { session, text: "ask-flood" });
+  const requests = await waitForOpenRequests(client, session, 16);
+  for (const item of requests)
+    await client.client.call("sessions.answer", {
+      session,
+      request: item.id,
+      answer: { kind: "question", answers: [{ chosen: [], written: "ok" }] },
+    });
+  await waitForState(client, session, "done");
+  const items = known(await timeline(client, session));
+  expect(items.filter((item) => item.kind === "request")).toHaveLength(16);
+  expect(items.filter((item) => item.kind === "notice")).toHaveLength(1);
+  expect(items.at(-1)).toMatchObject({ text: "input ok\n".repeat(16) + "input cancelled" });
+});
+
+test("Stop cancels an open question and the stand-in receives the cancellation", async () => {
+  const { client, session } = await open();
+  await client.client.call("sessions.send", { session, text: "ui" });
+  await waitForOpenRequests(client, session);
+  await client.client.call("sessions.stop", { session });
+  expect(known(await timeline(client, session)).slice(-3)).toMatchObject([
+    { kind: "request", outcome: "cancelled" },
+    { kind: "agent", text: "cancelled" },
+    { kind: "turn-end", outcome: "stopped" },
+  ]);
 });
 
 test("handled, queued, refused, provider and retry failures settle and allow another turn", async () => {
