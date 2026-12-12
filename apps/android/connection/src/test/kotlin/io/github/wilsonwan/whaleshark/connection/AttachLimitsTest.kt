@@ -4,6 +4,8 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -79,7 +81,11 @@ class AttachLimitsTest {
         }
     }
 
-    private fun TestScope.attach(ssh: FakeSsh, person: Boolean): Deferred<AttachResult> {
+    private fun TestScope.attach(
+        ssh: FakeSsh,
+        person: Boolean,
+        time: TimeSource = TimeSource.Monotonic,
+    ): Deferred<AttachResult> {
         val attacher =
             Attacher(
                 CoroutineScope(backgroundScope.coroutineContext),
@@ -89,6 +95,7 @@ class AttachLimitsTest {
                 phone.prompts,
                 phone.log,
                 AttachFixture.APP_VERSION,
+                time = time,
             )
         return async { attacher.attachTo(phone.entry(address), address, person) }
     }
@@ -247,6 +254,26 @@ class AttachLimitsTest {
             stopped = ssh.started,
         )
         assertEquals(1, ssh.closed)
+    }
+
+    @Test
+    fun theProtocolGetsWhatTheStatusLineLeftOfThe30Seconds() = runTest {
+        val time = TestTimeSource()
+        val ssh =
+            object : FakeSsh() {
+                override suspend fun signIn(user: String, handler: SignInHandler): SignInResult {
+                    time += 9.seconds
+                    return SignInResult.Success
+                }
+
+                override suspend fun run(command: String): SshCommand {
+                    time += 12.seconds
+                    return this
+                }
+            }
+        ssh.stdout.send("WHALESHARK-ATTACH 1 ok\n".toByteArray())
+        val result = attach(ssh, person = false, time).await()
+        assertEquals(18.seconds, (result as AttachResult.Attached).timeLeft)
     }
 
     @Test

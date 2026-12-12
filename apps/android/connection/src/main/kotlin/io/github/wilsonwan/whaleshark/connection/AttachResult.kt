@@ -33,8 +33,11 @@ enum class NotInstalledReason {
 
 /** How one attempt to one address ended. */
 sealed interface AttachResult {
-    /** The server answered `ok`. The carrier owns the SSH connection from here. */
-    class Attached(val carrier: AttachCarrier) : AttachResult
+    /**
+     * The server answered `ok`. The carrier owns the SSH connection from here. [timeLeft] is what
+     * the status line left of [AttachLimits.statusLine].
+     */
+    class Attached(val carrier: AttachCarrier, val timeLeft: Duration) : AttachResult
 
     /** The attempt's SSH connection is closed. */
     sealed interface Failure : AttachResult
@@ -86,8 +89,14 @@ data class AttachLimits(
      */
     val personSignIn: Duration = 2.minutes,
     val signInAnswer: Duration = 2.minutes,
-    /** From asking for the command to the end of its status line. */
+    /**
+     * From asking for the command to the end of its status line. The start of the protocol after it
+     * gets what is left.
+     */
     val statusLine: Duration = 30.seconds,
     val keepAlive: KeepAlive = KeepAlive(),
     val unsentBytes: Long = MAX_UNSENT_BYTES,
 )
+
+internal fun AttachLimits.unansweredMessage(name: String) =
+    cutMessage("$name did not answer within ${statusLine.inWholeSeconds} seconds.")

@@ -1,7 +1,7 @@
 package io.github.wilsonwan.whaleshark.connection
 
-import io.github.wilsonwan.whaleshark.protocol.ANDROID_APP_NAME
 import java.io.IOException
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +24,7 @@ class Attacher(
     private val log: ConnectionLog,
     private val appVersion: String,
     private val limits: AttachLimits = AttachLimits(),
+    private val time: TimeSource = TimeSource.Monotonic,
 ) {
     private val oneAtATime = Mutex()
 
@@ -51,7 +52,7 @@ class Attacher(
         private val person: Boolean,
     ) {
         fun note(what: String) {
-            log.line("$ANDROID_APP_NAME $appVersion ${entry.name} $address: $what")
+            log.note(appVersion, entry, address, what)
         }
 
         suspend fun run(): AttachResult {
@@ -145,6 +146,7 @@ class Attacher(
                     return it
                 }
                 note("signed in")
+                val asked = time.markNow()
                 val line =
                     try {
                         withTimeoutOrNull(limits.statusLine) {
@@ -168,7 +170,10 @@ class Attacher(
                 if (started != null && line is StatusLine.Read && line.status == AttachStatus.Ok) {
                     started.start(line.rest)
                     attached = true
-                    return AttachResult.Attached(started)
+                    return AttachResult.Attached(
+                        started,
+                        timeLeft = limits.statusLine - asked.elapsedNow(),
+                    )
                 }
                 return statusFailure(line)
             } finally {
@@ -188,11 +193,7 @@ class Attacher(
 
         private fun statusFailure(line: StatusLine?): AttachResult.Failure =
             when (line) {
-                null ->
-                    failure(
-                        "${entry.name} did not answer within " +
-                            "${limits.statusLine.inWholeSeconds} seconds."
-                    )
+                null -> AttachResult.Failed(limits.unansweredMessage(entry.name))
                 StatusLine.CommandRefused ->
                     failure("${entry.name} refused to run the server's command.")
                 is StatusLine.Read ->
