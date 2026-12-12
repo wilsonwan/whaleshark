@@ -121,6 +121,7 @@ import {
   timelineFetchResultSchema,
 } from "./sessions.ts";
 import { settingsUpdateParamsSchema, settingsUpdateResultSchema } from "./settings.ts";
+import { usageReportParamsSchema, usageReportResultSchema } from "./usage.ts";
 import {
   projectsSetWorktreeSettingsParamsSchema,
   projectsSetWorktreeSettingsResultSchema,
@@ -201,6 +202,7 @@ export const methods = {
   },
   /** Changes the machine's default settings. */
   "settings.update": { params: settingsUpdateParamsSchema, result: settingsUpdateResultSchema },
+  "usage.report": { params: usageReportParamsSchema, result: usageReportResultSchema },
   /** Starts a session in a project, with an agent. It starts no process. */
   "sessions.start": { params: sessionsStartParamsSchema, result: sessionsStartResultSchema },
   /** Sends a message to a session, which starts a turn. */

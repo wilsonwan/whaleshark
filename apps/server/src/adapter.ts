@@ -65,7 +65,23 @@ export type AgentCheck =
   | { state: "ready"; version: string | null }
   | { state: Exclude<AgentState, "ready">; version: string | null; message: string };
 
+export interface Usage<T> {
+  input: T;
+  output: T;
+  cacheRead: T;
+  cacheWrite: T;
+  reasoning: T | null;
+  /** Millionths of a US dollar reported by the agent. */
+  cost: T | null;
+}
+
+export interface UsageSoFar {
+  models: Map<string, Usage<bigint>>;
+  cost: bigint;
+}
+
 export interface AdapterOpenOptions {
+  usageSoFar?: UsageSoFar;
   /** The session's id. */
   sessionId: string;
   /** The folder the session runs in: its project's folder. */
@@ -223,6 +239,7 @@ export type ReportedCommand = Readonly<Record<string, unknown>>;
 
 /** What an adapter reports, as one ordered stream per session. */
 export type AdapterEvent =
+  | ({ type: "usage"; model: string | null } & Usage<number>)
   /** A new item, with a key of the adapter's own, unique within the session. */
   | { type: "item-added"; key: string; content: ReportedContent }
   /**

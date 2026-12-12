@@ -115,11 +115,14 @@ const mcpExamples = {
     ],
   },
 };
+const priceOverrides = [
+  { agent: null, model: "fake-small", input: 1, output: 4, cacheRead: 0.1, cacheWrite: 1.25 },
+];
 const settings = (seq: number, defaultPermissionMode: string, defaultProjectTrust: string) => ({
   kind: "settings",
   id: "machine",
   seq,
-  data: { defaultPermissionMode, defaultProjectTrust },
+  data: { defaultPermissionMode, defaultProjectTrust, priceOverrides },
 });
 
 const sessionId = "8e2d4c6a-1f3b-4a5c-9d7e-0b1c2d3e4f5a";
@@ -985,6 +988,8 @@ const settingsUpdate = {
     { worktreeFolder: "/home/ada/worktrees", branchPrefix: "ada/" },
     { worktreeFolder: null },
     { branchPrefix: "" },
+    { priceOverrides },
+    { priceOverrides: [] },
   ],
   result: [{}],
 };
@@ -1862,6 +1867,38 @@ const timelineChanged = [
     items: [{ ...pageItem, rev: 77, removed: true }],
   },
 ];
+
+const usageFigures = {
+  input: 10,
+  output: 4,
+  cacheRead: 0,
+  cacheWrite: 0,
+  turns: 1,
+  reportedCostMicros: 0,
+  estimatedCostMicros: 26,
+  unpricedTokens: 0,
+  cacheHitRate: 0,
+  priced: "estimated",
+};
+const usageRange = { offset: 0, since: 1765400000000, until: 1765500000000 };
+const usageReport = {
+  params: [
+    { ...usageRange, by: "model", agent: "fake", project: apiId },
+    { ...usageRange, by: "project" },
+    { ...usageRange, by: "session" },
+  ],
+  result: [
+    { agent: "fake", model: "fake-small" },
+    { project: apiId, name: "api" },
+    { session: sessionId, title: "Add a test", agent: "fake" },
+  ].map((key) => ({
+    totals: usageFigures,
+    rows: [{ ...key, ...usageFigures }],
+    next: null,
+    pricesAsOf: "2026-07-01",
+    overridden: 1,
+  })),
+};
 
 const pagesList = {
   params: [{ session: sessionId }],
@@ -2767,6 +2804,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("attachments.upload", 790, attachmentsUpload.params),
     ...requests("pages.list", 1200, pagesList.params),
     ...requests("pages.read", 1210, pagesRead.params),
+    ...requests("usage.report", 1370, usageReport.params),
     ...requests("sessions.worktree", 1100, sessionsWorktree.params),
     ...requests("worktrees.check", 1110, worktreesCheck.params),
     ...requests("worktrees.remove", 1120, worktreesRemove.params),
@@ -2831,6 +2869,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(790, attachmentsUpload.result),
     ...replies(1200, pagesList.result),
     ...replies(1210, pagesRead.result),
+    ...replies(1370, usageReport.result),
     refusal(1211, "page_removed", "This page was removed to make room."),
     ...attachmentRefusals,
     ...replies(1100, sessionsWorktree.result),
@@ -3660,6 +3699,7 @@ export const methodExamples: Record<
   "attachments.upload": attachmentsUpload,
   "pages.list": pagesList,
   "pages.read": pagesRead,
+  "usage.report": usageReport,
 };
 
 /** Example data of each event in the event table. */

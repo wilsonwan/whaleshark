@@ -36,6 +36,7 @@ import { maxQueued, Sessions } from "./sessions.ts";
 import { heldWorktreeNames } from "./session-store.ts";
 import { SessionWorktrees } from "./session-worktrees.ts";
 import { Settings } from "./settings.ts";
+import { usageReport } from "./usage/report.ts";
 import { systemFiles } from "./files-system.ts";
 import { worktreeFolder, Worktrees } from "./worktrees.ts";
 import { WorktreePresence, type PresenceFiles } from "./worktree-presence.ts";
@@ -323,10 +324,12 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
   closeArchivedTerminals(terminals, sessions, parts.log).catch(parts.fail);
   attachments.start();
   sessions.pages.start();
+  sessions.usage.start();
   sessionWorktrees.recover().catch(parts.fail);
   parts.onStop(async () => {
     attachments.stop();
     sessions.pages.stop();
+    sessions.usage.stop();
     terminals.stop();
     await sessions.close();
     rawLog.close();
@@ -378,6 +381,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
       if (projects.setTrust(params.project, params.trust)) sessions.trustChanged(params.project);
       return {};
     },
+    "usage.report": (params) => usageReport(parts.db, params, settings.values.priceOverrides),
     "settings.update": (params) => {
       settings.update(params);
       return {};

@@ -1,0 +1,164 @@
+import { setImmediate } from "node:timers/promises";
+import { expect, test } from "vite-plus/test";
+import { usageReportResultSchema, type PriceRow } from "@whaleshark/protocol";
+import { memoryDatabase } from "../test-connection.ts";
+import { TestClock } from "../test-sessions.ts";
+import { UsageHistory } from "./history.ts";
+import { usageReport } from "./report.ts";
+
+const params = { by: "model", since: 10, until: 20, offset: 0 } as const;
+const session = { id: "s", project: "p", agent: "fake" };
+const rate: PriceRow = {
+  agent: null,
+  model: "m",
+  input: 0.1,
+  output: 1,
+  cacheRead: 2,
+  cacheWrite: 3,
+};
+const event = {
+  type: "usage",
+  model: "m",
+  input: 1,
+  output: 0,
+  cacheRead: 0,
+  cacheWrite: 0,
+  reasoning: null,
+  cost: null,
+} as const;
+
+function setup() {
+  const db = memoryDatabase();
+  db.exec(`INSERT INTO projects (id,name,path) VALUES ('p','Example','/example'), ('q','Other','/other');
+    INSERT INTO sessions (id,project_id,agent,title,state,created,last_activity,seq) VALUES
+      ('s','p','fake','First','done',1,1,1),('t','q','other','Second','done',1,1,1)`);
+  const clock = new TestClock();
+  const history = new UsageHistory(db, clock, (error) => {
+    throw error;
+  });
+  return { db, clock, history };
+}
+
+test("half a million turns with identical timestamps fit the report deadline and the next row prunes the oldest", async () => {
+  const { db, clock, history } = setup();
+  db.prepare(`WITH RECURSIVE turns(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM turns WHERE n<500000)
+    INSERT INTO usage (session_id,project_id,agent,turn_seq,at,model,input,output,cache_read,cache_write,cost_micros)
+    SELECT 's','p','fake',n,?,'m',1,2,3,4,999999999999 FROM turns`).run(clock.now());
+  history.start();
+  const range = { ...params, since: clock.now(), until: clock.now() + 1 };
+  const started = performance.now();
+  const result = await usageReport(db, range);
+  expect(performance.now() - started).toBeLessThan(5000);
+  expect(result.totals).toMatchObject({
+    turns: 500000,
+    input: 500000,
+    reportedCostMicros: "499999999999500000",
+  });
+  history.record(session, { seq: 500001, at: clock.now() + 1 }, event);
+  expect(db.prepare("SELECT min(turn_seq) AS first,count(*) AS n FROM usage").get()).toEqual({
+    first: 50002,
+    n: 450000,
+  });
+  history.stop();
+  db.close();
+}, 30000);
+
+test("pruning keeps exactly 400 days and runs at start and daily until stopped", () => {
+  const { db, clock, history } = setup();
+  const day = 86_400_000;
+  for (const [index, age] of [401, 400, 399, 398].entries())
+    history.record(session, { seq: index + 1, at: clock.now() - age * day }, event);
+  const count = () => db.prepare("SELECT count(*) AS n FROM usage").get()?.n;
+  history.start();
+  expect(count()).toBe(3);
+  clock.advance(day - 1);
+  expect(count()).toBe(3);
+  clock.advance(1);
+  expect(count()).toBe(2);
+  clock.advance(day);
+  expect(count()).toBe(1);
+  history.stop();
+  clock.advance(day);
+  expect(count()).toBe(1);
+});
+
+test("the read yields between small steps, includes since, excludes until and rounds once per agent and model", async () => {
+  const { db, history } = setup();
+  for (let seq = 1; seq <= 106; seq++) history.record(session, { seq, at: 10 + (seq % 10) }, event);
+  history.record(session, { seq: 107, at: 20 }, event);
+  history.record(session, { seq: 108, at: 9 }, event);
+  history.record(session, { seq: 109, at: null }, event);
+  history.record(
+    { id: "t", project: "q", agent: "other" },
+    { seq: 1, at: 10 },
+    { ...event, input: 5 },
+  );
+  let turns = 0;
+  const work = usageReport(db, params, [rate], 3);
+  const progress = async () => {
+    for (let i = 0; i < 5; i++) {
+      await setImmediate();
+      db.exec("BEGIN IMMEDIATE; COMMIT");
+      turns++;
+    }
+  };
+  const writes = progress();
+  const result = await work;
+  expect(turns).toBe(5);
+  await writes;
+  expect(result.totals).toMatchObject({
+    turns: 107,
+    input: 111,
+    estimatedCostMicros: 12,
+    priced: "estimated",
+  });
+  expect(result.rows).toMatchObject([
+    { agent: "fake", estimatedCostMicros: 11 },
+    { agent: "other", estimatedCostMicros: 1 },
+  ]);
+  expect((await usageReport(db, { ...params, agent: "other" })).totals.input).toBe(5);
+  expect((await usageReport(db, { ...params, project: "p" })).totals.input).toBe(106);
+  let time = 0;
+  const slow = usageReport(db, params, [], 2, () => time);
+  time = 5000;
+  await expect(slow).rejects.toMatchObject({ code: "timed_out" });
+});
+
+test("largest tokens at the highest rate and repeated events beyond SQLite's signed integer range stay exact", async () => {
+  const { db, history } = setup();
+  const max = Number.MAX_SAFE_INTEGER;
+  const price = { ...rate, input: 10000, output: 10000, cacheRead: 10000, cacheWrite: 10000 };
+  const usage = {
+    ...event,
+    input: max,
+    output: max,
+    cacheRead: max,
+    cacheWrite: max,
+    reasoning: max,
+  };
+  for (let i = 0; i < 1025; i++) history.record(session, { seq: 1, at: 11 }, usage);
+  const total = BigInt(max) * 1025n;
+  const report = await usageReport(db, params, [price]);
+  expect(report.totals).toMatchObject({
+    turns: 1,
+    input: String(total),
+    estimatedCostMicros: String(total * 40000n),
+    cacheHitRate: 0.5,
+  });
+  expect(usageReportResultSchema.safeParse(report).success).toBe(true);
+  expect(history.soFar("s").models.get("m")?.reasoning).toBe(total);
+});
+
+test("a full page has the largest groups first, with totals over every page", async () => {
+  const { db, history } = setup();
+  for (let i = 1; i <= 201; i++)
+    history.record(session, { seq: i, at: 15 }, { ...event, model: "m" + i, input: i });
+  const first = await usageReport(db, params);
+  expect(first.rows).toHaveLength(200);
+  expect(first.rows[0]).toMatchObject({ model: "m201", input: 201 });
+  expect(first.next).toBe(200);
+  const last = await usageReport(db, { ...params, offset: 200 });
+  expect(last.rows).toMatchObject([{ model: "m1" }]);
+  expect(last.next).toBeNull();
+  expect(last.totals).toEqual(first.totals);
+});

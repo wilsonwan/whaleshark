@@ -4972,3 +4972,84 @@ describe("slash commands", () => {
     ]);
   });
 });
+
+describe("usage recorded in the session's event order", () => {
+  const event = {
+    type: "usage",
+    model: "large",
+    input: 3,
+    output: 4,
+    cacheRead: 1,
+    cacheWrite: 2,
+    reasoning: 2,
+    cost: 7,
+  } as const;
+  test("events add up before settlement, and late events keep the last turn's time", async () => {
+    const { running, report, db, clock, sessions, items, dropped } = setup();
+    const session = await running();
+    const rows = () => db.prepare("SELECT * FROM usage ORDER BY id").all();
+    report(event);
+    report(event);
+    expect(rows()).toMatchObject([
+      {
+        session_id: session,
+        project_id: projectId,
+        agent: "test",
+        turn_seq: 1,
+        at: null,
+        model: "large",
+        input: 6,
+        output: 8,
+        cache_read: 2,
+        cache_write: 4,
+        reasoning: 4,
+        cost_micros: 14,
+      },
+    ]);
+    clock.advance(50);
+    report({ type: "turn-ended", outcome: "done" });
+    const at = clock.now();
+    clock.advance(50);
+    report({ ...event, model: "small", cost: null, reasoning: null });
+    expect(rows()).toMatchObject([
+      { at },
+      { at, turn_seq: 1, model: "small", cost_micros: null, reasoning: null },
+    ]);
+    sessions.compact({ session });
+    await tick();
+    report({ type: "item-added", key: "c", content: message("Compacted", false) });
+    report({ ...event, model: "a".repeat(101) });
+    report({ ...event, input: -1 });
+    report({ ...event, cost: 1_000_000_000_001 });
+    report({ type: "turn-ended", outcome: "done" });
+    expect(rows()[2]).toMatchObject({
+      model: "a".repeat(100),
+      turn_seq: items(session)[1]?.seq,
+      at: clock.now(),
+    });
+    expect(dropped(session)).toHaveLength(2);
+  });
+  test("a crash retains reported figures and the next open gets only named models", async () => {
+    const { running, report, db, clock } = setup();
+    const session = await running();
+    report(event);
+    report({ ...event, model: null });
+    clock.advance(100);
+    const next = setup({ db, clock });
+    expect(db.prepare("SELECT at FROM usage").all()).toEqual([
+      { at: clock.now() },
+      { at: clock.now() },
+    ]);
+    next.sessions.send({ session, text: "go" });
+    await tick();
+    expect(next.opened[0]?.options.usageSoFar).toEqual({
+      cost: 7n,
+      models: new Map([
+        [
+          "large",
+          { input: 3n, output: 4n, cacheRead: 1n, cacheWrite: 2n, reasoning: 2n, cost: 7n },
+        ],
+      ]),
+    });
+  });
+});
