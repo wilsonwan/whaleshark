@@ -137,10 +137,47 @@ echo 'STEP download'
 if command -v curl >/dev/null; then fetch=curl
 elif command -v wget >/dev/null; then fetch=wget
 else echo 'Install curl or wget.' >&2; exit 1; fi
+redirectError() {
+  echo 'The download failed. Only HTTPS redirects are allowed.' >&2
+  return 1
+}
+wgetDownload() {
+  next=$url
+  redirects=0
+  while [ "$redirects" -le 10 ]; do
+    rm -f -- "$stage/wget-status" || return 1
+    {
+      (
+        printf '%s\\n' "$next" | wget -q -T 60 -O - --https-only --max-redirect=0 --server-response -i - 2>&1 >&3
+        echo "$?" > "$stage/wget-status"
+      ) | head -c 8192 > "$stage/headers" || return 1
+    } 3>&1
+    code=$(cat "$stage/wget-status") || return 1
+    [ "$code" = 0 ] && return 0
+    next=
+    while read -r key value rest; do
+      case "$key" in
+        [Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]:) next=$value ;;
+      esac
+    done < "$stage/headers"
+    case "$next" in
+      '') return "$code" ;;
+      https://?*) redirects=$((redirects+1)) ;;
+      *) redirectError; return 1 ;;
+    esac
+  done
+  return 1
+}
 (
-  if [ "$fetch" = curl ]; then curl -fsSL --max-time 600 "$url"
-  else wget -q -T 60 -O - "$url"; fi
-  echo "$?" > "$stage/status"
+  if [ "$fetch" = curl ]; then
+    curl -fsSL --max-time 600 --proto-redir =https "$url"
+    result=$?
+    if [ "$result" = 1 ]; then redirectError; fi
+  else
+    wgetDownload
+    result=$?
+  fi
+  echo "$result" > "$stage/status"
 ) | head -c "$((size+1))" > "$stage/archive" || exit 1
 status=$(cat "$stage/status") || exit 1
 actual=$(stat -c %s "$stage/archive") || exit 1
@@ -165,12 +202,12 @@ echo 'STEP unpack'
 unpack=$stage/unpack
 mkdir "$unpack" || exit 4
 tar --no-same-owner --no-same-permissions -xzf "$stage/archive" -C "$unpack" || exit 4
-rm -- "$stage/archive" "$stage/status" || exit 4
+rm -f -- "$stage/archive" "$stage/status" "$stage/headers" "$stage/wget-status" || exit 4
 expected=$unpack/whaleshark-server-$version-linux-$arch
 safe "$expected" || exit 4
 for item in "$unpack"/* "$unpack"/.[!.]* "$unpack"/..?*; do
   if [ -e "$item" ] || [ -L "$item" ]; then
-    [ "$item" = "$expected" ] || exit 4
+    [ "$item" = "$expected" ] || { echo 'Unexpected entry beside the server bundle.' >&2; exit 4; }
   fi
 done
 mv -T "$expected" "$bundle" && rmdir "$unpack" || exit 4
@@ -178,12 +215,19 @@ rm -- "$stage/.active" || exit 4
 trap - EXIT
 printf 'STAGED %s\\n' "$stage"`;
 
-const install = `echo 'STEP install'
+const inactive = `service=$(systemctl --user is-active whaleshark-server.service 2>/dev/null)
+case "$?:$service" in
+  3:inactive|3:failed|4:inactive|4:unknown) ;;
+  *) echo 'The server service may be running. The app cannot tell whether a session is working. Stop the service or connect to its server before installing.' >&2; exit 5 ;;
+esac
+`;
+
+const install = (checkService: boolean) => `echo 'STEP install'
 safe "$program" && safe "$stage" && [ "$(stat -c %a "$stage")" = 700 ] && ln -sT "$$" "$stage/.active" || {
   echo 'The stage is missing or unsafe. Try again.' >&2; exit 4
 }
 trap cleanup EXIT
-safe "$bundle" && [ ! -L "$bundle/node" ] && [ ! -L "$bundle/lib" ] && [ ! -L "$bundle/lib/main.js" ] || exit 4
+${checkService ? inactive : ""}safe "$bundle" && [ ! -L "$bundle/node" ] && [ ! -L "$bundle/lib" ] && [ ! -L "$bundle/lib/main.js" ] || exit 4
 (cd "$bundle" && ./node lib/main.js install)
 exit $?`;
 
@@ -210,5 +254,9 @@ version='${version}'
 run='${run}'
 `;
   const start = common + values + folders;
-  return { stage: start + stage, install: start + install };
+  return {
+    stage: start + stage,
+    install: start + install(false),
+    installIfStopped: start + install(true),
+  };
 }

@@ -47,4 +47,8 @@ export const promptChannels = {
   open: "prompts:open",
 } as const;
 
-export const setupChannels = { action: "setup:action", progress: "setup:progress" } as const;
+export const setupChannels = {
+  jobs: "setup:jobs",
+  action: "setup:action",
+  progress: "setup:progress",
+} as const;

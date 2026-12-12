@@ -26,6 +26,7 @@ import { sideToUpdate } from "./status";
 
 interface Row {
   info?: SetupReport;
+  needsProbe?: boolean;
   result?: SetupReply;
   progress?: Progress;
 }
@@ -37,15 +38,26 @@ interface Setup {
     step: Progress["step"],
     task: () => Promise<SetupReply>,
     automatic?: boolean,
+    restored?: Progress,
   ) => void;
+  ready: boolean;
+  control: (id: string, action: "cancel" | "now") => void;
   dismiss: (id: string) => void;
 }
-const Context = createContext<Setup>({ desktop: {}, rows: {}, run: () => {}, dismiss: () => {} });
+const Context = createContext<Setup>({
+  desktop: {},
+  rows: {},
+  ready: false,
+  control: () => {},
+  run: () => {},
+  dismiss: () => {},
+});
 const route = (m: MachineSummary) => JSON.stringify([m.host, m.port, m.user, m.identityFile]);
 
 export function SetupProvider({ desktop, children }: { desktop: Desktop; children: ReactNode }) {
   const [rows, setRows] = useState<Record<string, Row>>({});
   const { machines } = useMachines();
+  const [ready, setReady] = useState(!desktop.setup);
   const routes = useRef(new Map<string, string>());
   const pending = useRef(new Map<string, symbol>());
   const patch = useCallback(
@@ -54,24 +66,26 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
     [],
   );
   const run = useCallback<Setup["run"]>(
-    (id, step, task, automatic = false) => {
+    (id, step, task, automatic = false, restored) => {
       if (pending.current.has(id)) return;
       const token = Symbol();
       pending.current.set(id, token);
-      patch(id, { progress: { machine: id, step }, ...(!automatic && { result: undefined }) });
+      patch(id, {
+        progress: restored ?? { machine: id, step },
+        ...(!automatic && { result: undefined }),
+      });
       void task().then((reply) => {
         if (pending.current.get(id) !== token) return;
         pending.current.delete(id);
         setRows((all) => {
           const before = all[id];
-          const info =
-            reply.report ??
-            (step === "probe" || step === "update" || step === "install" || step === "rollback"
-              ? undefined
-              : before?.info);
+          const change =
+            step === "update" || step === "install" || (step === "rollback" && !reply.preview);
+          const info = reply.report ?? (step === "probe" || change ? undefined : before?.info);
+          const needsProbe = !info && (change || !!restored || before?.needsProbe);
           const result =
             automatic && (reply.ok || before?.result?.message) ? before?.result : reply;
-          return { ...all, [id]: { info, result } };
+          return { ...all, [id]: { info, result, needsProbe } };
         });
       });
     },
@@ -84,6 +98,31 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
       }),
     [desktop, patch],
   );
+  useEffect(() => {
+    const setup = desktop.setup;
+    if (!setup) return;
+    let disposed = false;
+    void setup.jobs().then((jobs) => {
+      if (disposed) return;
+      for (const progress of jobs) {
+        const { machine, step } = progress;
+        run(machine, step, () => setup.resume(machine), false, progress);
+      }
+      setReady(true);
+    });
+    return () => {
+      disposed = true;
+    };
+  }, [desktop, run]);
+  const control: Setup["control"] = (id, action) => {
+    const setup = desktop.setup;
+    if (!setup) return;
+    const token = pending.current.get(id);
+    const task = action === "cancel" ? setup.cancelUpdate(id) : setup.update(id, "now");
+    void task.then((result) => {
+      if (!result.ok && token && pending.current.get(id) === token) patch(id, { result });
+    });
+  };
   const states = useRef(new Map<string, string>());
   useLayoutEffect(() => {
     const next = new Map(machines.map((m) => [m.id, route(m)]));
@@ -100,9 +139,15 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
     }
     routes.current = next;
     const setup = desktop.setup;
-    if (!setup) return;
+    if (!setup || !ready) return;
     for (const { id, state } of machines) {
-      const key = state.state === "not-installed" ? state.reason : state.state;
+      if (pending.current.has(id)) continue;
+      const key =
+        state.state === "not-installed"
+          ? state.reason
+          : state.state === "connected"
+            ? "connected-" + state.connection
+            : state.state;
       const before = states.current.get(id);
       states.current.set(id, key);
       if (
@@ -110,17 +155,21 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
         (id !== localMachine || desktop.carriedServer) &&
         (state.state === "incompatible" ||
           state.state === "not-installed" ||
-          (state.state === "connected" &&
-            before !== undefined &&
-            !rows[id]?.info &&
-            rows[id]?.result))
+          (state.state === "connected" && rows[id]?.needsProbe))
       )
         run(id, "probe", () => setup.probe(id, "background"), true);
     }
-  }, [machines, desktop, rows, run]);
+  }, [machines, desktop, rows, run, ready]);
   return (
     <Context.Provider
-      value={{ desktop, rows, run, dismiss: (id) => patch(id, { result: undefined }) }}
+      value={{
+        desktop,
+        rows,
+        run,
+        ready,
+        control,
+        dismiss: (id) => patch(id, { result: undefined }),
+      }}
     >
       {children}
     </Context.Provider>
@@ -128,6 +177,9 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
 }
 export function useDesktop() {
   return useContext(Context).desktop;
+}
+export function useUpdateControl() {
+  return useContext(Context).control;
 }
 export function useSetupRows() {
   return useContext(Context).rows;
@@ -211,12 +263,12 @@ export function offer(info: SetupReport, state: ServerState, name: string) {
 }
 
 export function WaitingActions({ id, disabled }: { id: string; disabled: boolean }) {
-  const { desktop } = useContext(Context);
+  const control = useUpdateControl();
   return (
     <>
       <span role="status">Update waiting for idle</span>
-      <Button onClick={() => void desktop.setup?.cancelUpdate(id)}>Cancel</Button>
-      <Button disabled={disabled} onClick={() => void desktop.setup?.update(id, "now")}>
+      <Button onClick={() => control(id, "cancel")}>Cancel</Button>
+      <Button disabled={disabled} onClick={() => control(id, "now")}>
         Update now
       </Button>
     </>
@@ -232,7 +284,7 @@ export function ServerSetup({
   children?: ReactNode;
   row?: boolean;
 }) {
-  const { desktop, rows, run } = useContext(Context);
+  const { desktop, rows, run, ready } = useContext(Context);
   const status = useConnection();
   const id = state.machine;
   const local = id === localMachine;
@@ -245,8 +297,8 @@ export function ServerSetup({
   const allowed = !!setup && (!local || (!!carriedServer && !!desktop.server?.install));
   useEffect(() => {
     setDialog(undefined);
-    if (row && allowed) run(id, "probe", () => setup!.probe(id, "background"), true);
-  }, [row, allowed, key, id, run, setup]);
+    if (ready && row && allowed) run(id, "probe", () => setup!.probe(id, "background"), true);
+  }, [row, allowed, key, id, run, setup, ready]);
   if (!allowed || !setup) return children;
   const info = local
     ? { ...checked, current: checked?.current ?? null, version: carriedServer?.version }
@@ -263,12 +315,19 @@ export function ServerSetup({
   const waiting = progress?.waiting;
   const busy = progress ? stepNames[progress.step] + "…" : undefined;
   const choose = (choice: Choice) => {
+    if (choice === "rollback") {
+      run(id, choice, async () => {
+        const reply = await setup.rollback(id);
+        if (!reply.preview) setDialog(undefined);
+        return reply;
+      });
+      return;
+    }
     setDialog(undefined);
     if (choice === "install") {
       const install = local ? desktop.server?.install : () => setup.install(id);
       if (install) run(id, "install", install);
-    } else if (choice === "rollback" || choice === "enableLinger")
-      run(id, choice, () => setup[choice](id));
+    } else if (choice === "enableLinger") run(id, choice, () => setup[choice](id));
     else
       run(id, "update", () =>
         choice === "anyway"
@@ -345,6 +404,7 @@ export function ServerSetup({
           hold={dialog === "install" && state.state !== "connected" ? undefined : hold}
           busy={busy}
           preview={result?.preview}
+          review={result?.preview ? result.message : undefined}
           failure={result && !result.ok ? result.message : undefined}
           close={() => setDialog(undefined)}
           choose={choose}

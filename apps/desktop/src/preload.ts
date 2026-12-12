@@ -72,8 +72,10 @@ contextBridge.exposeInMainWorld("whaleshark", {
     },
   },
   setup: {
+    jobs: () => ipcRenderer.invoke(setupChannels.jobs),
     ...Object.fromEntries(
       [
+        "resume",
         "probe",
         "install",
         "update",

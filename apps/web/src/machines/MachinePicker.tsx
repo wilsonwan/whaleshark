@@ -1,5 +1,5 @@
 import { Fragment } from "react";
-import { useSetupRows, useDesktop } from "../connection/ServerSetup";
+import { useSetupRows, useUpdateControl } from "../connection/ServerSetup";
 import { Button } from "@base-ui/react/button";
 import { Check, ChevronDown, Plus, Settings2 } from "lucide-react";
 import { machineSummary, type Summary } from "../connection/status";
@@ -21,7 +21,7 @@ function pickerSummary(machine: MachineSummary): Summary {
 
 export function MachinePicker({ className }: { className?: string }) {
   const rows = useSetupRows();
-  const { setup } = useDesktop();
+  const control = useUpdateControl();
   const store = useMachinesStore();
   const { machines } = useMachines();
   const status = useConnection();
@@ -58,7 +58,7 @@ export function MachinePicker({ className }: { className?: string }) {
         return (
           <Fragment key={machine.id}>
             <MenuItem
-              aria-label={`Machine: ${machine.name}, ${summary.text}`}
+              aria-label={`Machine: ${machine.name}, ${summary.text}${waiting ? ", Update waiting for idle" : ""}`}
               aria-current={current ? "true" : undefined}
               icon={<StateDot tone={summary.tone} />}
               onClick={() => store.desktop.choose(machine.id)}
@@ -72,12 +72,18 @@ export function MachinePicker({ className }: { className?: string }) {
             </MenuItem>
             {waiting ? (
               <>
-                <MenuItem onClick={() => void setup?.cancelUpdate(machine.id)}>Cancel</MenuItem>
                 <MenuItem
+                  aria-label={`Cancel update on ${machine.name}`}
+                  onClick={() => control(machine.id, "cancel")}
+                >
+                  Cancel
+                </MenuItem>
+                <MenuItem
+                  aria-label={`Update now on ${machine.name}`}
                   disabled={
                     machine.activity !== "idle" || (current && (!status.live || status.tooOld))
                   }
-                  onClick={() => void setup?.update(machine.id, "now")}
+                  onClick={() => control(machine.id, "now")}
                 >
                   Update now
                 </MenuItem>

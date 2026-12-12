@@ -1,3 +1,5 @@
+import { validReport, validVersion, textField, type SetupReport } from "../machines/setup-report";
+export type { SetupReport } from "../machines/setup-report";
 import { parseVersion } from "@whaleshark/protocol";
 import { readMachines, type DesktopMachines } from "../machines/interface";
 import { readServer, type DesktopServer } from "./server";
@@ -210,24 +212,6 @@ function readPrompts(value: unknown): DesktopPrompts | undefined {
   };
 }
 
-export interface SetupReport {
-  current: string | null;
-  previous?: string;
-  version?: string;
-  size?: number;
-  unsupported?: string;
-  missing?: string;
-  system?: {
-    os: string;
-    arch: string;
-    libc: string;
-    systemd: boolean;
-    linger: "yes" | "no" | "unknown";
-    free: number;
-    fetch: "curl" | "wget" | "none";
-    tools: string[];
-  };
-}
 export interface RollbackPreview {
   from: string;
   to: string;
@@ -252,6 +236,8 @@ export const stepNames = {
 };
 export type Progress = { machine: string; step: keyof typeof stepNames; waiting?: boolean };
 export interface DesktopSetup {
+  jobs(): Promise<Progress[]>;
+  resume(machine: string): Promise<SetupReply>;
   probe(machine: string, automatic?: "background"): Promise<SetupReply>;
   install(machine: string): Promise<SetupReply>;
   update(machine: string, when: "now" | "idle", confirmedAnyway?: boolean): Promise<SetupReply>;
@@ -262,46 +248,6 @@ export interface DesktopSetup {
   onProgress(listener: (progress: Progress) => void): () => void;
 }
 
-function validVersion(value: unknown): value is string {
-  return typeof value === "string" && value.length <= 64 && !!parseVersion(value);
-}
-function textField(value: unknown, max = 4000): value is string {
-  return (
-    typeof value === "string" && value.length <= max && !/\p{Cc}/u.test(value.replaceAll("\n", ""))
-  );
-}
-function validReport(value: unknown): value is SetupReport {
-  const info = record(value);
-  if (
-    !info ||
-    (info.current !== null && !validVersion(info.current)) ||
-    (info.previous !== undefined && !validVersion(info.previous)) ||
-    (info.version !== undefined && !validVersion(info.version)) ||
-    (info.size !== undefined &&
-      (!Number.isSafeInteger(info.size) ||
-        Number(info.size) < 1 ||
-        Number(info.size) > 160 * 1024 * 1024)) ||
-    (info.unsupported !== undefined && !textField(info.unsupported)) ||
-    (info.missing !== undefined && !textField(info.missing))
-  )
-    return false;
-  if (info.system === undefined) return true;
-  const system = record(info.system);
-  return (
-    !!system &&
-    textField(system.os, 256) &&
-    textField(system.arch, 256) &&
-    textField(system.libc, 256) &&
-    typeof system.systemd === "boolean" &&
-    (system.linger === "yes" || system.linger === "no" || system.linger === "unknown") &&
-    (system.fetch === "curl" || system.fetch === "wget" || system.fetch === "none") &&
-    Array.isArray(system.tools) &&
-    system.tools.length <= 3 &&
-    system.tools.every((tool) => tool === "sha256sum" || tool === "tar" || tool === "gzip") &&
-    Number.isSafeInteger(system.free) &&
-    Number(system.free) >= 0
-  );
-}
 function validPreview(value: unknown): value is RollbackPreview {
   const data = record(value);
   return (
@@ -314,11 +260,25 @@ function validPreview(value: unknown): value is RollbackPreview {
   );
 }
 
+function validProgress(value: unknown): value is Progress {
+  const event = record(value);
+  return (
+    !!event &&
+    typeof event.machine === "string" &&
+    /^(local|[a-f0-9]{12})$/.test(event.machine) &&
+    typeof event.step === "string" &&
+    Object.hasOwn(stepNames, event.step) &&
+    (event.waiting === undefined || typeof event.waiting === "boolean")
+  );
+}
+
 function readSetup(value: unknown): DesktopSetup | undefined {
   const source = record(value);
   if (
     !source ||
     ![
+      "jobs",
+      "resume",
       "probe",
       "install",
       "update",
@@ -333,7 +293,7 @@ function readSetup(value: unknown): DesktopSetup | undefined {
   const raw = source as unknown as DesktopSetup;
   const bad: SetupReply = { ok: false, message: "Could not read the server setup reply." };
   const call = async (
-    action: Exclude<keyof DesktopSetup, "onProgress">,
+    action: Exclude<keyof DesktopSetup, "onProgress" | "jobs">,
     args: unknown[],
   ): Promise<SetupReply> => {
     try {
@@ -354,6 +314,15 @@ function readSetup(value: unknown): DesktopSetup | undefined {
     }
   };
   return {
+    async jobs() {
+      try {
+        const jobs: unknown = await raw.jobs();
+        return Array.isArray(jobs) ? jobs.filter(validProgress) : [];
+      } catch {
+        return [];
+      }
+    },
+    resume: (...args) => call("resume", args),
     probe: (...args) => call("probe", args),
     install: (...args) => call("install", args),
     update: (...args) => call("update", args),
@@ -364,15 +333,7 @@ function readSetup(value: unknown): DesktopSetup | undefined {
     onProgress(listener) {
       try {
         const off = raw.onProgress((event) => {
-          if (
-            event &&
-            typeof event.machine === "string" &&
-            /^(local|[a-f0-9]{12})$/.test(event.machine) &&
-            typeof event.step === "string" &&
-            Object.hasOwn(stepNames, event.step) &&
-            (event.waiting === undefined || typeof event.waiting === "boolean")
-          )
-            listener(event);
+          if (validProgress(event)) listener(event);
         });
         return () => {
           if (typeof off === "function") off();

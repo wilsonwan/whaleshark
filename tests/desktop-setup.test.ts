@@ -8,6 +8,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   symlinkSync,
   utimesSync,
@@ -99,7 +100,15 @@ async function fixture() {
     "uname",
     'case "$1" in -s) echo "${OS:-Linux}";; -m) echo "${CPU:-x86_64}";; *) exit 9;; esac',
   );
-  stub("systemctl", '[ "$*" = "--user show --property=Version" ] && exit "${MANAGER:-0}"');
+  stub(
+    "systemctl",
+    `echo "$*" >> "$HOME/service"
+case "$*" in
+  "--user show --property=Version") exit "\${MANAGER:-0}" ;;
+  "--user is-active whaleshark-server.service") echo "\${SERVICE:-inactive}"; [ "$SERVICE" = active ] && exit 0; exit 3 ;;
+  *) exit 92 ;;
+esac`,
+  );
   stub(
     "loginctl",
     `echo "$*" >> "$HOME/login"
@@ -134,8 +143,15 @@ esac`,
   const download = `echo "$*" >> "$HOME/downloads"
 if [ -n "$HTTP" ]; then echo "HTTP $HTTP" >&2; exit 22; fi
 cat "$FILE"`;
-  stub("curl", '[ "$*" = "-fsSL --max-time 600 $URL" ] || exit 91\n' + download);
-  stub("wget", '[ "$*" = "-q -T 60 -O - $URL" ] || exit 92\n[ -z "$HTTP" ] || exit 8\n' + download);
+  stub(
+    "curl",
+    '[ "$*" = "-fsSL --max-time 600 --proto-redir =https $URL" ] || exit 91\n' + download,
+  );
+  stub(
+    "wget",
+    'read -r next; [ "$next" = "$URL" ] && [ "$*" = "-q -T 60 -O - --https-only --max-redirect=0 --server-response -i -" ] || exit 92\n[ -z "$HTTP" ] || exit 8\n' +
+      download,
+  );
   const remote = (extra: Record<string, string> = {}, options: StandInScript = {}) =>
     setStandIn(bin, { setup: "script", home, env: { ...env, ...extra }, ...options });
   remote();
@@ -278,7 +294,7 @@ test("the probe falls back to musl and wget and distinguishes missing tools", as
     linger: "unknown",
   });
   expect((await f.stage()).code).toBe(0);
-  expect(f.fileText("downloads")).toContain("-q -T 60 -O -");
+  expect(f.fileText("downloads")).toContain("-T 60 -O -");
   rmSync(join(f.bin, "wget"));
   rmSync(join(f.bin, "gzip"));
   expect(await f.probe()).toMatchObject({ fetch: "none", tools: ["sha256sum", "tar"] });
@@ -576,4 +592,97 @@ test("the version exception expires if the connection goes away during staging",
   const reply = await f.setup.invoke("update", entry.id, "now", true);
   expect(reply).toMatchObject({ ok: false, message: expect.stringContaining("problem changed") });
   expect(existsSync(join(f.home, "calls"))).toBe(false);
+});
+
+test.each(["active", "activating", "unreadable"])(
+  "a checkout service that is %s needs a readable directory",
+  async (service) => {
+    f.remote({ SERVICE: service });
+    const result = await f.setup.invoke("install", entry.id);
+    expect(result).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("cannot tell whether a session is working"),
+    });
+    expect(f.fileText("service")).toContain("--user is-active whaleshark-server.service");
+    expect(existsSync(join(f.home, "calls"))).toBe(false);
+  },
+);
+test("the archive on disk stops at size plus one byte", async () => {
+  const file = f.release.files["linux-x64"];
+  file.size -= 50;
+  rmSync(join(f.bin, "stat"));
+  f.stub(
+    "stat",
+    `case "$*" in *"/archive") /usr/bin/stat "$@" > "$HOME/bytes";; esac
+exec /usr/bin/stat "$@"`,
+  );
+  expect((await f.invoke("stage", scripts(f.release, "x64", run).stage)).code).not.toBe(0);
+  expect(Number(f.fileText("bytes"))).toBe(file.size + 1);
+});
+test("a symlink to an otherwise usable stage is refused", async () => {
+  expect((await f.stage()).code).toBe(0);
+  const stage = join(f.program, ".stage-" + run);
+  const real = join(f.program, "real");
+  renameSync(stage, real);
+  symlinkSync(real, stage);
+  rmSync(join(f.bin, "stat"));
+  f.stub("stat", 'exec /usr/bin/stat -L "$@"');
+  expect((await f.install()).code).toBe(4);
+  expect(existsSync(join(f.home, "calls"))).toBe(false);
+  expect(existsSync(real)).toBe(true);
+});
+test("no extra hidden file may accompany the unpacked bundle", async () => {
+  rmSync(join(f.bin, "tar"));
+  f.stub(
+    "tar",
+    `/usr/bin/tar "$@" || exit 4
+for out do :; done
+: > "$out/.other"`,
+  );
+  const result = await f.stage();
+  expect(result.code).toBe(4);
+  expect(result.output.error).toContain("Unexpected entry beside the server bundle.");
+  expect(existsSync(join(f.home, "calls"))).toBe(false);
+});
+test("a successful install retries the link and follows up without prompting", async () => {
+  const result = await f.setup.invoke("install", entry.id);
+  expect(result.ok).toBe(true);
+  const calls = standInCalls(f.bin).filter((c) => c.args.includes("--") && !c.args.includes("-G"));
+  const retry = calls.findIndex((c) => c.args.at(-1) !== "sh -s");
+  expect(retry).toBeGreaterThan(0);
+  expect(calls.slice(retry)).toHaveLength(2);
+  for (const call of calls.slice(retry)) {
+    expect(call.hasToken).toBe(false);
+    expect(call.args).toContain("BatchMode=yes");
+  }
+});
+test.each(["wget", "curl"])("only HTTPS redirects are followed by %s", async (program) => {
+  if (program === "wget") rmSync(join(f.bin, "curl"));
+  f.stub(
+    program,
+    program === "curl"
+      ? `case " $* " in *" --proto-redir =https "*) exit 1;; esac
+cat "$FILE"`
+      : `case " $* " in *" --https-only "*"--max-redirect=0 "*) echo '  Location: http://example.invalid/file' >&2; exit 8;; esac
+cat "$FILE"`,
+  );
+  const reply = await f.setup.invoke("install", entry.id);
+  expect(reply).toMatchObject({
+    ok: false,
+    message: expect.stringContaining("Only HTTPS redirects are allowed"),
+  });
+  expect(existsSync(join(f.home, "calls"))).toBe(false);
+});
+test("wget follows an HTTPS location as input and keeps the download bounded", async () => {
+  rmSync(join(f.bin, "curl"));
+  f.stub(
+    "wget",
+    `read -r next
+case "$next" in
+ "$URL") echo '  Location: https://example.invalid/a?b=1&c=2 [following]' >&2; exit 8 ;;
+ 'https://example.invalid/a?b=1&c=2') cat "$FILE" ;;
+ *) exit 9 ;;
+esac`,
+  );
+  expect((await f.stage()).code).toBe(0);
 });

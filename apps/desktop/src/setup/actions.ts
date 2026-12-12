@@ -7,6 +7,8 @@ import { gone, type MachineRegistry } from "../ssh/machines";
 import { plainText } from "../ssh/text";
 import {
   checkChange,
+  compare,
+  version,
   cpu,
   localVersions,
   noRelease,
@@ -44,9 +46,13 @@ interface Job {
   target: Target;
   request: Request;
   result: Promise<Reply>;
+  progress: Progress;
+  cancelled?: boolean;
   wake?: (why: Waiting) => void;
   report?: Report;
 }
+
+class IdleChanged extends SetupError {}
 
 function fail(message: string): Reply {
   return { ok: false, message: plainText(message).slice(0, 4000) };
@@ -87,10 +93,16 @@ function wait(job: Job) {
 export class Setup {
   #options: Options;
   #jobs = new Map<string, Job>();
-  #previews = new WeakMap<AbortSignal, Preview>();
+  #previews = new WeakMap<AbortSignal, { plan: Preview; state: Target["connection"]["state"] }>();
   progress: (event: Progress) => void = () => {};
   constructor(options: Options) {
     this.#options = options;
+  }
+
+  jobs() {
+    return [...this.#jobs.values()]
+      .filter((job) => !job.target.signal.aborted)
+      .map((job) => job.progress);
   }
 
   async invoke(action: unknown, id: unknown, ...args: unknown[]): Promise<Reply> {
@@ -99,6 +111,11 @@ export class Setup {
     if (!target) return fail(gone);
     const invalid = fail("Invalid setup request.");
     if (id === "local" && !this.#options.local) return invalid;
+    if (action === "resume" && !args.length) {
+      const job = this.#jobs.get(id);
+      if (job?.target.signal === target.signal) return job.result;
+      return this.#start(target, { action: "probe", kind: "background" });
+    }
     const [when, confirmed] = args;
     if (action === "update") {
       if (
@@ -149,7 +166,13 @@ export class Setup {
       return fail(`Setup is already running on ${name}.`);
     }
     if (action === "cancelUpdate") return fail("There is no waiting update.");
-    const current: Job = { target, request, result: Promise.resolve({ ok: true }) };
+    const step = action === "localInstall" ? "install" : action;
+    const current: Job = {
+      target,
+      request,
+      progress: { machine: id, step },
+      result: Promise.resolve({ ok: true }),
+    };
     this.#jobs.set(id, current);
     current.result = Promise.resolve()
       .then(async () => {
@@ -175,7 +198,9 @@ export class Setup {
   }
 
   #progress(job: Job, step: Step, waiting = false) {
-    if (!job.target.signal.aborted) this.progress({ machine: job.target.id, step, waiting });
+    if (job.target.signal.aborted || job.cancelled) return;
+    job.progress = { machine: job.target.id, step, waiting };
+    this.progress(job.progress);
   }
   #remote(job: Job, options: Omit<RemoteRun, "signal" | "progress">) {
     const { connection, signal } = job.target;
@@ -188,11 +213,18 @@ export class Setup {
         ...options,
         liveOnly: options.liveOnly || live,
         signal,
-        progress: (step) => this.#progress(job, step),
+        guard: () => {
+          if (job.cancelled) throw new SetupError("Update cancelled.");
+          options.guard?.();
+        },
+        progress: (step) => {
+          if (options.action === "install") job.wake = undefined;
+          if (!job.wake) this.#progress(job, step);
+        },
       }),
     );
   }
-  async #probe(job: Job, kind: AttemptKind) {
+  async #probe(job: Job, kind: AttemptKind, liveOnly = false) {
     const { id, name, signal } = job.target;
     signal.throwIfAborted();
     const info =
@@ -200,7 +232,9 @@ export class Setup {
         ? report(localVersions(this.#options), this.#options.local?.version)
         : remoteReport(
             name,
-            parseProbe(await this.#remote(job, { action: "probe", kind, script: probeScript })),
+            parseProbe(
+              await this.#remote(job, { action: "probe", kind, script: probeScript, liveOnly }),
+            ),
             this.#options.release,
           );
     signal.throwIfAborted();
@@ -221,7 +255,7 @@ export class Setup {
       target,
       request: { action, kind },
     } = job;
-    const { id, connection, name, signal } = target;
+    const { connection, name, signal } = target;
     if (action === "probe") {
       await this.#probe(job, kind);
       return { ok: true };
@@ -242,35 +276,64 @@ export class Setup {
       return { ok: true, message: "Checked lingering on " + name + "." };
     }
     if (action === "rollbackPreview" || action === "rollback") {
-      const preview = action === "rollbackPreview";
-      const allowed = this.#previews.get(signal);
+      const previous = this.#previews.get(signal);
       this.#previews.delete(signal);
-      if (!preview && !allowed) return fail("Preview the rollback first.");
+      if (action === "rollback" && !previous) return fail("Preview the rollback first.");
       if (tooOld(connection.state)) return fail(idleProblem(target));
-      const guard = preview ? undefined : await this.#idle(target);
-      const run = { action, signal, guard, progress: (step: Step) => this.#progress(job, step) };
+      const state = connection.state;
+      const { preview } = await this.#rollback(job, "rollbackPreview");
+      if (!preview || state !== connection.state)
+        return fail("The connection changed. Preview the rollback again.");
+      if (
+        action === "rollbackPreview" ||
+        previous?.state !== state ||
+        previous.plan.from !== preview.from ||
+        previous.plan.to !== preview.to ||
+        previous.plan.restoresBackupFrom !== preview.restoresBackupFrom
+      ) {
+        this.#previews.set(signal, { state, plan: preview });
+        return {
+          ok: true,
+          preview,
+          ...(action === "rollback" && {
+            message: "The server or rollback plan changed. Review it before rolling back.",
+          }),
+        };
+      }
+      const guard = await this.#idle(target);
       try {
-        const result =
-          id === "local"
-            ? await localRollback(this.#options, { ...run, action })
-            : await this.#remote(job, {
-                ...run,
-                kind,
-                script: rollbackScript(preview),
-                liveOnly: !preview,
-              });
-        const reply = rollbackResult(result, preview);
-        if (reply.preview) this.#previews.set(signal, reply.preview);
-        return { ok: true, ...reply };
+        return { ok: true, ...(await this.#rollback(job, "rollback", guard)) };
       } finally {
-        if (!preview) await this.#refresh(job, true);
+        await this.#refresh(job, true);
       }
     }
     this.#previews.delete(signal);
     return this.#change(job);
   }
 
+  async #rollback(job: Job, action: "rollback" | "rollbackPreview", guard?: () => void) {
+    const { id, signal } = job.target;
+    const preview = action === "rollbackPreview";
+    const result =
+      id === "local"
+        ? await localRollback(this.#options, {
+            action,
+            signal,
+            guard,
+            progress: (step) => this.#progress(job, step),
+          })
+        : await this.#remote(job, {
+            action,
+            kind: job.request.kind,
+            script: rollbackScript(preview),
+            guard,
+            liveOnly: !preview,
+          });
+    return rollbackResult(result, preview);
+  }
+
   async #local(job: Job) {
+    job.wake = undefined;
     this.#progress(job, "install");
     const result = await this.#options.local!.install();
     await this.#refresh(job, false);
@@ -283,7 +346,7 @@ export class Setup {
     const state = connection.state;
     const revision = directory.revision;
     if (state.state !== "connected" || directory.activity !== "idle" || !(await directory.fresh()))
-      throw new SetupError(idleProblem(target));
+      throw new IdleChanged(idleProblem(target));
     const guard = () => {
       signal.throwIfAborted();
       if (
@@ -291,7 +354,7 @@ export class Setup {
         directory.revision !== revision ||
         directory.activity !== "idle"
       )
-        throw new SetupError(idleProblem(target));
+        throw new IdleChanged(idleProblem(target));
     };
     guard();
     return guard;
@@ -312,6 +375,7 @@ export class Setup {
     const info = await this.#probe(job, "person");
     checkChange(info, connection.state, update);
     let install: string | undefined;
+    let installIfStopped: string | undefined;
     if (info.system) {
       const pair = scripts(
         this.#options.release!,
@@ -332,6 +396,7 @@ export class Setup {
         if (code || !output.completeStage)
           throw output.failure(code, "Could not stage the server. Nothing was installed.");
         install = pair.install;
+        installIfStopped = pair.installIfStopped;
       } catch (error) {
         await this.#refresh(job, false);
         throw error;
@@ -342,43 +407,79 @@ export class Setup {
       if (connection.attempting || connection.state !== original || !tooOld(connection.state))
         throw new SetupError("The version problem changed. Check again before updating.");
     };
-    let guard: (() => void) | undefined;
-    if (waitForIdle) {
-      for (;;) {
-        this.#progress(job, "update", true);
-        const why = await wait(job);
-        if (why === "cancel") return { ok: true, message: "Update cancelled." };
-        let immediate = why === "now";
-        const cancel = new Promise<undefined>((resolve) => {
-          job.wake = (request) => {
-            if (request === "cancel") resolve(undefined);
-            else immediate = true;
-          };
-        });
-        try {
-          guard = await Promise.race([this.#idle(target), cancel]);
-          if (!guard) return { ok: true, message: "Update cancelled." };
-          break;
-        } catch (error) {
-          if (signal.aborted || immediate) throw error;
-        } finally {
-          job.wake = undefined;
-        }
-      }
-    } else if (exception) guard = checkVersion;
-    else if (update || original.state === "connected" || connection.state.state === "connected")
-      guard = await this.#idle(target);
-    else
-      guard = () => {
+    if (waitForIdle) return this.#scheduled(job, info, install);
+    if (exception) return this.#install(job, install, checkVersion);
+    if (update || original.state === "connected" || connection.state.state === "connected")
+      return this.#install(job, install, await this.#idle(target));
+    return this.#install(job, installIfStopped, () => {
+      if (
+        connection.state.state === "connected" ||
+        connection.state.state === "incompatible" ||
+        tooOld(connection.state)
+      )
+        throw new SetupError("The server state changed. Check again.");
+    });
+  }
+
+  async #scheduled(job: Job, staged: Report, install?: string): Promise<Reply> {
+    const { target } = job;
+    const { connection, signal } = target;
+    const cancelled = { ok: true as const, message: "Update cancelled." };
+    for (;;) {
+      const wake = wait(job);
+      this.#progress(job, "update", true);
+      if ((await wake) === "cancel") return cancelled;
+      const state = connection.state;
+      const revision = connection.directory.revision;
+      const cancel = new Promise<Reply>((resolve) => {
+        job.wake = (request) => {
+          if (request === "cancel") {
+            job.cancelled = true;
+            resolve(cancelled);
+          }
+        };
+      });
+      const attempt = async () => {
+        if (state.state !== "connected") throw new IdleChanged(idleProblem(target));
+        const latest = await this.#probe(job, "background", true);
+        if (job.cancelled) return cancelled;
+        if (state !== connection.state || revision !== connection.directory.revision)
+          throw new IdleChanged(idleProblem(target));
+        const carried = latest.version!;
         if (
-          connection.state.state === "connected" ||
-          connection.state.state === "incompatible" ||
-          tooOld(connection.state)
+          [state.server.version, latest.current].some((v) => version(v) && compare(v, carried) >= 0)
         )
-          throw new SetupError("The server state changed. Check again.");
+          return {
+            ok: true as const,
+            message: `Update cancelled. The server on ${target.name} is no longer older than ${carried}.`,
+          };
+        checkChange(latest, state, true);
+        if (staged.system && latest.system && cpu(staged.system.arch) !== cpu(latest.system.arch))
+          return fail("The machine changed. Check again before updating.");
+        const guard = await this.#idle(target);
+        if (job.cancelled) return cancelled;
+        return this.#install(job, install, guard);
       };
+      try {
+        return await Promise.race([attempt(), cancel]);
+      } catch (error) {
+        const lost =
+          job.wake && (state !== connection.state || revision !== connection.directory.revision);
+        if (signal.aborted || (!lost && !(error instanceof IdleChanged))) throw error;
+      } finally {
+        job.wake = undefined;
+      }
+    }
+  }
+
+  async #install(job: Job, install: string | undefined, guard: () => void) {
+    const {
+      target: { id, name },
+      request,
+    } = job;
     guard();
     if (id === "local") return this.#local(job);
+    const waitForIdle = request.when === "idle";
     let success = false;
     try {
       const { code, output } = await this.#remote(job, {
@@ -386,20 +487,21 @@ export class Setup {
         kind: waitForIdle ? "background" : "person",
         script: install!,
         guard,
-        liveOnly: waitForIdle || (!exception && update),
+        liveOnly: waitForIdle || (!request.confirmed && request.action === "update"),
       });
       if (code) {
         const reasons: Record<number, string> = {
           1: "Check the service and executable.",
           2: "The installer rejected the command.",
           4: "The bundle or program folder is unusable.",
+          5: `Cannot replace the service on ${name}.`,
           8: `${name} already runs a newer server.`,
         };
         throw output.failure(code, reasons[code] ?? "Installation failed.");
       }
       success = true;
     } finally {
-      await this.#refresh(job, success);
+      if (!job.wake && !job.cancelled) await this.#refresh(job, success);
     }
     return {
       ok: true,

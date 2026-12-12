@@ -19,6 +19,7 @@ function apply(view: View, entities: Entity[]) {
 
 export class Directory {
   #view?: View;
+  #known?: { epoch: string; seq: number };
   #pending?: Promise<RequestOutcome>;
   #changes: DirectoryChanged[] = [];
   #bytes = 0;
@@ -57,6 +58,7 @@ export class Directory {
   }
   reset(connection?: number) {
     this.#connection = connection;
+    this.#known = undefined;
     this.#pending = undefined;
     this.#changes = [];
     this.#view = undefined;
@@ -115,15 +117,43 @@ export class Directory {
       if (reply.outcome === "result" && reply.connection === this.#connection && !this.#overflow) {
         const { epoch, seq, reset, entities } = reply.result as DirectorySubscribeResult;
         if (reset) {
-          if (this.#view && (epoch !== this.#view.epoch || seq < this.#view.seq))
-            this.#publish("unknown");
-          this.#view = { epoch, seq, busy: new Set() };
-          apply(this.#view, entities);
+          const previous = this.#view;
+          if (previous && previous.epoch === epoch) {
+            let through = previous.seq;
+            for (const change of this.#changes) {
+              if (change.epoch !== epoch || change.seq <= through) continue;
+              if (change.previous !== through) this.#publish("unknown");
+              through = change.seq;
+            }
+            if (seq > through) this.#publish("unknown");
+          } else if (previous) this.#publish("unknown");
+          const stale = previous?.epoch === epoch && seq < previous.seq;
+          if (stale) this.#publish("unknown");
+          else {
+            this.#view = { epoch, seq, busy: new Set() };
+            apply(this.#view, entities);
+          }
+          const view = this.#view!;
           const valid = this.#changes.every((change) => this.#apply(change));
           this.#changes = [];
+          if (this.#known?.epoch === epoch && view.seq < this.#known.seq) {
+            this.#lost();
+            return {
+              outcome: "failure" as const,
+              machine: reply.machine,
+              reason: "timeout" as const,
+            };
+          }
           if (valid) {
+            this.#known = { epoch, seq: view.seq };
             this.#tooOld = false;
-            this.#publish(this.#view.busy.size ? "busy" : "idle");
+            this.#publish(view.busy.size ? "busy" : "idle");
+            if (stale)
+              return {
+                outcome: "failure" as const,
+                machine: reply.machine,
+                reason: "timeout" as const,
+              };
             return reply;
           }
         }
@@ -156,6 +186,8 @@ export class Directory {
     return true;
   }
   change(change: DirectoryChanged) {
+    if (!this.#known || (this.#known.epoch === change.epoch && this.#known.seq < change.seq))
+      this.#known = { epoch: change.epoch, seq: change.seq };
     if (this.#pending) {
       if (this.#overflow) return;
       this.#bytes += Buffer.byteLength(JSON.stringify(change));

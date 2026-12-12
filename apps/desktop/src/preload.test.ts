@@ -167,6 +167,10 @@ test("prompt listeners get the current question, and button actions send only th
 
 test("setup keeps the named machine, arguments and a removable progress listener", async () => {
   const setup = exposed.setup!;
+  expect(await setup.jobs!()).toBe("answer");
+  expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(setupChannels.jobs);
+  await setup.resume!("local");
+  expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(setupChannels.action, "resume", "local");
   const id = "0123456789ab";
   for (const action of [
     "probe",

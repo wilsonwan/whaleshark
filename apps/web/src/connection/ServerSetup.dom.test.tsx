@@ -25,6 +25,8 @@ const update = "Update the server to " + carriedServer.version;
 function setupApi() {
   const success = async () => ({ ok: true as const });
   return {
+    jobs: async () => [],
+    resume: vi.fn(success),
     probe: vi.fn(async () => ({ ok: true as const, report: { current: null } })),
     install: vi.fn(success),
     update: vi.fn(success),
@@ -493,7 +495,11 @@ test("the wait stays on the named row and the picker can cancel it", async () =>
   await user.keyboard("{Enter}");
   const menu = within(await screen.findByRole("menu"));
   expect(menu.getByText(/Update waiting for idle/)).toBeTruthy();
-  await user.click(menu.getByRole("menuitem", { name: "Cancel" }));
+  expect(
+    menu.getByRole("menuitem", { name: /Machine: Forge, .*Update waiting for idle/ }),
+  ).toBeTruthy();
+  expect(menu.getByRole("menuitem", { name: "Update now on Forge" })).toBeTruthy();
+  await user.click(menu.getByRole("menuitem", { name: "Cancel update on Forge" }));
   expect(api.cancelUpdate).toHaveBeenCalledExactlyOnceWith(forgeId);
   await act(async () => result.resolve({ ok: true, message: "Update cancelled." }));
   expect(screen.queryByText("Update waiting for idle")).toBeNull();
@@ -596,4 +602,101 @@ test("setup reads checked results and forwards only known progress", async () =>
   source.probe.mockResolvedValueOnce(full);
   expect(await api.probe(forgeId)).toEqual(full);
   expect((await api.rollbackPreview(forgeId)).ok).toBe(false);
+});
+
+test("an unknown install is rechecked on each new connection until the probe succeeds", async () => {
+  let count = 0;
+  const probe = vi.fn<DesktopSetup["probe"]>(async (id) => {
+    if (id !== forgeId) return { ok: true, report: { current: null } };
+    count++;
+    if (count === 2) return { ok: false, message: "Link lost" };
+    return { ok: true, report: count === 1 ? older : { ...older, current: "2.0.1" } };
+  });
+  const updateServer = vi.fn<DesktopSetup["update"]>(async () => ({
+    ok: false,
+    message: "The result is unknown.",
+  }));
+  const { user, machines, fake } = remoteSetup(older, connectedState(2, "1.0.0"), {
+    probe,
+    update: updateServer,
+  });
+  await waitFor(() => expect(fake.waiting()).toContain("directory.subscribe"));
+  await act(async () => fake.subscribed(2, { epoch: "e", seq: 1, reset: true, entities: [] }));
+  const row = within((await settings(user)).getByRole("group", { name: "Forge" }));
+  const now = await openUpdate(user, row);
+  await user.click(now);
+  await row.findByText("The result is unknown.");
+  await user.click(row.getByRole("button", { name: "Dismiss" }));
+  for (const connection of [3, 4]) {
+    const next = sshState(forgeId, connectedState(connection, "2.0.1"));
+    await act(async () => {
+      machines.set([localSummary(), sshSummary(forgeId, "Forge", next, { activity: "idle" })]);
+      fake.setState(next);
+    });
+    expect(probe.mock.calls.filter(([id]) => id === forgeId)).toHaveLength(connection - 1);
+  }
+  expect(row.getByText("Installed server 2.0.1")).toBeTruthy();
+  expect(updateServer).toHaveBeenCalledOnce();
+});
+test("a fresh page finds a waiting update and can cancel it", async () => {
+  const result = deferred<SetupReply>();
+  const jobs = vi.fn(async () => [{ machine: forgeId, step: "update" as const, waiting: true }]);
+  const resume = vi.fn(() => result.promise);
+  const { api, user } = remoteSetup(older, missing, { jobs, resume });
+  await screen.findByText("Update waiting for idle");
+  expect(resume).toHaveBeenCalledExactlyOnceWith(forgeId);
+  expect(api.probe).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(api.cancelUpdate).toHaveBeenCalledExactlyOnceWith(forgeId);
+  await act(async () => result.resolve({ ok: true, message: "Update cancelled.", report: older }));
+  expect(screen.queryByText("Update waiting for idle")).toBeNull();
+  expect(screen.getByText("Update cancelled.")).toBeTruthy();
+});
+test("the local installer carries its checked version back through the desktop bridge", async () => {
+  const report = { current: "2.0.1", previous: "1.0.0", version: "2.0.1" };
+  const install = vi
+    .fn<() => Promise<unknown>>()
+    .mockResolvedValueOnce({ ok: true, report })
+    .mockResolvedValueOnce({ ok: true, report: { current: "bad" } });
+  const server = readDesktop({
+    instance,
+    app,
+    carriedServer,
+    server: { ...fakeServer().server, dropUpload: vi.fn(), install },
+  }).server!;
+  expect(await server.install!()).toEqual({ ok: true, report });
+  expect(await server.install!()).not.toHaveProperty("report");
+});
+test("a revised rollback shows the new restore and waits for another confirmation", async () => {
+  const rollbackPreview = vi.fn<DesktopSetup["rollbackPreview"]>(async () => ({
+    ok: true,
+    preview: { from: "1.0.0", to: "0.9.0", restoresBackupFrom: null },
+  }));
+  const rollback = vi
+    .fn<DesktopSetup["rollback"]>()
+    .mockResolvedValueOnce({
+      ok: true,
+      preview: { from: "2.0.0", to: "1.0.0", restoresBackupFrom: "20260301T000000Z" },
+      message: "Review the new plan.",
+    })
+    .mockResolvedValueOnce({ ok: true, message: "Rolled back.", report: older });
+  const { user, fake } = remoteSetup(older, connectedState(2, "1.0.0"), {
+    rollbackPreview,
+    rollback,
+  });
+  await waitFor(() => expect(fake.waiting()).toContain("directory.subscribe"));
+  await act(async () => fake.subscribed(2, { epoch: "e", seq: 1, reset: true, entities: [] }));
+  const row = within((await settings(user)).getByRole("group", { name: "Forge" }));
+  await user.click(await row.findByRole("button", { name: "Roll back to 0.9.0…" }));
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Roll back the server on Forge" }),
+  );
+  await user.click(dialog.getByRole("button", { name: "Roll back" }));
+  expect(dialog.getByText(/Roll back Forge from 2.0.0 to 1.0.0/)).toBeTruthy();
+  expect(dialog.getByText(/Changes since then/)).toBeTruthy();
+  expect(dialog.getByText("Review the new plan.")).toBeTruthy();
+  expect(rollback).toHaveBeenCalledOnce();
+  await user.click(dialog.getByRole("button", { name: "Roll back" }));
+  expect(rollback).toHaveBeenCalledTimes(2);
+  expect(row.getByText("Rolled back.")).toBeTruthy();
 });

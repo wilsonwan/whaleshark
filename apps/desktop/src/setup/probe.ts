@@ -79,16 +79,24 @@ export function parseProbe({ output, code }: Result): Facts {
   const fields = new Map<string, string>();
   const versions: string[] = [];
   if (output.truncated || !output.text.endsWith("\n")) throw new SetupError(malformed);
-  for (const line of output.stdout.toString().split("\n")) {
+  for (const line of output.stdout.toString().slice(0, -1).split("\n")) {
     const at = line.indexOf("=");
-    if (at < 1) continue;
+    if (at < 1) throw new SetupError(malformed);
     const key = line.slice(0, at),
       value = line.slice(at + 1);
     if (key === "versions") {
-      if (versions.length < 8 && version(value)) versions.push(value);
+      if (versions.length >= 8 || !version(value)) throw new SetupError(malformed);
+      versions.push(value);
       continue;
     }
-    if (fields.has(key) || Buffer.byteLength(value) > 256 || /[\p{Cc}\uFFFD]/u.test(value))
+    if (
+      !["os", "arch", "libc", "systemd", "linger", "fetch", "tools", "free", "current"].includes(
+        key,
+      ) ||
+      fields.has(key) ||
+      Buffer.byteLength(value) > 256 ||
+      /[\p{Cc}\uFFFD]/u.test(value)
+    )
       throw new SetupError(malformed);
     fields.set(key, value);
   }

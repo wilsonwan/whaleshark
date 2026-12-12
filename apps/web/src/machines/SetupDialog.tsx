@@ -13,6 +13,7 @@ interface Props {
   exception: boolean;
   hold?: string;
   preview?: RollbackPreview;
+  review?: string;
   failure?: string;
   busy?: string;
   close: () => void;
@@ -33,6 +34,7 @@ export function SetupDialog({
   exception,
   hold,
   preview,
+  review,
   failure,
   busy,
   close,
@@ -123,6 +125,7 @@ export function SetupDialog({
           <p>Keep the server running after you log out of {name}?</p>
         ) : preview ? (
           <>
+            {review ? <p role="status">{review}</p> : null}
             <p>
               Roll back {name} from {preview.from} to {preview.to}? If the service is installed, the
               server will try to stop and restart it.

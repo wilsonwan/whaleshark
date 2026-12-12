@@ -332,8 +332,16 @@ test.each(["did-navigate", "render-process-gone", "closed"])(
 test("only the main frame can change a machine or receive progress", async () => {
   const { ipc, window, send, own, webContents, install } = setup();
   const invoke = vi.fn(async () => ({ ok: true as const }));
-  const setupPart = { invoke, progress: (_value: import("./setup/actions").Progress) => {} };
+  const setupPart = {
+    jobs: vi.fn(() => []),
+    invoke,
+    progress: (_value: import("./setup/actions").Progress) => {},
+  };
   installSetupBridge(ipc, window, setupPart);
+  expect(send(setupChannels.jobs, { ...own, senderFrame: {} })).toBeUndefined();
+  expect(send(setupChannels.jobs, own, "extra")).toBeUndefined();
+  expect(send(setupChannels.jobs, own)).toEqual([]);
+  expect(setupPart.jobs).toHaveBeenCalledOnce();
   const args = ["update", entry.id, "now", true];
   expect(send(setupChannels.action, { ...own, senderFrame: {} }, ...args)).toBeUndefined();
   expect(await send(setupChannels.action, own, ...args)).toEqual({ ok: true });

@@ -83,7 +83,7 @@ export function ConnectionNotice({ hasData }: { hasData: boolean }) {
         <ServerSetup state={state} />
       ) : null}
       {!machine.local ? <SetupMessage id={state.machine} /> : null}
-      {text && !machine.local && result ? <p>Server setup on this computer</p> : null}
+      {(text || show) && !machine.local && result ? <p>Server setup on this computer</p> : null}
       <SetupMessage>
         {result && !result.ok && !localRetry ? (
           <Retry

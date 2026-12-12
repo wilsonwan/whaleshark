@@ -157,7 +157,6 @@ function collect(
   remote?: Remote,
 ): Promise<Result> {
   const output = new Output(run);
-  run.progress(output.step);
   return new Promise((resolve, reject) => {
     const out = new Preamble(),
       err = new Preamble(),
@@ -209,6 +208,7 @@ function collect(
       throw error;
     }
     trackSetup(child, remote?.socket);
+    run.progress(output.step);
     resume();
     run.signal.addEventListener("abort", abort, { once: true });
     function read(chunk: Buffer, error: boolean) {
@@ -254,7 +254,7 @@ function collect(
         const reason =
           classification === "other"
             ? "The SSH channel closed."
-            : outcome.state === "needs-person"
+            : outcome.state === "needs-person" && outcome.reason !== "host-key-changed"
               ? "SSH needs you to sign in or check the host key."
               : "message" in outcome
                 ? outcome.message

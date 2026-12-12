@@ -164,8 +164,13 @@ export function installPromptsBridge(
 export function installSetupBridge(
   ipc: ServerIpc,
   window: BridgedWindow,
-  setup: Pick<Setup, "invoke" | "progress">,
+  setup: Pick<Setup, "invoke" | "progress" | "jobs">,
 ) {
+  ipc.handle(setupChannels.jobs, (event, ...args) =>
+    !window.isDestroyed() && fromOwnPage(window, event) && args.length === 0
+      ? setup.jobs()
+      : undefined,
+  );
   ipc.handle(setupChannels.action, (event, action, machine, ...args) =>
     !window.isDestroyed() && fromOwnPage(window, event)
       ? setup.invoke(action, machine, ...args)

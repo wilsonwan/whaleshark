@@ -331,7 +331,7 @@ async function remoteSetup() {
   await reply();
   await finish(facts);
   expect((await probe).ok).toBe(true);
-  return { setup, spawned, remote, reply, finish, facts };
+  return { setup, spawned, remote, reply, finish, facts, deps };
 }
 test.each(["idle", "busy", "lost"] as const)(
   "the live setup client stages for the unchosen directory and handles %s",
@@ -372,6 +372,8 @@ test.each(["idle", "busy", "lost"] as const)(
       await advance(59999);
       expect(remote.requests()).toHaveLength(1);
       await advance(1);
+      expect(spawned.at(-1)!.child.written[0]!.toString()).toContain("current=none");
+      await finish(facts);
       expect(remote.requests()).toHaveLength(2);
       await reply();
       const install = spawned.at(-1)!;
@@ -408,6 +410,7 @@ test("a rollback rechecks the target, reports an interrupted change and probes w
   expect((await preview).ok).toBe(true);
   const rollback = setup.invoke("rollback", entry.id);
   await advance();
+  await finish(JSON.stringify({ from: "1.0.0", to: "0.9.0", restoresBackupFrom: null }));
   expect(remote.requests()).toHaveLength(2);
   await reply();
   expect(spawned.at(-1)!.child.written[0]!.toString()).toContain("rollback --json");
@@ -423,4 +426,201 @@ test("a rollback rechecks the target, reports an interrupted change and probes w
     spawned.filter((c) => c.child.written[0]?.toString().includes("rollback --json")),
   ).toHaveLength(1);
   spawned[0]!.child.end(0);
+});
+
+test.each(["held gap", "jump", "brief work"])(
+  "a fresh snapshot covering a %s restarts the interval",
+  async (kind) => {
+    await f.watch();
+    const update = f.update("idle");
+    await advance(60000);
+    if (kind === "brief work") f.changed(1, "working");
+    if (kind !== "jump") f.changed(2, "done");
+    await f.reply(3);
+    expect(f.install).not.toHaveBeenCalled();
+    await advance(59999);
+    expect(f.requests()).toHaveLength(2);
+    await advance(1);
+    expect(f.requests()).toHaveLength(3);
+    await f.reply(3);
+    expect((await update).ok).toBe(true);
+  },
+);
+test("a stale page reply cannot clear known work", async () => {
+  await f.watch();
+  f.changed(1, "working");
+  const page = f.registry.server.request("directory.subscribe", {}, undefined, "local");
+  await f.reply(1);
+  expect(f.local.directory.activity).toBe("busy");
+  expect((await page).outcome).not.toBe("result");
+  expect((await f.update("now")).ok).toBe(false);
+  expect(f.install).not.toHaveBeenCalled();
+});
+test.each(["2.0.0", "3.0.0"])(
+  "a wait ends without installing after reconnect to %s",
+  async (version) => {
+    await f.watch();
+    const update = f.update("idle");
+    await advance(1000);
+    f.socket().end();
+    await advance(10000);
+    f.socket().hello(undefined, version);
+    await advance();
+    await f.reply();
+    await advance(60000);
+    if (f.requests().length > 1) await f.reply();
+    expect(f.install).not.toHaveBeenCalled();
+    expect((await update).message).toContain("no longer older");
+  },
+);
+test.each(["cancel", "working", "brief work"])(
+  "%s at the SSH gate before scheduled install",
+  async (kind) => {
+    const { setup, spawned, remote, reply, finish, facts, deps } = await remoteSetup();
+    const progress = vi.fn();
+    setup.progress = progress;
+    const update = setup.invoke("update", entry.id, "idle");
+    await advance();
+    await finish(facts);
+    await finish("STAGED /temporary\n");
+    await advance(60000);
+    expect(spawned.at(-1)!.child.written[0]!.toString()).toContain("current=none");
+    await finish(facts);
+    let release!: () => void;
+    const gate = new Promise<{ ok: true }>((resolve) => {
+      release = () => resolve({ ok: true });
+    });
+    const openssh = vi.fn(() => gate);
+    deps.openssh = openssh;
+    const count = spawned.length;
+    await reply();
+    expect(progress.mock.lastCall?.[0].waiting).toBe(true);
+    if (kind === "cancel") {
+      expect(await setup.invoke("cancelUpdate", entry.id)).toEqual({ ok: true });
+    } else {
+      const change = (seq: number, state: string) =>
+        remote.send({
+          type: "event",
+          name: "directory.changed",
+          data: {
+            epoch: "e",
+            previous: seq - 1,
+            seq,
+            entities: [
+              {
+                kind: "session",
+                id: "s",
+                seq,
+                data: {
+                  agent: "fake",
+                  project: "p",
+                  title: "s",
+                  state,
+                  created: 1,
+                  lastActivity: 1,
+                },
+              },
+            ],
+          },
+        });
+      change(2, "working");
+      if (kind === "brief work") change(3, "done");
+    }
+    expect(openssh).toHaveBeenCalledOnce();
+    release();
+    await advance();
+    expect(spawned).toHaveLength(count);
+    if (kind !== "cancel") {
+      expect(progress.mock.lastCall?.[0].waiting).toBe(true);
+      expect(await setup.invoke("cancelUpdate", entry.id)).toEqual({ ok: true });
+    }
+    expect(await update).toMatchObject({ message: "Update cancelled." });
+    spawned[0]!.child.end(0);
+  },
+);
+test.each(["reconnect", "installed", "backup"])(
+  "a new rollback plan after %s needs a new confirmation",
+  async (kind) => {
+    const { setup, spawned, remote, finish } = await remoteSetup();
+    const preview = setup.invoke("rollbackPreview", entry.id);
+    await advance();
+    const first = { from: "1.0.0", to: "0.9.0", restoresBackupFrom: null };
+    await finish(JSON.stringify(first));
+    expect((await preview).ok).toBe(true);
+    if (kind === "reconnect") {
+      remote.end();
+      await advance(10000);
+      const next = f.remote.at(-1)!;
+      next.hello(undefined, "1.0.0");
+      await advance();
+      next.send({
+        type: "reply",
+        id: next.requests()[0]!.id,
+        result: { epoch: "next", seq: 1, reset: true, entities: [] },
+      });
+      await advance();
+    }
+    const run = setup.invoke("rollback", entry.id);
+    await advance();
+    const last = spawned.at(-1)!.child;
+    expect(last.exitCode).toBeNull();
+    expect(last.written[0]!.toString()).toContain("rollback --dry-run --json");
+    const changed =
+      kind === "reconnect"
+        ? first
+        : {
+            ...first,
+            ...(kind === "installed" ? { from: "2.0.0", to: "1.0.0" } : {}),
+            restoresBackupFrom: "20260301T000000Z",
+          };
+    await finish(JSON.stringify(changed));
+    expect(await run).toMatchObject({ preview: changed });
+    expect(spawned.some((c) => c.child.written[0]?.toString().includes("rollback --json"))).toBe(
+      false,
+    );
+    spawned[0]!.child.end(0);
+  },
+);
+test("a new page joins and cancels the original job", async () => {
+  await f.watch();
+  const original = f.update("idle");
+  await advance();
+  expect(f.setup.jobs()).toEqual([{ machine: "local", step: "update", waiting: true }]);
+  const resumed = f.setup.invoke("resume", "local");
+  await f.setup.invoke("cancelUpdate", "local");
+  expect(await resumed).toEqual(await original);
+  expect(f.setup.jobs()).toEqual([]);
+  expect(f.install).not.toHaveBeenCalled();
+});
+test("a staged update also reads the installed version on the live link before launch", async () => {
+  const { setup, spawned, finish, facts } = await remoteSetup();
+  const task = setup.invoke("update", entry.id, "idle");
+  await advance();
+  await finish(facts);
+  await finish("STAGED /temporary\n");
+  await advance(60000);
+  expect(spawned.at(-1)!.args).toContain("BatchMode=yes");
+  expect(spawned.at(-1)!.args).toContain("ControlMaster=no");
+  await finish(facts.replace("1.0.0", "2.0.0+other"));
+  expect(await task).toMatchObject({
+    ok: true,
+    message: expect.stringContaining("no longer older"),
+    report: { current: "2.0.0+other" },
+  });
+  expect(spawned.some((c) => c.child.written[0]?.toString().includes("STEP install"))).toBe(false);
+  spawned[0]!.child.end(0);
+});
+test("repeated snapshots behind the last observed change cannot authorize an update", async () => {
+  await f.watch();
+  f.changed(1, "working");
+  f.changed(3, "done");
+  for (const seq of [1, 2, 3]) {
+    await advance(5000);
+    await f.reply(seq);
+    expect(f.local.directory.activity).toBe("unknown");
+    expect((await f.update("now")).ok).toBe(false);
+  }
+  await advance(5000);
+  await f.reply(4);
+  expect(f.local.directory.activity).toBe("idle");
 });

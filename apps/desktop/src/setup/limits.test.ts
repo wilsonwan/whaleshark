@@ -70,16 +70,17 @@ test.each([
 });
 test("the limits are in bytes; an incomplete current is not an answer", () => {
   const padded = probe + "\n".repeat(65536 - Buffer.byteLength(probe));
-  expect(read(padded).current).toBe("1.2.3");
+  expect(result("probe", padded).output.truncated).toBe(false);
+  expect(result("probe", padded + "\n").output.truncated).toBe(true);
   expect(() => read(padded + "\n")).toThrow();
   expect(() => read(probe.trim())).toThrow();
   const full = probe.replace("Linux", "é".repeat(128));
   expect(read(full).os).toHaveLength(128);
   expect(() => read(full.replace("é", "éa"))).toThrow();
   const longest = "1.0.0+" + "a".repeat(58);
-  const facts = read(
-    probe + `versions=${longest}x\nversions=${longest}\n` + "versions=1.0.0\n".repeat(10),
-  );
+  const facts = read(probe + `versions=${longest}\n` + "versions=1.0.0\n".repeat(7));
+  expect(() => read(probe + `versions=${longest}x\n`)).toThrow();
+  expect(() => read(probe + "versions=1.0.0\n".repeat(9))).toThrow();
   expect(facts.versions).toHaveLength(8);
   expect(facts.versions[0]).toBe(longest);
 });
@@ -345,4 +346,25 @@ test("held directory bytes include the full change, with a new read on overflow"
     await vi.advanceTimersByTimeAsync(5000);
     expect(read).toHaveBeenCalledTimes(limit === bytes ? 1 : 2);
   }
+});
+test.each(["sparc", "other=stuff", "=extra", ""])(
+  "only machine records are accepted, reject %j",
+  (extra) => {
+    expect(() => read(probe.replace("x86_64", "x86_64\n" + extra))).toThrow("Could not read");
+  },
+);
+test("the staged path is the last complete record", () => {
+  expect(result("stage", "STAGED /stage\npartial").output.completeStage).toBe(false);
+});
+test("diagnostics identify bidirectional and zero-width text", () => {
+  const out = result("install", "", 1, "a\u202eb\u200bc").output;
+  expect(out.failure(1, "failed").message).toContain("a[U+202E]b[U+200B]c");
+});
+test("a changed host key keeps its explanation", async () => {
+  const { child, answer } = await command("probe");
+  child!.err("REMOTE HOST IDENTIFICATION HAS CHANGED\n");
+  child!.end(255);
+  expect(await answer).toMatchObject({
+    message: expect.stringContaining("host key of build.example.test has changed"),
+  });
 });
