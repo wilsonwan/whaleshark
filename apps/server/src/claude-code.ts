@@ -672,10 +672,7 @@ class ClaudeCodeSession implements AdapterSession {
     this.#report({ type: "message-taken", key });
   }
 
-  /**
-   * Claude Code 2.1.345 reports that a steered `/compact` is compacting before the `init` that lists
-   * its UUID.
-   */
+  /** Claude Code 2.1.345 reports a `/compact` as compacting before the `init` that lists its UUID. */
   #compactionStarting(): void {
     if (this.#turnEndHeldForSteer === undefined) return;
     const steer = this.#steers.takeFirstWrittenIfCompact();
