@@ -41,7 +41,7 @@ export const approvalCommand = "pnpm install";
 
 const sessionStates = ["Idle", "Working", "Done", "Stopped", "Error"] as const;
 const sessionRowLabel = new RegExp(
-  `^(.+), ${smokeSessionName}, ${smokeAgentName}, (${sessionStates.join("|")})(, unread)?(, pinned)?$`,
+  `^(.+), ${smokeSessionName}, ${smokeAgentName}, (${sessionStates.join("|")})(?:, working in the background: pnpm build in the background)?(, unread)?(, pinned)?$`,
 );
 
 /** The canvas colour the app must show in each system scheme. */
@@ -731,7 +731,7 @@ async function pickSuggestion(
   await picked;
 }
 
-async function sha256(file: File) {
+async function sha256(file: Blob) {
   const bytes = await file.arrayBuffer();
   const hash = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -801,6 +801,83 @@ async function checkComposerInputs() {
   );
   pressEnter(field, false);
   await received;
+}
+
+export function buildNoticeShown(root: ParentNode) {
+  return conversationParts(root, '[role="note"][aria-label="Session notice"]').some(
+    (note) =>
+      note.textContent === "The build passed." &&
+      note.querySelector("strong")?.textContent === "build",
+  );
+}
+
+export function secretProvided(root: ParentNode, hash: string) {
+  const line = conversationParts(root, 'article[aria-label="Secret requested"] [data-end]').at(-1);
+  const reply = conversationParts(root, 'article[aria-label="Fake agent"] [data-body]').at(-1);
+  return (
+    line?.textContent === "Provided" &&
+    !!reply &&
+    follows(reply, line) &&
+    reply.textContent?.includes(hash) === true
+  );
+}
+
+async function checkAgentTools() {
+  await sendFromComposer("tools-message");
+  await until(
+    () => buildNoticeShown(document) && smokeSessionState(document) === "Done",
+    "the build notice with build in bold",
+    turnTimeoutMs,
+  );
+
+  await sendFromComposer("tools-secret");
+  const field = () =>
+    document.querySelector<HTMLInputElement>(
+      'section[aria-labelledby] input[type="password"][aria-label="Package registry token"]',
+    );
+  await until(
+    () => panelTitle(document) === "Secret requested" && field() !== null,
+    "the secret request",
+    turnTimeoutMs,
+  );
+  const value = crypto.randomUUID();
+  const hash = await sha256(new Blob([value]));
+  typeInto(field()!, value);
+  await until(
+    () => panelButton(document, "Provide")?.getAttribute("aria-disabled") === null,
+    "Provide to be enabled",
+  );
+  await answerInPanel("Secret requested", "Provide");
+  await until(
+    () => smokeSessionState(document) === "Done" && secretProvided(document, hash),
+    "Provided and the hash in the last reply",
+    turnTimeoutMs,
+  );
+
+  await sendFromComposer("tools-hold");
+  const marked = () =>
+    smokeSessionRow(document)?.textContent?.includes(
+      "In the background: pnpm build in the background",
+    );
+  await until(
+    () =>
+      smokeSessionState(document) === "Working" &&
+      marked() === true &&
+      agentReplyShown(document, "keep_working gave"),
+    "the background mark and the hold reply",
+    turnTimeoutMs,
+  );
+  const composer = messageField(document)!;
+  typeInto(composer, "tools-release");
+  pressEnter(composer, true);
+  await until(
+    () =>
+      smokeSessionState(document) === "Done" &&
+      marked() === false &&
+      userMessageCount(document, "tools-release") === 1,
+    "the background mark to go",
+    turnTimeoutMs,
+  );
 }
 
 async function checkSteering() {
@@ -1032,6 +1109,7 @@ export async function checkSession() {
   );
   await checkQueue();
   await checkCompaction();
+  await checkAgentTools();
 }
 
 export async function checkShell(channel: SmokeChannel, packaged = false) {

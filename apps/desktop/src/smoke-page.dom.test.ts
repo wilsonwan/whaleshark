@@ -47,6 +47,8 @@ import {
   waitingLineShown,
   rowButton,
   userMessageCount,
+  buildNoticeShown,
+  secretProvided,
   agentReplyShown,
   modelReply,
   contextMeter,
@@ -176,6 +178,33 @@ const defaultTurn = [
   article("Edited 2 files", "a.ts b.ts"),
   article("Fake agent", "Done."),
 ];
+
+test("the smoke check requires the named note with the right emphasis", () => {
+  const note = (body: string) =>
+    page(conversation('<div role="note" aria-label="Session notice">' + body + "</div>"));
+  expect(buildNoticeShown(note("The <strong>build</strong> passed."))).toBe(true);
+  expect(buildNoticeShown(note("The build <strong>passed</strong>."))).toBe(false);
+  expect(
+    buildNoticeShown(
+      page(conversation(article("Fake agent", "The <strong>build</strong> passed."))),
+    ),
+  ).toBe(false);
+});
+
+test("the smoke check needs Provided before the hash in the last reply", () => {
+  const line = article("Secret requested", "<span data-end>Provided</span>");
+  const reply = article("Fake agent", "<div data-body>SHA-256 of the secret: abc</div>");
+  const later = article("Fake agent", "<div data-body>Other</div>");
+  const check = (body: string) => secretProvided(page(conversation(body)), "abc");
+  expect(check(line + reply)).toBe(true);
+  expect(check(reply + line)).toBe(false);
+  expect(check(line + reply + later)).toBe(false);
+  expect(check(line.replace("Provided", "Declined") + reply)).toBe(false);
+  const held = smokeLabel(
+    "Working, working in the background: pnpm build in the background, pinned",
+  );
+  expect(smokeSessionState(page(sidebar(sessionsList(held))))).toBe("Working");
+});
 
 test("the smoke check says what a finished default turn still lacks", () => {
   expect(defaultTurnMissing(page(conversation(defaultTurn.join(""))))).toBeNull();
