@@ -263,6 +263,15 @@ describe("gitEnvironment", () => {
     expect(base).toEqual(copy);
   });
 
+  test("local comparisons disable lazy fetch and transports only for their own command", async () => {
+    fakeGit("env");
+    const local = parseEnvironment((await call(["log"], { localOnly: true })).stdout.toString());
+    expect(local).toMatchObject({ GIT_ALLOW_PROTOCOL: "", GIT_NO_LAZY_FETCH: "1" });
+    const other = parseEnvironment((await call(["fetch"])).stdout.toString());
+    expect(other).not.toHaveProperty("GIT_ALLOW_PROTOCOL");
+    expect(other).not.toHaveProperty("GIT_NO_LAZY_FETCH");
+  });
+
   test("the environment Git runs in is built on every call from the environment read", async () => {
     fakeGit(`env`);
     environment = { ...environment, ...configuration, ...leftOver, ...prompting };

@@ -47,29 +47,41 @@ class SessionActions(
 
     suspend fun open(session: String) = withContext(dispatcher) { timelines.open(session) }
 
-    suspend fun agents() = withContext(dispatcher) { client.call(listAgents()) }
+    suspend fun agents(connection: Connected? = null) =
+        withContext(dispatcher) { client.call(listAgents(), writeOn = connection) }
 
     suspend fun start(
         project: String,
         agent: String,
         text: String,
         mode: PermissionMode? = null,
+        connection: Connected? = client.online,
+        onCreated: (String) -> Unit = {},
+        eligible: () -> Boolean = { true },
     ): StartResult =
         withContext(dispatcher) {
             if (!validMessage(text)) return@withContext StartResult.Refused(invalidText)
             if (!starting.compareAndSet(false, true))
                 return@withContext StartResult.Refused(Failure("A session is already starting."))
             try {
-                val connection = client.online
-                when (val result = client.call(startSession(project, agent, mode))) {
+                if (connection == null || connection !== client.online)
+                    return@withContext StartResult.Refused(client.disconnected())
+                if (!eligible())
+                    return@withContext StartResult.Refused(
+                        Failure("Check the session choices and try again.")
+                    )
+                when (
+                    val result =
+                        client.call(startSession(project, agent, mode), writeOn = connection)
+                ) {
                     is Failure ->
                         if (result.replyLost) StartResult.Uncertain(result)
                         else StartResult.Refused(result)
                     is Success -> {
                         val id = result.value.id
+                        onCreated(id)
                         val sent =
-                            if (connection != null && connection === client.online)
-                                Writes(connection).send(id, text)
+                            if (connection === client.online) Writes(connection).send(id, text)
                             else client.disconnected()
                         StartResult.Started(id, sent as? Failure)
                     }

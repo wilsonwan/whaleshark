@@ -142,6 +142,7 @@ export interface GitCommand {
    * Git finish and keep only the first `maxStdout` bytes.
    */
   overflow: "cut" | "fail" | "drop";
+  localOnly?: boolean;
   /** Standard input. Without it, standard input is empty and closed at once. */
   input?: Uint8Array;
   /**
@@ -375,7 +376,11 @@ function runGit(
   return new Promise<GitOutput>((resolve, reject) => {
     const child = spawn("git", [...gitOptions, ...command.args], {
       cwd: command.cwd,
-      env: command.clone ? { ...env, GIT_ALLOW_PROTOCOL: "https:ssh" } : env,
+      env: command.localOnly
+        ? { ...env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" }
+        : command.clone
+          ? { ...env, GIT_ALLOW_PROTOCOL: "https:ssh" }
+          : env,
       detached: true,
       shell: false,
       stdio: ["pipe", "pipe", "pipe"],

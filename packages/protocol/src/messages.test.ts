@@ -107,6 +107,7 @@ describe("examples", () => {
       "forge_signed_out",
       "forge_busy",
       "forge_failed",
+      "generation_busy",
       "same_branch",
       "not_on_forge",
       "git_unavailable",

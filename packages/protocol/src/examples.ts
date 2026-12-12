@@ -3020,6 +3020,16 @@ const pullRefresh = {
   params: [{ session: sessionId, force: true }],
   result: [{ ...pullReading, pullRequest: { ...linkedPull, linkedBy: "branch", url: null } }],
 };
+const pullGenerate = {
+  params: [
+    { session: sessionId, base: "main", includeChanges: true },
+    { session: sessionId, includeChanges: false },
+  ],
+  result: [
+    { title: "Fix login", body: "Keep the cookie.", base: "main", generated: true, cut: false },
+    { title: "Update login", body: "", base: "main", generated: false, cut: true },
+  ],
+};
 const pullPublish = {
   params: [
     {
@@ -3152,6 +3162,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("attachments.upload", 790, attachmentsUpload.params),
     ...requests("pullRequests.get", 1810, pullGet.params),
     ...requests("pullRequests.refresh", 1820, pullRefresh.params),
+    ...requests("pullRequests.generate", 1840, pullGenerate.params),
     ...requests("pullRequests.publish", 1830, pullPublish.params),
     ...requests("forge.account", 1700, forgeAccount.params),
     ...requests("pages.list", 1200, pagesList.params),
@@ -3236,6 +3247,12 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(790, attachmentsUpload.result),
     ...replies(1810, pullGet.result),
     ...replies(1820, pullRefresh.result),
+    ...replies(1840, pullGenerate.result),
+    refusal(
+      1842,
+      "generation_busy",
+      "A title and description are already being written for this session.",
+    ),
     ...replies(1830, pullPublish.result),
     refusal(
       1831,
@@ -4070,6 +4087,7 @@ export const methodExamples: Record<
   "git.push": gitPush,
   "pullRequests.get": pullGet,
   "pullRequests.refresh": pullRefresh,
+  "pullRequests.generate": pullGenerate,
   "pullRequests.publish": pullPublish,
   "forge.account": forgeAccount,
   "files.list": filesList,
