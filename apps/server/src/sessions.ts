@@ -99,6 +99,9 @@ export const maxSessions = 2000;
 /** The most archived sessions held in memory that no timeline subscriber follows. */
 export const maxHeldArchived = 100;
 
+const maxPageCallsPerMinute = 10;
+const pageCallWindowMs = 60_000;
+
 /** The longest the server waits between two checks of the snoozed sessions. */
 export const wakeCheckMs = 60_000;
 
@@ -290,6 +293,7 @@ interface Live {
   unwrittenContext?: { figure: SessionContext; timer: unknown };
   hold?: SessionHold & { timer: unknown; adapterGeneration: number };
   secrets: GivenSecrets;
+  pageCalls: Map<unknown, number>;
 }
 
 /**
@@ -964,7 +968,7 @@ export class Sessions implements ToolSessions {
       if (live.turn?.stop) this.#clock.clearTimeout(live.turn.stop.timer);
       this.#guard(() => live.timeline.flushAll());
       this.#guard(() => this.#writeContext(live));
-      live.timeline.dispose();
+      this.#dispose(live);
       this.#cancelIdle(live);
       this.#endDrops(live);
       if (live.hold) this.#clock.clearTimeout(live.hold.timer);
@@ -1006,6 +1010,7 @@ export class Sessions implements ToolSessions {
       closeAfterTurn: false,
       queue: [],
       secrets,
+      pageCalls: new Map(),
     };
   }
 
@@ -1029,6 +1034,12 @@ export class Sessions implements ToolSessions {
     return live;
   }
 
+  #dispose(live: Live): void {
+    live.timeline.dispose();
+    for (const timer of live.pageCalls.keys()) this.#clock.clearTimeout(timer);
+    live.pageCalls.clear();
+  }
+
   #holdArchived(live: Live): void {
     const { id } = live.record;
     this.#heldArchived.delete(id);
@@ -1036,7 +1047,7 @@ export class Sessions implements ToolSessions {
     for (const [other, held] of this.#heldArchived) {
       if (this.#heldArchived.size <= maxHeldArchived) return;
       if (held === live || held.feed.subscribers > 0) continue;
-      held.timeline.dispose();
+      this.#dispose(held);
       this.#heldArchived.delete(other);
     }
   }
@@ -2236,7 +2247,18 @@ export class Sessions implements ToolSessions {
   }
 
   showPage(session: string, input: PageInput, signal: AbortSignal): Promise<ToolOutcome> {
-    return this.pages.show(session, input, this.#get(session).secrets, signal);
+    const { pageCalls, secrets } = this.#get(session);
+    const now = this.#clock.now();
+    for (const [timer, expires] of pageCalls) {
+      if (expires > now) continue;
+      this.#clock.clearTimeout(timer);
+      pageCalls.delete(timer);
+    }
+    if (pageCalls.size >= maxPageCallsPerMinute)
+      return Promise.resolve({ error: "rate_limited: At most 10 pages a minute." });
+    const timer = this.#clock.setTimeout(() => pageCalls.delete(timer), pageCallWindowMs);
+    pageCalls.set(timer, now + pageCallWindowMs);
+    return this.pages.show(session, input, secrets, signal);
   }
 
   /** Ordered after every version still waiting in a running turn. */

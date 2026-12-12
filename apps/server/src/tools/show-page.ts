@@ -4,7 +4,6 @@ import { defineTool, type ToolEntry } from "./catalogue.ts";
 
 const maxInlineBytes = 192 * 1024;
 const maxPathBytes = 4096;
-const maxCallsPerMinute = 10;
 
 function byteString(max: number) {
   return z
@@ -19,7 +18,7 @@ const pageInput = z
     title: pageTitleSchema,
     html: byteString(maxInlineBytes).optional(),
     path: byteString(maxPathBytes)
-      .refine((path) => !/[\p{Cc}\p{Cs}]/u.test(path))
+      .refine((path) => !path.includes("\0") && !/\p{Cs}/u.test(path))
       .optional(),
     replace: pageIdSchema.optional(),
   })
@@ -28,7 +27,6 @@ const pageInput = z
 export type PageInput = z.output<typeof pageInput>;
 
 export function showPage(): ToolEntry {
-  const calls = new Map<string, number[]>();
   return defineTool({
     name: "show_page",
     title: "Show a page",
@@ -41,13 +39,6 @@ export function showPage(): ToolEntry {
     input: pageInput,
     invalidInput:
       "invalid_params: Give a one-line title of 1 to 120 characters and exactly one of html (1 to 196608 bytes) or path (1 to 4096 bytes). Use a page id for replace.",
-    run: ({ session, input, sessions, signal, now }) => {
-      const at = now();
-      const recent = (calls.get(session) ?? []).filter((time) => time > at - 60_000);
-      if (recent.length >= maxCallsPerMinute)
-        return { error: "rate_limited: At most 10 pages a minute." };
-      calls.set(session, [...recent, at]);
-      return sessions.showPage(session, input, signal);
-    },
+    run: ({ session, input, sessions, signal }) => sessions.showPage(session, input, signal),
   });
 }

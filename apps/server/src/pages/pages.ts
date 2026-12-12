@@ -9,8 +9,7 @@ import {
   type Result,
 } from "@whaleshark/protocol";
 import type { Files } from "../files-methods.ts";
-import type { GivenSecrets } from "../given-secrets.ts";
-import { cutString } from "../item-size.ts";
+import { secretMark, type GivenSecrets } from "../given-secrets.ts";
 import { MethodError } from "../method-error.ts";
 import type { SessionStore } from "../session-store.ts";
 import { pruneHourly } from "../stored-files.ts";
@@ -56,6 +55,17 @@ function stored(row: Record<string, unknown>): StoredPage {
 
 function facts({ id, title, size, createdAt, updatedAt, removed }: Page): Page {
   return { id, title, size, createdAt, updatedAt, removed };
+}
+
+function pageTitle(title: string, secrets: GivenSecrets): string {
+  let clean = secrets.scrub(title);
+  while (clean !== title) {
+    title = clean;
+    clean = secrets.scrub(title);
+  }
+  const prefix = Array.from(clean).slice(0, maxPageTitleLength).join("");
+  const mark = clean.lastIndexOf(secretMark, prefix.length - 1);
+  return mark >= 0 && mark + secretMark.length > prefix.length ? prefix.slice(0, mark) : prefix;
 }
 
 function missing(): MethodError {
@@ -113,7 +123,7 @@ export class Pages {
     try {
       const html = input.html ?? (await this.#options.readPage(session, input.path!, signal));
       signal.throwIfAborted();
-      const title = cutString(secrets.scrub(input.title), maxPageTitleLength);
+      const title = pageTitle(input.title, secrets);
       const checked = pageHtmlSchema.safeParse(secrets.scrub(html));
       if (!checked.success) return { error: `invalid_params: ${checked.error.issues[0]!.message}` };
       return this.#save(session, input.replace, title, Buffer.from(checked.data));

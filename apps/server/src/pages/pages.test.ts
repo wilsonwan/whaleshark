@@ -19,10 +19,11 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vite-plus/test";
+import { maxHeldArchived } from "../sessions.ts";
 import { testPages } from "../test-sessions.ts";
 import { catalogueOf } from "../tools/find-tools.ts";
 import { firstTools } from "../tools/first-tools.ts";
-import { setup, tick } from "../tools/test-secrets.ts";
+import { projectId, setup, tick } from "../tools/test-secrets.ts";
 import { agentClosedText, stoppingText } from "../tools/calls.ts";
 import type { PageStorage } from "./pages.ts";
 
@@ -164,6 +165,37 @@ test("the eleventh call in a rolling minute is refused per session, including re
   await h.add();
   expect(await h.show(input)).toEqual(refused);
   expect(h.list()).toHaveLength(2);
+});
+
+test("page calls expire without another call and release their timers with the session", async () => {
+  const h = await open();
+  const before = h.clock.pending;
+  const clear = vi.spyOn(h.clock, "clearTimeout");
+  await h.add();
+  expect(h.clock.pending).toBe(before + 1);
+  h.clock.advance(60_000);
+  expect(h.clock.pending).toBe(before);
+  for (let i = 0; i < 10; i++) await h.add();
+  expect(clear).not.toHaveBeenCalled();
+  h.clock.jump(60_000);
+  await h.add();
+  expect(h.clock.pending).toBe(before + 1);
+  await h.sessions.close();
+  expect(h.clock.pending).toBe(0);
+});
+
+test("evicting an archived session releases its page timers", async () => {
+  const h = await open();
+  const before = h.clock.pending;
+  for (let i = 0; i <= maxHeldArchived; i++) {
+    const { id } = h.sessions.start({ project: projectId, agent: "test" }).session;
+    if (i === 0) {
+      await h.sessions.showPage(id, input, new AbortController().signal);
+      expect(h.clock.pending).toBe(before + 1);
+    }
+    await h.sessions.archive({ session: id, archived: true });
+  }
+  expect(h.clock.pending).toBe(before);
 });
 
 test("concurrent shows stop at 50, with room to replace the first in place", async () => {
@@ -392,19 +424,33 @@ test("missing, oversized, corrupt and linked files give a plain error without re
 });
 
 test("a later secret leaves earlier pages alone and an expansion over 4 MiB writes nothing", async () => {
-  const h = await open({ readPage: async () => "x".repeat(4194303) + "!" });
-  const { page } = await h.add({ title: "one!", html: "!" });
+  const value = "abcd";
+  const h = await open({ readPage: async () => "x".repeat(4194300) + value });
+  const { page } = await h.add({ title: "one" + value, html: value });
   const asking = await h.ask(h.session);
-  h.answer(h.session, h.openRequest(h.session), { kind: "secret", value: "!" });
+  h.answer(h.session, h.openRequest(h.session), { kind: "secret", value });
   await asking.result;
   expect(await h.show({ title: "large", path: "large.html" })).toEqual({
     error: "invalid_params: A page is at most 4 MiB.",
   });
   expect(h.files()).toHaveLength(1);
-  expect(h.read(page)).toMatchObject({ page: { title: "one!" }, html: "!" });
-  const expanded = await h.add({ title: "!".repeat(120), html: "!" });
-  expect(expanded.title).toBe("[secret]".repeat(14) + "[secret…");
+  expect(h.read(page)).toMatchObject({ page: { title: "one" + value }, html: value });
+  const expanded = await h.add({ title: value.repeat(30), html: value });
+  expect(expanded.title).toBe("[secret]".repeat(15));
   expect(h.read(expanded.page)).toMatchObject({ page: { size: 8 }, html: "[secret]" });
+});
+
+test("a title ends before a partial mark and stays unchanged on a second scrub", async () => {
+  const h = await open();
+  for (const value of ["aaaa", "xxxx["]) {
+    const asking = await h.ask(h.session);
+    h.answer(h.session, h.openRequest(h.session), { kind: "secret", value });
+    await asking.result;
+  }
+  const prefix = "🐋".repeat(113);
+  expect((await h.add({ ...input, title: prefix + "aaaa" })).title).toBe(prefix);
+  expect((await h.add({ ...input, title: "xxxxaaaa" })).title).toBe("[secret]");
+  expect(h.pageItems()).toMatchObject([{ title: prefix }, { title: "[secret]" }]);
 });
 
 test.each(["stop", "archive", "delete"])(
@@ -482,10 +528,11 @@ test("the adapter cannot report its own page item or change the server's page id
     key: "page",
     content: { kind: "page", page: "fake", title: "Fake", size: 1, removed: false },
   });
-  const asking = await h.ask(h.session);
-  h.answer(h.session, h.openRequest(h.session), { kind: "secret", value: "-" });
-  await asking.result;
   const { page } = await h.add();
+  const asking = await h.ask(h.session);
+  h.answer(h.session, h.openRequest(h.session), { kind: "secret", value: page });
+  await asking.result;
+  await h.add({ ...input, replace: page });
   expect(h.pageItems()).toMatchObject([{ page }]);
 });
 

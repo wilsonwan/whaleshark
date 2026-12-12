@@ -220,10 +220,10 @@ export class Attachments implements SessionAttachments {
     try {
       this.#makeRoom(params.size);
       this.#prepareFolder();
-      upload.fd = createPartial(upload.partial);
+      upload.fd = this.#createPartial(upload.partial);
     } catch (error) {
       transfers.close(params.transfer);
-      throw error instanceof MethodError ? error : this.#writeError(error);
+      throw error;
     }
     this.#uploads.add(upload);
     this.#perConnection.set(transfers, (this.#perConnection.get(transfers) ?? 0) + 1);
@@ -438,6 +438,14 @@ export class Attachments implements SessionAttachments {
       return lstatSync(join(this.#folder, attachment.id, attachment.file)).isFile();
     } catch {
       return false;
+    }
+  }
+
+  #createPartial(path: string): number {
+    try {
+      return createPartial(path);
+    } catch (error) {
+      throw this.#writeError(error);
     }
   }
 
