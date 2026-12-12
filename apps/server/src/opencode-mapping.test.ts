@@ -602,3 +602,306 @@ test.each(["live", "rebuilt"])("a denial matches only its own failed tool in %s 
     expect(events.at(-1)).toMatchObject({ content: { status } });
   }
 });
+
+const tokens = { input: 4, output: 3, reasoning: 2, cache: { read: 1, write: 5 } };
+const figures = { tokens, cost: 0.0000025 };
+const usage = {
+  type: "usage",
+  model: "test/sample",
+  input: 4,
+  output: 5,
+  reasoning: 2,
+  cacheRead: 1,
+  cacheWrite: 5,
+  cost: 3,
+};
+
+test("step figures replace recovered and live copies by message before the turn ends", () => {
+  const { turn, send, events, drops } = run();
+  send("step.started", { ...message, model });
+  send("step.ended", { ...message, tokens, cost: 10 });
+  turn.rebuild([{ ...snapshot([]), ...figures }]);
+  send("step.started", { assistantMessageID: "msg_2", model });
+  send("step.failed", { assistantMessageID: "msg_2", ...figures, error });
+  turn.event("session.step.ended", { ...message, ...figures }, true);
+  send("usage.updated", { ...figures, ...message });
+  send("usage.recorded", { ...figures, source: "title" });
+  send("execution.interrupted", { reason: "user" });
+  send("step.ended", { ...message, tokens, cost: 10 });
+  send("idle");
+  expect(events).toEqual([
+    { ...usage, input: 8, output: 10, reasoning: 4, cacheRead: 2, cacheWrite: 10, cost: 6 },
+    { type: "turn-ended", outcome: "interrupted" },
+  ]);
+  expect(drops).toEqual([]);
+});
+
+test.each([
+  { seq: 4, created: 3, expected: 21 },
+  { seq: 6, created: 1, expected: 10 },
+  { seq: undefined, created: 1, expected: 21 },
+  { seq: undefined, created: 3, expected: 10 },
+  { seq: undefined, created: undefined, expected: 21 },
+])(
+  "buffered figures with sequence $seq and time $created count once",
+  ({ seq, created, expected }) => {
+    const { turn, send, events } = run();
+    turn.rebuild([{ ...snapshot([]), durable: { seq: 5 }, tokens: { ...tokens, input: 21 } }]);
+    turn.event(
+      "session.step.ended",
+      { ...message, tokens: { ...tokens, input: 10 } },
+      true,
+      seq,
+      created,
+    );
+    send("idle");
+    expect(events).toEqual([{ ...usage, input: expected, cost: null }, done]);
+  },
+);
+
+test("an unstamped step can finish incomplete history", () => {
+  const { turn, send, events } = run();
+  turn.rebuild([{ ...snapshot([], { created: 1 }), tokens: { ...tokens, input: 1 } }]);
+  turn.event("session.step.ended", { ...message, ...figures }, true);
+  send("idle");
+  expect(events).toEqual([usage, done]);
+});
+
+test("an older buffered step cannot change the recovered model or price", () => {
+  const { turn, send, events } = run();
+  turn.rebuild([{ ...snapshot([]), seq: 4, ...figures }]);
+  turn.event("session.step.started", { ...message, model: { ...model, id: "other" } }, true, 3, 4);
+  turn.event("session.step.failed", { ...message, cost: 1 }, true, -1, 1);
+  send("idle");
+  expect(events).toEqual([usage, done]);
+});
+
+test("an invalid price alone supplies no figures", () => {
+  const { send, events, drops } = run();
+  send("step.failed", { ...message, cost: -1 });
+  send("idle");
+  expect(events).toEqual([done]);
+  expect(drops).toEqual(["invalid OpenCode cost"]);
+});
+
+test("older history and late live steps cannot replace newer figures", () => {
+  const { turn, send, events } = run();
+  turn.event("session.step.ended", { ...message, ...figures }, false, 5, 3);
+  turn.rebuild([{ ...snapshot([]), seq: 4, tokens: { ...tokens, input: 21 } }]);
+  turn.event("session.step.failed", { ...message, tokens }, false, 3, 4);
+  send("idle");
+  expect(events).toEqual([usage, done]);
+});
+
+test("an assistant without token counts can still report its cost", () => {
+  const { turn, events, drops } = run();
+  turn.rebuild([{ ...snapshot([]), cost: 0.25 }, idle]);
+  expect(events).toEqual([
+    { ...usage, input: 0, output: 0, reasoning: null, cacheRead: 0, cacheWrite: 0, cost: 250000 },
+    done,
+  ]);
+  expect(drops).toEqual([]);
+});
+
+test("a second report after settlement has no messages left to count", () => {
+  const { turn, send, events } = run();
+  send("step.ended", { ...message, ...figures });
+  send("idle");
+  turn.usage.report();
+  expect(events).toEqual([{ ...usage, model: null }, done]);
+});
+
+test("one message cannot overflow the output count or exceed the price cap", () => {
+  const { send, drops } = run();
+  send("step.ended", { ...message, tokens: { ...tokens, output: Number.MAX_SAFE_INTEGER } });
+  expect(drops).toEqual(["invalid OpenCode output count"]);
+  send("step.ended", { ...message, tokens, cost: 1_000_000.000001 });
+  expect(drops).toEqual(["invalid OpenCode output count", "invalid OpenCode cost"]);
+});
+
+test("missing figures, unknown models, zero and incomplete costs remain distinct", () => {
+  const { turn, send, events, drops } = run();
+  send("step.failed", { ...message, error });
+  send("step.ended", { ...message, tokens: { ...tokens, reasoning: undefined }, cost: 0 });
+  const id = "x".repeat(95);
+  turn.rebuild([
+    { ...snapshot([]), id: "msg_b", model: { ...model, id }, ...figures },
+    { ...snapshot([]), id: "msg_c", model: { ...model, id }, tokens },
+    { ...snapshot([]), id: "msg_d", model: { ...model, id: id + "x" }, ...figures },
+    { ...snapshot([]), id: "msg_e", model },
+    idle,
+  ]);
+  expect(events).toEqual([
+    { ...usage, model: null, input: 8, output: 8, cacheRead: 2, cacheWrite: 10, reasoning: null },
+    {
+      ...usage,
+      model: "test/" + id,
+      input: 8,
+      output: 10,
+      cacheRead: 2,
+      cacheWrite: 10,
+      reasoning: 4,
+      cost: null,
+    },
+    done,
+  ]);
+  expect(drops).toHaveLength(1);
+});
+
+test("unusable token counts never produce a usage row or leak into diagnostics", () => {
+  const { send, events, drops } = run();
+  for (const bad of [
+    { input: -1 },
+    { output: 0.1 },
+    { reasoning: Infinity },
+    { cache: { read: "private", write: 1 } },
+    { cache: { read: 0, write: NaN } },
+    { input: 2 ** 53 },
+    { output: Number.MAX_SAFE_INTEGER },
+  ])
+    send("step.ended", { ...message, tokens: { ...tokens, ...bad }, cost: 0 });
+  send("idle");
+  expect(events).toEqual([done]);
+  expect(drops).toHaveLength(7);
+  expect(drops.join("")).not.toContain("private");
+});
+
+test("invalid costs preserve tokens without a reported price", () => {
+  for (const cost of [-1, NaN, Infinity, "private", 1_000_000.000001]) {
+    const { send, events, drops } = run();
+    send("step.ended", { ...message, tokens, cost });
+    send("idle");
+    expect(events).toEqual([{ ...usage, model: null, cost: null }, done]);
+    expect(drops).toHaveLength(1);
+    expect(drops.join("")).not.toContain("private");
+  }
+});
+
+test("the largest safe count and price fit, larger totals do not", () => {
+  const maximum = { cost: 1_000_000, tokens: { ...tokens, input: Number.MAX_SAFE_INTEGER } };
+  for (const extra of [undefined, figures, { ...figures, tokens: { ...tokens, input: 0 } }]) {
+    const { send, events, drops } = run();
+    send("step.ended", { ...message, ...maximum });
+    if (extra) send("step.ended", { assistantMessageID: "msg_more", ...extra });
+    send("idle");
+    const row = { ...usage, model: null, input: Number.MAX_SAFE_INTEGER, cost: 1_000_000_000_000 };
+    expect(events).toEqual(
+      !extra
+        ? [row, done]
+        : extra.tokens.input
+          ? [done]
+          : [{ ...row, output: 10, reasoning: 4, cacheRead: 2, cacheWrite: 10, cost: null }, done],
+    );
+    expect(drops).toHaveLength(extra ? 1 : 0);
+  }
+});
+
+test("the first thousand message ids stay replaceable, including a 1024-character id", () => {
+  const { send, events, drops } = run();
+  const first = "msg_" + "x".repeat(1020);
+  send("step.ended", { assistantMessageID: first + "x", ...figures });
+  send("step.ended", { assistantMessageID: first, tokens, cost: 1 });
+  for (let i = 1; i <= 1000; i++)
+    send("step.ended", { assistantMessageID: "msg_" + i, ...figures });
+  send("step.ended", { assistantMessageID: first, ...figures });
+  send("idle");
+  expect(events).toEqual([
+    {
+      ...usage,
+      model: null,
+      input: 4000,
+      output: 5000,
+      reasoning: 2000,
+      cacheRead: 1000,
+      cacheWrite: 5000,
+      cost: 3000,
+    },
+    done,
+  ]);
+  expect(drops).toHaveLength(2);
+});
+
+test("excess models share the last history row", () => {
+  const { turn, events } = run();
+  turn.rebuild([
+    ...Array.from({ length: 34 }, (_, i) => ({
+      ...snapshot([]),
+      id: "msg_" + i,
+      model: { ...model, id: String(i) },
+      ...figures,
+    })),
+    idle,
+  ]);
+  expect(events).toHaveLength(33);
+  expect(events[30]).toEqual({ ...usage, model: "test/30" });
+  expect(events[31]).toMatchObject({ type: "usage", model: null, cost: 9, input: 12 });
+});
+
+test.each([
+  "provider.quota",
+  "provider.free-limit",
+  "provider.budget-limit",
+  "provider.model-budget-limit",
+  "provider.go-limit",
+  "provider.chatgpt-limit",
+  "provider.chatgpt-workspace-limit",
+])("only a failed execution or idle with %s carries a limit", (type) => {
+  const { turn, events, send } = run();
+  const created = 1800000000123;
+  const failure = { type, message: "Stopped.\n", retryAfterMs: 5000 };
+  send("step.failed", { ...message, error: failure });
+  expect(events).toEqual([]);
+  turn.event("session.execution.failed", { error: failure }, false, undefined, created);
+  const expected = {
+    type: "turn-ended",
+    outcome: "failed",
+    error: "Stopped. ",
+    limit: { resetsAt: created + 5000 },
+  };
+  expect(events).toEqual([expected]);
+  const recovered = run();
+  recovered.turn.rebuild([{ type: "idle", outcome: "failed", time: { created }, error: failure }]);
+  expect(recovered.events).toEqual([expected]);
+});
+
+test("a quota reset uses the error's dated reset before a retry delay and ignores prose", () => {
+  for (const [body, retryAfterMs, resetsAt] of [
+    ['{"error":{"resetsAt":"2026-01-01T00:00:00Z"}}', 5000, 1767225600000],
+    ['{"resetsAt":"2026-01-01T01:00:00+01:00"}', undefined, 1767225600000],
+    ['{"resetsAt":123}', -1, null],
+    ["not JSON", 0.5, null],
+    ['{"resetsAt":"yesterday"}', Number.MAX_SAFE_INTEGER, null],
+    ['{"resetsAt":"1960-01-01T00:00:00Z"}', 0, 12],
+    ["bad", 3888000001, null],
+  ] as const) {
+    const { turn, events } = run();
+    turn.event(
+      "session.execution.failed",
+      {
+        error: {
+          type: "provider.quota",
+          message: 'reset "resetsAt":"2026-01-01T00:00:00Z"',
+          response: { body },
+          retryAfterMs,
+        },
+      },
+      false,
+      undefined,
+      12,
+    );
+    expect(events).toMatchObject([{ limit: { resetsAt } }]);
+  }
+});
+
+test.each([
+  "provider",
+  "provider.rate-limit",
+  "provider.auth",
+  "output-limit",
+  "provider.go-access",
+])("a %s error is no quota signal", (type) => {
+  const { send, events } = run();
+  const message = "Quota exceeded. Usage limit reached.";
+  send("execution.failed", { error: { type, message, status: 429, retryAfterMs: 10 } });
+  expect(events).toEqual([{ type: "turn-ended", outcome: "failed", error: message }]);
+});
