@@ -1,0 +1,244 @@
+import { maxTerminals, type Terminal } from "@whaleshark/protocol";
+import { plainText } from "../git/paths";
+import type { Failure } from "../sessions/project-actions";
+import type { Change, TerminalPort } from "./source";
+
+export function exitText(t: Terminal) {
+  return t.exit?.signal
+    ? "exited with signal " + plainText(t.exit.signal)
+    : "exited with code " + t.exit?.code;
+}
+
+export interface Selection {
+  id?: string;
+}
+export function terminalList(session: string, selection: Selection) {
+  let port: TerminalPort | undefined;
+  let revision = 0;
+  const listeners = new Set<() => void>();
+  const changed = () => {
+    revision++;
+    for (const listener of listeners) listener();
+  };
+  let records: Terminal[] = [];
+  let listing = false;
+  let listed = false;
+  let starting = false;
+  let pending = false;
+  let uncertain = false;
+  let createAfterList: "empty" | "always" | undefined;
+  let error: Failure | undefined;
+  let startFailure: Failure | undefined;
+  let notice: Failure | undefined;
+  let confirmation: Terminal | undefined;
+  let announcement = { id: 0, text: "" };
+  const announce = (text: string) => {
+    announcement = { id: announcement.id + 1, text };
+  };
+  const changes = new Map<string, Terminal | null>();
+  const selected = () => records.find((t) => t.id === selection.id) ?? records[0];
+
+  function replace(next: Terminal[]) {
+    const index = records.findIndex((t) => t.id === selection.id);
+    if (index >= 0 && !next.some((t) => t.id === selection.id))
+      selection.id = next[Math.min(index, next.length - 1)]?.id;
+    if (
+      confirmation &&
+      !next.some(
+        (t) =>
+          t.id === confirmation!.id &&
+          t.createdAt === confirmation!.createdAt &&
+          t.state === "running",
+      )
+    )
+      confirmation = undefined;
+    for (const record of next) {
+      const old = records.find((t) => t.id === record.id);
+      if (!old || old.state === record.state) continue;
+      if (record.state === "exited") announce(plainText(record.name) + " " + exitText(record));
+      if (record.state === "lost") announce(plainText(record.name) + " was lost.");
+    }
+    records = next;
+    if (listed) selection.id = selected()?.id;
+  }
+
+  function update(map: Map<string, Terminal>, id: string, record: Terminal | null) {
+    if (record) map.set(id, record);
+    else map.delete(id);
+  }
+  function event(change: Change) {
+    if (change === null) {
+      void refresh();
+      return;
+    }
+    if (typeof change !== "string" && change.target.session !== session) return;
+    const id = typeof change === "string" ? change : change.id;
+    const record = typeof change === "string" ? null : change;
+    if (record && createAfterList === "empty") createAfterList = undefined;
+    if (listing || starting) {
+      if (changes.size < maxTerminals || changes.has(id)) changes.set(id, record);
+      else uncertain = true;
+    }
+    if (!listed) return;
+    const map = new Map(records.map((t) => [t.id, t]));
+    if (!record && !map.has(id)) return;
+    update(map, id, record);
+    if (map.size > maxTerminals) {
+      void refresh();
+      return;
+    }
+    replace([...map.values()]);
+    changed();
+  }
+  async function refresh() {
+    if (!port) return;
+    if (listing || starting) {
+      pending = true;
+      return;
+    }
+    const active = port;
+    listing = true;
+    error = undefined;
+    pending = false;
+    changes.clear();
+    uncertain = false;
+    changed();
+    const result = await active.list();
+    if (port !== active) return;
+    listing = false;
+    if (!result.ok) {
+      error = result.failure;
+      createAfterList = undefined;
+    } else if (!uncertain) {
+      const map = new Map(
+        result.value.terminals.filter((t) => t.target.session === session).map((t) => [t.id, t]),
+      );
+      if (map.size && createAfterList === "empty") createAfterList = undefined;
+      for (const [id, record] of changes) update(map, id, record);
+      if (map.size > maxTerminals) uncertain = true;
+      else {
+        listed = true;
+        replace([...map.values()]);
+      }
+    }
+    changes.clear();
+    if (pending || uncertain) {
+      void refresh();
+      return;
+    }
+    const request = createAfterList;
+    createAfterList = undefined;
+    if (request && (request === "always" || !records.length)) void create();
+    else changed();
+  }
+  async function create() {
+    if (!port || starting) return;
+    if (listing || error || !listed) {
+      createAfterList = "always";
+      if (!listing) void refresh();
+      return;
+    }
+    const active = port;
+    starting = true;
+    changes.clear();
+    uncertain = false;
+    startFailure = undefined;
+    notice = undefined;
+    changed();
+    const original = selection.id;
+    const result = await active.create({ cols: 80, rows: 24 });
+    if (port !== active) return;
+    starting = false;
+    if (!result.ok) {
+      startFailure = result.failure;
+      announce("Could not start a terminal. " + plainText(result.failure.message));
+      pending = true;
+    } else {
+      const t = result.value.terminal;
+      if (t.target.session !== session || uncertain || changes.get(t.id) === null) pending = true;
+      else {
+        if (!changes.has(t.id)) event(t);
+        if (!original || selection.id === original) selection.id = t.id;
+      }
+    }
+    changes.clear();
+    if (pending) void refresh();
+    else changed();
+  }
+  function report(failure: Failure) {
+    notice = failure;
+    if (failure.code === "terminal_exited" || failure.code === "not_found") void refresh();
+    changed();
+  }
+  async function close(t: Terminal, confirmed = false) {
+    const active = port;
+    if (!active || !records.some((r) => r.id === t.id && r.createdAt === t.createdAt)) return;
+    if (t.state === "running" && !confirmed) {
+      confirmation = t;
+      changed();
+      return;
+    }
+    confirmation = undefined;
+    notice = undefined;
+    changed();
+    const result = await active.close(t.id);
+    if (active !== port) return;
+    if (!result.ok) report(result.failure);
+    else event(t.id);
+  }
+  return {
+    subscribe(this: void, listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    snapshot: () => revision,
+    get state() {
+      return {
+        records,
+        selected: selected(),
+        port,
+        listed,
+        listing,
+        starting,
+        error,
+        startFailure,
+        confirmation,
+        notice,
+        announcement,
+      };
+    },
+    connect(active: TerminalPort, request?: "empty" | "always") {
+      port = active;
+      records = [];
+      listing = listed = starting = pending = false;
+      changes.clear();
+      notice = startFailure = confirmation = undefined;
+      createAfterList = request;
+      const stop = port.watch(event);
+      void refresh();
+      return () => {
+        stop();
+        port = undefined;
+        confirmation = undefined;
+        createAfterList = undefined;
+        changed();
+      };
+    },
+    select(id: string) {
+      selection.id = id;
+      notice = undefined;
+      changed();
+    },
+    cancel(this: void) {
+      confirmation = undefined;
+      changed();
+    },
+    create,
+    close,
+    refresh,
+    report,
+  };
+}
+export type TerminalList = ReturnType<typeof terminalList>;

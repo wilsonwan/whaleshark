@@ -28,7 +28,17 @@ import { openPicker } from "../machines/picker";
 import { capabilitiesOf } from "../new-session/agents";
 import { newSessionKey } from "../new-session/memory";
 import { getAppearance, setAppearance } from "../theme/appearance";
-import { toggleBottom, toggleSidebar, toggleTools } from "../layout/layout";
+import {
+  canCreate,
+  canClose,
+  canSwitch,
+  newTerminal,
+  closeTerminal,
+  switchTerminal,
+  toggleTerminals,
+  terminalFocus,
+} from "../terminals/context";
+import { toggleSidebar, toggleTools } from "../layout/layout";
 import { agentRunning, openedSession } from "../sessions/current";
 import {
   getOverlays,
@@ -141,7 +151,33 @@ export const commands: readonly Command[] = [
     words: ["show", "hide", "panel", "terminal"],
     shortcut: "Ctrl+`",
     available: always,
-    run: toggleBottom,
+    run: toggleTerminals,
+    focusAfter: terminalFocus,
+  },
+  {
+    id: "terminal.new",
+    title: "New terminal",
+    shortcut: "Ctrl+Shift+`",
+    available: canCreate,
+    run: newTerminal,
+    focusAfter: terminalFocus,
+  },
+  { id: "terminal.close", title: "Close terminal", available: canClose, run: closeTerminal },
+  {
+    id: "terminal.next",
+    title: "Next terminal",
+    shortcut: "Ctrl+PageDown",
+    available: canSwitch,
+    run: () => switchTerminal(1),
+    focusAfter: terminalFocus,
+  },
+  {
+    id: "terminal.previous",
+    title: "Previous terminal",
+    shortcut: "Ctrl+PageUp",
+    available: canSwitch,
+    run: () => switchTerminal(-1),
+    focusAfter: terminalFocus,
   },
   {
     id: "history.back",

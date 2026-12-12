@@ -1,3 +1,4 @@
+import { TerminalPane } from "../terminals/TerminalPane";
 import { BranchMenu, WorktreeDialogs } from "../worktrees/SessionWorktree";
 import { PageProvider } from "../pages/PageProvider";
 import type { DesktopPages } from "../pages/desktop";
@@ -14,7 +15,6 @@ import {
   Settings,
   SquarePen,
   Sun,
-  X,
 } from "lucide-react";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { commandById, runCommand } from "../commands/registry";
@@ -26,7 +26,6 @@ import { MachinePicker } from "../machines/MachinePicker";
 import { canGoBack, canGoForward, currentView, useHistory } from "../history/history";
 import {
   bottomHeights,
-  hideBottom,
   paneSizes,
   setBottomHeight,
   setToolsWidth,
@@ -432,12 +431,7 @@ export function Shell({
           size={sizes.bottomHeight}
           className="border-t border-line"
         >
-          <div className="flex h-9 shrink-0 items-center justify-end gap-1 bg-surface px-2">
-            <IconButton label="Close bottom pane" icon={<X />} onClick={hideBottom} />
-          </div>
-          <div className="flex min-h-0 flex-1 items-center justify-center bg-canvas p-4 text-center text-muted">
-            Nothing open
-          </div>
+          {state.bottom ? <TerminalPane session={shown?.session ?? null} /> : null}
         </Region>
       </div>
     </div>
