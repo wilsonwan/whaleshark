@@ -37,9 +37,6 @@ function setup() {
   const holds: (SessionHold | undefined)[] = [];
   const turn = { running: false };
   const sessions: ToolSessions = {
-    conversation: () => {
-      throw new Error("No conversation in this test");
-    },
     addNotice: (_, text) => notices.push(text),
     setHold: (_, hold) => holds.push(hold),
     turnRunning: () => turn.running,

@@ -174,7 +174,7 @@ describe("migration 12", () => {
       sessions.map((session) => [session, null]),
     );
     const stored = new DatabaseSync(dbPath, { readOnly: true });
-    expect(stored.prepare("PRAGMA user_version").get()?.user_version).toBe(17);
+    expect(stored.prepare("PRAGMA user_version").get()?.user_version).toBe(18);
     expect(stored.prepare("SELECT DISTINCT worktree_id FROM sessions").all()).toEqual([
       { worktree_id: null },
     ]);

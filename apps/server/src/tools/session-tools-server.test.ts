@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { migrations, latestVersion } from "../migrations.ts";
+import { openStorage } from "../storage.ts";
 import { sinkVariable } from "../fake-tool-scripts.ts";
 import { commitAll, initRepository, testGitEnvironment, write } from "../git-test-support.ts";
 import {
@@ -158,31 +160,49 @@ test("a given secret stays out of the tool results, log and data folder", async 
   }
 });
 
-test("migration 17 backs up version 16 and preserves sessions, usage and dictation terms", async () => {
-  await stop(await start("real-sixteen"));
-  const db = new DatabaseSync(join(dataDir, "server.db"));
+const originVersion = migrations.find(
+  ({ name }) => name === "record which session started a session",
+)!.number;
+const previousVersion = originVersion - 1;
+
+test(`migration ${originVersion} backs up version ${previousVersion} and keeps earlier session data`, async () => {
+  mkdirSync(dataDir, { mode: 0o700 });
+  const { db } = await openStorage({
+    dataDir,
+    uid: process.getuid!(),
+    stopRequested: () => false,
+    migrations: migrations.slice(0, previousVersion),
+  });
   db.prepare("INSERT INTO projects (id,name,path) VALUES ('p','API',?)").run(folder);
   db.exec(`INSERT INTO sessions (id,project_id,agent,title,state,created,last_activity,seq,archived_at)
     VALUES ('a','p','fake','','idle',1,1,0,NULL), ('b','p','fake','','done',1,1,0,2);
     INSERT INTO word_list_terms (id,project_id,term,term_key,heard_as,updated)
-      VALUES ('x','p','Whaleshark','whaleshark','[]',1)`);
+      VALUES ('x','p','Whaleshark','whaleshark','[]',1);
+    INSERT INTO session_pull_requests
+      (session_id,forge,host,owner,name,number,title,state,head,base,head_commit,checks,linked_by,linked_at,checked_at)
+      VALUES ('a','github','example.invalid','test','api',43,'Docs','closed','docs','main','abc',
+        '{"summary":"none","counts":{"failed":0,"passed":0,"pending":0,"skipped":0},"items":[],"truncated":false}','user',1,2)`);
   db.prepare(`INSERT INTO usage (session_id,project_id,agent,turn_seq,at,input,output,cache_read,cache_write)
     VALUES ('b','p','fake',1,?,17,23,0,0)`).run(Date.now());
   const usage = db.prepare("SELECT * FROM usage").all();
+  const links = db.prepare("SELECT * FROM session_pull_requests").all();
   const terms = db.prepare("SELECT * FROM word_list_terms").all();
   db.close();
   await serve();
   const backups = readdirSync(join(dataDir, "backups"));
-  expect(backups).toEqual([expect.stringMatching(/^server-v16-.*\.db$/)]);
+  expect(backups).toEqual([expect.stringContaining(`server-v${previousVersion}-`)]);
   const old = new DatabaseSync(join(dataDir, "backups", backups[0]!), { readOnly: true });
   const current = new DatabaseSync(join(dataDir, "server.db"), { readOnly: true });
   try {
-    expect(old.prepare("PRAGMA user_version").get()?.user_version).toBe(16);
-    expect(current.prepare("PRAGMA user_version").get()?.user_version).toBe(17);
+    expect(old.prepare("PRAGMA user_version").get()?.user_version).toBe(previousVersion);
+    expect(current.prepare("PRAGMA user_version").get()?.user_version).toBe(
+      latestVersion(migrations),
+    );
     expect(() => old.prepare("SELECT started_by FROM sessions")).toThrow();
     for (const copy of [old, current]) {
       expect(copy.prepare("SELECT count(*) AS n FROM sessions").get()?.n).toBe(2);
       expect(copy.prepare("SELECT * FROM usage").all()).toEqual(usage);
+      expect(copy.prepare("SELECT * FROM session_pull_requests").all()).toEqual(links);
       expect(copy.prepare("SELECT * FROM word_list_terms").all()).toEqual(terms);
     }
   } finally {
@@ -192,4 +212,5 @@ test("migration 17 backs up version 16 and preserves sessions, usage and dictati
   const client = await connect();
   const { sessions } = await client.client.call("sessions.get", { sessions: ["a", "b"] });
   expect(sessions.map((row) => row.data.startedBy)).toEqual([null, null]);
+  expect(sessions[0]?.data.pullRequest).toMatchObject({ number: 43, state: "closed" });
 });

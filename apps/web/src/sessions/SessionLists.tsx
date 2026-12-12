@@ -417,7 +417,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         {/* The scroll content is as wide as its widest child. Containment keeps a long title
             from widening it, so the title is cut instead. */}
         <div className="[contain:inline-size]">
-          {state === undefined ? <ConnectionNotice /> : null}
+          <ConnectionNotice hasData={state !== undefined} />
           {empty ? <p className="px-4 py-2 text-muted">No sessions yet</p> : null}
           {needsYou.length > 0 ? (
             <section

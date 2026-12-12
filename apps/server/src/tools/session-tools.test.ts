@@ -5,8 +5,14 @@ import { MethodError } from "../method-error.ts";
 import type { Sessions } from "../sessions.ts";
 import { memoryDatabase, setupHandlers } from "../test-connection.ts";
 import { TestClock, testAdapter, everyMode, fullAccessOnly } from "../test-sessions.ts";
-import { ToolCalls, cancelledText, endCalls, stoppingText } from "./calls.ts";
-import { type ToolSessions, encodedBytes, listed } from "./catalogue.ts";
+import {
+  ToolCalls,
+  type ToolCallsOptions,
+  cancelledText,
+  endCalls,
+  stoppingText,
+} from "./calls.ts";
+import { encodedBytes, listed } from "./catalogue.ts";
 import { catalogueOf, findMatches } from "./find-tools.ts";
 import { firstTools } from "./first-tools.ts";
 import { sessionTools } from "./session-tools.ts";
@@ -45,7 +51,7 @@ function setup(
       add.run(String(index), "🐋".repeat(100), "/" + "🐋".repeat(201) + index, "trusted");
     }
   }
-  let get!: () => ToolSessions;
+  let optionsForTools!: Omit<ToolCallsOptions, "log">;
   const failed: unknown[] = [];
   setupHandlers({
     db,
@@ -63,12 +69,12 @@ function setup(
     ],
     environment: async () => ({ PATH: "/usr/bin" }),
     maxSessions: options.limit ?? 2000,
-    onTools: (sessions) => {
-      get = sessions;
+    onTools: (tools) => {
+      optionsForTools = tools;
     },
     fail: (error) => failed.push(error),
   });
-  const sessions = get() as Sessions;
+  const sessions = optionsForTools.sessions() as Sessions;
   const caller = sessions.start({
     project,
     agent: "test",
@@ -76,7 +82,7 @@ function setup(
     model: "large",
     thinkingLevel: "high",
   }).session.id;
-  const calls = new ToolCalls({ catalogue, sessions: get, clock, log });
+  const calls = new ToolCalls({ ...optionsForTools, log });
   const tokens = new TokenStore();
   const grant = (id: string) => tokens.ofSession(id) ?? tokens.issue(id, clock.now()).grant;
   const call = (name: string, args: unknown, id = caller, signal = new AbortController().signal) =>

@@ -53,7 +53,7 @@ export interface ConversationMethods {
   rename(params: ParsedParams<"sessions.rename">): Result<"sessions.rename">;
 }
 
-export type Conversation = ReturnType<Sessions["conversation"]>;
+export type Conversation = ConversationMethods & ReturnType<Sessions["conversation"]>;
 
 function tool<Input, Output>(entry: {
   name: string;
@@ -74,8 +74,8 @@ function tool<Input, Output>(entry: {
     core: false,
     askFirst: entry.name === "session_start",
     needsTurn: false,
-    async run({ sessions, session, input, signal }) {
-      const server = sessions.conversation();
+    async run({ conversation: server, session, input, signal }) {
+      if (!server) throw new Error("Session tools need the conversation methods");
       try {
         const result = await entry.run(server, session, input, signal);
         const text = JSON.stringify(result);
@@ -92,7 +92,7 @@ function tool<Input, Output>(entry: {
         );
         return {
           error: `${code}: ${message}`,
-          logDetail: code === "limit_reached" ? `${code} (${message})` : code,
+          code,
         };
       }
     },

@@ -233,7 +233,7 @@ const listedSession = (
   seq: number,
   id: string,
   state: string,
-  fields: Partial<Record<keyof typeof listFields | "worktree", unknown>>,
+  fields: Partial<Record<keyof typeof listFields | "worktree" | "pullRequest", unknown>>,
   title = "",
 ) => ({
   ...session(seq, id, state, 1765451100000),
@@ -490,7 +490,18 @@ const directoryChanged = [
     epoch,
     previous: 21,
     seq: 22,
-    entities: [listedSession(22, sessionId, "done", { pinnedAt: 1765451200000 }, "Fix the build")],
+    entities: [
+      listedSession(
+        22,
+        sessionId,
+        "done",
+        {
+          pinnedAt: 1765451200000,
+          pullRequest: { number: 42, state: "draft", checks: "pending", failed: 0, pending: 1 },
+        },
+        "Fix the build",
+      ),
+    ],
   },
   // A turn ended while the session was snoozed: it woke, and is unread.
   {
@@ -550,7 +561,7 @@ const directoryChanged = [
     epoch,
     previous: 30,
     seq: 31,
-    entities: [listedSession(31, otherSessionId, "idle", { worktree: null })],
+    entities: [listedSession(31, otherSessionId, "idle", { worktree: null, pullRequest: null })],
   },
 ];
 
@@ -2766,6 +2777,62 @@ function replies(firstId: number, results: readonly unknown[]) {
   return results.map((result, index) => ({ type: "reply", id: firstId + index, result }));
 }
 
+const linkedPull = {
+  number: 42,
+  state: "draft",
+  title: "Fix login",
+  url: "https://github.com/acme/widget/pull/42",
+  head: "topic",
+  base: "main",
+  headCommit: "a".repeat(40),
+  linkedBy: "published",
+  checkedAt: 1765451200000,
+  checks: {
+    summary: "pending",
+    counts: { failed: 0, passed: 0, pending: 1, skipped: 0 },
+    items: [{ name: "build", state: "pending", url: null }],
+    truncated: false,
+  },
+};
+const pullReading = {
+  branch: "topic",
+  upstream: true,
+  suggestedBase: "main",
+  repository: { forge: "github", owner: "acme", name: "widget" },
+  pullRequest: linkedPull,
+};
+const pullGet = {
+  params: [{ session: sessionId }],
+  result: [
+    pullReading,
+    { branch: null, upstream: false, repository: null, suggestedBase: null, pullRequest: null },
+  ],
+};
+const pullRefresh = {
+  params: [{ session: sessionId, force: true }],
+  result: [{ ...pullReading, pullRequest: { ...linkedPull, linkedBy: "branch", url: null } }],
+};
+const pullPublish = {
+  params: [
+    {
+      session: sessionId,
+      title: "Fix login",
+      body: "Keep the cookie.",
+      base: "main",
+      draft: true,
+      commit: { message: "Fix login", all: true },
+    },
+  ],
+  result: [
+    {
+      created: true,
+      commit: linkedPull.headCommit,
+      pushed: { remote: "origin", branch: "topic" },
+      pullRequest: linkedPull,
+    },
+  ],
+};
+
 const forgeAccount = {
   params: [{ forge: "github" }, { forge: "github", refresh: true }],
   result: [
@@ -2867,6 +2934,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("terminals.resize", 770, terminalsResize.params),
     ...requests("terminals.close", 780, terminalsClose.params),
     ...requests("attachments.upload", 790, attachmentsUpload.params),
+    ...requests("pullRequests.get", 1810, pullGet.params),
+    ...requests("pullRequests.refresh", 1820, pullRefresh.params),
+    ...requests("pullRequests.publish", 1830, pullPublish.params),
     ...requests("forge.account", 1700, forgeAccount.params),
     ...requests("pages.list", 1200, pagesList.params),
     ...requests("pages.read", 1210, pagesRead.params),
@@ -2938,6 +3008,14 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(770, terminalsResize.result),
     ...replies(780, terminalsClose.result),
     ...replies(790, attachmentsUpload.result),
+    ...replies(1810, pullGet.result),
+    ...replies(1820, pullRefresh.result),
+    ...replies(1830, pullPublish.result),
+    refusal(
+      1831,
+      "same_branch",
+      "This branch is the base branch. Move the work to a branch of its own before you publish.",
+    ),
     ...replies(1700, forgeAccount.result),
     refusal(1703, "forge_unavailable", forgeAccount.result[2]!.message!),
     refusal(1704, "forge_signed_out", forgeAccount.result[1]!.message!),
@@ -3749,6 +3827,9 @@ export const methodExamples: Record<
   "git.fetch": gitFetch,
   "git.pull": gitPull,
   "git.push": gitPush,
+  "pullRequests.get": pullGet,
+  "pullRequests.refresh": pullRefresh,
+  "pullRequests.publish": pullPublish,
   "forge.account": forgeAccount,
   "files.list": filesList,
   "files.read": filesRead,

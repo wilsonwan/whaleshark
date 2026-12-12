@@ -46,7 +46,7 @@ import {
 import { memoryDatabase, setupHandlers } from "./test-connection.ts";
 import { TestClock, testAdapter } from "./test-sessions.ts";
 import { sessionTools } from "./tools/session-tools.ts";
-import type { ToolSessions } from "./tools/catalogue.ts";
+import type { ToolCallsOptions } from "./tools/calls.ts";
 import type { SessionClock } from "./timeline.ts";
 import {
   markFile,
@@ -105,10 +105,10 @@ async function open(options: SceneOptions = {}) {
   const failed: unknown[] = [];
   const agent = testAdapter("test");
   const current = { environment: options.environment ?? env };
-  let getSessions!: () => ToolSessions;
+  let toolOptions!: Omit<ToolCallsOptions, "log">;
   const handlers = setupHandlers({
-    onTools: (sessions) => {
-      getSessions = sessions;
+    onTools: (tools) => {
+      toolOptions = tools;
     },
     db,
     directory,
@@ -177,7 +177,7 @@ async function open(options: SceneOptions = {}) {
     failed,
     agent,
     call,
-    getSessions,
+    toolOptions,
     add,
     project,
     start,
@@ -338,7 +338,8 @@ describe("starting a session in a new worktree", () => {
         session: caller,
         input,
         signal: new AbortController().signal,
-        sessions: scene.getSessions(),
+        sessions: scene.toolOptions.sessions(),
+        conversation: scene.toolOptions.conversation?.(),
         now: () => scene.clock.now(),
         load: () => {},
       });

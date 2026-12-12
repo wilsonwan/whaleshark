@@ -1,5 +1,9 @@
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import {
+  pullRequestSchema,
+  pullRequestSummarySchema,
+  type PullRequestSummary,
+  type LinkedPullRequest,
   maxCatchUpBytes,
   maxCatchUpItems,
   maxPageBytes,
@@ -12,6 +16,15 @@ import {
   type WorktreeBase,
   type WorktreeState,
 } from "@whaleshark/protocol";
+
+import type { ForgeRepository } from "./forge.ts";
+
+export interface StoredPullRequest {
+  forge: string;
+  repository: ForgeRepository;
+  linkedAt: number;
+  pullRequest: LinkedPullRequest;
+}
 
 /** A session as it is stored. */
 export interface SessionRecord {
@@ -38,6 +51,7 @@ export interface SessionRecord {
   pinnedAt: number | null;
   snoozedUntil: number | null;
   archivedAt: number | null;
+  pullRequest: PullRequestSummary | null;
   worktree: SessionWorktree | null;
 }
 
@@ -150,9 +164,10 @@ const sessionAndWorktreeColumns = `${sessionColumns
   .map((column) => `s.${column}`)
   .join(
     ", ",
-  )}, s.worktree_id, w.branch AS worktree_branch, w.state AS worktree_state, w.folder AS worktree_folder, w.session_folder AS worktree_session_folder, w.repository AS worktree_repository`;
+  )}, pr.summary AS pull_request, s.worktree_id, w.branch AS worktree_branch, w.state AS worktree_state, w.folder AS worktree_folder, w.session_folder AS worktree_session_folder, w.repository AS worktree_repository`;
 
-const sessionsAndWorktrees = "sessions s LEFT JOIN worktrees w ON w.id = s.worktree_id";
+const sessionsAndWorktrees =
+  "sessions s LEFT JOIN worktrees w ON w.id = s.worktree_id LEFT JOIN session_pull_requests pr ON pr.session_id = s.id";
 
 const worktreeColumns =
   "id, project_id, session_id, repository, folder, session_folder, branch, base, base_commit, state, created, removed";
@@ -195,6 +210,10 @@ function sessionRecord(row: Record<string, unknown>): SessionRecord {
     pinnedAt: nullableNumber(row.pinned_at),
     snoozedUntil: nullableNumber(row.snoozed_until),
     archivedAt: nullableNumber(row.archived_at),
+    pullRequest:
+      typeof row.pull_request !== "string"
+        ? null
+        : pullRequestSummarySchema.parse(JSON.parse(row.pull_request)),
     worktree:
       typeof row.worktree_id === "string"
         ? {
@@ -447,6 +466,58 @@ export class SessionStore {
       session.archivedAt,
       session.id,
     );
+  }
+
+  pullRequest(session: string): StoredPullRequest | undefined {
+    const row = this.db
+      .prepare("SELECT * FROM session_pull_requests WHERE session_id = ?")
+      .get(session);
+    if (!row) return undefined;
+    return {
+      forge: String(row.forge),
+      repository: { host: String(row.host), owner: String(row.owner), name: String(row.name) },
+      linkedAt: Number(row.linked_at),
+      pullRequest: pullRequestSchema.parse({
+        ...row,
+        headCommit: row.head_commit,
+        linkedBy: row.linked_by,
+        checkedAt: row.checked_at,
+        checks: JSON.parse(String(row.checks)),
+      }),
+    };
+  }
+
+  link(
+    session: string,
+    { forge, repository, linkedAt, pullRequest: pull }: StoredPullRequest,
+  ): PullRequestSummary {
+    return inTransaction(this.db, () => {
+      const row = this.db
+        .prepare(`
+        INSERT OR REPLACE INTO session_pull_requests
+          (session_id,forge,host,owner,name,number,url,title,state,head,base,head_commit,checks,linked_by,linked_at,checked_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING summary
+      `)
+        .get(
+          session,
+          forge,
+          repository.host,
+          repository.owner,
+          repository.name,
+          pull.number,
+          pull.url,
+          pull.title,
+          pull.state,
+          pull.head,
+          pull.base,
+          pull.headCommit,
+          JSON.stringify(pull.checks),
+          pull.linkedBy,
+          linkedAt,
+          pull.checkedAt,
+        );
+      return pullRequestSummarySchema.parse(JSON.parse(String(row?.summary)));
+    });
   }
 
   insertWorktree(worktree: StoredWorktree): void {

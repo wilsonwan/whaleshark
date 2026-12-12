@@ -1,3 +1,4 @@
+import type { Conversation } from "./session-tools.ts";
 import type { SessionClock } from "../timeline.ts";
 import { cutString } from "../item-size.ts";
 import {
@@ -55,6 +56,7 @@ export interface CallRequest {
 export interface ToolCallsOptions {
   catalogue: Catalogue;
   sessions: () => ToolSessions;
+  conversation?: () => Conversation;
   clock: SessionClock;
   log: (line: string) => void;
 }
@@ -108,6 +110,7 @@ export class ToolCalls {
             input: parsed.data,
             signal,
             sessions: sessions(),
+            conversation: this.#options.conversation?.(),
             now: () => clock.now(),
             load: request.load,
           }),
@@ -124,7 +127,13 @@ export class ToolCalls {
           running.reason === undefined ? "cancelled" : undefined,
         );
       }
-      if ("error" in outcome) return end({ error: outcome.error }, "error", outcome.logDetail);
+      if ("error" in outcome) {
+        const detail =
+          entry.name === "session_start" && outcome.code === "limit_reached"
+            ? outcome.error
+            : outcome.code;
+        return end({ error: outcome.error }, "error", detail);
+      }
       const bytes = Buffer.byteLength(outcome.text);
       if (bytes > maxResultBytes) {
         return end(

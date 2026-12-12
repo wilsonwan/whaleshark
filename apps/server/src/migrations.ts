@@ -302,6 +302,37 @@ export const migrations: readonly Migration[] = [
   },
   {
     number: 17,
+    name: "link sessions to pull requests",
+    run(db) {
+      db.exec(`
+        CREATE TABLE session_pull_requests (
+          session_id TEXT PRIMARY KEY REFERENCES sessions (id) ON DELETE CASCADE,
+          forge TEXT NOT NULL,
+          host TEXT NOT NULL,
+          owner TEXT NOT NULL,
+          name TEXT NOT NULL,
+          number INTEGER NOT NULL,
+          url TEXT,
+          title TEXT NOT NULL,
+          state TEXT NOT NULL,
+          head TEXT NOT NULL,
+          base TEXT NOT NULL,
+          head_commit TEXT NOT NULL,
+          checks TEXT NOT NULL,
+          linked_by TEXT NOT NULL,
+          linked_at INTEGER NOT NULL,
+          checked_at INTEGER NOT NULL,
+          summary TEXT GENERATED ALWAYS AS (json_object(
+            'number', number, 'state', state, 'checks', json_extract(checks, '$.summary'),
+            'failed', min(99999, json_extract(checks, '$.counts.failed')),
+            'pending', min(99999, json_extract(checks, '$.counts.pending'))
+          )) STORED
+        ) STRICT;
+      `);
+    },
+  },
+  {
+    number: 18,
     name: "record which session started a session",
     run(db) {
       db.exec(`

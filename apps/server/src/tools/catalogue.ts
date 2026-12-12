@@ -12,7 +12,7 @@ import type { SessionHold } from "@whaleshark/protocol";
 import { z } from "zod";
 import { ExitError, exitCode } from "../exit.ts";
 import { cutString } from "../item-size.ts";
-import type { Sessions } from "../sessions.ts";
+import type { Conversation } from "./session-tools.ts";
 import type { PageInput } from "./show-page.ts";
 
 export const maxNameLength = 40;
@@ -28,7 +28,6 @@ const areaPattern = /^[a-z]+(?: [a-z]+)*$/;
 const maxAreaLength = 30;
 
 export interface ToolSessions {
-  conversation: Sessions["conversation"];
   showPage(session: string, input: PageInput, signal: AbortSignal): Promise<ToolOutcome>;
   /** Adds a `notice` item to the session's timeline, committed before it returns. */
   addNotice(session: string, text: string): void;
@@ -54,13 +53,14 @@ export interface ToolCall<Input> {
   /** Fires when the call is cancelled: its result is then dropped, or replaced by a tool error. */
   signal: AbortSignal;
   sessions: ToolSessions;
+  conversation?: Conversation;
   now: () => number;
   /** Adds tools to the calling MCP session's list, and tells the agent that its list changed. */
   load: (names: readonly string[]) => void;
 }
 
 /** A handler's answer: a text of at most 8 KiB in UTF-8, or a tool error for the agent. */
-export type ToolOutcome = ({ text: string } | { error: string }) & { logDetail?: string };
+export type ToolOutcome = { text: string; logDetail?: string } | { error: string; code?: string };
 
 export interface ToolEntry<Input = unknown> {
   /** `^[a-z][a-z0-9_]{0,39}$`, unique in the catalogue. */

@@ -1,5 +1,6 @@
 export function jobsForPaths(paths: readonly string[] | undefined) {
-  if (!paths) return { lint: true, test: true, build: true, bundle: true, android: true };
+  if (!paths)
+    return { lint: true, test: true, build: true, bundle: true, package: true, android: true };
   const jobs = { lint: false, test: false, build: false, bundle: false, android: false };
   for (const path of paths) {
     if (path.startsWith("apps/android/")) {
@@ -16,7 +17,7 @@ export function jobsForPaths(paths: readonly string[] | undefined) {
     jobs.build ||= config || path.startsWith("apps/");
     jobs.bundle ||= config || path.startsWith("apps/server/");
   }
-  return jobs;
+  return { ...jobs, package: jobs.build || jobs.bundle };
 }
 
 const androidScripts = new Set([

@@ -22,6 +22,7 @@ import { createDictationHandlers, type DictationHandlerOptions } from "./dictati
 import type { Directory } from "./directory.ts";
 import { Files } from "./files-methods.ts";
 import { Folders, type FolderReader } from "./folders.ts";
+import { PullRequests } from "./pull-requests.ts";
 import { Forges } from "./forge.ts";
 import { GitHub } from "./forge-github.ts";
 import { GitReader } from "./git.ts";
@@ -239,11 +240,8 @@ function serverHandlers(
   });
   const sessionTools = parts.tools.serve({
     catalogue: catalogueOf(options.tools),
-    sessions: () => sessions,
-    clock: sessionClock,
-  });
-  const sessions = new Sessions({
     conversation: () => ({
+      ...sessions.conversation(),
       projects,
       agents: conversation()["agents.list"],
       models: conversation()["agents.models"],
@@ -251,6 +249,11 @@ function serverHandlers(
       send: conversation()["sessions.send"],
       rename: conversation()["sessions.rename"],
     }),
+    sessions: () => sessions,
+    clock: sessionClock,
+  });
+  const sessions = new Sessions({
+    turnEnded: (session) => pullRequests.after(session, "turn"),
     tools: sessionTools,
     db: parts.db,
     directory: parts.directory,
@@ -310,6 +313,15 @@ function serverHandlers(
     targets: gitTargets,
     slots: gitSlots,
     log: parts.log,
+  });
+  const pullRequests = new PullRequests({
+    sessions,
+    forges,
+    writer: gitWriter,
+    slots: gitSlots,
+    clock: sessionClock,
+    log: parts.log,
+    fail: parts.fail,
   });
   const worktrees = new Worktrees({
     runGit,
@@ -459,7 +471,14 @@ function serverHandlers(
     "git.commit": (params) => gitWriter.commit(params),
     "git.fetch": (params) => gitWriter.fetch(params),
     "git.pull": (params) => gitWriter.pull(params),
-    "git.push": (params) => gitWriter.push(params),
+    "git.push": async (params) => {
+      const result = await gitWriter.push(params);
+      if (params.target.session) pullRequests.after(params.target.session, "push");
+      return result;
+    },
+    "pullRequests.get": (params) => pullRequests.get(params),
+    "pullRequests.refresh": (params) => pullRequests.refresh(params),
+    "pullRequests.publish": (params) => pullRequests.publish(params),
     "files.list": (params) => files.list(params),
     "files.read": (params) => files.read(params),
     "files.find": (params) => files.find(params),
