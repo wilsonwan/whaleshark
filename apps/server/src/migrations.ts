@@ -331,6 +331,17 @@ export const migrations: readonly Migration[] = [
       `);
     },
   },
+  {
+    number: 18,
+    name: "record which session started a session",
+    run(db) {
+      db.exec(`
+        ALTER TABLE sessions ADD COLUMN started_by TEXT REFERENCES sessions (id);
+        CREATE INDEX last_agent_message ON timeline_items (session_id, seq DESC)
+          WHERE json_extract(body, '$.kind') = 'agent';
+      `);
+    },
+  },
 ];
 
 /**

@@ -16,6 +16,7 @@ export function timelineItem(item: ServerItem): TimelineItem {
         ...fields,
         kind: "user",
         text: item.text,
+        ...(item.from && { from: item.from }),
         ...(item.attachments && { attachments: item.attachments }),
       };
     case "agent":
@@ -68,8 +69,16 @@ export function timelineItem(item: ServerItem): TimelineItem {
         ? { ...compaction, status: "failed", error: item.error ?? "" }
         : { ...compaction, status: item.status };
     }
-    case "subagent":
     case "page":
+      return {
+        ...fields,
+        kind: "page",
+        page: item.page,
+        title: item.title,
+        size: item.size,
+        removed: item.removed,
+      };
+    case "subagent":
     case "notice":
     case "unknown":
       return { ...fields, kind: "unknown" };

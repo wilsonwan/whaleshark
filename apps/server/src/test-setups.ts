@@ -573,7 +573,7 @@ function onlyCodexChanging(
   );
 }
 
-export function piStandIn(version = "1.10.0", auth = 0) {
+export function piStandIn(version = "1.10.0", auth = 0, script = "normal") {
   return {
     command: process.execPath,
     args: [
@@ -581,6 +581,7 @@ export function piStandIn(version = "1.10.0", auth = 0) {
       fileURLToPath(new URL("../../../scripts/pi-stand-in.ts", import.meta.url)),
       version,
       String(auth),
+      script,
     ],
   };
 }
@@ -591,11 +592,16 @@ export const testSetups: Record<string, ServerSetup> = {
       "titles-" + answer,
       withAdapters([
         fakeAdapterWith({ titleAnswer: answer }),
+        piAdapter(() => piStandIn(undefined, 0, answer)),
         claudeCodeAdapter({ locate: () => standIn(standInVersion, `title-${answer}`) }),
       ]),
     ]),
   ),
   pi: withAdapters([piAdapter(() => piStandIn())]),
+  "titles-dialog": withAdapters([piAdapter(() => piStandIn(undefined, 0, "dialog"))]),
+  "titles-unpriced": withAdapters([piAdapter(() => piStandIn(undefined, 0, "unpriced"))]),
+  "pi-failed-start": withAdapters([piAdapter(() => piStandIn(undefined, 0, "failed-start"))]),
+  "pi-tools-refused": withAdapters([piAdapter(() => piStandIn(undefined, 0, "tools-refused"))]),
   "pi-missing": withAdapters([piAdapter(() => undefined)]),
   "pi-old": withAdapters([piAdapter(() => piStandIn("1.8.0"))]),
   "pi-signed-out": withAdapters([piAdapter(() => piStandIn("1.10.0", 2))]),

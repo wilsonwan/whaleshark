@@ -6,6 +6,7 @@ export async function runElectron(
   args: string[],
   options: {
     executable?: string;
+    entry?: string;
     headless?: boolean;
     timeoutMs?: number;
     env?: NodeJS.ProcessEnv;
@@ -14,7 +15,9 @@ export async function runElectron(
   const desktop = new URL("../apps/desktop/", import.meta.url);
   const electron: string =
     options.executable ?? createRequire(new URL("package.json", desktop))("electron");
-  const electronArgs = options.executable ? args : [fileURLToPath(desktop), ...args];
+  const electronArgs = options.executable
+    ? args
+    : [options.entry ?? fileURLToPath(desktop), ...args];
   const group = options.timeoutMs !== undefined && process.platform !== "win32";
   const env = { ...(options.env ?? process.env) };
   delete env.ELECTRON_RUN_AS_NODE;

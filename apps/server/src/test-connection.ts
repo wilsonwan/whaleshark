@@ -14,6 +14,7 @@ import { idleCloseMs, maxSessions } from "./sessions.ts";
 import { MemoryProcesses } from "./test-sessions.ts";
 import { clientHello } from "./test-support.ts";
 import { Machine } from "./machine.ts";
+import type { ToolCallsOptions } from "./tools/calls.ts";
 import { firstTools } from "./tools/first-tools.ts";
 
 /** A database in memory, brought to the real migrations' version. */
@@ -24,6 +25,7 @@ export function memoryDatabase(): DatabaseSync {
 }
 
 export interface HandlerSetupOptions {
+  onTools?: (options: Omit<ToolCallsOptions, "log">) => void;
   directory?: Directory;
   db?: DatabaseSync;
   reader?: FolderReader;
@@ -56,12 +58,15 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
       onStop: () => {},
       processes: new MemoryProcesses(),
       tools: {
-        serve: () => ({
-          grant: () => {
-            throw new Error("The handlers without a socket serve no tools");
-          },
-          turnEnded: () => {},
-        }),
+        serve: (tools) => {
+          options.onTools?.(tools);
+          return {
+            grant: () => {
+              throw new Error("The handlers without a socket serve no tools");
+            },
+            turnEnded: () => {},
+          };
+        },
       },
       // A test that meets an error the server would exit for fails with it.
       fail:

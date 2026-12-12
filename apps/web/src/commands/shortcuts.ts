@@ -48,6 +48,12 @@ const codeKeys: Record<string, string> = {
   Space: " ",
 };
 
+export function shortcutCode(key: string) {
+  if (/^[a-z]$/.test(key)) return "Key" + key.toUpperCase();
+  if (/^\d$/.test(key)) return "Digit" + key;
+  return Object.keys(codeKeys).find((code) => codeKeys[code] === key);
+}
+
 function codeKey(code: string): string | undefined {
   if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
   if (/^Digit\d$/.test(code)) return code.slice(5);

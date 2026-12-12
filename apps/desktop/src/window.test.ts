@@ -38,6 +38,11 @@ describe("window options", () => {
   });
 });
 
+test("the smoke window stays hidden", () => {
+  expect(windowOptions("preload", true, largeScreen).show).toBe(false);
+  expect(windowOptions("preload", false, largeScreen).show).toBe(true);
+});
+
 test("only the app's main page can ask for audio alone", () => {
   const page = "file:///app/index.html";
   const audio = { requestingUrl: page, isMainFrame: true, mediaTypes: ["audio"] };

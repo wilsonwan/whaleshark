@@ -50,6 +50,7 @@ import { archivedSessionCount } from "./session-store.ts";
 import { Terminals } from "./terminals/terminals.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 import type { ToolEntry } from "./tools/catalogue.ts";
+import type { ConversationMethods } from "./tools/session-tools.ts";
 import type { ToolsEndpoint } from "./tools/endpoint.ts";
 import { catalogueOf } from "./tools/find-tools.ts";
 
@@ -181,7 +182,24 @@ export function createProjectHandlers(
   };
 }
 
+type ConversationHandlers = {
+  "agents.list": ConversationMethods["agents"];
+  "agents.models": ConversationMethods["models"];
+  "sessions.start": ConversationMethods["start"];
+  "sessions.send": ConversationMethods["send"];
+  "sessions.rename": ConversationMethods["rename"];
+};
+
 export function createHandlers(parts: ServerParts, options: HandlerOptions): Handlers {
+  const handlers: Handlers & ConversationHandlers = serverHandlers(parts, options, () => handlers);
+  return handlers;
+}
+
+function serverHandlers(
+  parts: ServerParts,
+  options: HandlerOptions,
+  conversation: () => ConversationHandlers,
+): Handlers & ConversationHandlers {
   parts.machine.start(archivedSessionCount(parts.db));
   checkAdapterModes(options.adapters);
   const modes = new AgentModes(options.adapters, parts.log);
@@ -225,6 +243,15 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
   });
   const sessionTools = parts.tools.serve({
     catalogue: catalogueOf(options.tools),
+    conversation: () => ({
+      ...sessions.conversation(),
+      projects,
+      agents: conversation()["agents.list"],
+      models: conversation()["agents.models"],
+      start: conversation()["sessions.start"],
+      send: conversation()["sessions.send"],
+      rename: conversation()["sessions.rename"],
+    }),
     terminals: () => terminals,
     sessions: () => sessions,
     clock: sessionClock,

@@ -31,8 +31,17 @@ export const largeItemIntervalMs = 1000;
  */
 export const maxWaitingBytes = 4 * 1024 * 1024;
 
-export function userContent(text: string, attachments: readonly Attachment[]): ItemContent {
-  return { kind: "user", text, ...(attachments.length > 0 && { attachments: [...attachments] }) };
+export function userContent(
+  text: string,
+  attachments: readonly Attachment[],
+  sender?: string,
+): ItemContent {
+  return {
+    kind: "user",
+    text,
+    ...(attachments.length > 0 && { attachments: [...attachments] }),
+    ...(sender !== undefined && { from: { session: sender } }),
+  };
 }
 
 /** Whether an item is still streaming or running, so that it can change. */
@@ -167,9 +176,22 @@ export class Timeline {
     return this.#seq;
   }
 
+  #sender?: string;
+
+  withSender<T>(sender: string | null, send: () => T): T {
+    const previous = this.#sender;
+    this.#sender = sender ?? undefined;
+    try {
+      return send();
+    } finally {
+      this.#sender = previous;
+    }
+  }
+
   /** Adds the user's message. The caller runs it through `commit`, while no turn runs. */
   addUser(text: string, now: number, attachments: readonly Attachment[] = []): void {
-    this.#write([this.#version(this.#entry(undefined, userContent(text, attachments), now), now)]);
+    const content = userContent(text, attachments, this.#sender);
+    this.#write([this.#version(this.#entry(undefined, content, now), now)]);
   }
 
   /**

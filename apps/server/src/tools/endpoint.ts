@@ -214,9 +214,15 @@ export class ToolsEndpoint {
         const earlier = this.#tokens.ofSession(session);
         if (earlier !== undefined) this.#revoke(earlier);
         const { token, grant } = this.#tokens.issue(session, options.clock.now());
+        const revoke = () => this.#revoke(grant);
         return {
-          tools: { url: this.url, token, preAllowed: options.catalogue.preAllowed },
-          revoke: () => this.#revoke(grant),
+          tools: {
+            url: this.url,
+            token,
+            preAllowed: options.catalogue.preAllowed,
+            release: revoke,
+          },
+          revoke,
         };
       },
       turnEnded: (session, stopped) => {

@@ -415,3 +415,20 @@ describe("timeline actions", () => {
     }
   });
 });
+
+test("the open session's list includes all 50 pages, newest first, including removed pages", async () => {
+  const { source, fake } = await live([sessionEntity("s1", 1)]);
+  const pages = Array.from({ length: 50 }, (_, i) => ({
+    id: "p" + i,
+    title: "t",
+    size: 6,
+    createdAt: 50 - i,
+    updatedAt: 100,
+    removed: i === 2,
+  }));
+  const outcome = source.listPages("s1");
+  expect(fake.requests.at(-1)).toMatchObject({ method: "pages.list", params: { session: "s1" } });
+  fake.replyTo("pages.list", { outcome: "result", connection: 1, result: { pages } });
+  expect(await outcome).toEqual({ ok: true, value: pages });
+  source.close();
+});
