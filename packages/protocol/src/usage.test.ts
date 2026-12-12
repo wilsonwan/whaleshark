@@ -87,6 +87,7 @@ test("the largest override list fits alongside the other settings", () => {
     defaultProjectTrust: "untrusted",
     branchPrefix: "x".repeat(50),
     worktreeFolder: "/" + '"'.repeat(4095),
+    allowPortForwardStreams: false,
     agentSettingsAccess: "widened",
     agentAnswerScope: "started",
     subagentDepth: 8,

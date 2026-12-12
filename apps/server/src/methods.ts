@@ -1,6 +1,8 @@
+import { PortForwards, type ForwardSocketFactory } from "./port-forwards.ts";
 import {
   errorCode,
   maxTimelineSubscriptions,
+  type ForwardCarrier,
   type EventData,
   type EventName,
   type MethodName,
@@ -85,7 +87,11 @@ export interface Call {
 
 /** A handler for each method in the protocol's method table, given its parsed params. */
 export type Handlers = {
-  connected?: (peer: Pick<Call, "transfers" | "sendEvent">) => () => void;
+  connected?: (
+    peer: Pick<Call, "transfers" | "sendEvent"> & {
+      forwards?: (open: NonNullable<ForwardCarrier["onOpen"]>) => void;
+    },
+  ) => () => void;
 } & {
   [M in MethodName]: (params: ParsedParams<M>, call: Call) => Result<M> | Promise<Result<M>>;
 };
@@ -120,6 +126,7 @@ export interface ServerParts {
 
 /** What the handlers are built with, apart from the running server's parts. */
 export interface HandlerOptions {
+  forwardSocket?: ForwardSocketFactory;
   /** The most projects the server holds. */
   maxProjects: number;
   /** Where a listing reads folders. The file system unless a test gives a fake. */
@@ -226,6 +233,7 @@ function serverHandlers(
     directory: parts.directory,
     log: parts.log,
     changed(params) {
+      if (params.allowPortForwardStreams === false) forwards.cancel();
       if (params.worktreeSweep !== undefined) cleanup.settingsChanged();
       if (params.continueAfterLimit === false) sessions.cancelContinues();
     },
@@ -330,12 +338,20 @@ function serverHandlers(
       readPage: (id, path, signal) => files.readPage(id, path, signal),
     },
     archivedCount: (count) => parts.machine.setArchivedSessions(count),
+    archived: (id) => forwards.cancel(id),
     closeTerminals: (id) => closeSessionTerminals(terminals, id, parts.log),
     presence: new WorktreePresence({
       clock: sessionClock,
       log: parts.log,
       ...(options.presenceFiles ? { files: options.presenceFiles } : {}),
     }),
+  });
+  const forwards = new PortForwards({
+    sessions,
+    clock: sessionClock,
+    allowed: () => settings.values.allowPortForwardStreams === true,
+    socket: options.forwardSocket,
+    fail: parts.fail,
   });
   const runGit = gitRunner({ environment: () => environments.get(), clock: sessionClock });
   const clones = new Clones({
@@ -454,6 +470,7 @@ function serverHandlers(
   sessions.usage.start();
   sessionWorktrees.recover().catch(parts.fail);
   parts.onStop(async () => {
+    forwards.cancel();
     const readers = limits.close();
     checks.close();
     forges.stop();
@@ -504,6 +521,7 @@ function serverHandlers(
     ...createTerminalHandlers(terminals),
     connected: (peer) => {
       const disconnect = setups.connect(peer);
+      peer.forwards?.((open, request) => forwards.open(open, request));
       return () => {
         mcp.list.oauth.disconnect(peer.transfers);
         disconnect();

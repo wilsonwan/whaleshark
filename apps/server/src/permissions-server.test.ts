@@ -235,6 +235,7 @@ describe("settings", () => {
       snoozeUntilLimit: false,
       worktreeSweep: false,
       worktreeIdleDays: 14,
+      allowPortForwardStreams: true,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
     });
@@ -267,6 +268,7 @@ describe("settings", () => {
             snoozeUntilLimit: false,
             worktreeSweep: false,
             worktreeIdleDays: 14,
+            allowPortForwardStreams: true,
             agentSettingsAccess: "default",
             agentAnswerScope: "started",
           },
@@ -290,6 +292,7 @@ describe("settings", () => {
       snoozeUntilLimit: false,
       worktreeSweep: false,
       worktreeIdleDays: 14,
+      allowPortForwardStreams: true,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
     });
@@ -374,6 +377,7 @@ describe("migration 6", () => {
       snoozeUntilLimit: false,
       worktreeSweep: false,
       worktreeIdleDays: 14,
+      allowPortForwardStreams: true,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
     });

@@ -39,6 +39,7 @@ export const defaultSettings: SettingsValues = {
   defaultProjectTrust: "ask",
   worktreeFolder: null,
   branchPrefix: defaultBranchPrefix,
+  allowPortForwardStreams: true,
   agentSettingsAccess: "default",
   agentAnswerScope: "started",
 };
@@ -58,6 +59,7 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
   snoozeUntilLimit: z.boolean(),
   worktreeSweep: z.boolean(),
   worktreeIdleDays: z.int().min(1).max(365),
+  allowPortForwardStreams: z.boolean(),
   agentSettingsAccess: agentSettingsAccessSchema,
   agentAnswerScope: agentAnswerScopeSchema,
 };
@@ -93,6 +95,7 @@ const settingAccess: Record<Name, Rule> = {
   subagentFailures: { access: "widenable", confirm: true },
   agentSettingsAccess: { access: "person", confirm: false },
   agentAnswerScope: { access: "person", confirm: false },
+  allowPortForwardStreams: { access: "person", confirm: false },
 };
 
 export class SettingsError extends MethodError {}
@@ -176,15 +179,14 @@ export class Settings {
   }
 
   /**
-   * Reads the stored settings and puts the entity in the directory. A value this server does not
-   * know gets the default, with one log line naming the setting. A row of a name it does not know
-   * is left alone.
+   * An invalid value disables forwarding. Other invalid settings get their default.
+   * A row of a name this server does not know is left alone.
    */
   load(): void {
     const { db, log } = this.#options;
     const rows = db
       .prepare(
-        `SELECT name, CASE WHEN name = 'priceOverrides' AND octet_length(value) > ?
+        `SELECT name, CASE WHEN name IN ('priceOverrides','allowPortForwardStreams') AND octet_length(value) > ?
            THEN NULL ELSE value END AS value
          FROM settings WHERE name IN (${names.map(() => "?").join(", ")})`,
       )
@@ -193,7 +195,10 @@ export class Settings {
     for (const row of rows) {
       const name = String(row.name) as keyof SettingsValues;
       const value = parse<unknown>(String(row.value), valueSchemas[name]);
-      if (value === undefined) {
+      if (value === undefined && name === "allowPortForwardStreams") {
+        values[name] = false;
+        log("The stored allowPortForwardStreams value is invalid, so port forwarding is off");
+      } else if (value === undefined) {
         log(
           `The stored setting ${name} holds a value this server does not know, so it uses the default`,
         );

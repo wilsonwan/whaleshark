@@ -28,7 +28,7 @@ const protectedNames = [
   "subagentsRunning",
   "subagentFailures",
 ];
-const privateNames = ["agentSettingsAccess", "agentAnswerScope"];
+const privateNames = ["agentSettingsAccess", "agentAnswerScope", "allowPortForwardStreams"];
 const row = { agent: null, model: "test", input: 1, output: 2, cacheRead: 0, cacheWrite: 0 };
 const prices = Array.from({ length: 200 }, (_, i) => ({
   ...row,

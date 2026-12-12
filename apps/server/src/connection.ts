@@ -6,6 +6,7 @@ import {
   encodeMessage,
   errorCode,
   featuresInUse,
+  ForwardStreams,
   isMethodName,
   maxFrameLength,
   MessageReader,
@@ -16,6 +17,7 @@ import {
   type EventData,
   type EventName,
   type Hello,
+  type ForwardCarrier,
   type Message,
   type ReplyError,
   type Request,
@@ -77,9 +79,12 @@ export const loggedStrayFrames = 10;
 
 /** Where a connection writes, and how it closes, so that its logic runs without a socket. */
 export interface ConnectionIo {
-  write(bytes: Uint8Array): void;
+  write(bytes: Uint8Array, stream?: number): void;
+  discardStream?: ForwardCarrier["discardStream"];
+  blocked?: () => boolean;
   /** The bytes written and not yet sent. */
   unsentBytes(): number;
+  pendingBytes?(): number;
   /** Ends the connection after what was written so far. Called once. */
   close(): void;
   /** Ends the connection at once, dropping what was not sent. */
@@ -122,7 +127,11 @@ export class ServerConnection {
   #log: (line: string) => void;
   #clock: Clock;
   #hello: Hello;
-  #reader = new MessageReader({ onData: (transfer, data) => this.#data(transfer, data) });
+  #streams?: ForwardStreams;
+  #reader = new MessageReader({
+    onData: (transfer, data) => this.#data(transfer, data),
+    onStream: (frame) => this.#streams?.receive(frame) ?? false,
+  });
   #state: "new" | "hello" | "open" | "closed" = "new";
   #peer: Hello | undefined;
   #features: string[] = [];
@@ -218,7 +227,7 @@ export class ServerConnection {
       for (;;) {
         if (this.#isClosed()) return;
         const result = this.#reader.next();
-        if (result === undefined) return;
+        if (result === undefined || this.#isClosed()) return;
         if (result.kind === "no_preamble") return this.#close();
         if (result.kind === "protocol_error") return this.#protocolError(result.problem);
         this.#handle(result.message);
@@ -247,6 +256,10 @@ export class ServerConnection {
   cut(problem: string): void {
     if (this.#state === "closed") return;
     this.#fail(problem, true);
+  }
+
+  drained(): void {
+    this.#streams?.drained();
   }
 
   /** Tells the connection that its socket closed, normally or not. */
@@ -283,6 +296,19 @@ export class ServerConnection {
       this.#reader.helloAccepted();
       this.#features = featuresInUse(this.#hello, message);
       this.#disconnect = this.#handlers.connected?.({
+        forwards: this.#features.includes("portForwardStreams")
+          ? (onOpen) => {
+              this.#streams = new ForwardStreams({
+                onOpen,
+                write: (bytes, stream) => this.#write(bytes, stream),
+                discardStream: this.#io.discardStream,
+                blocked: this.#io.blocked,
+                unsentBytes: () => this.#io.pendingBytes?.() ?? this.#io.unsentBytes(),
+                schedule: (work) => setImmediate(work),
+                cut: () => this.#fail("stream control output exceeded its limit", true),
+              });
+            }
+          : undefined,
         transfers: this.#transferPort,
         sendEvent: (name, data) => this.#sendEvent(name, data),
       });
@@ -449,7 +475,8 @@ export class ServerConnection {
   }
 
   #protocolError(problem: string): void {
-    this.#log(`Closed a connection (${byeReason.protocolError}): ${problem}${this.#peerText()}`);
+    const peer = problem.startsWith("invalid stream frame") ? "" : this.#peerText();
+    this.#log(`Closed a connection (${byeReason.protocolError}): ${problem}${peer}`);
     this.#closeWithBye(byeReason.protocolError, `The server could not read the client: ${problem}`);
   }
 
@@ -472,10 +499,11 @@ export class ServerConnection {
     return this.#write(bytes);
   }
 
-  #write(bytes: Uint8Array): boolean {
+  #write(bytes: Uint8Array, stream?: number): boolean {
     if (this.#failed) return false;
     try {
-      this.#io.write(bytes);
+      this.#streams?.written(bytes.length);
+      this.#io.write(bytes, stream);
     } catch {
       this.#fail("writing to the client failed");
       return false;
@@ -498,7 +526,7 @@ export class ServerConnection {
   #fail(problem: string, cut = false): void {
     if (this.#failed) return;
     this.#failed = true;
-    this.#log(`Closed a connection: ${problem}${this.#peerText()}`);
+    this.#log(`Closed a connection: ${problem}${this.#streams ? "" : this.#peerText()}`);
     this.#closed();
     try {
       if (cut) this.#io.destroy();
@@ -530,6 +558,8 @@ export class ServerConnection {
       );
     }
     this.#state = "closed";
+    this.#streams?.close();
+    this.#streams = undefined;
     this.#disconnect?.();
     this.#disconnect = undefined;
     this.#clock.clearTimeout(this.#helloTimer);

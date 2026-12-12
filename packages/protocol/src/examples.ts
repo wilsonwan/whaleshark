@@ -615,6 +615,14 @@ const directoryChanged = [
   },
 ];
 
+const forwardSetting = { allowPortForwardStreams: false };
+const machineSettings = settings(34, "ask", "trusted");
+const forwardChange = {
+  epoch,
+  previous: 33,
+  seq: 34,
+  entities: [{ ...machineSettings, data: { ...machineSettings.data, ...forwardSetting } }],
+};
 const childLimits = { subagentDepth: 5, subagentsRunning: 6, subagentFailures: 2 };
 const agentAccess = { agentSettingsAccess: "widened", agentAnswerScope: "any" };
 const childDirectory = [
@@ -642,18 +650,14 @@ const childDirectory = [
       },
     ],
   },
-  {
-    epoch,
-    previous: 33,
-    seq: 34,
-    entities: [
-      {
-        ...settings(34, "ask", "trusted"),
-        data: { ...settings(34, "ask", "trusted").data, ...agentAccess },
-      },
-    ],
-  },
 ];
+const accessSettings = settings(35, "ask", "trusted");
+const accessChange = {
+  epoch,
+  previous: 34,
+  seq: 35,
+  entities: [{ ...accessSettings, data: { ...accessSettings.data, ...agentAccess } }],
+};
 
 /** Example params and results of `folders.list`. */
 const foldersList = {
@@ -3775,6 +3779,12 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       features: ["terminal.frames", "files.transfer"],
       app: { name: "whaleshark-desktop", version: "0.0.1-dev+b4e2c1" },
     },
+    {
+      type: "hello",
+      protocol: 1,
+      features: ["dictation", "portForwardStreams"],
+      app: { name: "whaleshark-server", version: "0.0.1" },
+    },
   ],
   request: [
     ...Object.entries(mcpExamples).flatMap(([name, examples], index) =>
@@ -3879,6 +3889,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.entries(pullWriteExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 2960 + index * 10, examples.params),
     ),
+    ...requests("settings.update", 31100, [forwardSetting]),
     ...requests("settings.update", 3280, [agentAccess]),
   ],
   reply: [
@@ -4083,6 +4094,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       "merge_refused",
       "GitHub did not merge this pull request: Required checks are failing.",
     ),
+    ...replies(31100, settingsUpdate.result),
     ...replies(3280, settingsUpdate.result),
   ],
   event: [
@@ -4103,6 +4115,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...terminalsRemoved.map((data) => ({ type: "event", name: "terminals.removed", data })),
     ...terminalsResync.map((data) => ({ type: "event", name: "terminals.resync", data })),
     ...childDirectory.map((data) => ({ type: "event", name: "directory.changed", data })),
+    { type: "event", name: "directory.changed", data: forwardChange },
+    { type: "event", name: "directory.changed", data: accessChange },
   ],
   bye: [
     {
@@ -4835,7 +4849,7 @@ export const methodExamples: Record<
   "projects.setTrust": projectsSetTrust,
   "settings.update": {
     ...settingsUpdate,
-    params: [...settingsUpdate.params, childLimits, agentAccess],
+    params: [...settingsUpdate.params, childLimits, forwardSetting, agentAccess],
   },
   ...mcpExamples,
   "mcp.add": {
@@ -4924,7 +4938,7 @@ export const methodExamples: Record<
 
 /** Example data of each event in the event table. */
 export const eventExamples: Record<EventName, readonly unknown[]> = {
-  "directory.changed": [...directoryChanged, ...childDirectory],
+  "directory.changed": [...directoryChanged, ...childDirectory, forwardChange, accessChange],
   "notifications.sent": notificationsSent,
   "timeline.changed": timelineChanged,
   "dictation.wordListChanged": wordListChanged,

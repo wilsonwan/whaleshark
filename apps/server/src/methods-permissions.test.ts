@@ -131,6 +131,7 @@ describe("settings.update", () => {
       snoozeUntilLimit: false,
       worktreeSweep: false,
       worktreeIdleDays: 14,
+      allowPortForwardStreams: true,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
     });
@@ -150,6 +151,7 @@ describe("settings.update", () => {
       snoozeUntilLimit: false,
       worktreeSweep: false,
       worktreeIdleDays: 14,
+      allowPortForwardStreams: true,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
     });
