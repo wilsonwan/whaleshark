@@ -1,3 +1,4 @@
+import { checkTools, CodexToolsLog } from "./codex-tools-check.ts";
 import { checkApprovals } from "./codex-approvals-check.ts";
 import { supportedRequests } from "../apps/server/src/codex-rpc.ts";
 import { checkConversation } from "./codex-conversation-check.ts";
@@ -806,6 +807,8 @@ export interface CodexCheckOptions {
   probeMs?: number;
   conversation?: boolean;
   approvals?: boolean;
+  tools?: boolean;
+  ask?: (signal: AbortSignal) => Promise<string>;
 }
 
 /**
@@ -813,16 +816,18 @@ export interface CodexCheckOptions {
  * run, 128 plus the signal's number when interrupted.
  */
 export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<number> {
+  const privateCheck = options.approvals || options.tools;
   const print = options.out ?? ((line: string) => console.log(line));
   const out = (line: string) =>
-    print(options.approvals ? cut(line.replace(/\p{Cc}/gu, " "), 2000) : line);
+    print(privateCheck ? cut(line.replace(/\p{Cc}/gu, " "), 2000) : line);
   const signals = options.signals ?? process;
   const env = options.env ?? process.env;
   const serverEnv = { ...env, WHALESHARK_TERMINAL_HOST: "detached" };
   const configPath = codexConfigPath(env);
-  const configBefore = await hashConfig(configPath, options.approvals);
+  const configBefore = await hashConfig(configPath, privateCheck);
   let view = new CheckView();
-  let log = new ServerLog();
+  const toolsLog = new CodexToolsLog();
+  let log = options.tools ? toolsLog : new ServerLog();
   let interrupted: NodeJS.Signals | undefined;
   const stop = new AbortController();
   const current: { server?: RunningServer } = {};
@@ -842,7 +847,7 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
     current.server = started;
     const listening = await waitUntilListening(started, log, () => interrupted !== undefined);
     if (listening) return started;
-    if (!interrupted && !options.approvals) {
+    if (!interrupted && !privateCheck) {
       out("The server did not start listening. The end of its log:");
       for (const line of log.tail()) out(`  ${line}`);
     }
@@ -850,8 +855,12 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
   };
   const couldNotRun = (error: unknown): number => {
     if (interrupted) return interruptedCode();
-    if (options.approvals) {
-      out("The approvals check could not start or finish.");
+    if (privateCheck) {
+      out(
+        options.tools
+          ? "The tools check could not start or finish."
+          : "The approvals check could not start or finish.",
+      );
       return 1;
     }
     out(`The check could not run: ${error instanceof Error ? oneLine(error.message) : "unknown"}`);
@@ -864,9 +873,11 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
     await mkdir(dataDir);
     await mkdir(project);
     if (Buffer.byteLength(socketPathFor(dataDir)) > maxSocketPathBytes) {
-      out(
-        `The socket path ${socketPathFor(dataDir)} is too long. Run the check with a shorter TMPDIR.`,
-      );
+      if (options.tools) out("The socket path is too long. Run the check with a shorter TMPDIR.");
+      else
+        out(
+          `The socket path ${socketPathFor(dataDir)} is too long. Run the check with a shorter TMPDIR.`,
+        );
       return 1;
     }
     await writeFile(join(project, notesFileName), notesText);
@@ -879,7 +890,7 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
       ).then((texts) => texts.filter((text) => text !== undefined));
     const results: CheckResult[] = [];
 
-    if (options.conversation || options.approvals) {
+    if (options.conversation || privateCheck) {
       const read = async () => readCodexRawLog(await rawLogFiles()).entries;
       const connect = async () => {
         const server = await startListening(dataDir);
@@ -893,8 +904,27 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
         if (current.server?.running)
           results.push(await stopServer(current.server, "server shutdown"));
       };
+      const restart = async () => {
+        await finish();
+        view = new CheckView();
+        log = options.tools ? toolsLog : new ServerLog();
+        log.listening = false;
+        return connect();
+      };
       try {
-        if (options.approvals)
+        if (options.tools)
+          await checkTools({
+            ...(await connect()),
+            restart,
+            read,
+            project,
+            out,
+            signal: stop.signal,
+            timing: options.timing,
+            log: toolsLog,
+            ask: options.ask,
+          });
+        else if (options.approvals)
           await checkApprovals({
             ...(await connect()),
             project,
@@ -910,18 +940,15 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
             read,
             timing: options.timing,
             out: (line) => out(oneLine(line, 400)),
-            restart: async () => {
-              await finish();
-              view = new CheckView();
-              log = new ServerLog();
-              return connect();
-            },
+            restart,
           });
       } catch (error) {
+        if (options.tools && !toolsLog.resumed)
+          out("Unverified resume. The resumed conversation was not confirmed.");
         results.push({
-          name: options.approvals ? "approvals" : "conversation",
+          name: options.tools ? "tools" : options.approvals ? "approvals" : "conversation",
           passed: false,
-          reason: options.approvals
+          reason: privateCheck
             ? "a step failed or was interrupted"
             : error instanceof Error
               ? oneLine(error.message)
@@ -930,14 +957,31 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
       } finally {
         await finish();
       }
-      const after = await hashConfig(configPath, options.approvals);
+      if (options.tools && toolsLog.dummy) {
+        const passed = await toolsLog.verify(dataDir).then(
+          () => true,
+          () => false,
+        );
+        results.push({
+          name: "dummy value in storage and logs",
+          passed,
+          reason: passed ? "absent" : "found or could not check",
+        });
+      }
+      const after = await hashConfig(configPath, privateCheck);
       const same = checkConfigUnchanged(configPath, configBefore, after);
-      if (same.passed && after.startsWith("unchecked"))
+      if (options.tools && [configBefore, after].some((hash) => hash.startsWith("unchecked")))
+        out("Unverified configuration. File exceeds 1 MiB.");
+      else if (same.passed && after.startsWith("unchecked"))
         out(`Skip configuration comparison, ${after}.`);
       else results.push({ ...same, reason: same.passed ? "same bytes" : "changed or unreadable" });
       reported = true;
       for (const result of results)
-        out(`${result.passed ? "Pass" : "FAIL"} ${result.name}, ${result.reason}`);
+        out(
+          `${result.passed ? "Pass" : "FAIL"} ${result.name}, ${options.tools && !result.passed ? "check failed" : result.reason}`,
+        );
+      if (options.tools)
+        return interrupted ? interruptedCode() : results.every((result) => result.passed) ? 0 : 1;
       const tally = tallyCodexDropped(await read());
       if (options.approvals) {
         for (const line of [
@@ -1011,7 +1055,7 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
     results.push(await stopServer(second, "the server stops on SIGTERM after the restart"));
     if (interrupted) return interruptedCode();
 
-    const configAfter = await hashConfig(configPath, options.approvals);
+    const configAfter = await hashConfig(configPath, privateCheck);
     results.push(checkConfigUnchanged(configPath, configBefore, configAfter));
     const reading = readCodexRawLog(await rawLogFiles());
     reported = true;
@@ -1038,8 +1082,9 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
     if (tempRoot !== undefined) await rm(tempRoot, { recursive: true, force: true });
     for (const signal of stopSignals) signals.off(signal, onSignal);
     if (!reported) {
-      const configAfter = await hashConfig(configPath, options.approvals);
-      if (options.approvals)
+      const configAfter = await hashConfig(configPath, privateCheck);
+      if (options.tools) out("Unverified configuration and resume. The check did not finish.");
+      else if (options.approvals)
         out(
           configAfter === configBefore
             ? "Configuration comparison unchanged or unchecked."
