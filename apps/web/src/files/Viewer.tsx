@@ -45,7 +45,7 @@ function Lines({ file, store }: { file: OpenFile; store: FilesStore }) {
     box.scrollTop = file.scroll;
     box.scrollLeft = file.left;
     if (end >= file.lines) store.more();
-  }, [file, file.scroll, file.lines, end, store, file.loading]);
+  }, [file, file.scroll, file.left, file.lines, end, store, file.loading]);
   return (
     <div
       ref={ref}

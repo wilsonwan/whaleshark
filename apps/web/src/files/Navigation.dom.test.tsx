@@ -59,7 +59,7 @@ test("Go to file from the palette switches to an empty file field, then opens an
   await user.type(go(), "bad");
   expect(archived).not.toHaveBeenCalled();
   const list = screen.getByRole("listbox", { name: "Files" });
-  const row = within(list).getByRole("option");
+  const row = within(list).getByRole("option", { name: "one/two/three/bad\\n[U+202E].txt" });
   expect(row.textContent).toContain("one/two/three");
   expect(row.textContent).toContain("bad\\n");
   expect(row.querySelector("[data-hidden-character]")).toBeTruthy();
@@ -78,10 +78,11 @@ test("the finder keeps only the latest waiting query and an omitted row still op
     { list: async () => ok(listing([], { total: 6000, truncated: true })) },
   );
   const held = deferred<Outcome<{ paths: string[]; complete: boolean }>>();
+  const latest = deferred<Outcome<{ paths: string[]; complete: boolean }>>();
   const findFiles = vi
     .spyOn(source, "findFiles")
     .mockReturnValueOnce(held.promise)
-    .mockResolvedValue(ok({ paths: ["hidden"], complete: true }));
+    .mockReturnValueOnce(latest.promise);
   await openSession("s1");
   await shortcut("p", false);
   expect(findFiles.mock.calls).toEqual([[{ session: "s1" }, ""]]);
@@ -92,6 +93,8 @@ test("the finder keeps only the latest waiting query and an omitted row still op
   await act(async () => held.resolve(ok({ paths: ["old"], complete: true })));
   expect(findFiles.mock.calls.map((c) => c[1])).toEqual(["", "abc"]);
   expect(screen.queryByRole("option", { name: /old/ })).toBeNull();
+  expect(screen.getByText("Finding files…")).toBeTruthy();
+  await act(async () => latest.resolve(ok({ paths: ["hidden"], complete: true })));
   await waitFor(() => expect(document.activeElement).toBe(go()));
   await waitFor(() => expect(option(/hidden/).hasAttribute("data-highlighted")).toBe(true));
   await user.keyboard("{Enter}");
@@ -185,4 +188,22 @@ test("Git opens the current rename under the working folder, excluding submodule
   await click(open);
   expect(viewer("new").textContent).toContain("This file no longer exists.");
   expect(git.calls.some((c) => ["stage", "unstage", "diff"].includes(c.action))).toBe(false);
+});
+
+test("Git only opens the untracked row when a staged deletion shares its path", async () => {
+  await startOpen({
+    repositories: {
+      s1: repositoryOf({
+        root: "/repo",
+        folder: "/repo",
+        files: [
+          { path: "f", head: "before" },
+          { path: "f", worktree: "new" },
+        ],
+      }),
+    },
+  });
+  const row = (name: string) => within(screen.getByRole("button", { name }).closest("li")!);
+  expect(row("f, deleted").queryByRole("button", { name: "Open file" })).toBeNull();
+  expect(row("f, untracked").getByRole("button", { name: "Open file" })).toBeTruthy();
 });

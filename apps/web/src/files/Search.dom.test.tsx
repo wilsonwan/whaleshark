@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
-import { openSession } from "../test/git";
+import { openSession, showGitTab } from "../test/git";
 import {
   click,
   deferred,
@@ -185,4 +185,65 @@ test("selected viewer text starts a search, while a multi-line selection leaves 
   selection.setBaseAndExtent(first, 0, code.lastElementChild!.lastChild!, 3);
   await shortcut("f");
   expect(field().value).toBe("one");
+});
+
+test("restoring Git after another session showed Files never sends the hidden query", async () => {
+  const { files } = await start();
+  vi.useFakeTimers();
+  type("waiting");
+  await showGitTab();
+  for (const elapsed of [0, 500]) {
+    await openSession("s2");
+    await shortcut("e");
+    await advance(elapsed);
+    await openSession("s1");
+    expect(screen.getByRole("tab", { name: "Git", selected: true })).toBeTruthy();
+    await advance(500);
+    expect(files.search).not.toHaveBeenCalled();
+  }
+  await click(screen.getByRole("tab", { name: "Files" }));
+  await advance(0);
+  expect(files.search).toHaveBeenCalledExactlyOnceWith("s1", "waiting", {
+    caseSensitive: false,
+    regex: false,
+  });
+});
+
+test("reopening Files waits out the remainder of the 300 ms after typing", async () => {
+  const { files } = await start();
+  vi.useFakeTimers();
+  type("waiting");
+  await advance(100);
+  await showGitTab();
+  await click(screen.getByRole("tab", { name: "Files" }));
+  await advance(199);
+  expect(files.search).not.toHaveBeenCalled();
+  await advance(1);
+  expect(files.search).toHaveBeenCalledTimes(1);
+});
+
+test("holding Enter starts one search per press", async () => {
+  const { files } = await start();
+  const held = deferred<Outcome<FilesSearchResult>>();
+  files.search.mockReturnValue(held.promise);
+  type("find");
+  await enter();
+  for (let i = 0; i < 10; i++) fireEvent.keyDown(field(), { key: "Enter", repeat: true });
+  expect(files.search).toHaveBeenCalledTimes(1);
+  await enter();
+  expect(files.search).toHaveBeenCalledTimes(2);
+  await act(async () => held.resolve(ok({ files: [], complete: true, skipped: 0 })));
+});
+
+test("opening the same match again restores the start of a long line", async () => {
+  await start({ notes: { text: "find " + "x".repeat(500) } });
+  type("find");
+  await enter();
+  const match = within(results()).getByRole("button");
+  await click(match);
+  const box = viewer("notes").querySelector("code")!.parentElement!;
+  fireEvent.scroll(box, { target: { scrollLeft: 900 } });
+  expect(box.scrollLeft).toBe(900);
+  await click(match);
+  expect(box.scrollLeft).toBe(0);
 });

@@ -186,3 +186,97 @@ test("late listings, reads and searches cannot reach another machine with the sa
   expect(screen.queryByRole("region", { name: "a.txt" })).toBeNull();
   expect(document.body.textContent).not.toContain("wrong");
 });
+
+test("a listing that finishes while disconnected leaves the cached tree intact", async () => {
+  const { connect, list } = connectionApp();
+  await connect("local", 1);
+  await openSession("s1");
+  await shortcut("e");
+  const held = deferred<Outcome<FilesListResult>>();
+  list.mockReturnValueOnce(held.promise);
+  await focusWindow();
+  await connect("local", 0);
+  await act(async () => held.resolve(ok(listing([{ kind: "folder", name: "stale" }]))));
+  expect(tree().textContent).not.toContain("stale");
+  expect(item(/^a.txt/)).toBeTruthy();
+});
+
+test("a refresh that finishes on Git cannot replace the tree before the next listing", async () => {
+  const { files } = await start({ original: { text: "a" } });
+  const held = deferred<Outcome<FilesListResult>>();
+  const latest = deferred<Outcome<FilesListResult>>();
+  files.list.mockReturnValueOnce(held.promise).mockReturnValueOnce(latest.promise);
+  await focusWindow();
+  await showGitTab();
+  await act(async () => held.resolve(ok(listing([{ kind: "folder", name: "stale" }]))));
+  await click(screen.getByRole("tab", { name: "Files" }));
+  expect(tree().textContent).not.toContain("stale");
+  expect(item(/^original,/)).toBeTruthy();
+  await act(async () => latest.resolve(ok(listing([{ kind: "folder", name: "latest" }]))));
+  expect(item("latest, folder")).toBeTruthy();
+});
+
+test("returning before a read finishes loads the new first page and its continuation", async () => {
+  const { files } = await start({ notes: { text: "hello!" } });
+  const held = deferred<Outcome<FilesReadResult>>();
+  files.read
+    .mockReturnValueOnce(held.promise)
+    .mockResolvedValueOnce(ok(page("hello", { next: 5, size: 6 })))
+    .mockResolvedValueOnce(ok(page("!", { start: 5, size: 6 })));
+  await click(item(/^notes,/));
+  await showGitTab();
+  await click(screen.getByRole("tab", { name: "Files" }));
+  expect(files.read).toHaveBeenCalledTimes(1);
+  await act(async () => held.resolve(ok(page("stale"))));
+  expect(files.read.mock.calls.map((c) => c[2])).toEqual([0, 0, 5]);
+  expect(viewer("notes").textContent).toContain("hello!");
+  expect(viewer("notes").textContent).not.toContain("stale");
+});
+
+test("collapsing a folder cancels its waiting refresh and allows it to reopen", async () => {
+  const { files } = await start({ "a/one": { text: "1" } });
+  await click(item("a, folder"));
+  const held = deferred<Outcome<FilesListResult>>();
+  files.list.mockClear().mockReturnValueOnce(held.promise);
+  await focusWindow();
+  await click(item("a, folder"));
+  await act(async () => held.resolve(ok(listing([{ kind: "folder", name: "a" }]))));
+  expect(files.list.mock.calls).toEqual([["s1", ""]]);
+  await click(item("a, folder"));
+  expect(item(/^one,/)).toBeTruthy();
+});
+
+test("a new listing for the same folder supersedes its first reply before the refresh completes", async () => {
+  const { files } = await start({
+    "a/b/one": { text: "1" },
+    link: { link: { to: "folder", target: "a/b" } },
+  });
+  const held = deferred<Outcome<FilesListResult>>();
+  const latest = deferred<Outcome<FilesListResult>>();
+  files.list.mockReturnValueOnce(held.promise).mockReturnValueOnce(latest.promise);
+  await click(item("link, link to a folder"));
+  await focusWindow();
+  await act(async () =>
+    held.resolve(ok(listing([{ kind: "folder", name: "stale" }], { path: "a" }))),
+  );
+  expect(files.list).toHaveBeenLastCalledWith("s1", "");
+  expect(tree().textContent).not.toContain("stale");
+  await act(async () => latest.resolve(ok(listing([{ kind: "folder", name: "a" }]))));
+  expect(item(/^one,/)).toBeTruthy();
+});
+
+test("collapsing and reopening a folder during its first listing asks for fresh entries", async () => {
+  const { files } = await start({ "a/one": { text: "1" } });
+  const held = deferred<Outcome<FilesListResult>>();
+  files.list.mockReturnValueOnce(held.promise);
+  await click(item("a, folder"));
+  await click(item("a, folder"));
+  await click(item("a, folder"));
+  expect(files.list).toHaveBeenCalledTimes(2);
+  await act(async () =>
+    held.resolve(ok(listing([{ kind: "folder", name: "stale" }], { path: "a" }))),
+  );
+  expect(files.list.mock.calls.map((c) => c[1])).toEqual(["", "a", "a"]);
+  expect(tree().textContent).not.toContain("stale");
+  expect(item(/^one,/)).toBeTruthy();
+});

@@ -52,8 +52,9 @@ export function Search({ store }: { store: FilesStore }) {
           }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
-            if (e.key === "Enter") store.search();
-            else if (e.key === "Escape") store.edit("");
+            if (e.key === "Enter") {
+              if (!e.repeat) store.search();
+            } else if (e.key === "Escape") store.edit("");
             else if (e.key === "ArrowDown") list.current?.querySelector("button")?.focus();
             else return;
             e.preventDefault();

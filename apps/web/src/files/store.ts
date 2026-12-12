@@ -15,9 +15,35 @@ interface Folder {
   failure?: Failure;
 }
 
+class Transfer {
+  #busy = false;
+  #waiting?: { start: () => Promise<void>; skip: () => void };
+
+  run(work: () => Promise<void>) {
+    return new Promise<void>((resolve, reject) => {
+      this.#waiting?.skip();
+      this.#waiting = {
+        start: () => work().then(resolve, reject),
+        skip: resolve,
+      };
+      if (!this.#busy) {
+        this.#busy = true;
+        void Promise.resolve().then(async () => {
+          while (this.#waiting) {
+            const next = this.#waiting;
+            this.#waiting = undefined;
+            await next.start();
+          }
+          this.#busy = false;
+        });
+      }
+    });
+  }
+}
+
 export class Transfers {
-  listings = Promise.resolve();
-  reads = Promise.resolve();
+  readonly listings = new Transfer();
+  readonly reads = new Transfer();
 }
 
 export class FilesStore {
@@ -33,10 +59,13 @@ export class FilesStore {
   options: SearchOptions = { caseSensitive: false, regex: false };
   results?: Outcome<FilesSearchResult>;
   #searchId = 0;
+  #searchAt = 0;
   #delay?: ReturnType<typeof setTimeout>;
   #attached = false;
   #epoch = 0;
   #refreshing = false;
+  #foldersToList = new Set<string>();
+  #listing?: Promise<void>;
   #again = false;
   #revision = 0;
   #listeners = new Set<() => void>();
@@ -60,12 +89,14 @@ export class FilesStore {
   attach() {
     this.#attached = true;
     this.refresh();
-    if (this.query && !this.results) this.search();
+    if (!this.results) this.#scheduleSearch();
     window.addEventListener("focus", this.refresh);
     return () => {
       window.removeEventListener("focus", this.refresh);
       this.#attached = false;
       this.#epoch++;
+      this.#foldersToList.clear();
+      this.#listing = undefined;
       this.#again = this.#refreshing = false;
       this.#searchId++;
       clearTimeout(this.#delay);
@@ -83,9 +114,10 @@ export class FilesStore {
     const epoch = this.#epoch;
     for (const path of this.folders.keys())
       if (path && !this.expanded.has(path)) this.folders.delete(path);
-    const listings = ["", ...this.expanded].map((path) => this.list(path));
+    this.#foldersToList.clear();
+    const listings = this.#queueListings(["", ...this.expanded]);
     const check = this.file ? this.#read(this.file, true) : undefined;
-    void Promise.all([...listings, check]).then(() => {
+    void Promise.all([listings, check]).then(() => {
       if (epoch !== this.#epoch) return;
       this.#refreshing = false;
       if (this.#again) {
@@ -95,40 +127,59 @@ export class FilesStore {
     });
   };
   list(path: string) {
-    if (!this.#attached) return;
-    const epoch = this.#epoch;
-    const folder: Folder = { listing: this.folders.get(path)?.listing, loading: true };
-    this.folders.set(path, folder);
+    if (this.#attached) return this.#queueListings([path]);
+  }
+  #queueListings(paths: string[]) {
+    for (const path of paths) {
+      this.folders.set(path, { listing: this.folders.get(path)?.listing, loading: true });
+      this.#foldersToList.add(path);
+    }
     this.#publish();
-    const current = () => epoch === this.#epoch && this.folders.get(path) === folder;
-    this.#transfers.listings = this.#transfers.listings.then(async () => {
-      if (!current()) return;
+    const epoch = this.#epoch;
+    this.#listing ??= this.#transfers.listings.run(() => this.#listFolders(epoch));
+    return this.#listing;
+  }
+  async #listFolders(epoch: number) {
+    if (epoch !== this.#epoch) return;
+    for (const path of this.#foldersToList) {
+      this.#foldersToList.delete(path);
+      const folder = this.folders.get(path)!;
       const result = await this.source.list(this.session, path);
-      if (!current()) return;
+      if (epoch !== this.#epoch) return;
+      if (this.folders.get(path) !== folder) continue;
       folder.loading = false;
       if (result.ok) {
         folder.listing = result.value;
-        if (!result.value.truncated) {
-          const prefix = path ? path + "/" : "";
-          const names = new Set(
-            result.value.entries.filter((e) => e.kind === "folder").map((e) => e.name),
-          );
-          for (const child of this.expanded) {
-            if (child.startsWith(prefix) && !names.has(child.slice(prefix.length).split("/")[0])) {
-              this.expanded.delete(child);
-              this.folders.delete(child);
-            }
-          }
-        }
+        if (!result.value.truncated) this.#prune(path, result.value);
       } else folder.failure = result.failure;
       this.#publish();
-    });
-    return this.#transfers.listings;
+    }
+    this.#listing = undefined;
+  }
+  #prune(path: string, listing: FilesListResult) {
+    const prefix = path ? path + "/" : "";
+    const names = new Set(listing.entries.filter((e) => e.kind === "folder").map((e) => e.name));
+    for (const child of this.expanded) {
+      if (child.startsWith(prefix) && !names.has(child.slice(prefix.length).split("/")[0])) {
+        this.expanded.delete(child);
+        this.folders.delete(child);
+        this.#foldersToList.delete(child);
+      }
+    }
   }
   toggle(path: string) {
     if (this.expanded.has(path)) {
       for (const child of this.expanded)
-        if (child === path || child.startsWith(path + "/")) this.expanded.delete(child);
+        if (child === path || child.startsWith(path + "/")) {
+          this.expanded.delete(child);
+          this.#foldersToList.delete(child);
+          const folder = this.folders.get(child);
+          if (folder?.loading) {
+            if (folder.listing)
+              this.folders.set(child, { listing: folder.listing, loading: false });
+            else this.folders.delete(child);
+          }
+        }
     } else {
       this.expanded.add(path);
       if (!this.folders.has(path)) void this.list(path);
@@ -184,12 +235,12 @@ export class FilesStore {
     file.failure = undefined;
     void this.#read(file, file.next === null || file.changed);
   }
-  #read(file: OpenFile, check: boolean) {
+  async #read(file: OpenFile, check: boolean) {
     const epoch = this.#epoch;
     const current = () => epoch === this.#epoch && this.file === file;
     file.pending++;
     this.#publish();
-    this.#transfers.reads = this.#transfers.reads.then(async () => {
+    await this.#transfers.reads.run(async () => {
       if (!current()) return;
       const known = check ? file.version : undefined;
       const offset = check ? 0 : file.next;
@@ -199,11 +250,11 @@ export class FilesStore {
         if (outcome.ok) file.append(outcome.value);
         else file.failure = outcome.failure;
       }
-      file.pending--;
-      this.#publish();
-      if (file.destination !== undefined) this.more();
     });
-    return this.#transfers.reads;
+    if (!current()) return;
+    file.pending--;
+    this.#publish();
+    if (file.destination !== undefined) this.more();
   }
   edit(query: string, options = this.options) {
     clearTimeout(this.#delay);
@@ -212,7 +263,12 @@ export class FilesStore {
     this.options = options;
     this.results = undefined;
     this.#publish();
-    if (this.#attached && validQuery(query)) this.#delay = setTimeout(() => this.search(), 300);
+    this.#searchAt = Date.now() + 300;
+    this.#scheduleSearch();
+  }
+  #scheduleSearch() {
+    if (this.#attached && validQuery(this.query))
+      this.#delay = setTimeout(this.search, Math.max(0, this.#searchAt - Date.now()));
   }
   search = () => {
     clearTimeout(this.#delay);

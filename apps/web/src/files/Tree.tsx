@@ -175,6 +175,9 @@ export function Tree({ store }: { store: FilesStore }) {
       aria-label="Files"
       ref={ref}
       data-files-tree=""
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setWanted(undefined);
+      }}
       tabIndex={rows.length ? -1 : 0}
       onScroll={(e) => {
         store.treeScroll = e.currentTarget.scrollTop;

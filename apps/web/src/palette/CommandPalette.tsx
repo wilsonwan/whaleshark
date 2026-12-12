@@ -1,7 +1,7 @@
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { useFileMatches } from "../files/finder";
 import { openFile, viewerTarget } from "../files/context";
-import { splitPath } from "../git/paths";
+import { plainText, splitPath } from "../git/paths";
 import { PathText } from "../git/PathText";
 import { Search } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -235,6 +235,7 @@ export function CommandPalette() {
                     <Autocomplete.Item
                       key={itemKey(item)}
                       data-key={itemKey(item)}
+                      aria-label={item.kind === "file" ? plainText(item.path) : undefined}
                       value={item}
                       onClick={() => choose(item)}
                       className="flex h-8 cursor-default items-center gap-3 rounded-md px-2.5 text-ui outline-none select-none data-highlighted:bg-hover"

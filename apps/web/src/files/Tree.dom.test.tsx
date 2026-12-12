@@ -211,3 +211,19 @@ test("restores each session's tab, folders, path, scroll and search options", as
   expect(field().value).toBe("");
   expect(item(/^d.txt/)).toBe(document.activeElement);
 });
+
+test("a late link target leaves focus in Search in files", async () => {
+  const { files } = await start({
+    "a/b/child": { text: "file" },
+    link: { link: { to: "folder", target: "a/b" } },
+  });
+  const held = deferred<Awaited<ReturnType<FilesSource["list"]>>>();
+  files.list.mockReturnValueOnce(held.promise);
+  await click(item("link, link to a folder"));
+  expect(files.list).toHaveBeenLastCalledWith("s1", "a");
+  await shortcut("f");
+  expect(document.activeElement).toBe(field());
+  await act(async () => held.resolve(ok(listing([{ name: "b", kind: "folder" }], { path: "a" }))));
+  expect(item("b, folder").getAttribute("aria-expanded")).toBe("true");
+  expect(document.activeElement).toBe(field());
+});

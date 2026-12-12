@@ -187,7 +187,7 @@ function Row({
 function FileList({
   list,
   rows,
-  paths,
+  folder,
   repository,
   chosen,
   availability,
@@ -197,7 +197,7 @@ function FileList({
 }: {
   list: ListName;
   rows: readonly FileRow[];
-  paths: ReadonlyMap<string, string | undefined>;
+  folder: string | undefined;
   repository: GitRepository;
   chosen: string | null;
   availability: ReturnType<typeof writeAvailability>;
@@ -222,7 +222,7 @@ function FileList({
           <Row
             key={row.key}
             row={row}
-            path={paths.get(row.path)}
+            path={folder ? workingPath(repository.root, folder, row.entry) : undefined}
             chosen={row.key === chosen}
             tabbable={row.key === tabbable}
             availability={availability}
@@ -254,16 +254,6 @@ export function FileLists({
       : status.kind === "failed"
         ? status.lastShown?.folder
         : undefined;
-  const paths = useMemo(
-    () =>
-      new Map(
-        repository.entries.map((entry) => [
-          entry.path,
-          folder ? workingPath(repository.root, folder, entry) : undefined,
-        ]),
-      ),
-    [repository, folder],
-  );
   const lists = useMemo(() => fileLists(repository), [repository]);
   const root = useRef<HTMLDivElement>(null);
   const [wanted, setWanted] = useState<Wanted | null>(null);
@@ -323,7 +313,7 @@ export function FileLists({
             key={list}
             list={list}
             rows={lists[list]}
-            paths={paths}
+            folder={folder}
             repository={repository}
             chosen={snapshot.chosen?.key ?? null}
             availability={availability}
