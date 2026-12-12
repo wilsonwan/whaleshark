@@ -276,6 +276,27 @@ describe("steering", () => {
     expect(ofStreamType(session, "result")).toHaveLength(3);
     expect(agentPids(server, session)).toHaveLength(1);
   });
+
+  test("a steer the interrupt's receipt still lists as queued: the turn ends stopped, the steer is a follow-up once, and the next message runs in a new process", async () => {
+    const server = await start("claude-code-keeps-queued");
+    const client = await connect();
+    const session = await claude(client);
+    await send(client, session, "steer");
+    await waitForTool(client, session);
+    await send(client, session, "Also reply blue", "steer");
+    await server.waitForLog(/Handed the queued message \S+ of session \S+ to its agent/u);
+    await client.client.call("sessions.stop", { session });
+    await waitForState(client, session, "stopped");
+    expect((await queueOf(client, session)).map(({ kind, text }) => ({ kind, text }))).toEqual([
+      { kind: "follow-up", text: "Also reply blue" },
+    ]);
+    expect(await turn(client, session, "models")).toBe("done");
+    await settled(client, session);
+    expect(
+      kindsAndTexts(await items(client, session)).filter((line) => line.startsWith("user")),
+    ).toEqual(["user: steer", "user: models", "user: Also reply blue"]);
+    expect(agentPids(server, session)).toHaveLength(2);
+  });
 });
 
 describe("models and effort", () => {
@@ -371,6 +392,7 @@ describe("models and effort", () => {
           { id: "low", name: "Low" },
           { id: "medium", name: "Medium" },
           { id: "high", name: "High" },
+          { id: "ultra", name: "ultra" },
         ],
         defaultThinkingLevel: null,
       },
@@ -419,6 +441,30 @@ describe("compaction and the context figure", () => {
     );
     expect(kindsAndTexts(await items(client, session))).not.toContain(`agent: ${compactedText}`);
   });
+
+  test.each([
+    [
+      "fails",
+      "claude-code-no-context",
+      /Claude Code could not report its context usage: "The stand-in does not report its context usage", in session \S+/u,
+    ],
+    [
+      "gets no answer in 5 seconds",
+      "claude-code-silent-context",
+      /Claude Code did not report its context usage within 5 seconds, in session \S+/u,
+    ],
+  ])(
+    "a context call that %s is logged, leaves the figure unknown, and the next turn runs",
+    async (_, setup, line) => {
+      const server = await start(setup);
+      const client = await connect();
+      const session = await claude(client);
+      expect(await turn(client, session, "models")).toBe("done");
+      await server.waitForLog(line);
+      expect(await turn(client, session, "models")).toBe("done");
+      expect((await sessionData(client, session)).context).toBeNull();
+    },
+  );
 
   test("compact-auto: an auto compaction inside a turn the user started", async () => {
     await start();

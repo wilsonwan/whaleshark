@@ -9,7 +9,7 @@ export interface ContextUsage {
 }
 
 export interface ContextReaderOptions {
-  /** Called only while `alive` holds. */
+  /** Called only while `alive` holds, and only once the call before has settled. */
   read: () => Promise<ContextUsage>;
   alive: () => boolean;
   report: (used: number, limit: number) => void;
@@ -19,7 +19,7 @@ export interface ContextReaderOptions {
 
 /**
  * Reads how full the context is, one call at a time: a read asked for during a call runs once
- * after it.
+ * after it. A call that passes its time is not cancelled, so it still holds back the next one.
  */
 export class ContextReader {
   #options: ContextReaderOptions;
@@ -37,7 +37,9 @@ export class ContextReader {
     }
     if (!this.#options.alive()) return;
     this.#running = true;
-    void this.#read().finally(() => {
+    const call = this.#options.read();
+    void this.#read(call).finally(async () => {
+      await call.catch(() => {});
       this.#running = false;
       if (!this.#again) return;
       this.#again = false;
@@ -45,14 +47,14 @@ export class ContextReader {
     });
   }
 
-  async #read(): Promise<void> {
+  async #read(call: Promise<ContextUsage>): Promise<void> {
     const { clock, log } = this.#options;
     let timer: unknown;
     const timedOut = new Promise<"timed-out">((resolve) => {
       timer = clock.setTimeout(() => resolve("timed-out"), contextCallMs);
     });
     try {
-      const usage = await Promise.race([this.#options.read(), timedOut]);
+      const usage = await Promise.race([call, timedOut]);
       if (usage === "timed-out") {
         log(`Claude Code did not report its context usage within ${contextCallMs / 1000} seconds`);
         return;

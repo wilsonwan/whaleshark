@@ -29,6 +29,10 @@ export const thinkingLevelNames: Readonly<Record<string, string>> = {
   max: "Max",
 };
 
+export function withoutControlCharacters(text: string): string {
+  return text.replace(/\p{Cc}/gu, " ");
+}
+
 export function claudeCodeModels(list: readonly ModelInfo[]): ReportedModel[] {
   return list.slice(0, maxModels).map(claudeCodeModel);
 }
@@ -36,8 +40,10 @@ export function claudeCodeModels(list: readonly ModelInfo[]): ReportedModel[] {
 export function claudeCodeModel(info: ModelInfo): ReportedModel {
   return {
     id: info.value,
-    name: cutString(info.displayName, maxModelNameLength),
-    description: info.description ? cutString(info.description, maxModelDescriptionLength) : null,
+    name: cutString(withoutControlCharacters(info.displayName), maxModelNameLength),
+    description: info.description
+      ? cutString(withoutControlCharacters(info.description), maxModelDescriptionLength)
+      : null,
     default: info.value === defaultModelValue,
     thinkingLevels: thinkingLevels(info.supportedEffortLevels ?? []),
     defaultThinkingLevel: null,
@@ -93,7 +99,7 @@ export async function listClaudeCodeModels(options: ListingOptions): Promise<Rep
         let sdkProcess: SdkProcess | undefined;
         const lines = new LineSplitter(
           maxLine,
-          (line) => sdkProcess?.stdout.write(`${line}\n`),
+          (line) => sdkProcess?.writeLine(line),
           () => {},
         );
         const started = spawnAgentProcess({
@@ -111,7 +117,7 @@ export async function listClaudeCodeModels(options: ListingOptions): Promise<Rep
             sdkProcess?.end(exit);
           },
         });
-        sdkProcess = new SdkProcess(started.stdin, () => started.close());
+        sdkProcess = new SdkProcess(started);
         const spawned = sdkProcess;
         started.started.catch((error: unknown) =>
           spawned.failToStart(error instanceof Error ? error : new Error(String(error))),

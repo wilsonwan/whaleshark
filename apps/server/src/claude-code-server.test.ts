@@ -163,6 +163,7 @@ async function recorded(
     content: name,
     model: () => "default",
     effort: () => undefined,
+    compactsAfterInit: false,
     contextTokens: () => contextTokensBeforeCompaction,
     compacted: () => {},
   };

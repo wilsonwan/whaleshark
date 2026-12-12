@@ -100,6 +100,12 @@ describe("claudeCodeModel", () => {
     expect(agentModelSchema.safeParse(model).success).toBe(true);
   });
 
+  test("control characters in a name and a description become spaces", () => {
+    expect(
+      claudeCodeModel(row({ displayName: "Claude\u001b[31m X\u0085", description: "one\ntwo" })),
+    ).toMatchObject({ name: "Claude [31m X ", description: "one two" });
+  });
+
   test("a value that breaks the id rule is passed on as it is, for the server to drop", () => {
     const model = claudeCodeModel(row({ value: "has space" }));
     expect(model.id).toBe("has space");

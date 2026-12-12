@@ -1,5 +1,5 @@
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { describe, expect, test } from "vite-plus/test";
+import { describe, expect, test, vi } from "vite-plus/test";
 import type { AdapterAttachment } from "./adapter.ts";
 import { userContent, UserMessages } from "./claude-code-input.ts";
 
@@ -99,6 +99,18 @@ describe("userContent", () => {
         },
       },
     ]);
+  });
+
+  test("an image is encoded from the bytes read, part of a larger buffer or not, with no copy of them", async () => {
+    const whole = Uint8Array.from([9, 9, 1, 2, 3, 9]);
+    const from = vi.spyOn(Buffer, "from");
+    const content = await userContent("", [image("part.png", "/part.png", "image/png")], async () =>
+      whole.subarray(2, 5),
+    );
+    const copied = from.mock.calls.some(([source]) => ArrayBuffer.isView(source));
+    from.mockRestore();
+    expect(content).toMatchObject([{ source: { data: "AQID" } }]);
+    expect(copied).toBe(false);
   });
 
   test("an image that cannot be read rejects", async () => {

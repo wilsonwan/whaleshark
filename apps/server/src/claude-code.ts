@@ -64,7 +64,7 @@ import {
   type SwitchResult,
 } from "./claude-code-permissions.ts";
 import { maxLine, SdkProcess } from "./claude-code-process.ts";
-import { HandedSteers } from "./claude-code-steers.ts";
+import { HandedSteers, type HandedSteer } from "./claude-code-steers.ts";
 import { cutString } from "./item-size.ts";
 import { quote } from "./log.ts";
 import { maxUncutEntryBytes } from "./raw-log.ts";
@@ -89,6 +89,8 @@ export const notInstalledText =
   "Claude Code is not installed on this machine. Install it, then send the message again.";
 export const unreadableAttachmentText =
   "Whaleshark could not read an attachment of the message, so it did not send the message to Claude Code.";
+export const modelNotRestoredText =
+  "Claude Code refused the thinking level and would not go back to the model it had, so Whaleshark closed it. Send the message again.";
 export const unreadableVersionText =
   "Whaleshark could not read the version of Claude Code, so it did not start it. Check that Claude Code runs, then send the message again.";
 
@@ -130,15 +132,9 @@ export const interruptOptions = { cancelQueued: true } as const;
 // The SDK's declaration of `interrupt` omits the option its runtime takes.
 type InterruptWith = (
   options: typeof interruptOptions,
-) => Promise<{ cancelled?: string[] } | undefined>;
+) => Promise<{ cancelled?: string[]; still_queued?: string[] } | undefined>;
 
-const effortLevels: readonly string[] = [
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-] satisfies EffortLevel[];
+type TurnEnded = Extract<AdapterEvent, { type: "turn-ended" }>;
 
 const noRecorder = { add: () => {}, remove: () => {} };
 
@@ -320,13 +316,12 @@ class ClaudeCodeSession implements AdapterSession {
   #referenceReported = false;
   #gone = false;
   #exitReported = false;
-  #draining = false;
   #finished: Promise<void>;
   #cancelsQueued: boolean | undefined;
   #steersAwaitingInit: (() => void)[] = [];
   #steers = new HandedSteers();
-  #turnEndHeldForSteer: Extract<AdapterEvent, { type: "turn-ended" }> | undefined;
-  #commandList: readonly unknown[] | undefined;
+  #turnEndHeldForSteer: TurnEnded | undefined;
+  #turnEndAtExit: TurnEnded | undefined;
   #terminalCommandNames: Set<string> | undefined;
 
   constructor(
@@ -355,10 +350,8 @@ class ClaudeCodeSession implements AdapterSession {
       init: (version, reported, details) => this.#init(version, reported, details),
       startupFailed: (reason, text) => this.#startupFailed(reason, text),
       consumed: (uuids) => this.#consumed(uuids),
-      commands: (list) => {
-        this.#commandList = list;
-        this.#reportCommands();
-      },
+      commands: (list) => this.#reportCommands(list),
+      compactionStarting: () => this.#compactionStarting(),
       compactionEnded: () => this.#context.ask(),
     });
     // Claude Code reads CLAUDE_CODE_RESUME_INTERRUPTED_TURN to re-run an interrupted turn by itself.
@@ -377,7 +370,7 @@ class ClaudeCodeSession implements AdapterSession {
       extraArgs: { "thinking-display": "summarized" },
       systemPrompt: { type: "preset", preset: "claude_code" },
       ...(open.model === null ? {} : { model: open.model }),
-      ...(level !== null && effortLevels.includes(level) ? { effort: level as EffortLevel } : {}),
+      ...(level === null ? {} : { effort: level as EffortLevel }),
       ...(open.reference === undefined
         ? { sessionId: this.#conversation }
         : { resume: this.#conversation }),
@@ -391,15 +384,6 @@ class ClaudeCodeSession implements AdapterSession {
       log: (line) => open.log(`${line}, in session ${open.sessionId}`),
       clock,
     });
-    this.#query.supportedCommands().then(
-      (list) => {
-        this.#commandList ??= list;
-        this.#reportCommands();
-      },
-      (error: unknown) => {
-        if (this.#alive()) this.#log("Cannot read the commands of Claude Code", error);
-      },
-    );
     this.#finished = this.#run();
   }
 
@@ -411,6 +395,10 @@ class ClaudeCodeSession implements AdapterSession {
       if (!this.#interruptAsked) return { uuid: randomUUID(), content };
       this.#endInterrupted();
       return undefined;
+    }).catch((error: unknown) => {
+      this.#clearTurn();
+      this.#mapping.turnOver();
+      throw error;
     });
   }
 
@@ -419,7 +407,7 @@ class ClaudeCodeSession implements AdapterSession {
       if (!this.#turnRunning || this.#interruptAsked || !this.#alive()) return;
       if (this.#cancelsQueued === false) return;
       const uuid = randomUUID();
-      if (!this.#steers.add(uuid, key)) return;
+      if (!this.#steers.add(uuid, key, isCompactCommand(text))) return;
       const write = () => this.#writeSteer(uuid, text, attachments);
       if (this.#cancelsQueued === undefined) this.#steersAwaitingInit.push(write);
       else write();
@@ -488,11 +476,32 @@ class ClaudeCodeSession implements AdapterSession {
     try {
       await this.#query.applyFlagSettings({ effortLevel: thinkingLevel as EffortLevel | null });
     } catch (error) {
-      await this.#query.setModel(this.#model ?? undefined).catch(() => {});
-      return switchFailure(target, error, this.#alive());
+      const failure = switchFailure(target, error, this.#alive());
+      await this.#restoreModel();
+      return failure;
     }
     this.#model = model;
     return { outcome: "switched" };
+  }
+
+  async #restoreModel(): Promise<void> {
+    try {
+      await this.#query.setModel(this.#model ?? undefined);
+    } catch (error) {
+      if (!this.#alive()) return;
+      this.#log("Cannot put back the model of Claude Code", error);
+      await this.#endProcess({
+        type: "turn-ended",
+        outcome: "failed",
+        error: modelNotRestoredText,
+      });
+    }
+  }
+
+  async #endProcess(turnEnd: TurnEnded): Promise<void> {
+    this.#turnEndAtExit ??= turnEnd;
+    await this.#agent?.close();
+    await this.#finished;
   }
 
   interrupt(): void {
@@ -501,23 +510,29 @@ class ClaudeCodeSession implements AdapterSession {
     this.#steersAwaitingInit = [];
     this.#steers.dropUnwritten();
     this.#mapping.interruptRequested();
-    this.#interruptForCancelledUuids().then((cancelled) => {
-      for (const uuid of cancelled) this.#steers.delete(uuid);
-      this.#releaseHeldEnd();
-    }, this.#interruptFailed);
+    void this.#interruptQuery();
   }
 
-  async #interruptForCancelledUuids(): Promise<string[]> {
+  async #interruptQuery(): Promise<void> {
+    const handed = this.#steers.uuids;
     const interrupt: InterruptWith = this.#query.interrupt.bind(this.#query);
-    return (await interrupt(interruptOptions))?.cancelled ?? [];
+    try {
+      const receipt = await interrupt(interruptOptions);
+      if (receipt?.still_queued?.some((uuid) => handed.has(uuid))) {
+        this.#open.log(
+          `Claude Code in session ${this.#open.sessionId} kept a steered message after a stop, so Whaleshark closed it`,
+        );
+        return await this.#endProcess({ type: "turn-ended", outcome: "interrupted" });
+      }
+      for (const uuid of receipt?.cancelled ?? []) this.#steers.delete(uuid);
+      this.#releaseHeldEnd();
+    } catch (error) {
+      this.#log("Cannot interrupt the turn of Claude Code", error);
+    }
   }
-
-  #interruptFailed = (error: unknown): void => {
-    this.#log("Cannot interrupt the turn of Claude Code", error);
-  };
 
   #endInterrupted(): void {
-    this.#mapping.interruptOver();
+    this.#mapping.turnOver();
     this.#report({ type: "turn-ended", outcome: "interrupted" });
   }
 
@@ -555,7 +570,12 @@ class ClaudeCodeSession implements AdapterSession {
   }
 
   #alive(): boolean {
-    return !this.#closed && !this.#abandoned && this.#exit === undefined;
+    return (
+      !this.#closed &&
+      !this.#abandoned &&
+      this.#turnEndAtExit === undefined &&
+      this.#exit === undefined
+    );
   }
 
   #log(what: string, error: unknown): void {
@@ -623,7 +643,12 @@ class ClaudeCodeSession implements AdapterSession {
       !sameSet(terminal, this.#terminalCommandNames)
     ) {
       this.#terminalCommandNames = terminal;
-      this.#reportCommands();
+      this.#query.supportedCommands().then(
+        (list) => this.#reportCommands(list),
+        (error: unknown) => {
+          if (this.#alive()) this.#log("Cannot read the commands of Claude Code", error);
+        },
+      );
     }
     const text = modeMismatch(this.#mode, reported);
     if (text === undefined) {
@@ -633,8 +658,8 @@ class ClaudeCodeSession implements AdapterSession {
     }
     this.#report({ type: "mode-refused", mode: this.#mode, text });
     this.#endPending();
+    void this.#interruptQuery();
     this.#dropSteers();
-    this.#interruptForCancelledUuids().catch(this.#interruptFailed);
     return text;
   }
 
@@ -644,14 +669,32 @@ class ClaudeCodeSession implements AdapterSession {
   }
 
   #consumed(uuids: readonly unknown[]): void {
-    for (const key of this.#steers.taken(uuids)) this.#report({ type: "message-taken", key });
+    for (const steer of this.#steers.taken(uuids)) this.#reportTaken(steer);
   }
 
-  #reportCommands(): void {
-    if (this.#commandList === undefined || this.#terminalCommandNames === undefined) return;
+  #reportTaken({ key, compacts }: HandedSteer): void {
+    if (compacts) this.#mapping.compactionAsked();
+    this.#report({ type: "message-taken", key });
+  }
+
+  /**
+   * Claude Code 2.1.345 reports that a steered `/compact` is compacting before the `init` that lists
+   * its UUID.
+   */
+  #compactionStarting(): void {
+    if (this.#turnEndHeldForSteer === undefined) return;
+    const steer = this.#steers.takeCompaction();
+    if (steer === undefined) return;
+    this.#turnEndHeldForSteer = undefined;
+    this.#reportTaken(steer);
+  }
+
+  #reportCommands(list: unknown): void {
+    if (this.#terminalCommandNames === undefined) return;
+    if (!Array.isArray(list)) return this.#drop("a list of commands that is not a list");
     this.#report({
       type: "commands",
-      commands: claudeCodeCommands(this.#commandList, this.#terminalCommandNames),
+      commands: claudeCodeCommands(list as unknown[], this.#terminalCommandNames),
     });
   }
 
@@ -708,7 +751,7 @@ class ClaudeCodeSession implements AdapterSession {
       onOutput: (text) => this.#lines.push(text),
       onExit: (exit) => this.#processEnded(exit),
     });
-    const sdkProcess = new SdkProcess(agent.stdin, () => agent.close());
+    const sdkProcess = new SdkProcess(agent);
     this.#agent = agent;
     this.#process = sdkProcess;
     agent.started.catch((error: unknown) => sdkProcess.failToStart(toError(error)));
@@ -739,7 +782,7 @@ class ClaudeCodeSession implements AdapterSession {
   async #run(): Promise<void> {
     try {
       for await (const message of this.#query) {
-        if (this.#abandoned) break;
+        if (this.#abandoned || this.#turnEndAtExit !== undefined) break;
         this.#reportReference(message);
         this.#mapping.message(message);
       }
@@ -772,20 +815,23 @@ class ClaudeCodeSession implements AdapterSession {
   #reportExited(): void {
     if (this.#exitReported) return;
     this.#exitReported = true;
+    if (this.#turnRunning && this.#turnEndAtExit) this.#report(this.#turnEndAtExit);
     const exit = this.#exit ?? { code: null, signal: null };
     this.#open.report({ type: "exited", ...exit });
   }
 
   #report(event: AdapterEvent): void {
     if (this.#closed || this.#abandoned || this.#gone) return;
-    if (event.type === "turn-ended") {
-      this.#turnRunning = false;
-      this.#interruptAsked = false;
-      this.#turnEndHeldForSteer = undefined;
-      this.#dropSteers();
-      this.#endPending();
-    }
+    if (event.type === "turn-ended") this.#clearTurn();
     this.#open.report(event);
+  }
+
+  #clearTurn(): void {
+    this.#turnRunning = false;
+    this.#interruptAsked = false;
+    this.#turnEndHeldForSteer = undefined;
+    this.#dropSteers();
+    this.#endPending();
   }
 
   #drop(reason: string): void {
@@ -808,16 +854,7 @@ class ClaudeCodeSession implements AdapterSession {
       return;
     }
     if (!isStreamEvent(parsed) || !this.#batch.add(line)) this.#writeRaw(line);
-    const sdkProcess = this.#process;
-    if (sdkProcess === undefined) return;
-    if (!sdkProcess.stdout.write(`${line}\n`) && !this.#draining) {
-      this.#draining = true;
-      this.#agent?.pauseOutput();
-      sdkProcess.stdout.once("drain", () => {
-        this.#draining = false;
-        this.#agent?.resumeOutput();
-      });
-    }
+    this.#process?.writeLine(line);
   }
 }
 

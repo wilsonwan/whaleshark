@@ -75,17 +75,22 @@ describe("claudeCodeCommands", () => {
     ).toEqual(["compact", "review"]);
   });
 
-  test(`at most ${maxCommands} rows are read`, () => {
+  test(`at most ${maxCommands} commands are kept, after those bound to the terminal are left out`, () => {
     const list = Array.from({ length: maxCommands + 10 }, (_, index) => ({ name: `c${index}` }));
     const commands = claudeCodeCommands(list, new Set());
     expect(commands).toHaveLength(maxCommands);
     expect(commands.at(-1)?.name).toBe(`c${maxCommands - 1}`);
+    const without = claudeCodeCommands(list, new Set(["c0", "c1"]));
+    expect(without).toHaveLength(maxCommands);
+    expect(without.at(-1)?.name).toBe(`c${maxCommands + 1}`);
   });
 
-  test(`at most ${maxCommands} terminal names are read, and anything but a list gives none`, () => {
+  test(`a terminal name past position ${maxCommands} still leaves its command out, and anything but a list gives none`, () => {
     const names = Array.from({ length: maxCommands + 1 }, (_, index) => `t${index}`);
-    expect(terminalCommands(names).size).toBe(maxCommands);
-    expect(terminalCommands(names).has(`t${maxCommands}`)).toBe(false);
+    const last = { name: `t${maxCommands}` };
+    expect(claudeCodeCommands([last, { name: "kept" }], terminalCommands(names))).toMatchObject([
+      { name: "kept" },
+    ]);
     expect(terminalCommands("statusline").size).toBe(0);
   });
 });

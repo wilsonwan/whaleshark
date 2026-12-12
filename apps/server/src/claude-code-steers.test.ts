@@ -8,7 +8,10 @@ describe("HandedSteers", () => {
     steers.add("u1", "k1");
     steers.add("u2", "k2");
     expect(steers.untaken).toBe(2);
-    expect(steers.taken(["first", "u2", "u1"])).toEqual(["k2", "k1"]);
+    expect(steers.taken(["first", "u2", "u1"])).toEqual([
+      { key: "k2", compacts: false },
+      { key: "k1", compacts: false },
+    ]);
     expect(steers.taken(["u1", "u2"])).toEqual([]);
     expect(steers.untaken).toBe(0);
   });
@@ -20,7 +23,7 @@ describe("HandedSteers", () => {
     }
     expect(steers.add("over", "k-over")).toBe(false);
     expect(steers.write("over")).toBe(false);
-    expect(steers.taken(["u0"])).toEqual(["k0"]);
+    expect(steers.taken(["u0"])).toHaveLength(1);
     expect(steers.add("next", "k-next")).toBe(true);
     expect(steers.untaken).toBe(maxSessionQueue);
   });
@@ -31,7 +34,7 @@ describe("HandedSteers", () => {
     steers.add("early", "k-early");
     const echoed: unknown[] = [7, null, "early", ...Array.from({ length: 70 }, (_, i) => `x${i}`)];
     echoed[maxEchoedUuids] = "late";
-    expect(steers.taken(echoed)).toEqual(["k-early"]);
+    expect(steers.taken(echoed)).toMatchObject([{ key: "k-early" }]);
     expect(steers.untaken).toBe(1);
   });
 
@@ -42,7 +45,21 @@ describe("HandedSteers", () => {
     expect(steers.write("u1")).toBe(true);
     steers.dropUnwritten();
     expect(steers.write("u2")).toBe(false);
-    expect(steers.taken(["u1", "u2"])).toEqual(["k1"]);
+    expect(steers.taken(["u1", "u2"])).toMatchObject([{ key: "k1" }]);
+  });
+
+  test("a compaction is taken only as the first steer written, and once", () => {
+    const steers = new HandedSteers();
+    steers.add("u0", "unwritten");
+    steers.add("u1", "text");
+    steers.add("u2", "compact", true);
+    steers.write("u1");
+    steers.write("u2");
+    expect(steers.takeCompaction()).toBeUndefined();
+    expect(steers.taken(["u1"])).toHaveLength(1);
+    expect(steers.takeCompaction()).toEqual({ key: "compact", compacts: true });
+    expect(steers.takeCompaction()).toBeUndefined();
+    expect(steers.taken(["u2"])).toEqual([]);
   });
 
   test("a deleted or cleared steer is never reported taken", () => {

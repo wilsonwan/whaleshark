@@ -23,6 +23,7 @@ import {
   standInScriptName,
   standInScripts,
   startFoldersFile,
+  scriptsThatWriteInit,
   scriptsWithoutInit,
   type StandInAsked,
   type StandInMessage,
@@ -33,7 +34,15 @@ import {
 } from "./claude-code-stand-in-scripts.ts";
 
 const authStatuses = ["signed-in", "signed-out", "unreadable", "hang"];
-const behaviours = ["no-cancel", "no-context", "mute"];
+const behaviours = [
+  "no-cancel",
+  "keeps-queued",
+  "no-context",
+  "silent-context",
+  "no-commands",
+  "compacts-after-init",
+  "mute",
+];
 const [version = "0.0.0", ...afterVersion] = process.argv.slice(2);
 const flags: string[] = [];
 while (
@@ -108,6 +117,8 @@ appendFileSync(join(process.env.HOME ?? homedir(), startFoldersFile), `${process
 
 const resumed = argumentValue("--resume");
 const conversation = resumed ?? argumentValue("--session-id") ?? "stand-in-session";
+const namesConversation = resumed !== undefined || argumentValue("--session-id") !== undefined;
+const userOnly = started.settingSources.join(",") === "user";
 const recordFolder = join(process.env.HOME ?? homedir(), ".claude-stand-in");
 const recordPath = join(recordFolder, conversation);
 
@@ -255,7 +266,8 @@ async function play(message: Incoming): Promise<void> {
   const signal = deaf ? undefined : controller.signal;
   const pause = (ms: number) => sleep(ms, undefined, signal ? { signal } : {});
   const takeSteers = () => {
-    const taken = turn.steered.splice(0);
+    const taken = turn.steered.filter((steered) => !steered.text.startsWith("/"));
+    turn.steered = turn.steered.filter((steered) => steered.text.startsWith("/"));
     for (const steered of taken) if (steered.uuid !== undefined) turn.consumed.push(steered.uuid);
     return taken;
   };
@@ -295,12 +307,15 @@ async function play(message: Incoming): Promise<void> {
     model: () => currentModel,
     effort: () => currentEffort,
     contextTokens: () => contextTokens,
+    compactsAfterInit: flags.includes("compacts-after-init"),
     compacted: (tokens) => {
       contextTokens = tokens;
     },
   };
   try {
-    if (!scriptsWithoutInit.has(name)) await write(init(player, name));
+    if (!scriptsWithoutInit.has(name) && !scriptsThatWriteInit.has(name)) {
+      await write(init(player, name));
+    }
     await standInScripts[name]?.(player);
   } catch (error) {
     if (!controller.signal.aborted) throw error;
@@ -334,7 +349,7 @@ function userText(message: unknown): string {
     .join("");
 }
 
-const knownEfforts = ["low", "medium", "high", "xhigh", "max"];
+const knownEfforts = ["low", "medium", "high", "ultra", "xhigh", "max"];
 
 const switchableModes = ["default", "acceptEdits", "auto", "bypassPermissions"];
 
@@ -342,14 +357,17 @@ function interrupt(requestId: unknown, cancelQueued: boolean): void {
   const queued = [...(running?.steered ?? []), ...waiting].flatMap((message) =>
     message.uuid === undefined ? [] : [message.uuid],
   );
-  if (cancelQueued && !flags.includes("no-cancel")) {
+  if (cancelQueued && !flags.includes("no-cancel") && !flags.includes("keeps-queued")) {
     if (running !== undefined)
       running.steered = running.steered.filter((m) => m.uuid === undefined);
     const kept = waiting.filter((message) => message.uuid === undefined);
     waiting.splice(0, waiting.length, ...kept);
     answer(requestId, { still_queued: [], cancelled: queued });
   } else {
-    answer(requestId, { still_queued: queued });
+    answer(requestId, {
+      still_queued: queued,
+      ...(flags.includes("keeps-queued") ? { cancelled: [] } : {}),
+    });
   }
   if (running !== undefined && !running.deaf) running.controller.abort();
 }
@@ -357,9 +375,15 @@ function interrupt(requestId: unknown, cancelQueued: boolean): void {
 function control(requestId: unknown, request: Record<string, unknown>): void {
   if (request.subtype === "initialize") {
     if (flags.includes("mute")) return;
+    if (!namesConversation && !(sdkArguments.includes("--no-session-persistence") && userOnly)) {
+      return fail(
+        requestId,
+        "The stand-in lists its models only with no session persistence and the user's settings",
+      );
+    }
     askWhenAutoModeCannotCheck = request.askWhenAutoModeCannotCheck === true;
     answer(requestId, {
-      commands: standInCommands,
+      commands: flags.includes("no-commands") ? null : standInCommands,
       agents: [],
       output_style: "default",
       available_output_styles: [],
@@ -384,6 +408,10 @@ function control(requestId: unknown, request: Record<string, unknown>): void {
     }
     answer(requestId, {});
   } else if (request.subtype === "get_context_usage") {
+    if (flags.includes("silent-context")) return;
+    if (request.detail !== "summary") {
+      return fail(requestId, "The stand-in reports its context usage only as a summary");
+    }
     if (flags.includes("no-context")) {
       return fail(requestId, "The stand-in does not report its context usage");
     }

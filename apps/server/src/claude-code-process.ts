@@ -1,24 +1,38 @@
 import { EventEmitter } from "node:events";
 import { PassThrough, type Writable } from "node:stream";
 import type { SpawnedProcess } from "@anthropic-ai/claude-agent-sdk";
-import type { ProcessExit } from "./agent-process.ts";
+import type { AgentProcess, ProcessExit } from "./agent-process.ts";
 
 export const maxLine = 8 * 1024 * 1024;
 
 const outputBufferBytes = 1024 * 1024;
 
+type DrivenProcess = Pick<AgentProcess, "stdin" | "close" | "pauseOutput" | "resumeOutput">;
+
 export class SdkProcess implements SpawnedProcess {
   readonly stdin: Writable;
   readonly stdout = new PassThrough({ highWaterMark: outputBufferBytes });
   #events = new EventEmitter();
-  #close: () => Promise<void>;
+  #agent: DrivenProcess;
+  #draining = false;
   #killed = false;
   #exitCode: number | null = null;
   #signalCode: NodeJS.Signals | null = null;
 
-  constructor(stdin: Writable, close: () => Promise<void>) {
-    this.stdin = stdin;
-    this.#close = close;
+  constructor(agent: DrivenProcess) {
+    this.stdin = agent.stdin;
+    this.#agent = agent;
+  }
+
+  /** Pauses the agent's output while the Agent SDK has more to read than the buffer holds. */
+  writeLine(line: string): void {
+    if (this.stdout.write(`${line}\n`) || this.#draining) return;
+    this.#draining = true;
+    this.#agent.pauseOutput();
+    this.stdout.once("drain", () => {
+      this.#draining = false;
+      this.#agent.resumeOutput();
+    });
   }
 
   get killed(): boolean {
@@ -35,7 +49,7 @@ export class SdkProcess implements SpawnedProcess {
 
   kill(): boolean {
     this.#killed = true;
-    void this.#close();
+    void this.#agent.close();
     return true;
   }
 

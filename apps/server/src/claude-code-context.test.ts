@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { contextCallMs, ContextReader, type ContextUsage } from "./claude-code-context.ts";
 import type { SessionClock } from "./timeline.ts";
@@ -86,7 +87,7 @@ describe("ContextReader", () => {
     expect(run.calls).toHaveLength(2);
   });
 
-  test(`a call that passes ${contextCallMs / 1000} seconds reports nothing, logs one line, and lets the next run`, async () => {
+  test(`a call that passes ${contextCallMs / 1000} seconds reports nothing, logs one line, and still holds back the next until it settles`, async () => {
     const run = reader();
     run.context.ask();
     run.clock.advance(contextCallMs - 1);
@@ -98,11 +99,27 @@ describe("ContextReader", () => {
         `Claude Code did not report its context usage within ${contextCallMs / 1000} seconds`,
       ]),
     );
+    run.context.ask();
+    await setImmediate();
+    expect(run.calls).toHaveLength(1);
     run.calls[0]?.resolve(usage(5, 10));
+    await vi.waitFor(() => expect(run.calls).toHaveLength(2));
+    expect(run.figures).toEqual([]);
+    run.calls[1]?.resolve(usage(6, 10));
+    await vi.waitFor(() => expect(run.figures).toEqual([[6, 10]]));
+    expect(run.logs).toHaveLength(1);
+  });
+
+  test("a call that fails after its time adds no line, and the next runs", async () => {
+    const run = reader();
+    run.context.ask();
+    run.clock.advance(contextCallMs);
+    await vi.waitFor(() => expect(run.logs).toHaveLength(1));
+    run.calls[0]?.reject(new Error("too late"));
+    await setImmediate();
+    expect(run.logs).toHaveLength(1);
     run.context.ask();
     expect(run.calls).toHaveLength(2);
-    await Promise.resolve();
-    expect(run.figures).toEqual([]);
   });
 
   test("a call that fails reports nothing and logs one line with the reason, quoted and cut", async () => {

@@ -72,6 +72,8 @@ export interface StandInPlayer {
   model(): string;
   effort(): string | undefined;
   contextTokens(): number;
+  /** Claude Code 2.1.345 starts a `/compact` before it writes that run's `init`. */
+  readonly compactsAfterInit: boolean;
   compacted(tokens: number): void;
 }
 
@@ -231,7 +233,7 @@ export const standInModels = [
     displayName: "Stand-in refused",
     description: "A model the stand-in will not switch to",
     supportsEffort: true,
-    supportedEffortLevels: ["low", "medium", "high"],
+    supportedEffortLevels: ["low", "medium", "high", "ultra"],
   },
 ];
 export const refusedModel = "stand-in-refused";
@@ -1255,7 +1257,14 @@ export const standInScripts: Record<string, StandInScript> = {
   },
 
   async compact(player) {
-    await compaction(player, "manual");
+    const initFirst = player.compactsAfterInit;
+    if (initFirst) await player.write(init(player));
+    if (player.content === failingCompactCommand) {
+      await failedCompaction(player);
+      if (!initFirst) await player.write(init(player));
+      return success(player, compactErrorText);
+    }
+    await compactingStatus(player);
     await player.write({
       type: "system",
       subtype: "status",
@@ -1263,6 +1272,8 @@ export const standInScripts: Record<string, StandInScript> = {
       compact_result: "success",
       ...envelope(player),
     });
+    if (!initFirst) await player.write(init(player));
+    await compactBoundary(player, "manual");
     await success(player, compactedText);
   },
 
@@ -1270,25 +1281,13 @@ export const standInScripts: Record<string, StandInScript> = {
     const first = new Assistant(player, { partial: true });
     await first.text([autoCompactText[0]!]);
     await first.end();
-    await compaction(player, "auto");
+    await compactingStatus(player);
+    await compactBoundary(player, "auto");
     await closeWith(player, autoCompactText[1]!);
   },
 
   async "compact-fail"(player) {
-    await player.write({
-      type: "system",
-      subtype: "status",
-      status: "compacting",
-      ...envelope(player),
-    });
-    await player.write({
-      type: "system",
-      subtype: "status",
-      status: null,
-      compact_result: "failed",
-      compact_error: compactErrorText,
-      ...envelope(player),
-    });
+    await failedCompaction(player);
     await success(player, compactErrorText);
   },
 
@@ -1313,13 +1312,28 @@ export const standInScripts: Record<string, StandInScript> = {
   },
 };
 
-async function compaction(player: StandInPlayer, trigger: "manual" | "auto"): Promise<void> {
-  await player.write({
+function compactingStatus(player: StandInPlayer): Promise<void> {
+  return player.write({
     type: "system",
     subtype: "status",
     status: "compacting",
     ...envelope(player),
   });
+}
+
+async function failedCompaction(player: StandInPlayer): Promise<void> {
+  await compactingStatus(player);
+  await player.write({
+    type: "system",
+    subtype: "status",
+    status: null,
+    compact_result: "failed",
+    compact_error: compactErrorText,
+    ...envelope(player),
+  });
+}
+
+async function compactBoundary(player: StandInPlayer, trigger: "manual" | "auto"): Promise<void> {
   const before = player.contextTokens();
   player.compacted(contextTokensAfterCompaction);
   await player.write({
@@ -1352,7 +1366,11 @@ function fileLines(text: string): string[] {
   return text.split("\n").filter((line) => line.startsWith("Attached file: "));
 }
 
+export const failingCompactCommand = "/compact fail";
+
 export const scriptsWithoutInit: ReadonlySet<string> = new Set(["startup", "unstarted"]);
+
+export const scriptsThatWriteInit: ReadonlySet<string> = new Set(["compact"]);
 
 export const deafScripts: ReadonlySet<string> = new Set(["deaf"]);
 

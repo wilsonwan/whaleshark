@@ -7,11 +7,18 @@ import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { maxSessionQueue, type Answer, type PermissionMode } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import type { AdapterEvent, AdapterOpenOptions, AdapterSession, AgentAdapter } from "./adapter.ts";
+import type {
+  AdapterAttachment,
+  AdapterEvent,
+  AdapterOpenOptions,
+  AdapterSession,
+  AgentAdapter,
+} from "./adapter.ts";
 import {
   claudeCodeAdapter,
   installedClaudeCode,
   interruptOptions,
+  modelNotRestoredText,
   notInstalledText,
   readSignedIn,
   StreamBatch,
@@ -23,6 +30,7 @@ import {
   contextTokensAfterCompaction,
   contextTokensBeforeCompaction,
   contextWindow,
+  failingCompactCommand,
   localOutputText,
   modeErrorText,
   refusedModelText,
@@ -675,6 +683,26 @@ describe("steering", () => {
     expect(ofType(run, "turn-ended")).toHaveLength(2);
   });
 
+  test("a stop whose receipt says a steer stays queued ends the process, and the steer is never taken or answered", async () => {
+    const run = await openSession("full-access", true, { flags: ["keeps-queued"] });
+    await run.session.startTurn("steer", []);
+    await firstTool(run);
+    run.session.steer("k1", "Also reply blue", []);
+    await setImmediate();
+    run.session.interrupt();
+    await vi.waitFor(() => expect(ofType(run, "exited")).toHaveLength(1), wait);
+    expect(controlResponses(run).find((response) => "still_queued" in response)).toEqual({
+      still_queued: [expect.any(String)],
+      cancelled: [],
+    });
+    expect(run.events.slice(-2)).toEqual([
+      { type: "turn-ended", outcome: "interrupted" },
+      expect.objectContaining({ type: "exited" }),
+    ]);
+    expect(takenKeys(run)).toEqual([]);
+    expect(texts(run.events)).toEqual([]);
+  });
+
   test("a Claude Code whose init does not offer to cancel queued messages takes no steer, and the adapter stops declaring steer", async () => {
     const adapter = claudeCodeAdapter({ locate: () => standIn(standInVersion, "no-cancel") });
     expect(adapter.capabilities.steer).toBe(true);
@@ -927,13 +955,43 @@ describe("models and effort", () => {
     expect(texts(plain.events)).toEqual(["model: default\neffort: default"]);
   });
 
-  test("a level Claude Code's SDK does not know is not passed at open", async () => {
+  test("a level the list offers and the Agent SDK's types do not name is passed at open and on a switch", async () => {
     const run = await openSession("full-access", true, {
-      model: "default",
+      model: "stand-in-refused",
       thinkingLevel: "ultra",
     });
     await turn(run, "models");
-    expect(texts(run.events)).toEqual(["model: default\neffort: default"]);
+    expect(texts(run.events)).toEqual(["model: stand-in-refused\neffort: ultra"]);
+    expect(await run.session.setModel("default", "low")).toEqual({ outcome: "switched" });
+    expect(await run.session.setModel("default", "ultra")).toEqual({ outcome: "switched" });
+    const since = run.events.length;
+    await turn(run, "models");
+    expect(texts(run.events.slice(since))).toEqual(["model: default\neffort: ultra"]);
+  });
+
+  test("a refused level whose model cannot be put back ends the process before the refusal is given", async () => {
+    const run = await openSession("full-access", true, { model: "stand-in-refused" });
+    await turn(run, "models");
+    expect(await run.session.setModel("default", "bogus")).toEqual({
+      outcome: "refused",
+      text: "The stand-in does not know the effort level bogus",
+    });
+    expect(run.events.at(-1)).toMatchObject({ type: "exited" });
+    expect(ofType(run, "turn-ended")).toHaveLength(1);
+    expect(run.logs).toContain(
+      `Cannot put back the model of Claude Code in session s1: "${refusedModelText}"`,
+    );
+  });
+
+  test("a model that cannot be put back during a turn fails the turn with a text that says why, before the exit", async () => {
+    const run = await openSession("full-access", true, { model: "stand-in-refused" });
+    await run.session.startTurn("slow", []);
+    await vi.waitFor(() => expect(ofType(run, "reference")).toHaveLength(1), wait);
+    expect(await run.session.setModel("default", "bogus")).toMatchObject({ outcome: "refused" });
+    expect(run.events.slice(-2)).toEqual([
+      { type: "turn-ended", outcome: "failed", error: modelNotRestoredText },
+      expect.objectContaining({ type: "exited" }),
+    ]);
   });
 
   test("a switch sets the model and the level; a null level clears the level", async () => {
@@ -964,9 +1022,9 @@ describe("models and effort", () => {
   test("a level Claude Code refuses is refused, and the model it had is put back", async () => {
     const run = await openSession("full-access", true, { model: "default", thinkingLevel: "low" });
     await turn(run, "models");
-    expect(await run.session.setModel("stand-in-small", "ultra")).toEqual({
+    expect(await run.session.setModel("stand-in-small", "bogus")).toEqual({
       outcome: "refused",
-      text: "The stand-in does not know the effort level ultra",
+      text: "The stand-in does not know the effort level bogus",
     });
     const since = run.events.length;
     await turn(run, "models");
@@ -1055,6 +1113,64 @@ describe("compaction and the context figure", () => {
     ]);
   });
 
+  test.each([
+    ["before", []],
+    ["after", ["compacts-after-init"]],
+  ] as const)(
+    "a /compact steered into a running turn is manual from its start and follows its message, with its init %s the compaction",
+    async (_, flags) => {
+      const run = await openSession("full-access", true, { flags: [...flags] });
+      await run.session.startTurn("steer", []);
+      await firstTool(run);
+      run.session.steer("k1", "/compact keep this", []);
+      expect(await ended(run)).toEqual({ type: "turn-ended", outcome: "done" });
+      expect(compactionItems(run).map((item) => [item.trigger, item.status])).toEqual([
+        ["manual", "running"],
+        ["manual", "done"],
+      ]);
+      expect(takenKeys(run)).toEqual(["k1"]);
+      const taken = run.events.findIndex((event) => event.type === "message-taken");
+      const compacting = run.events.findIndex(
+        (event) => event.type === "item-added" && event.content.kind === "compaction",
+      );
+      expect(taken).toBeLessThan(compacting);
+      expect(ofType(run, "turn-ended")).toHaveLength(1);
+    },
+  );
+
+  test("a steered /compact that fails is manual", async () => {
+    const run = await openSession("full-access");
+    await run.session.startTurn("steer", []);
+    await firstTool(run);
+    run.session.steer("k1", failingCompactCommand, []);
+    await ended(run);
+    expect(compactionItems(run).map((item) => [item.trigger, item.status])).toEqual([
+      ["manual", "running"],
+      ["manual", "failed"],
+    ]);
+  });
+
+  test("a compaction by itself in the run of a steer that waits before a /compact is automatic", async () => {
+    const run = await openSession("full-access");
+    const fifo = join(root, "slow.png");
+    execFileSync("mkfifo", [fifo]);
+    await run.session.startTurn("models", []);
+    run.session.steer("k1", "compact-auto", [
+      { kind: "image", name: "slow.png", mediaType: "image/png", size: 3, path: fifo },
+    ]);
+    run.session.steer("k2", "/compact", []);
+    await vi.waitFor(() => expect(ofType(run, "context")).toHaveLength(1), wait);
+    writeFileSync(fifo, "png");
+    expect(await ended(run)).toEqual({ type: "turn-ended", outcome: "done" });
+    expect(takenKeys(run)).toEqual(["k1", "k2"]);
+    expect(compactionItems(run).map((item) => [item.trigger, item.status])).toEqual([
+      ["auto", "running"],
+      ["auto", "done"],
+      ["manual", "running"],
+      ["manual", "done"],
+    ]);
+  });
+
   test("compact-auto: an auto compaction inside the user's turn, between its texts", async () => {
     const run = await openSession("full-access");
     await turn(run, "compact-auto");
@@ -1093,8 +1209,26 @@ describe("compaction and the context figure", () => {
 });
 
 describe("commands", () => {
+  test("a list that is no list is dropped, and the mode Claude Code started in is still checked", async () => {
+    const run = await openSession("auto", true, { flags: ["no-commands"] });
+    expect(await turn(run, "mode-refused")).toMatchObject({ outcome: "failed" });
+    expect(ofType(run, "mode-refused")).toMatchObject([{ mode: "auto" }]);
+    await vi.waitFor(
+      () => expect(run.drops).toEqual(["a list of commands that is not a list"]),
+      wait,
+    );
+    expect(ofType(run, "commands")).toEqual([]);
+  });
+
+  test("a mode Claude Code will not run in does not hold back the list", async () => {
+    const run = await openSession("auto");
+    expect(await turn(run, "mode-refused")).toMatchObject({ outcome: "failed" });
+    await vi.waitFor(() => expect(ofType(run, "commands")).toHaveLength(1), wait);
+  });
+
   test("the list is reported at the process's start without the terminal's commands, and again when it changes, and a local command's output is a message", async () => {
     const run = await openSession("full-access");
+    await turn(run, "models");
     await turn(run, "commands");
     const lists = ofType(run, "commands").map((event) => event.commands.map((c) => c.name));
     expect(lists[0]).toEqual(["compact", "review"]);
@@ -1172,5 +1306,45 @@ describe("attachments", () => {
       ]),
     ).rejects.toThrow(unreadableAttachmentText);
     expect(await turn(run, "models")).toEqual({ type: "turn-ended", outcome: "done" });
+  });
+
+  const gone = (): AdapterAttachment => ({
+    kind: "image",
+    name: "gone.png",
+    mediaType: "image/png",
+    size: 1,
+    path: join(root, "gone.png"),
+  });
+
+  test("a stop while an image that cannot be read is read leaves the next turn to run to its end", async () => {
+    const run = await openSession("full-access");
+    const starting = run.session.startTurn("look", [gone()]);
+    run.session.interrupt();
+    await expect(starting).rejects.toThrow(unreadableAttachmentText);
+    expect(await turn(run, "models")).toEqual({ type: "turn-ended", outcome: "done" });
+    expect(texts(run.events)).toEqual(["model: default\neffort: default"]);
+  });
+
+  test("a /compact whose image cannot be read leaves the next automatic compaction automatic", async () => {
+    const run = await openSession("full-access");
+    await expect(run.session.startTurn("/compact", [gone()])).rejects.toThrow();
+    await turn(run, "compact-auto");
+    expect(compactionItems(run).map((item) => item.trigger)).toEqual(["auto", "auto"]);
+  });
+
+  test("a /compact stopped while its image is read leaves the next automatic compaction automatic", async () => {
+    const run = await openSession("full-access");
+    const fifo = join(root, "slow.png");
+    execFileSync("mkfifo", [fifo]);
+    const starting = run.session.startTurn("/compact", [
+      { kind: "image", name: "slow.png", mediaType: "image/png", size: 3, path: fifo },
+    ]);
+    run.session.interrupt();
+    await writeFile(fifo, "png");
+    await starting;
+    const since = run.events.length;
+    await run.session.startTurn("compact-auto", []);
+    await ended(run, since);
+    expect(compactionItems(run).map((item) => item.trigger)).toEqual(["auto", "auto"]);
   });
 });

@@ -26,7 +26,12 @@ interface Run {
   feed(...messages: unknown[]): void;
 }
 
-const quiet = { consumed: () => {}, commands: () => {}, compactionEnded: () => {} };
+const quiet = {
+  consumed: () => {},
+  commands: () => {},
+  compactionStarting: () => {},
+  compactionEnded: () => {},
+};
 
 const runs: Run[] = [];
 
@@ -86,6 +91,7 @@ function start(failInit?: string): Run {
     startupFailed: (reason, text) => startups.push([reason, text]),
     consumed: (uuids) => consumed.push([...uuids]),
     commands: (list) => commandLists.push([...list]),
+    compactionStarting: () => {},
     compactionEnded: () => run.compactionsEnded++,
   });
   const run: Run = {
@@ -1660,6 +1666,7 @@ describe("consumed messages", () => {
       startupFailed: () => {},
       consumed: (uuids) => order.push(`consumed:${uuids.join(",")}`),
       commands: () => {},
+      compactionStarting: () => {},
       compactionEnded: () => {},
     });
     mapping.message({ ...messageStart("m1"), ...echoed(["a"], "a") });

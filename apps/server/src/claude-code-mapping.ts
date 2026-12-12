@@ -24,6 +24,8 @@ export interface MappingSink {
   startupFailed(reason: string, text: string): void;
   consumed(uuids: readonly unknown[]): void;
   commands(list: readonly unknown[]): void;
+  /** Called before the compaction's trigger is read, so that `compactionAsked` can still be called. */
+  compactionStarting(): void;
   compactionEnded(): void;
 }
 
@@ -122,9 +124,9 @@ export class ClaudeCodeMapping {
     this.#interrupted = true;
   }
 
-  /** The interrupted turn ended without a `result`. */
-  interruptOver(): void {
-    this.#interrupted = false;
+  /** The turn ended without a `result`. */
+  turnOver(): void {
+    this.#reset();
   }
 
   compactionAsked(): void {
@@ -461,6 +463,7 @@ export class ClaudeCodeMapping {
       return this.#endCompaction("failed", { error }, this.#openTrigger());
     }
     if (message.status !== "compacting" || this.#compaction !== undefined) return;
+    this.#sink.compactionStarting();
     const trigger = this.#openTrigger();
     const key = this.#compactionKey();
     this.#compaction = { key, trigger };

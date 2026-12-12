@@ -33,7 +33,8 @@ export async function userContent(
   for (const image of images) {
     const mediaType = image.mediaType;
     if (mediaType === null) throw new Error(`The image ${image.name} has no media type`);
-    const data = Buffer.from(await read(image.path)).toString("base64");
+    const bytes = await read(image.path);
+    const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
     blocks.push({ type: "image", source: { type: "base64", media_type: mediaType, data } });
   }
   return blocks;

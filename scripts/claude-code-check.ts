@@ -212,6 +212,7 @@ export function tallyDropped(messages: readonly LoggedMessage[]): DroppedTally {
         startupFailed: () => {},
         consumed: handled,
         commands: handled,
+        compactionStarting: () => {},
         compactionEnded: handled,
       });
       held = { mapping, reports };
@@ -1217,7 +1218,7 @@ export function formatReport(report: Report): string[] {
       : ["What the conversation steps showed:", ...report.conversation.map((note) => `  ${note}`)]),
     `Raw log: ${reading.messages.length} messages, ${reading.stderrLines} stderr lines, ` +
       `${reading.cutEntries} cut entries, ${reading.otherEntries} other entries`,
-  ];
+  ].map((line) => line.replace(/\p{Cc}/gu, " "));
 }
 
 /** The version in an SDK package's `package.json` text. */

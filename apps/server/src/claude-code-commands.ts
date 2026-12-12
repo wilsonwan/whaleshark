@@ -35,17 +35,16 @@ export function claudeCodeCommands(
   list: readonly unknown[],
   terminal: ReadonlySet<string>,
 ): Command[] {
-  return list
-    .slice(0, maxCommands)
-    .flatMap((slash) => claudeCodeCommand(slash) ?? [])
-    .filter((command) => !terminal.has(command.name));
+  const commands: Command[] = [];
+  for (const slash of list) {
+    if (commands.length >= maxCommands) break;
+    const command = claudeCodeCommand(slash);
+    if (command !== undefined && !terminal.has(command.name)) commands.push(command);
+  }
+  return commands;
 }
 
 export function terminalCommands(names: unknown): Set<string> {
   if (!Array.isArray(names)) return new Set();
-  return new Set(
-    (names as unknown[])
-      .slice(0, maxCommands)
-      .filter((name): name is string => typeof name === "string"),
-  );
+  return new Set((names as unknown[]).filter((name): name is string => typeof name === "string"));
 }

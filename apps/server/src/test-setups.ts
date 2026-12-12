@@ -65,7 +65,11 @@ export type StandInFlag =
   | "unreadable"
   | "hang"
   | "no-cancel"
+  | "keeps-queued"
   | "no-context"
+  | "silent-context"
+  | "no-commands"
+  | "compacts-after-init"
   | "mute";
 
 export function standIn(version: string, ...flags: StandInFlag[]): ClaudeCodeProgram {
@@ -619,6 +623,11 @@ export const testSetups: Record<string, ServerSetup> = {
   ),
   "claude-code-hanging-status": onlyClaudeCode(() => () => standIn(standInVersion, "hang")),
   "claude-code-no-cancel": onlyClaudeCode(() => () => standIn(standInVersion, "no-cancel")),
+  "claude-code-keeps-queued": onlyClaudeCode(() => () => standIn(standInVersion, "keeps-queued")),
+  "claude-code-no-context": onlyClaudeCode(() => () => standIn(standInVersion, "no-context")),
+  "claude-code-silent-context": onlyClaudeCode(
+    () => () => standIn(standInVersion, "silent-context"),
+  ),
   "claude-code-missing-later": onlyClaudeCodeChanging(() => undefined),
   "claude-code-missing-later-short-cache": onlyClaudeCodeChanging(
     () => undefined,
