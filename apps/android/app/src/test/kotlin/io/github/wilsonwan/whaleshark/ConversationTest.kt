@@ -149,6 +149,7 @@ class ConversationTest {
                 57 to "Trust /home/ada/code/api?\nNot trusted",
                 59 to "Trust /home/ada/code/api?\nCancelled",
                 61 to "Message from fake",
+                75 to "Page from fake",
                 78 to "Failed\nPlan limit reached",
                 79 to "Message from fake",
                 80 to "You: Continue where you stopped.",

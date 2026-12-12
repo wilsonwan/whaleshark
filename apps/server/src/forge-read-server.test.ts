@@ -191,6 +191,9 @@ test("every read rejects another host before requesting an account", async () =>
     () => client.call("forge.pullRequest", { target, number: 2 }),
     () => client.call("forge.comments", { target, number: 2 }),
     () => client.call("forge.comment", { target, id: "a" }),
+    () => client.call("forge.changedFiles", { target, number: 2 }),
+    () => client.call("forge.fileDiff", { target, number: 2, path: "file" }),
+    () => client.call("forge.startText", { target, number: 2, kind: "issue" }),
     () => client.call("forge.choices", { target }),
   ])
     expect(await refusal(call())).toMatchObject({ code: "not_on_forge" });

@@ -134,6 +134,7 @@ internal fun ShellScreen(shell: Shell) {
                 }
                 val destination = sessions?.newSession?.destination
                 LaunchedEffect(sessions, destination, over) {
+                    if (over != null) sessions?.closePage()
                     if (over == "new" && destination != null && machine?.sessions === sessions) {
                         session = destination
                         over = null

@@ -73,8 +73,6 @@ import { requestDetails, timelineItem } from "./server-items";
   over when the chosen machine changes.
 */
 
-export const noSecretsYet = "The server cannot take a secret yet, so this cannot be answered here";
-
 export const requestMissingText = "The details of this request could not be found.";
 
 export const requestUnshowableText = "This request needs a newer version of the app.";
@@ -119,7 +117,7 @@ const sessionStates: Readonly<Record<string, Exclude<SessionState, "needs-you">>
   error: "error",
 };
 
-const summaryKinds: readonly string[] = ["approval", "question", "trust"];
+const summaryKinds: readonly string[] = ["approval", "question", "trust", "secret"];
 
 const agentStates: Readonly<Record<string, AgentState>> = {
   ready: "ready",
@@ -146,6 +144,7 @@ function sessionOf({ id, data }: SessionEntity, agentName: string): Session {
     model: data.model ?? null,
     thinkingLevel: data.thinkingLevel ?? null,
     context: data.context ?? null,
+    hold: data.hold ?? null,
     worktree: data.worktree ?? null,
     pullRequest: data.pullRequest ?? null,
   };
@@ -204,6 +203,15 @@ function failureOf(outcome: Exclude<RequestOutcome, { outcome: "result" }>): Fai
       ? requestClosedText
       : (failureTexts[outcome.code] ?? outcome.message);
   return { message, code: outcome.code };
+}
+
+function secretAnswerOutcome(outcome: RequestOutcome<"sessions.answer">): Outcome<void> {
+  if (outcome.outcome === "result") return ok(undefined);
+  if (outcome.outcome === "failure" || outcome.code === errorCode.requestClosed)
+    return { ok: false, failure: failureOf(outcome) };
+  if (outcome.code === errorCode.invalidParams)
+    return failed("The secret answer is invalid.", outcome.code);
+  return failed("The server could not take this answer.");
 }
 
 function cutQuery(text: string): string {
@@ -1191,7 +1199,8 @@ export function createServerSource(server: DesktopServer): ServerSource {
     compact: (session) => call("sessions.compact", { session }, () => undefined),
     stop: (session) => call("sessions.stop", { session }, () => undefined),
     answer: (session, request, answer) => {
-      if (answer.kind === "secret") return Promise.resolve(failed(noSecretsYet));
+      if (answer.kind === "secret")
+        return ask("sessions.answer", { session, request, answer }).then(secretAnswerOutcome);
       const given =
         answer.kind === "question"
           ? {

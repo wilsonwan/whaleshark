@@ -50,9 +50,10 @@ function identity(value: unknown) {
   return { id, name, images: Array.isArray(value.input) && value.input.includes("image") };
 }
 
-export function selection(data: unknown) {
+export function selection(data: unknown, drop?: (reason: string) => void) {
   if (!fields(data)) return;
   const model = identity(data.model);
+  if (data.model != null && !model) drop?.("an invalid Pi usage model");
   const level = thinkingLevelIdSchema.safeParse(data.thinkingLevel).data;
   if (model && level) return { ...model, level };
 }
