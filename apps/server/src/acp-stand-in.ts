@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
+import { LineSplitter } from "./agent-process.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   askRequestId,
@@ -380,7 +380,8 @@ async function play(
   try {
     if (title) {
       reportTitle("prompt", { prompt: message });
-      if (title === "normal")
+      if (title === "level-change") level = "high";
+      if (title === "normal" || title === "level-change")
         await player.update({
           sessionUpdate: "config_option_update",
           configOptions: modeState().configOptions,
@@ -694,8 +695,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
   }
 }
 
-const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
-input.on("line", (line) => {
+function receive(line: string) {
   let message: {
     id?: unknown;
     method?: unknown;
@@ -720,5 +720,12 @@ input.on("line", (line) => {
     if (message.error === undefined) open?.resolve(message.result);
     else open?.reject(message.error);
   }
-});
-input.on("close", () => process.exit(0));
+}
+const input = new LineSplitter(
+  16 * 1024 * 1024,
+  receive,
+  () => process.exit(1),
+  (part) => Buffer.byteLength(part),
+);
+process.stdin.setEncoding("utf8").on("data", (text: string) => input.push(text));
+process.stdin.on("end", () => process.exit(0));

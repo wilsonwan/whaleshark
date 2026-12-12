@@ -65,6 +65,7 @@ export interface AcpLinkOptions {
   onQuestion?: (params: unknown, id: RpcId) => Reply<CreateElicitationResponse>;
   /** The SDK treats a missing session on close or delete as a successful response. */
   onCleanupError?: () => void;
+  onUnsupportedRequest?: () => void;
   onWithdraw?: (id: RpcId) => void;
 }
 
@@ -231,6 +232,7 @@ export class AcpLink {
             : { action: "cancel" },
       )
       .onRequest("*", ({ method }) => {
+        options.onUnsupportedRequest?.();
         options.log(`Refused a request of the agent: ${quote(method, 64)}`);
         throw RequestError.methodNotFound(method);
       });
@@ -344,6 +346,8 @@ export class AcpLink {
     if (Buffer.byteLength(line) > maxLineBytes) throw new PromptTooLarge();
     if (method === "session/prompt" && this.#options.token && line.includes(this.#options.token))
       throw new RequestError(-32602, "The message contains private session data.");
+    if (method === "session/prompt" && isRecord(params) && typeof params.sessionId === "string")
+      this.#output?.begin(params.sessionId, this.#options.onUpdate);
     this.#nextId++;
     this.#queued++;
     const controller = new AbortController();
@@ -549,7 +553,7 @@ export class AcpLink {
       this.#replayed++;
       return;
     }
-    if (!this.#batch.add(line)) this.writeRaw(line);
+    if (!this.#output?.omitText && !this.#batch.add(line)) this.writeRaw(line);
     try {
       this.#options.onUpdate(params);
     } catch {

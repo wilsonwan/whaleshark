@@ -64,7 +64,7 @@ function setup(hooks = toolsHooks) {
   }
   const approvals = () =>
     events.filter((e) => e.type === "request" && e.details.kind === "approval");
-  return { update, ask, approvals, tools, requests };
+  return { update, ask, approvals, tools, requests, mapping };
 }
 
 test("only one decision for the current verified action can be made in advance", async () => {
@@ -153,4 +153,62 @@ test("completed, opening, and secret actions are cancelled", async () => {
     expect(run.approvals()).toHaveLength(0);
   }
   expect(await setup().ask({}, options, false, true)).toEqual(cancelled);
+});
+
+test("completed calls stay ineligible beyond the bounded history", async () => {
+  const run = setup();
+  const finish = (i: number) => run.update({ toolCallId: String(i), status: "completed" });
+  for (let i = 0; i < 2048; i++) finish(i);
+  expect(await run.ask({ toolCallId: "0" })).toEqual(cancelled);
+  expect(await run.ask({ toolCallId: "fresh" })).toEqual(allowed);
+  finish(2048);
+  const old = run.ask({ toolCallId: "0" });
+  run.requests.end();
+  expect(await old).toEqual(cancelled);
+  run.mapping.endTurn({ outcome: "done" });
+  run.mapping.beginTurn();
+  const again = run.ask({ toolCallId: "0" });
+  run.requests.end();
+  expect(await again).toEqual(cancelled);
+});
+
+test("past calls remain ineligible after a turn and after their id is reused", async () => {
+  const run = setup();
+  run.update({ status: "completed" });
+  run.mapping.endTurn({ outcome: "done" });
+  run.mapping.beginTurn();
+  expect(await run.ask()).toEqual(cancelled);
+  run.update({});
+  const pending = run.ask();
+  run.requests.end();
+  expect(await pending).toEqual(cancelled);
+});
+
+test("advance permission compares every location of the reported action", async () => {
+  const run = setup();
+  const paths = (path: string) => ({ locations: [{ path: "first" }, { path }] });
+  run.update(paths("second"));
+  const pending = run.ask(paths("third"));
+  run.requests.end();
+  expect(await pending).toEqual(cancelled);
+  const same = setup();
+  same.update(paths("same"));
+  expect(await same.ask(paths("same"))).toEqual(allowed);
+});
+
+test("the live grant matches complete case-sensitive names only", () => {
+  const { tools } = setup();
+  for (const name of ["show", "show_message_more", "SHOW_MESSAGE", "Show_Message"])
+    expect(tools.allows({ ...call, _meta: source(name) })).toBe(false);
+  expect(tools.allows(call)).toBe(true);
+});
+
+test("opening and full-access decisions never consult pre-allowance", async () => {
+  const identify = vi.fn(toolsHooks.mcpTool!);
+  const run = setup({ ...toolsHooks, mcpTool: identify });
+  expect(await run.ask({}, options, false, true)).toEqual(cancelled);
+  expect(await run.requests.permission(2, { toolCall: call, options }, false, false, true)).toEqual(
+    allowed,
+  );
+  expect(identify).not.toHaveBeenCalled();
 });

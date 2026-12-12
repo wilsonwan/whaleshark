@@ -8,6 +8,7 @@ import {
   TooManyRequests,
   type AcpLinkOptions,
 } from "./acp-stream.ts";
+import { GivenSecrets } from "./given-secrets.ts";
 import { TestClock } from "./test-sessions.ts";
 
 interface Harness {
@@ -671,6 +672,208 @@ describe("an ACP link with a private grant", () => {
       sessionId,
       update: { sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text } },
     }) + "\n";
+
+  test("a replacement response has only a fixed envelope and the pending numeric id", async () => {
+    const run = harness({ token });
+    const pending = run.link.request("session/new", {});
+    await sent(run, 1);
+    run.link.push(
+      JSON.stringify({
+        jsonrpc: token,
+        id: 0,
+        result: { sessionId: "private-reference" },
+        extra: "original",
+      }) + "\n",
+    );
+    expect(run.raw.join("").includes(token)).toBe(false);
+    await expect(pending).rejects.toThrow("private data");
+    expect(run.raw.join("")).not.toContain("private-reference");
+    expect(run.raw.join("")).not.toContain("original");
+  });
+
+  test.each(["rawOutput", "rawInput", "content"])(
+    "successive tool updates protect split %s before logging and mapping",
+    (field) => {
+      const run = harness({ token });
+      const part = (text: string) =>
+        update({
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "t",
+            [field]:
+              field === "content"
+                ? [{ type: "content", content: { type: "text", text } }]
+                : { value: text },
+          },
+        }) + "\n";
+      run.link.push(part(token.slice(0, 18)) + part(token.slice(18)));
+      run.link.close();
+      for (const data of [run.raw.join(""), JSON.stringify(run.updates)]) {
+        expect(data.includes(token.slice(0, 18))).toBe(false);
+        expect(data.includes(token.slice(18))).toBe(false);
+      }
+      expect(run.updates.at(-1)).toMatchObject({ update: { sensitive: true } });
+    },
+  );
+
+  test.each(["tool_call", "tool_call_update"])(
+    "scrubbed %s updates are sensitive",
+    (sessionUpdate) => {
+      const run = harness({ token });
+      run.link.push(
+        update({ update: { sessionUpdate, toolCallId: "t", title: "test", rawInput: token } }) +
+          "\n",
+      );
+      expect(run.updates).toMatchObject([{ update: { sensitive: true, rawInput: "[secret]" } }]);
+    },
+  );
+
+  test.each(["agent_message_chunk", "agent_thought_chunk"])(
+    "split literal JSON escapes in %s are protected before recording",
+    (kind) => {
+      const run = harness({ token });
+      const escaped = Array.from(token, (c) => "\\u00" + c.charCodeAt(0).toString(16)).join("");
+      for (const text of [escaped.slice(0, 89), escaped.slice(89, 170), escaped.slice(170)])
+        run.link.push(chunk(text, "m").replace("agent_message_chunk", kind));
+      run.link.finishText();
+      run.link.close();
+      const text = run.updates
+        .map((u) => (u as { update: { content: { text: string } } }).update.content.text)
+        .join("");
+      expect(text === "[secret]").toBe(true);
+      expect(run.raw.join("").includes("u0062")).toBe(false);
+    },
+  );
+
+  test("grant matching covers JSON escapes and treats URL escapes as ordinary text", () => {
+    const run = harness({ token });
+    const encoded = "%61" + "%62".repeat(42);
+    run.link.push(chunk(encoded, "message"));
+    run.link.finishText();
+    expect(run.updates).toMatchObject([{ update: { content: { text: encoded } } }]);
+  });
+
+  test("a prompt answer between fragments keeps the continuation out of later output", () => {
+    const run = harness({ token });
+    run.link.push(chunk(token.slice(0, 20), "first"));
+    run.link.finishText();
+    run.link.push(chunk(token.slice(20), "second"));
+    run.link.finishText();
+    run.link.close();
+    expect(JSON.stringify([run.raw, run.updates]).includes(token.slice(20))).toBe(false);
+  });
+
+  test.each(["stderr", "text"])(
+    "a given secret ending with a grant prefix stays private in the %s recording",
+    (kind) => {
+      const secrets = new GivenSecrets();
+      const value = "synthetic-disposable-value" + token[0];
+      secrets.add(1, value);
+      const raw: string[] = [];
+      const run = harness({ token, rawLog: (line) => raw.push(secrets.scrub(line)) });
+      if (kind === "stderr") run.link.stderr("stderr: " + value);
+      else run.link.push(chunk(value, "m"));
+      run.link.finishText();
+      run.link.close();
+      expect(raw.join("").includes(value.slice(0, -1))).toBe(false);
+    },
+  );
+
+  test("ordinary escapes and letters keep their spelling at message boundaries", async () => {
+    const run = harness({ token });
+    const prompt = run.link.request("session/prompt", { sessionId: "s" });
+    await sent(run, 1);
+    const first = "\\u0021a";
+    run.link.push(chunk(first, "one") + chunk("b", "two") + chunk("ack", "three") + response(0));
+    await prompt;
+    run.link.finishText();
+    expect(
+      run.updates
+        .map((u) => (u as { update: { content: { text: string } } }).update.content.text)
+        .join(""),
+    ).toBe(first + "back");
+  });
+
+  test("a literal escape can continue in a different message of a live prompt", async () => {
+    const run = harness({ token });
+    const pending = run.link.request("session/prompt", { sessionId: "s" });
+    await sent(run, 1);
+    const escaped = "\\u0061" + "\\u0062".repeat(42);
+    run.link.push(
+      chunk(escaped.slice(0, 125), "one") + chunk(escaped.slice(125), "two") + response(0),
+    );
+    await pending;
+    run.link.finishText();
+    run.link.close();
+    const data = JSON.stringify([run.raw, run.updates]);
+    expect(
+      data.includes(token.slice(0, 18)) || data.includes(token.slice(20)) || data.includes("u0062"),
+    ).toBe(false);
+  });
+
+  test("tool text keeps its content type when a grant starts with t", () => {
+    const run = harness({ token: "t" + token.slice(1) });
+    const content = [{ type: "content", content: { type: "text", text: "shown" } }];
+    run.link.push(
+      update({ update: { sessionUpdate: "tool_call_update", toolCallId: "t", content } }) + "\n",
+    );
+    expect(run.updates).toMatchObject([{ update: { content } }]);
+  });
+
+  test("tool fields share the 2,000 stream budget and redact overflow", () => {
+    const run = harness({ token });
+    for (let i = 0; i < 1999; i++) run.link.push(chunk("a", String(i)));
+    const part = (text: string, id: string) =>
+      update({
+        update: { sessionUpdate: "tool_call", toolCallId: id, title: "tool", rawInput: text },
+      }) + "\n";
+    run.link.push(part("a", "first") + part("a", "overflow") + part(token.slice(1), "first"));
+    expect(run.updates.slice(-3)).toMatchObject([
+      { update: { rawInput: "a" } },
+      { update: { rawInput: "[secret]", sensitive: true } },
+      { update: { rawInput: "[secret]", sensitive: true } },
+    ]);
+  });
+
+  test("a steering prompt keeps the current text stream intact", async () => {
+    const run = harness({ token });
+    const prompt = run.link.request("session/prompt", { sessionId: "s" });
+    await sent(run, 1);
+    run.link.push(chunk("data", "m"));
+    const steering = run.link.request("session/prompt", { sessionId: "s" });
+    await sent(run, 2);
+    run.link.push(response(1) + chunk("!", "m") + response(0));
+    await Promise.all([prompt, steering]);
+    run.link.finishText();
+    expect(run.updates).toMatchObject([
+      { update: { content: { text: "dat" } } },
+      { update: { content: { text: "a!" } } },
+    ]);
+  });
+
+  test("a first tool result and its completion protect both parts of an echo", () => {
+    const run = harness({ token });
+    const value = token.slice(0, 20);
+    run.link.push(
+      update({
+        update: { sessionUpdate: "tool_call", toolCallId: "tool", title: "Tool", rawOutput: value },
+      }) +
+        "\n" +
+        update({
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "tool",
+            status: "completed",
+            rawOutput: token.slice(20),
+          },
+        }) +
+        "\n",
+    );
+    run.link.close();
+    const data = JSON.stringify([run.raw, run.updates]);
+    expect(data.includes(value) || data.includes(token.slice(20))).toBe(false);
+  });
+
   test("2,000 streams each hold at most a 42-character prefix, overflow redacts and a mismatch releases ordinary text", () => {
     const made = harness({ token });
     for (let n = 0; n <= 2000; n++) made.link.push(chunk(token.slice(0, 42), String(n)));

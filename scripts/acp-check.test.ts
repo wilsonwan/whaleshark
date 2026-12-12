@@ -727,6 +727,24 @@ describe("the tools and titles check", () => {
     expect(JSON.stringify(evidence)).not.toContain("private");
   });
 
+  test("a cancelled permission cannot borrow the reply to a reused RPC id", () => {
+    const other = request({
+      toolCall: { ...call, toolCallId: "other", rawInput: { text: "other" } },
+    });
+    for (const cancel of [
+      logged("to", { id: "private", result: { outcome: { outcome: "cancelled" } } }),
+      logged("from", { method: "$/cancel_request", params: { requestId: "private" } }),
+      logged("to", { id: "private", error: { code: -32603, message: "cancelled" } }),
+    ]) {
+      expect(check(start, request(), cancel, other, selected, end).advance).toBe(false);
+      expect(check(start, request(), cancel, selected, end).advance).toBe(false);
+    }
+    expect(check(start, request(), other, selected, end).advance).toBe(false);
+    for (const id of ["", undefined, 0]) {
+      const withId = (row: AcpLogged) => ({ ...row, message: { ...row.message, id } });
+      expect(check(start, withId(request()), withId(selected), end).advance).toBe(id === 0);
+    }
+  });
   const secret = item({
     kind: "request",
     request: "r",
@@ -734,7 +752,11 @@ describe("the tools and titles check", () => {
     outcome: "answered",
   });
   test("the length alone cannot confirm discovery or scrubbing", () => {
-    const tool = (name: string, output: string) =>
+    const tool = (
+      name: string,
+      output: string,
+      input: unknown = name === "find_tools" ? { query: "ask_for_secret" } : { label: "check" },
+    ) =>
       item({
         kind: "tool",
         status: "done",
@@ -743,7 +765,7 @@ describe("the tools and titles check", () => {
           kind: "other",
           name: "whaleshark__" + name,
           summary: null,
-          input: null,
+          input: JSON.stringify(input),
           output,
           outputTruncated: false,
         },
@@ -751,6 +773,11 @@ describe("the tools and titles check", () => {
     const find = tool("find_tools", "found");
     const ask = tool("ask_for_secret", "[secret]");
     const rows = [find, ask, secret, agentItem("12")];
+    if (ask.kind !== "tool" || ask.tool.kind !== "other") throw new Error("Expected a tool");
+    for (const input of [null, "{"]) {
+      const invalid = { ...ask, tool: { ...ask.tool, input } };
+      expect(secretResult([find, invalid, secret, agentItem("12")], 12)).toBe(false);
+    }
     expect(secretResult(rows, 12)).toBe(true);
     for (const row of rows)
       expect(
@@ -760,6 +787,18 @@ describe("the tools and titles check", () => {
         ),
       ).toBe(false);
     expect(secretResult(rows, 13)).toBe(false);
+    expect(secretResult([agentItem("12"), find, ask, secret], 12)).toBe(false);
+    for (const unrelated of [
+      [ask, find, secret],
+      [find, secret, ask],
+      [secret, find, ask],
+      [find, tool("ask_for_secret", "[secret]", { label: "other" }), secret],
+      [tool("find_tools", "found", { query: "other" }), ask, secret],
+      [find, ask, ask, secret],
+      [find, ask, secret, secret],
+      [find, tool("ask_for_secret", "[secret]", null), secret],
+    ])
+      expect(secretResult([...unrelated, agentItem("12")], 12)).toBe(false);
     expect(
       secretResult([find, tool("ask_for_secret", "hidden"), secret, agentItem("12")], 12),
     ).toBe(false);

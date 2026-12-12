@@ -341,6 +341,24 @@ export async function playTitle(
     return { stopReason: "cancelled" };
   }
   switch (title) {
+    case "terminal":
+      await player
+        .request("terminal/create", { sessionId, command: "stand-in" })
+        .catch(() => report("refused", {}));
+      break;
+    case "wrong-content":
+      await player.update({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "image", text: "Other data" },
+      });
+      break;
+    case "wrong-update":
+      await player.write({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId, update: [] },
+      });
+      break;
     case "permission":
     case "question": {
       const answer =

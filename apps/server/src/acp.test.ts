@@ -1628,6 +1628,17 @@ describe("the ACP tools handover", () => {
     expect(reply.join("")).toBe("ok");
   });
 
+  test("a grant cannot enable an undeclared handover", async () => {
+    const tools = grant();
+    const run = await openWith({ ...acpTest, toolArgs: ["--with-tools"] }, { program, tools });
+    expect(run.adapter).not.toHaveProperty("tools");
+    expect(run.adapter.capabilities.relayedServers).toBe(false);
+    await inspect(run, "session/new");
+    expect(tools.confirmServers.mock.calls).toEqual([[[]]]);
+    expect(tools.release).toHaveBeenCalledOnce();
+    expect(itemsOf(run, "notice")).toHaveLength(1);
+  });
+
   test("no grant adds no flags or servers", async () => {
     await inspect(await openWith(toolsHooks, { program }), "session/new");
   });

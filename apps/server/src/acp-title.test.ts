@@ -405,3 +405,20 @@ test.each([
   );
   await stop(server);
 });
+
+test.each(["terminal", "wrong-content", "wrong-update", "level-change"] as const)(
+  "a title rejects %s even if the agent returns a normal answer",
+  async (title) => {
+    await expect(agent({}, { title }).title?.(options())).rejects.toThrow(/could not write/);
+    if (title === "terminal") expect(events()).toContain("refused");
+    expect(events()).toContain("delete");
+    expect(standInSessions()).toEqual([]);
+  },
+);
+
+test("a title prompt preserves Unicode line and paragraph separators", async () => {
+  const message = "one\u2028two\u2029three";
+  const job = options(message, AbortSignal.timeout(wait.timeout));
+  await expect(agent().title?.(job)).resolves.toBe("Repair the pipeline");
+  expect(reports()[2].prompt).toContain(JSON.stringify(message));
+});

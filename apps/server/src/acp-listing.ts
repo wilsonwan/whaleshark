@@ -108,6 +108,7 @@ export async function isolatedAcp<T>(
     onCleanupError: () => {
       cleanupError = true;
     },
+    onUnsupportedRequest: title ? refuse : undefined,
     onPermission: () => {
       refuse();
       return { outcome: { outcome: "cancelled" } };

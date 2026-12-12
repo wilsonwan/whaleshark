@@ -12,26 +12,48 @@ export function refined(title: string | undefined, text: string) {
 }
 
 export function secretResult(items: readonly TimelineItem[], length: number | undefined) {
-  const called = (name: string, scrub = false) =>
-    items.some(
-      (item) =>
-        item.kind === "tool" &&
-        item.status === "done" &&
-        item.tool.kind === "other" &&
-        ["whaleshark__" + name, "whaleshark." + name].includes(item.tool.name) &&
-        (!scrub || item.tool.output?.includes("[secret]")),
-    );
+  const calls = items.filter(
+    (item) =>
+      item.kind === "tool" &&
+      item.tool.kind === "other" &&
+      /^whaleshark(?:__|\.)(?:find_tools|ask_for_secret)$/u.test(item.tool.name),
+  );
+  const matches = (item: TimelineItem | undefined, name: string, key: string, value: string) => {
+    if (
+      item?.kind !== "tool" ||
+      item.status !== "done" ||
+      item.tool.kind !== "other" ||
+      !["whaleshark__" + name, "whaleshark." + name].includes(item.tool.name) ||
+      !item.tool.input
+    )
+      return false;
+    try {
+      const input: unknown = JSON.parse(item.tool.input);
+      return (
+        isFields(input) &&
+        input[key] === value &&
+        (name !== "ask_for_secret" || item.tool.output?.includes("[secret]") === true)
+      );
+    } catch {
+      return false;
+    }
+  };
+  const requests = items.filter(
+    (item) => item.kind === "request" && item.details.kind === "secret",
+  );
+  const [request] = requests;
   return (
     length !== undefined &&
-    called("find_tools") &&
-    called("ask_for_secret", true) &&
-    items.some(
-      (item) =>
-        item.kind === "request" &&
-        item.details.kind === "secret" &&
-        item.details.label === "check" &&
-        item.outcome === "answered",
-    ) &&
+    calls.length === 2 &&
+    matches(calls[0], "find_tools", "query", "ask_for_secret") &&
+    matches(calls[1], "ask_for_secret", "label", "check") &&
+    requests.length === 1 &&
+    request?.kind === "request" &&
+    request.details.kind === "secret" &&
+    request.details.label === "check" &&
+    request.outcome === "answered" &&
+    items.indexOf(request) > items.indexOf(calls[1]!) &&
+    items.findIndex((item) => item.kind === "agent" && item.text.trim()) > items.indexOf(request) &&
     items
       .filter((item) => item.kind === "agent")
       .map((item) => item.text)
@@ -51,6 +73,7 @@ export function messageEvidence(
   let turn: unknown;
   let permission: Fields | undefined;
   let once: unknown;
+  let pending = false;
   let selected = false;
   let finished = false;
   let notice = false;
@@ -75,10 +98,11 @@ export function messageEvidence(
     }
     if (turn === undefined || typeof reference !== "string") continue;
     if (direction === "to") {
+      if (!pending || !permission || message.id !== permission.id || message.method !== undefined)
+        continue;
+      pending = false;
       const outcome = isFields(message.result) && message.result.outcome;
       if (
-        permission &&
-        message.id === permission.id &&
         isFields(outcome) &&
         outcome.outcome === "selected" &&
         outcome.optionId === once &&
@@ -87,6 +111,13 @@ export function messageEvidence(
         selected = true;
       continue;
     }
+    if (
+      pending &&
+      permission &&
+      ((message.method === "$/cancel_request" && params.requestId === permission.id) ||
+        (message.method !== undefined && message.id === permission.id))
+    )
+      pending = false;
     if (message.method === undefined && message.id === turn) {
       finished = isFields(message.result) && message.result.stopReason === "end_turn";
       break;
@@ -121,6 +152,7 @@ export function messageEvidence(
       continue;
     if (permission) ambiguous = true;
     permission = message;
+    pending = typeof message.id === "string" ? !!message.id : Number.isSafeInteger(message.id);
     const origin = hooks.mcpTool?.(call);
     if (origin?.server !== "whaleshark" || origin.tool !== "show_message") continue;
     const options = params.options.filter(isFields);
@@ -209,7 +241,7 @@ export async function checkTools(
   const name = "discover and use ask_for_secret";
   const { since, seq } = await turns.begin(
     name,
-    "Use Whaleshark find_tools to discover ask_for_secret. Call it with label check. Reply only with the number of characters as digits. Never repeat the value.",
+    "Use Whaleshark find_tools with query ask_for_secret to discover ask_for_secret. Call it with label check. Reply only with the number of characters as digits. Never repeat the value.",
   );
   let length: number | undefined;
   await answerUntil(client, view, session, since, turns.settledAfter(seq), person, (value) => {

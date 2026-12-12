@@ -150,6 +150,7 @@ export class AcpMapping {
   #revision = 0;
   #finished = new Set<string>();
   #past = new Set<string>();
+  #completeHistory = true;
   #kept = 0;
   #capLogged = false;
 
@@ -174,9 +175,13 @@ export class AcpMapping {
 
   #readCall(update: Fields) {
     const fields = readToolCall(update);
-    if (fields && this.#hooks.mcpTool && update._meta !== undefined) {
-      const source = createHash("sha256").update(JSON.stringify(update._meta)).digest("hex");
-      fields.meta = { ...fields.meta, source };
+    if (fields && this.#hooks.mcpTool) {
+      for (const key of ["_meta", "locations"]) {
+        if (update[key] !== undefined) {
+          const digest = createHash("sha256").update(JSON.stringify(update[key])).digest("hex");
+          fields.meta = { ...fields.meta, [key]: digest };
+        }
+      }
     }
     return fields;
   }
@@ -195,7 +200,10 @@ export class AcpMapping {
     const tool = this.#toolOf(stored);
     return {
       call,
-      unchanged: !existing || (!existing.reviewed && sameAction(existing, stored)),
+      unchanged:
+        this.#completeHistory &&
+        !this.#past.has(key) &&
+        (!existing || (!existing.reviewed && sameAction(existing, stored))),
       meta: stored.meta,
       subject: stored.obscured ? undefined : approvalSubject(call, tool),
     };
@@ -242,9 +250,9 @@ export class AcpMapping {
     this.#compactions.flush();
     this.#addWaiting();
     this.#running = false;
-    for (const id of this.#finished) remember(this.#past, id);
+    for (const id of this.#finished) this.#remember(this.#past, id);
     for (const [id, stored] of this.#tools) {
-      if (!stored.trustOnly) remember(this.#past, id);
+      if (!stored.trustOnly) this.#remember(this.#past, id);
     }
     this.#forgetTurn();
     this.#sink.report({ type: "turn-ended", ...end });
@@ -262,6 +270,15 @@ export class AcpMapping {
     const count = this.#late;
     this.#late = 0;
     this.#sink.log(`${count} updates came after the turn ended and were dropped`);
+  }
+
+  #remember(ids: Set<string>, id: string) {
+    if (!ids.has(id) && ids.size >= maxFinishedToolCalls) {
+      this.#completeHistory = false;
+      const [oldest] = ids;
+      if (oldest !== undefined) ids.delete(oldest);
+    }
+    ids.add(id);
   }
 
   #forgetTurn(): void {
@@ -438,7 +455,7 @@ export class AcpMapping {
     if (ended) {
       this.#tools.delete(key);
       this.#kept = others;
-      remember(this.#finished, key);
+      this.#remember(this.#finished, key);
     }
   }
 
@@ -533,14 +550,6 @@ export class AcpMapping {
     const kept = keepEnd(joined, maxContentBytes);
     return { text: ownString(kept), textCut: kept.length < joined.length, ...fitted };
   }
-}
-
-function remember(ids: Set<string>, id: string): void {
-  if (ids.size >= maxFinishedToolCalls) {
-    const [oldest] = ids;
-    if (oldest !== undefined) ids.delete(oldest);
-  }
-  ids.add(id);
 }
 
 const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
