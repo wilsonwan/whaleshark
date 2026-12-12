@@ -1,3 +1,6 @@
+import { setImmediate } from "node:timers/promises";
+import { createServerSource } from "../sessions/server-source";
+import { fakeMachines, localSummary, sshSummary } from "../test/machines";
 import { maxFileBytes } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { readDesktop } from "./desktop";
@@ -98,7 +101,7 @@ describe("reading the server part", () => {
   test("reads each kind of state", async () => {
     const { raw } = rawServer();
     const server = readServer(raw)!;
-    const machine = "0123456789ab";
+    const machine = "local";
     const states = [
       { state: "connecting", socket, machine },
       connected,
@@ -131,8 +134,9 @@ describe("reading the server part", () => {
   });
 
   test("checks a result against the method's schema, and treats anything malformed as a failure", async () => {
-    const { raw } = rawServer();
+    const { raw, pushState } = rawServer();
     const server = readServer(raw)!;
+    pushState({ ...connected, connection: 1 });
     const result = { epoch: "e", seq: 1, reset: true, entities: [] };
     raw.request.mockResolvedValueOnce({ outcome: "result", connection: 1, result });
     expect(await server.request("directory.subscribe", {})).toEqual({
@@ -140,13 +144,22 @@ describe("reading the server part", () => {
       connection: 1,
       result,
     });
-    expect(raw.request).toHaveBeenLastCalledWith("directory.subscribe", {}, undefined, undefined);
+    expect(raw.request).toHaveBeenLastCalledWith(
+      "directory.subscribe",
+      {},
+      undefined,
+      "local",
+      1,
+      undefined,
+    );
     raw.request.mockResolvedValueOnce({ outcome: "result", connection: 1, result });
     await server.request("directory.subscribe", {}, { timeoutMs: 60_000 });
     expect(raw.request).toHaveBeenLastCalledWith(
       "directory.subscribe",
       {},
       { timeoutMs: 60_000 },
+      "local",
+      1,
       undefined,
     );
     const invalid = { outcome: "failure", reason: "invalid" };
@@ -176,8 +189,9 @@ describe("reading the server part", () => {
   });
 
   test("cuts a server error's message and code to the limit", async () => {
-    const { raw } = rawServer();
+    const { raw, pushState } = rawServer();
     const server = readServer(raw)!;
+    pushState({ ...connected, connection: 1 });
     const long = "é".repeat(maxErrorTextLength + 50);
     raw.request.mockResolvedValueOnce({ outcome: "error", code: long, message: long });
     expect(await server.request("ping", {})).toEqual({
@@ -191,8 +205,9 @@ describe("reading the server part", () => {
   });
 
   test("checks events against the event table, ignores an unknown name, and reports a malformed one", () => {
-    const { raw, pushEvent } = rawServer();
+    const { raw, pushState, pushEvent } = rawServer();
     const server = readServer(raw)!;
+    pushState({ ...connected, connection: 1 });
     const events: ServerEventMessage[] = [];
     server.onEvent((event) => events.push(event));
     const data = { epoch: "e", previous: 1, seq: 2, entities: [] };
@@ -221,11 +236,81 @@ const anvil = "ba9876543210";
 const directoryData = { epoch: "e", previous: 1, seq: 2, entities: [] };
 const ping = { outcome: "result", connection: 1, result: {} };
 
-const connecting = (machine?: string) => ({
-  state: "connecting",
-  socket,
-  ...(machine === undefined ? {} : { machine }),
+const local = {
+  id: "local",
+  kind: "local",
+  name: "Here",
+  route: 10,
+  active: true,
+  state: { ...connected, connection: 1 },
+};
+const remote = (id: string, connection: number) => ({
+  id,
+  kind: "ssh",
+  host: "box",
+  name: "Box",
+  route: connection + 10,
+  active: true,
+  state: { ...connected, machine: id, connection },
 });
+const box = remote(forge, 2);
+const lost = { outcome: "failure", reason: "connection_lost" };
+const offline = { outcome: "failure", reason: "not_connected" };
+const changed = (machine: string, connection: number) => ({
+  machine,
+  connection,
+  name: "directory.changed",
+  data: directoryData,
+});
+
+function deferred() {
+  let resolve!: (value: unknown) => void;
+  const promise = new Promise<unknown>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+function desktop(list: Promise<unknown> = Promise.resolve([])) {
+  const bridge = rawServer();
+  let update!: (list: unknown) => void;
+  const install = vi.fn(async () => ({ ok: true }));
+  const machines = {
+    list: () => list,
+    onChange: (listener: typeof update) => {
+      update = listener;
+      return () => {};
+    },
+    save: vi.fn(),
+    remove: vi.fn(),
+    connect: vi.fn(),
+    disconnect: vi.fn(),
+    retry: vi.fn(),
+    choose: vi.fn(),
+    chosen: vi.fn(),
+    describe: vi.fn(),
+    storeProblem: vi.fn(),
+  };
+  const checked = readDesktop({
+    instance: { kind: "default" },
+    carriedServer: { version: "1.0.0" },
+    machines,
+    server: { ...bridge.raw, install },
+  });
+  function choose(id: string, selection: number) {
+    update(
+      [local, box, remote(anvil, 3)].map((row) => (row.id === id ? { ...row, selection } : row)),
+    );
+  }
+  return {
+    ...bridge,
+    install,
+    update,
+    choose,
+    server: checked.server!,
+    machines: checked.machines!,
+  };
+}
 
 describe("machines in states", () => {
   test("a state with no machine is this computer's", async () => {
@@ -252,182 +337,432 @@ describe("machines in states", () => {
     ["a needs-person state with no message", { state: "needs-person", reason: "auth" }],
     ["a not-installed state with an unknown reason", { state: "not-installed", reason: "gone" }],
   ])("%s is unreadable, and keeps its machine", (_name, body) => {
-    const { raw, pushState } = rawServer();
+    const { server, choose, pushState } = desktop();
+    choose(forge, 1);
     const states: unknown[] = [];
-    readServer(raw)!.onStateChange((state) => states.push(state));
+    server.onStateChange((state) => states.push(state));
     pushState({ ...body, socket, machine: forge });
     expect(states).toEqual([{ ...unreadableState, machine: forge }]);
   });
 
-  test("a state that names no machine at all stays on the machine chosen", () => {
-    const { raw, pushState } = rawServer();
-    const states: unknown[] = [];
-    readServer(raw)!.onStateChange((state) => states.push(state));
-    pushState(connecting(forge));
+  test("a multi-machine bridge never assumes a missing id means local", async () => {
+    const { server, choose, pushState, pushEvent, raw } = desktop();
+    choose("local", 1);
+    const listener = vi.fn();
+    server.onStateChange(listener);
+    server.onEvent(listener);
+    pushState({ state: "connecting", socket });
     pushState(null);
-    expect(states).toEqual([
-      { state: "connecting", socket, machine: forge },
-      { ...unreadableState, machine: forge },
-    ]);
+    pushEvent({ connection: 1, name: "directory.changed", data: directoryData });
+    expect(listener).not.toHaveBeenCalled();
+    raw.request.mockResolvedValueOnce(ping);
+    expect(await server.request("ping", {})).toEqual(lost);
+    raw.getState.mockResolvedValueOnce({ state: "connecting", socket });
+    expect(await server.getState()).toEqual(unreadableState);
+    expect(await server.request("ping", {})).toEqual(offline);
   });
 
-  test("subscribes to the raw states once, whoever listens", () => {
-    const { raw, pushState } = rawServer();
+  test("only the local fallback accepts unlabelled states, replies and events", async () => {
+    const { raw, pushState, pushEvent } = rawServer();
     const server = readServer(raw)!;
-    expect(raw.onStateChange).toHaveBeenCalledOnce();
-    const first = vi.fn();
-    const second = vi.fn();
-    const stop = server.onStateChange(first);
-    server.onStateChange(second);
-    pushState(connecting(forge));
-    stop();
-    pushState(connecting(anvil));
-    expect(raw.onStateChange).toHaveBeenCalledOnce();
-    expect(first).toHaveBeenCalledOnce();
-    expect(second).toHaveBeenCalledTimes(2);
+    pushState({ ...connected, connection: 1, machine: undefined });
+    raw.request.mockResolvedValueOnce(ping);
+    expect(await server.request("ping", {})).toEqual(ping);
+    const listener = vi.fn();
+    server.onEvent(listener);
+    pushEvent({ ...changed("local", 1), machine: undefined });
+    pushEvent(changed(forge, 1));
+    expect(listener).toHaveBeenCalledOnce();
+    pushState(box.state);
+    expect(await server.request("ping", {})).toEqual(offline);
   });
 });
 
-describe("the chosen machine", () => {
-  test("is the machine of the newest state, and an event from another machine is dropped", () => {
-    const { raw, pushState, pushEvent } = rawServer();
-    const events: ServerEventMessage[] = [];
-    readServer(raw)!.onEvent((event) => events.push(event));
-    pushState(connecting(forge));
-    pushEvent({ connection: 1, machine: anvil, name: "directory.changed", data: directoryData });
-    expect(events).toEqual([]);
-    pushEvent({ connection: 1, machine: forge, name: "directory.changed", data: directoryData });
-    expect(events).toHaveLength(1);
-    pushState(connecting(anvil));
-    pushEvent({ connection: 1, machine: forge, name: "directory.changed", data: directoryData });
-    pushEvent({ connection: 1, machine: anvil, name: "directory.changed", data: directoryData });
-    expect(events).toHaveLength(2);
-    expect(events[1]).toMatchObject({ kind: "event", name: "directory.changed" });
+describe("machines sharing one bridge", () => {
+  test("checks states and events once and follows the chosen link alongside two listeners", () => {
+    const { raw, server, machines, choose, pushEvent, pushState } = desktop();
+    choose(forge, 1);
+    const here = machines.server("local");
+    const there = machines.server(forge);
+    expect(machines.server(forge)).toBe(there);
+    const selected = vi.fn();
+    const left = vi.fn();
+    const right = vi.fn();
+    const stop = here.onEvent(left);
+    there.onEvent(right);
+    server.onEvent(selected);
+    const states = vi.fn();
+    const localStates = vi.fn();
+    server.onStateChange(states);
+    here.onStateChange(localStates);
+    pushEvent(changed("local", 1));
+    pushEvent(changed(forge, 2));
+    pushEvent(changed(forge, 1));
+    pushEvent({ ...changed("local", 1), data: {} });
+    pushEvent({ ...changed(forge, 2), name: "unknown.event" });
+    expect(left).toHaveBeenCalledTimes(2);
+    expect(left).toHaveBeenLastCalledWith({ kind: "invalid" });
+    expect(right).toHaveBeenCalledOnce();
+    expect(selected.mock.calls).toEqual(right.mock.calls);
+    stop();
+    pushState({ ...connected, connection: 4 });
+    expect(states).not.toHaveBeenCalled();
+    expect(localStates).toHaveBeenCalledOnce();
+    choose("local", 2);
+    expect(states).toHaveBeenCalledExactlyOnceWith({ ...connected, connection: 4 });
+    pushEvent(changed(forge, 2));
+    pushEvent(changed("local", 1));
+    pushEvent(changed("local", 4));
+    expect(selected).toHaveBeenCalledTimes(2);
+    expect(selected).toHaveBeenLastCalledWith(expect.objectContaining({ connection: 4 }));
+    expect(left).toHaveBeenCalledTimes(2);
+    expect(right).toHaveBeenCalledTimes(2);
+    expect(raw.onStateChange).toHaveBeenCalledOnce();
+    expect(raw.onEvent).toHaveBeenCalledOnce();
   });
 
-  test("an event with no machine comes from this computer", () => {
-    const { raw, pushState, pushEvent } = rawServer();
-    const events: ServerEventMessage[] = [];
-    readServer(raw)!.onEvent((event) => events.push(event));
-    pushState(connecting(forge));
-    pushEvent({ connection: 1, name: "directory.changed", data: directoryData });
-    expect(events).toEqual([]);
-    pushState(connecting());
-    pushEvent({ connection: 1, name: "directory.changed", data: directoryData });
-    expect(events).toHaveLength(1);
+  test("a chooser and a bound source both subscribe when the first list follows a push", async () => {
+    const initial = deferred();
+    const { raw, machines, server, pushState } = desktop(initial.promise);
+    raw.getState.mockResolvedValue(box.state);
+    raw.request.mockImplementation(async (method) => ({
+      outcome: "result",
+      machine: forge,
+      connection: 2,
+      result:
+        method === "directory.subscribe"
+          ? { epoch: "e", seq: 1, reset: true, entities: [] }
+          : { agents: [] },
+    }));
+    const bound = machines.server(forge);
+    const sources = [createServerSource(server), createServerSource(bound)];
+    const listener = vi.fn();
+    bound.onStateChange(listener);
+    try {
+      pushState(box.state);
+      const early = listener.mock.calls.length;
+      initial.resolve([{ ...box, selection: 1 }, local]);
+      await setImmediate();
+      for (const source of sources) expect(source.getConnection()).toMatchObject({ live: true });
+      expect(early).toBe(0);
+      expect(listener).toHaveBeenCalledExactlyOnceWith(box.state);
+      for (const method of ["directory.subscribe", "agents.list"])
+        expect(raw.request.mock.calls.filter(([name]) => name === method)).toHaveLength(2);
+    } finally {
+      for (const source of sources) source.close();
+    }
   });
 
-  test("an invalid event is not judged by its machine when it names none", () => {
-    const { raw, pushState, pushEvent } = rawServer();
-    const events: ServerEventMessage[] = [];
-    readServer(raw)!.onEvent((event) => events.push(event));
-    pushState(connecting(forge));
-    pushEvent("event");
-    pushEvent({ connection: 1, machine: 7, name: "directory.changed", data: directoryData });
-    expect(events).toEqual([{ kind: "invalid" }, { kind: "invalid" }]);
+  test.each(["before", "during"])(
+    "a push %s the initial read beats a stale answer",
+    async (when) => {
+      const initial = deferred();
+      const { raw, machines, server, pushState, pushEvent } = desktop(initial.promise);
+      const bound = machines.server(forge);
+      const latest = { ...box.state, connection: 5 };
+      const event = vi.fn();
+      bound.onEvent(event);
+      raw.getState.mockResolvedValue(box.state);
+      if (when === "before") pushState(latest);
+      const reads = [bound.getState(), server.getState()];
+      if (when === "during") pushState(latest);
+      initial.resolve([{ ...box, selection: 1 }, local]);
+      expect(await Promise.all(reads)).toEqual([latest, latest]);
+      pushEvent(changed(forge, 2));
+      pushEvent(changed(forge, 5));
+      expect(event).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ connection: 5 }));
+    },
+  );
+
+  test("unsubscribing one state listener leaves the other in place", () => {
+    const { choose, machines, pushState } = desktop();
+    choose(forge, 1);
+    const bound = machines.server(forge);
+    const first = vi.fn();
+    const second = vi.fn();
+    const stop = bound.onStateChange(first);
+    bound.onStateChange(second);
+    pushState(box.state);
+    stop();
+    pushState({ ...box.state, connection: 5 });
+    expect(first).toHaveBeenCalledExactlyOnceWith(box.state);
+    expect(second).toHaveBeenCalledTimes(2);
+    expect(second).toHaveBeenLastCalledWith({ ...box.state, connection: 5 });
   });
 
-  test("is not known before the first state, and then every event passes", () => {
-    const { raw, pushEvent } = rawServer();
-    const events: ServerEventMessage[] = [];
-    readServer(raw)!.onEvent((event) => events.push(event));
-    pushEvent({ connection: 1, machine: anvil, name: "directory.changed", data: directoryData });
-    expect(events).toHaveLength(1);
+  test("a malformed reply id is invalid only for the caller", async () => {
+    const { choose, raw, server, machines } = desktop();
+    choose(forge, 1);
+    raw.request
+      .mockResolvedValueOnce({ ...ping, machine: 3, connection: 2 })
+      .mockResolvedValueOnce({ ...ping, machine: "local" });
+    expect(await server.request("ping", {})).toEqual({ outcome: "failure", reason: "invalid" });
+    expect(await machines.server("local").request("ping", {})).toEqual(ping);
   });
 
-  test("is learned from the state read when none has been pushed, and a pushed one wins", async () => {
-    const { raw, pushState, pushEvent } = rawServer();
-    const server = readServer(raw)!;
-    const events: ServerEventMessage[] = [];
-    server.onEvent((event) => events.push(event));
-    raw.getState.mockResolvedValueOnce(connecting(forge));
-    await server.getState();
-    pushEvent({ connection: 1, machine: anvil, name: "directory.changed", data: directoryData });
-    expect(events).toEqual([]);
-    pushState(connecting(anvil));
-    raw.getState.mockResolvedValueOnce(connecting(forge));
-    await server.getState();
-    pushEvent({ connection: 1, machine: anvil, name: "directory.changed", data: directoryData });
-    expect(events).toHaveLength(1);
+  test("a matching reply arriving after the connection ended or changed is lost", async () => {
+    const { choose, raw, server, pushState } = desktop();
+    choose(forge, 1);
+    raw.request.mockResolvedValue({ ...ping, machine: forge, connection: 2 });
+    const disconnected = server.request("ping", {});
+    pushState({ machine: forge, state: "connecting", socket });
+    expect(await disconnected).toEqual(lost);
+    pushState(box.state);
+    const replaced = server.request("ping", {});
+    pushState({ ...box.state, connection: 3 });
+    expect(await replaced).toEqual(lost);
   });
 
-  test("names the machine of the newest state in each request", async () => {
-    const { raw, pushState } = rawServer();
-    const server = readServer(raw)!;
-    raw.getState.mockResolvedValueOnce(connecting(forge));
-    await server.getState();
-    await server.request("ping", {});
-    expect(raw.request).toHaveBeenLastCalledWith("ping", {}, undefined, forge);
-    pushState(connecting(anvil));
-    await server.request("ping", {});
-    expect(raw.request).toHaveBeenLastCalledWith("ping", {}, undefined, anvil);
+  test.each(["state", "event"])("removal during %s delivery stops remaining callbacks", (kind) => {
+    const { choose, machines, update, pushEvent, pushState } = desktop();
+    choose("local", 1);
+    const bound = machines.server(forge);
+    const listener = vi.fn();
+    const remove = () => update([{ ...local, selection: 1 }]);
+    if (kind === "state") {
+      bound.onStateChange((state) => {
+        if (state.state === "connected") remove();
+      });
+      bound.onStateChange(listener);
+      pushState(box.state);
+      expect(listener).toHaveBeenCalledExactlyOnceWith({ ...unreadableState, machine: forge });
+    } else {
+      bound.onEvent(remove);
+      bound.onEvent(listener);
+      pushEvent(changed(forge, 2));
+      expect(listener).not.toHaveBeenCalled();
+    }
   });
 
-  test("turns a reply from another machine, at the time it arrives, into a lost connection", async () => {
-    const { raw, pushState } = rawServer();
-    const server = readServer(raw)!;
-    pushState(connecting(forge));
-    let reply: (value: unknown) => void = () => {};
-    raw.request.mockReturnValueOnce(new Promise((resolve) => (reply = resolve)));
-    const pending = server.request("ping", {});
-    pushState(connecting(anvil));
-    reply({ ...ping, machine: forge });
-    expect(await pending).toEqual({ outcome: "failure", reason: "connection_lost" });
+  test("before the list only local and 32 valid saved ids can retain listeners", () => {
+    const { machines, update } = desktop();
+    const invalid = vi.fn();
+    machines.server("ABCDEFGHIJKL").onStateChange(invalid);
+    const saved = vi.fn();
+    for (let i = 0; i < 32; i++)
+      machines.server(i.toString(16).padStart(12, "0")).onStateChange(saved);
+    const overflow = vi.fn();
+    machines.server(forge).onStateChange(overflow);
+    update([local]);
+    expect(invalid).not.toHaveBeenCalled();
+    expect(saved).toHaveBeenCalledTimes(32);
+    expect(overflow).not.toHaveBeenCalled();
+  });
+
+  test("without local the list still stops at 32 saved machines", async () => {
+    const rows = Array.from({ length: 33 }, (_, i) =>
+      remote(i.toString(16).padStart(12, "0"), i + 1),
+    );
+    expect(await desktop(Promise.resolve(rows)).machines.list()).toEqual(rows.slice(0, 32));
+  });
+
+  test("only the chooser carries its selection on a retry, even while offline", () => {
+    const { update, server, machines, raw } = desktop();
+    update([
+      local,
+      { ...box, selection: 4, state: { state: "connecting", machine: forge, socket } },
+    ]);
+    server.retry();
+    machines.server(forge).retry();
+    expect(raw.retry.mock.calls).toEqual([
+      [forge, 12, 4],
+      [forge, 12, undefined],
+    ]);
+  });
+
+  test("a missing or malformed route cannot authorize a retry", () => {
+    const { update, server, raw } = desktop();
+    for (const route of [undefined, "1", 0, 1.5, 2 ** 53]) {
+      update([{ ...box, selection: 1, route }]);
+      server.retry();
+    }
+    expect(raw.retry).not.toHaveBeenCalled();
+    update([{ ...box, selection: 1, route: Number.MAX_SAFE_INTEGER }]);
+    server.retry();
+    expect(raw.retry).toHaveBeenCalledExactlyOnceWith(forge, Number.MAX_SAFE_INTEGER, 1);
+  });
+
+  test("fake machine parts follow their own state and retire on removal", async () => {
+    const row = sshSummary(forge, "Forge");
+    const fake = fakeMachines([localSummary(), row]);
+    const { part } = fake;
+    const bound = part.server(forge);
+    expect(part.server(forge)).toBe(bound);
+    expect(await part.server(anvil).getState()).toEqual({ ...unreadableState, machine: anvil });
+    const states = vi.fn();
+    bound.onStateChange(states);
+    fake.set([
+      localSummary(),
+      sshSummary(forge, "Forge", { ...localSummary().state, machine: forge }),
+    ]);
+    expect(await bound.getState()).toMatchObject({ state: "connected", machine: forge });
+    const pending = bound.request("ping", {});
+    fake.set([localSummary()]);
+    expect(await pending).toEqual(lost);
+    expect(await bound.request("ping", {})).toEqual(offline);
+    expect(await bound.getState()).toEqual({ ...unreadableState, machine: forge });
+    fake.set([localSummary(), row]);
+    expect(part.server(forge)).not.toBe(bound);
+    expect(states).toHaveBeenCalledTimes(2);
+  });
+
+  test("a pushed state wins even before the first list arrives", async () => {
+    const initial = deferred();
+    const { server, raw, pushState } = desktop(initial.promise);
+    pushState({ ...box.state, connection: 5 });
+    const selected = deferred();
+    server.onStateChange(selected.resolve);
+    initial.resolve([{ ...box, selection: 1 }, local]);
+    expect(await selected.promise).toMatchObject({ machine: forge, connection: 5 });
+    raw.request.mockResolvedValueOnce({ ...ping, machine: forge, connection: 5 });
+    expect(await server.request("ping", {})).toMatchObject({ connection: 5 });
+    expect(raw.request).toHaveBeenCalledExactlyOnceWith("ping", {}, undefined, forge, 5, 1);
+  });
+
+  test("late list and state reads cannot restore a previous connection or choice", async () => {
+    const initial = deferred();
+    const { raw, server, machines, choose, pushState } = desktop(initial.promise);
+    choose(forge, 1);
+    const other = deferred();
+    const selected = deferred();
+    raw.getState.mockReturnValueOnce(other.promise).mockReturnValueOnce(selected.promise);
+    const a = machines.server("local").getState();
+    const b = server.getState();
+    expect(raw.getState.mock.calls).toEqual([["local"], [forge]]);
+    const next = { ...connected, connection: 4 };
+    pushState(next);
+    choose("local", 2);
+    initial.resolve([{ ...box, selection: 1 }]);
+    selected.resolve(box.state);
+    other.resolve(local.state);
+    expect(await a).toEqual(next);
+    expect(await b).toEqual(next);
+    raw.request.mockResolvedValueOnce({ ...ping, machine: "local", connection: 4 });
+    expect(await server.request("ping", {})).toMatchObject({ connection: 4 });
+    expect(raw.request).toHaveBeenCalledWith("ping", {}, undefined, "local", 4, 2);
+  });
+
+  test("a switch away and back invalidates the chooser call but leaves a bound call alone", async () => {
+    const { raw, server, machines, choose } = desktop();
+    choose(forge, 1);
+    raw.request.mockResolvedValue({ ...ping, machine: forge, connection: 2 });
+    const write = server.request("ping", {});
+    const bound = machines.server(forge).request("ping", {});
+    choose(anvil, 2);
+    choose(forge, 3);
+    expect(await write).toEqual(lost);
+    expect(await bound).toMatchObject({ outcome: "result" });
+    expect(raw.request.mock.calls).toEqual([
+      ["ping", {}, undefined, forge, 2, 1],
+      ["ping", {}, undefined, forge, 2, undefined],
+    ]);
   });
 
   test.each([
-    ["a result", { ...ping, machine: anvil }],
-    ["an error", { outcome: "error", machine: anvil, code: "c", message: "m" }],
-    ["a failure", { outcome: "failure", machine: anvil, reason: "timeout" }],
-    ["a reply that cannot be read", { outcome: "maybe", machine: anvil }],
-  ])("turns %s from another machine into a lost connection", async (_name, outcome) => {
-    const { raw, pushState } = rawServer();
-    const server = readServer(raw)!;
-    pushState(connecting(forge));
-    raw.request.mockResolvedValueOnce(outcome);
-    expect(await server.request("ping", {})).toEqual({
-      outcome: "failure",
-      reason: "connection_lost",
-    });
+    { ...ping, machine: anvil },
+    { ...ping, machine: forge, connection: 3 },
+    { outcome: "error", machine: anvil, code: "c", message: "m" },
+    { outcome: "failure", machine: anvil, reason: "timeout" },
+    { outcome: "maybe", machine: anvil },
+  ])("loses a reply from another link %j", async (reply) => {
+    const { raw, choose, server } = desktop();
+    choose(forge, 1);
+    raw.request.mockResolvedValueOnce(reply);
+    expect(await server.request("ping", {})).toEqual(lost);
   });
 
-  test("passes a reply from the chosen machine, and one with no machine when this computer is chosen", async () => {
-    const { raw, pushState } = rawServer();
-    const server = readServer(raw)!;
-    pushState(connecting(forge));
-    raw.request.mockResolvedValueOnce({
+  test("disconnect and reconnect discard errors too, and an offline call is never replayed", async () => {
+    const { raw, choose, server, pushState } = desktop();
+    choose(forge, 1);
+    raw.request.mockResolvedValue({
       outcome: "error",
+      code: "c",
+      message: "m",
       machine: forge,
-      code: "c",
-      message: "m",
+      connection: 3,
     });
-    expect(await server.request("ping", {})).toEqual({
-      outcome: "error",
-      code: "c",
-      message: "m",
-    });
-    pushState(connecting());
-    raw.request.mockResolvedValueOnce({ outcome: "failure", reason: "timeout" });
-    expect(await server.request("ping", {})).toEqual({ outcome: "failure", reason: "timeout" });
+    const call = server.request("ping", {});
+    pushState({ machine: forge, state: "connecting", socket });
+    expect(await server.request("ping", {})).toEqual(offline);
+    pushState({ ...box.state, connection: 3 });
+    expect(await call).toEqual(lost);
+    expect(raw.request).toHaveBeenCalledOnce();
+    expect(await server.request("ping", {})).toEqual({ outcome: "error", code: "c", message: "m" });
   });
 
-  test("judges no reply before the first state", async () => {
-    const { raw } = rawServer();
-    raw.request.mockResolvedValueOnce({ outcome: "failure", machine: anvil, reason: "timeout" });
-    expect(await readServer(raw)!.request("ping", {})).toEqual({
-      outcome: "failure",
-      reason: "timeout",
+  test("an invalid state affects only its link and server messages have a code point limit", async () => {
+    const { machines, choose, pushState, raw } = desktop();
+    choose(forge, 1);
+    const here = machines.server("local");
+    const there = machines.server(forge);
+    const states = vi.fn();
+    there.onStateChange(states);
+    pushState({
+      machine: forge,
+      state: "unavailable",
+      socket,
+      connectedBefore: true,
+      message: "🐋".repeat(2001),
     });
+    expect(states).toHaveBeenCalledWith(expect.objectContaining({ message: "🐋".repeat(2000) }));
+    pushState({ machine: forge, state: "bad" });
+    expect(states).toHaveBeenLastCalledWith({ ...unreadableState, machine: forge });
+    expect(await there.request("ping", {})).toEqual(offline);
+    raw.request.mockResolvedValueOnce({ ...ping, machine: "local" });
+    expect(await here.request("ping", {})).toEqual(ping);
+    raw.request.mockResolvedValueOnce({ machine: "local", outcome: "failure", reason: "timeout" });
+    expect(await here.request("ping", {})).toMatchObject({ reason: "invalid" });
   });
 
-  test("reads a reply whose machine is not text as invalid", async () => {
-    const { raw, pushState } = rawServer();
-    pushState(connecting(forge));
-    raw.request.mockResolvedValueOnce({ outcome: "failure", machine: 3, reason: "timeout" });
-    expect(await readServer(raw)!.request("ping", {})).toEqual({
-      outcome: "failure",
+  test("only listed active machines can send, only local can install and removed listeners retire", async () => {
+    const { raw, install, machines, server, update, pushEvent } = desktop();
+    update([
+      { ...local, selection: 1 },
+      { ...box, active: false },
+    ]);
+    const bound = machines.server(forge);
+    expect(bound.install).toBeUndefined();
+    expect(await machines.server("local").install!()).toEqual({ ok: true });
+    expect(install).toHaveBeenCalledOnce();
+    expect(await server.request("pages.read", { page: "p", session: "s" })).toMatchObject({
       reason: "invalid",
     });
+    for (const id of [forge, anvil, "LOCAL", "", "ABCDEFGHIJKL", "a".repeat(13)]) {
+      const part = machines.server(id);
+      expect(await part.request("ping", {})).toEqual(offline);
+      part.retry();
+    }
+    expect(raw.retry).not.toHaveBeenCalled();
+    expect(raw.request).not.toHaveBeenCalled();
+    update([{ ...local, selection: 1 }, box]);
+    bound.retry();
+    expect(raw.retry).toHaveBeenCalledExactlyOnceWith(forge, 12, undefined);
+    const listener = vi.fn();
+    bound.onEvent(listener);
+    const pending = bound.request("ping", {});
+    update([{ ...local, selection: 1 }]);
+    expect(await pending).toEqual(lost);
+    expect(await bound.request("ping", {})).toEqual(offline);
+    update([{ ...local, selection: 1 }, box]);
+    pushEvent(changed(forge, 2));
+    expect(listener).not.toHaveBeenCalled();
+    expect(machines.server(forge)).not.toBe(bound);
+  });
+
+  test("accepts 32 saved ids alongside local and bounds the displayed names", async () => {
+    const rows = Array.from({ length: 33 }, (_, i) =>
+      remote(i.toString(16).padStart(12, "0"), i + 2),
+    );
+    rows[31]!.name = "🐋".repeat(64);
+    const list = [{ ...local, selection: 1 }, ...rows];
+    const { machines, raw, server } = desktop(Promise.resolve(list));
+    expect(await machines.list()).toEqual(list.slice(0, 33));
+    server.retry();
+    for (const row of rows) machines.server(row.id).retry();
+    expect(raw.retry.mock.calls.map(([id]) => id)).toEqual(list.slice(0, 33).map((row) => row.id));
+    expect(await machines.server(rows[32]!.id).request("ping", {})).toEqual(offline);
+    rows[31]!.name += "a";
+    expect(await machines.list()).toHaveLength(32);
   });
 });
 
@@ -435,14 +770,12 @@ describe("uploading through the preload", () => {
   const params = { name: "n", size: 1 };
   const attachment = { ...params, id: "a1", kind: "file", mediaType: null };
   const answer = { outcome: "result", machine: forge, connection: 2, result: { attachment } };
-  const lost = { outcome: "failure", reason: "connection_lost" };
   const bytes = new Uint8Array([1]);
   const invalid = { outcome: "failure", reason: "invalid" };
 
   test("forwards only the bytes in the view and validates the result", async () => {
-    const { raw, pushState } = rawServer();
-    const server = readServer(raw)!;
-    pushState(connecting(forge));
+    const { raw, choose, server } = desktop();
+    choose(forge, 1);
     const signal = new AbortController().signal;
     raw.upload.mockResolvedValueOnce(answer);
     expect(await server.upload(params, Buffer.from([3, 1, 4]).subarray(1, 2), signal)).toEqual({
@@ -450,7 +783,7 @@ describe("uploading through the preload", () => {
       connection: 2,
       result: { attachment },
     });
-    expect(raw.upload).toHaveBeenCalledWith(params, bytes.buffer, 1, forge);
+    expect(raw.upload).toHaveBeenCalledWith(params, bytes.buffer, 1, forge, 2, 1);
     raw.upload.mockResolvedValueOnce({ ...answer, result: {} });
     expect(await server.upload(params, bytes, signal)).toEqual(invalid);
     raw.upload.mockRejectedValueOnce(new Error("bridge"));
@@ -459,33 +792,53 @@ describe("uploading through the preload", () => {
     expect(await server.upload(params, bytes, signal)).toEqual(lost);
   });
 
+  test("equal upload ids and their signals stay on the original connections", async () => {
+    const { raw, machines, choose, pushState } = desktop();
+    choose(forge, 1);
+    const one = new AbortController();
+    const two = new AbortController();
+    raw.upload
+      .mockResolvedValueOnce(answer)
+      .mockResolvedValueOnce({ ...answer, machine: "local", connection: 1 });
+    const a = machines.server(forge).upload(params, bytes, one.signal);
+    const b = machines.server("local").upload(params, bytes, two.signal);
+    expect(raw.upload.mock.calls.map((call) => call.slice(2))).toEqual([
+      [1, forge, 2, undefined],
+      [1, "local", 1, undefined],
+    ]);
+    pushState({ ...box.state, connection: 4 });
+    one.abort();
+    expect(raw.dropUpload).toHaveBeenCalledExactlyOnceWith(1, forge, 2);
+    expect(await a).toEqual(lost);
+    expect(await b).toMatchObject({ outcome: "result", connection: 1 });
+  });
+
   test("ties a cancellation to one call and drops replies after switching away and back", async () => {
-    const { raw, pushState } = rawServer();
-    const server = readServer(raw)!;
-    pushState(connecting(forge));
+    const { raw, choose, server } = desktop();
+    choose(forge, 1);
     const cancelled = new AbortController();
     const switched = new AbortController();
     raw.upload.mockResolvedValue(answer);
     const first = server.upload(params, bytes, cancelled.signal);
     const second = server.upload(params, bytes, switched.signal);
+    expect(raw.upload.mock.calls.map((call) => call[2])).toEqual([1, 2]);
     cancelled.abort();
-    expect(raw.dropUpload.mock.calls).toEqual([[1, forge]]);
+    expect(raw.dropUpload.mock.calls).toEqual([[1, forge, 2]]);
     expect(await first).toEqual(lost);
     expect(await second).toMatchObject({ outcome: "result" });
     switched.abort();
     expect(raw.dropUpload).toHaveBeenCalledOnce();
     const late = server.upload(params, bytes, new AbortController().signal);
-    pushState(connecting(anvil));
-    pushState(connecting(forge));
+    choose(anvil, 2);
+    choose(forge, 3);
     expect(await late).toEqual(lost);
   });
 
   test("refuses a missing machine, pre-cancelled call, oversized file or changed size before the bridge", async () => {
-    const { raw, pushState } = rawServer();
-    const server = readServer(raw)!;
+    const { raw, choose, server } = desktop();
     const signal = new AbortController().signal;
     expect(await server.upload(params, bytes, signal)).toMatchObject({ outcome: "failure" });
-    pushState(connecting(forge));
+    choose(forge, 1);
     expect(await server.upload(params, bytes, AbortSignal.abort())).toEqual(lost);
     const size = maxFileBytes + 1;
     expect(await server.upload({ ...params, size }, new Uint8Array(size), signal)).toEqual(invalid);
@@ -495,15 +848,7 @@ describe("uploading through the preload", () => {
 });
 
 test("data for the chosen machine is checked and isolated from ordinary events", () => {
-  const { raw, pushState } = rawServer();
-  const listeners = new Set<(value: unknown) => void>();
-  raw.onEvent.mockImplementation((listener) => {
-    listeners.add(listener);
-    return () => listeners.delete(listener);
-  });
-  const push = (value: unknown) => {
-    for (const listener of listeners) listener(value);
-  };
+  const { raw, pushState, pushEvent: push } = rawServer();
   const server = readServer(raw)!;
   const ordinary = vi.fn();
   const data = vi.fn();
@@ -512,12 +857,13 @@ test("data for the chosen machine is checked and isolated from ordinary events",
   pushState(connected);
   const frame = {
     kind: "data",
-    connection: 1,
+    connection: 2,
     machine: "local",
     transfer: 1,
     bytes: Uint8Array.of(3),
   };
   push({ ...frame, machine: "away" });
+  push({ ...frame, connection: 1 });
   expect(data).not.toHaveBeenCalled();
   push(frame);
   expect(data).toHaveBeenCalledWith(frame);
@@ -527,8 +873,10 @@ test("data for the chosen machine is checked and isolated from ordinary events",
     transfer: 4294967295,
     bytes: new Uint8Array(1048576),
   };
+  pushState({ ...connected, connection: max.connection });
   push(max);
   expect(data.mock.calls[1]?.[0].bytes).toBe(max.bytes);
+  pushState(connected);
   for (const bad of [
     { machine: null },
     { connection: 0 },
@@ -550,4 +898,48 @@ test("data for the chosen machine is checked and isolated from ordinary events",
   data.mockClear();
   push(frame);
   expect(data).not.toHaveBeenCalled();
+});
+
+test("binary frames share the event subscription and follow only their own live link", () => {
+  const { server, machines, choose, raw, pushEvent, update } = desktop();
+  choose(forge, 1);
+  const bound = machines.server(forge);
+  const selected = vi.fn();
+  const remote = vi.fn();
+  const here = vi.fn();
+  const ordinary = vi.fn();
+  server.onData!(selected);
+  bound.onData!(remote);
+  machines.server("local").onData!(here);
+  bound.onEvent(ordinary);
+  expect(raw.onEvent).toHaveBeenCalledOnce();
+  const frame = {
+    kind: "data",
+    machine: forge,
+    connection: 2,
+    transfer: 1,
+    bytes: Uint8Array.of(1),
+  };
+  pushEvent({ ...frame, machine: undefined });
+  pushEvent({ ...frame, connection: 1 });
+  pushEvent(changed(forge, 2));
+  pushEvent(frame);
+  expect(selected).toHaveBeenCalledExactlyOnceWith(frame);
+  expect(remote).toHaveBeenCalledExactlyOnceWith(frame);
+  choose("local", 2);
+  pushEvent({ ...frame, bytes: null });
+  expect(remote).toHaveBeenLastCalledWith({ kind: "invalid" });
+  expect(here).not.toHaveBeenCalled();
+  expect(selected).toHaveBeenCalledOnce();
+  const localFrame = { ...frame, machine: "local", connection: 1 };
+  pushEvent(localFrame);
+  expect(here).toHaveBeenCalledExactlyOnceWith(localFrame);
+  expect(selected).toHaveBeenLastCalledWith(localFrame);
+  expect(ordinary).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "event" }));
+  bound.onData!(() => update([{ ...local, selection: 2 }]));
+  const retired = vi.fn();
+  bound.onData!(retired);
+  pushEvent(frame);
+  expect(remote).toHaveBeenCalledTimes(3);
+  expect(retired).not.toHaveBeenCalled();
 });

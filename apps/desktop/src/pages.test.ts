@@ -2,7 +2,7 @@ import { setImmediate } from "node:timers/promises";
 import { EventEmitter } from "node:events";
 import { expect, test, vi, beforeEach } from "vite-plus/test";
 import type { BrowserWindow } from "electron";
-import type { ChosenServer, Machines } from "./ssh/machines";
+import type { MachineServers, Machines } from "./ssh/machines";
 import type { RequestOutcome } from "./server-connection";
 import { installPages } from "./pages";
 import { pageChannels } from "./page-channels";
@@ -69,12 +69,13 @@ beforeEach(() => {
 });
 
 const title = "🦈".repeat(119) + "\u202e";
+const remote = "abcdef123456";
 const key = { machine: "local", session: "s", page: "p", load: 1, rev: 1 };
 function answer(id = "p", html = "hello", machine = "local"): RequestOutcome {
   return {
     machine,
     outcome: "result",
-    connection: 1,
+    connection: machine === remote ? 3 : 1,
     result: {
       html,
       page: {
@@ -107,14 +108,22 @@ function setup() {
     async (_method: unknown, params: unknown, _options: unknown, machine: unknown) =>
       answer((params as typeof key).page, "hello", String(machine)),
   );
-  const server = { state: { state: "connected", machine: "local", connection: 1 }, request };
+  const other = { state: "connected", machine: remote, connection: 3 };
+  const server = {
+    chosen: "local",
+    state: { state: "connected", machine: "local", connection: 1 },
+    request,
+  };
   const machines = new EventEmitter();
   const clear = installPages(
     { on: (k, fn) => ipc.on(k, fn), handle: vi.fn() },
     win as unknown as BrowserWindow,
-    server as unknown as ChosenServer,
     {
-      chosen: () => server.state.machine,
+      getState: (id: string) => (id === remote ? other : id === "local" ? server.state : undefined),
+      request,
+    } as unknown as MachineServers,
+    {
+      chosen: () => server.chosen,
       onChange: (listener) => {
         machines.on("change", listener);
         return () => machines.off("change", listener);
@@ -310,10 +319,11 @@ test("machine, connection, page, revision, and load identify a read", async () =
     { session: "s", page: "p" },
     undefined,
     "local",
+    1,
   );
-  server.state.machine = "abcdef123456";
-  machines.emit("change", [{ id: server.state.machine, active: true }]);
-  await open({ ...key, machine: server.state.machine, load: 2 });
+  server.chosen = remote;
+  machines.emit("change", [{ id: server.chosen, active: true }]);
+  await open({ ...key, machine: server.chosen, load: 2 });
   late.resolve(answer());
   await late.promise;
   expect(views).toHaveLength(1);
@@ -322,14 +332,20 @@ test("machine, connection, page, revision, and load identify a read", async () =
   expect(views[0]!.setBounds).not.toHaveBeenCalled();
   request.mockResolvedValueOnce({
     ...answer(),
-    machine: server.state.machine,
+    machine: server.chosen,
     outcome: "result",
     connection: 2,
     result: {},
   });
-  await open({ ...key, machine: server.state.machine, load: 3 });
+  await open({ ...key, machine: server.chosen, load: 3 });
   expect(status().state).toBe("offline");
   expect(views).toHaveLength(1);
+});
+
+test("a connected machine outside the current choice cannot open a page", () => {
+  const { send, request } = setup();
+  send("open", { ...key, machine: remote });
+  expect(request).not.toHaveBeenCalled();
 });
 
 test("validates multibyte HTML at the byte limit, matching ids and errors before loading", async () => {
@@ -386,13 +402,14 @@ test.each([
   "shell destroyed",
   "session",
   "disconnect",
+  "switched",
   "gone",
   "close",
   "unresponsive",
   "render-process-gone",
   "navigation",
 ])("ends the view on %s", async (reason) => {
-  const { win, send, open, machines, status } = setup();
+  const { win, send, open, machines, status, server } = setup();
   await open();
   const view = views[0]!;
   const wc = view.webContents;
@@ -410,7 +427,13 @@ test.each([
   else if (reason === "shell destroyed") win.webContents.emit("destroyed");
   else if (reason === "window") win.emit("closed");
   else if (reason === "session") send("open", { ...key, session: "s2", load: 2 });
-  else if (reason === "disconnect") machines.emit("change", [{ id: "local", active: false }]);
+  else if (reason === "switched") {
+    server.chosen = remote;
+    machines.emit("change", [
+      { id: "local", active: true },
+      { id: remote, active: true },
+    ]);
+  } else if (reason === "disconnect") machines.emit("change", [{ id: "local", active: false }]);
   else if (reason === "gone") machines.emit("change", []);
   else if (reason === "close") send("close");
   else if (reason === "navigation") {
@@ -623,7 +646,7 @@ test.each(["closed", "reconnected", "connecting", "switched"])(
     if (reason === "closed") send("close");
     if (reason === "reconnected") server.state = { ...server.state, connection: 2 };
     if (reason === "connecting") server.state.state = "connecting";
-    if (reason === "switched") server.state.machine = "abcdef123456";
+    if (reason === "switched") server.chosen = remote;
     proxy.resolve();
     await setImmediate();
     expect(partition.protocol.handle).toHaveBeenCalledOnce();
