@@ -615,6 +615,34 @@ const directoryChanged = [
   },
 ];
 
+const childLimits = { subagentDepth: 5, subagentsRunning: 6, subagentFailures: 2 };
+const childDirectory = [
+  {
+    epoch,
+    previous: 31,
+    seq: 32,
+    entities: [
+      {
+        kind: "session",
+        id: otherSessionId,
+        seq: 32,
+        data: { ...sessionData("working"), startedBy: sessionId, parent: sessionId },
+      },
+    ],
+  },
+  {
+    epoch,
+    previous: 32,
+    seq: 33,
+    entities: [
+      {
+        ...settings(33, "ask", "trusted"),
+        data: { ...settings(33, "ask", "trusted").data, ...childLimits },
+      },
+    ],
+  },
+];
+
 /** Example params and results of `folders.list`. */
 const foldersList = {
   params: [
@@ -3725,6 +3753,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.entries(forgeWriteExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 2700 + index * 10, examples.params),
     ),
+    ...requests("settings.update", 1130, [childLimits]),
     ...requests("mcp.add", 1502, [registration]),
     ...requests("mcp.setSecret", 1542, [manualSecret]),
     ...Object.entries(oauthExamples).flatMap(([name, examples], index) =>
@@ -3890,6 +3919,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       "forge_conflict",
       "This issue changed on GitHub since you opened it. Load it again, then make your change.",
     ),
+    ...replies(1130, settingsUpdate.result),
     ...replies(1502, [registeredServer]),
     ...Object.values(oauthExamples).flatMap((examples, index) =>
       replies(7200 + index * 10, examples.result),
@@ -3912,6 +3942,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...terminalsChanged.map((data) => ({ type: "event", name: "terminals.changed", data })),
     ...terminalsRemoved.map((data) => ({ type: "event", name: "terminals.removed", data })),
     ...terminalsResync.map((data) => ({ type: "event", name: "terminals.resync", data })),
+    ...childDirectory.map((data) => ({ type: "event", name: "directory.changed", data })),
   ],
   bye: [
     {
@@ -4642,7 +4673,7 @@ export const methodExamples: Record<
   "sessions.compact": sessionsCompact,
   "sessions.commands": sessionsCommands,
   "projects.setTrust": projectsSetTrust,
-  "settings.update": settingsUpdate,
+  "settings.update": { ...settingsUpdate, params: [...settingsUpdate.params, childLimits] },
   ...mcpExamples,
   "mcp.add": {
     params: [...mcpExamples["mcp.add"].params, registration],
@@ -4728,7 +4759,7 @@ export const methodExamples: Record<
 
 /** Example data of each event in the event table. */
 export const eventExamples: Record<EventName, readonly unknown[]> = {
-  "directory.changed": directoryChanged,
+  "directory.changed": [...directoryChanged, ...childDirectory],
   "notifications.sent": notificationsSent,
   "timeline.changed": timelineChanged,
   "dictation.wordListChanged": wordListChanged,

@@ -3,6 +3,7 @@ import { maxFileBytes } from "@whaleshark/protocol";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import {
   setupChannels,
+  microphoneDeniedChannel,
   pairingChannels,
   machinesChannels,
   promptChannels,
@@ -26,6 +27,7 @@ vi.mock("electron", () => ({
 }));
 
 beforeEach(async () => {
+  for (const key of Object.keys(exposed)) delete exposed[key];
   vi.resetModules();
   vi.clearAllMocks();
   await import("./preload");
@@ -329,5 +331,30 @@ test("addresses reads and retries and acknowledges once after every delivery", (
     ]);
   } finally {
     microtasks.mockRestore();
+  }
+});
+
+test("the Windows preload exposes only remote capabilities and a no-argument microphone check", async () => {
+  process.argv.push(
+    startupSwitch +
+      JSON.stringify({
+        platform: "windows",
+        localServer: false,
+        pairing: true,
+        carriedServer: { version: "1.0.0" },
+      }),
+  );
+  try {
+    vi.resetModules();
+    await import("./preload");
+    expect(exposed).toMatchObject({ platform: "windows", localServer: false });
+    expect(exposed).not.toHaveProperty("pairing");
+    expect(exposed).not.toHaveProperty("carriedServer");
+    expect(exposed.server).not.toHaveProperty("install");
+    const check = exposed.microphoneDenied as unknown as (...args: unknown[]) => Promise<boolean>;
+    expect(await check("camera")).toBe(false);
+    expect(ipcRenderer.invoke).toHaveBeenCalledExactlyOnceWith(microphoneDeniedChannel);
+  } finally {
+    process.argv.pop();
   }
 });

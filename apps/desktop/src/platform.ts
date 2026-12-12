@@ -15,6 +15,9 @@ interface Operations {
 }
 
 export const linux = {
+  name: "linux",
+  localServer: true,
+  appUserModelId: undefined,
   sshMultiplexing: true,
   paths: posix,
   isIdentityPath: (path: string) => /^(?:~)?\//.test(path),
@@ -38,6 +41,9 @@ export function platformFor(os: NodeJS.Platform, operations: Partial<Operations>
       await once(server.listen({ path, exclusive: true }), "listening");
     });
   return {
+    name: "windows",
+    localServer: false,
+    appUserModelId: "dev.whaleshark.app",
     sshMultiplexing: false,
     paths: win32,
     isIdentityPath: windowsIdentityPath,

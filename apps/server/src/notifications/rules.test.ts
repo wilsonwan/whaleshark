@@ -121,3 +121,31 @@ test.each([
 ] as const)("%s with a standing notification", (_, before, after, standing, expected) => {
   expect(notificationFor(before, after, now, standing)).toEqual(expected);
 });
+
+test.each(["done", "error"] as const)(
+  "a subagent ending in %s ends a standing request without a completion notification",
+  (state) => {
+    const child = session(state, { parent: "parent" });
+    expect(notificationFor(waiting, child, now, needs)).toBe("end");
+    expect(notificationFor(session("working", { hold }), child, now)).toBeUndefined();
+    expect(notificationFor(working, session(state, { startedBy: "launcher" }), now)).toEqual(
+      state === "done" ? finished : failed,
+    );
+  },
+);
+test.each(["question", "approval", "secret", "trust"])(
+  "a subagent's %s follows read and snooze rules",
+  (kind) => {
+    const child = session("needs-you", { parent: "parent", request: { ...request, kind } });
+    expect(notificationFor(working, child, now)).toEqual({
+      cause: "needs-you",
+      request: { id: request.id, kind },
+    });
+    expect(
+      notificationFor(session("working", { snoozedUntil: now + 1 }), child, now),
+    ).toBeUndefined();
+    expect(
+      notificationFor(working, session("needs-you", { ...child.data, unread: false }), now),
+    ).toBeUndefined();
+  },
+);

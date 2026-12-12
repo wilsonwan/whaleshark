@@ -1,0 +1,57 @@
+import { join } from "node:path";
+import { expect, test, vi } from "vite-plus/test";
+import { startInstance } from "./instance";
+import { platformFor } from "./platform";
+
+test.each(["linux", "win32"] as const)("identity, lock and sandbox on %s", (os) => {
+  const platform = platformFor(os);
+  const windows = os === "win32";
+  expect(platform.localServer).toBe(!windows);
+  expect(platform.name).toBe(windows ? "windows" : "linux");
+  let sandbox = true;
+  const app = {
+    commandLine: {
+      hasSwitch: (name: string) => name === "no-sandbox" && !sandbox,
+      appendSwitch: vi.fn(),
+      getSwitchValue: () => "",
+    },
+    setAppUserModelId: vi.fn(),
+    setDesktopName: vi.fn(),
+    getPath: () => "profile",
+    setPath: vi.fn(),
+    requestSingleInstanceLock: vi.fn(() => true),
+    on: vi.fn(),
+  };
+  const window = { isMinimized: () => true, restore: vi.fn(), focus: vi.fn() };
+  const start = () =>
+    startInstance(
+      app,
+      { kind: "default" },
+      () => window,
+      (code) => {
+        throw Error("exit " + code);
+      },
+      platform,
+    );
+  start();
+  expect(app.setPath).toHaveBeenCalledExactlyOnceWith("userData", join("profile", "whaleshark"));
+  expect(app.setPath).toHaveBeenCalledBefore(app.requestSingleInstanceLock);
+  if (windows) {
+    expect(app.setAppUserModelId).toHaveBeenCalledExactlyOnceWith("dev.whaleshark.app");
+    expect(app.commandLine.appendSwitch).not.toHaveBeenCalled();
+    expect(app.setDesktopName).not.toHaveBeenCalled();
+  } else {
+    expect(app.setAppUserModelId).not.toHaveBeenCalled();
+    expect(app.setDesktopName).toHaveBeenCalledWith("whaleshark");
+    expect(app.commandLine.appendSwitch).toHaveBeenCalledWith("class", "whaleshark");
+  }
+  app.on.mock.calls[0]![1]();
+  expect(window.restore).toHaveBeenCalledBefore(window.focus);
+  app.requestSingleInstanceLock.mockReturnValue(false);
+  expect(start).toThrow("exit 0");
+  using log = vi.spyOn(console, "error").mockImplementation(() => {});
+  sandbox = false;
+  expect(start).toThrow("exit 1");
+  expect(log).toHaveBeenCalledWith(expect.stringContaining("sandbox"));
+  expect(app.requestSingleInstanceLock).toHaveBeenCalledTimes(2);
+});

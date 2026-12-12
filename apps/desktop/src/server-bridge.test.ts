@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import { AskpassServer } from "./ssh/askpass-server";
 import { entry, helper, temporaryFolder } from "./ssh/test-support";
 import {
+  installMicrophoneBridge,
   installSetupBridge,
   installPairingBridge,
   installPromptsBridge,
@@ -12,6 +13,7 @@ import {
 } from "./server-bridge";
 import {
   pairingChannels,
+  microphoneDeniedChannel,
   setupChannels,
   promptChannels,
   machinesChannels,
@@ -519,4 +521,24 @@ test("cancel a running read and reopen without shortening the five-second wait",
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("only the main frame can ask for microphone denial without arguments", () => {
+  const { ipc, window, send, own } = setup();
+  const read = vi.fn(() => true);
+  installMicrophoneBridge(ipc, window, read);
+  for (const wrong of [
+    { ...own, sender: {} },
+    { ...own, senderFrame: {} },
+    { ...own, senderFrame: null },
+  ])
+    expect(send(microphoneDeniedChannel, wrong)).toBeUndefined();
+  expect(send(microphoneDeniedChannel, own, "camera")).toBeUndefined();
+  expect(read).not.toHaveBeenCalled();
+  expect(send(microphoneDeniedChannel, own)).toBe(true);
+  read.mockReturnValue(false);
+  expect(send(microphoneDeniedChannel, own)).toBe(false);
+  window.isDestroyed = () => true;
+  expect(send(microphoneDeniedChannel, own)).toBeUndefined();
+  expect(read).toHaveBeenCalledTimes(2);
 });
