@@ -1,4 +1,17 @@
-import { errorCode, type GitTarget, type ParsedParams, type Result } from "@whaleshark/protocol";
+import {
+  errorCode,
+  type GitTarget,
+  type ParsedParams,
+  type Result,
+  type ForgeIssue,
+  type ForgeIssueFilter,
+  type ForgeIssueSummary,
+  type ForgePullRequest,
+  type ForgePullRequestFilter,
+  type ForgePullRequestSummary,
+  type ForgeComment,
+} from "@whaleshark/protocol";
+import type { ForgeCache } from "./forge-cache.ts";
 import { chooseRemote } from "./git-remote.ts";
 import type { RunGit } from "./git-run.ts";
 import {
@@ -59,7 +72,54 @@ export interface NewPullRequest {
 
 export type Account = Result<"forge.account">;
 
+export interface ForgePage<T> {
+  items: T[];
+  next: string | null;
+  total: number;
+  unreadable: number;
+}
+
+export type UnlinkedPull = Omit<ForgePullRequestSummary, "sessions">;
+export type UnlinkedPullFull = Omit<ForgePullRequest, "sessions">;
+
 export interface Forge {
+  readonly cache: ForgeCache;
+  listIssues(
+    repository: ForgeRepository,
+    filter: ForgeIssueFilter,
+    cursor: string | null,
+    limit: number,
+    request: ForgeRequest,
+  ): Promise<ForgePage<ForgeIssueSummary>>;
+  listPullRequests(
+    repository: ForgeRepository,
+    filter: ForgePullRequestFilter,
+    cursor: string | null,
+    limit: number,
+    request: ForgeRequest,
+  ): Promise<ForgePage<UnlinkedPull>>;
+  readIssue(
+    repository: ForgeRepository,
+    number: number,
+    request: ForgeRequest,
+  ): Promise<ForgeIssue>;
+  readPullRequestFull(
+    repository: ForgeRepository,
+    number: number,
+    request: ForgeRequest,
+  ): Promise<UnlinkedPullFull>;
+  listComments(
+    repository: ForgeRepository,
+    number: number,
+    cursor: string | null,
+    request: ForgeRequest,
+  ): Promise<Result<"forge.comments">>;
+  readComment(
+    repository: ForgeRepository,
+    id: string,
+    request: ForgeRequest,
+  ): Promise<ForgeComment>;
+  listChoices(repository: ForgeRepository, request: ForgeRequest): Promise<Result<"forge.choices">>;
   id: ParsedParams<"forge.account">["forge"];
   repositoryOf(remoteUrl: string): ForgeRepository | null;
   account(request: ForgeRequest, refresh?: boolean): Promise<Account>;
