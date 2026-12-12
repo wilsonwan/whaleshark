@@ -11,6 +11,7 @@ import {
   type ForgePullRequestSummary,
   type ForgeComment,
 } from "@whaleshark/protocol";
+import type { StartItem } from "./forge-start.ts";
 import type { ForgeCache } from "./forge-cache.ts";
 import { chooseRemote } from "./git-remote.ts";
 import type { RunGit } from "./git-run.ts";
@@ -108,6 +109,24 @@ export interface Forge {
     number: number,
     request: ForgeRequest,
   ): Promise<UnlinkedPullFull>;
+  listChangedFiles(
+    repository: ForgeRepository,
+    number: number,
+    cursor: string | null,
+    request: ForgeRequest,
+  ): Promise<Result<"forge.changedFiles">>;
+  readFileDiff(
+    repository: ForgeRepository,
+    number: number,
+    path: string,
+    request: ForgeRequest,
+  ): Promise<Result<"forge.fileDiff">>;
+  readStartItem(
+    repository: ForgeRepository,
+    kind: ParsedParams<"forge.startText">["kind"],
+    number: number,
+    request: ForgeRequest,
+  ): Promise<StartItem>;
   listComments(
     repository: ForgeRepository,
     number: number,

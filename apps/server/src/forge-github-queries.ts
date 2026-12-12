@@ -85,6 +85,15 @@ export const queries = {
       } }
     }
   }`,
+  changedFiles: `query ChangedFiles(${location}, $number:Int!) {
+    ${repository} { ${item} { __typename ... on PullRequest { number changedFiles } } }
+  }`,
+  start: (issue: boolean) => `query StartItem(${location}, $number:Int!) {
+    ${repository} { ${item} { __typename ... on ${issue ? "Issue" : "PullRequest"} {
+      ${related} url body labels(first:20) { totalCount nodes { name } }
+      ${issue ? "" : "headRefName baseRefName headRefOid isDraft"}
+    } } }
+  }`,
   threads: `query Threads(${variables}) {
     ${repository} { pullRequest(number:$number) { reviewThreads(first:100, after:$after) {
       ${page} nodes {
