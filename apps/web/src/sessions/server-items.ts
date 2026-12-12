@@ -17,6 +17,7 @@ export function timelineItem(item: ServerItem): TimelineItem {
         kind: "user",
         text: item.text,
         ...(item.from && { from: item.from }),
+        ...(item.automatic && { automatic: item.automatic }),
         ...(item.attachments && { attachments: item.attachments }),
       };
     case "agent":
@@ -40,7 +41,13 @@ export function timelineItem(item: ServerItem): TimelineItem {
       };
     case "turn-end":
       return item.outcome === "failed"
-        ? { ...fields, kind: "turn-end", outcome: "failed", error: item.error ?? "" }
+        ? {
+            ...fields,
+            kind: "turn-end",
+            outcome: "failed",
+            error: item.error ?? "",
+            ...(item.limit && { limit: item.limit }),
+          }
         : { ...fields, kind: "turn-end", outcome: item.outcome };
     case "request": {
       const details = requestDetails(item.details);

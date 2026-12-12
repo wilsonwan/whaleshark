@@ -14,7 +14,7 @@ import type {
 } from "./adapter.ts";
 import { LineSplitter, startAgentProcess } from "./agent-process.ts";
 import type { TitleAnswer } from "./test-title.ts";
-import { fakeAuthor, fakeModels, fakeModes } from "./fake-scripts.ts";
+import { fakeLimits, fakeAuthor, fakeModels, fakeModes } from "./fake-scripts.ts";
 
 /** The fake agent's program, which its adapter starts as a child process. */
 export const fakeProgramPath = fileURLToPath(new URL("./fake-agent-program.ts", import.meta.url));
@@ -34,6 +34,7 @@ const eventTypes = new Set([
   "message-taken",
   "context",
   "usage",
+  "limits",
   "commands",
 ]);
 
@@ -79,6 +80,7 @@ async function fakeTitle(
 
 export interface FakeOptions {
   clock?: SessionClock;
+  limits?: "limits" | "limits-fail" | "limits-slow" | "spend-reset";
   titleAnswer?: TitleAnswer;
   /** The models it lists. The fake's own two when absent. */
   models?: readonly ReportedModel[];
@@ -92,6 +94,7 @@ export interface FakeOptions {
  * and the production entry never imports it.
  */
 export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
+  let banked = 2;
   return {
     id: "fake",
     name: fakeAuthor,
@@ -100,6 +103,9 @@ export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
       models: true,
       compact: true,
       contextUsage: true,
+      limits: true,
+      limitStop: true,
+      spendReset: true,
       subagents: true,
       stopSubagent: true,
       steer: true,
@@ -110,6 +116,22 @@ export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
     tools: "http",
     title: (request) => fakeTitle(request, options.titleAnswer ?? "normal"),
     check: async () => ({ state: "ready", version: null }),
+    async readLimits({ signal }) {
+      if (options.limits === "limits-fail")
+        throw new Error("The fake agent cannot read plan limits");
+      if (options.limits === "limits-slow") {
+        signal.throwIfAborted();
+        await new Promise<void>((resolve) =>
+          signal.addEventListener("abort", () => resolve(), { once: true }),
+        );
+        signal.throwIfAborted();
+      }
+      return { ...fakeLimits(), banked };
+    },
+    async spendReset() {
+      if (!banked) throw new Error("The fake agent has no banked resets");
+      banked--;
+    },
     async listModels(listing) {
       await options.listing?.(listing);
       return options.models ?? fakeModels;

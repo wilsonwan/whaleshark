@@ -253,6 +253,7 @@ describe("starting and sending", () => {
       hold: null,
       unread: false,
       pinnedAt: null,
+      limitWait: null,
       snoozedUntil: null,
       archivedAt: null,
       pullRequest: null,
@@ -962,6 +963,19 @@ describe("the directory's snapshot", () => {
     const max = Number.MAX_SAFE_INTEGER;
     const uuid = (index: number) => `3b9e1f4a-62c8-4d0e-a7b5-${String(index).padStart(12, "0")}`;
     const mcp = largestMcp(uuid, max);
+    const needsUser = {
+      state: "needs-you",
+      request: { id: uuid(0), kind: "question", at: max, seq: max },
+      limitWait: null,
+    };
+    const waitingForReset = {
+      state: "working",
+      request: null,
+      limitWait: { resetsAt: max, action: "continue" },
+    };
+    expect(Buffer.byteLength(JSON.stringify(waitingForReset))).toBeLessThan(
+      Buffer.byteLength(JSON.stringify(needsUser)),
+    );
     const pullRequest = {
       number: max,
       state: "merged",
@@ -991,10 +1005,9 @@ describe("the directory's snapshot", () => {
             startedBy: uuid(index + maxSessions),
             agent: "a".repeat(64),
             title: titleCharacter.repeat(maxTitleLength),
-            state: "needs-you",
+            ...needsUser,
             created: max,
             lastActivity: max,
-            request: { id: "r".repeat(64), kind: "question", at: max, seq: max },
             mode: "m".repeat(maxModeIdLength),
             model: "m".repeat(maxModelIdLength),
             thinkingLevel: "t".repeat(maxThinkingLevelIdLength),
@@ -1650,6 +1663,7 @@ describe("requests", () => {
     const [item] = requestItems();
     expect(item).toMatchObject({ kind: "request", details: approval(), outcome: "open" });
     expect(item?.request).toMatch(/^[A-Za-z0-9-]{1,64}$/);
+    expect(item?.request).toHaveLength(36);
     expect(state(id)).toBe("needs-you");
     expect(data()?.request).toEqual({
       id: item?.request,

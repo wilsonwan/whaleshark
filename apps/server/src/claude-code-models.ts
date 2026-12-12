@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { query, type ModelInfo } from "@anthropic-ai/claude-agent-sdk";
+import { query, type ModelInfo, type Query } from "@anthropic-ai/claude-agent-sdk";
 import {
   maxModelDescriptionLength,
   maxModelNameLength,
@@ -75,6 +75,16 @@ export interface ListingOptions {
  * before it settles.
  */
 export async function listClaudeCodeModels(options: ListingOptions): Promise<ReportedModel[]> {
+  return isolatedQuery(options, "models", async (listing) =>
+    claudeCodeModels(await listing.supportedModels()),
+  );
+}
+
+export async function isolatedQuery<T>(
+  options: ListingOptions,
+  kind: "models" | "limits",
+  read: (listing: Query) => Promise<T>,
+): Promise<T> {
   const { program, env, signal } = options;
   signal.throwIfAborted();
   const folder = await mkdtemp(join(options.parent ?? tmpdir(), "whaleshark-models-"));
@@ -86,24 +96,32 @@ export async function listClaudeCodeModels(options: ListingOptions): Promise<Rep
     signal.addEventListener("abort", stop, { once: true });
   });
   aborted.catch(() => {});
-  const listing = query({
-    prompt: input,
-    options: {
-      cwd: folder,
-      pathToClaudeCodeExecutable: program.command,
-      env,
-      settingSources: ["user"],
-      persistSession: false,
-      spawnClaudeCodeProcess: child.spawn,
-    },
-  });
+  let listing: Query | undefined;
   try {
-    if (signal.aborted) throw signal.reason;
-    return claudeCodeModels(await Promise.race([listing.supportedModels(), aborted]));
+    signal.throwIfAborted();
+    listing = query({
+      prompt: input,
+      options: {
+        cwd: folder,
+        pathToClaudeCodeExecutable: program.command,
+        env,
+        settingSources: kind === "models" ? ["user"] : [],
+        ...(kind === "limits" && {
+          strictMcpConfig: true,
+          mcpServers: {},
+          tools: [],
+          hooks: {},
+          settings: { disableAllHooks: true },
+        }),
+        persistSession: false,
+        spawnClaudeCodeProcess: child.spawn,
+      },
+    });
+    return await Promise.race([read(listing), aborted]);
   } finally {
     if (stop !== undefined) signal.removeEventListener("abort", stop);
     input.end();
-    listing.close();
+    listing?.close();
     await child.close();
     await rm(folder, { recursive: true, force: true });
   }

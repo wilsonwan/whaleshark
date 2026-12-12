@@ -247,6 +247,13 @@ export const entityKinds = {
       unread: z.boolean().optional(),
       /** When it was pinned, in milliseconds since the epoch. Absent from older servers: read as null. */
       pinnedAt: safeCount().nullable().optional(),
+      limitWait: z
+        .object({
+          resetsAt: safeCount().nullable(),
+          action: z.enum(["continue", "snooze", "none"]),
+        })
+        .nullable()
+        .optional(),
       /** When it wakes, in milliseconds since the epoch. Absent from older servers: read as null. */
       snoozedUntil: safeCount().nullable().optional(),
       /** When it was archived, in milliseconds since the epoch. Absent from older servers: read as null. */
@@ -270,6 +277,8 @@ export const entityKinds = {
       /** The prefix of the branch names the server forms. Absent from older servers. */
       branchPrefix: z.string().max(maxPathLength).optional(),
       priceOverrides: priceOverridesSchema.optional(),
+      continueAfterLimit: z.boolean().optional(),
+      snoozeUntilLimit: z.boolean().optional(),
     }),
   },
   mcp: { data: mcpDirectorySchema },

@@ -1579,3 +1579,32 @@ within each group. `unpricedTokens` counts tokens with neither a reported cost
 nor a price. A group with more than one source, including unpriced usage, has
 `priced` set to `mixed`. The optional `priceOverrides` setting holds up to 200
 distinct prices. Missing or empty overrides use the shipped table.
+
+### Plan limits
+
+`usage.limits` takes an optional boolean `refresh`. Its `agents` follow
+`agents.list` order. Each entry gives the agent id, `spendReset`, and a state
+of `ok`, `missing` (no `limits` capability), `waiting` or `failed`. Only a
+failure has a diagnostic `message`. The last good `limits` and its `readAt`
+time stay visible through a failure. Both are null before the first reading.
+A reading gives the plan name, the number of banked resets and up to 16
+windows. Each window has a stable id, a label, an optional scope (null for
+all use), percent used to one decimal place, reset time and length in
+milliseconds. Times are milliseconds since the epoch. Unknown figures and
+plan names are null. Readings stay separate from token and cost reports.
+
+Only a person can request `usage.spendReset` with an `agent` that offers
+`spendReset`. It returns that agent's refreshed entry. A `failed` entry means
+the reset was spent but the refresh failed. A `failed` error means the
+operation itself failed. Never retry a spend automatically.
+
+An agent with `limitStop` can mark a failed `turn-end` with `limit` holding
+`resetsAt`. The session's `limitWait` gives that time and the action
+`continue`, `snooze` or `none`. With an unknown time the value is null for
+`resetsAt` and the action is `none`. A new turn clears `limitWait`.
+The machine settings `snoozeUntilLimit` and `continueAfterLimit` both
+default to false. The first snoozes until the reset. The second starts a
+turn one minute later with a notice and a `user` item marked
+`automatic: "limit-reset"`. A person's send or disabling continuation
+cancels the wait. After three consecutive automatic turns a person must
+send again.

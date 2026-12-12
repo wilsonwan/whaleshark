@@ -1242,6 +1242,27 @@ export const standInScripts: Record<string, StandInScript> = {
       await task(player, "task_started", id, { task_type: "local_agent", description: "Check" });
     await player.waitForTaskStop();
   },
+  async "limit-stop"(player) {
+    for (const [status, resetsAt] of [
+      ["allowed_warning", 1800000000],
+      ["rejected", 1800000010],
+    ])
+      await player.write({
+        type: "rate_limit_event",
+        uuid: player.uuid(),
+        session_id: player.conversation,
+        rate_limit_info: { rateLimitType: "five_hour", status, resetsAt, utilization: 0.7 },
+      });
+    await failure(player, [failureError]);
+  },
+  async "limit-assistant"(player) {
+    await new Assistant(player, {
+      partial: false,
+      model: "<synthetic>",
+      error: "rate_limit",
+    }).complete(failureError);
+    await failure(player, [failureError]);
+  },
   "usage-2": singleUsage(2, 0.000002),
   "usage-3": singleUsage(3, 0.000003),
   "usage-10": singleUsage(10, 0.00001),

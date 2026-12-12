@@ -247,6 +247,22 @@ async function request(
   return run.events.filter((event) => event.type === "request");
 }
 
+test("a rejection inside the event interval and an assistant limit error apply only to their failed turns", async () => {
+  const run = await openSession("ask");
+  expect(await turn(run, "limit-stop")).toMatchObject({
+    outcome: "failed",
+    limit: { resetsAt: 1800000010000 },
+  });
+  expect(run.events.filter((event) => event.type === "limits")).toMatchObject([
+    { limits: { windows: [{ id: "five-hour", resetsAt: 1800000000000, percentUsed: null }] } },
+  ]);
+  expect(await turn(run, "fail")).not.toHaveProperty("limit");
+  expect(await turn(run, "limit-assistant")).toMatchObject({
+    outcome: "failed",
+    limit: { resetsAt: null },
+  });
+});
+
 describe("a session in each mode", () => {
   test.each([
     ["ask", "default"],
@@ -732,6 +748,9 @@ describe("steering", () => {
       models: true,
       compact: true,
       contextUsage: true,
+      limits: true,
+      limitStop: true,
+      spendReset: false,
       subagents: true,
       stopSubagent: true,
       images: true,

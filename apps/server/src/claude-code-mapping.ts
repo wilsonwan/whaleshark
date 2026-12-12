@@ -18,6 +18,7 @@ export interface MappingSink {
   clock?: SessionClock;
   inTurn?(): boolean;
   usageSoFar?: UsageSoFar;
+  limitMessage?(message: Fields): void;
   report(event: AdapterEvent): void;
   /** Something unreadable: counted and logged by the server as a dropped event. */
   drop(reason: string): void;
@@ -86,7 +87,6 @@ const silentTypes = new Set([
   "tool_progress",
   "auth_status",
   "tool_use_summary",
-  "rate_limit_event",
   "prompt_suggestion",
   "conversation_reset",
   "keep_alive",
@@ -173,6 +173,8 @@ export class ClaudeCodeMapping {
       return;
     }
     const type = message.type;
+    if (type === "rate_limit_event") return this.#sink.limitMessage?.(message);
+    if (type === "assistant" && message.error === "rate_limit") this.#sink.limitMessage?.(message);
     if (type === "stream_event" || type === "assistant" || type === "result") this.#echoed(message);
     if (type === "stream_event") return this.#streamEvent(message);
     if (type === "assistant") return this.#assistant(message);
