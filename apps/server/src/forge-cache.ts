@@ -31,6 +31,10 @@ export class ForgeCache {
     this.#login = login;
   }
 
+  get login() {
+    return this.#login;
+  }
+
   invalidate(repository?: ForgeRepository) {
     const id = repository && repositoryKey(repository);
     for (const [key, entry] of this.#values) if (!id || entry.repository === id) this.#remove(key);

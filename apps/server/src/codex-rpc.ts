@@ -237,6 +237,7 @@ export class CodexRpc {
         }),
       );
     } else if (
+      method === "account/rateLimits/updated" ||
       method === "mcpServer/startupStatus/updated" ||
       (this.#options.scrub && typeof method === "string" && /delta$/iu.test(method))
     ) {
