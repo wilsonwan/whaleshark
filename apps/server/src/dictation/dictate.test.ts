@@ -37,7 +37,12 @@ describe("text at each pause", () => {
       { dictation: dictation.id, piece: 0, text: "piece 1: 4200 ms" },
       { dictation: dictation.id, piece: 1, text: "piece 2: 4228 ms" },
     ]);
-    expect(ended).toEqual({ dictation: dictation.id, reason: "finished", message: null });
+    expect(ended).toEqual({
+      dictation: dictation.id,
+      reason: "finished",
+      message: null,
+      cleanUp: null,
+    });
   });
 
   test("the first text arrives while the user keeps speaking", async () => {

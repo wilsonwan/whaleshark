@@ -1402,7 +1402,7 @@ A server that announces the `dictation` feature transcribes speech with a local 
 | Method                     | Params                                                                      | Result                                                                                |
 | -------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | `dictation.subscribe`      | None.                                                                       | The dictation state. Each later state comes as a `dictation.changed` event.           |
-| `dictation.configure`      | One or more of `model`, `device` and the cloud settings below.              | An empty object.                                                                      |
+| `dictation.configure`      | One or more of `model`, `device`, `cleanUp` and the cloud settings below.   | An empty object.                                                                      |
 | `dictation.setKey`         | `provider` and `key`, 1 to 1,024 printable ASCII characters without spaces. | An empty object.                                                                      |
 | `dictation.removeKey`      | `provider`.                                                                 | An empty object.                                                                      |
 | `dictation.consent`        | `provider`, optional `address` and optional `given` (default true).         | An empty object.                                                                      |
@@ -1437,7 +1437,7 @@ Without consent or a key, `dictation.begin` fails with `cloud_consent_needed` or
 
 | Method             | Params                                                                                          | Result                                                                                                                            |
 | ------------------ | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `dictation.begin`  | None.                                                                                           | `dictation`: the new dictation's id. `model`: the id of the model used. `liveText`: whether `dictation.preview` events will come. |
+| `dictation.begin`  | Optional `project` and `agent` ids.                                                             | `dictation`: the new dictation's id. `model`: the id of the model used. `liveText`: whether `dictation.preview` events will come. |
 | `dictation.audio`  | `dictation`. `seq`: the chunk's number, from 0, one more each time. `pcm`: the samples, base64. | An empty object, once the server holds the chunk.                                                                                 |
 | `dictation.finish` | `dictation`.                                                                                    | An empty object, at once. The end comes as `dictation.ended`.                                                                     |
 | `dictation.cancel` | `dictation`.                                                                                    | An empty object, at once. The end comes as `dictation.ended`.                                                                     |
@@ -1445,6 +1445,7 @@ Without consent or a key, `dictation.begin` fails with `cloud_consent_needed` or
 | Event               | Data                                                                                                                                                                     |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `dictation.text`    | `dictation`. `piece`: its number, from 0. `text`: the piece's text, 1 to 4,000 characters.                                                                               |
+| `dictation.revised` | The same fields as `dictation.text`, with the full replacement text for that piece.                                                                                      |
 | `dictation.preview` | `dictation`. `piece`. `committed`: the stable part, 0 to 4,000 characters. `tentative`: the rest, 0 to 1,000 characters.                                                 |
 | `dictation.ended`   | `dictation`. `reason`: `finished`, `cancelled`, `limit`, `too_slow` or `failed`. `message`: for `limit`, `too_slow` and `failed`, 1 to 300 characters; otherwise `null`. |
 
@@ -1458,11 +1459,21 @@ A dictation is one recording that belongs to the connection that began it. The m
 - The server holds at most 2 minutes of audio that is not yet transcribed. When the engine falls that far behind, the dictation ends with `too_slow`.
 - The server cuts the audio at pauses and sends a `dictation.text` for each piece, numbered from 0, in order. Text already sent stays with the client when the dictation ends in any way.
 - When `liveText` is true, a `dictation.preview` follows each chunk of the piece being recorded. A preview is never inserted: the piece's `dictation.text` replaces it. A preview with empty `committed` and `tentative` clears the piece's preview when it gets no text.
-- `dictation.finish` takes no more audio, transcribes the rest, and ends with `finished`. A finish that is not done 60 seconds after it was asked ends with `failed`.
+- `dictation.finish` takes no more audio, transcribes the rest, and ends with `finished`. Finishing includes any outstanding clean-ups. After 60 seconds the server skips the rest of the clean-ups and keeps the original end reason. If transcription is still outstanding it ends with `failed`.
 - `dictation.cancel` and a dropped connection stop at once. Pieces not yet transcribed are dropped. A connection that is still open gets `dictation.ended` with `cancelled`.
 - `dictation.ended` is the last event of a dictation. Audio is held in memory only, and is never written to disk.
 
 A model id that is not in the list is `invalid_params`. A model id is at most 64 lowercase letters, digits, dots and hyphens, starting with a letter.
+
+### Optional dictation clean-up
+
+The machine setting `cleanUp` is a boolean in `dictation.configure`, the subscription result and `dictation.changed`. It defaults to false, including when absent. Changing it takes effect on the next recording and leaves the engine and cloud consent alone.
+
+At `dictation.begin` the server takes the personal list and the list for the optional `project` (1 to 200 characters), with project terms first. The optional `agent` is the session agent id, 1 to 64 lowercase ASCII letters or digits starting with a letter. With clean-up on and a non-empty list, the server sends each piece immediately as `dictation.text` after rule correction. It then asks the agent's title model to correct that piece alone. The list stays on the server for this check.
+
+A `dictation.revised` can follow once per piece, before `dictation.ended`, only on the originating connection. Every change must replace up to four words with an exact listed term. Changes to preferred spellings, numbers, negations or punctuation, extra words and replies invalidate the whole answer. The server allows 20 seconds per piece from the original event, including queue time. Without a revision the original text stands.
+
+For every end reason, `dictation.ended.cleanUp` is absent on older servers and defaults to `null`. It is `null` when clean-up is off or the list was empty. Otherwise `revised`, `unchanged`, `discarded` and `skipped` are non-negative safe integers counting each original text event once. Unusable answers count as discarded. Pieces without an answer, including cancelled and expired work, count as skipped. The field `failure` is `null`, “No clean-up agent is available” or “The agent could not clean up the text”. A failure stops further clean-ups for the recording and leaves transcription running.
 
 ## Terminals
 

@@ -83,6 +83,7 @@ import {
   type SessionClock,
 } from "./timeline.ts";
 import { firstTitle } from "./session-title.ts";
+import type { CleanUpResult } from "./title-queue.ts";
 import { TitleQueue } from "./title-queue.ts";
 import { TimelineFeed, type TimelineListener } from "./timeline-feed.ts";
 import type { SessionTools } from "./tools/endpoint.ts";
@@ -2636,6 +2637,28 @@ export class Sessions implements ToolSessions {
 
   #logCompaction(sessionId: string, trigger: string, status: string): void {
     this.#options.log(`A ${trigger} compaction of session ${sessionId} ended as ${status}`);
+  }
+
+  dictationWriter(agent?: string) {
+    const adapter = agent ? this.#adapters.get(agent) : undefined;
+    if (!adapter?.cleanUp) return;
+    const write = adapter.cleanUp.bind(adapter);
+    const safe = (text: string) => {
+      for (const sessions of [this.#sessions, this.#heldArchived]) {
+        for (const { secrets } of sessions.values()) if (secrets.scrub(text) !== text) return false;
+      }
+      return true;
+    };
+    return {
+      safe,
+      submit: (
+        text: string,
+        sent: number,
+        signal: AbortSignal,
+        complete: (result: CleanUpResult) => void,
+        finishDeadline = Infinity,
+      ) => this.#titles.cleanUp(text, sent, write, { signal, safe, complete, finishDeadline }),
+    };
   }
 
   pullRequestWriter(session: string) {

@@ -158,6 +158,7 @@ describe("a call on a dictation", () => {
     expect(error(reply)).toBe(errorCode.audioOutOfOrder);
     expect(await dictation.untilEnded()).toEqual({
       dictation: dictation.id,
+      cleanUp: null,
       reason: "cancelled",
       message: null,
     });
