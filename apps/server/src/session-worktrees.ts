@@ -7,7 +7,7 @@ import { MethodError } from "./method-error.ts";
 import { inTransaction, SessionStore, type StoredWorktree } from "./session-store.ts";
 import { activeSender, type Sessions } from "./sessions.ts";
 import type { SessionClock } from "./timeline.ts";
-import type { Worktrees } from "./worktrees.ts";
+import type { RemovalOptions, Worktrees } from "./worktrees.ts";
 
 export const maxWorktreeStarts = 4;
 export const worktreeStartsBusyMessage =
@@ -27,6 +27,7 @@ export interface SessionWorktreesOptions {
   clock: SessionClock;
   log: (line: string) => void;
   fail: (error: unknown) => void;
+  recovered?: () => void;
 }
 
 type StartParams = ParsedParams<"sessions.start">;
@@ -40,7 +41,7 @@ type WantedWorktree = NonNullable<StartParams["worktree"]>;
 export class SessionWorktrees {
   #options: SessionWorktreesOptions;
   #store: SessionStore;
-  #starts = 0;
+  #starting = new Set<string>();
   #rolledBack: Promise<unknown> = Promise.resolve();
   #fingerprints: { fingerprint: string; session: string; at: number }[] = [];
 
@@ -58,15 +59,16 @@ export class SessionWorktrees {
   async start(
     params: StartParams & { worktree: WantedWorktree },
   ): Promise<Result<"sessions.start">> {
-    if (this.#starts >= maxWorktreeStarts) {
+    if (this.#starting.size >= maxWorktreeStarts) {
       throw new MethodError(errorCode.gitBusy, worktreeStartsBusyMessage);
     }
     const release = this.#options.sessions.reserve();
-    this.#starts++;
+    const id = randomUUID();
+    this.#starting.add(id);
     try {
-      return await this.#start(params, params.worktree, release);
+      return await this.#start(params, params.worktree, release, id);
     } finally {
-      this.#starts--;
+      this.#starting.delete(id);
       release();
     }
   }
@@ -88,6 +90,7 @@ export class SessionWorktrees {
     );
     await this.#rolledBack;
     await this.#options.sessions.checkWorktrees();
+    this.#options.recovered?.();
   }
 
   details(params: ParsedParams<"sessions.worktree">): Result<"sessions.worktree"> {
@@ -122,28 +125,41 @@ export class SessionWorktrees {
         now - kept.at <= fingerprintKeptMs,
     );
     if (!checked) throw new MethodError(errorCode.invalidParams, uncheckedRemovalMessage);
-    const result = await this.#options.sessions.removeWorktree(session, (project, current, close) =>
-      this.#options.worktrees.remove(project, current, {
-        fingerprint,
-        deleteUnpushed: params.deleteUnpushedBranch ?? false,
-        close,
-      }),
-    );
+    const result = await this.removeChecked(session, worktree.id, {
+      fingerprint,
+      deleteUnpushed: params.deleteUnpushedBranch ?? false,
+    });
     if (!result.removed) {
       this.#keep(result.check.fingerprint, session);
       return { removed: false, check: result.check };
     }
-    this.#options.files.forget(worktree.folder);
     return { removed: true, ...(result.folderLeft && { folderLeft: true }) };
+  }
+
+  starting(id: string) {
+    return this.#starting.has(id);
+  }
+
+  async removeChecked(session: string, id: string, options: Omit<RemovalOptions, "close">) {
+    const { worktree } = this.#options.sessions.worktreeOf(session, "refused");
+    if (worktree.id !== id) throw new MethodError(errorCode.notFound, "The worktree changed.");
+    const result = await this.#options.sessions.removeWorktree(
+      session,
+      (project, current, close) =>
+        this.#options.worktrees.remove(project, current, { ...options, close }),
+      options.cleanup ? "preserve" : "close",
+    );
+    if (result.removed) this.#options.files.forget(worktree.folder);
+    return result;
   }
 
   async #start(
     params: StartParams,
     wanted: WantedWorktree,
     release: () => void,
+    id: string,
   ): Promise<Result<"sessions.start">> {
     const { db, worktrees, sessions, clock, log } = this.#options;
-    const id = randomUUID();
     await this.#rolledBack;
     activeSender(params);
     const made = await worktrees.create({
@@ -169,6 +185,7 @@ export class SessionWorktrees {
             state: "creating",
             created: clock.now(),
             removed: null,
+            lastTurnEnd: null,
           }),
         );
       },
