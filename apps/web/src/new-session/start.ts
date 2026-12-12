@@ -1,5 +1,5 @@
 import { clearFailure, showFailure } from "../composer/failures";
-import { setDraft } from "../composer/drafts";
+import { draftFor, machineOf, readyFiles, uploaded } from "../composer/drafts";
 import { focusComposer } from "../composer/focus";
 import { currentView, getHistory } from "../history/history";
 import type { SessionSource, StartOutcome, StartRequest } from "../sessions/data";
@@ -61,6 +61,9 @@ export async function startNewSession(
 ): Promise<StartOutcome | null> {
   if (getMemory().starting) return null;
   const mine = ++attempt;
+  const machine = machineOf(source.getConnection());
+  const draft = draftFor(newSessionKey, machine);
+  const files = readyFiles(draft.read().chips);
   remember({ starting: true });
   let outcome: StartOutcome;
   try {
@@ -75,19 +78,20 @@ export async function startNewSession(
     showFailure(newSessionKey, outcome.failure.message);
     return outcome;
   }
-  const failure = outcome.outcome === "not-sent" ? outcome.failure.message : null;
-  if (failure !== null) showFailure(newSessionKey, failure);
+  const failure = outcome.outcome === "not-sent" ? outcome.failure : null;
+  if (failure !== null) showFailure(newSessionKey, failure.message);
   const id = outcome.session;
   stopWaiting = whenListed(
     source,
     id,
     (session) => {
       stopWaiting = () => {};
+      draft.update({ text: "", chips: [] });
       remember({ starting: false, draft: "" });
       clearFailure(newSessionKey);
       if (failure !== null) {
-        setDraft(id, request.text);
-        showFailure(id, failure);
+        draftFor(id, machine).update({ text: request.text, chips: uploaded(files, failure) });
+        showFailure(id, failure.message);
       }
       if (currentView(getHistory()).kind !== "new") return;
       openSession(source, session);

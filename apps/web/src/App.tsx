@@ -1,7 +1,7 @@
 import { CSPProvider } from "@base-ui/react/csp-provider";
 import { useEffect, useLayoutEffect, useMemo } from "react";
 import { useGlobalShortcuts } from "./commands/keyboard";
-import { dropMissingDrafts } from "./composer/drafts";
+import { dropMissingDrafts, machineOf } from "./composer/drafts";
 import { startupDesktop, type Desktop } from "./desktop/desktop";
 import { dropMissingCommitDrafts } from "./git/drafts";
 import { GitProvider, type GitSource } from "./git/source";
@@ -31,7 +31,7 @@ function useDropMissing(source: SessionSource) {
       const status = source.getConnection();
       sessionsOf.set(status.source === "server" ? status.state.machine : "", ids);
       const exists = (id: string) => [...sessionsOf.values()].some((known) => known.has(id));
-      dropMissingDrafts(exists);
+      dropMissingDrafts(machineOf(status), ids);
       dropMissingCommitDrafts(exists);
     };
     drop();

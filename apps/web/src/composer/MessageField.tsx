@@ -1,15 +1,25 @@
 import { Button as BaseButton } from "@base-ui/react/button";
-import { ArrowUp } from "lucide-react";
+import { maxMessageLength, type GitTarget } from "@whaleshark/protocol";
+import { ArrowUp, Paperclip } from "lucide-react";
 import {
   useCallback,
   useLayoutEffect,
   useRef,
+  useState,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
 } from "react";
+import { useSource, type AgentCapabilities } from "../sessions/data";
+import { IconButton } from "../ui/IconButton";
 import { KeyHint } from "../ui/KeyHint";
 import { Tooltip } from "../ui/Tooltip";
+import { Revealed } from "../ui/Revealed";
+import { AttachmentChips } from "./AttachmentChips";
+import { addFiles } from "./attachments";
+import type { Draft } from "./drafts";
+import { clearFailure, showFailure } from "./failures";
+import { useSuggestions } from "./Suggestions";
 import { registerComposer } from "./focus";
 
 export const composerColumn = "mx-auto w-full max-w-[calc(780px+32px)] shrink-0 px-[16px]";
@@ -19,25 +29,31 @@ export type SendLabel = "Send" | "Steer" | "Queue";
 export function SendButton({
   onClick,
   disabled,
+  reason,
   label = "Send",
 }: {
   onClick: () => void;
   disabled?: boolean;
+  reason?: string;
   label?: SendLabel;
 }) {
   return (
     <Tooltip
       content={
-        <span className="flex items-center gap-2">
-          {label}
-          <KeyHint>Enter</KeyHint>
-        </span>
+        reason ?? (
+          <span className="flex items-center gap-2">
+            {label}
+            <KeyHint>Enter</KeyHint>
+          </span>
+        )
       }
     >
       <BaseButton
         aria-label={label}
         onClick={onClick}
-        disabled={disabled}
+        disabled={disabled || !!reason}
+        aria-description={reason}
+        focusableWhenDisabled={!!reason}
         className="flex size-7 shrink-0 items-center justify-center rounded-full bg-btn-primary text-btn-primary-fg transition-colors not-data-disabled:hover:bg-btn-primary-hover disabled:cursor-not-allowed disabled:opacity-45 data-disabled:cursor-not-allowed data-disabled:opacity-45 [&_svg]:size-4 [&_svg]:stroke-[2]"
       >
         <ArrowUp aria-hidden />
@@ -48,6 +64,9 @@ export function SendButton({
 
 export function MessageField({
   focusKey,
+  draft,
+  capabilities,
+  target,
   value,
   onChange,
   onSend,
@@ -59,6 +78,9 @@ export function MessageField({
   fieldRef,
 }: {
   focusKey: string;
+  draft: Draft;
+  capabilities: AgentCapabilities;
+  target: GitTarget | null;
   value: string;
   onChange: (next: string) => void;
   /** Called for Enter, or for Alt+Enter with `queue`. Not called for a key held down. */
@@ -73,6 +95,25 @@ export function MessageField({
 }) {
   const own = useRef<HTMLTextAreaElement | null>(null);
   const field = fieldRef ?? own;
+  const source = useSource();
+  const { chips, editing, announcement } = draft.read();
+  const chooser = useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = useState(false);
+  const suggestions = useSuggestions(
+    field,
+    value,
+    onChange,
+    readOnly ? null : target,
+    !!target?.session && capabilities.commands,
+  );
+  const canAttach = capabilities.images || capabilities.files;
+  const add = (files: FileList | null) => {
+    if (!files?.length || readOnly || editing) return;
+    const error = addFiles(source, draft, files, capabilities);
+    if (error) showFailure(focusKey, error);
+    else clearFailure(focusKey);
+    field.current?.focus();
+  };
   const ref = useCallback(
     (element: HTMLTextAreaElement | null) => {
       field.current = element;
@@ -91,6 +132,7 @@ export function MessageField({
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     // While an input method composes text, its keys belong to it.
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (suggestions.keyDown(event)) return;
     if (
       event.key === "ArrowUp" &&
       event.altKey &&
@@ -108,22 +150,89 @@ export function MessageField({
 
   return (
     <div className="flex flex-col gap-1.5">
-      <div className="flex min-h-10 items-end gap-2 rounded-lg border border-line-strong bg-elevated py-1.5 pr-1.5 pl-3 focus-within:border-accent-border">
-        <textarea
-          ref={ref}
-          aria-label="Message"
-          placeholder={placeholder}
-          rows={1}
-          value={value}
-          readOnly={readOnly}
-          onChange={(event) => onChange(event.target.value)}
-          onKeyDown={onKeyDown}
-          className="max-h-[calc(12*var(--text-prose)*var(--text-prose--line-height)+var(--spacing)*2)] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent py-1 text-prose text-primary outline-none placeholder:text-subtle"
+      {suggestions.list}
+      <div
+        className={`flex min-h-10 flex-col gap-1 rounded-lg border bg-elevated py-1.5 pr-1.5 pl-3 ${dragging ? "border-accent" : "border-line-strong focus-within:border-accent-border"}`}
+        onDragOver={(event) => {
+          if (!event.dataTransfer.types.includes("Files")) return;
+          event.preventDefault();
+          setDragging(canAttach && !readOnly);
+        }}
+        onDragLeave={(event) => {
+          if (!(
+            event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)
+          ))
+            setDragging(false);
+        }}
+        onDrop={(event) => {
+          setDragging(false);
+          if (!event.dataTransfer.files.length) return;
+          event.preventDefault();
+          add(event.dataTransfer.files);
+        }}
+      >
+        {dragging && <span className="text-small text-accent">Drop to attach</span>}
+        <AttachmentChips
+          chips={chips}
+          disabled={readOnly}
+          remove={(chip) => {
+            draft.remove(chip);
+            clearFailure(focusKey);
+            field.current?.focus();
+          }}
         />
-        {action}
+        <div className="flex items-end gap-2">
+          {canAttach && (
+            <>
+              <input
+                hidden
+                ref={chooser}
+                aria-label="Choose files or images"
+                type="file"
+                multiple
+                disabled={readOnly}
+                onChange={(event) => {
+                  add(event.currentTarget.files);
+                  event.currentTarget.value = "";
+                }}
+              />
+              <IconButton
+                label="Attach files or images"
+                icon={<Paperclip />}
+                disabled={readOnly || editing}
+                onClick={() => chooser.current?.click()}
+              />
+            </>
+          )}
+          <textarea
+            ref={ref}
+            aria-label="Message"
+            placeholder={placeholder}
+            rows={1}
+            value={value}
+            readOnly={readOnly}
+            maxLength={maxMessageLength * 2}
+            {...suggestions.props}
+            onPaste={(event) => {
+              if (!event.clipboardData.files.length) return;
+              event.preventDefault();
+              add(event.clipboardData.files);
+            }}
+            onKeyDown={onKeyDown}
+            className="max-h-[calc(12*var(--text-prose)*var(--text-prose--line-height)+var(--spacing)*2)] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent py-1 text-prose text-primary outline-none placeholder:text-subtle"
+          />
+          {action}
+        </div>
+      </div>
+      <div aria-live="polite" className="sr-only">
+        <Revealed text={announcement} />
       </div>
       <div aria-live="polite">
-        {failure ? <p className="px-3 text-small text-error">{failure}</p> : null}
+        {failure ? (
+          <p className="px-3 text-small text-error wrap-anywhere">
+            <Revealed text={failure} />
+          </p>
+        ) : null}
       </div>
     </div>
   );
