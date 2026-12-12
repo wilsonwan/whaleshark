@@ -57,9 +57,9 @@ describe("the server bridge", () => {
       machine: "local",
       reason: "timeout",
     });
-    expect(connection.request).toHaveBeenCalledWith("ping", {}, undefined);
-    await send(serverChannels.request, own, "ping", {}, { timeoutMs: 60_000 });
-    expect(connection.request).toHaveBeenLastCalledWith("ping", {}, { timeoutMs: 60_000 });
+    expect(connection.request).toHaveBeenCalledWith("ping", {}, undefined, undefined);
+    await send(serverChannels.request, own, "ping", {}, { timeoutMs: 60_000 }, "local");
+    expect(connection.request).toHaveBeenLastCalledWith("ping", {}, { timeoutMs: 60_000 }, "local");
     send(serverChannels.retry, own);
     expect(connection.retry).toHaveBeenCalledOnce();
     send(serverChannels.acknowledge, own, 3);

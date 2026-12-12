@@ -1,3 +1,5 @@
+import { existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { ConnectFailure } from "../server-state";
 import {
@@ -13,7 +15,7 @@ import {
   type SshCarrierDeps,
 } from "./carrier";
 import { sshArguments } from "./command";
-import { entry, fakeSpawn } from "./test-support";
+import { entry, fakeSpawn, temporaryFolder } from "./test-support";
 
 const okLine = "WHALESHARK-ATTACH 1 ok\n";
 const unknownStatus = `${entry.name} answered with a status this app does not know. Update this app.`;
@@ -590,6 +592,54 @@ describe("closing", () => {
     killRunningSsh();
     expect(stays.signals).toEqual(["SIGKILL"]);
     expect(gone.signals).toEqual([]);
+  });
+
+  describe("the control socket", () => {
+    let root: string;
+    let remove: () => Promise<void>;
+    let socket: string;
+    beforeEach(async () => {
+      ({ path: root, remove } = await temporaryFolder());
+      socket = join(root, "box.ctl");
+    });
+    afterEach(() => remove());
+    const onSocket = (overrides: Partial<SshCarrierDeps> = {}) =>
+      setup({ control: () => ({ ok: true, path: socket }), ...overrides });
+
+    test("one left behind is gone when ssh starts", async () => {
+      writeFileSync(socket, "");
+      const { spawn } = fakeSpawn();
+      const present: boolean[] = [];
+      const { run } = onSocket({
+        spawn: ((...args: Parameters<typeof spawn>) => {
+          present.push(existsSync(socket));
+          return spawn(...args);
+        }) as typeof spawn,
+      });
+      await run().catch(() => {});
+      expect(present).toEqual([false]);
+    });
+
+    test("is removed when its ssh has ended, before the next one starts", async () => {
+      const { run, start, spawned } = onSocket();
+      const { child } = await run();
+      writeFileSync(socket, "");
+      child.end(null, "SIGKILL");
+      expect(existsSync(socket)).toBe(false);
+      start();
+      await settle();
+      expect(spawned).toHaveLength(2);
+    });
+
+    test("is removed by killRunningSsh, though the ssh never reports its end", async () => {
+      const { run } = onSocket();
+      const { child } = await run();
+      child.endsOn = [];
+      writeFileSync(socket, "");
+      killRunningSsh();
+      expect(existsSync(socket)).toBe(false);
+      child.end(null, "SIGKILL");
+    });
   });
 
   test("sends nothing to an ssh that already ended", async () => {

@@ -36,8 +36,10 @@ export function connectPage(connection: ChosenServer) {
   };
   const server = readServer({
     getState: async () => plain(connection.state),
-    request: async (method: unknown, params: unknown, options: unknown) => {
-      const outcome = plain(await connection.request(plain(method), plain(params), plain(options)));
+    request: async (method: unknown, params: unknown, options: unknown, machine: unknown) => {
+      const outcome = plain(
+        await connection.request(plain(method), plain(params), plain(options), machine),
+      );
       const name = String(method);
       outcomes.set(name, [...(outcomes.get(name) ?? []), outcome as RequestOutcome]);
       return outcome;

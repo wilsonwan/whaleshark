@@ -1,7 +1,6 @@
 import type { IpcMainEvent, IpcMainInvokeEvent } from "electron";
 import { machinesChannels, serverChannels } from "./server-channels";
-import type { ServerConnection } from "./server-connection";
-import type { Machines } from "./ssh/machines";
+import type { ChosenServer, Machines } from "./ssh/machines";
 import { fromOwnPage, type ControlledWindow } from "./window-controls";
 
 /** The parts of ipcMain the server bridge uses. */
@@ -21,11 +20,6 @@ export interface BridgedWindow {
   isDestroyed(): boolean;
 }
 
-type Connection = Pick<
-  ServerConnection,
-  "state" | "request" | "retry" | "acknowledge" | "attachPage" | "pageReset"
->;
-
 /**
   Connects the window's page to the server connection: the `server` part of the desktop
   interface. Every message is acted on only when it comes from the window's own page. An invoke
@@ -34,13 +28,13 @@ type Connection = Pick<
 export function installServerBridge(
   ipc: ServerIpc,
   window: BridgedWindow,
-  connection: Connection,
+  connection: ChosenServer,
 ): void {
   const own = (event: Pick<IpcMainEvent, "sender" | "senderFrame">) =>
     !window.isDestroyed() && fromOwnPage(window, event);
   ipc.handle(serverChannels.getState, (event) => (own(event) ? connection.state : undefined));
-  ipc.handle(serverChannels.request, (event, method, params, options) =>
-    own(event) ? connection.request(method, params, options) : undefined,
+  ipc.handle(serverChannels.request, (event, method, params, options, machine) =>
+    own(event) ? connection.request(method, params, options, machine) : undefined,
   );
   ipc.on(serverChannels.retry, (event) => {
     if (own(event)) connection.retry();

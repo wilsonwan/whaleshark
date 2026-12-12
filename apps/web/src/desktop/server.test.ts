@@ -129,10 +129,15 @@ describe("reading the server part", () => {
       connection: 1,
       result,
     });
-    expect(raw.request).toHaveBeenLastCalledWith("directory.subscribe", {}, undefined);
+    expect(raw.request).toHaveBeenLastCalledWith("directory.subscribe", {}, undefined, undefined);
     raw.request.mockResolvedValueOnce({ outcome: "result", connection: 1, result });
     await server.request("directory.subscribe", {}, { timeoutMs: 60_000 });
-    expect(raw.request).toHaveBeenLastCalledWith("directory.subscribe", {}, { timeoutMs: 60_000 });
+    expect(raw.request).toHaveBeenLastCalledWith(
+      "directory.subscribe",
+      {},
+      { timeoutMs: 60_000 },
+      undefined,
+    );
     const invalid = { outcome: "failure", reason: "invalid" };
     for (const outcome of [
       { outcome: "result", connection: 1, result: { epoch: "e" } },
@@ -333,6 +338,18 @@ describe("the chosen machine", () => {
     await server.getState();
     pushEvent({ connection: 1, machine: anvil, name: "directory.changed", data: directoryData });
     expect(events).toHaveLength(1);
+  });
+
+  test("names the machine of the newest state in each request", async () => {
+    const { raw, pushState } = rawServer();
+    const server = readServer(raw)!;
+    raw.getState.mockResolvedValueOnce(connecting(forge));
+    await server.getState();
+    await server.request("ping", {});
+    expect(raw.request).toHaveBeenLastCalledWith("ping", {}, undefined, forge);
+    pushState(connecting(anvil));
+    await server.request("ping", {});
+    expect(raw.request).toHaveBeenLastCalledWith("ping", {}, undefined, anvil);
   });
 
   test("turns a reply from another machine, at the time it arrives, into a lost connection", async () => {

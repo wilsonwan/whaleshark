@@ -89,15 +89,36 @@ describe("the private folder", () => {
     });
   });
 
-  test("the control socket is <folder>/<id>.ctl, and a path over 100 bytes fails naming the path", () => {
+  test("the control socket is <folder>/<id>.ctl, and a path over 90 bytes fails naming the path", () => {
     const folder = "/" + "a".repeat(maxControlPathBytes - "/0123456789ab.ctl".length - 1);
     const fits = controlPathFor(folder, "0123456789ab");
     expect(fits).toEqual({ ok: true, path: `${folder}/0123456789ab.ctl` });
-    expect(Buffer.byteLength((fits as { path: string }).path)).toBe(100);
+    expect(Buffer.byteLength((fits as { path: string }).path)).toBe(90);
     const longer = controlPathFor(folder + "a", "0123456789ab");
     expect(longer).toEqual({
       ok: false,
-      message: `The control socket path ${folder}a/0123456789ab.ctl is longer than 100 bytes.`,
+      message: `The control socket path ${folder}a/0123456789ab.ctl is longer than 90 bytes.`,
     });
+  });
+
+  test.each([
+    "/run/a b",
+    "/run/a\tb",
+    "/run/a\nb",
+    '/run/a"b',
+    "/run/a'b",
+    "/run/a\\b",
+    "/run/${HOME}",
+  ])("a path ssh cannot take as an option is refused: %j", (folder) => {
+    expect(controlPathFor(folder, "0123456789ab")).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(
+        /^The control socket path \P{Cc}+ cannot be given to ssh: it holds a space, a quote, a backslash or \$\{\.$/u,
+      ),
+    });
+  });
+
+  test("a path with a percent sign, a dollar sign or other letters is taken", () => {
+    expect(controlPathFor("/run/50%/$é#", "0123456789ab")).toMatchObject({ ok: true });
   });
 });

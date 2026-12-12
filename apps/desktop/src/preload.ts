@@ -65,8 +65,8 @@ contextBridge.exposeInMainWorld("whaleshark", {
   },
   server: {
     getState: () => ipcRenderer.invoke(serverChannels.getState),
-    request: (method: unknown, params: unknown, options: unknown) =>
-      ipcRenderer.invoke(serverChannels.request, method, params, options),
+    request: (method: unknown, params: unknown, options: unknown, machine: unknown) =>
+      ipcRenderer.invoke(serverChannels.request, method, params, options, machine),
     retry: () => ipcRenderer.send(serverChannels.retry),
     onStateChange: (listener: unknown) => listen(serverChannels.stateChanged, listener),
     onEvent: (listener: unknown) => {

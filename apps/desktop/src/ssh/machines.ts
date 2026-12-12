@@ -45,8 +45,16 @@ export interface Machines {
 
 export type ChosenServer = Pick<
   ServerConnection,
-  "state" | "request" | "retry" | "acknowledge" | "attachPage" | "pageReset"
->;
+  "state" | "retry" | "acknowledge" | "attachPage" | "pageReset"
+> & {
+  /** Refused unless `machine` is the chosen one: the page may not know yet that it changed. */
+  request(
+    method: unknown,
+    params: unknown,
+    options: unknown,
+    machine: unknown,
+  ): Promise<RequestOutcome>;
+};
 
 export interface RegistryOptions {
   local: ServerConnection;
@@ -288,8 +296,10 @@ export class MachineRegistry {
       get state() {
         return current().connection.state;
       },
-      request: (method, params, options): Promise<RequestOutcome> =>
-        current().connection.request(method, params, options),
+      request: async (method, params, options, machine) =>
+        machine === current().id
+          ? current().connection.request(method, params, options)
+          : { outcome: "failure", machine: current().id, reason: "not_connected" },
       retry: () => void this.retry(current().id),
       acknowledge: (count) => current().connection.acknowledge(count),
       attachPage: (page) => {

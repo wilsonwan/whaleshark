@@ -36,6 +36,8 @@ export type FieldErrors = Partial<Record<EntryField, string>>;
 const controlCharacter = /\p{Cc}/u;
 const hostPattern = /^[A-Za-z0-9._:%-]+$/;
 const userPattern = /^[A-Za-z0-9._-]+$/;
+/** What Node's `isIPv6`, which the desktop app uses, takes after the `%`. */
+const zonePattern = /^[-.:0-9A-Za-z]+$/;
 const byteLength = (text: string) => new TextEncoder().encode(text).length;
 
 function isIPv4(text: string): boolean {
@@ -63,8 +65,8 @@ function groupCount(run: string, last: boolean): number | undefined {
 }
 
 function isIPv6(text: string): boolean {
-  const [address, zone, ...rest] = text.split("%");
-  if (address === undefined || rest.length > 0 || zone === "") return false;
+  const [address = "", zone] = text.split(/%(.*)/s);
+  if (zone !== undefined && !zonePattern.test(zone)) return false;
   const halves = address.split("::");
   if (halves.length === 1) return groupCount(address, true) === 8;
   if (halves.length > 2) return false;

@@ -1,4 +1,5 @@
 import { byeReason, describeEnd, protocolMajor, type ConnectionEnd } from "@whaleshark/protocol";
+import { oneLine } from "./ssh/text";
 
 /*
   What the main process reports about its connection to the server, and how it turns each
@@ -113,13 +114,14 @@ export function endBeforeHelloState(
   end: ConnectionEnd,
   timedOut: boolean,
   connectedBefore: boolean,
+  noHelloMessage = "The server did not send its hello within 10 seconds",
 ): StateBody {
   const unavailable = (message: string): StateBody => ({
     state: "unavailable",
     message,
     connectedBefore,
   });
-  if (timedOut) return unavailable("The server did not send its hello within 10 seconds");
+  if (timedOut) return unavailable(noHelloMessage);
   switch (end.kind) {
     case "incompatible":
       return {
@@ -148,6 +150,10 @@ export function endBeforeHelloState(
 
 /** One line about a state for the log. It holds no message content from the protocol. */
 export function describeState(state: ConnectionState): string {
+  return oneLine(describe(state));
+}
+
+function describe(state: ConnectionState): string {
   switch (state.state) {
     case "connecting":
       return `connecting to ${state.socket}`;

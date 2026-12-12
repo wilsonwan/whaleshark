@@ -1,7 +1,7 @@
 import { spawn as nodeSpawn } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { ServerConnection, sshBackoff } from "../server-connection";
-import { sshCarrier } from "./carrier";
+import { noAnswerMessage, sshCarrier } from "./carrier";
 import { endsWithApp, sshEnvironment } from "./command";
 import { describeMachine } from "./describe";
 import type { MachineEntry } from "./entry";
@@ -77,6 +77,7 @@ export function sshLinks(options: SshLinkOptions): SshLinks {
         log: options.log,
         random: options.random,
         nextConnection: options.nextConnection,
+        noHelloMessage: () => noAnswerMessage(entry().name),
       }),
     describe: (entry) => describeMachine(entry, tailnet),
   };

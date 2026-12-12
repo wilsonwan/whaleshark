@@ -1,7 +1,11 @@
 import { lstatSync, mkdirSync } from "node:fs";
 import { join, isAbsolute } from "node:path";
+import { oneLine } from "./text";
 
-export const maxControlPathBytes = 100;
+/** A socket's path holds at most 107 bytes, and `ssh` first listens on this path and 17 more. */
+export const maxControlPathBytes = 90;
+/** `ssh` splits or expands these in an option's value, and no escape works in every version. */
+const notForOptions = /[\s"'\\]|\$\{/;
 
 export interface PrivateFolderOptions {
   env: NodeJS.ProcessEnv;
@@ -21,7 +25,7 @@ export type PrivateFolderResult = { ok: true } | { ok: false; message: string };
 export function ensurePrivateFolder(path: string, uid: number): PrivateFolderResult {
   const refuse = (reason: string): PrivateFolderResult => ({
     ok: false,
-    message: `The private folder ${path} cannot be used: ${reason}.`,
+    message: `The private folder ${oneLine(path)} cannot be used: ${reason}.`,
   });
   try {
     mkdirSync(path, { mode: 0o700 });
@@ -51,6 +55,12 @@ export function controlPathFor(folder: string, id: string): ControlPathResult {
     return {
       ok: false,
       message: `The control socket path ${path} is longer than ${maxControlPathBytes} bytes.`,
+    };
+  }
+  if (notForOptions.test(path)) {
+    return {
+      ok: false,
+      message: `The control socket path ${oneLine(path)} cannot be given to ssh: it holds a space, a quote, a backslash or \${.`,
     };
   }
   return { ok: true, path };

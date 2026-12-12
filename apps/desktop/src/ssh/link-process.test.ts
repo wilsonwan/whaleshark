@@ -1,8 +1,8 @@
 import { spawn as nodeSpawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { ServerConnection } from "../server-connection";
+import { helloTimeoutMs, ServerConnection } from "../server-connection";
 import { sshCarrier } from "./carrier";
 import { remoteCommand, sshArguments, sshSpawnOptions } from "./command";
 import { sshLinks, type SshLinks } from "./link";
@@ -125,6 +125,31 @@ describe("a link over the stand-in ssh to a real server", () => {
     connection.start();
     const state = await untilState(connection, (s) => s.state === "connected", "connected");
     expect(state).toMatchObject({ connection: 41 });
+  });
+
+  test("a server there that sends no hello gives the machine's own message", async () => {
+    const program = join(home, ".local/share/whaleshark/server/current/node");
+    writeFileSync(
+      program,
+      `#!/bin/sh\necho "WHALESHARK-ATTACH 1 ok"\nhead -c 1 > "$HOME/greeted"\nexec cat > /dev/null\n`,
+    );
+    const greeted = join(home, "greeted");
+    const { connection } = link();
+    connection.start();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      connection.restart("ssh://box");
+      await until(() => existsSync(greeted) && statSync(greeted).size === 1, "the app's hello");
+      await vi.advanceTimersByTimeAsync(helloTimeoutMs);
+      expect(connection.state).toMatchObject({
+        state: "unavailable",
+        message: "Build box did not answer within 30 seconds",
+      });
+      expect(log.filter((line) => line.startsWith("SSH "))).toEqual([]);
+    } finally {
+      connection.close();
+      vi.useRealTimers();
+    }
   });
 
   test("runs ssh in its own process group and session, with no controlling terminal", async () => {

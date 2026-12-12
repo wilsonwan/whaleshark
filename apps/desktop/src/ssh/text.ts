@@ -2,6 +2,10 @@ export function plainText(text: string): string {
   return text.replace(/[\p{Cc}]/gu, (character) => (character === "\n" ? character : "?"));
 }
 
+export function oneLine(text: string): string {
+  return plainText(text).replaceAll("\n", "?");
+}
+
 export const maxMessageLines = 5;
 export const maxMessageLineCharacters = 300;
 

@@ -331,7 +331,7 @@ export function readServer(value: unknown): DesktopServer | undefined {
     request: async (method, params, options) => {
       if (!isMethodName(method)) return invalidOutcome;
       try {
-        const reply = await raw.request!(method, params, options);
+        const reply = await raw.request!(method, params, options, chosen);
         if (!fromChosen(reply)) return { outcome: "failure", reason: "connection_lost" };
         return readOutcome(method, reply);
       } catch {

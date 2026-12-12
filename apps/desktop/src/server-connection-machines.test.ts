@@ -9,7 +9,7 @@ import {
   type Backoff,
   type ServerEvent,
 } from "./server-connection";
-import type { ConnectionState, FailureOutcome } from "./server-state";
+import { describeState, type ConnectionState, type FailureOutcome } from "./server-state";
 
 const settle = () => vi.advanceTimersByTimeAsync(0);
 
@@ -53,6 +53,16 @@ function setup(
 const unavailable = (message = "Connection refused"): FailureOutcome => ({
   state: "unavailable",
   message,
+});
+
+test.each<[string, object]>([
+  ["connected", { state: "connected", connection: 1, protocol: 1, features: [] }],
+  ["incompatible", { state: "incompatible", serverProtocol: 2, appProtocol: 1 }],
+])("the server's name and version keep the %s log line whole", (_name, body) => {
+  const server = { name: "a\nforged\u001b[2J", version: "1\r\u0085\u0007" };
+  const line = describeState({ ...body, server, socket: "ssh://box", machine: "m" } as never);
+  expect(line).toContain("a?forged?[2J 1???");
+  expect(line).not.toMatch(/\p{Cc}/u);
 });
 
 describe("an SSH machine's connection", () => {

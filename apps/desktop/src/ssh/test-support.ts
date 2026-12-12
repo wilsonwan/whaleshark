@@ -157,6 +157,7 @@ export function trackedSpawn() {
   };
   return {
     spawn: tracked as unknown as Spawn,
+    last: () => children.at(-1)!,
     childOf: (pid: number) => children.find((child) => child.pid === pid)!,
     killAll: () => {
       for (const child of children.splice(0)) child.kill("SIGKILL");

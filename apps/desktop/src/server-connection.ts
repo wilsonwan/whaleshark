@@ -137,6 +137,8 @@ export interface ServerConnectionOptions {
   backoff?: Backoff;
   /** The app's machines share one, so a connection's number is unique across them. */
   nextConnection?: () => number;
+  /** What an `unavailable` state says when the server sent no hello in time. */
+  noHelloMessage?: () => string;
 }
 
 type Timer = ReturnType<typeof setTimeout>;
@@ -441,7 +443,14 @@ export class ServerConnection {
     if (this.#attempt !== attempt) return;
     this.#attempt = undefined;
     if (attempt.connection === undefined) {
-      this.#failed(endBeforeHelloState(end, attempt.timedOut, this.#connectedBefore));
+      this.#failed(
+        endBeforeHelloState(
+          end,
+          attempt.timedOut,
+          this.#connectedBefore,
+          this.#options.noHelloMessage?.(),
+        ),
+      );
       return;
     }
     if (end.kind === "bye" && end.bye.reason === byeReason.stopping) {

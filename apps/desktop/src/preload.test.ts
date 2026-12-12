@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { machinesChannels } from "./server-channels";
+import { machinesChannels, serverChannels } from "./server-channels";
 
 const exposed: Record<string, Record<string, (...args: unknown[]) => unknown>> = {};
 const ipcRenderer = {
@@ -20,6 +20,13 @@ beforeEach(async () => {
   vi.resetModules();
   vi.clearAllMocks();
   await import("./preload");
+});
+
+test("a request from the page carries its options and its machine", async () => {
+  expect(await exposed.server!.request!("ping", {}, { timeoutMs: 1 }, "local")).toBe("answer");
+  expect(ipcRenderer.invoke.mock.calls).toEqual([
+    [serverChannels.request, "ping", {}, { timeoutMs: 1 }, "local"],
+  ]);
 });
 
 describe("the machines part of the desktop interface", () => {

@@ -1,13 +1,15 @@
 import { spawn } from "node:child_process";
 import { timingSafeEqual } from "node:crypto";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Server, utils, type ParsedKey } from "ssh2";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { ServerConnection } from "../server-connection";
+import { killRunningSsh } from "./carrier";
 import { endsWithApp, sshArguments, sshSpawnOptions } from "./command";
 import { checkOpenSsh } from "./openssh";
 import { sshLinks } from "./link";
+import { maxControlPathBytes } from "./private-folder";
 import { writeServerShim } from "./stand-in";
 import {
   entry,
@@ -39,6 +41,14 @@ interface SshServer {
   close(): Promise<void>;
 }
 
+/** `ssh2` sometimes makes a private key that it cannot read itself. */
+function generateKey() {
+  for (;;) {
+    const pair = utils.generateKeyPairSync("ed25519");
+    if (!(utils.parseKey(pair.private) instanceof Error)) return pair;
+  }
+}
+
 async function startSshServer(options: {
   home: string;
   authorized: ParsedKey;
@@ -46,7 +56,7 @@ async function startSshServer(options: {
   loginHangs?: boolean;
   address?: string;
 }): Promise<SshServer> {
-  const hostKey = utils.generateKeyPairSync("ed25519");
+  const hostKey = generateKey();
   const state = { connections: 0, authenticated: 0, commands: [] as string[] };
   const running = new Set<ReturnType<typeof spawn>>();
   const server = new Server({ hostKeys: [hostKey.private] }, (client) => {
@@ -157,7 +167,7 @@ beforeEach(async () => {
   run = join(root, "run");
   mkdirSync(run, { mode: 0o700 });
   configFile = join(root, "ssh_config");
-  identity = utils.generateKeyPairSync("ed25519");
+  identity = generateKey();
   authorized = utils.parseKey(identity.public) as ParsedKey;
   writeServerShim(home, { main: serverMain, dataDir });
   log.length = 0;
@@ -204,6 +214,39 @@ function connect(overrides: Partial<MachineEntry> = {}) {
   return { connection, machine, links };
 }
 
+/** Runs a command through the control socket, as a later command of the app does. */
+function runThrough(control: string): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const second = spawn(
+      "ssh",
+      [
+        "-F",
+        configFile,
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ControlMaster=no",
+        "-o",
+        `ControlPath=${control}`,
+        "-p",
+        String(ssh!.port),
+        "-l",
+        "tester",
+        "--",
+        "127.0.0.1",
+        "echo shared-$((20+1))",
+      ],
+      { stdio: ["ignore", "pipe", "pipe"], detached: true },
+    );
+    let text = "";
+    second.stdout.on("data", (chunk: Buffer) => (text += chunk));
+    second.once("error", reject);
+    second.once("close", () => resolve(text));
+  });
+}
+
+const controlOf = (folder = run) => join(folder, "whaleshark-app", `${entry.id}.ctl`);
+
 describe.skipIf(!usable)("the system ssh against an SSH server in the test process", () => {
   test("connects for the first time, says hello and answers a request", async () => {
     whaleshark = await startServer(dataDir, home);
@@ -235,40 +278,71 @@ describe.skipIf(!usable)("the system ssh against an SSH server in the test proce
 
   test("a second command shares the link's control socket and signs in no more", async () => {
     whaleshark = await startServer(dataDir, home);
-    const { connection, machine } = connect();
+    const { connection } = connect();
     await untilState(connection, (s) => s.state === "connected", "connected");
-    const control = join(run, "whaleshark-app", `${machine.id}.ctl`);
-    const output = await new Promise<string>((resolve, reject) => {
-      const second = spawn(
-        "ssh",
-        [
-          "-F",
-          configFile,
-          "-o",
-          "BatchMode=yes",
-          "-o",
-          "ControlMaster=no",
-          "-o",
-          `ControlPath=${control}`,
-          "-p",
-          String(ssh!.port),
-          "-l",
-          "tester",
-          "--",
-          "127.0.0.1",
-          "echo shared-$((20+1))",
-        ],
-        { stdio: ["ignore", "pipe", "pipe"], detached: true },
-      );
-      let text = "";
-      second.stdout.on("data", (chunk: Buffer) => (text += chunk));
-      second.once("error", reject);
-      second.once("close", () => resolve(text));
-    });
+    const output = await runThrough(controlOf());
     expect(output).toBe("shared-21\n");
     expect(ssh!.commands).toHaveLength(2);
     expect(ssh!.connections).toBe(1);
     expect(ssh!.authenticated).toBe(1);
+  });
+
+  test("a control socket left by an app that was killed is replaced, and the new link is the master", async () => {
+    whaleshark = await startServer(dataDir, home);
+    const left = sshArguments(
+      { ...entry, host: "127.0.0.1", user: "tester", port: ssh!.port },
+      controlOf(),
+      { extraArgs: ["-F", configFile] },
+    );
+    if (!left.ok) throw new Error(left.message);
+    mkdirSync(join(run, "whaleshark-app"), { mode: 0o700 });
+    const old = processes.spawn("ssh", left.args, sshSpawnOptions({ PATH: process.env.PATH }));
+    const ended = new Promise((resolve) => old.once("exit", resolve));
+    await until(() => existsSync(controlOf()), "the first control socket");
+    old.kill("SIGKILL");
+    await ended;
+    expect(existsSync(controlOf())).toBe(true);
+    const { connection } = connect();
+    await untilState(connection, (s) => s.state === "connected", "connected");
+    const signedIn = ssh!.authenticated;
+    expect(await runThrough(controlOf())).toBe("shared-21\n");
+    expect(ssh!.authenticated).toBe(signedIn);
+  });
+
+  test("a link whose ssh was killed comes back as the master", async () => {
+    whaleshark = await startServer(dataDir, home);
+    const { connection } = connect();
+    await untilState(connection, (s) => s.state === "connected", "connected");
+    processes.last().kill("SIGKILL");
+    await untilState(
+      connection,
+      (s) => s.state === "connected" && s.connection === 2,
+      "connected again",
+    );
+    const signedIn = ssh!.authenticated;
+    expect(await runThrough(controlOf())).toBe("shared-21\n");
+    expect(ssh!.authenticated).toBe(signedIn);
+  });
+
+  test("a quit leaves no control socket", async () => {
+    whaleshark = await startServer(dataDir, home);
+    const { connection } = connect();
+    await untilState(connection, (s) => s.state === "connected", "connected");
+    expect(existsSync(controlOf())).toBe(true);
+    connection.close();
+    killRunningSsh();
+    expect(existsSync(controlOf())).toBe(false);
+  });
+
+  test("the longest control path the app allows connects", async () => {
+    whaleshark = await startServer(dataDir, home);
+    const rest = controlOf(join(root, "r")).length - 1;
+    run = join(root, "r".repeat(maxControlPathBytes - rest));
+    mkdirSync(run, { mode: 0o700 });
+    expect(controlOf()).toHaveLength(maxControlPathBytes);
+    const { connection } = connect();
+    await untilState(connection, (s) => s.state === "connected", "connected");
+    expect(existsSync(controlOf())).toBe(true);
   });
 
   test("an unknown host key needs the person, and no further attempt is made", async () => {
@@ -282,7 +356,7 @@ describe.skipIf(!usable)("the system ssh against an SSH server in the test proce
   });
 
   test("a changed host key needs the person", async () => {
-    const other = utils.generateKeyPairSync("ed25519");
+    const other = generateKey();
     writeConfig({ knownHost: `[127.0.0.1]:${ssh!.port} ${other.public}` });
     const { connection } = connect();
     const state = await untilState(connection, (s) => s.state === "needs-person", "needs-person");
@@ -290,7 +364,7 @@ describe.skipIf(!usable)("the system ssh against an SSH server in the test proce
   });
 
   test("a key the machine does not know needs the person", async () => {
-    const stranger = utils.generateKeyPairSync("ed25519");
+    const stranger = generateKey();
     writeConfig({
       knownHost: `[127.0.0.1]:${ssh!.port} ${ssh!.hostKey.public}`,
       key: stranger.private,

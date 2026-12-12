@@ -1,4 +1,5 @@
 import type { ChildProcess } from "node:child_process";
+import { rmSync } from "node:fs";
 import type { Carrier, CarrierEvents, OpenCarrier } from "../server-connection";
 import type { FailureOutcome } from "../server-state";
 import { sshArguments, sshSpawnOptions } from "./command";
@@ -90,11 +91,23 @@ export interface SshCarrierDeps {
   log: (line: string) => void;
 }
 
-const running = new Set<ChildProcess>();
+/** Each running `ssh` with its control socket, which an `ssh` that is killed leaves behind. */
+const running = new Map<ChildProcess, string>();
+
+function removeSocket(path: string): void {
+  try {
+    rmSync(path, { force: true });
+  } catch {}
+}
 
 export function killRunningSsh(): void {
-  for (const child of running) child.kill("SIGKILL");
+  for (const [child, socket] of running) {
+    child.kill("SIGKILL");
+    removeSocket(socket);
+  }
 }
+
+export const noAnswerMessage = (name: string) => `${name} did not answer within 30 seconds`;
 
 type Phase = "waiting" | "status" | "ending" | "pipe" | "done";
 
@@ -141,6 +154,8 @@ class SshRun implements Carrier {
     ];
     await previous;
     if (this.#closed) return this.#resolveExited();
+    // With `ControlMaster=yes`, `ssh` connects beside a socket that exists, and is then no master.
+    removeSocket(control.path);
     let child: ChildProcess;
     try {
       child = this.#deps.spawn(program, args, sshSpawnOptions(this.#deps.env));
@@ -151,13 +166,13 @@ class SshRun implements Carrier {
       });
     }
     this.#child = child;
-    running.add(child);
+    running.set(child, control.path);
     this.#phase = "status";
     this.#deadline = setTimeout(() => {
       if (this.#phase !== "status") return;
       this.#fail("no-answer", {
         state: "unavailable",
-        message: `${entry.name} did not answer within 30 seconds`,
+        message: noAnswerMessage(entry.name),
       });
     }, statusDeadlineMs);
     child.stdin?.on("error", () => {});
@@ -181,6 +196,7 @@ class SshRun implements Carrier {
     });
     child.once("exit", () => {
       running.delete(child);
+      removeSocket(control.path);
       clearTimeout(this.#killTimer);
       this.#resolveExited();
     });

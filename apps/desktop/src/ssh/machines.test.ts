@@ -194,11 +194,27 @@ describe("the chosen machine", () => {
     const t = setup({ entries: [machine(1)], chosen: id(1) });
     expect(t.server.state).toMatchObject({ machine: id(1), state: "connecting" });
     await connected(t, id(1));
-    const outcome = t.server.request("ping", {});
+    const outcome = t.server.request("ping", {}, undefined, id(1));
     await settle();
     t.last(id(1)).send({ type: "reply", id: t.last(id(1)).requests()[0]!.id, result: {} });
     expect(await outcome).toMatchObject({ outcome: "result", machine: id(1) });
     expect(t.last("local").requests()).toHaveLength(0);
+  });
+
+  test.each([
+    ["the machine chosen before", "local"],
+    ["no machine", undefined],
+  ])("a request from the page for %s is refused and sent nowhere", async (_name, machineId) => {
+    const t = setup({ entries: [machine(1)] });
+    await connected(t, "local");
+    await connected(t, id(1));
+    t.machines.choose(id(1));
+    const sent = () => [t.last("local").requests().length, t.last(id(1)).requests().length];
+    const before = sent();
+    expect(
+      await t.server.request("projects.add", { path: "/code/x" }, undefined, machineId),
+    ).toEqual({ outcome: "failure", machine: id(1), reason: "not_connected" });
+    expect(sent()).toEqual(before);
   });
 
   test("choosing moves the page: it gets the new state, then only the new machine's events", async () => {
