@@ -142,6 +142,7 @@ function sessionOf({ id, data }: SessionEntity, agentName: string): Session {
     model: data.model ?? null,
     thinkingLevel: data.thinkingLevel ?? null,
     context: data.context ?? null,
+    hold: data.hold ?? null,
     pullRequest: data.pullRequest ?? null,
   };
   if (data.state === "needs-you") {

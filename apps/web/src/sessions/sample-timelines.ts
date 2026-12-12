@@ -522,6 +522,7 @@ export function sampleTimelines(start: number): Record<string, ItemDraft[]> {
         streaming: false,
         time: ago(14 * minute),
       },
+      { id: "notice", kind: "notice", text: "The **build** passed.", time: ago(13 * minute) },
     ],
     s10: [
       {

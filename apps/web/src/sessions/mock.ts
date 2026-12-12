@@ -112,6 +112,7 @@ export type ScriptStep = { delay: number } & (
   | { append: { id: string; text: string } }
   | { finish: string }
   | { tool: ToolUpdate }
+  | { hold: string | null }
   | { state: Exclude<SessionState, "needs-you"> }
   | { ask: Request; after?: (record: ClosedRecord) => readonly ScriptStep[] }
 );
@@ -374,6 +375,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   const timelines = new Map<string, StoredTimeline>();
   /** The script each session plays. */
   const players = new Map<string, Player>();
+  const holdTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const queues = new Map<string, readonly QueueEntry[]>(Object.entries(sample.queues ?? {}));
   const uploads = mockUploads(maxSessions * maxMessageAttachments);
   for (const queue of queues.values()) {
@@ -507,6 +509,13 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       unread: true,
       snoozedUntil: null,
     };
+    if (session.hold) {
+      if (session.state === "done") session.state = "working";
+      else {
+        cancelExpiry(session.id);
+        session.hold = null;
+      }
+    }
     const [oldest, ...rest] = entries;
     if (ended.state === "done" && oldest?.kind === "follow-up") {
       beginTurn(withQueue(session, rest), oldest.text, {}, oldest.attachments);
@@ -604,9 +613,39 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     });
   }
 
+  function cancelExpiry(id: string) {
+    clearTimeout(holdTimers.get(id));
+    holdTimers.delete(id);
+  }
+
+  function betweenTurns(
+    entry: Session,
+  ): entry is Session & { state: "working"; hold: NonNullable<Session["hold"]> } {
+    return entry.hold !== null && entry.state === "working" && !players.has(entry.id);
+  }
+
+  function setHold(id: string, reason: string | null) {
+    const entry = find(id);
+    if (!entry) return;
+    cancelExpiry(id);
+    if (reason === null) {
+      const next: Session = betweenTurns(entry) ? { ...entry, state: "done" } : entry;
+      publish({ sessions: [{ ...next, hold: null }] });
+      return;
+    }
+    const minute = 60_000;
+    holdTimers.set(
+      id,
+      setTimeout(() => setHold(id, null), minute),
+    );
+    publish({ sessions: [{ ...entry, hold: { reason, until: Date.now() + minute } }] });
+  }
+
   function playStep(session: string, step: ScriptStep) {
     if ("ask" in step) {
       ask(session, step.ask);
+    } else if ("hold" in step) {
+      setHold(session, step.hold);
     } else if ("add" in step) {
       write(session, { ...step.add, time: Date.now() } as ItemDraft);
     } else if ("append" in step) {
@@ -765,7 +804,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     if (entry.archivedAt !== null && atCap()) return capRefusal();
     const now = Date.now();
     const fresh = { lastActivity: now, unread: false, snoozedUntil: null, archivedAt: null };
-    if (entry.state !== "working" && entry.state !== "needs-you") {
+    if (betweenTurns(entry) || (entry.state !== "working" && entry.state !== "needs-you")) {
       beginTurn(entry, text, fresh, attachments);
       return done;
     }
@@ -1099,6 +1138,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
           model,
           thinkingLevel,
           context: null,
+          hold: null,
           pullRequest: null,
         },
       ],
@@ -1113,6 +1153,11 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   function stop(session: string): Promise<Outcome<void>> {
     const entry = find(session);
     if (!entry || (entry.state !== "working" && entry.state !== "needs-you")) return done;
+    if (betweenTurns(entry)) {
+      cancelExpiry(session);
+      publish({ sessions: [{ ...entry, state: "stopped", hold: null }] });
+      return done;
+    }
     players.get(session)?.stop();
     for (const item of timelines.get(session)?.items ?? []) {
       if ((item.kind === "agent" || item.kind === "thinking") && item.streaming) {
@@ -1371,6 +1416,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     remove: ({ projects = [], sessions = [] }) => {
       for (const session of sessions) {
         players.get(session)?.stop();
+        cancelExpiry(session);
         queues.delete(session);
       }
       publish({ removedProjects: projects, removedSessions: sessions });

@@ -431,6 +431,18 @@ const scripts: ReadonlyArray<
       ),
   ],
   [
+    "tools-message",
+    ({ prefix }) => [
+      {
+        delay: replyDelay,
+        add: { id: prefix + "notice", kind: "notice", text: "The **build** passed." },
+      },
+      done,
+    ],
+  ],
+  ["tools-hold", () => [{ delay: replyDelay, hold: "pnpm build in the background" }, done]],
+  ["tools-release", () => [{ delay: replyDelay, hold: null }, done]],
+  [
     "secret",
     (context) =>
       asking(

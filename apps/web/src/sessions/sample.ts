@@ -353,6 +353,7 @@ function build(
     model: figure?.model ?? null,
     thinkingLevel: figure?.thinkingLevel ?? null,
     context: contextOf(figure),
+    hold: null,
     pullRequest: null,
   };
   if (draft.state === "needs-you") {
