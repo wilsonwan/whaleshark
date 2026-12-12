@@ -729,6 +729,15 @@ test("a waiting page does not delay live output past the recovery deadline", asy
   await session.close();
 });
 
+test("a streaming suffix matching the start of the password is released after punctuation", () => {
+  const { open, clock, events } = setup();
+  const http = new OpenCodeHttp(origin, "g" + randomBytes(32).toString("base64url"), open, clock);
+  http.report({ type: "text-appended", key: "a", text: "Working" });
+  expect(events).toEqual([{ type: "text-appended", key: "a", text: "Workin" }]);
+  http.report({ type: "text-appended", key: "a", text: "…" });
+  expect(events.at(-1)).toEqual({ type: "text-appended", key: "a", text: "g…" });
+});
+
 test("a recovered row masks a password that continues in a delta or a replacement", () => {
   const { http, password, events } = setup();
   for (const type of ["item-added", "item-changed"] as const) {

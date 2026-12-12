@@ -651,7 +651,7 @@ test.each(["exit", "crash"])(
     if (script === "crash") {
       expect(first).toMatchObject([
         { kind: "user" },
-        { kind: "agent", text: "Working", streaming: false },
+        { kind: "agent", text: "Working…", streaming: false },
         { kind: "tool", status: "cancelled" },
         {
           kind: "turn-end",
@@ -729,7 +729,7 @@ test("two sessions have separate processes, passwords and timelines and stop ind
     checkOrder(items);
     expect(items).toMatchObject([
       { kind: "user", text: "slow " + id },
-      { kind: "agent", streaming: false, text: "Working" },
+      { kind: "agent", streaming: false, text: "Working…" },
       { kind: "turn-end", outcome: "stopped" },
     ]);
   }
@@ -896,7 +896,11 @@ test.each(["ask", "accept-edits"] as const)(
       await waitForState(client, session, "working", from);
       await vi.waitFor(
         async () =>
-          expect((await timeline(client, session)).at(-1)).toMatchObject({ text: "Working" }),
+          expect((await timeline(client, session)).at(-1)).toMatchObject({
+            kind: "agent",
+            streaming: true,
+            text: "Working…",
+          }),
         { timeout: 10000 },
       );
       if (text === "slow")

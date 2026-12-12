@@ -380,7 +380,7 @@ export class OpenCodeScripts {
         await this.#send("session.text.delta", {
           assistantMessageID: this.#message,
           ordinal: 0,
-          delta: "Working",
+          delta: "Working…",
         });
         if (script === "crash") await this.#tool("shell", command, "");
         return;
