@@ -446,6 +446,7 @@ function serverHandlers(
     "sessions.commands": (params) => sessions.commands(params),
     "sessions.send": (params) => sessions.inWorktree(params.session, () => sessions.send(params)),
     "sessions.stop": (params) => sessions.stop(params),
+    "sessions.stopSubagent": (params) => sessions.stopSubagent(params),
     "sessions.answer": (params) => sessions.answer(params),
     "sessions.queue": (params) => sessions.queue(params),
     "sessions.unqueue": (params) => sessions.unqueue(params),

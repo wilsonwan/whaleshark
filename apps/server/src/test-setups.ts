@@ -216,6 +216,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "sessions.commands": noSessions,
     "sessions.send": noSessions,
     "sessions.stop": noSessions,
+    "sessions.stopSubagent": noSessions,
     "sessions.answer": noSessions,
     "sessions.queue": noSessions,
     "sessions.unqueue": noSessions,

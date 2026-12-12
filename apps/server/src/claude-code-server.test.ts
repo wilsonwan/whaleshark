@@ -162,6 +162,7 @@ async function recorded(
     takeSteers: () => [],
     startSteeredTurn: () => [],
     stamped: new Set(),
+    waitForTaskStop: async () => {},
     waitForSteer: async () => {},
     content: name,
     model: () => "default",
@@ -417,13 +418,13 @@ describe("a turn", () => {
     const session = await claude(client);
     expect(await turn(client, session, "subagent")).toBe("done");
     const items = known(await timeline(client, session));
-    expect(kinds(items)).toEqual(["user", "agent", "tool:other", "agent"]);
+    expect(kinds(items)).toEqual(["user", "agent", "agent", "tool:other"]);
     expect(items[1]).toMatchObject({ text: subagentIntroText });
-    expect(items[2]).toMatchObject({
+    expect(items[3]).toMatchObject({
       status: "done",
       tool: { name: "Agent", summary: "Look around", output: subagentReportText },
     });
-    expect(items[3]).toMatchObject({ text: subagentClosingText });
+    expect(items[2]).toMatchObject({ text: subagentClosingText });
     const text = JSON.stringify(items);
     expect(text).not.toContain(subagentSecretText);
     expect(text).not.toContain("subagent-only-output");
@@ -1142,7 +1143,7 @@ describe("approvals", () => {
     await waitForState(client, session, "done");
   });
 
-  test("subagent-ask: one request on the session, its reason from a subagent, and no item of the subagent's", async () => {
+  test("subagent-ask: the subagent stays running throughout its approval", async () => {
     await start();
     const client = await connect();
     const session = await claude(client, undefined, "ask");
@@ -1150,10 +1151,15 @@ describe("approvals", () => {
     const open = await waitForOpenRequests(client, session);
     expect(open).toHaveLength(1);
     expect(approvalOf(open[0]).reason).toBe("From a subagent.");
+    expect((await timeline(client, session))[2]).toMatchObject({
+      kind: "subagent",
+      status: "running",
+    });
     await answerRequest(client, session, open[0] as RequestItem, allowOnce);
     await waitForState(client, session, "done");
     const items = known(await timeline(client, session));
-    expect(kinds(items)).toEqual(["user", "agent", "tool:other", "request", "agent"]);
+    expect(kinds(items)).toEqual(["user", "agent", "subagent", "request", "agent"]);
+    expect(items[2]).toMatchObject({ status: "done", result: subagentReportText });
     expect(lastAgentText(items)).toBe(subagentAskText);
   });
 

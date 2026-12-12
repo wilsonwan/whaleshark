@@ -115,6 +115,8 @@ test.each([
         limits: true,
         limitStop: true,
         spendReset: false,
+        subagents: false,
+        stopSubagent: false,
         steer: true,
         images: true,
         files: true,

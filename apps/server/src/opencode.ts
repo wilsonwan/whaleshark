@@ -64,6 +64,8 @@ const supported: AgentCapabilities = {
   limits: true,
   limitStop: true,
   spendReset: false,
+  subagents: false,
+  stopSubagent: false,
   commands: true,
   images: true,
   files: true,

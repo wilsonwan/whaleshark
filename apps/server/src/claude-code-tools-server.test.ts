@@ -15,6 +15,7 @@ import {
   home,
   known,
   root,
+  refusal,
   start,
   startSession,
   stop,
@@ -263,4 +264,39 @@ test.each([
   await waitForState(client, session, "done");
   expect((await items()).filter((item) => item.kind === "notice")).toHaveLength(notices);
   expect(sink.ended(tool)).toHaveLength(0);
+});
+
+test("task text, streamed pieces and a refused stop keep the session token private", async () => {
+  const { server, client, session, items } = await open();
+  await client.client.call("timeline.subscribe", { session });
+  await client.client.call("sessions.send", { session, text: "task-refuse" });
+  const task = await vi.waitFor(
+    async () => {
+      const current = (await items()).find((item) => item.kind === "subagent");
+      if (!current?.progress) throw new Error("Waiting for task progress");
+      return current;
+    },
+    { timeout: 20_000 },
+  );
+  const { token } = await received(server, session);
+  const needles = [token.slice(0, 21), token.slice(21)];
+  const failed = await refusal(
+    client.client.call("sessions.stopSubagent", { session, item: task.id }),
+  );
+  expect(failed).toEqual({
+    code: "agent_unavailable",
+    message: "Claude Code could not stop the subagent",
+  });
+  expect(task).toMatchObject({
+    name: "[secret]",
+    description: "[secret]",
+    progress: { lastTool: "[secret]", summary: "[secret]" },
+  });
+  expect((await items()).find((item) => item.id === task.id)).toMatchObject({ status: "running" });
+  await client.client.call("sessions.stop", { session });
+  const shown = JSON.stringify([client.events, failed, await items(), server.stderr()]);
+  for (const part of [...needles, "refuse-task", "private-output"])
+    expect(shown.includes(part)).toBe(false);
+  await stop(server);
+  checkFiles(server, needles);
 });
