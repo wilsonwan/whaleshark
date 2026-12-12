@@ -1,4 +1,9 @@
-import { byteLength, isBranchName } from "@whaleshark/protocol";
+import {
+  byteLength,
+  isBranchName,
+  maxBranchNameBytes,
+  maxBranchHintCharacters,
+} from "@whaleshark/protocol";
 import { agentRunning } from "./current";
 import type {
   Bases,
@@ -53,18 +58,20 @@ export function mockWorktrees(
     if (!list.ok) return list;
     const failure = startFailure(request);
     if (failure) return { ok: false, failure };
-    const slug =
+    const words =
       Array.from(text.trim())
-        .slice(0, 500)
+        .slice(0, maxBranchHintCharacters)
         .join("")
         .toLowerCase()
         .match(/[a-z0-9]+/g)
-        ?.join("-")
-        .slice(0, 60) || "session";
+        ?.slice(0, 6)
+        .join("-") ?? "session";
+    const cut = words.lastIndexOf("-", 40);
+    const slug = words.length <= 40 ? words : words.slice(0, cut > 0 ? cut : 40);
     const prefix = state().settings?.branchPrefix ?? "ws/";
     const typed = request.branch?.trim();
     let branch = typed || prefix + slug;
-    if (!isBranchName(branch) || byteLength(branch) > 200)
+    if (!isBranchName(branch) || byteLength(branch) > maxBranchNameBytes)
       return failed("Use a valid Git branch name of at most 200 UTF-8 bytes.", "invalid_branch");
     const used = (name: string) =>
       list.value.local.some((item) => item.branch === name) ||

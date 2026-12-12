@@ -5,6 +5,7 @@ import type { Bases, StartOutcome } from "../sessions/data";
 import { createMockSource } from "../sessions/mock";
 import { sampleBases } from "../sessions/mock-worktrees";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
+import { createAgentSource, openSession, deferred } from "../test/agents";
 import { renderApp } from "../test/app";
 import { project, session } from "../test/sessions";
 import { newSessionKey } from "./memory";
@@ -231,4 +232,56 @@ test("a first send failure shows the copy notice with only five paths and the to
   expect(screen.getAllByText(/unfamiliar/)).toHaveLength(5);
   expect(screen.getByText("20 more skipped")).toBeTruthy();
   expect(screen.queryByText("Start without fetching")).toBeNull();
+});
+
+test("a checked choice survives a reconnect failure until the user explicitly chooses the project folder", async () => {
+  const source = createAgentSource({ sessions: [session("a")] });
+  const list = vi.spyOn(source, "listBases");
+  const start = vi
+    .spyOn(source, "startSession")
+    .mockResolvedValue({ outcome: "not-started", failure: { message: "Refused" } });
+  const { user } = renderApp({ source });
+  await user.type(message(), "keep");
+  await user.click(checkbox());
+  await user.type(branch(), "topic");
+  await openSession();
+  await user.keyboard("{Control>}n{/Control}");
+  expect(
+    (await screen.findByPlaceholderText<HTMLInputElement>("Named from your message")).value,
+  ).toBe("topic");
+  list.mockResolvedValueOnce(failed("Git unavailable", "git_unavailable"));
+  act(() => source.reconnect());
+  await screen.findByText("Git unavailable");
+  expect(checkbox().getAttribute("aria-checked")).toBe("true");
+  await user.type(message(), "{Enter}");
+  expect(start).not.toHaveBeenCalled();
+  await user.click(screen.getByText("Use project folder"));
+  await user.click(send());
+  expect(start.mock.calls[0]![0].worktree).toBeUndefined();
+});
+
+test("a reconnect drops an old list and a late start reply without replaying it", async () => {
+  const source = createAgentSource({ sessions: [] });
+  const listing = deferred<Outcome<Bases>>();
+  vi.spyOn(source, "listBases").mockReturnValueOnce(listing.promise);
+  const starting = deferred<StartOutcome>();
+  const start = vi.spyOn(source, "startSession").mockReturnValueOnce(starting.promise);
+  const { user } = renderApp({ source });
+  act(() => source.reconnect());
+  await user.type(message(), "stay");
+  await act(async () => listing.resolve(ok(enabled())));
+  expect(checkbox().getAttribute("aria-checked")).toBe("false");
+  await user.click(checkbox());
+  await user.click(send());
+  act(() => source.reconnect());
+  await act(async () =>
+    starting.resolve({
+      outcome: "not-started",
+      failure: { code: "fetch_failed", message: "Stale refusal" },
+    }),
+  );
+  expect(start).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText("Stale refusal")).toBeNull();
+  expect(screen.queryByText("Start without fetching")).toBeNull();
+  expect(await screen.findByText(/Check the session list/)).toBeTruthy();
 });

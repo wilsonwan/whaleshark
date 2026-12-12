@@ -1,39 +1,48 @@
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import { machineOf } from "../composer/drafts";
-import { useSource, useConnection, type Base } from "../sessions/data";
+import { plainText } from "../git/paths";
+import { useSource, useConnection } from "../sessions/data";
 import { startFailure } from "../sessions/worktree-actions";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
 import { Input } from "../ui/Input";
 import { BasePicker, BasesStatus, basesFailure, useBases } from "../worktrees/Bases";
 
+import { remember, useMemory, type WorktreeChoice } from "./memory";
+
 export function useWorktreeChoice(project: string | null, starting: boolean) {
   const source = useSource();
   const connection = useConnection();
   const machine = machineOf(connection);
   const { bases, failure, reload } = useBases(project, true);
-  const initial = {
-    source,
-    project,
-    machine,
-    checked: undefined as boolean | undefined,
-    base: null as Base | null,
-    branch: "",
-  };
-  const [choice, setChoice] = useState(initial);
-  if (choice.source !== source || choice.project !== project || choice.machine !== machine)
-    setChoice(initial);
-  const checked = choice.checked ?? bases?.defaults.worktreeByDefault ?? false;
-  const selected = choice.base ?? bases?.default;
+  const { choice: stored } = useMemory();
+  const choice =
+    stored?.source === source && stored.project === project && stored.machine === machine
+      ? stored
+      : undefined;
+  const checked = choice?.checked ?? bases?.defaults.worktreeByDefault ?? false;
+  const selected = choice?.base ?? bases?.default;
   const base =
     selected?.kind === "remote" ? { ...selected, fetch: selected.fetch !== false } : selected;
-  const branch = choice.branch.trim();
+  const name = choice?.branch ?? "";
+  const branch = name.trim();
   const field = useRef<HTMLInputElement>(null);
   const worktree = checked && base ? { base, ...(branch && { branch }) } : undefined;
   const error = worktree && startFailure(worktree);
   const usable = bases && base && (base.kind !== "current" || bases.current.commit !== null);
   const ready = checked ? !!usable && !error : !!(bases || failure);
-  const update = (change: Partial<typeof choice>) => setChoice({ ...choice, checked, ...change });
+  const update = (change: Partial<WorktreeChoice>) =>
+    remember({
+      choice: {
+        source,
+        project,
+        machine,
+        checked,
+        base: choice?.base ?? null,
+        branch: name,
+        ...change,
+      },
+    });
   const controls = (
     <>
       <Checkbox
@@ -41,7 +50,7 @@ export function useWorktreeChoice(project: string | null, starting: boolean) {
         aria-label="Worktree"
         checked={checked}
         disabled={starting || !bases}
-        aria-description={failure ? basesFailure(failure) : undefined}
+        aria-description={failure ? plainText(basesFailure(failure)) : undefined}
         onCheckedChange={(checked) => update({ checked })}
       />
       {!bases ? (
@@ -73,7 +82,7 @@ export function useWorktreeChoice(project: string | null, starting: boolean) {
               mono
               aria-label="Branch"
               placeholder="Named from your message"
-              value={choice.branch}
+              value={name}
               readOnly={starting}
               onChange={(e) => update({ branch: e.currentTarget.value })}
             />
@@ -87,5 +96,5 @@ export function useWorktreeChoice(project: string | null, starting: boolean) {
       ) : null}
     </>
   );
-  return { controls, worktree, ready, field, choice, connection };
+  return { controls, worktree, ready, field, choice, connection, bases };
 }

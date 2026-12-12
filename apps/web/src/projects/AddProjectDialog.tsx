@@ -1,10 +1,9 @@
-import { entryPath } from "@whaleshark/protocol";
 import { ArrowUp, Folder, House, Link2 } from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
 import { useSource } from "../sessions/data";
-import type { FolderEntry, FolderListing } from "../sessions/project-actions";
+import { entryPath, type FolderEntry, type FolderListing } from "../sessions/project-actions";
 import {
   closeAddProject,
   focusAfterClose,

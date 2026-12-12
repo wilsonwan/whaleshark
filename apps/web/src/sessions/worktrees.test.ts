@@ -67,6 +67,7 @@ test.each([
 
 test.each([
   ["", undefined],
+  ["    " + "😀".repeat(500) + "   ", undefined],
   ["😀".repeat(500), undefined],
   ["😀".repeat(501), undefined],
   ["hello", " topic "],
@@ -152,7 +153,6 @@ test("archived worktrees and machine settings come from the directory, even befo
   );
   await flush();
   expect(source.getState()?.archived.sessions[0]?.worktree).toEqual(worktree);
-  fake.setState(connectedState(2));
 });
 test("validation counts branch characters, and bytes for paths, patterns and prefixes", () => {
   for (const extra of ["", "a"]) {
@@ -215,4 +215,97 @@ test("sample starts use saved settings, and removed sessions keep their details"
       folder: "/work/" + start.session,
     },
   });
+});
+
+test.each([null, "large"])(
+  "ordinary starts with model %s have no worktree and keep their timeout",
+  async (model) => {
+    const { source, fake } = await liveSource();
+    const start = source.startSession({ ...request, model });
+    expect(fake.requests[0]?.options).toEqual(model ? { timeoutMs: 60000 } : undefined);
+    expect(fake.requests[0]?.params).toEqual({
+      project: "p1",
+      agent: "fake",
+      ...(model && { model }),
+    });
+    fake.reply({ outcome: "failure", reason: "timeout" });
+    expect(await start).toMatchObject({ outcome: "not-started" });
+    expect(fake.waiting()).toEqual([]);
+  },
+);
+
+test("a lost worktree start reply is not replayed or sent to the next connection", async () => {
+  const { source, fake } = await liveSource();
+  const start = source.startSession({ ...request, worktree: { base } });
+  fake.setState(connectedState(2));
+  fake.replyTo("sessions.start", result({ session: sessionEntity("late", 1, { worktree }) }));
+  expect(await start).toMatchObject({ outcome: "not-sent", session: "late" });
+  expect(fake.waiting()).not.toContain("sessions.send");
+  expect(fake.waiting()).not.toContain("sessions.start");
+});
+test("invalid input is refused before calling the bridge", async () => {
+  const { source, fake } = await liveSource();
+  expect(await source.updateSettings({ worktreeFolder: "../folder" })).toMatchObject({ ok: false });
+  expect(await source.updateSettings({ branchPrefix: ".." })).toMatchObject({ ok: false });
+  expect(await source.setWorktreeSettings("p1", { copyIgnored: ["**"] })).toMatchObject({
+    ok: false,
+  });
+  expect(
+    await source.setWorktreeSettings("p1", { defaultBase: { kind: "local", branch: "bad name" } }),
+  ).toMatchObject({ ok: false });
+  expect(
+    await source.startSession({ ...request, worktree: { base, branch: "a".repeat(201) } }),
+  ).toMatchObject({ outcome: "not-started", failure: { code: "invalid_branch" } });
+  expect(
+    await source.startSession({
+      ...request,
+      worktree: { base: { kind: "local", branch: "bad name" } },
+    }),
+  ).toMatchObject({ outcome: "not-started", failure: { code: "invalid_params" } });
+  expect(fake.waiting()).toEqual([]);
+});
+
+test("a switch of machine retires worktree requests for the same identifiers", async () => {
+  const { source, fake } = await liveSource();
+  const results = Promise.all([
+    source.listBases("p1"),
+    source.checkWorktree("a"),
+    source.worktreeDetails("a"),
+    source.setWorktreeSettings("p1", { worktreeByDefault: true }),
+    source.removeWorktree("a", "a".repeat(64), false),
+  ]);
+  fake.setState(connectedState(2, "1", [], "elsewhere"));
+  for (const reply of await results)
+    expect(reply).toMatchObject({
+      ok: false,
+      failure: { message: expect.stringContaining("lost") },
+    });
+});
+
+test("sample names use six words, fit forty bytes and distinguish typed names from generated duplicates", async () => {
+  const source = createMockSource(
+    { projects: [project("p1")], sessions: [] },
+    { agent: { reply: () => [], followUp: () => [] } },
+  );
+  const start = async (text: string, branch?: string) => {
+    const result = await source.startSession({
+      ...request,
+      text,
+      agent: "sample-ready",
+      worktree: { base, branch },
+    });
+    if (result.outcome !== "started") return result.failure.code;
+    return source.getState()?.sessions.find((session) => session.id === result.session)?.worktree
+      ?.branch;
+  };
+  expect(await start("One two three four five six seven")).toBe("ws/one-two-three-four-five-six");
+  expect(await start("!!")).toBe("ws/session");
+  expect(await start("!!")).toBe("ws/session-2");
+  expect(await start("a".repeat(40))).toBe("ws/" + "a".repeat(40));
+  expect(await start("b".repeat(41))).toBe("ws/" + "b".repeat(40));
+  expect(await start("first " + "a".repeat(40))).toBe("ws/first");
+  expect(await start("hi", "é".repeat(100))).toBe("é".repeat(100));
+  expect(await start("hi", "é".repeat(100) + "a")).toBe("invalid_branch");
+  expect(await start("hi", "main")).toBe("branch_exists");
+  expect(await start("hi", "topic")).toBe("topic");
 });

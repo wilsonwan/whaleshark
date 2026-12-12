@@ -1,5 +1,5 @@
 import { Fish, Folder } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { findModel, keptLevel } from "../agent-line/choices";
 import { ModelPicker, ThinkingPicker } from "../agent-line/ModelPickers";
 import { Agents } from "../agents/Agents";
@@ -10,7 +10,13 @@ import { messageText } from "../composer/Composer";
 import { composerColumn, MessageField, SendButton } from "../composer/MessageField";
 import { modeItems } from "../permissions/ModePicker";
 import { startingMode, type PermissionMode } from "../permissions/modes";
-import { noCapabilities, useSource, useSourceState, type Agent } from "../sessions/data";
+import {
+  noCapabilities,
+  useSource,
+  useSourceState,
+  type Agent,
+  type StartRequest,
+} from "../sessions/data";
 import { Button } from "../ui/Button";
 import { KeyHint } from "../ui/KeyHint";
 import { Select } from "../ui/Select";
@@ -18,7 +24,6 @@ import { useAgentList, useListAgentsWhenShown, type AgentList } from "./agents";
 import { canRun, startingAgent, startingProject } from "./choose";
 import { newSessionKey, remember, useMemory } from "./memory";
 import { useModelList } from "./models";
-import type { StartRequest } from "../sessions/data";
 import { useWorktreeChoice } from "./WorktreeChoice";
 import { startNewSession } from "./start";
 
@@ -92,7 +97,13 @@ function AgentPicker({
 export function NewSessionView() {
   const source = useSource();
   const state = useSourceState();
-  const { draft, project: rememberedProject, agent: rememberedAgent, starting } = useMemory();
+  const {
+    draft,
+    project: rememberedProject,
+    agent: rememberedAgent,
+    starting,
+    creating,
+  } = useMemory();
   const { list, reload } = useAgentList(source);
   useListAgentsWhenShown(source, newSessionKey);
   const projects = state?.projects ?? [];
@@ -130,29 +141,12 @@ export function NewSessionView() {
   const { draft: inputs, machine, chips } = useDraft(newSessionKey);
   const reason = blockedBy(chips, chosenAgent?.capabilities);
   const tree = useWorktreeChoice(project, starting);
-  const [retry, setRetry] = useState<{
-    request: StartRequest;
-    inputs: string;
-    connection: typeof tree.connection;
-    choice: typeof tree.choice;
-  } | null>(null);
-  const signature = JSON.stringify([
-    draft,
-    project,
-    agent,
-    mode,
-    model,
-    level,
-    tree.worktree,
-    chips.map((chip) => chip.file),
-  ]);
-  if (
-    retry &&
-    (retry.inputs !== signature ||
-      retry.connection !== tree.connection ||
-      retry.choice !== tree.choice)
-  )
-    setRetry(null);
+  const inputsKey = useMemo(
+    () => ({}),
+    [draft, project, agent, mode, model, level, tree.choice, tree.connection, tree.bases, chips],
+  );
+  const [retry, setRetry] = useState<{ request: StartRequest; inputsKey: object } | null>(null);
+  if (retry && retry.inputsKey !== inputsKey) setRetry(null);
   const canStart =
     tree.ready &&
     !reason &&
@@ -190,9 +184,7 @@ export function NewSessionView() {
             ...request,
             worktree: { ...worktree, base: { ...worktree.base, fetch: false } },
           },
-          inputs: signature,
-          connection: tree.connection,
-          choice: tree.choice,
+          inputsKey,
         });
       } else if (code === "branch_exists" || code === "invalid_branch") tree.field.current?.focus();
       else reload();
@@ -224,7 +216,7 @@ export function NewSessionView() {
             action={<SendButton onClick={() => send()} disabled={!canStart} reason={reason} />}
           />
           <div role="status" className="px-3 text-small text-muted empty:hidden">
-            {starting ? (tree.worktree ? "Creating the worktree…" : "Starting the session") : null}
+            {starting ? (creating ? "Creating the worktree…" : "Starting the session") : null}
             {retry && (
               <Button disabled={!canStart} onClick={() => send(retry.request)}>
                 Start without fetching

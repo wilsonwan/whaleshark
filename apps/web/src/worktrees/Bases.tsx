@@ -56,6 +56,7 @@ export function useBases(project: string | null, watchDefaults = false) {
     listed.attempt === attempt
       ? listed.result
       : null;
+  if (listed && !result) setListed(undefined);
   return {
     bases: result?.ok ? result.value : null,
     failure: result && !result.ok ? result.failure : null,
