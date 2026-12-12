@@ -48,6 +48,7 @@ private fun LazyListState.nearBottom(threshold: Int): Boolean {
 internal fun Conversation(
     store: TimelineStore,
     session: EntityData.Session,
+    agent: String,
     connected: Boolean,
     epoch: String?,
     reopen: () -> Unit,
@@ -154,7 +155,7 @@ internal fun Conversation(
                     if (state.current && displayed.rows.isEmpty()) Text("No messages yet.")
                 }
             items(displayed.rows, key = { it.item.id }) { row ->
-                ConversationItem(row, session.agent, cache) {
+                ConversationItem(row, agent, cache) {
                     if (near && !page.snapshot.detached) list.requestScrollToItem(page.end)
                 }
             }

@@ -9,7 +9,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
@@ -68,7 +67,7 @@ internal fun ConversationDetails(
                             .format(java.util.Date(it.until))
                     Revealed("${row.background} until $time")
                 }
-                Text(row.project, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                AgentLine(row.project, row.agentName(sessions?.agents))
                 Text(row.status.words, color = LocalWhalesharkColors.current[row.status.color])
             }
             if (!connected) Text("Not up to date")
@@ -150,6 +149,7 @@ private fun ColumnScope.ConversationHistory(
                         Conversation(
                             store,
                             row.session,
+                            row.agentName(sessions.agents),
                             connected,
                             directory.cursor?.epoch,
                         ) {

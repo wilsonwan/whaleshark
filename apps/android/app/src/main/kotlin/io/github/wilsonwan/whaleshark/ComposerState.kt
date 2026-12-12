@@ -8,7 +8,7 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import java.util.Locale
 import kotlinx.coroutines.launch
 
-internal data class DraftKey(val machine: String, val session: String)
+internal data class DraftKey(val machine: String, val session: String?)
 
 internal class Draft(val text: String = "", val attempted: Int? = null) {
     fun edit(value: String, limit: Int): Draft {
@@ -56,22 +56,8 @@ internal fun Agent.offers() =
         .distinctBy { it.mode }
         .sortedBy { it.mode }
 
-internal class AgentList(private val machine: MachineSessions) {
-    private var source by mutableStateOf<Connected?>(null)
-    private var result by mutableStateOf<SessionResult<List<Agent>>?>(null)
-
-    fun current(connection: Connected?) = result.takeIf { connection === source }
-
-    fun refresh(connection: Connected) {
-        if (connection !== machine.connection || (source === connection && result == null)) return
-        source = connection
-        result = null
-        machine.scope.launch {
-            val read = machine.actions.agents()
-            if (machine.connection === connection) result = read
-        }
-    }
-}
+internal val Agent.displayName
+    get() = name.oneLine().ifBlank { id }
 
 internal enum class Operation {
     SEND,

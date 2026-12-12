@@ -185,6 +185,31 @@ class ComposerRulesTest {
         assertFalse(controls.request?.busy == true)
     }
 
+    @Test
+    fun startRechecksTheConnectionAndSettingsOnTheWorker() = runTest {
+        open()
+        val form = owner.newSession
+        form.open(null)
+        testScheduler.runCurrent()
+        form.edit("first")
+        for (reconnect in listOf(false, true)) {
+            val snapshot = machine.directory.snapshot.value
+            worker.paused = true
+            form.start(connection, form.choices(snapshot, snapshot.sessionList(null)))
+            testScheduler.runCurrent()
+            assertNotNull(form.pending)
+            if (reconnect) {
+                machine.drop()
+                machine.connect()
+            } else launch(start = CoroutineStart.UNDISPATCHED) { machine.change(settings("ask")) }
+            testScheduler.runCurrent()
+            worker.resume()
+            testScheduler.runCurrent()
+            assertNull(form.pending)
+            assertTrue(machine.params("sessions.start").isEmpty())
+        }
+    }
+
     private fun send() {
         controls.draft = Draft("hello")
         controls.send(connection, controls.draft)

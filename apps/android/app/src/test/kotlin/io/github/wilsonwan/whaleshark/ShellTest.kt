@@ -117,21 +117,21 @@ class ScriptedApp : WhalesharkApp() {
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(application = ScriptedApp::class, qualifiers = "w400dp-h900dp")
-class ShellTest {
+abstract class ShellFixture {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
-    private val app
+    internal val app
         get() = compose.activity.application as ScriptedApp
 
-    private val shell
+    internal val shell
         get() = app.shell
 
-    private fun tag(name: String) = compose.onNodeWithTag(name)
+    internal fun tag(name: String) = compose.onNodeWithTag(name)
 
-    private fun tap(name: String) {
+    internal fun tap(name: String) {
         tag(name).performClick()
     }
 
-    private fun awaitTag(name: String) {
+    internal fun awaitTag(name: String) {
         compose.waitUntil(10000) {
             compose.onAllNodesWithTag(name).fetchSemanticsNodes().isNotEmpty()
         }
@@ -142,7 +142,7 @@ class ShellTest {
         awaitTag("add")
     }
 
-    private fun assertControls() {
+    internal fun assertControls() {
         val controls = compose.onAllNodes(hasClickAction())
         assertTrue(controls.fetchSemanticsNodes().isNotEmpty())
         for ((index, node) in controls.fetchSemanticsNodes().withIndex()) {
@@ -156,6 +156,50 @@ class ShellTest {
         }
     }
 
+    internal fun openSavedMachine(): MachineEntry {
+        val entry = MachineEntry("m", "office", "sam", listOf(Address("work.example", 22)))
+        val current = shell
+        SavedMachines(app.noBackupFilesDir, app.engine.knownHosts).write(listOf(entry))
+        runBlocking { current.load() }
+        awaitTag("open-m")
+        return entry
+    }
+
+    internal fun TestScope.supply(fake: FakeMachine) {
+        app.sessions = { connection, project ->
+            MachineSessions(
+                fake,
+                connection.entry.name,
+                backgroundScope,
+                project,
+                StandardTestDispatcher(testScheduler),
+            )
+        }
+    }
+
+    internal suspend fun TestScope.openList(count: Int = 2): FakeMachine {
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(FakeMachine.project()) + (1..count).map { FakeMachine.session("s$it") },
+            )
+        fake.connect()
+        supply(fake)
+        openSavedMachine()
+        tap("open-m")
+        awaitTag("session-s1")
+        return fake
+    }
+
+    internal fun FakeMachine.timelineCalls() =
+        calls
+            .filter { it.method.startsWith("timeline.") }
+            .map {
+                it.method + " " + it.params.jsonObject.getValue("session").jsonPrimitive.content
+            }
+}
+
+class ShellTest : ShellFixture() {
     private fun addManual() {
         tap("add")
         tag("save").assertIsNotEnabled()
@@ -164,15 +208,6 @@ class ShellTest {
         tag("host0").performTextInput("work.example")
         tag("save").assertIsEnabled().performScrollTo().performClick()
         awaitTag("trust")
-    }
-
-    private fun openSavedMachine(): MachineEntry {
-        val entry = MachineEntry("m", "office", "sam", listOf(Address("work.example", 22)))
-        val current = shell
-        SavedMachines(app.noBackupFilesDir, app.engine.knownHosts).write(listOf(entry))
-        runBlocking { current.load() }
-        awaitTag("open-m")
-        return entry
     }
 
     @Test
@@ -570,7 +605,7 @@ class ShellTest {
                 }
             }
         }
-        compose.onNodeWithText("No sessions on Workbench yet.").assertIsDisplayed()
+        compose.onNodeWithText("Add a project on Workbench to start a session.").assertIsDisplayed()
         compose.runOnIdle {
             directory.value =
                 snapshot(
@@ -579,14 +614,14 @@ class ShellTest {
                     "project" to EntityData.Project("app", "path", null),
                 )
         }
-        compose.onNodeWithContentDescription("Test, app, Done").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Test, app, agent, Done").assertIsDisplayed()
         compose.onNodeWithText("1m", useUnmergedTree = true).assertExists()
         now += 60000L
         compose.mainClock.advanceTimeBy(60000)
         compose.onNodeWithText("2m", useUnmergedTree = true).assertExists()
         compose.runOnIdle { state.value = MachineState.Reconnecting(0, "offline") }
         compose.onNodeWithText("Not up to date · Reconnecting in 0 s · offline").assertExists()
-        compose.onNodeWithContentDescription("Test, app, Done").assertExists()
+        compose.onNodeWithContentDescription("Test, app, agent, Done").assertExists()
         compose.runOnIdle { state.value = MachineState.Incompatible(connected.app, 2) }
         compose
             .onNodeWithText(
@@ -631,45 +666,12 @@ class ShellTest {
 
     @Test @Config(qualifiers = "w840dp-h900dp") fun expanded() = layout(true)
 
-    private fun TestScope.supply(fake: FakeMachine) {
-        app.sessions = { connection, project ->
-            MachineSessions(
-                fake,
-                connection.entry.name,
-                backgroundScope,
-                project,
-                StandardTestDispatcher(testScheduler),
-            )
-        }
-    }
-
-    private suspend fun TestScope.openList(count: Int = 2): FakeMachine {
-        val fake =
-            FakeMachine(
-                backgroundScope,
-                listOf(FakeMachine.project()) + (1..count).map { FakeMachine.session("s$it") },
-            )
-        fake.connect()
-        supply(fake)
-        openSavedMachine()
-        tap("open-m")
-        awaitTag("session-s1")
-        return fake
-    }
-
-    private fun FakeMachine.timelineCalls() =
-        calls
-            .filter { it.method.startsWith("timeline.") }
-            .map {
-                it.method + " " + it.params.jsonObject.getValue("session").jsonPrimitive.content
-            }
-
     private fun narrowSession() = runTest {
         val fake = openList(2000)
         tag("sessions").performScrollToKey("s800")
         val row = tag("session-s800")
         val before = row.getUnclippedBoundsInRoot().top
-        row.assertContentDescriptionEquals("New session, Demo, Idle")
+        row.assertContentDescriptionEquals("New session, Demo, fake, Idle")
             .assertHasClickAction()
             .performClick()
         tag("conversation").assertIsDisplayed()
@@ -699,7 +701,7 @@ class ShellTest {
         tag("session-s1")
             .assertIsSelected()
             .assertHasClickAction()
-            .assertContentDescriptionEquals("New session, Demo, Idle")
+            .assertContentDescriptionEquals("New session, Demo, fake, Idle")
         tag("session-s2").assertIsNotSelected()
         assertTrue(
             tag("machine").getUnclippedBoundsInRoot().right <=
@@ -848,7 +850,7 @@ class ShellTest {
         testScheduler.runCurrent()
         tag("session-s1")
             .assertContentDescriptionEquals(
-                "New session, Demo, Working, working in the background: waithidden character U+200B"
+                "New session, Demo, Fake agent, Working, working in the background: waithidden character U+200B"
             )
         compose
             .onNodeWithText(
@@ -858,7 +860,7 @@ class ShellTest {
             .assertExists()
         fake.change(FakeMachine.session("s1"))
         testScheduler.runCurrent()
-        tag("session-s1").assertContentDescriptionEquals("New session, Demo, Idle")
+        tag("session-s1").assertContentDescriptionEquals("New session, Demo, Fake agent, Idle")
     }
 
     @Test
@@ -912,7 +914,8 @@ class ShellTest {
                 put("text", "Go")
             },
         )
-        tag("session-s2").assertContentDescriptionEquals("New session, Demo, Working")
+        testScheduler.runCurrent()
+        tag("session-s2").assertContentDescriptionEquals("New session, Demo, Fake agent, Working")
         fake.play("s2", Turn.QUESTION)
         val heading = compose.onNodeWithText("Needs you (1)")
         heading
