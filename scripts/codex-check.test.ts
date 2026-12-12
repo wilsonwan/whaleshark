@@ -465,7 +465,12 @@ process.stdin.setEncoding("utf8").on("data", (chunk) => {
     const command = program("aborted", answerer("{}"));
     const stop = new AbortController();
     const pending = runProbe(options(command, { signal: stop.signal }));
-    await vi.waitFor(() => expect(existsSync(files().PID_FILE)).toBe(true), { timeout: 20_000 });
+    await vi.waitFor(
+      () => {
+        expect(readFileSync(files().PID_FILE, "utf8").endsWith("\n")).toBe(true);
+      },
+      { timeout: 20_000 },
+    );
     stop.abort();
     expect(await pending).toEqual({ kind: "failed", reason: "the probe was stopped" });
     const pid = Number(readFileSync(files().PID_FILE, "utf8"));
