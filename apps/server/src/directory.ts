@@ -93,7 +93,8 @@ export class Directory {
     const previous = entity.kind === "session" ? this.get("session", entity.id) : undefined;
     // Deleting first keeps the map in the order of the last change.
     this.#entities.delete(name);
-    this.#entities.set(name, entity);
+    if (entity.kind === "schedule" && "removed" in entity.data) this.#forgotten = seq;
+    else this.#entities.set(name, entity);
     this.#archived.delete(name);
     if (isArchived(entity)) {
       this.#archived.add(name);

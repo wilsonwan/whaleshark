@@ -959,7 +959,9 @@ describe("the directory's snapshot", () => {
     return mcpDirectorySchema.parse({ servers, switches });
   }
 
-  test.each([false, true])("the largest frames fit with subagents %s", (child) => {
+  const kinds = ["future mode", "ordinary", "subagent", "scheduled"];
+  test.each(kinds)("the largest frames fit for %s sessions", (kind) => {
+    const child = kind === "subagent";
     expect(maxSessions).toBe(2000);
     expect(maxCatchUpSessions).toBe(maxSessions);
     const max = Number.MAX_SAFE_INTEGER;
@@ -1011,12 +1013,13 @@ describe("the directory's snapshot", () => {
             project: uuid(index % maxProjects),
             startedBy: uuid(index + maxSessions),
             parent: child ? uuid(index + maxSessions) : null,
+            ...(kind === "scheduled" && { schedule: "s".repeat(22) }),
             agent: "a".repeat(64),
             title: titleCharacter.repeat(maxTitleLength),
             ...needsUser,
             created: max,
             lastActivity: max,
-            mode: child ? longestMode : "m".repeat(maxModeIdLength),
+            mode: kind === "future mode" ? "m".repeat(maxModeIdLength) : longestMode,
             model: "m".repeat(maxModelIdLength),
             thinkingLevel: "t".repeat(maxThinkingLevelIdLength),
             context: { used: max, limit: max },
@@ -1058,6 +1061,22 @@ describe("the directory's snapshot", () => {
             data: { name: "🐋".repeat(100), path, trust: "untrusted" },
           });
         }
+        if (kind !== "future mode")
+          for (let i = 0; i < 100; i++) {
+            const summary = {
+              kind: "schedule",
+              id: String(i).padStart(22, "s"),
+              seq: max,
+              data: {
+                enabled: false,
+                nextDueAt: max,
+                updatedAt: max,
+                lastRun: { at: max, outcome: "interrupted" },
+              },
+            };
+            expect(Buffer.byteLength(JSON.stringify(summary))).toBeLessThan(256);
+            entities.push(summary);
+          }
         const label = `${character} ${titleCharacter}`;
         for (const [reset, archived] of [
           [true, false],
