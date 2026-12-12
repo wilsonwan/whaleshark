@@ -8,6 +8,7 @@ import {
   minimumVersions,
   parseVersion,
   readProgramVersion,
+  readExitCode,
   runProgram,
 } from "./agent-versions.ts";
 import { TestClock } from "./test-sessions.ts";
@@ -138,6 +139,36 @@ describe("compareVersions and formatVersion", () => {
   test("formats with dots", () => {
     expect(formatVersion(minimumVersions.claudecode)).toBe("2.1.341");
     expect(formatVersion(minimumVersions.codex)).toBe("0.177.1");
+  });
+});
+
+describe("readExitCode", () => {
+  const env = { PATH: process.env.PATH ?? "/usr/bin:/bin" };
+  const run = (body: string) =>
+    readExitCode({ command: script(body), args: [], env, cwd: folder, clock: new TestClock() });
+
+  test("gives the exit code, with both outputs of the program discarded", async () => {
+    const outputs = join(folder, "outputs");
+    expect(
+      await run(
+        `readlink /proc/$$/fd/1 > ${outputs}; readlink /proc/$$/fd/2 >> ${outputs}; echo name; exit 3`,
+      ),
+    ).toBe(3);
+    expect(readFileSync(outputs, "utf8")).toBe("/dev/null\n/dev/null\n");
+    expect(await run("exit 0")).toBe(0);
+  });
+
+  test("gives undefined for a program that a signal ended or that cannot be started", async () => {
+    expect(await run("kill -KILL $$")).toBeUndefined();
+    expect(
+      await readExitCode({
+        command: join(folder, "nothing"),
+        args: [],
+        env,
+        cwd: folder,
+        clock: new TestClock(),
+      }),
+    ).toBeUndefined();
   });
 });
 

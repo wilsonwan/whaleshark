@@ -21,7 +21,7 @@ import {
   formatVersion,
   minimumVersions,
   readProgramVersion,
-  runProgram,
+  readExitCode,
 } from "./agent-versions.ts";
 import { serverApp } from "./app.ts";
 import { codexAuthor, CodexMapping } from "./codex-mapping.ts";
@@ -157,15 +157,15 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
         const minimum = formatVersion(minimumVersions.codex);
         return { state: "outdated", version: found, message: outdatedMessage(found, minimum) };
       }
-      const status = await runProgram({
+      const code = await readExitCode({
         ...run,
         args: [...program.args, "login", "status"],
         timeoutMs: Math.max(0, deadline - clock.now()),
       });
-      if (status === undefined || status.code === null) {
+      if (code === undefined) {
         return { state: "unknown", version: found, message: unreadableStatusMessage };
       }
-      return status.code === 0
+      return code === 0
         ? { state: "ready", version: found }
         : { state: "signed-out", version: found, message: signedOutMessage };
     },
@@ -296,7 +296,7 @@ class CodexSession implements AdapterSession {
     }
     turn.id = started;
     this.#mapping.turnStarted(started);
-    this.#sendInterrupt(turn);
+    if (this.#turn === turn) this.#sendInterrupt(turn);
   }
 
   async #openThread(): Promise<string | undefined> {
