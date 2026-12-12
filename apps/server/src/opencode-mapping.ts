@@ -1,3 +1,4 @@
+import { OpenCodeUsage } from "./opencode-usage.ts";
 import { OpenCodeCompactions } from "./opencode-compaction.ts";
 import type { ItemContent, Tool } from "@whaleshark/protocol";
 import type { AdapterOpenOptions, ReportedTurnEnd } from "./adapter.ts";
@@ -68,6 +69,7 @@ function failure(error: unknown): ReportedTurnEnd {
 
 export class OpenCodeTurn {
   #sink: Sink;
+  #usage: OpenCodeUsage;
   #open = new Map<string, OpenPart>();
   #finished = new Set<string>();
   #step?: { id: string; model: string };
@@ -85,6 +87,7 @@ export class OpenCodeTurn {
   constructor(sink: Sink, manual = false) {
     this.compactions = new OpenCodeCompactions(sink.report, manual);
     this.#sink = sink;
+    this.#usage = new OpenCodeUsage(sink);
   }
 
   end(result: ReportedTurnEnd): void {
@@ -92,6 +95,7 @@ export class OpenCodeTurn {
     this.#ended = true;
     this.#open.clear();
     this.#finished.clear();
+    this.#usage.report();
     this.#sink.report({ type: "turn-ended", ...this.compactions.end(result) });
   }
 
@@ -120,6 +124,7 @@ export class OpenCodeTurn {
           return;
         case "session.step.started":
           this.#step = { id: messageID(data.assistantMessageID), model: modelName(data.model) };
+          this.#usage.record(this.#step.id, data);
           return;
         case "session.text.started":
         case "session.text.delta":
@@ -138,8 +143,11 @@ export class OpenCodeTurn {
         case "session.tool.failed":
           return this.#toolEvent(type, data);
         case "session.step.ended":
-        case "session.step.streamed":
         case "session.step.failed":
+          if (data.tokens !== undefined || data.cost !== undefined)
+            this.#usage.record(messageID(data.assistantMessageID), data);
+          return;
+        case "session.step.streamed":
         case "session.step.first-token":
         case "session.tool.durable":
         case "session.status":
@@ -303,6 +311,7 @@ export class OpenCodeTurn {
         }
         if (message.type !== "assistant") continue;
         const messageId = messageID(message.id);
+        this.#usage.record(messageId, message);
         const model = modelName(message.model);
         const completed = typeof fields(message.time).completed === "number";
         if (!Array.isArray(message.content)) throw new Error("Invalid OpenCode message");

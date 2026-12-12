@@ -1253,3 +1253,72 @@ test.each(["lost-taken", "lost-unknown"])(
     ).toEqual([...users, "history"]);
   },
 );
+
+test("usage reports only this session's assistant messages across restart and stream replay", async () => {
+  const { client, session, server } = await conversation();
+  const range = {
+    since: Date.now(),
+    until: Date.now() + 86400000,
+    agent: "opencode",
+    by: "model",
+  } as const;
+  expect(await turn(client, session, "usage")).toBe("done");
+  const report = await client.client.call("usage.report", range);
+  expect(report.totals).toMatchObject({
+    turns: 1,
+    input: 30,
+    output: 15,
+    cacheRead: 12,
+    cacheWrite: 3,
+    reportedCostMicros: 6,
+  });
+  expect(report.rows).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        model: "test/example",
+        input: 20,
+        reportedCostMicros: 6,
+        priced: "reported",
+      }),
+      expect.objectContaining({
+        model: "test/plain",
+        input: 10,
+        reportedCostMicros: 0,
+        priced: "reported",
+      }),
+    ]),
+  );
+  await stop(server);
+  await launch();
+  const resumed = await connect();
+  expect(await turn(resumed, session, "usage replay")).toBe("done");
+  expect((await resumed.client.call("usage.report", range)).totals).toMatchObject({
+    turns: 2,
+    input: 50,
+    output: 25,
+    reportedCostMicros: 12,
+  });
+});
+
+test("a stopped turn keeps zero cost and a failed turn without cost stays unpriced", async () => {
+  const { client, session } = await conversation();
+  const report = () =>
+    client.client.call("usage.report", {
+      since: Date.now() - 86400000,
+      until: Date.now() + 1,
+      agent: "opencode",
+      by: "session",
+    });
+  await client.client.call("sessions.send", { session, text: "usage stop" });
+  await waitForAgentItem(client, session);
+  await client.client.call("sessions.stop", { session });
+  await waitForState(client, session, "stopped");
+  expect((await report()).totals).toMatchObject({
+    turns: 1,
+    input: 10,
+    priced: "reported",
+    reportedCostMicros: 0,
+  });
+  expect(await turn(client, session, "usage fail")).toBe("error");
+  expect((await report()).totals).toMatchObject({ turns: 2, input: 20, unpricedTokens: 20 });
+});

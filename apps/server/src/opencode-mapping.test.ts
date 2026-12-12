@@ -602,3 +602,154 @@ test.each(["live", "rebuilt"])("a denial matches only its own failed tool in %s 
     expect(events.at(-1)).toMatchObject({ content: { status } });
   }
 });
+
+const tokens = { input: 4, output: 3, reasoning: 2, cache: { read: 1, write: 5 } };
+const figures = { tokens, cost: 0.0000025 };
+const usage = {
+  type: "usage",
+  model: "test/sample",
+  input: 4,
+  output: 5,
+  reasoning: 2,
+  cacheRead: 1,
+  cacheWrite: 5,
+  cost: 3,
+};
+
+test("step figures replace recovered and live copies by message before the turn ends", () => {
+  const { turn, send, events, drops } = run();
+  send("step.started", { ...message, model });
+  send("step.ended", { ...message, tokens, cost: 10 });
+  turn.rebuild([{ ...snapshot([]), ...figures }]);
+  send("step.started", { assistantMessageID: "msg_2", model });
+  send("step.failed", { assistantMessageID: "msg_2", ...figures, error });
+  turn.event("session.step.ended", { ...message, ...figures }, true);
+  send("usage.updated", { ...figures, ...message });
+  send("usage.recorded", { ...figures, source: "title" });
+  send("execution.interrupted", { reason: "user" });
+  send("step.ended", { ...message, tokens, cost: 10 });
+  send("idle");
+  expect(events).toEqual([
+    { ...usage, input: 8, output: 10, reasoning: 4, cacheRead: 2, cacheWrite: 10, cost: 6 },
+    { type: "turn-ended", outcome: "interrupted" },
+  ]);
+  expect(drops).toEqual([]);
+});
+
+test("missing figures, unknown models, zero and incomplete costs remain distinct", () => {
+  const { turn, send, events, drops } = run();
+  send("step.failed", { ...message, error });
+  send("step.ended", { ...message, tokens: { ...tokens, reasoning: undefined }, cost: 0 });
+  const id = "x".repeat(95);
+  turn.rebuild([
+    { ...snapshot([]), id: "msg_b", model: { ...model, id }, ...figures },
+    { ...snapshot([]), id: "msg_c", model: { ...model, id }, tokens },
+    { ...snapshot([]), id: "msg_d", model: { ...model, id: id + "x" }, ...figures },
+    { ...snapshot([]), id: "msg_e", model },
+    idle,
+  ]);
+  expect(events).toEqual([
+    { ...usage, model: null, input: 8, output: 8, cacheRead: 2, cacheWrite: 10, reasoning: null },
+    {
+      ...usage,
+      model: "test/" + id,
+      input: 8,
+      output: 10,
+      cacheRead: 2,
+      cacheWrite: 10,
+      reasoning: 4,
+      cost: null,
+    },
+    done,
+  ]);
+  expect(drops).toHaveLength(1);
+});
+
+test("unusable token counts never produce a usage row or leak into diagnostics", () => {
+  const { send, events, drops } = run();
+  for (const bad of [
+    { input: -1 },
+    { output: 0.1 },
+    { reasoning: Infinity },
+    { cache: { read: "private", write: 1 } },
+    { cache: { read: 0, write: NaN } },
+    { input: 2 ** 53 },
+    { output: Number.MAX_SAFE_INTEGER },
+  ])
+    send("step.ended", { ...message, tokens: { ...tokens, ...bad }, cost: 0 });
+  send("idle");
+  expect(events).toEqual([done]);
+  expect(drops).toHaveLength(7);
+  expect(drops.join("")).not.toContain("private");
+});
+
+test("invalid costs preserve tokens without a reported price", () => {
+  for (const cost of [-1, NaN, Infinity, "private", 1_000_000.000001]) {
+    const { send, events, drops } = run();
+    send("step.ended", { ...message, tokens, cost });
+    send("idle");
+    expect(events).toEqual([{ ...usage, model: null, cost: null }, done]);
+    expect(drops).toHaveLength(1);
+    expect(drops.join("")).not.toContain("private");
+  }
+});
+
+test("the largest safe count and price fit, larger totals do not", () => {
+  const maximum = { cost: 1_000_000, tokens: { ...tokens, input: Number.MAX_SAFE_INTEGER } };
+  for (const extra of [undefined, figures, { ...figures, tokens: { ...tokens, input: 0 } }]) {
+    const { send, events, drops } = run();
+    send("step.ended", { ...message, ...maximum });
+    if (extra) send("step.ended", { assistantMessageID: "msg_more", ...extra });
+    send("idle");
+    const row = { ...usage, model: null, input: Number.MAX_SAFE_INTEGER, cost: 1_000_000_000_000 };
+    expect(events).toEqual(
+      !extra
+        ? [row, done]
+        : extra.tokens.input
+          ? [done]
+          : [{ ...row, output: 10, reasoning: 4, cacheRead: 2, cacheWrite: 10, cost: null }, done],
+    );
+    expect(drops).toHaveLength(extra ? 1 : 0);
+  }
+});
+
+test("the first thousand message ids stay replaceable, including a 1024-character id", () => {
+  const { send, events, drops } = run();
+  const first = "msg_" + "x".repeat(1020);
+  send("step.ended", { assistantMessageID: first + "x", ...figures });
+  send("step.ended", { assistantMessageID: first, tokens, cost: 1 });
+  for (let i = 1; i <= 1000; i++)
+    send("step.ended", { assistantMessageID: "msg_" + i, ...figures });
+  send("step.ended", { assistantMessageID: first, ...figures });
+  send("idle");
+  expect(events).toEqual([
+    {
+      ...usage,
+      model: null,
+      input: 4000,
+      output: 5000,
+      reasoning: 2000,
+      cacheRead: 1000,
+      cacheWrite: 5000,
+      cost: 3000,
+    },
+    done,
+  ]);
+  expect(drops).toHaveLength(2);
+});
+
+test("excess models share the last history row", () => {
+  const { turn, events } = run();
+  turn.rebuild([
+    ...Array.from({ length: 34 }, (_, i) => ({
+      ...snapshot([]),
+      id: "msg_" + i,
+      model: { ...model, id: String(i) },
+      ...figures,
+    })),
+    idle,
+  ]);
+  expect(events).toHaveLength(33);
+  expect(events[30]).toEqual({ ...usage, model: "test/30" });
+  expect(events[31]).toMatchObject({ type: "usage", model: null, cost: 9, input: 12 });
+});
