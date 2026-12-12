@@ -109,14 +109,17 @@ export class ClaudeLimits {
     if (!info || typeof info !== "object") return;
     const { status, resetsAt, rateLimitType } = info as Record<string, unknown>;
     const reset = typeof resetsAt === "number" ? milliseconds(resetsAt * 1000) : null;
-    if (status === "rejected") this.#blocked = true;
-    if (reset !== null && (status === "rejected" || !this.#blocked)) this.#reset = reset;
+    if (status === "rejected") {
+      this.#blocked = true;
+      if (reset !== null) this.#reset = reset;
+    }
     if (
       typeof rateLimitType !== "string" ||
       !Object.hasOwn(windows, rateLimitType) ||
       reset === null
     )
       return;
+    if (!this.#blocked || this.#reset === null) this.#reset = reset;
     const window = windows[rateLimitType as keyof typeof windows];
     // The SDK gives no unit for event utilisation.
     this.#pending.set(window.id, { ...window, percentUsed: null, resetsAt: reset });

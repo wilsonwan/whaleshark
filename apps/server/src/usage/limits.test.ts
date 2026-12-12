@@ -201,10 +201,15 @@ test("Claude Code updates only known figures and coalesces the newest reset with
   send("five_hour");
   send("five_hour", -1);
   expect(events).toHaveLength(0);
+  claude.message({ type: "assistant", error: "rate_limit" });
+  expect(claude.stop()).toEqual({ resetsAt: null });
   send("five_hour", 5);
+  expect(claude.stop()).toEqual({ resetsAt: 5000 });
+  claude.clearTurn();
   expect(cache.latest("fake")).toEqual({ ...limits, windows: [{ ...window, resetsAt: 5000 }] });
   send("five_hour", 6);
   send("five_hour", 7, "rejected");
+  send("overage", 8);
   expect(claude.stop()).toEqual({ resetsAt: 7000 });
   claude.clearTurn();
   expect(claude.stop()).toBeUndefined();
