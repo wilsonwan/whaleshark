@@ -1,3 +1,4 @@
+import { mockClones } from "./mock-clones";
 import { mockWorktrees } from "./mock-worktrees";
 import { machineSettingsError } from "./worktree-actions";
 import { mockSetup, sampleSetup } from "../agents/mock";
@@ -1318,7 +1319,15 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   }
   for (const script of sample.scripts ?? []) play(script);
 
+  const { start: clone, ...clones } = mockClones(
+    folders,
+    () => state.projects.length >= maxProjects,
+  );
   return {
+    ...clones,
+    startClone(input) {
+      return clone(input, this.addProject);
+    },
     getState: () => state,
     getConnection: () => sampleConnection,
     subscribeConnection: () => () => {},

@@ -1,3 +1,4 @@
+import { serverClones } from "./server-clones";
 import type {
   Cursor,
   DirectoryChanged,
@@ -566,6 +567,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
   }
 
   function startOver() {
+    clones.disconnect(true);
     notifications.reset();
     listing = undefined;
     const removedProjects = [...projects.keys()];
@@ -600,6 +602,11 @@ export function createServerSource(server: DesktopServer): ServerSource {
   function applyState(next: ServerState) {
     if (closed) return;
     if (machine !== undefined && next.machine !== machine) startOver();
+    if (machine === next.machine && state.socket !== next.socket) {
+      clones.disconnect(true);
+      if (next.state === "connected" && next.connection === connection)
+        clones.connect(next.connection);
+    }
     machine = next.machine;
     state = next;
     if (next.state === "connected") {
@@ -610,8 +617,10 @@ export function createServerSource(server: DesktopServer): ServerSource {
         subscribe(true);
         followAll();
         void listAgents();
+        clones.connect(next.connection);
       }
     } else {
+      clones.disconnect();
       notifications.pause(true);
       connection = undefined;
       live = false;
@@ -879,6 +888,8 @@ export function createServerSource(server: DesktopServer): ServerSource {
   function judge(event: ServerEventMessage) {
     if (connection === undefined) return;
     if (event.kind === "event" && event.connection !== connection) return;
+    if (event.kind === "event" && event.name === "clones.changed")
+      return clones.changed(event.data.clones);
     if (
       event.kind === "event" &&
       (event.name === "agents.setupChanged" || event.name === "agents.setupOutput")
@@ -916,6 +927,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
     notifyConnection();
   }
 
+  const clones = serverClones(ask, () => live);
   const stopEvents = server.onEvent(judge);
   const stopStates = server.onStateChange((next) => {
     stateSeen = true;
@@ -1151,6 +1163,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
     },
     close() {
       closed = true;
+      clones.close();
       notifications.pause(true);
       stopStates();
       stopEvents();
@@ -1161,6 +1174,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
     },
     subscribeNotifications: (listener) => notifications.listen(listener),
     getState: () => data,
+    ...clones.actions,
     subscribe: (listener) => {
       dataListeners.add(listener);
       return () => {

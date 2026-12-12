@@ -1,3 +1,4 @@
+import { Clones } from "../projects/Clones";
 import { ProjectWorktrees } from "./ProjectWorktrees";
 import { FolderPlus } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
@@ -54,37 +55,35 @@ export function ProjectsPage() {
     revealed();
   }, [shown, reveal]);
 
-  if (projects.length === 0) {
-    return (
-      <SettingsPageBody>
-        <p className="text-muted">No projects</p>
-        <AddProjectButton />
-      </SettingsPageBody>
-    );
-  }
   const sessions = state?.sessions ?? [];
   return (
     <SettingsPageBody>
+      {projects.length === 0 && <p className="text-muted">No projects</p>}
       <AddProjectButton />
-      <div ref={group}>
-        <SettingsGroup title="Projects">
-          {projects.map((project) => (
-            <ProjectRow
-              key={project.id}
-              project={project}
-              sessions={
-                sessions.filter(
-                  (session) => session.project === project.id && session.archivedAt === null,
-                ).length
-              }
-            />
-          ))}
-        </SettingsGroup>
-      </div>
-      <p className="text-small text-muted">
-        A trusted project's own agent settings, hooks and MCP servers run when an agent starts
-        there.
-      </p>
+      <Clones />
+      {projects.length > 0 && (
+        <>
+          <div ref={group}>
+            <SettingsGroup title="Projects">
+              {projects.map((project) => (
+                <ProjectRow
+                  key={project.id}
+                  project={project}
+                  sessions={
+                    sessions.filter(
+                      (session) => session.project === project.id && session.archivedAt === null,
+                    ).length
+                  }
+                />
+              ))}
+            </SettingsGroup>
+          </div>
+          <p className="text-small text-muted">
+            A trusted project's own agent settings, hooks and MCP servers run when an agent starts
+            there.
+          </p>
+        </>
+      )}
     </SettingsPageBody>
   );
 }
