@@ -22,7 +22,14 @@ export function isFields(value: unknown): value is Fields {
 }
 
 /** The message is Codex's own. */
-export class CodexAnswerError extends Error {}
+export class CodexAnswerError extends Error {
+  readonly code?: number;
+
+  constructor(message: string, code?: number) {
+    super(message);
+    this.code = code;
+  }
+}
 
 export class CodexSilentError extends Error {}
 
@@ -39,6 +46,8 @@ export interface CodexRpcOptions {
 }
 
 interface PendingRequest {
+  onResult?: (result: unknown) => void;
+  method: string;
   resolve: (result: unknown) => void;
   reject: (error: Error) => void;
   timer: unknown;
@@ -73,24 +82,41 @@ export class CodexRpc {
    * Rejects with `CodexAnswerError` on an error answer, `CodexSilentError` on a timeout or too many
    * open requests, and `CodexEndedError` after `end`.
    */
-  request(method: string, params: Fields, timeoutMs: number): Promise<unknown> {
+  request(
+    method: string,
+    params: Fields,
+    timeoutMs: number,
+    onResult?: (result: unknown) => void,
+  ): Promise<unknown> {
     if (this.#ended) return Promise.reject(new CodexEndedError("Codex has ended"));
     if (this.#pending.size >= maxPendingRequests) {
       return Promise.reject(new CodexSilentError("Codex leaves too many requests unanswered"));
     }
     const id = ++this.#lastId;
+    const line = JSON.stringify({ id, method, params });
+    if (Buffer.byteLength(line) >= maxCodexLine)
+      return Promise.reject(new CodexAnswerError("The message is too large for Codex"));
     return new Promise((resolve, reject) => {
       const timer = this.#options.clock.setTimeout(() => {
         this.#pending.delete(id);
         reject(new CodexSilentError(`Codex did not answer ${method} in time`));
       }, timeoutMs);
-      this.#pending.set(id, { resolve, reject, timer });
-      this.#send({ id, method, params });
+      this.#pending.set(id, { method, resolve, reject, timer, onResult });
+      this.#send(line);
     });
   }
 
   notify(method: string): void {
-    if (!this.#ended) this.#send({ method });
+    if (!this.#ended) this.#send(JSON.stringify({ method }));
+  }
+
+  interrupted(): void {
+    for (const [id, pending] of this.#pending) {
+      if (pending.method !== "turn/steer" && pending.method !== "turn/interrupt") continue;
+      this.#pending.delete(id);
+      this.#options.clock.clearTimeout(pending.timer);
+      pending.reject(new CodexEndedError("The turn was interrupted"));
+    }
   }
 
   end(): void {
@@ -104,8 +130,7 @@ export class CodexRpc {
     this.#pending.clear();
   }
 
-  #send(message: Fields): void {
-    const line = JSON.stringify(message);
+  #send(line: string): void {
     this.#options.rawLog(`sent: ${line}`);
     this.#options.write(`${line}\n`);
   }
@@ -139,8 +164,21 @@ export class CodexRpc {
     }
     this.#pending.delete(id as number);
     this.#options.clock.clearTimeout(pending.timer);
-    if ("error" in message) pending.reject(new CodexAnswerError(errorText(message.error)));
-    else pending.resolve(message.result);
+    if ("error" in message) {
+      const error = message.error;
+      const code = isFields(error) && typeof error.code === "number" ? error.code : undefined;
+      if (
+        "result" in message ||
+        !isFields(error) ||
+        !Number.isSafeInteger(code) ||
+        typeof error.message !== "string"
+      ) {
+        pending.reject(new Error(errorText(error)));
+      } else pending.reject(new CodexAnswerError(errorText(error), code));
+      return;
+    }
+    pending.onResult?.(message.result);
+    pending.resolve(message.result);
   }
 
   #refuse(id: unknown): void {
@@ -151,16 +189,18 @@ export class CodexRpc {
       return this.#options.drop("a request from Codex, which does not read its answers");
     }
     this.#options.drop("a request from Codex, which was refused");
-    this.#send({
-      id,
-      error: { code: methodNotFound, message: "Whaleshark does not handle this request" },
-    });
+    this.#send(
+      JSON.stringify({
+        id,
+        error: { code: methodNotFound, message: "Whaleshark does not handle this request" },
+      }),
+    );
   }
 }
 
 function errorText(error: unknown): string {
   const message = isFields(error) ? error.message : undefined;
   return typeof message === "string" && /\S/u.test(message)
-    ? cutString(message, maxErrorLength)
+    ? structuredClone(cutString(message, maxErrorLength).replace(/\p{Cc}/gu, " "))
     : unknownErrorText;
 }
