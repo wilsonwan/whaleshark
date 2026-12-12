@@ -8,6 +8,7 @@ export * from "./directory.ts";
 export * from "./examples.ts";
 export * from "./files.ts";
 export * from "./folders.ts";
+export * from "./forge.ts";
 export * from "./frame.ts";
 export * from "./git.ts";
 export * from "./mcp.ts";

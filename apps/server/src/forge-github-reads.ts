@@ -1,0 +1,283 @@
+import {
+  errorCode,
+  type ForgeIssueFilter,
+  type ForgePullRequestFilter,
+  type ForgeThread,
+  type Result,
+} from "@whaleshark/protocol";
+import type { ForgeRepository, ForgeRequest, PullRequest, Checks, ForgePage } from "./forge.ts";
+import { fillBodies } from "./forge-bodies.ts";
+import { record } from "./forge-github-fields.ts";
+import {
+  body,
+  comment,
+  conversation,
+  count,
+  invalid,
+  issueDetail,
+  issueSummary,
+  label,
+  milestone,
+  missing,
+  next,
+  nodes,
+  person,
+  pullDetail,
+  pullSummary,
+  sameRepository,
+  thread,
+} from "./forge-github-map.ts";
+import { queries, searchText } from "./forge-github-queries.ts";
+import type { GhRunner } from "./forge-run.ts";
+import { MethodError } from "./method-error.ts";
+
+type Node = Record<string, unknown>;
+type Operation = Parameters<GhRunner["api"]>[1];
+
+function location({ owner, name }: ForgeRepository) {
+  return { owner, name };
+}
+
+function item(data: Node, number: number, kind: "Issue" | "PullRequest") {
+  const repo = record(data.repository ?? missing());
+  const value = record(repo.issueOrPullRequest ?? missing());
+  if (value.__typename !== kind) {
+    if (value.__typename !== "Issue" && value.__typename !== "PullRequest") invalid();
+    const other = kind === "Issue" ? "a pull request" : "an issue";
+    throw new MethodError(errorCode.notFound, `#${number} is ${other}.`);
+  }
+  if (value.number !== number) invalid();
+  const write =
+    repo.viewerPermission === "WRITE" ||
+    repo.viewerPermission === "MAINTAIN" ||
+    repo.viewerPermission === "ADMIN";
+  return { repo, value, write };
+}
+
+export abstract class GitHubReads {
+  protected readonly runner: GhRunner;
+  constructor(runner: GhRunner) {
+    this.runner = runner;
+  }
+
+  protected abstract fullChecks(
+    repository: ForgeRepository,
+    request: ForgeRequest,
+    pull: Omit<PullRequest, "checks">,
+  ): Promise<Checks>;
+
+  #query<T>(
+    request: ForgeRequest,
+    operation: Operation,
+    query: string,
+    variables: object,
+    parse: (data: Node) => T,
+  ) {
+    return this.runner.api(
+      request,
+      operation,
+      "graphql",
+      (json) => parse(record(record(json).data)),
+      { query, variables },
+    );
+  }
+
+  listIssues(
+    repository: ForgeRepository,
+    filter: ForgeIssueFilter,
+    cursor: string | null,
+    limit: number,
+    request: ForgeRequest,
+  ) {
+    return this.#search(repository, filter, cursor, limit, request, "issue", issueSummary);
+  }
+
+  listPullRequests(
+    repository: ForgeRepository,
+    filter: ForgePullRequestFilter,
+    cursor: string | null,
+    limit: number,
+    request: ForgeRequest,
+  ) {
+    return this.#search(repository, filter, cursor, limit, request, "pr", pullSummary);
+  }
+
+  #search<T>(
+    repository: ForgeRepository,
+    filter: ForgePullRequestFilter,
+    after: string | null,
+    limit: number,
+    request: ForgeRequest,
+    kind: "issue" | "pr",
+    map: (data: Node) => T,
+  ): Promise<ForgePage<T>> {
+    const query = searchText(repository, kind, filter);
+    return this.#query(
+      request,
+      kind === "issue" ? "listIssues" : "listPullRequests",
+      queries.search(kind === "issue"),
+      { query, limit, after },
+      (data) => {
+        const search = record(data.search);
+        const results: unknown = search.nodes;
+        if (!Array.isArray(results) || results.length > limit) invalid();
+        const items: T[] = [];
+        for (const result of results) {
+          try {
+            const node = record(result);
+            if (sameRepository(repository, node.repository)) items.push(map(node));
+          } catch (error) {
+            if (!(error instanceof MethodError)) throw error;
+          }
+        }
+        return {
+          items,
+          total: count(search.issueCount),
+          next: next(search),
+          unreadable: results.length - items.length,
+        };
+      },
+    );
+  }
+
+  #loadBodies(request: ForgeRequest, operation: Operation) {
+    return (ids: string[]) =>
+      this.#query(request, operation, queries.bodies, { ids }, (data) => {
+        const values = nodes(data, ids.length);
+        if (values.length !== ids.length) invalid();
+        return values.map((value, index) => {
+          if (value.id !== ids[index]) invalid();
+          return body(value.body);
+        });
+      });
+  }
+
+  async readIssue(repository: ForgeRepository, number: number, request: ForgeRequest) {
+    const issue = await this.#query(
+      request,
+      "readIssue",
+      queries.issue,
+      { ...location(repository), number },
+      (data) => {
+        const { value, write } = item(data, number, "Issue");
+        return issueDetail(value, write);
+      },
+    );
+    await fillBodies(issue, this.#loadBodies(request, "readIssue"));
+    return issue;
+  }
+
+  async readPullRequestFull(repository: ForgeRepository, number: number, request: ForgeRequest) {
+    const variables = { ...location(repository), number };
+    const detail = await this.#query(
+      request,
+      "readPullRequestFull",
+      queries.pull,
+      variables,
+      (data) => {
+        const { repo, value, write } = item(data, number, "PullRequest");
+        return pullDetail(value, repo, write);
+      },
+    );
+    const checks = await this.fullChecks(repository, request, detail);
+    const unresolved: ForgeThread[] = [];
+    const resolved: ForgeThread[] = [];
+    let after: string | null = null;
+    do {
+      const page: string | null = await this.#query(
+        request,
+        "readPullRequestFull",
+        queries.threads,
+        { ...variables, after },
+        (data) => {
+          const connection = record(record(data.repository).pullRequest).reviewThreads;
+          for (const value of nodes(connection, 100)) {
+            const group = value.isResolved === true ? resolved : unresolved;
+            if (unresolved.length + resolved.length >= 100) {
+              detail.threadsMore = true;
+              if (group === resolved || unresolved.length >= 100) continue;
+              resolved.pop();
+            }
+            group.push(thread(value));
+          }
+          return next(connection);
+        },
+      );
+      if (page && unresolved.length === 100) detail.threadsMore = true;
+      after = page;
+    } while (after && unresolved.length < 100);
+    const pull = { ...detail, checks, threads: [...unresolved, ...resolved] };
+    await fillBodies(pull, this.#loadBodies(request, "readPullRequestFull"));
+    return pull;
+  }
+
+  async listComments(
+    repository: ForgeRepository,
+    number: number,
+    after: string | null,
+    request: ForgeRequest,
+  ) {
+    const page = await this.#query(
+      request,
+      "listComments",
+      queries.comments,
+      { ...location(repository), number, after },
+      (data) => {
+        const repo = record(data.repository ?? missing());
+        return conversation(record(repo.issueOrPullRequest ?? missing()).comments);
+      },
+    );
+    await fillBodies(page, this.#loadBodies(request, "listComments"));
+    return page;
+  }
+
+  readComment(repository: ForgeRepository, id: string, request: ForgeRequest) {
+    return this.#query(request, "readComment", queries.comment, { id }, (data) => {
+      const value = record(data.node ?? missing());
+      if (value.id !== id || !value.repository || !sameRepository(repository, value.repository))
+        missing();
+      return { ...comment(value), ...body(value.body) };
+    });
+  }
+
+  async listChoices(repository: ForgeRepository, request: ForgeRequest) {
+    const result: Result<"forge.choices"> = {
+      labels: { items: [], more: false },
+      milestones: { items: [], more: false },
+      assignable: { items: [], more: false },
+    };
+    let labels: string | null = null;
+    let people: string | null = null;
+    for (let i = 0; i < 5; i++) {
+      const first = i === 0;
+      const getLabels = first || !!labels;
+      const getPeople = first || !!people;
+      if (!getLabels && !getPeople) break;
+      await this.#query(
+        request,
+        "listChoices",
+        queries.choices,
+        { ...location(repository), labels, people, getLabels, getPeople, first },
+        (data) => {
+          const repo = record(data.repository ?? missing());
+          if (first)
+            for (const group of [repo.open, repo.closed]) {
+              result.milestones.items.push(...nodes(group, 100).map(milestone));
+              if (next(group)) result.milestones.more = true;
+            }
+          if (getLabels) {
+            result.labels.items.push(...nodes(repo.labels, 100).map(label));
+            labels = next(repo.labels);
+          }
+          if (getPeople) {
+            result.assignable.items.push(...nodes(repo.assignableUsers, 100).map(person));
+            people = next(repo.assignableUsers);
+          }
+        },
+      );
+    }
+    result.labels.more = !!labels;
+    result.assignable.more = !!people;
+    return result;
+  }
+}
