@@ -1,0 +1,582 @@
+package io.github.wilsonwan.whaleshark.sessions
+
+import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.connection.NotConnectedException
+import io.github.wilsonwan.whaleshark.protocol.AppInfo
+import io.github.wilsonwan.whaleshark.protocol.ClientConnection
+import io.github.wilsonwan.whaleshark.protocol.ConnectionState
+import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
+import io.github.wilsonwan.whaleshark.protocol.EntityKey
+import io.github.wilsonwan.whaleshark.protocol.Event
+import io.github.wilsonwan.whaleshark.protocol.Hello
+import io.github.wilsonwan.whaleshark.protocol.PREAMBLE
+import io.github.wilsonwan.whaleshark.protocol.ParsedMessage
+import io.github.wilsonwan.whaleshark.protocol.PermissionMode
+import io.github.wilsonwan.whaleshark.protocol.Reply
+import io.github.wilsonwan.whaleshark.protocol.ReplyError
+import io.github.wilsonwan.whaleshark.protocol.Request
+import io.github.wilsonwan.whaleshark.protocol.encodeMessage
+import io.github.wilsonwan.whaleshark.protocol.parseMessage
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+
+private fun JsonObject.string(key: String) = getValue(key).jsonPrimitive.content
+
+private fun JsonObject.number(key: String) = getValue(key).jsonPrimitive.long
+
+private fun JsonObject.updated(block: JsonObjectBuilder.() -> Unit) = buildJsonObject {
+    this@updated.forEach { (key, value) -> put(key, value) }
+    block()
+}
+
+enum class Turn {
+    REPLY,
+    TOOL,
+    APPROVAL,
+    QUESTION,
+    TRUST,
+    FAILURE,
+}
+
+/**
+ * Run scripts and calls on the same single-threaded scope. Call [connect] before the first turn.
+ */
+class FakeMachine(
+    private val scope: CoroutineScope,
+    entities: List<JsonObject> = listOf(project(), session("s")),
+    timelines: Map<String, List<JsonObject>> = emptyMap(),
+    private val agents: JsonObject = defaultAgents(),
+) : MachineLink {
+    companion object {
+        fun project() = buildJsonObject {
+            put("id", "p")
+            put("seq", 1)
+            put("kind", "project")
+            putJsonObject("data") {
+                put("name", "Demo")
+                put("path", "/demo")
+                put("trust", "ask")
+            }
+        }
+
+        fun session(
+            id: String,
+            project: String = "p",
+            agent: String = "fake",
+            mode: String = "ask",
+        ) = buildJsonObject {
+            put("id", id)
+            put("seq", 2)
+            put("kind", "session")
+            putJsonObject("data") {
+                put("project", project)
+                put("agent", agent)
+                put("title", "")
+                put("mode", mode)
+                put("created", 1)
+                put("lastActivity", 1)
+                put("state", "idle")
+                put("request", JsonNull)
+            }
+        }
+
+        private fun defaultAgents() = buildJsonObject {
+            putJsonArray("agents") {
+                addJsonObject {
+                    put("id", "fake")
+                    put("name", "Fake agent")
+                    put("state", "ready")
+                    put("version", JsonNull)
+                    put("message", JsonNull)
+                    putJsonArray("permissionModes") {
+                        for (mode in PermissionMode.entries) addJsonObject {
+                            put("mode", mode.wire)
+                            put("enforcedBy", "agent")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private val mutableState = MutableStateFlow<MachineState>(MachineState.Idle)
+    override val state = mutableState.asStateFlow()
+    private val changes = MutableSharedFlow<Event>()
+    override val events = changes.asSharedFlow()
+    override val directory = DirectoryStore(scope)
+    private val entries =
+        entities.associateByTo(linkedMapOf()) { EntityKey(it.string("kind"), it.string("id")) }
+    private val history =
+        timelines.mapValuesTo(mutableMapOf()) { (_, items) ->
+            items.associateByTo(linkedMapOf()) { it.string("id") }
+        }
+    private var directorySeq = entities.maxOfOrNull { it.number("seq") } ?: 0L
+    private var generation = 1
+    val epoch
+        get() = "epoch-$generation"
+
+    private var peer: ClientConnection? = null
+    private val subscriptions = mutableSetOf<String>()
+    private val failures = mutableMapOf<String, ReplyError>()
+    private val holds = mutableMapOf<String, ArrayDeque<CompletableDeferred<Unit>>>()
+    private val scripts = ArrayDeque<Turn>()
+    val calls = mutableListOf<Request>()
+
+    fun script(vararg turns: Turn) {
+        scripts.addAll(turns)
+    }
+
+    fun failNext(method: String, code: String, message: String) {
+        failures[method] = ReplyError(code, message)
+    }
+
+    fun hold(method: String) =
+        CompletableDeferred<Unit>().also { holds.getOrPut(method) { ArrayDeque() }.add(it) }
+
+    suspend fun connect() {
+        check(peer == null)
+        lateinit var client: ClientConnection
+        client =
+            ClientConnection(
+                { bytes ->
+                    if (!bytes.contentEquals(PREAMBLE)) {
+                        val message =
+                            (parseMessage(bytes.copyOfRange(5, bytes.size)) as ParsedMessage.Known)
+                                .message
+                        if (message is Request) {
+                            calls.add(message)
+                            val gate = holds[message.method]?.removeFirstOrNull()
+                            val error = failures.remove(message.method)
+                            scope.launch {
+                                if (peer !== client) return@launch
+                                val reply =
+                                    if (error != null) Reply.Failure(message.id, error)
+                                    else respond(message)
+                                if (gate == null) client.receive(encodeMessage(reply))
+                                else
+                                    scope.launch {
+                                        gate.await()
+                                        client.receive(encodeMessage(reply))
+                                    }
+                            }
+                        }
+                    }
+                },
+                "1",
+            )
+        peer = client
+        directory.follow(client)
+        client.open()
+        val app = AppInfo("Fake", "$generation")
+        client.receive(PREAMBLE + encodeMessage(Hello(1, emptyList(), app)))
+        directory.subscribe()
+        mutableState.value = MachineState.Connected(app, emptyList(), emptyList())
+    }
+
+    fun drop() {
+        mutableState.value = MachineState.Idle
+        peer?.streamClosed()
+        peer = null
+        subscriptions.clear()
+    }
+
+    suspend fun restart() {
+        drop()
+        generation++
+        entries
+            .filterKeys { it.kind == "session" }
+            .values
+            .toList()
+            .forEach {
+                if (
+                    it.getValue("data").jsonObject.string("state") in listOf("working", "needs-you")
+                )
+                    end(it.string("id"), "interrupted")
+            }
+        connect()
+    }
+
+    override suspend fun call(method: String, params: JsonObject) =
+        (peer ?: throw NotConnectedException()).call(method, params)
+
+    suspend fun emit(event: Event) {
+        val client = peer ?: return
+        client.receive(encodeMessage(event))
+        if (client.state.value is ConnectionState.Open) changes.emit(event)
+    }
+
+    private fun items(session: String) = history.getOrPut(session) { linkedMapOf() }
+
+    private fun seq(session: String) = items(session).values.maxOfOrNull { it.number("rev") } ?: 0L
+
+    private fun data(session: String) =
+        entries.getValue(EntityKey("session", session)).getValue("data").jsonObject
+
+    private fun page(items: List<JsonObject>): JsonObject {
+        var bytes = 0
+        val rows =
+            items
+                .takeLast(50)
+                .asReversed()
+                .takeWhile {
+                    bytes += it.toString().encodeToByteArray().size
+                    bytes <= 8 * 1024 * 1024
+                }
+                .asReversed()
+        return buildJsonObject {
+            put("items", JsonArray(rows))
+            put("older", items.size > rows.size)
+        }
+    }
+
+    private fun subscription(session: String, cursor: JsonObject?): JsonObject {
+        subscriptions.add(session)
+        val seq = seq(session)
+        val all = items(session).values.sortedBy { it.number("seq") }
+        val after = cursor?.number("seq") ?: 0
+        val delta = all.filter { it.number("rev") > after }.sortedBy { it.number("rev") }
+        val reset =
+            cursor?.string("epoch") != epoch ||
+                after > seq ||
+                delta.size > 500 ||
+                delta.sumOf { it.toString().encodeToByteArray().size.toLong() } > 8 * 1024 * 1024
+        val result =
+            if (reset) page(all)
+            else
+                buildJsonObject {
+                    put("items", JsonArray(delta))
+                    put("older", false)
+                }
+        return result.updated {
+            put("epoch", epoch)
+            put("seq", seq)
+            put("reset", reset)
+        }
+    }
+
+    private suspend fun respond(call: Request): Reply {
+        val params = call.params.jsonObject
+        val id = params["session"]?.jsonPrimitive?.content
+        fun refused(code: String) =
+            Reply.Failure(call.id, ReplyError(code, "Fake machine refused the call."))
+        fun ok(result: JsonObject = JsonObject(emptyMap())) = Reply.Success(call.id, result)
+        when (call.method) {
+            "ping" -> return ok()
+            "directory.subscribe" ->
+                return ok(
+                    buildJsonObject {
+                        put("epoch", epoch)
+                        put("seq", directorySeq)
+                        put("reset", true)
+                        put("entities", JsonArray(entries.values.toList()))
+                    }
+                )
+            "agents.list" -> return ok(agents)
+            "sessions.start" -> {
+                val project = params.string("project")
+                if (EntityKey("project", project) !in entries) return refused("not_found")
+                val new =
+                    session(
+                        "s-${directorySeq+1}",
+                        project,
+                        params.string("agent"),
+                        params["mode"]?.jsonPrimitive?.content ?: "ask",
+                    )
+                change(new)
+                return ok(buildJsonObject { put("session", JsonObject(new - "seq" - "kind")) })
+            }
+            "timeline.unsubscribe" -> {
+                subscriptions.remove(id)
+                return ok()
+            }
+        }
+        if (id == null || EntityKey("session", id) !in entries) return refused("not_found")
+        when (call.method) {
+            "timeline.fetch" -> {
+                val before = params["before"]?.jsonPrimitive?.long
+                return ok(
+                    page(
+                        items(id)
+                            .values
+                            .filter { before == null || it.number("seq") < before }
+                            .sortedBy { it.number("seq") }
+                    )
+                )
+            }
+            "timeline.subscribe" -> return ok(subscription(id, params["cursor"]?.jsonObject))
+            "sessions.setMode" -> update(id) { put("mode", params.string("mode")) }
+            "sessions.stop" ->
+                if (data(id).string("state") in listOf("working", "needs-you")) end(id, "stopped")
+            "sessions.send" -> {
+                if (data(id).string("state") in listOf("working", "needs-you"))
+                    return refused("session_busy")
+                append(id, "user") { put("text", params.string("text")) }
+                state(id, "working")
+                scripts.removeFirstOrNull()?.let { play(id, it) }
+            }
+            "sessions.answer" -> {
+                val row =
+                    items(id).values.find { it["request"] == params["request"] }
+                        ?: return refused("not_found")
+                if (row.string("outcome") != "open") return refused("request_closed")
+                answer(id, row, params.getValue("answer").jsonObject)
+            }
+            else -> return refused("unknown_method")
+        }
+        return ok()
+    }
+
+    suspend fun change(entity: JsonObject) {
+        val previous = directorySeq++
+        val next = entity.updated { put("seq", directorySeq) }
+        entries[EntityKey(entity.string("kind"), entity.string("id"))] = next
+        emit(
+            Event(
+                "directory.changed",
+                buildJsonObject {
+                    put("epoch", epoch)
+                    put("previous", previous)
+                    put("seq", directorySeq)
+                    put("entities", JsonArray(listOf(next)))
+                },
+            )
+        )
+    }
+
+    private suspend fun update(id: String, block: JsonObjectBuilder.() -> Unit) {
+        change(
+            entries.getValue(EntityKey("session", id)).updated {
+                put("data", data(id).updated(block))
+            }
+        )
+    }
+
+    private suspend fun state(id: String, state: String, request: JsonElement = JsonNull) =
+        update(id) {
+            put("state", state)
+            put("request", request)
+            put("lastActivity", directorySeq + 1)
+        }
+
+    suspend fun publish(id: String, vararg rows: JsonObject) {
+        val previous = seq(id)
+        for (row in rows) items(id)[row.string("id")] = row
+        if (id in subscriptions)
+            emit(
+                Event(
+                    "timeline.changed",
+                    buildJsonObject {
+                        put("session", id)
+                        put("epoch", epoch)
+                        put("previous", previous)
+                        put("seq", seq(id))
+                        put("items", JsonArray(rows.toList()))
+                    },
+                )
+            )
+    }
+
+    private suspend fun append(
+        id: String,
+        kind: String,
+        block: JsonObjectBuilder.() -> Unit,
+    ): JsonObject {
+        val seq = seq(id) + 1
+        val row = buildJsonObject {
+            put("id", "item-$seq")
+            put("time", seq)
+            put("seq", seq)
+            put("rev", seq)
+            put("kind", kind)
+            block()
+        }
+        publish(id, row)
+        return row
+    }
+
+    private suspend fun revise(id: String, row: JsonObject, block: JsonObjectBuilder.() -> Unit) {
+        publish(
+            id,
+            row.updated {
+                put("rev", seq(id) + 1)
+                block()
+            },
+        )
+    }
+
+    suspend fun play(id: String, turn: Turn) {
+        when (turn) {
+            Turn.REPLY -> {
+                val row =
+                    append(id, "agent") {
+                        put("author", "Fake agent")
+                        put("model", JsonNull)
+                        put("text", "Hello")
+                        put("streaming", true)
+                    }
+                revise(id, row) {
+                    put("text", "Hello world")
+                    put("streaming", false)
+                }
+                state(id, "done")
+            }
+            Turn.TOOL -> {
+                val row =
+                    append(id, "tool") {
+                        put("status", "running")
+                        put("duration", JsonNull)
+                        putJsonObject("tool") {
+                            put("kind", "read")
+                            put("path", "README.md")
+                            put("lines", JsonNull)
+                        }
+                    }
+                revise(id, row) {
+                    put("status", "done")
+                    put("duration", 12)
+                }
+                state(id, "done")
+            }
+            Turn.FAILURE -> end(id, "failed")
+            else -> ask(id, turn.name.lowercase())
+        }
+    }
+
+    private suspend fun ask(id: String, kind: String) {
+        val request = "r-${seq(id)+1}"
+        append(id, "request") {
+            put("request", request)
+            put("outcome", "open")
+            putJsonObject("details") {
+                put("kind", kind)
+                when (kind) {
+                    "approval" -> {
+                        put("title", "Run tests")
+                        put("reason", JsonNull)
+                        putJsonObject("subject") {
+                            put("kind", "command")
+                            put("command", "pnpm test")
+                        }
+                        putJsonArray("choices") {
+                            for (label in listOf("Allow", "Deny")) addJsonObject {
+                                put("id", label.lowercase())
+                                put("label", label)
+                                put("allows", label == "Allow")
+                            }
+                        }
+                    }
+                    "question" ->
+                        putJsonArray("questions") {
+                            addJsonObject {
+                                put("text", "Which file?")
+                                put("header", JsonNull)
+                                put("multiple", false)
+                                put("written", true)
+                                putJsonArray("options") {}
+                            }
+                        }
+                    "trust" -> {
+                        put("folder", "/demo")
+                        put("why", JsonNull)
+                    }
+                }
+            }
+        }
+        refreshRequests(id)
+    }
+
+    private fun openRequests(id: String) =
+        items(id).values.filter {
+            it["outcome"] == JsonPrimitive("open") && it.string("kind") == "request"
+        }
+
+    private suspend fun refreshRequests(id: String) {
+        val first = openRequests(id).minByOrNull { it.number("seq") }
+        if (first == null) state(id, "working")
+        else
+            state(
+                id,
+                "needs-you",
+                buildJsonObject {
+                    put("id", first.string("request"))
+                    put("kind", first.getValue("details").jsonObject.string("kind"))
+                    put("seq", first.number("seq"))
+                    put("at", first.number("time"))
+                },
+            )
+    }
+
+    private suspend fun answer(id: String, row: JsonObject, answer: JsonObject) {
+        val dismissed = answer["answers"] == JsonNull
+        revise(id, row) {
+            put("outcome", if (dismissed) "dismissed" else "answered")
+            when (answer.string("kind")) {
+                "approval" -> {
+                    val choice =
+                        row.getValue("details").jsonObject.getValue("choices").jsonArray.single {
+                            it.jsonObject["id"] == answer["choice"]
+                        }
+                    put("choice", JsonObject(choice.jsonObject - "id"))
+                }
+                "question" -> if (!dismissed) put("answers", answer.getValue("answers"))
+                "trust" -> put("trusted", answer.getValue("trusted"))
+            }
+        }
+        if (answer.string("kind") == "trust") {
+            val project = entries.getValue(EntityKey("project", data(id).string("project")))
+            val trust =
+                if (answer.getValue("trusted").jsonPrimitive.boolean) "trusted" else "untrusted"
+            val related =
+                entries.keys.filter {
+                    it.kind == "session" && data(it.id)["project"] == data(id)["project"]
+                }
+            for (session in related) {
+                val pending =
+                    openRequests(session.id).filter {
+                        it.getValue("details").jsonObject.string("kind") == "trust"
+                    }
+                for (other in pending) revise(session.id, other) {
+                    put("outcome", "answered")
+                    put("trusted", answer.getValue("trusted"))
+                }
+                if (pending.isNotEmpty() && session.id != id) refreshRequests(session.id)
+            }
+            change(
+                project.updated {
+                    put("data", project.getValue("data").jsonObject.updated { put("trust", trust) })
+                }
+            )
+        }
+        refreshRequests(id)
+    }
+
+    private suspend fun end(id: String, outcome: String) {
+        openRequests(id).forEach { row -> revise(id, row) { put("outcome", "cancelled") } }
+        append(id, "turn-end") {
+            put("outcome", outcome)
+            if (outcome == "failed") put("error", "The scripted turn failed.")
+        }
+        state(id, if (outcome == "failed") "error" else "stopped")
+    }
+}

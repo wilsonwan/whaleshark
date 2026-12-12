@@ -1,0 +1,84 @@
+package io.github.wilsonwan.whaleshark.sessions
+
+import io.github.wilsonwan.whaleshark.connection.ConnectionEndedException
+import io.github.wilsonwan.whaleshark.connection.MachineConnection
+import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.connection.NotConnectedException
+import io.github.wilsonwan.whaleshark.connection.cutMessage
+import io.github.wilsonwan.whaleshark.connection.serverText
+import io.github.wilsonwan.whaleshark.protocol.CallException
+import io.github.wilsonwan.whaleshark.protocol.CallFailure
+import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
+import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
+import io.github.wilsonwan.whaleshark.protocol.Event
+import io.github.wilsonwan.whaleshark.protocol.SessionCall
+import io.github.wilsonwan.whaleshark.protocol.SessionMethods
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.json.JsonObject
+
+interface MachineLink {
+    val state: StateFlow<MachineState>
+    val directory: DirectoryStore
+    val events: Flow<Event>
+
+    suspend fun call(method: String, params: JsonObject): JsonObject
+}
+
+class ConnectionLink(private val machine: MachineConnection) : MachineLink {
+    override val state = machine.state
+    override val directory = machine.directory
+    override val events = machine.events
+
+    override suspend fun call(method: String, params: JsonObject) = machine.call(method, params)
+}
+
+sealed interface SessionResult<out T> {
+    data class Success<T>(val value: T) : SessionResult<T>
+
+    data class Failure(
+        val message: String,
+        val code: String? = null,
+        val replyLost: Boolean = false,
+    ) : SessionResult<Nothing>
+}
+
+internal class SessionClient(val link: MachineLink, private val machine: String) {
+    val online
+        get() = link.state.value as? MachineState.Connected
+
+    fun disconnected() = SessionResult.Failure(cutMessage("Not connected to $machine."))
+
+    private fun lost() =
+        SessionResult.Failure(cutMessage("Lost the connection to $machine."), replyLost = true)
+
+    suspend fun <T> call(call: SessionCall<T>): SessionResult<T> {
+        if (online == null) return disconnected()
+        return try {
+            val result = link.call(call.method.name, call.params)
+            SessionResult.Success(call.method.result(result))
+        } catch (_: NotConnectedException) {
+            disconnected()
+        } catch (_: ConnectionEndedException) {
+            lost()
+        } catch (e: CallException) {
+            when (val failure = e.failure) {
+                is CallFailure.Ended -> lost()
+                CallFailure.TooManyWaiting ->
+                    SessionResult.Failure("Too many calls are waiting. Try again.")
+                is CallFailure.Server -> {
+                    val error = failure.error
+                    val message =
+                        when {
+                            call.method != SessionMethods.answer ->
+                                cutMessage(serverText(error.message)).replace('\n', ' ')
+                            error.code == ErrorCodes.REQUEST_CLOSED ->
+                                "This request was already answered or has ended."
+                            else -> "The answer could not be sent."
+                        }
+                    SessionResult.Failure(message, error.code)
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,214 @@
+package io.github.wilsonwan.whaleshark.sessions
+
+import io.github.wilsonwan.whaleshark.connection.ConnectionEndedException
+import io.github.wilsonwan.whaleshark.connection.NotConnectedException
+import io.github.wilsonwan.whaleshark.protocol.AgentState
+import io.github.wilsonwan.whaleshark.protocol.Answer
+import io.github.wilsonwan.whaleshark.protocol.CallException
+import io.github.wilsonwan.whaleshark.protocol.CallFailure
+import io.github.wilsonwan.whaleshark.protocol.ConnectionEnd
+import io.github.wilsonwan.whaleshark.protocol.PermissionMode
+import io.github.wilsonwan.whaleshark.protocol.Question
+import io.github.wilsonwan.whaleshark.protocol.QuestionAnswer
+import io.github.wilsonwan.whaleshark.protocol.QuestionOption
+import io.github.wilsonwan.whaleshark.protocol.RequestDetails
+import io.github.wilsonwan.whaleshark.protocol.SessionState
+import io.github.wilsonwan.whaleshark.protocol.matches
+import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SessionActionsTest {
+    @Test
+    fun startSendsOnlyAfterCreationAndActionsLeaveChangesToTheServer() = runTest {
+        val machine = fake()
+        val actions = SessionActions(machine, "Demo", backgroundScope)
+        val agent = actions.agents().success().single()
+        assertEquals("fake", agent.id)
+        assertEquals(AgentState.READY, agent.state)
+        assertTrue(machine.calls("agents.list").single().isEmpty())
+        val started =
+            actions.start("p", agent.id, "hello", PermissionMode.AUTO) as StartResult.Started
+        assertNull(started.sendFailure)
+        val id = started.id
+        assertEquals(
+            listOf("sessions.start", "sessions.send"),
+            machine.calls.takeLast(2).map { it.method },
+        )
+        assertEquals(
+            buildJsonObject {
+                put("project", "p")
+                put("agent", "fake")
+                put("mode", "auto")
+            },
+            machine.calls("sessions.start").single(),
+        )
+        assertEquals(
+            buildJsonObject {
+                put("session", id)
+                put("text", "hello")
+            },
+            machine.calls("sessions.send").single(),
+        )
+        assertEquals(SessionState.WORKING, machine.session(id).state)
+        assertEquals("session_busy", (actions.send(id, "again") as Failure).code)
+        actions.stop(id).success()
+        assertEquals(
+            buildJsonObject { put("session", id) },
+            machine.calls("sessions.stop").single(),
+        )
+        assertEquals(SessionState.STOPPED, machine.session(id).state)
+        actions.setMode(id, PermissionMode.ACCEPT_EDITS).success()
+        assertEquals(
+            buildJsonObject {
+                put("session", id)
+                put("mode", "accept-edits")
+            },
+            machine.calls("sessions.setMode").single(),
+        )
+        assertEquals("accept-edits", machine.session(id).mode)
+    }
+
+    @Test
+    fun startRefusedLostOrCreatedWithFailedSend() = runTest {
+        val machine = fake()
+        val actions = SessionActions(machine, "Demo", backgroundScope)
+        suspend fun start() = actions.start("p", "fake", "hi")
+        machine.failNext("sessions.start", "future", "a".repeat(400))
+        val refusal = start() as StartResult.Refused
+        assertEquals(Failure("a".repeat(300), "future"), refusal.failure)
+        assertTrue(machine.calls("sessions.send").isEmpty())
+        machine.failNext("sessions.send", "internal", "Error")
+        val started = start() as StartResult.Started
+        assertEquals(Failure("Error", "internal"), started.sendFailure)
+        assertEquals(started.id, machine.calls("sessions.send").single().string("session"))
+        val gate = machine.hold("sessions.start")
+        val lost = async { start() }
+        settle()
+        assertEquals(StartResult.Refused(Failure("A session is already starting.")), start())
+        machine.drop()
+        assertTrue(lost.await() is StartResult.Uncertain)
+        assertEquals(Failure("Not connected to Demo."), actions.send("s", "hi"))
+        assertTrue(start() is StartResult.Refused)
+        gate.complete(Unit)
+        machine.connect()
+        settle()
+        assertEquals(3, machine.calls("sessions.start").size)
+        assertEquals(1, machine.calls("sessions.send").size)
+    }
+
+    @Test
+    fun invalidTextNeverCallsEitherMethod() = runTest {
+        val machine = fake()
+        val actions = SessionActions(machine, "Demo", backgroundScope)
+        for (text in listOf("", " \t\n", "\uFEFF\u00A0", "😀".repeat(100001))) {
+            assertTrue(actions.send("s", text) is Failure)
+            assertTrue(actions.start("p", "fake", text) is StartResult.Refused)
+        }
+        assertTrue(machine.calls("sessions.start").isEmpty())
+        assertTrue(machine.calls("sessions.send").isEmpty())
+        actions.send("s", "😀".repeat(100000)).success()
+    }
+
+    @Test
+    fun linkFailuresAreLocalAndDoNotUsePeerText() = runTest {
+        val machine = fake()
+        for (error in
+            listOf(
+                NotConnectedException(),
+                ConnectionEndedException("echo"),
+                CallException(CallFailure.TooManyWaiting),
+                CallException(CallFailure.Ended(ConnectionEnd.Closed)),
+            )) {
+            val link =
+                object : MachineLink by machine {
+                    override suspend fun call(method: String, params: JsonObject): JsonObject =
+                        throw error
+                }
+            val actions = SessionActions(link, "Demo", backgroundScope)
+            val result = actions.agents() as Failure
+            assertFalse(result.message.contains("echo"))
+            assertEquals(
+                error is ConnectionEndedException ||
+                    error is CallException && error.failure is CallFailure.Ended,
+                result.replyLost,
+            )
+        }
+    }
+
+    @Test
+    fun answersRequireDetailsAndAnExplicitChoiceAndNeverShowAnEcho() = runTest {
+        val machine = fake()
+        val actions = SessionActions(machine, "Demo", backgroundScope)
+        machine.play("s", Turn.APPROVAL)
+        val request = machine.summary()
+        val allow = Answer.Approval("allow")
+        assertTrue(actions.answer("s", request, allow) is Failure)
+        actions.requestDetails("s", request).success()
+        for (answer in listOf(Answer.Approval("later"), Answer.Dismiss, Answer.Trust(true))) {
+            assertTrue(actions.answer("s", request, answer) is Failure)
+        }
+        assertTrue(machine.calls("sessions.answer").isEmpty())
+        machine.failNext("sessions.answer", "request_closed", "allow")
+        assertEquals(
+            Failure("This request was already answered or has ended.", "request_closed"),
+            actions.answer("s", request, allow),
+        )
+        machine.failNext("sessions.answer", "future", "allow")
+        assertEquals(
+            Failure("The answer could not be sent.", "future"),
+            actions.answer("s", request, allow),
+        )
+        actions.answer("s", request, allow).success()
+        assertEquals(
+            buildJsonObject {
+                put("session", "s")
+                put("request", request.id)
+                putJsonObject("answer") {
+                    put("kind", "approval")
+                    put("choice", "allow")
+                }
+            },
+            machine.calls("sessions.answer").last(),
+        )
+        assertTrue(actions.answer("s", request, allow) is Failure)
+        assertEquals(3, machine.calls("sessions.answer").size)
+    }
+
+    @Test
+    fun questionLabelsAndWritingMustFitEveryQuestion() {
+        val q =
+            Question(
+                "Which?",
+                null,
+                listOf(QuestionOption("a", null), QuestionOption("b", null)),
+                false,
+                false,
+            )
+        val details = RequestDetails.Questions(listOf(q))
+        fun answer(vararg labels: String, written: String? = null) =
+            Answer.Questions(listOf(QuestionAnswer(labels.toList(), written)))
+        assertTrue(answer("a").matches(details))
+        assertTrue(Answer.Dismiss.matches(details))
+        assertFalse(Answer.Questions(emptyList()).matches(details))
+        assertFalse(Answer.Questions(answer("a").answers + answer("b").answers).matches(details))
+        for (invalid in
+            listOf(answer(), answer("c"), answer("a", "b"), answer("a", written = "x"))) {
+            assertFalse(invalid.matches(details))
+        }
+        val both = RequestDetails.Questions(listOf(q.copy(multiple = true, written = true)))
+        assertTrue(answer("a", "b", written = "😀".repeat(10000)).matches(both))
+        assertFalse(answer("a", "a").matches(both))
+        assertFalse(answer(written = "").matches(both))
+        assertFalse(answer(written = "x".repeat(10001)).matches(both))
+    }
+}

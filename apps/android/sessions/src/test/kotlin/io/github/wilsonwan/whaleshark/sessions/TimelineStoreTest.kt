@@ -1,0 +1,348 @@
+package io.github.wilsonwan.whaleshark.sessions
+
+import io.github.wilsonwan.whaleshark.protocol.Cursor
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+internal val TimelineStore.view
+    get() = snapshot.value
+internal val FakeMachine.subscribes
+    get() = calls("timeline.subscribe")
+internal val FakeMachine.unsubscribes
+    get() = calls("timeline.unsubscribe")
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class TimelineStoreTest {
+    @Test
+    fun changesBeforeLoadedHistoryDoNotSkipUnseenRowsAndFetchesCannotRace() = runTest {
+        val machine = fake(rows = (1..120).map { row(it) })
+        val store = SessionActions(machine, "Demo", backgroundScope).open("s")
+        settle()
+        assertTrue(store.view.current && store.view.older)
+        assertEquals(71L, store.view.items.first().seq)
+        machine.publish("s", row(3, 121))
+        settle()
+        assertEquals(3L, store.view.items.first().seq)
+        val page = machine.hold("timeline.fetch")
+        store.loadOlder()
+        store.loadOlder()
+        settle()
+        assertEquals(71L, machine.calls("timeline.fetch").single().number("before"))
+        machine.publish("s", row(25, 122))
+        page.complete(Unit)
+        settle()
+        assertEquals(122L, store.view.items.single { it.seq == 25L }.rev)
+        store.loadOlder()
+        settle()
+        assertEquals(21L, machine.calls("timeline.fetch").last().number("before"))
+        assertEquals((1L..120L).toList(), store.view.items.map { it.seq })
+        assertFalse(store.view.older)
+        assertEquals(Cursor(machine.epoch, 122), store.view.cursor)
+        machine.emit(change(122, 123, row(25, 99)))
+        settle()
+        assertEquals(122L, store.view.items.single { it.seq == 25L }.rev)
+    }
+
+    @Test
+    fun reconnectCatchesUpAndAnotherEpochResetsToOnlyTheNewestPage() = runTest {
+        val machine = fake(rows = (1..101).map { row(it) })
+        val store = SessionActions(machine, "Demo", backgroundScope).open("s")
+        settle()
+        store.loadOlder()
+        settle()
+        machine.drop()
+        settle()
+        assertFalse(store.view.current)
+        assertEquals(100, store.view.items.size)
+        machine.publish("s", row(20, 102), row(103))
+        machine.connect()
+        settle()
+        assertTrue(store.view.older && store.view.current)
+        assertEquals(101L, machine.subscribes.last().getValue("cursor").jsonObject.number("seq"))
+        assertEquals(102L, store.view.items.single { it.seq == 20L }.rev)
+        assertEquals(101, store.view.items.size)
+        val oldPage = machine.hold("timeline.fetch")
+        store.loadOlder()
+        settle()
+        machine.restart()
+        settle()
+        oldPage.complete(Unit)
+        settle()
+        assertEquals(Cursor("epoch-2", 103), store.view.cursor)
+        assertEquals(50, store.view.items.size)
+        assertTrue(store.view.current)
+    }
+
+    @Test
+    fun heldEventsAreDroppedAppliedOrCauseOneCatchUpWithoutBlockingPing() = runTest {
+        val machine = fake(rows = listOf(row(1)))
+        val gate = machine.hold("timeline.subscribe")
+        val store = SessionActions(machine, "Demo", backgroundScope).open("s")
+        settle()
+        machine.emit(change(0, 1, row(1, 99)))
+        machine.publish("s", row(2))
+        machine.emit(change(5, 6, row(6)))
+        machine.emit(change(9, 10, row(10)))
+        machine.call("ping", JsonObject(emptyMap()))
+        assertEquals(1, machine.subscribes.size)
+        assertFalse(store.view.current)
+        gate.complete(Unit)
+        settle()
+        assertEquals(2, machine.subscribes.size)
+        assertEquals(2L, machine.subscribes.last().getValue("cursor").jsonObject.number("seq"))
+        assertEquals(listOf(1L, 2L), store.view.items.map { it.rev })
+        assertTrue(store.view.current)
+        machine.emit(change(0, 1, epoch = "different"))
+        settle()
+        assertEquals(3, machine.subscribes.size)
+        assertEquals(Cursor(machine.epoch, 2), store.view.cursor)
+        machine.emit(change(0, 1))
+        settle()
+        assertEquals(3, machine.subscribes.size)
+    }
+
+    @Test
+    fun oldConnectionCannotDeliverItsHeldChangesAfterReconnect() = runTest {
+        val machine = fake(rows = listOf(row(1)))
+        val store = SessionActions(machine, "Demo", backgroundScope).open("s")
+        settle()
+        val gate = machine.hold("timeline.subscribe")
+        machine.emit(change(4, 5))
+        settle()
+        machine.emit(change(1, 2, row(2)))
+        machine.drop()
+        settle()
+        machine.connect()
+        settle()
+        gate.complete(Unit)
+        settle()
+        assertTrue(store.view.current)
+        assertEquals(listOf(1L), store.view.items.map { it.seq })
+        assertEquals(3, machine.subscribes.size)
+    }
+
+    @Test
+    fun closeDuringSubscribeDoesNotUnsubscribeAnImmediateReopen() = runTest {
+        val machine = fake()
+        val actions = SessionActions(machine, "Demo", backgroundScope)
+        val gate = machine.hold("timeline.subscribe")
+        val old = actions.open("s")
+        settle()
+        old.close()
+        val fresh = actions.open("s")
+        settle()
+        gate.complete(Unit)
+        old.close()
+        machine.publish("s", row(1))
+        settle()
+        assertEquals(TimelineSnapshot(), old.view)
+        assertTrue(fresh.view.current)
+        assertEquals(1L, fresh.view.items.single().seq)
+        assertEquals(1, machine.unsubscribes.size)
+        fresh.close()
+        machine.emit(change(1, 2, row(2)))
+        settle()
+        assertEquals(TimelineSnapshot(), fresh.view)
+        assertEquals(2, machine.unsubscribes.size)
+    }
+
+    @Test
+    fun fifthStoreEvictsLeastRecentlyOpened() = runTest {
+        val machine = fake((1..5).map { it.toString() })
+        val actions = SessionActions(machine, "Demo", backgroundScope)
+        val stores = (1..4).map { actions.open(it.toString()) }
+        settle()
+        assertTrue(stores.all { it.view.current })
+        assertSame(stores.first(), actions.open("1"))
+        actions.open("5")
+        settle()
+        assertEquals("2", machine.unsubscribes.single().string("session"))
+        assertFalse(stores[1].view.current)
+        assertEquals(5, machine.subscribes.size)
+    }
+
+    @Test
+    fun terminalFailuresStopEvenOnReconnect() = runTest {
+        for (code in listOf("not_found", "too_many_subscriptions")) {
+            val machine = fake()
+            machine.failNext("timeline.subscribe", code, "x".repeat(500))
+            val store = SessionActions(machine, "Demo", backgroundScope).open("s")
+            settle()
+            machine.drop()
+            machine.connect()
+            advanceTimeBy(60000)
+            settle()
+            assertEquals("x".repeat(300), store.view.failure)
+            assertFalse(store.view.current)
+            assertEquals(1, machine.subscribes.size)
+        }
+    }
+
+    @Test
+    fun retryWaitsDoubleResetAfterSuccessAndStopOnClose() = runTest {
+        val machine = fake()
+        fun failNext() = machine.failNext("timeline.subscribe", "busy", "busy")
+        failNext()
+        val store = SessionActions(machine, "Demo", backgroundScope) { 0.0 }.open("s")
+        settle()
+        for ((index, wait) in
+            listOf(1000L, 2000L, 4000L, 8000L, 16000L, 30000L, 30000L).withIndex()) {
+            if (index < 6) failNext()
+            advanceTimeBy(wait)
+            assertEquals(index + 1, machine.subscribes.size)
+            settle()
+            assertEquals(index + 2, machine.subscribes.size)
+        }
+        assertTrue(store.view.current)
+        assertNull(store.view.failure)
+        failNext()
+        machine.emit(change(7, 8))
+        settle()
+        assertFalse(store.view.current)
+        advanceTimeBy(1000)
+        settle()
+        assertTrue(store.view.current)
+        failNext()
+        machine.emit(change(9, 10))
+        settle()
+        store.close()
+        val total = machine.subscribes.size
+        advanceTimeBy(60000)
+        settle()
+        assertEquals(total, machine.subscribes.size)
+    }
+
+    @Test
+    fun cancellingTheOwnerCancelsSubscriptionRetries() = runTest {
+        val machine = fake()
+        val scope = CoroutineScope(backgroundScope.coroutineContext + Job())
+        machine.failNext("timeline.subscribe", "later", "wait")
+        SessionActions(machine, "Demo", scope).open("s")
+        settle()
+        scope.cancel()
+        advanceTimeBy(30000)
+        settle()
+        assertEquals(1, machine.subscribes.size)
+    }
+
+    @Test
+    fun highestRevisionWinsInEveryPageEventAndCatchUpOrder() = runTest {
+        for (order in listOf("PEC", "PCE", "CPE", "CEP", "ECP", "EPC")) {
+            val machine = fake(rows = (1..51).map { row(it) })
+            val link =
+                object : MachineLink by machine {
+                    override suspend fun call(method: String, params: JsonObject): JsonObject {
+                        val result = machine.call(method, params)
+                        return when {
+                            method == "timeline.fetch" ->
+                                result.with("items", JsonArray(listOf(row(1, 70))))
+                            method == "timeline.subscribe" && "cursor" in params ->
+                                result
+                                    .with("items", JsonArray(listOf(row(1, 60))))
+                                    .with("reset", JsonPrimitive(false))
+                                    .with("older", JsonPrimitive(false))
+                                    .with("seq", JsonPrimitive(90))
+                            else -> result
+                        }
+                    }
+                }
+            val store = SessionActions(link, "Demo", backgroundScope).open("s")
+            settle()
+            val page = machine.hold("timeline.fetch")
+            store.loadOlder()
+            settle()
+            var best = 0L
+            for (action in order) {
+                val seq = checkNotNull(store.view.cursor).seq.toInt()
+                val revision =
+                    when (action) {
+                        'P' -> {
+                            page.complete(Unit)
+                            70L
+                        }
+                        'C' -> {
+                            machine.emit(change(seq + 1, seq + 2))
+                            60L
+                        }
+                        else -> {
+                            machine.emit(change(seq, seq + 1, row(1, 80)))
+                            80L
+                        }
+                    }
+                best = maxOf(best, revision)
+                settle()
+                assertEquals(order, best, store.view.items.single { it.seq == 1L }.rev)
+            }
+            assertEquals(51, store.view.items.size)
+            assertFalse(store.view.older)
+        }
+    }
+
+    @Test
+    fun aResetSupersedesAPageOnTheSameConnection() = runTest {
+        val machine = fake(rows = (1..51).map { row(it) })
+        val link =
+            object : MachineLink by machine {
+                override suspend fun call(method: String, params: JsonObject): JsonObject {
+                    val result = machine.call(method, params)
+                    if (method != "timeline.subscribe" || "cursor" !in params) return result
+                    return result
+                        .with("reset", JsonPrimitive(true))
+                        .with("items", JsonArray(listOf(row(51))))
+                }
+            }
+        val store = SessionActions(link, "Demo", backgroundScope).open("s")
+        settle()
+        val page = machine.hold("timeline.fetch")
+        store.loadOlder()
+        settle()
+        machine.emit(change(52, 53))
+        settle()
+        page.complete(Unit)
+        settle()
+        assertTrue(store.view.current)
+        assertEquals(51L, store.view.items.single().seq)
+    }
+
+    @Test
+    fun aFailedInitialSubscribeHasNothingToUnsubscribe() = runTest {
+        val machine = fake()
+        machine.failNext("timeline.subscribe", "busy", "wait")
+        val store = SessionActions(machine, "Demo", backgroundScope).open("s")
+        settle()
+        store.close()
+        settle()
+        assertTrue(machine.unsubscribes.isEmpty())
+    }
+
+    @Test
+    fun aFailedFetchKeepsTheBoundaryForAnotherTry() = runTest {
+        val machine = fake(rows = (1..51).map { row(it) })
+        val store = SessionActions(machine, "Demo", backgroundScope).open("s")
+        settle()
+        machine.failNext("timeline.fetch", "busy", "wait")
+        store.loadOlder()
+        settle()
+        assertEquals("wait", store.view.failure)
+        assertTrue(store.view.older && store.view.current)
+        store.loadOlder()
+        settle()
+        assertEquals(listOf(2L, 2L), machine.calls("timeline.fetch").map { it.number("before") })
+        assertNull(store.view.failure)
+        assertEquals(51, store.view.items.size)
+    }
+}

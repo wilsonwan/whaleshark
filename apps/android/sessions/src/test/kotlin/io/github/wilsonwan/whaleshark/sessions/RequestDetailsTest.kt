@@ -1,0 +1,185 @@
+package io.github.wilsonwan.whaleshark.sessions
+
+import io.github.wilsonwan.whaleshark.protocol.Answer
+import io.github.wilsonwan.whaleshark.protocol.MAX_SAFE_INTEGER
+import io.github.wilsonwan.whaleshark.protocol.RequestDetails
+import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class RequestDetailsTest {
+    private val missing = Failure("The details of this request could not be found.")
+    private val newer = Failure("This request needs a newer version of the app.")
+
+    @Test
+    fun currentItemsAvoidFetchingAndConcurrentReadersShareOneFetch() = runTest {
+        val machine = fake()
+        val actions = SessionActions(machine, "Demo", backgroundScope)
+        val store = actions.open("s")
+        settle()
+        machine.play("s", Turn.TRUST)
+        settle()
+        val request = machine.summary()
+        val trust = actions.requestDetails("s", request).success()
+        assertEquals(RequestDetails.Trust("/demo", null), trust)
+        assertTrue(machine.calls("timeline.fetch").isEmpty())
+        store.close()
+        val gate = machine.hold("timeline.fetch")
+        val pair = List(2) { async { actions.requestDetails("s", request).success() } }
+        settle()
+        assertEquals(request.seq + 1, machine.calls("timeline.fetch").single().number("before"))
+        gate.complete(Unit)
+        assertEquals(listOf(trust, trust), pair.awaitAll())
+        assertEquals(trust, actions.requestDetails("s", request).success())
+        assertEquals(1, machine.calls("timeline.fetch").size)
+        actions.stop("s").success()
+        assertEquals(missing, actions.requestDetails("s", request))
+    }
+
+    @Test
+    fun fourFetchesAtOnceAndSixteenCachedInAccessOrder() = runTest {
+        val ids = List(17) { "s$it" }
+        val machine = fake(ids)
+        val actions = SessionActions(machine, "Demo", backgroundScope)
+        ids.forEach { machine.play(it, Turn.QUESTION) }
+        val gates = List(4) { machine.hold("timeline.fetch") }
+        suspend fun read(index: Int) =
+            actions.requestDetails(ids[index], machine.summary(ids[index])).success()
+        val first = List(5) { async { read(it) } }
+        settle()
+        assertEquals(4, machine.calls("timeline.fetch").size)
+        gates.forEach { it.complete(Unit) }
+        first.awaitAll()
+        for (i in 5..15) read(i)
+        read(0)
+        assertEquals(16, machine.calls("timeline.fetch").size)
+        read(16)
+        read(0)
+        assertEquals(17, machine.calls("timeline.fetch").size)
+        read(1)
+        assertEquals(18, machine.calls("timeline.fetch").size)
+    }
+
+    @Test
+    fun changedSummaryAndEpochDiscardLateReplies() = runTest {
+        val machine = fake()
+        val actions = SessionActions(machine, "Demo", backgroundScope)
+        machine.play("s", Turn.QUESTION)
+        val old = machine.summary()
+        val gate = machine.hold("timeline.fetch")
+        val read = async { actions.requestDetails("s", old) }
+        settle()
+        machine.play("s", Turn.APPROVAL)
+        machine.call(
+            "sessions.answer",
+            buildJsonObject {
+                put("session", "s")
+                put("request", old.id)
+                putJsonObject("answer") {
+                    put("kind", "question")
+                    put("answers", JsonNull)
+                }
+            },
+        )
+        gate.complete(Unit)
+        assertEquals(missing, read.await())
+        val request = machine.summary()
+        assertTrue(actions.requestDetails("s", request).success() is RequestDetails.Approval)
+        machine.restart()
+        assertEquals(missing, actions.requestDetails("s", request))
+        assertTrue(actions.answer("s", request, Answer.Approval("allow")) is Failure)
+    }
+
+    private fun entity(seq: Long, kind: String = "trust") =
+        FakeMachine.session("s").let { entity ->
+            entity.with(
+                "data",
+                entity
+                    .getValue("data")
+                    .jsonObject
+                    .with(
+                        "request",
+                        buildJsonObject {
+                            put("id", "r")
+                            put("kind", kind)
+                            put("seq", seq)
+                            put("at", 1)
+                        },
+                    ),
+            )
+        }
+
+    private fun request(seq: Long, outcome: String = "open") = buildJsonObject {
+        put("id", "i")
+        put("seq", seq)
+        put("rev", seq)
+        put("time", 1)
+        put("kind", "request")
+        put("request", "r")
+        put("outcome", outcome)
+        putJsonObject("details") {
+            put("kind", "trust")
+            put("folder", "/path")
+            put("why", JsonNull)
+        }
+    }
+
+    @Test
+    fun anUnchangedSummaryAfterRestartStillNeedsFreshDetails() = runTest {
+        val machine =
+            FakeMachine(backgroundScope, listOf(entity(1)), mapOf("s" to listOf(request(1))))
+        machine.connect()
+        val actions = SessionActions(machine, "Demo", backgroundScope)
+        val summary = machine.summary()
+        actions.requestDetails("s", summary).success()
+        machine.restart()
+        actions.requestDetails("s", summary).success()
+        assertEquals(2, machine.calls("timeline.fetch").size)
+        machine.change(entity(2))
+        val gate = machine.hold("timeline.fetch")
+        val pending = async { actions.requestDetails("s", machine.summary()) }
+        settle()
+        machine.restart()
+        gate.complete(Unit)
+        assertTrue(pending.await() is Failure)
+    }
+
+    @Test
+    fun exactSequenceIdKindAndOpenOutcomeAreRequired() = runTest {
+        val machine = fake()
+        val actions = SessionActions(machine, "Demo", backgroundScope)
+        suspend fun read() = actions.requestDetails("s", machine.summary())
+        machine.change(entity(MAX_SAFE_INTEGER))
+        assertEquals(missing, read())
+        machine.change(entity(1, "secret"))
+        assertEquals(newer, read())
+        assertTrue(machine.calls("timeline.fetch").isEmpty())
+        machine.change(entity(2))
+        assertEquals(missing, read())
+        machine.publish("s", request(1))
+        assertEquals(missing, read())
+        machine.publish("s", request(2, "cancelled"))
+        assertEquals(missing, read())
+        machine.publish("s", request(2).with("request", JsonPrimitive("wrong")))
+        assertEquals(missing, read())
+        machine.publish("s", request(2).with("details", JsonNull))
+        assertEquals(newer, read())
+        machine.change(entity(2, "approval"))
+        machine.publish("s", request(2))
+        assertEquals(missing, read())
+        machine.change(entity(MAX_SAFE_INTEGER - 1))
+        machine.publish("s", request(MAX_SAFE_INTEGER - 1))
+        assertEquals(RequestDetails.Trust("/path", null), read().success())
+        assertEquals(MAX_SAFE_INTEGER, machine.calls("timeline.fetch").last().number("before"))
+    }
+}
