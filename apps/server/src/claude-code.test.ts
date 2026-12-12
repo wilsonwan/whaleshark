@@ -753,6 +753,7 @@ describe("steering", () => {
       spendReset: false,
       subagents: true,
       stopSubagent: true,
+      relayedServers: true,
       images: true,
       files: true,
       commands: true,
@@ -1601,6 +1602,7 @@ describe("Whaleshark's tools", () => {
     tools = {
       url: "http://127.0.0.1:9/mcp",
       token: randomBytes(32).toString("base64url"),
+      servers: [],
       preAllowed: ["show_message"],
     };
   });
@@ -1616,6 +1618,37 @@ describe("Whaleshark's tools", () => {
       query.mockRestore();
     }
   }
+
+  test("checks names before delivery, withdraws refusals and asks about a relayed show_message", async () => {
+    const confirmed: string[][] = [];
+    const servers = ["taken", "has_dot", "notes", "refused"].map((name) => ({
+      name,
+      url: tools.url + "/s/" + name,
+    }));
+    const run = await openSession("ask", true, {
+      tools: { ...tools, servers, confirmServers: (names) => confirmed.push([...names]) },
+    });
+    await run.session.startTurn("mcp-relayed", []);
+    expect(confirmed).toEqual([["notes", "refused"], ["notes"]]);
+    const [prompt] = await request(run);
+    run.session.answer(prompt!.key, { kind: "approval", choice: "deny" });
+    await ended(run);
+    const later = turn(run, "mcp-user-server");
+    const [, next] = await request(run, 2);
+    run.session.answer(next!.key, { kind: "approval", choice: "deny" });
+    await later;
+    expect(confirmed.at(-1)).toEqual([]);
+    const notices = run.events.flatMap((event) =>
+      event.type === "item-added" && event.content.kind === "notice" ? [event.content.text] : [],
+    );
+    for (const { name } of servers)
+      expect(notices.filter((text) => String(text).includes("server " + name + "."))).toHaveLength(
+        1,
+      );
+    const output = JSON.stringify([run.events, run.logs, run.raw]);
+    for (const privateText of ["status-private-", "private-refusal-", tools.token])
+      expect(output.includes(privateText)).toBe(false);
+  });
 
   test("the SDK gets one HTTP server over input even in an untrusted project", async () => {
     expect(claudeCodeAdapter({ locate: () => undefined }).tools).toBe("http");

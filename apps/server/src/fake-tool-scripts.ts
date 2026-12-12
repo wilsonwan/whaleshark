@@ -42,6 +42,7 @@ export type SinkMessage =
   | { type: "keep"; token: string };
 
 export interface ToolsAccess {
+  servers?: readonly { name: string; url: string }[];
   url: string;
   token: string;
 }
@@ -123,6 +124,20 @@ export class FakeTools {
 
   listChanged(): Promise<void> {
     return new Promise((resolve) => this.#changed.push(resolve));
+  }
+
+  async relayed() {
+    const listed: string[] = [];
+    for (const server of this.#access.servers ?? []) {
+      const client = await new FakeTools({ url: server.url, token: this.token }).client();
+      try {
+        const { tools } = await client.listTools();
+        listed.push(server.name + " " + tools.map((tool) => tool.name).join(", "));
+      } finally {
+        await client.close();
+      }
+    }
+    return listed;
   }
 
   async names(): Promise<string[]> {
@@ -265,6 +280,10 @@ function launchSession(options: Record<string, unknown>): ToolScript {
 }
 
 export const toolScripts: Record<string, ToolScript> = {
+  async "tools-relay"(player, tools) {
+    await say(player, (await tools.relayed()).join("\n"));
+    await player.emit(done);
+  },
   "tools-launch": launchSession({}),
   "tools-launch-worktree": launchSession({ worktree: true, title: "Check login" }),
   "tools-launch-folder": launchSession({ worktree: false }),

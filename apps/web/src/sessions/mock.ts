@@ -1,8 +1,11 @@
+import { mockWorktrees } from "./mock-worktrees";
+import { machineSettingsError } from "./worktree-actions";
 import { mockSetup, sampleSetup } from "../agents/mock";
 import {
   describeIssue,
   errorCode,
   filesFindParamsSchema,
+  maxFindPaths,
   maxMessageAttachments,
   maxPagesPerSession,
   maxSnoozeMs,
@@ -35,6 +38,7 @@ import {
 import type {
   Agent,
   AgentCapabilities,
+  Bases,
   ConnectionStatus,
   Delivery,
   MachineSettings,
@@ -123,6 +127,8 @@ export interface Script {
 }
 
 export interface SampleSet {
+  bases?: Readonly<Record<string, Bases | null>>;
+  changedWorktrees?: readonly string[];
   projects: readonly Project[];
   sessions: readonly Session[];
   /** Each session's timeline, oldest first. Each item is written as one row. */
@@ -155,6 +161,7 @@ export interface MockSource extends SessionSource {
 }
 
 export interface MockOptions {
+  filePaths?: readonly string[];
   /** The agent that answers messages. The scripted mock agent unless a test gives its own. */
   agent?: MockAgent;
   /** The agents a session can be started with. The sample agents unless a test gives its own. */
@@ -205,6 +212,8 @@ export const sampleModels: Readonly<Record<string, readonly Model[]>> = {
 export const sampleSettings: MachineSettings = {
   defaultPermissionMode: "full-access",
   defaultProjectTrust: "ask",
+  worktreeFolder: null,
+  branchPrefix: "ws/",
 };
 
 export const sampleAgents: readonly Agent[] = [
@@ -457,6 +466,14 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
 
   const find = (id: string) => state.sessions.find((candidate) => candidate.id === id);
   const findAny = (id: string) => find(id) ?? hidden.get(id);
+
+  const trees = mockWorktrees(
+    sample.bases,
+    sample.changedWorktrees,
+    findAny,
+    () => state,
+    (session) => publish({ sessions: [session] }),
+  );
 
   const capabilitiesOf = (session: Session): AgentCapabilities =>
     agents.find((candidate) => candidate.id === session.agent)?.capabilities ?? noCapabilities;
@@ -740,7 +757,10 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     ) {
       return failed(`No project has the id ${JSON.stringify(target.project)}`, errorCode.notFound);
     }
-    return ok({ paths: sampleMatches(query), complete: true });
+    return ok({
+      paths: sampleMatches(query, options.filePaths).slice(0, maxFindPaths),
+      complete: true,
+    });
   };
 
   function send(
@@ -759,6 +779,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       return refusal(describeIssue(parsed.error, "params"), errorCode.invalidParams);
     const entry = findAny(session);
     if (!entry) return noSuchSession(session);
+    if (entry.worktree && entry.worktree.state !== "ready")
+      return refusal("The session’s worktree is unavailable.", "worktree_" + entry.worktree.state);
     const checked = uploads.check(ids, capabilitiesOf(entry));
     if (!checked.ok) return Promise.resolve(checked);
     const attachments = checked.value;
@@ -1051,6 +1073,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     mode: wanted,
     model,
     thinkingLevel,
+    worktree,
   }: StartRequest): Promise<StartOutcome> {
     const notStarted = (message: string, code: string): Promise<StartOutcome> =>
       Promise.resolve({ outcome: "not-started", failure: { message, code } });
@@ -1080,6 +1103,9 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     let id: string;
     do id = `started-${++started}`;
     while (find(id));
+    const created = worktree ? trees.create(id, project, worktree, text) : null;
+    if (created && !created.ok)
+      return Promise.resolve({ outcome: "not-started", failure: created.failure });
     publish({
       sessions: [
         {
@@ -1099,6 +1125,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
           model,
           thinkingLevel,
           context: null,
+          worktree: created?.value ?? null,
           pullRequest: null,
         },
       ],
@@ -1218,6 +1245,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     if (!state.settings) {
       return Promise.resolve(failed("The server does not keep settings, so they cannot change"));
     }
+    const error = machineSettingsError(change);
+    if (error) return Promise.resolve(failed(error, "invalid_params"));
     publish({ settings: { ...state.settings, ...change } });
     return done;
   }
@@ -1355,6 +1384,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       return Promise.resolve(ok(undefined));
     },
     setProjectTrust,
+    ...trees.actions,
     updateSettings,
     ...mockSetup(agents),
     listAgents: () => Promise.resolve(ok([...agents])),

@@ -412,6 +412,7 @@ export class PullRequests {
           },
         });
         pushed = true;
+        forge.cache.invalidate(repository);
         await verify();
         return { forge, repository, head, base, result };
       });

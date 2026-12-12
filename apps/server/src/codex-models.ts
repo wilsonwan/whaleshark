@@ -26,7 +26,9 @@ export async function initialise(rpc: CodexRpc, session: boolean): Promise<void>
     "initialize",
     {
       clientInfo: { name: "whaleshark", title: "Whaleshark", version: serverApp.version },
-      capabilities: session ? { experimentalApi: true, requestAttestation: false } : null,
+      capabilities: session
+        ? { experimentalApi: true, requestAttestation: false, requiredHumanApproval: true }
+        : null,
     },
     initializeTimeoutMs,
   );

@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import {
   chmodSync,
+  fstatSync,
+  readSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
@@ -13,8 +15,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { privateFile, Secrets } from "./secrets.ts";
+
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
+  return { ...fs, fstatSync: vi.fn(fs.fstatSync), readSync: vi.fn(fs.readSync) };
+});
 
 let dataDir: string;
 let folder: string;
@@ -101,4 +108,76 @@ test("links and directories in a credential's place cannot be used or written th
   expect(save).toThrow();
   expect(() => store.remove("id")).toThrow();
   expect(readdirSync(dataDir)).toEqual(["mcp", "other"]);
+});
+
+test("command reads validate content, size and each folder, and only return declared keys", () => {
+  const command = {
+    kind: "command" as const,
+    command: "notes",
+    args: [],
+    env: {},
+    secretEnv: ["KEY"],
+  };
+  const value = randomUUID().repeat(456).slice(0, 16384);
+  const read = () => store.environment("id", command);
+  const listed = () => {
+    const shown = store.list("id", command);
+    return shown.kind === "command" && shown.secretEnv[0]!.set;
+  };
+  expect(read()).toBeUndefined();
+  store.set("id", "env", "KEY", value);
+  store.set("id", "env", "OTHER", randomUUID());
+  expect(read()?.KEY === value).toBe(true);
+  expect(Object.keys(read()!)).toEqual(["KEY"]);
+  expect(listed()).toBe(true);
+  const file = join(folder, "env-KEY");
+  for (const part of [join(dataDir, "mcp"), join(dataDir, "mcp", "secrets"), folder, file]) {
+    chmodSync(part, 0o755);
+    expect(read() === undefined).toBe(true);
+    chmodSync(part, part === file ? 0o600 : 0o700);
+  }
+  for (const invalid of [value + "x", "", Buffer.from([255]), "\n", "\0"]) {
+    writeFileSync(file, invalid);
+    expect(read() === undefined).toBe(true);
+    expect(listed()).toBe(false);
+  }
+  writeFileSync(file, value);
+  linkSync(file, join(dataDir, "other"));
+  expect(read() === undefined).toBe(true);
+  rmSync(file);
+  symlinkSync(join(dataDir, "other"), file);
+  expect(read() === undefined).toBe(true);
+});
+
+test.each(["before", "during"])("the descriptor must stay private %s the read", async (when) => {
+  const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
+  const command = {
+    kind: "command" as const,
+    command: "notes",
+    args: [],
+    env: {},
+    secretEnv: ["KEY"],
+  };
+  store.set("id", "env", "KEY", randomUUID());
+  const file = join(folder, "env-KEY");
+  let changed = false;
+  vi.mocked(readSync).mockClear();
+  vi.mocked(fstatSync).mockImplementation((fd) => {
+    const stat = fs.fstatSync(fd);
+    if (stat.isFile() && !changed) {
+      changed = true;
+      chmodSync(file, 0o644);
+      if (when === "before") return fs.fstatSync(fd);
+    }
+    return stat;
+  });
+  try {
+    const result = store.environment("id", command);
+    expect(changed).toBe(true);
+    expect(!!result).toBe(false);
+    expect(vi.mocked(readSync).mock.calls.length > 0).toBe(when === "during");
+  } finally {
+    vi.mocked(fstatSync).mockReset();
+    vi.mocked(readSync).mockClear();
+  }
 });

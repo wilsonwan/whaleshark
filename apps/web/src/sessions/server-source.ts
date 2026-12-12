@@ -11,6 +11,7 @@ import type {
 } from "@whaleshark/protocol";
 import {
   errorCode,
+  maxBranchHintCharacters,
   maxArchivedPageSessions,
   maxArchivedQueryLength,
   maxGetSessions,
@@ -64,6 +65,7 @@ import {
   type Failure,
   type Outcome,
 } from "./project-actions";
+import { machineSettingsError, projectSettingsError, startFailure } from "./worktree-actions";
 import { requestDetails, timelineItem } from "./server-items";
 
 /*
@@ -144,6 +146,7 @@ function sessionOf({ id, data }: SessionEntity, agentName: string): Session {
     model: data.model ?? null,
     thinkingLevel: data.thinkingLevel ?? null,
     context: data.context ?? null,
+    worktree: data.worktree ?? null,
     pullRequest: data.pullRequest ?? null,
   };
   if (data.state === "needs-you") {
@@ -373,8 +376,14 @@ export function createServerSource(server: DesktopServer): ServerSource {
         const session = hold(entity, epoch);
         if (session) changedSessions.push(session);
       } else if (entity.kind === "settings" && entity.id === settingsEntityId) {
-        const { defaultPermissionMode, defaultProjectTrust } = entity.data;
-        const next = { defaultPermissionMode, defaultProjectTrust };
+        const { defaultPermissionMode, defaultProjectTrust, worktreeFolder, branchPrefix } =
+          entity.data;
+        const next = {
+          defaultPermissionMode,
+          defaultProjectTrust,
+          ...(worktreeFolder !== undefined && { worktreeFolder }),
+          ...(branchPrefix !== undefined && { branchPrefix }),
+        };
         if (JSON.stringify(settings) !== JSON.stringify(next)) changedSettings = next;
         settings = next;
       }
@@ -1032,30 +1041,56 @@ export function createServerSource(server: DesktopServer): ServerSource {
     mode,
     model,
     thinkingLevel,
+    worktree,
   }: StartRequest): Promise<StartOutcome> {
     const startedOn = state.machine;
+    const on = connection;
+    const branch = worktree?.branch?.trim();
+    const request = worktree && {
+      base: worktree.base,
+      ...(branch
+        ? { branch }
+        : { hint: Array.from(text.trim()).slice(0, maxBranchHintCharacters).join("") }),
+    };
+    if (request) {
+      const failure = startFailure(request);
+      if (failure) return { outcome: "not-started", failure };
+    }
     const started = await call(
       "sessions.start",
       {
         project,
         agent,
+        ...(request && { worktree: request }),
         ...(mode !== null && { mode }),
         ...(model !== null && { model }),
         ...(thinkingLevel !== null && { thinkingLevel }),
       },
-      (result) => result.session.id,
-      model === null ? undefined : modelCallTimeoutMs,
+      (result) => result,
+      worktree ? 600_000 : model === null ? undefined : modelCallTimeoutMs,
     );
     if (!started.ok) return { outcome: "not-started", failure: started.failure };
-    const session = started.value;
-    if (state.machine !== startedOn) {
-      return { outcome: "not-sent", session, failure: { message: appFailures.connection_lost } };
+    const { session: entity, copied } = started.value;
+    const session = entity.id;
+    const created = { session, ...(copied && { copied }) };
+    if (state.machine !== startedOn || (worktree && on !== connection)) {
+      return { outcome: "not-sent", ...created, failure: { message: appFailures.connection_lost } };
     }
     if (!sessions.has(session)) awaited = [...awaited, session].slice(-maxAwaitedStarts);
+    if (worktree && !entity.data.worktree) {
+      return {
+        outcome: "not-sent",
+        ...created,
+        failure: {
+          message:
+            "The server started the session without a worktree. Your message was not sent into the project folder.",
+        },
+      };
+    }
     const sent = await send(session, text, "start", attachments);
     return sent.ok
-      ? { outcome: "started", session }
-      : { outcome: "not-sent", session, failure: sent.failure };
+      ? { outcome: "started", ...created }
+      : { outcome: "not-sent", ...created, failure: sent.failure };
   }
 
   return {
@@ -1170,7 +1205,26 @@ export function createServerSource(server: DesktopServer): ServerSource {
     setMode: (session, mode) => call("sessions.setMode", { session, mode }, () => undefined),
     setProjectTrust: (project, trust) =>
       call("projects.setTrust", { project, trust }, () => undefined),
-    updateSettings: (change) => call("settings.update", change, () => undefined),
+    listBases: (project) => call("worktrees.bases", { project }, (result) => result, 45_000),
+    worktreeDetails: (session) => call("sessions.worktree", { session }, (result) => result),
+    checkWorktree: (session) => call("worktrees.check", { session }, (result) => result, 75_000),
+    removeWorktree: (session, fingerprint, deleteUnpushedBranch) =>
+      call(
+        "worktrees.remove",
+        { session, fingerprint, deleteUnpushedBranch },
+        (result) => result,
+        315_000,
+      ),
+    setWorktreeSettings: async (project, change) => {
+      const error = projectSettingsError(change);
+      return error
+        ? failed(error, "invalid_params")
+        : call("projects.setWorktreeSettings", { project, ...change }, done);
+    },
+    updateSettings: async (change) => {
+      const error = machineSettingsError(change);
+      return error ? failed(error, "invalid_params") : call("settings.update", change, done);
+    },
     listPages: (session) => call("pages.list", { session }, (result) => result.pages),
     fetchTimeline: async (session, before) => {
       const outcome = await ask(

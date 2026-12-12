@@ -19,6 +19,7 @@ export type AddProjectFrom = "projects" | "elsewhere";
 
 export interface Overlays {
   palette: boolean;
+  fileMode: boolean;
   /** The settings page shown, or null when the settings window is closed. */
   settings: SettingsPage | null;
   /** Where the Add project dialog was opened from, or null when it is closed. */
@@ -34,6 +35,7 @@ export interface Overlays {
 
 const closed: Overlays = {
   palette: false,
+  fileMode: false,
   settings: null,
   addProject: null,
   reveal: null,
@@ -83,6 +85,11 @@ export function openPalette() {
   returnFocus = focused();
   focusNext = null;
   publish({ ...closed, palette: true });
+}
+
+export function openFilePalette() {
+  if (!current.palette) openPalette();
+  if (current.palette) publish({ ...current, fileMode: true });
 }
 
 /** Closes the palette. With `focus`, focus goes where it points, not back where it was. */

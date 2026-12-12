@@ -4,6 +4,11 @@ import { connect } from "node:net";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  commitAll,
+  initRepository,
+  testGitEnvironment,
+} from "../apps/server/src/git-test-support.ts";
 import { ClientConnection } from "../packages/protocol/src/index.ts";
 
 const testEntryPath = fileURLToPath(new URL("../apps/server/src/test-entry.ts", import.meta.url));
@@ -136,6 +141,15 @@ export async function runSmoke(
     await mkdir(session);
     await writeFile(join(session, "notes.txt"), "Notes for the smoke session");
     if (interrupted) return interruptedCode();
+    if (!options.server) {
+      const git = testGitEnvironment(userData);
+      try {
+        initRepository(git, session);
+        commitAll(git, session, "Start the smoke project");
+      } catch (cause) {
+        throw new Error("The worktree smoke check needs Git 2.34.0 or newer.", { cause });
+      }
+    }
 
     const server = spawn(
       options.server?.executable ?? process.execPath,
@@ -146,7 +160,14 @@ export async function runSmoke(
         dataDir,
       ],
       {
-        env: { ...(options.env ?? process.env), HOME: home },
+        env: {
+          ...(options.env ?? process.env),
+          HOME: home,
+          ...(!options.server && {
+            GIT_CONFIG_NOSYSTEM: "1",
+            GIT_CONFIG_GLOBAL: join(userData, "home", ".gitconfig"),
+          }),
+        },
         stdio: ["ignore", "ignore", "pipe"],
       },
     );

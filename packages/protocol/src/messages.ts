@@ -139,6 +139,10 @@ export const errorCode = {
   alreadyAdded: "already_added",
   /** The server already holds its most projects. */
   tooManyProjects: "too_many_projects",
+  invalidUrl: "invalid_url",
+  alreadyExists: "already_exists",
+  tooManyClones: "too_many_clones",
+  networkFailed: "network_failed",
   failed: "failed",
   /** A listing, or the checks of an add, passed its time limit. */
   timedOut: "timed_out",
@@ -163,6 +167,8 @@ export const errorCode = {
   forgeSignedOut: "forge_signed_out",
   forgeBusy: "forge_busy",
   forgeFailed: "forge_failed",
+  forgeRateLimited: "forge_rate_limited",
+  forgeNoPermission: "forge_no_permission",
   generationBusy: "generation_busy",
   sameBranch: "same_branch",
   notOnForge: "not_on_forge",

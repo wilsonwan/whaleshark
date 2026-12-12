@@ -47,7 +47,12 @@ describe("the desktop app and a real server", () => {
     expect(desktop.source.getState()).toEqual({
       projects: [],
       sessions: [],
-      settings: { defaultPermissionMode: "full-access", defaultProjectTrust: "ask" },
+      settings: {
+        defaultPermissionMode: "full-access",
+        defaultProjectTrust: "ask",
+        worktreeFolder: null,
+        branchPrefix: "ws/",
+      },
       archivedCount: 0,
       archived: noArchived,
     });
@@ -63,7 +68,12 @@ describe("the desktop app and a real server", () => {
     expect(desktop.source.getState()).toEqual({
       projects: [],
       sessions: [],
-      settings: { defaultPermissionMode: "full-access", defaultProjectTrust: "ask" },
+      settings: {
+        defaultPermissionMode: "full-access",
+        defaultProjectTrust: "ask",
+        worktreeFolder: null,
+        branchPrefix: "ws/",
+      },
       archivedCount: 0,
       archived: noArchived,
     });

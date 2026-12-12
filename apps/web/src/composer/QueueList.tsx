@@ -20,6 +20,7 @@ const kindLabels: Record<QueueEntry["kind"], string> = {
 interface Actions {
   occupied: boolean;
   turnRuns: boolean;
+  sendBlocked?: string;
   pending: ReadonlySet<string>;
   onEdit: (entry: QueueEntry) => void;
   onSendNow: (entry: QueueEntry) => void;
@@ -62,10 +63,11 @@ function EntryRow({ entry, ...actions }: { entry: QueueEntry } & Actions) {
               label="Send now"
               icon={<Send />}
               tooltip={
-                actions.occupied ? "Empty the field first to send this message now" : undefined
+                actions.sendBlocked ??
+                (actions.occupied ? "Empty the field first to send this message now" : undefined)
               }
               focusableWhenDisabled
-              disabled={actions.occupied || busy}
+              disabled={!!actions.sendBlocked || actions.occupied || busy}
               onClick={() => actions.onSendNow(entry)}
             />
           )}

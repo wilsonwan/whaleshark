@@ -666,6 +666,41 @@ const projectsRename = {
   result: [{ project: { id: apiId, name: "API server", path: "/home/ada/code/api" } }],
 };
 
+const cloneId = "246811cc-340b-44c3-a90a-0281ec370647";
+const cloneSource = { url: "git@example.org:ada/api.git", parent: "/home/ada/code", name: "api" };
+const runningClone = {
+  ...cloneSource,
+  id: cloneId,
+  state: "running",
+  phase: "receiving",
+  percent: 35,
+  received: 1024,
+  startedAt: 1770000000000,
+  endedAt: null,
+  project: null,
+  code: null,
+  message: null,
+};
+const endedClone = { ...runningClone, endedAt: 1770000003000 };
+const cloneStates = [
+  { clones: [runningClone] },
+  { clones: [{ ...endedClone, state: "done", project: apiId }] },
+  { clones: [{ ...endedClone, state: "cancelled" }] },
+  {
+    clones: [
+      {
+        ...endedClone,
+        state: "failed",
+        code: "network_failed",
+        message: "This machine could not reach example.org.",
+      },
+    ],
+  },
+];
+const projectsClone = { params: [cloneSource], result: [{ clone: cloneId }] };
+const clonesSubscribe = { params: [{}], result: cloneStates };
+const clonesCancel = { params: [{ clone: cloneId }], result: [{}] };
+
 const setupId = "f0fb9148-d51b-4b92-bb22-3b87c61ad80a";
 const setupRun = {
   id: setupId,
@@ -803,6 +838,7 @@ const agentsList = {
             spendReset: false,
             subagents: false,
             stopSubagent: false,
+            relayedServers: true,
             steer: false,
             images: false,
             files: false,
@@ -824,6 +860,7 @@ const agentsList = {
             spendReset: true,
             subagents: false,
             stopSubagent: false,
+            relayedServers: true,
             steer: true,
             images: false,
             files: false,
@@ -850,6 +887,7 @@ const agentsList = {
             spendReset: false,
             subagents: false,
             stopSubagent: false,
+            relayedServers: true,
             steer: false,
             images: false,
             files: false,
@@ -871,6 +909,7 @@ const agentsList = {
             spendReset: true,
             subagents: true,
             stopSubagent: true,
+            relayedServers: true,
             steer: true,
             images: false,
             files: false,
@@ -896,6 +935,7 @@ const agentsList = {
             spendReset: false,
             subagents: false,
             stopSubagent: false,
+            relayedServers: true,
             steer: false,
             images: false,
             files: false,
@@ -917,6 +957,7 @@ const agentsList = {
             spendReset: true,
             subagents: true,
             stopSubagent: true,
+            relayedServers: true,
             steer: true,
             images: true,
             files: true,
@@ -938,6 +979,7 @@ const agentsList = {
             spendReset: false,
             subagents: false,
             stopSubagent: false,
+            relayedServers: false,
             steer: false,
             images: false,
             files: true,
@@ -2117,6 +2159,14 @@ const refusal = (id: number, code: string, message: string) => ({
 
 /** Example refusals of `folders.list`, `projects.add` and `projects.rename`. */
 const projectRefusals = [
+  refusal(313, "invalid_url", "Put credentials in a credential helper, not in the URL."),
+  refusal(314, "already_exists", "A file or folder named api is already in that folder."),
+  refusal(
+    315,
+    "too_many_clones",
+    "Two clones are already running on this machine. Wait for one to finish.",
+  ),
+  refusal(316, "network_failed", "This machine could not reach example.org."),
   refusal(
     300,
     "invalid_params",
@@ -3025,6 +3075,188 @@ const forgeAccount = {
   ],
 };
 
+const forgePerson = { login: "river" };
+const forgeLabel = { name: "bug", color: "c04a6c", description: "Something broke" };
+const forgeMilestone = { number: 2, title: "Beta", state: "open", dueOn: 1766000000000 };
+const forgeTimes = { createdAt: 1765451100000, updatedAt: 1765451200000 };
+const forgeComment = {
+  id: "note_4",
+  author: null,
+  body: "I can reproduce this.",
+  cut: false,
+  ...forgeTimes,
+  editable: false,
+};
+const commentPage = { items: [forgeComment], next: null };
+const forgeFields = {
+  author: forgePerson,
+  labels: [forgeLabel],
+  labelsMore: false,
+  assignees: [forgePerson],
+  assigneesMore: false,
+  milestone: forgeMilestone,
+  comments: 1,
+  ...forgeTimes,
+};
+const issueSummary = {
+  ...forgeFields,
+  number: 41,
+  title: "Login expires",
+  url: null,
+  state: "open",
+  stateReason: "reopened",
+  subIssues: { total: 1, completed: 0 },
+};
+const pullSummary = {
+  ...forgeFields,
+  number: linkedPull.number,
+  title: linkedPull.title,
+  state: linkedPull.state,
+  url: linkedPull.url,
+  head: linkedPull.head,
+  base: linkedPull.base,
+  headCommit: linkedPull.headCommit,
+  checks: { summary: linkedPull.checks.summary, counts: linkedPull.checks.counts },
+  review: "required",
+  mergeable: "draft",
+  autoMerge: false,
+  additions: 7,
+  deletions: 2,
+  changedFiles: 1,
+  sessions: [sessionId],
+};
+const forgePage = {
+  repository: pullReading.repository,
+  next: null,
+  total: 1,
+  capped: false,
+  unreadable: 0,
+};
+const forgeProject = { project: apiId };
+const forgeSession = { session: sessionId };
+const forgeExamples = {
+  "forge.issues": {
+    params: [
+      { target: forgeProject },
+      {
+        target: forgeSession,
+        filter: {
+          state: "all",
+          query: "login",
+          author: "@me",
+          assignee: "river",
+          labels: ["bug"],
+          milestone: "Beta",
+          sort: "comments",
+        },
+        cursor: "next-page",
+        limit: 20,
+        refresh: true,
+      },
+    ],
+    result: [{ ...forgePage, items: [issueSummary] }],
+  },
+  "forge.issue": {
+    params: [{ target: forgeProject, number: 41, refresh: true }],
+    result: [
+      {
+        repository: pullReading.repository,
+        issue: {
+          ...issueSummary,
+          body: "Logging in expires after a minute.",
+          cut: false,
+          parent: { number: 12, title: "Sign in", state: "open" },
+          subIssueItems: [{ number: 43, title: "Test the expiry", state: "open" }],
+          subIssuesMore: false,
+          commentPage,
+          viewer: { canEdit: true, canComment: true },
+          locked: false,
+        },
+      },
+    ],
+  },
+  "forge.pullRequests": {
+    params: [
+      {
+        target: forgeSession,
+        filter: { state: "open", review: "required", checks: "pending", draft: true },
+        limit: 50,
+      },
+    ],
+    result: [{ ...forgePage, items: [pullSummary] }],
+  },
+  "forge.pullRequest": {
+    params: [{ target: forgeSession, number: 42, refresh: true }],
+    result: [
+      {
+        repository: pullReading.repository,
+        pullRequest: {
+          ...pullSummary,
+          checks: linkedPull.checks,
+          body: "Keep the cookie.",
+          cut: false,
+          commits: [
+            {
+              id: linkedPull.headCommit,
+              headline: "Fix login",
+              author: forgePerson,
+              committedAt: forgeTimes.createdAt,
+            },
+          ],
+          commitsTotal: 1,
+          reviews: [{ author: forgePerson, state: "commented", submittedAt: forgeTimes.updatedAt }],
+          requestedReviewers: [{ login: "brook" }],
+          threads: [
+            {
+              id: "thread-2",
+              path: "src/login.ts",
+              line: 12,
+              startLine: 10,
+              side: "new",
+              resolved: false,
+              outdated: false,
+              comments: [
+                {
+                  ...forgeComment,
+                  id: "review_1",
+                  author: forgePerson,
+                  body: "What happens at expiry?",
+                },
+              ],
+              commentsMore: false,
+              canResolve: true,
+              canReply: true,
+            },
+          ],
+          threadsMore: false,
+          commentPage,
+          mergeMethods: ["merge", "squash", "rebase"],
+          viewer: { canEdit: true, canMerge: true, canReview: false },
+          locked: false,
+        },
+      },
+    ],
+  },
+  "forge.comments": {
+    params: [{ target: forgeProject, number: 41, cursor: "next-comments" }],
+    result: [commentPage],
+  },
+  "forge.comment": {
+    params: [{ target: forgeProject, id: forgeComment.id }],
+    result: [{ comment: forgeComment }],
+  },
+  "forge.choices": {
+    params: [{ target: forgeProject, refresh: true }],
+    result: [
+      {
+        labels: { items: [forgeLabel], more: false },
+        milestones: { items: [forgeMilestone], more: false },
+        assignable: { items: [forgePerson], more: false },
+      },
+    ],
+  },
+};
+
 /**
  * Example messages, as the JSON a peer sends. The tests parse each one against its schema, and the
  * Kotlin parser's fixtures are generated from them. Each example is valid. Keep at least one per
@@ -3060,6 +3292,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("notifications.subscribe", 150, notificationsSubscribe.params),
     ...requests("folders.list", 200, foldersList.params),
     ...requests("projects.add", 220, projectsAdd.params),
+    ...requests("projects.clone", 225, projectsClone.params),
+    ...requests("clones.subscribe", 230, clonesSubscribe.params),
+    ...requests("clones.cancel", 235, clonesCancel.params),
     ...requests("projects.rename", 240, projectsRename.params),
     ...requests("agents.setupStart", 6900, setupStart.params),
     ...requests("agents.setupInput", 6910, setupInput.params),
@@ -3119,6 +3354,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("pullRequests.generate", 1840, pullGenerate.params),
     ...requests("pullRequests.publish", 1830, pullPublish.params),
     ...requests("forge.account", 1700, forgeAccount.params),
+    ...Object.entries(forgeExamples).flatMap(([name, examples], index) =>
+      requests(name as MethodName, 1900 + index * 10, examples.params),
+    ),
     ...requests("pages.list", 1200, pagesList.params),
     ...requests("pages.read", 1210, pagesRead.params),
     ...requests("usage.limits", 1780, usageLimits.params),
@@ -3143,6 +3381,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(150, notificationsSubscribe.result),
     ...replies(200, foldersList.result),
     ...replies(220, projectsAdd.result),
+    ...replies(225, projectsClone.result),
+    ...replies(230, clonesSubscribe.result),
+    ...replies(235, clonesCancel.result),
     ...replies(240, projectsRename.result),
     ...replies(6900, setupStart.result),
     ...replies(6910, setupInput.result),
@@ -3211,6 +3452,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       "This branch is the base branch. Move the work to a branch of its own before you publish.",
     ),
     ...replies(1700, forgeAccount.result),
+    ...Object.values(forgeExamples).flatMap((examples, index) =>
+      replies(1900 + index * 10, examples.result),
+    ),
     refusal(1703, "forge_unavailable", forgeAccount.result[2]!.message!),
     refusal(1704, "forge_signed_out", forgeAccount.result[1]!.message!),
     refusal(
@@ -3220,6 +3464,12 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ),
     refusal(1706, "forge_failed", "GitHub gave a pull request the server cannot read."),
     refusal(1707, "not_on_forge", "This repository's remote is not on GitHub."),
+    refusal(
+      1708,
+      "forge_rate_limited",
+      "GitHub's rate limit for this sign-in is used up until 14:05. Try again then.",
+    ),
+    refusal(1709, "forge_no_permission", "This GitHub sign-in may not do that in this repository."),
     ...replies(1200, pagesList.result),
     ...replies(1210, pagesRead.result),
     ...replies(1780, usageLimits.result),
@@ -3272,6 +3522,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...timelineChanged.map((data) => ({ type: "event", name: "timeline.changed", data })),
     ...wordListChanged.map((data) => ({ type: "event", name: "dictation.wordListChanged", data })),
     ...dictationStates.map((data) => ({ type: "event", name: "dictation.changed", data })),
+    ...cloneStates.map((data) => ({ type: "event", name: "clones.changed", data })),
     ...dictationText.map((data) => ({ type: "event", name: "dictation.text", data })),
     ...dictationPreview.map((data) => ({ type: "event", name: "dictation.preview", data })),
     ...dictationNotice.map((data) => ({ type: "event", name: "dictation.notice", data })),
@@ -3992,6 +4243,9 @@ export const methodExamples: Record<
   "notifications.subscribe": notificationsSubscribe,
   "folders.list": foldersList,
   "projects.add": projectsAdd,
+  "projects.clone": projectsClone,
+  "clones.subscribe": clonesSubscribe,
+  "clones.cancel": clonesCancel,
   "projects.rename": projectsRename,
   "agents.setupStart": setupStart,
   "agents.setupInput": setupInput,
@@ -4037,6 +4291,7 @@ export const methodExamples: Record<
   "pullRequests.generate": pullGenerate,
   "pullRequests.publish": pullPublish,
   "forge.account": forgeAccount,
+  ...forgeExamples,
   "files.list": filesList,
   "files.read": filesRead,
   "files.search": filesSearch,
@@ -4086,6 +4341,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "timeline.changed": timelineChanged,
   "dictation.wordListChanged": wordListChanged,
   "dictation.changed": dictationStates,
+  "clones.changed": cloneStates,
   "dictation.text": dictationText,
   "dictation.preview": dictationPreview,
   "dictation.notice": dictationNotice,

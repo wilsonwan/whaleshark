@@ -988,6 +988,69 @@ async function checkSessionList() {
   await back;
 }
 
+function worktreeChoice() {
+  return document.querySelector<HTMLElement>(
+    '[data-view="new-session"] [role="checkbox"][aria-label="Worktree"]',
+  );
+}
+
+export function completedWorktreeRow(root: ParentNode) {
+  const rows = root.querySelectorAll<HTMLElement>(
+    'aside[aria-label="Sidebar"] button[data-row-id][aria-current="page"]',
+  );
+  return [...rows].find(
+    (row) => sessionRowLabel.exec(row.getAttribute("aria-label") ?? "")?.[2] === "Done",
+  );
+}
+
+async function checkWorktree() {
+  newSessionButton(document)!.click();
+  await until(() => pickerText(document, "Project") !== null, "the project picker");
+  if (pickerText(document, "Project") !== smokeSessionName)
+    await choosePicker("new-session", "Project", smokeSessionName);
+  await until(
+    () => pickerText(document, "Agent")?.includes(smokeAgentName) === true,
+    "the fake agent",
+  );
+  await until(
+    () => worktreeChoice()?.hasAttribute("data-disabled") === false,
+    "the Worktree choice (Git 2.34.0 or newer is required)",
+  );
+  worktreeChoice()!.click();
+  await until(
+    () => viewPickerText(document, "new-session", "Base")?.includes("Current") === true,
+    "Current as the base",
+  );
+  await sendFromComposer("default");
+  await until(
+    () =>
+      sessionRowCount(document) === 2 &&
+      !!document.querySelector('main button[aria-label="Branch ws/default"]') &&
+      !!completedWorktreeRow(document),
+    "a second session on ws/default with its turn done",
+    turnTimeoutMs,
+  );
+  await chooseFromRowMenu(completedWorktreeRow(document)!, "Remove worktree…");
+  const confirm = () => {
+    const dialog = dialogTitled(document, "Remove worktree");
+    return dialog?.textContent?.includes("No changes reported")
+      ? buttonWithText(dialog, "Remove worktree")
+      : null;
+  };
+  await until(() => confirm()?.disabled === false, "the clean worktree check");
+  confirm()!.click();
+  await until(
+    () =>
+      document
+        .querySelector(sessionViewSelector)
+        ?.textContent?.includes(
+          "This session's worktree was removed. Start a new session to keep working.",
+        ) === true,
+    "the removed worktree notice",
+    turnTimeoutMs,
+  );
+}
+
 export async function checkSession() {
   await until(() => newSessionButton(document) !== null, "the sidebar's New session button");
   newSessionButton(document)!.click();
@@ -1001,6 +1064,10 @@ export async function checkSession() {
     () => `the agent picker to show Fake agent, not "${pickerText(document, "Agent")}"`,
   );
   await chooseMode("new-session", "Ask for everything");
+  await until(
+    () => worktreeChoice()?.getAttribute("aria-checked") === "false",
+    "Worktree initially unchecked",
+  );
   await checkModelStart();
   await checkComposerInputs();
   await checkSteering();
@@ -1069,6 +1136,7 @@ export async function checkShell(channel: SmokeChannel, packaged = false) {
   await checkAddProject(channel);
   await checkDictation();
   await checkMachines(packaged);
+  if (!packaged) await checkWorktree();
   const badge = document.querySelector('aside[aria-label="Sidebar"] [aria-label^="Instance "]');
   return badge?.getAttribute("aria-label") === "Instance " + badge?.textContent
     ? badge?.textContent
