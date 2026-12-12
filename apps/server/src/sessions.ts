@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
@@ -70,6 +71,7 @@ import {
   type SessionRecord,
   type SessionWorktree,
   type StoredItem,
+  type StoredPullRequest,
   type Unread,
 } from "./session-store.ts";
 import { cutString, fitContent } from "./item-size.ts";
@@ -198,6 +200,7 @@ export interface SessionsOptions {
   maxQueued: number;
   models: Pick<AgentModels, "checkChoice">;
   clock?: SessionClock;
+  turnEnded?: (session: string) => void;
   tools?: SessionTools;
   attachments: SessionAttachments;
   pages: PageStorage;
@@ -483,6 +486,7 @@ export class Sessions implements ToolSessions {
       pinnedAt: null,
       snoozedUntil: null,
       archivedAt: null,
+      pullRequest: null,
       worktree: worktree === undefined ? null : { ...worktree, state: "ready" },
     };
     inTransaction(this.#options.db, () => {
@@ -1865,6 +1869,7 @@ export class Sessions implements ToolSessions {
     if (returned.length > 0) this.#changeQueue(live);
     this.#endDrops(live);
     this.#put(live);
+    this.#options.turnEnded?.(live.record.id);
     this.#options.tools?.turnEnded(live.record.id, outcome.kind === "stopped");
     for (const request of requests) {
       this.#logClosed(live.record.id, request.id, request.kind, "cancelled");
@@ -2092,6 +2097,23 @@ export class Sessions implements ToolSessions {
 
   #logCompaction(sessionId: string, trigger: string, status: string): void {
     this.#options.log(`A ${trigger} compaction of session ${sessionId} ended as ${status}`);
+  }
+
+  givenBase(session: string) {
+    const worktree = this.#get(session).record.worktree;
+    return worktree && this.#store.worktree(worktree.id)?.base;
+  }
+
+  pullRequest(session: string) {
+    return this.#store.pullRequest(session);
+  }
+
+  link(session: string, link: StoredPullRequest) {
+    const live = this.#get(session);
+    const summary = this.#store.link(session, link);
+    if (isDeepStrictEqual(summary, live.record.pullRequest)) return;
+    live.record = { ...live.record, pullRequest: summary };
+    this.#put(live);
   }
 
   #data(live: Live): Session["data"] {
@@ -2428,6 +2450,7 @@ function session(
       pinnedAt: record.pinnedAt,
       snoozedUntil: record.snoozedUntil,
       archivedAt: record.archivedAt,
+      pullRequest: record.pullRequest,
       worktree:
         record.worktree === null
           ? null

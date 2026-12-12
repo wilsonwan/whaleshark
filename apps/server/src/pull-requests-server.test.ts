@@ -1,0 +1,201 @@
+import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { expect, test, vi } from "vite-plus/test";
+import { token } from "./forge-test-support.ts";
+import { write } from "./git-test-support.ts";
+import { migrations } from "./migrations.ts";
+import {
+  prepare,
+  commit,
+  input,
+  none,
+  open,
+  pull,
+  pulls,
+  sha,
+} from "./pull-request-test-support.ts";
+import { openStorage } from "./storage.ts";
+import {
+  connect,
+  dataDir,
+  folder,
+  start,
+  startSession,
+  stop,
+  useSessionServers,
+  waitForState,
+} from "./test-session-server.ts";
+
+useSessionServers();
+
+test("publish commits every change, pushes, links once and restores the summary on restart", async () => {
+  const { gh, env, run, remote, answers } = prepare();
+  const created = { ...pull, draft: true, title: input.title };
+  gh.answer(none, { ...answers, [pulls]: { json: created }, [pulls + "/42"]: { json: created } });
+  const server = await start("sessions", env);
+  const peer = await connect();
+  const session = await startSession(peer);
+  for (const path of ["a", "b", "c", "new"]) write(folder, path, "second");
+  const published = await peer.client.call("pullRequests.publish", {
+    session,
+    ...input,
+    title: " " + input.title + " ",
+    commit,
+  });
+  const head = run("rev-parse", "HEAD");
+  expect(published).toMatchObject({
+    created: true,
+    commit: head,
+    pushed: { branch: "topic", remote: "origin" },
+    pullRequest: { number: 42, linkedBy: "published", title: input.title },
+  });
+  expect(remote("rev-parse", "topic")).toBe(head);
+  expect(run("log", "-1", "--format=%B")).toBe(commit.message);
+  expect(run("diff", "--name-only", "HEAD^", "HEAD").split("\n")).toEqual(["a", "b", "c", "new"]);
+  const creates = gh.api().filter((call) => call.input);
+  expect(creates).toHaveLength(1);
+  expect(JSON.parse(creates[0]!.input)).toEqual({ ...input, head: "topic", base: "main" });
+  await server.waitForLog(/pullRequests.refresh .*\(publish\) ended with ok/);
+  const summary = { number: 42, state: "draft", checks: "none", pending: 0, failed: 0 };
+  expect(
+    peer.events.flatMap((event) =>
+      event.name === "directory.changed"
+        ? event.data.entities.flatMap((entity) =>
+            entity.kind === "session" && entity.data.pullRequest ? [entity.data.pullRequest] : [],
+          )
+        : [],
+    ),
+  ).toEqual([summary]);
+  const reading = await peer.client.call("pullRequests.get", { session });
+  expect(reading).toMatchObject({
+    upstream: true,
+    pullRequest: { linkedBy: "published", title: input.title },
+  });
+  await stop(server);
+  const logs = server.stderr() + server.stdout();
+  for (const secret of [input.title, input.body.trim(), pull.html_url, token, "widget", "topic"])
+    expect(logs.includes(secret)).toBe(false);
+  for (const file of readdirSync(dataDir, { recursive: true, withFileTypes: true })) {
+    expect(file.name.includes(token)).toBe(false);
+    if (file.isFile())
+      expect(readFileSync(join(file.parentPath, file.name)).includes(token)).toBe(false);
+  }
+  const count = gh.calls().length;
+  await start("sessions", env);
+  const { client } = await connect();
+  expect(
+    (await client.call("sessions.get", { sessions: [session] })).sessions[0]?.data.pullRequest,
+  ).toEqual(summary);
+  expect(await client.call("pullRequests.get", { session })).toEqual(reading);
+  expect(gh.calls()).toHaveLength(count);
+});
+
+test.each(["turn", "push"])(
+  "the session's %s discovers a pull request with 250 checks without a client refresh",
+  async (reason) => {
+    const { gh, env, run, answers } = prepare();
+    if (reason === "turn") run("push", "-u", "origin", "topic");
+    const server = await start("sessions", env);
+    const peer = await connect();
+    const session = await startSession(peer);
+    if (reason === "push")
+      expect((await peer.client.call("pullRequests.refresh", { session })).pullRequest).toBeNull();
+    const page = (n: number) => ({
+      json: {
+        total_count: 250,
+        check_runs: Array(n).fill({ name: "Hidden check", status: "in_progress" }),
+      },
+    });
+    const runs = "repos/acme/widget/commits/" + sha + "/check-runs?per_page=100&page=";
+    gh.answer(none, {
+      ...answers,
+      [open()]: { json: [pull] },
+      [runs + 1]: page(100),
+      [runs + 2]: page(100),
+      [runs + 3]: page(50),
+    });
+    if (reason === "turn") {
+      await peer.client.call("sessions.send", { session, text: "default" });
+      await waitForState(peer, session, "done");
+    } else {
+      await peer.client.call("git.push", { target: { session } });
+    }
+    await server.waitForLog(new RegExp("pullRequests.refresh .*" + reason + ".* ended with ok"));
+    await vi.waitFor(
+      () => {
+        const changes = peer.events.flatMap((event) =>
+          event.name === "directory.changed" ? event.data.entities : [],
+        );
+        expect(changes.at(-1)).toMatchObject({
+          id: session,
+          data: { pullRequest: { number: 42, checks: "pending", pending: 250 } },
+        });
+      },
+      { timeout: 10000 },
+    );
+    const { pullRequest } = await peer.client.call("pullRequests.get", { session });
+    expect(pullRequest?.checks.items).toHaveLength(100);
+    expect(pullRequest?.checks.truncated).toBe(true);
+    expect(server.stderr()).not.toContain("Hidden check");
+  },
+);
+
+test("a turn without an upstream never runs gh, and a missing gh only logs the failure", async () => {
+  const { env, run, gh } = prepare(false);
+  const server = await start("sessions", env);
+  const peer = await connect();
+  const session = await startSession(peer);
+  const send = () => peer.client.call("sessions.send", { session, text: "default" });
+  await send();
+  await server.waitForLog(/pullRequests.refresh .*\(turn\) ended with ok/);
+  run("push", "-u", "origin", "topic");
+  await send();
+  await server.waitForLog(/pullRequests.refresh .*\(turn\) ended with forge_unavailable/);
+  expect(
+    (await peer.client.call("sessions.get", { sessions: [session] })).sessions[0]?.data,
+  ).toMatchObject({ state: "done", pullRequest: null });
+  expect(gh.calls()).toEqual([]);
+});
+
+test("the previous database is backed up and every existing session starts without a link", async () => {
+  const { env } = prepare();
+  const version = migrations.find((m) => m.name === "link sessions to pull requests")!.number - 1;
+  mkdirSync(dataDir, { mode: 0o700 });
+  const old = await openStorage({
+    dataDir,
+    uid: process.getuid!(),
+    stopRequested: () => false,
+    migrations: migrations.slice(0, version),
+  });
+  old.db.prepare("INSERT INTO projects (id,name,path) VALUES ('p','project',?)").run(folder);
+  for (const id of ["s", "t"])
+    old.db
+      .prepare(
+        "INSERT INTO sessions (id,project_id,agent,title,state,created,last_activity,seq) VALUES (?,'p','fake','','idle',1,1,0)",
+      )
+      .run(id);
+  old.db.close();
+  await start("sessions", env);
+  const { client } = await connect();
+  for (const session of ["s", "t"])
+    expect((await client.call("pullRequests.get", { session })).pullRequest).toBeNull();
+  const files = readdirSync(old.backupsFolder);
+  expect(files).toHaveLength(1);
+  const backup = new DatabaseSync(join(old.backupsFolder, files[0]!), { readOnly: true });
+  expect(backup.prepare("PRAGMA user_version").get()?.user_version).toBe(version);
+  expect(() => backup.prepare("SELECT * FROM session_pull_requests")).toThrow();
+  backup.close();
+});
+
+test("shutdown aborts a background forge read", async () => {
+  const { gh, env } = prepare();
+  gh.answer({ wait: "forever" });
+  const server = await start("sessions", env);
+  const peer = await connect();
+  const session = await startSession(peer);
+  await peer.client.call("git.push", { target: { session } });
+  await gh.waitFor(1);
+  await stop(server);
+  await vi.waitFor(() => expect(existsSync("/proc/" + gh.api()[0]!.pid)).toBe(false));
+});

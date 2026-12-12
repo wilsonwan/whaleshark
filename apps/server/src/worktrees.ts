@@ -1,3 +1,4 @@
+import { remoteHead } from "./git-remote.ts";
 import { createHash, type Hash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, opendir, realpath, rmdir, writeFile } from "node:fs/promises";
@@ -592,15 +593,7 @@ export class Worktrees {
     const [only] = usable;
     const remote = usable.includes("origin") ? "origin" : usable.length === 1 ? only : undefined;
     if (remote !== undefined) {
-      const output = await budget.git({
-        cwd: located.root,
-        args: ["symbolic-ref", "-q", `refs/remotes/${remote}/HEAD`],
-        maxStdout: maxSmallOutputBytes,
-        overflow: "fail",
-      });
-      const [target] = output.code === 0 ? outputLines(output.stdout, 1) : [];
-      const prefix = `refs/remotes/${remote}/`;
-      const branch = target?.startsWith(prefix) ? target.slice(prefix.length) : "";
+      const branch = await remoteHead((command) => budget.git(command), located.root, remote);
       if (branch !== "" && fitsName(branch) && fitsName(remote)) {
         return { kind: "remote", remote, branch, fetch: true };
       }

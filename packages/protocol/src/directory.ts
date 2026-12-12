@@ -22,6 +22,15 @@ export const maxProjectNameLength = 100;
 /** An entity's `id`: 1 to 200 characters, opaque to clients. */
 export const entityIdSchema = boundedText(maxEntityIdLength);
 
+export const pullRequestSummarySchema = z.object({
+  number: safeCount().positive(),
+  state: z.enum(["open", "draft", "merged", "closed"]),
+  checks: z.enum(["none", "pending", "passed", "failed"]),
+  failed: safeCount().max(99_999),
+  pending: safeCount().max(99_999),
+});
+export type PullRequestSummary = z.output<typeof pullRequestSummarySchema>;
+
 export const settingsEntityId = "machine";
 export const maxSettingsBytes = 64 * 1024;
 
@@ -213,6 +222,7 @@ export const entityKinds = {
        * The worktree it runs in, or null when it runs in its project's folder. Absent from older
        * servers: read as null.
        */
+      pullRequest: pullRequestSummarySchema.nullable().optional(),
       worktree: sessionWorktreeSchema.nullable().optional(),
     }),
   },

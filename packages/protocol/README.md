@@ -1055,6 +1055,20 @@ Messages have at most 500 code points. A network or other API failure gives `for
 
 Other forge operations use `forge_unavailable` and `forge_signed_out` when the program or sign-in is missing. A push remote outside the supported forge gives `not_on_forge`.
 
+## Pull requests
+
+Each session can link to one pull request. In the directory, `session.data.pullRequest` is either `null` or a summary with `number`, `state` (open, draft, merged or closed), `checks` (none, pending, passed or failed), and the counts `failed` and `pending` capped at 99,999 each. Treat an absent field as `null`. Only a change to this summary produces a directory change.
+
+- `pullRequests.get` takes `session`. It reads the database and Git locally. It returns the stored `pullRequest` or `null`, the current `branch` or `null` for detached HEAD, whether it has an `upstream`, the push `repository` as `{ forge, owner, name }` or `null` without a supported remote, and `suggestedBase`. The suggestion is the worktree's remote base if its remote matches, then the remote's locally recorded default branch, otherwise `null`.
+- `pullRequests.refresh` takes `session` and optionally `force`. It returns the same fields after reading the forge. With no link, or a closed or merged link on a different branch, it searches the current branch. A miss keeps the old link. Otherwise it reads the number in the original repository, even if the push remote changed.
+- `pullRequests.publish` takes `session`, a one-line `title` (1 to 256 code points after trimming), `body` (up to 65,536 code points, passed unchanged), and a boolean `draft`. Optional `base` names a branch in the push repository, up to 255 UTF-8 bytes. Without it the server uses the suggestion or asks the forge for its default. Publishing the base itself gives `same_branch`.
+
+The full link has `number`, nullable `url`, `title`, `state`, `head`, `base`, `headCommit`, `checks`, `checkedAt` (milliseconds since the epoch) and `linkedBy`. A branch lookup writes `branch` and publish writes `published`. Treat unfamiliar link kinds like any other link. Checks include a `summary`, full `counts` for passed, failed, pending and skipped, up to 100 `items` with a name, state and nullable URL, and a `truncated` flag.
+
+Publish checks the branch, Git state, remote, sign-in and base before writing. Optional `commit` has a `message` as for `git.commit` and a boolean `all`. When true, it stages all changes first. Otherwise it commits only the index. The commit and push share the folder's Git write slot. Another publish of the session gets `git_busy` until the first finishes. Publish reuses an open or draft pull request without editing it. The reply has `created`, the new `commit` id if any, `pushed` with the remote and branch as in `git.push`, and the full `pullRequest`. If a later step fails, the error message says which Git steps succeeded.
+
+A turn ending refreshes a linked session or one with an upstream on a forge. Refreshes run one at a time per session and concurrent requests share one follow-up. Within 15 seconds of completion the server returns the stored link. A user refresh with `force: true`, a successful session push and a publish bypass that interval. Background errors leave the session and link unchanged. There is no polling.
+
 ## Worktrees
 
 A project's new worktrees start from a base, on a new branch, in a folder of the worktree folder named after the repository and the branch. `worktrees.bases` lists the bases, and `projects.setWorktreeSettings` changes a project's worktree settings. Neither changes the repository.
