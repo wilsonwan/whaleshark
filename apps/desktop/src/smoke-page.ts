@@ -432,6 +432,16 @@ export function dictationModels(root: ParentNode): string[] {
   });
 }
 
+export function transcriptionShown(root: ParentNode): boolean {
+  const page = dialogTitled(root, "Dictation");
+  return (
+    !!page &&
+    [...page.querySelectorAll("section h3")].some(
+      (heading) => heading.textContent === "Transcription",
+    )
+  );
+}
+
 export async function checkDictation() {
   await until(
     () => settingsPageButton(document, "Dictation") !== null,
@@ -439,8 +449,8 @@ export async function checkDictation() {
   );
   settingsPageButton(document, "Dictation")!.click();
   await until(
-    () => dictationModels(document).length > 0,
-    "the Dictation page to list the server's models",
+    () => transcriptionShown(document) && dictationModels(document).length > 0,
+    "the Dictation page to show Transcription and the server's models",
   );
 }
 

@@ -547,9 +547,13 @@ describe("git.commit", () => {
     hook(repo, "pre-commit", `sleep 600 & echo $! > '${child}'\necho $$ > '${started}'\nwait`);
     const clock = new TestClock();
     const result = open(repo, { clock }).commit("Message");
-    await vi.waitFor(() => expect(existsSync(child) && existsSync(started)).toBe(true), {
-      timeout: 30_000,
-    });
+    await vi.waitFor(
+      () => {
+        for (const path of [started, child])
+          expect(readFileSync(path, "utf8").endsWith("\n")).toBe(true);
+      },
+      { timeout: 30_000 },
+    );
     const hookPids = [started, child].map((path) => Number(readFileSync(path, "utf8")));
     clock.advance(300_000 - 1);
     expect(hookPids.every(alive)).toBe(true);

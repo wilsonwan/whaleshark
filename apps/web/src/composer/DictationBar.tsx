@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { downloadPercent, formatSize } from "../dictation/display";
 import { useDictation } from "../dictation/source";
+import { openSettings } from "../shell/overlays";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
@@ -32,7 +33,7 @@ function line(bar: Bar, loading: boolean) {
     case "listening":
       return loading ? `Loading ${bar.model}…` : `Listening · ${bar.model} · ${bar.machine}`;
     case "transcribing":
-      return "Transcribing…";
+      return `Transcribing… · ${bar.model}`;
     default:
       return bar.message;
   }
@@ -64,6 +65,9 @@ export function DictationBar({ bar, dismiss }: { bar?: Bar; dismiss: () => void 
             >
               <Revealed text={message} />
             </span>
+            {bar.kind === "error" && bar.code && (
+              <Button onClick={() => openSettings("dictation")}>Dictation settings</Button>
+            )}
             {bar.kind === "listening" && !loading && <Elapsed since={bar.since} />}
             {bar.kind === "listening" && (
               <Button onClick={() => bar.recording.finish()}>Stop</Button>
@@ -75,6 +79,9 @@ export function DictationBar({ bar, dismiss }: { bar?: Bar; dismiss: () => void 
             ) : (
               <Button onClick={dismiss}>Dismiss</Button>
             )}
+          </div>
+          <div aria-live="polite" className="wrap-anywhere empty:hidden">
+            {active?.notice}
           </div>
           {failure && (
             <div className="wrap-anywhere text-error">

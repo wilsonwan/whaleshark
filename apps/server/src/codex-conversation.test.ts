@@ -139,7 +139,12 @@ describe("model list", () => {
       });
       const result = models.list(adapter).catch((error: unknown) => error);
       const listing = join(state, "listings");
-      await vi.waitFor(() => expect(existsSync(listing)).toBe(true), { timeout: 10000 });
+      await vi.waitFor(
+        () => {
+          expect(readFileSync(listing, "utf8").endsWith("\n")).toBe(true);
+        },
+        { timeout: 10000 },
+      );
       const record = JSON.parse(readFileSync(listing, "utf8")) as { pid: number; folder: string };
       if (mode === "hang-models") clock.advance(30000);
       expect(await result).toMatchObject({
