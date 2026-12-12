@@ -38,11 +38,11 @@ function publish(store: AgentStore, next: Partial<Pick<AgentStore, "list" | "kno
   for (const listener of store.listeners) listener();
 }
 
-function listAgents(source: SessionSource) {
+export function listAgents(source: SessionSource, fresh = false) {
   const store = storeOf(source);
   const listing = ++store.latest;
   publish(store, { list: { status: "loading" } });
-  void source.listAgents().then((outcome) => {
+  void source.listAgents(fresh).then((outcome) => {
     if (listing !== store.latest) return;
     if (outcome.ok) {
       publish(store, { list: { status: "listed", agents: outcome.value }, known: outcome.value });
