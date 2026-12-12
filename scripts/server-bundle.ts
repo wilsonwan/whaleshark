@@ -145,6 +145,7 @@ const entryFile = "lib/main.js";
 const builtPrograms = {
   main: "src/main.ts",
   "engine-program": "src/dictation/engine-program.ts",
+  "pi-extension": "src/pi-extension.ts",
   "host-main": "src/terminals/host-main.ts",
 };
 const fakeBackendStub = `export function createFakeBackend() {

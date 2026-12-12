@@ -33,7 +33,7 @@ describe("the UI's items for the server's", () => {
 
   test.each(
     examples
-      .filter((item) => item.kind !== "notice" && item.kind !== "page")
+      .filter((item) => item.kind !== "notice")
       .map((item) => [`${item.kind} ${item.id}`, item] as const),
   )("%s keeps the same content", (_, item) => {
     expect(timelineItem(item)).toStrictEqual(JSON.parse(JSON.stringify(item)));
@@ -66,7 +66,7 @@ describe("the UI's items for the server's", () => {
     }
   });
 
-  test.each(["notice", "page"])("a %s is an unknown item until the app draws it", (kind) => {
+  test.each(["notice"])("a %s is an unknown item until the app draws it", (kind) => {
     const item = examples.find((item) => item.kind === kind)!;
     expect(timelineItem(item)).toStrictEqual({
       id: item.id,

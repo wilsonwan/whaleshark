@@ -7,6 +7,7 @@ import {
   type ToolOutcome,
   type ToolSessions,
 } from "./catalogue.ts";
+import type { Conversation } from "./session-tools.ts";
 import { callsPerMinute, maxRunningCalls, type Grant, type RunningCall } from "./tokens.ts";
 
 export const agentClosedText = "The session's agent was closed, so this tool call ended.";
@@ -64,6 +65,7 @@ export interface ToolCallsOptions {
   catalogue: Catalogue;
   sessions: () => ToolSessions;
   terminals?: () => Terminals;
+  conversation?: () => Conversation;
   clock: SessionClock;
   log: (line: string) => void;
 }
@@ -80,7 +82,9 @@ export class ToolCalls {
     const { catalogue, clock, sessions } = this.#options;
     const started = clock.now();
     const entry = catalogue.entries.get(request.name);
-    const end = (result: CallResult, ...[ending, detail]: Ending): CallResult => {
+    let logDetail: string | undefined;
+    const end = (result: CallResult, ...[ending, code]: Ending): CallResult => {
+      const detail = code && logDetail ? `${code} (${logDetail})` : (code ?? logDetail);
       this.#options.log(
         `Tool call in session ${grant.session}: ${entry?.name ?? "an unknown tool"}, ${ending} in ${clock.now() - started} ms${detail === undefined ? "" : `: ${detail}`}`,
       );
@@ -127,6 +131,10 @@ export class ToolCalls {
             signal,
             sessions: sessions(),
             terminals: this.#options.terminals?.(),
+            conversation: this.#options.conversation?.(),
+            logDetail: (detail) => {
+              logDetail = detail;
+            },
             now: () => clock.now(),
             load: request.load,
           }),

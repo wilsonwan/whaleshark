@@ -45,6 +45,8 @@ import {
 } from "./session-worktrees.ts";
 import { memoryDatabase, setupHandlers } from "./test-connection.ts";
 import { TestClock, testAdapter } from "./test-sessions.ts";
+import { sessionTools } from "./tools/session-tools.ts";
+import type { ToolCallsOptions } from "./tools/calls.ts";
 import type { SessionClock } from "./timeline.ts";
 import {
   markFile,
@@ -103,7 +105,11 @@ async function open(options: SceneOptions = {}) {
   const failed: unknown[] = [];
   const agent = testAdapter("test");
   const current = { environment: options.environment ?? env };
+  let toolOptions!: Omit<ToolCallsOptions, "log">;
   const handlers = setupHandlers({
+    onTools: (tools) => {
+      toolOptions = tools;
+    },
     db,
     directory,
     dataDir,
@@ -171,6 +177,7 @@ async function open(options: SceneOptions = {}) {
     failed,
     agent,
     call,
+    toolOptions,
     add,
     project,
     start,
@@ -315,6 +322,100 @@ function hook(name: string, script: string): void {
 }
 
 describe("starting a session in a new worktree", () => {
+  test.each(["model", "worktree"])(
+    "a start cancelled during the %s check leaves the project alone",
+    async (step) => {
+      const steps = steppedGit(["add"]);
+      const scene = await open(step === "model" ? {} : { environment: steps.environment });
+      const { session } = await scene.call("sessions.start", {
+        project: scene.project,
+        agent: "test",
+      });
+      const controller = new AbortController();
+      let release!: () => void;
+      if (step === "model")
+        scene.agent.listing.hold = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      const tool = sessionTools.find((entry) => entry.name === "session_start")!;
+      const pending = tool.run({
+        session: session.id,
+        input: tool.input.parse({ text: "Check", worktree: true, model: "large" }),
+        signal: controller.signal,
+        sessions: scene.toolOptions.sessions(),
+        conversation: scene.toolOptions.conversation?.(),
+        now: () => scene.clock.now(),
+        load: () => {},
+      });
+      if (step === "model") await vi.waitFor(() => expect(scene.agent.listings).toHaveLength(1));
+      else await waitForStep(steps, "add");
+      controller.abort();
+      if (step === "model") release();
+      else steps.open("add");
+      expect(await pending).toMatchObject({ error: expect.stringMatching(/^cancelled: /) });
+      expect(scene.logs.filter((line) => line.startsWith("Worktree create"))).toHaveLength(
+        step === "model" ? 0 : 1,
+      );
+      expect(rows(scene, "sessions")).toHaveLength(1);
+      expect(rows(scene, "worktrees")).toEqual([]);
+      expect(branches()).toEqual(["main"]);
+      expect(worktreeList()).toEqual([repo]);
+      expect(scene.agent.opened).toHaveLength(0);
+      expect(scene.failed).toEqual([]);
+    },
+  );
+
+  test("an agent supplies a local base and a branch through the same start, and a duplicate fails without a session", async () => {
+    git(env, repo, "branch", "develop");
+    const scene = await open();
+    const caller = await scene.start({ branch: "mine" });
+    const tool = sessionTools.find((entry) => entry.name === "session_start")!;
+    const input = tool.input.parse({
+      text: "Test the branch",
+      worktree: true,
+      branch: "topic",
+      baseBranch: "develop",
+    });
+    const launch = (args = input) =>
+      tool.run({
+        session: caller,
+        input: args,
+        signal: new AbortController().signal,
+        sessions: scene.toolOptions.sessions(),
+        conversation: scene.toolOptions.conversation?.(),
+        now: () => scene.clock.now(),
+        load: () => {},
+      });
+    const result = await launch();
+    if ("error" in result) throw new Error(result.error);
+    const { session } = JSON.parse(result.text) as { session: { id: string } };
+    const details = await scene.details(session.id);
+    expect(details).toMatchObject({
+      branch: "topic",
+      base: { given: { kind: "local", branch: "develop" } },
+    });
+    expect(await scene.data(session.id)).toMatchObject({ startedBy: caller });
+    await vi.waitFor(() =>
+      expect(scene.agent.opened[0]?.options.folder).toBe(details.sessionFolder),
+    );
+    expect(scene.agent.last().turns).toEqual(["Test the branch"]);
+    const duplicate = await launch();
+    expect(duplicate).toMatchObject({ error: expect.stringMatching(/^branch_exists: /) });
+    expect(JSON.stringify(duplicate)).not.toContain("topic");
+    const invalid = await launch(
+      tool.input.parse({ text: "go", worktree: true, branch: "folder/..private" }),
+    );
+    expect(invalid).toMatchObject({ error: expect.stringMatching(/^invalid_branch: /) });
+    expect(JSON.stringify(invalid)).not.toContain("folder/..private");
+    const absent = await launch(
+      tool.input.parse({ text: "go", worktree: true, baseBranch: "folder/private" }),
+    );
+    expect(absent).toMatchObject({ error: expect.stringMatching(/^not_found: /) });
+    expect(JSON.stringify(absent)).not.toContain("folder/private");
+    expect(scene.db.prepare("SELECT count(*) AS n FROM sessions").get()?.n).toBe(2);
+    expect(scene.failed).toEqual([]);
+  });
+
   test("each kind of base gives a worktree the agent runs in, with the ignored files copied", async () => {
     remoteWithClone();
     git(env, repo, "branch", "develop");

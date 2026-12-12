@@ -1,3 +1,4 @@
+import { checkPiExtension } from "./pi-extension-check.ts";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -140,6 +141,7 @@ describe("the modules only tests use", () => {
   const entries: BuiltFile[] = [
     { fileName: "main.js", type: "chunk", isEntry: true, moduleIds: [`${src}/main.ts`] },
     { fileName: "engine-program.js", type: "chunk", isEntry: true, moduleIds: [] },
+    { fileName: "pi-extension.js", type: "chunk", isEntry: true, moduleIds: [] },
     { fileName: "host-main.js", type: "chunk", isEntry: true, moduleIds: [] },
   ];
 
@@ -187,11 +189,12 @@ describe("the built server", () => {
     await buildLib(checkoutRoot, lib, "x64");
   });
 
-  test("holds its programs beside each other, and the stand-in for the fake backend", () => {
+  test("holds its programs beside each other, and the stand-in for the fake backend", async () => {
     const names = readdirSync(lib);
     expect(names).toContain("main.js");
     expect(names).toContain("engine-program.js");
     expect(names).toContain("host-main.js");
+    await checkPiExtension(join(lib, "pi-extension.js"), root);
     expect(names.every((name) => name.endsWith(".js"))).toBe(true);
     const code = names.map((name) => readFileSync(join(lib, name), "utf8")).join("\n");
     expect(code).toContain("The fake speech backend is not part of the server bundle");
