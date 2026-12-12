@@ -9,14 +9,21 @@ import {
   type ForgeThread,
 } from "@whaleshark/protocol";
 import type { ForgeRepository, UnlinkedPull, UnlinkedPullFull } from "./forge.ts";
-import { address, loginSchema, pullRequest, record, text } from "./forge-github-fields.ts";
+import {
+  address,
+  loginSchema,
+  pullRequest,
+  record,
+  text,
+  unreadable,
+} from "./forge-github-fields.ts";
 import { redact } from "./forge-run.ts";
 import { MethodError } from "./method-error.ts";
 
 type Node = Record<string, unknown>;
 
 export function invalid(): never {
-  throw new MethodError(errorCode.forgeFailed, "GitHub gave an answer the server cannot read.");
+  throw unreadable();
 }
 
 export function missing(): never {
@@ -37,7 +44,7 @@ export function count(value: unknown) {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : invalid();
 }
 
-function number(value: unknown) {
+export function number(value: unknown) {
   const n = count(value);
   return n > 0 && n < 2 ** 31 ? n : invalid();
 }
@@ -46,11 +53,11 @@ function flag(value: unknown) {
   return typeof value === "boolean" ? value : invalid();
 }
 
-function time(value: unknown) {
+export function time(value: unknown) {
   return typeof value === "string" ? count(Date.parse(value)) : invalid();
 }
 
-function nullable<T>(value: unknown, parse: (value: unknown) => T) {
+export function nullable<T>(value: unknown, parse: (value: unknown) => T) {
   if (value == null) return null;
   try {
     return parse(value);
