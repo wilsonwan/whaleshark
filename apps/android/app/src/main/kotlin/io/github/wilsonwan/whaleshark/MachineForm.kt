@@ -1,0 +1,241 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.connection.Address
+import io.github.wilsonwan.whaleshark.connection.HostKey
+import io.github.wilsonwan.whaleshark.connection.MAX_ADDRESSES
+import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+private val formSaver =
+    listSaver<Form, String>(
+        save = {
+            listOf(it.name, it.user) +
+                it.endpoints.flatMap { field -> listOf(field.host, field.port) }
+        },
+        restore = {
+            Form(it[0], it[1], it.drop(2).chunked(2).map { pair -> Endpoint(pair[0], pair[1]) })
+        },
+    )
+
+@Composable
+private fun Field(
+    label: String,
+    tag: String,
+    value: String,
+    error: FieldError?,
+    update: (String) -> Unit,
+) {
+    val message = error?.takeIf { it.field == tag }?.message
+    OutlinedTextField(
+        value,
+        { if (it.length <= MAX_CODE_BYTES) update(it) },
+        Modifier.fillMaxWidth().testTag(tag),
+        singleLine = true,
+        label = { Text(label) },
+        isError = message != null,
+        supportingText = message?.let { { Text(it) } },
+    )
+}
+
+private fun warning(address: Address) =
+    "Forget the host key of ${address.host}? Only do this if you know the machine's key changed, for example after a reinstall. Otherwise someone may be intercepting the connection."
+
+@Composable
+internal fun MachineForm(
+    shell: Shell,
+    all: List<MachineEntry>,
+    old: MachineEntry?,
+    back: () -> Unit,
+    open: (MachineEntry) -> Unit,
+    onSaved: (MachineEntry?) -> Unit,
+) {
+    val adding = old == null
+    val full = adding && all.size >= MAX_MACHINES
+    val scope = rememberCoroutineScope()
+    var form by
+        rememberSaveable(stateSaver = formSaver) { mutableStateOf(old?.let(::Form) ?: Form()) }
+    var text by rememberSaveable { mutableStateOf("") }
+    var oversized by rememberSaveable { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var dialog by rememberSaveable { mutableStateOf<String?>(null) }
+    var known by remember { mutableStateOf<Map<Address, HostKey>?>(null) }
+    LaunchedEffect(old) {
+        if (old != null)
+            try {
+                known = shell.pins(old)
+            } catch (_: Exception) {
+                error = "Could not read host keys."
+            }
+    }
+    val parsed = remember(text) { if (text.isEmpty()) null else runCatching { parsePairing(text) } }
+    val code = parsed?.getOrNull()
+    val duplicate = code?.duplicate(all)
+    val invalid = form.error(all.filterNot { it.id == old?.id })
+    val canSave =
+        !full &&
+            !busy &&
+            oversized == null &&
+            duplicate == null &&
+            invalid == null &&
+            (text.isEmpty() || code != null) &&
+            (adding || known != null)
+    fun paste(value: String) {
+        oversized = if (value.fits(MAX_CODE_BYTES)) null else oversizedMessage(value)
+        text = if (oversized != null) "" else value
+        form =
+            if (text.isEmpty()) Form()
+            else runCatching { parsePairing(text).form }.getOrDefault(Form())
+        error = null
+    }
+    fun change(action: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        error = null
+        dialog = null
+        scope.launch {
+            try {
+                action()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                error = "Could not save the change. Check the host keys and available storage."
+            } finally {
+                busy = false
+            }
+        }
+    }
+    fun save(remove: Boolean = false) = change {
+        onSaved(shell.save(old, if (remove) null else form, code?.pins.orEmpty()))
+    }
+    val removed =
+        known.orEmpty().keys.filter { key ->
+            form.endpoints.none { it.validHost && it.validPort && it.address().same(key) }
+        }
+    Column(Modifier.fillMaxSize()) {
+        Header(if (adding) "Add a machine" else "Machine settings", back)
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (full) Text(FULL)
+            if (adding) {
+                Scanner(::paste)
+                OutlinedTextField(
+                    text,
+                    ::paste,
+                    Modifier.fillMaxWidth().testTag("paste"),
+                    label = { Text("Paste a code") },
+                    maxLines = 4,
+                )
+                oversized?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                parsed?.exceptionOrNull()?.message?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error)
+                }
+                if (text.isNotEmpty() || oversized != null)
+                    Action("Enter by hand", "manual") { paste("") }
+                if (duplicate != null) {
+                    Text("This machine is already saved as ${duplicate.name}.")
+                    Action("Open machine", "open-saved") { open(duplicate) }
+                }
+            }
+            Field("Name", "name", form.name, invalid) { form = form.copy(name = it) }
+            Field("User", "user", form.user, invalid) { form = form.copy(user = it) }
+            if (code != null) {
+                for ((address, pin) in code.pins) Text("$address\n${pin.type} ${pin.fingerprint}")
+            } else {
+                for ((index, endpoint) in form.endpoints.withIndex()) {
+                    fun edit(next: Endpoint) {
+                        form =
+                            form.copy(
+                                endpoints =
+                                    form.endpoints.toMutableList().apply { set(index, next) }
+                            )
+                    }
+                    Field("Host", "host$index", endpoint.host, invalid) {
+                        edit(endpoint.copy(host = it))
+                    }
+                    Field("Port", "port$index", endpoint.port, invalid) {
+                        edit(endpoint.copy(port = it))
+                    }
+                    if (old != null) {
+                        val pair =
+                            known.orEmpty().entries.find {
+                                endpoint.validHost &&
+                                    endpoint.validPort &&
+                                    it.key.same(endpoint.address())
+                            }
+                        if (pair != null) {
+                            Text("${pair.value.type} ${pair.value.fingerprint}")
+                            Action("Forget host key", "forget$index", !busy) {
+                                dialog = pair.key.toString()
+                            }
+                        }
+                        if (form.endpoints.size > 1)
+                            Action("Remove address", "remove$index", !busy) {
+                                form =
+                                    form.copy(
+                                        endpoints =
+                                            form.endpoints.filterIndexed { i, _ -> i != index }
+                                    )
+                            }
+                    }
+                }
+                if (old != null && form.endpoints.size < MAX_ADDRESSES)
+                    Action("Add address", "more") {
+                        form = form.copy(endpoints = form.endpoints + Endpoint())
+                    }
+            }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            Button(
+                onClick = { if (removed.isEmpty()) save() else dialog = "addresses" },
+                enabled = canSave,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("save"),
+            ) {
+                Text(if (adding) "Add" else "Save")
+            }
+            if (old != null) Action("Remove machine", "remove", !busy) { dialog = "remove" }
+        }
+    }
+    val close: () -> Unit = { dialog = null }
+    when (dialog) {
+        null -> Unit
+        "remove" ->
+            Confirm("Remove ${old?.name} and its saved host keys?", "Remove machine", close) {
+                save(remove = true)
+            }
+        "addresses" ->
+            if (known != null)
+                Confirm(
+                    removed.joinToString("\n\n", transform = ::warning),
+                    "Forget and save",
+                    close,
+                ) {
+                    save()
+                }
+        else ->
+            if (old != null)
+                known
+                    ?.keys
+                    ?.find { it.toString() == dialog }
+                    ?.let { address ->
+                        Confirm(warning(address), "Forget host key", close) {
+                            change {
+                                shell.forget(old.id, address)
+                                known = shell.pins(old)
+                            }
+                        }
+                    }
+    }
+}

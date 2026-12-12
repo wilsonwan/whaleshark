@@ -12,6 +12,7 @@ import io.github.wilsonwan.whaleshark.connection.KnownHosts
 import io.github.wilsonwan.whaleshark.connection.MachineConnections
 import io.github.wilsonwan.whaleshark.connection.PersonPrompts
 import io.github.wilsonwan.whaleshark.connection.PhoneKeys
+import io.github.wilsonwan.whaleshark.connection.SshClient
 import io.github.wilsonwan.whaleshark.connection.SshlibClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +28,7 @@ class Machines(
     application: Application,
     prompts: PersonPrompts,
     sealer: KeySealer = AndroidKeystoreSealer(),
+    client: SshClient = SshlibClient(),
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val connectivity = application.getSystemService(ConnectivityManager::class.java)
@@ -38,7 +40,7 @@ class Machines(
         MachineConnections(
             scope,
             ConnectionParts(
-                client = SshlibClient(),
+                client = client,
                 keys = phoneKeys,
                 knownHosts = knownHosts,
                 prompts = prompts,

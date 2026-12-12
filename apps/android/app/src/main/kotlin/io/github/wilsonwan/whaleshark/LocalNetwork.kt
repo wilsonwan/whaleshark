@@ -1,0 +1,28 @@
+package io.github.wilsonwan.whaleshark
+
+import io.github.wilsonwan.whaleshark.connection.Address
+import io.github.wilsonwan.whaleshark.connection.MachineEntry
+
+internal fun Address.isLan(): Boolean {
+    val name = host.lowercase().removeSuffix(".")
+    if (name.endsWith(".local")) return true
+    if (':' in name) {
+        if (name.startsWith("fd7a:115c:a1e0:")) return false
+        val first = name.substringBefore(':').toIntOrNull(16) ?: return false
+        return first in 0xfc00..0xfdff || first in 0xfe80..0xfebf
+    }
+    val parts = name.split('.')
+    if (parts.size != 4 || parts.any { it.length !in 1..3 || it.toIntOrNull() !in 0..255 })
+        return false
+    val (a, b) = parts.map(String::toInt)
+    return a == 10 || a == 172 && b in 16..31 || a == 192 && b == 168 || a == 169 && b == 254
+}
+
+internal fun MachineEntry.needsPermission(sdk: Int, allowed: Boolean) =
+    sdk >= 37 && !allowed && addresses.any(Address::isLan)
+
+internal fun MachineEntry.reachable(sdk: Int, allowed: Boolean): MachineEntry? {
+    if (!needsPermission(sdk, allowed)) return this
+    val usable = addresses.filterNot(Address::isLan)
+    return if (usable.isEmpty()) null else copy(addresses = usable)
+}
