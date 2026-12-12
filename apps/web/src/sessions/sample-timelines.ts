@@ -319,6 +319,7 @@ export function sampleTimelines(start: number): Record<string, ItemDraft[]> {
       {
         id: "u1",
         kind: "user",
+        from: { session: "s05" },
         text: "Make the SSH tunnel reconnect with exponential backoff and release stale forwarded ports before rebinding. Verify with the ssh package test suite on `build-linux`.",
         time: ago(14 * minute),
       },
@@ -452,8 +453,58 @@ export function sampleTimelines(start: number): Record<string, ItemDraft[]> {
     s06: [
       ...exchange("Update the OpenAPI spec", ago(3 * hour + 5 * minute), codex),
       {
-        ...review,
+        id: "scope",
+        kind: "request",
+        request: "scope",
+        details: {
+          kind: "question",
+          questions: [
+            {
+              header: null,
+              text: "Which responses need a retry header?",
+              multiple: false,
+              options: [],
+              written: true,
+            },
+          ],
+        },
+        outcome: "answered",
+        answers: [{ chosen: [], written: "Only rate-limited responses." }],
+        answeredBy: { session: "s02" },
+        time: ago(3 * hour + 2 * minute),
+      },
+      {
         id: "examples",
+        kind: "request",
+        request: "examples",
+        details: {
+          kind: "question",
+          questions: [
+            {
+              header: null,
+              text: "Do you have an example response?",
+              multiple: false,
+              options: [],
+              written: true,
+            },
+          ],
+        },
+        outcome: "dismissed",
+        answeredBy: { session: "s02" },
+        time: ago(3 * hour + minute),
+      },
+      {
+        id: "k1",
+        kind: "compaction",
+        automatic: false,
+        status: "done",
+        tokensBefore: 168_000,
+        tokensAfter: 24_000,
+        time: ago(3 * hour),
+      },
+      {
+        ...review,
+        id: "validate-examples",
         description: "Validate the response examples",
         status: "done",
         result: "All **12 examples** match the response schema.",
@@ -479,15 +530,6 @@ export function sampleTimelines(start: number): Record<string, ItemDraft[]> {
         description: "Compare the documented endpoints with the router",
         status: "running",
         progress: { toolUses: 3, tokens: 740, lastTool: "Read", summary: "Checking route names" },
-      },
-      {
-        id: "k1",
-        kind: "compaction",
-        automatic: false,
-        status: "done",
-        tokensBefore: 168_000,
-        tokensAfter: 24_000,
-        time: ago(3 * hour),
       },
     ],
     s11: [],

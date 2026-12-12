@@ -541,7 +541,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     }
     const [oldest, ...rest] = entries;
     if (ended.state === "done" && oldest?.kind === "follow-up") {
-      beginTurn(withQueue(session, rest), oldest.text, {}, oldest.attachments);
+      beginTurn(withQueue(session, rest), oldest.text, {}, oldest.attachments, oldest.from);
     } else {
       publish({ sessions: [untaken.length === 0 ? session : withQueue(session, entries)] });
     }
@@ -566,6 +566,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         id: `${context.prefix}message`,
         kind: "user",
         text: steer.text,
+        ...(steer.from && { from: steer.from }),
         ...(steer.attachments && { attachments: steer.attachments }),
         time: Date.now(),
       });
@@ -769,12 +770,14 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     text: string,
     fields: Partial<Session>,
     attachments?: readonly Attachment[],
+    from?: QueueEntry["from"],
   ) {
     const context = replyContext(entry.id);
     write(entry.id, {
       id: `${context.prefix}message`,
       kind: "user",
       text,
+      ...(from && { from }),
       ...(attachments?.length && { attachments }),
       time: Date.now(),
     });
@@ -1355,6 +1358,11 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     loadArchived,
     searchArchived,
     retain: () => {},
+    showReference(id) {
+      const session = hidden.get(id);
+      if (session) giveOut([session]);
+      return () => {};
+    },
     listCommands,
     findFiles,
     upload: uploads.upload,

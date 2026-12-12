@@ -1,3 +1,4 @@
+import { OriginLine, useOrigin } from "../sessions/Origin";
 import type { SessionHold } from "@whaleshark/protocol";
 import { Revealed } from "../ui/Revealed";
 import { PageCard } from "../pages/PageCard";
@@ -46,10 +47,21 @@ export const isTurnPart = (item: TimelineItem) =>
   item.kind === "tool" || item.kind === "request" || item.kind === "subagent";
 
 function UserMessageView({ item }: { item: UserMessage }) {
+  const sender = useOrigin(item.from?.session);
   return (
-    <article aria-label="You" className="flex justify-end">
+    <article
+      aria-label={sender ? `Message from ${sender.name}` : "You"}
+      className="flex justify-end"
+    >
       <div className="max-w-[85%] min-w-0 rounded-lg border border-user-msg-border bg-user-msg px-3.5 py-2.5">
-        {item.text && <Markdown text={item.text} breaks />}
+        {sender && <OriginLine label="From" origin={sender} />}
+        {sender ? (
+          <p className="whitespace-pre-wrap wrap-anywhere">
+            <Revealed text={item.text} controls />
+          </p>
+        ) : (
+          item.text && <Markdown text={item.text} breaks />
+        )}
         <AttachmentChips chips={uploaded(item.attachments)} />
       </div>
     </article>

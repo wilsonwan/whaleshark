@@ -755,6 +755,19 @@ describe("the sample set", () => {
     ).toBe(true);
   });
 
+  test("the sample includes an archived launcher and both question outcomes", () => {
+    const launcher = sample.sessions.find((entry) => entry.id === "s01")!.startedBy;
+    expect(sample.sessions.find((entry) => entry.id === launcher)?.archivedAt).toEqual(
+      expect.any(Number),
+    );
+    const outcomes = sample.timelines!.s06!.flatMap((item) =>
+      item.kind === "request" && "answeredBy" in item && item.answeredBy?.session === "s02"
+        ? [item.outcome]
+        : [],
+    );
+    expect(outcomes).toEqual(["answered", "dismissed"]);
+  });
+
   test("answering the open request lets the agent take the steer, and then run the follow-up", async () => {
     const source = createMockSource(sampleSet(T0));
     const entry = source.getState()!.sessions.find((one) => one.id === "s01")!;
@@ -764,9 +777,13 @@ describe("the sample set", () => {
     const queue = await source.queue("s01");
     expect(queue.ok && queue.value).toEqual([]);
     expect(source.getState()!.sessions.find((one) => one.id === "s01")!.state).toBe("done");
-    const users = (await source.fetchTimeline("s01")).items.flatMap((item) =>
-      item.kind === "user" ? [item.text] : [],
-    );
+    const items = (await source.fetchTimeline("s01")).items;
+    expect(items.flatMap((item) => (item.kind === "user" ? [item.from?.session] : []))).toEqual([
+      "s05",
+      "s09",
+      "s05",
+    ]);
+    const users = items.flatMap((item) => (item.kind === "user" ? [item.text] : []));
     expect(users.slice(-2)).toEqual([
       "Release the stale forwarded ports before the tunnel rebinds.",
       "Then run the whole ssh package suite again.",

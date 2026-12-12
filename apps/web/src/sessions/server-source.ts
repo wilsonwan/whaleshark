@@ -135,6 +135,7 @@ function sessionOf({ id, data }: SessionEntity, agentName: string): Session {
   const fields = {
     id,
     project: data.project,
+    ...(data.startedBy !== undefined && { startedBy: data.startedBy }),
     agent: data.agent,
     agentName,
     mode: data.mode ?? null,
@@ -274,7 +275,9 @@ export function createServerSource(server: DesktopServer, localServer = true): S
     | { text: string; token: number; resolve: (result: SearchResult) => void }
     | undefined;
   let getQueue: string[] = [];
-  let getting = false;
+  let getting: { generation: number; batch: string[] } | undefined;
+  const references = new Map<string, { count: number }>();
+  const pendingReferences = new Set<string>();
   let getGeneration = 0;
   let epochAsked: string | undefined;
   let names = new Map<string, string>();
@@ -583,6 +586,7 @@ export function createServerSource(server: DesktopServer, localServer = true): S
     for (const lose of unanswered) lose();
     for (const id of removedSessions) forget(id);
     awaited = [];
+    references.clear();
     reset([]);
     connection = undefined;
     cursor = undefined;
@@ -619,6 +623,7 @@ export function createServerSource(server: DesktopServer, localServer = true): S
     if (next.state === "connected") {
       if (next.connection !== connection) {
         connection = next.connection;
+        retryReferences();
         live = false;
         tooOld = false;
         subscribe(true);
@@ -717,6 +722,14 @@ export function createServerSource(server: DesktopServer, localServer = true): S
     pagesFailure = null;
     getGeneration++;
     getQueue = [...kept.keys(), ...awaited.filter((id) => !given.has(id))];
+    retryReferences();
+  }
+
+  function retryReferences() {
+    pendingReferences.clear();
+    for (const id of references.keys()) {
+      if (!sessions.has(id) && !getQueue.includes(id)) pendingReferences.add(id);
+    }
   }
 
   function staleReply(epoch: string, sentOn: string | undefined) {
@@ -725,31 +738,56 @@ export function createServerSource(server: DesktopServer, localServer = true): S
     if (!subscribing) subscribe();
   }
 
+  function showReference(id: string) {
+    const entry = references.get(id) ?? { count: 0 };
+    entry.count++;
+    references.set(id, entry);
+    const inFlight = getting?.generation === getGeneration && getting.batch.includes(id);
+    if (!sessions.has(id) && !inFlight && !getQueue.includes(id)) {
+      if (pendingReferences.size === 0) queueMicrotask(() => void drainGets());
+      pendingReferences.add(id);
+    }
+    return () => {
+      if (--entry.count || references.get(id) !== entry) return;
+      references.delete(id);
+      pendingReferences.delete(id);
+    };
+  }
+
   async function drainGets() {
-    if (getting || !live || getQueue.length === 0) return;
-    getting = true;
+    if (closed || getting || !live) return;
     const on = connection;
     const generation = getGeneration;
-    const batch = getQueue.splice(0, maxGetSessions);
+    const required = getQueue.splice(0, maxGetSessions);
+    const batch = [...required];
+    for (const id of pendingReferences) {
+      if (batch.length === maxGetSessions) break;
+      pendingReferences.delete(id);
+      if (!sessions.has(id)) batch.push(id);
+    }
+    if (!batch.length) return;
+    getting = { generation, batch };
     const sentOn = cursor?.epoch;
     const outcome = await ask("sessions.get", { sessions: batch });
-    getting = false;
-    if (generation === getGeneration) settleGets(batch, outcome, sentOn);
+    getting = undefined;
+    if (closed) return;
+    if (generation === getGeneration) settleGets(required, outcome, sentOn);
     // A lost batch waits for the next subscription, unless that has replied already.
     if (!connectionGone(outcome) || connection !== on) void drainGets();
   }
 
   function settleGets(
-    batch: readonly string[],
+    required: readonly string[],
     outcome: RequestOutcome<"sessions.get">,
     sentOn: string | undefined,
   ) {
     if (connectionGone(outcome)) {
-      getQueue = [...batch, ...getQueue];
+      getQueue = [...required, ...getQueue];
+      for (const id of required) pendingReferences.delete(id);
       return;
     }
     if (outcome.outcome !== "result") {
-      const ended = batch.filter((id) => awaited.includes(id));
+      const ended = required.filter((id) => awaited.includes(id));
       awaited = awaited.filter((id) => !ended.includes(id));
       report({ ...noChange, removedSessions: ended });
       return;
@@ -757,7 +795,9 @@ export function createServerSource(server: DesktopServer, localServer = true): S
     const { epoch, sessions: given, missing } = outcome.result;
     if (epoch !== cursor?.epoch) return staleReply(epoch, sentOn);
     const changed = holdAll(given, epoch);
-    const gone = missing.filter((id) => sessions.has(id) || awaited.includes(id));
+    const gone = missing.filter(
+      (id) => required.includes(id) && (sessions.has(id) || awaited.includes(id)),
+    );
     for (const id of gone) forget(id);
     awaited = awaited.filter((id) => !gone.includes(id));
     report({ ...noChange, sessions: changed, removedSessions: gone });
@@ -1220,6 +1260,7 @@ export function createServerSource(server: DesktopServer, localServer = true): S
     loadArchived,
     searchArchived,
     retain,
+    showReference,
     listCommands: (session) => call("sessions.commands", { session }, (result) => result),
     findFiles: (target, query) => call("files.find", { target, query }, (result) => result),
     upload: async (name, bytes, signal) => {
@@ -1233,11 +1274,12 @@ export function createServerSource(server: DesktopServer, localServer = true): S
     send,
     queue: (session) =>
       call("sessions.queue", { session }, ({ entries }) =>
-        entries.map(({ id, kind, text, at, attachments }) => ({
+        entries.map(({ id, kind, text, at, attachments, from }) => ({
           id,
           kind: kind === "steer" || kind === "follow-up" ? kind : "unknown",
           text,
           at,
+          ...(from && { from }),
           ...(attachments && { attachments }),
         })),
       ),
