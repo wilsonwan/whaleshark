@@ -1,10 +1,12 @@
 import {
+  appendFileSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
   writeSync,
 } from "node:fs";
@@ -21,13 +23,17 @@ import {
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import type { Transfers } from "../connection.ts";
 import { isStorageError } from "../database.ts";
+import { systemFiles } from "../files-system.ts";
+import { hasMkfifo, makeFifo, releasePipe } from "../files-test-support.ts";
 import { MethodError } from "../method-error.ts";
 import * as storedFiles from "../stored-files.ts";
 import { memoryDatabase, setupConnection, setupHandlers } from "../test-connection.ts";
 import { TestClock, testAttachments } from "../test-sessions.ts";
+import { withTimeout } from "../test-support.ts";
 import {
   attachmentLimits,
   attachmentsFolderName,
+  CopyError,
   type AttachmentLimits,
   type WriteBytes,
 } from "./attachments.ts";
@@ -84,6 +90,7 @@ function setup(
   options: {
     limits?: Partial<AttachmentLimits>;
     write?: WriteBytes;
+    open?: typeof systemFiles.open;
   } = {},
 ) {
   const dataDir = dataFolder();
@@ -95,6 +102,7 @@ function setup(
     log: (line) => logs.push(line),
     limits: { ...attachmentLimits, ...options.limits },
     ...(options.write && { write: options.write }),
+    ...(options.open && { files: { ...systemFiles, open: options.open } }),
   });
   const store = new AttachmentStore(db);
   const folder = join(dataDir, attachmentsFolderName);
@@ -130,7 +138,7 @@ function setup(
     if (state === "sent") store.send([id], since);
     if (state === "queued") store.queue([id], "no-session", "no-entry", since);
   };
-  return { db, clock, logs, attachments, store, folder, client, upload, entries, row };
+  return { db, clock, logs, attachments, store, folder, client, upload, entries, row, dataDir };
 }
 
 async function stored(outcome: Outcome, settled: Promise<unknown>): Promise<Attachment> {
@@ -589,5 +597,390 @@ describe("the server's memory for an upload", () => {
     );
     expect(peak).toBeGreaterThan(2 * mebibyte);
     expect(peak).toBeLessThan(bound);
+  });
+});
+
+function copies(options?: Parameters<typeof setup>[0]) {
+  const h = setup(options);
+  const root = dataFolder();
+  const controller = new AbortController();
+  const args = {
+    signal: controller.signal,
+    deadline: h.clock.now() + minute,
+    scrub: (text: string) => text,
+    check: () => {},
+  };
+  const file = (name: string, bytes: Uint8Array | string = text) => {
+    const path = join(root, name);
+    writeFileSync(path, bytes);
+    return path;
+  };
+  const clean = () => {
+    expect(h.entries()).toEqual([]);
+    expect(h.store.all()).toEqual([]);
+    expect(h.clock.pending).toBe(0);
+  };
+  return { ...h, root, controller, args, file, clean };
+}
+
+describe("attachments copied on the machine", () => {
+  test("stores ordered, named, pending copies and discards only unused ones", async () => {
+    const h = copies();
+    const path = h.file("notes\nlabel", png);
+    const link = join(h.root, "report.jpg");
+    symlinkSync(h.file("source"), link);
+    const stored = await h.attachments.copy([path, link, h.file("empty", "")], {
+      ...h.args,
+      scrub: (name) => name.replace("notes_label", "𠮷".repeat(300)),
+    });
+    expect(stored).toMatchObject([
+      { kind: "image", name: "𠮷".repeat(254) + "…", size: png.length, mediaType: "image/png" },
+      { kind: "file", name: "report.jpg", size: text.length },
+      { kind: "file", name: "empty", size: 0 },
+    ]);
+    const ids = stored.map(({ id }) => id);
+    const rows = h.store.all();
+    expect(rows.map(({ id }) => id)).toEqual(ids);
+    expect(rows.every(({ state }) => state === "pending")).toBe(true);
+    for (const [index, { path }] of h.attachments.handed(rows).entries()) {
+      expect(path.startsWith(h.folder + "/")).toBe(true);
+      expect(readFileSync(path)).toEqual(Buffer.from([png, text, []][index]!));
+    }
+    h.attachments.send([ids[0]!], h.clock.now());
+    h.attachments.discard(ids);
+    expect(h.entries()).toEqual([ids[0]]);
+    expect(h.store.all()).toMatchObject([{ id: ids[0], state: "sent" }]);
+  });
+
+  test("rejects private data even through links or a change at open, except the caller's own worktree", async () => {
+    let swapped: string | undefined;
+    const h = copies({ open: (path) => systemFiles.open(swapped ? Buffer.from(swapped) : path) });
+    const tree = join(h.dataDir, "tree");
+    mkdirSync(tree);
+    const path = join(tree, "own");
+    const hidden = join(h.dataDir, "private");
+    writeFileSync(path, text);
+    writeFileSync(hidden, text);
+    const link = join(tree, "alias");
+    symlinkSync(hidden, link);
+    const own = { ...h.args, worktree: tree };
+    for (const [source, options] of [
+      [path, h.args],
+      [link, own],
+      [hidden, { ...own, worktree: h.dataDir }],
+      [hidden, { ...own, worktree: h.root }],
+    ] as const) {
+      await expect(h.attachments.copy([source], options)).rejects.toMatchObject({
+        code: "invalid_input",
+        message: expect.stringContaining("private"),
+      });
+    }
+    swapped = hidden;
+    await expect(h.attachments.copy([path], own)).rejects.toMatchObject({ code: "invalid_input" });
+    h.clean();
+    swapped = undefined;
+    expect(await h.attachments.copy([path], own)).toMatchObject([{ name: "own" }]);
+  });
+
+  test("gives the position and reason without leaking the path and removes the first copy", async () => {
+    const h = copies();
+    const good = h.file("ok");
+    const bad = h.file("forbidden");
+    for (const [path, reason] of [
+      ["relative", "absolute"],
+      ["/nul\0", "NUL"],
+      ["/" + "𠮷".repeat(1024), "4096"],
+      [join(h.root, "missing"), "read"],
+      [h.root, "regular"],
+      [bad, "sensitive"],
+    ] as const) {
+      const result = h.attachments.copy([good, path], {
+        ...h.args,
+        scrub: (value) => value.replace("forbidden", "[secret]"),
+      });
+      await expect(result).rejects.toBeInstanceOf(CopyError);
+      await expect(result).rejects.toMatchObject({
+        code: "invalid_input",
+        message: expect.stringMatching(new RegExp("Attachment 2.*" + reason)),
+      });
+      await expect(result).rejects.not.toThrow(path);
+      h.clean();
+    }
+    expect(h.logs.join(" ")).not.toContain(h.root);
+    expect(h.logs.join(" ")).not.toContain("forbidden");
+  });
+
+  test.skipIf(!hasMkfifo)("refuses a named pipe without waiting for a writer", async () => {
+    const h = copies();
+    const pipe = join(h.root, "pipe");
+    makeFifo(pipe);
+    try {
+      await expect(
+        withTimeout(h.attachments.copy([pipe], h.args), 3000, "copying a pipe"),
+      ).rejects.toMatchObject({
+        code: "invalid_input",
+        message: expect.stringContaining("regular"),
+      });
+      h.clean();
+    } finally {
+      releasePipe(pipe);
+    }
+  });
+
+  test("checks file, image and combined sizes, refusing growth after at most one extra byte", async () => {
+    let grow = false;
+    let bytes = 0;
+    const h = copies({
+      limits: { imageBytes: 12, fileBytes: 20, messageBytes: 24 },
+      open: async (path) => {
+        const file = await systemFiles.open(path);
+        return {
+          ...file,
+          read: async (...args) => {
+            if (grow) appendFileSync(path, "0123456789");
+            const read = await file.read(...args);
+            bytes += read;
+            return read;
+          },
+        };
+      },
+    });
+    const file = h.file("file", "x".repeat(20));
+    const image = h.file("image", png);
+    for (const [paths, limit] of [
+      [[h.file("large", "x".repeat(50))], 20],
+      [[h.file("large-image", Buffer.concat([png, png]).subarray(0, 20))], 12],
+      [[image, file], 24],
+    ] as const) {
+      bytes = 0;
+      await expect(h.attachments.copy([...paths], h.args)).rejects.toMatchObject({
+        code: "invalid_input",
+        message: expect.stringContaining(String(limit) + " bytes"),
+      });
+      expect(bytes).toBeLessThanOrEqual(limit + 1);
+      h.clean();
+    }
+    grow = true;
+    bytes = 0;
+    await expect(h.attachments.copy([file], h.args)).rejects.toMatchObject({
+      code: "invalid_input",
+      message: expect.stringContaining("changed"),
+    });
+    expect(bytes).toBeLessThanOrEqual(21);
+    h.clean();
+    grow = false;
+    expect(await h.attachments.copy([image, image], h.args)).toHaveLength(2);
+  });
+
+  test.each(["timeout", "abort"])(
+    "releases the partial file, earlier copies and slots on %s during a read",
+    async (reason) => {
+      let reading!: () => void;
+      const reached = new Promise<void>((resolve) => {
+        reading = resolve;
+      });
+      let release!: () => void;
+      const hold = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const closed = vi.fn();
+      let opens = 0;
+      const h = copies({
+        limits: { serverUploads: 1, storeBytes: 128 },
+        open: async (path) => {
+          const file = await systemFiles.open(path);
+          if (++opens !== 2) return file;
+          return {
+            ...file,
+            read: async (...args) => {
+              if (args[3] > 0) {
+                reading();
+                await hold;
+                return 0;
+              }
+              return file.read(...args);
+            },
+            close: () => {
+              closed();
+              return file.close();
+            },
+          };
+        },
+      });
+      const source = h.file("source");
+      const result = h.attachments.copy([source, source], h.args);
+      try {
+        await withTimeout(reached, 3000, "copying the second file");
+        h.attachments.prune();
+        expect(h.entries()).toHaveLength(2);
+        expect(() => h.upload({ name: "client", size: 0, transfer: 1 })).toThrow(/1 upload/);
+        h.clock.advance(minute - 1);
+        expect(h.entries()).toHaveLength(2);
+        if (reason === "timeout") h.clock.advance(1);
+        else h.controller.abort();
+        await expect(result).rejects.toMatchObject({
+          code: reason === "timeout" ? "timed_out" : "cancelled",
+        });
+        expect(closed).toHaveBeenCalledOnce();
+        h.clean();
+        const upload = h.upload({ name: "client", size: 128, transfer: 2 });
+        h.client.send(2, new Uint8Array(128));
+        expect(await stored(upload.outcome, upload.settled)).toMatchObject({ size: 128 });
+      } finally {
+        release();
+      }
+    },
+  );
+
+  test("reserves bytes together with uploads in both directions and makes room from sent files", async () => {
+    let blocked: MethodError | undefined;
+    const h = copies({
+      limits: { serverUploads: 2, storeBytes: 8 },
+      write: (fd, bytes) => {
+        blocked = refusedAtOnce(() => h.upload({ name: "other", size: 5, transfer: 4 }));
+        return writeSync(fd, bytes);
+      },
+    });
+    const source = h.file("a", "1234");
+    const pending = h.upload({ name: "client", size: 5, transfer: 1 });
+    const second = h.upload({ name: "client", size: 1, transfer: 2 });
+    await expect(h.attachments.copy([source], h.args)).rejects.toMatchObject({
+      code: "too_many_uploads",
+      message: expect.stringContaining("2"),
+    });
+    h.client.send(2, Uint8Array.of(1));
+    const one = await stored(second.outcome, second.settled);
+    await expect(h.attachments.copy([source], h.args)).rejects.toMatchObject({
+      code: "storage_full",
+      message: expect.stringContaining("8 bytes"),
+    });
+    h.client.send(1, new Uint8Array(5));
+    const five = await stored(pending.outcome, pending.settled);
+    h.attachments.send([five.id], h.clock.now());
+    const [copy] = await h.attachments.copy([source], h.args);
+    expect(blocked?.code).toBe("storage_full");
+    expect(h.entries()).toEqual([copy!.id, one.id].sort());
+  });
+
+  test("the second file inherits the deadline and a handle opened too late closes without a read", async () => {
+    let release!: () => void;
+    let opened!: () => void;
+    let closed!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      opened = resolve;
+    });
+    const wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const done = new Promise<void>((resolve) => {
+      closed = resolve;
+    });
+    const stat = vi.fn();
+    let first = true;
+    const h = copies({
+      open: async (path) => {
+        const file = await systemFiles.open(path);
+        if (first) {
+          first = false;
+          h.clock.advance(minute - 1);
+          return file;
+        }
+        opened();
+        await wait;
+        return {
+          ...file,
+          stat,
+          close: async () => {
+            await file.close();
+            closed();
+          },
+        };
+      },
+    });
+    const source = h.file("source");
+    const result = h.attachments.copy([source, source], h.args);
+    try {
+      await withTimeout(ready, 3000, "opening the second file");
+      expect(h.store.all()).toHaveLength(1);
+      h.clock.advance(1);
+      await expect(result).rejects.toMatchObject({
+        code: "timed_out",
+        message: expect.stringContaining("60 seconds"),
+      });
+      h.clean();
+    } finally {
+      release();
+    }
+    await withTimeout(done, 3000, "closing the late file");
+    expect(stat).not.toHaveBeenCalled();
+    h.clean();
+  });
+
+  test("rechecks permission after reads, before writing or making room", async () => {
+    let allowed = true;
+    const write = vi.fn<WriteBytes>(writeSync);
+    const h = copies({
+      limits: { storeBytes: text.length },
+      write,
+      open: async (path) => {
+        const file = await systemFiles.open(path);
+        return {
+          ...file,
+          read: async (...args) => {
+            allowed = false;
+            return file.read(...args);
+          },
+        };
+      },
+    });
+    h.row(serial(1), "sent", 1, 0);
+    const result = h.attachments.copy([h.file("source")], {
+      ...h.args,
+      check: () => {
+        if (!allowed) throw new MethodError("not_allowed", "The mode changed");
+      },
+    });
+    await expect(result).rejects.toMatchObject({ code: "not_allowed" });
+    expect(h.store.get(serial(1))).toBeDefined();
+    expect(write).not.toHaveBeenCalled();
+    expect(h.entries()).toEqual([]);
+  });
+
+  test("short reads keep their order and a failure leaves no copies or errors from the source", async () => {
+    let failure = "read";
+    const h = copies({
+      open: async (path) => {
+        const file = await systemFiles.open(path);
+        return {
+          ...file,
+          read: async (buffer, offset, length, position) => {
+            if (failure === "read" && position > 12) throw new Error(path.toString());
+            return file.read(buffer, offset, Math.min(length, 3), position);
+          },
+        };
+      },
+      write: (fd, bytes) => {
+        if (failure === "write") throw Object.assign(new Error("confidential"), { code: "ENOSPC" });
+        return writeSync(fd, bytes);
+      },
+    });
+    const bytes = Buffer.concat([png, text]);
+    const path = h.file("image", bytes);
+    await expect(h.attachments.copy([path], h.args)).rejects.toMatchObject({
+      code: "invalid_input",
+      message: "Attachment 1 could not be read",
+    });
+    h.clean();
+    failure = "write";
+    await expect(h.attachments.copy([path], h.args)).rejects.toMatchObject({
+      code: "storage_full",
+      message: expect.not.stringContaining("confidential"),
+    });
+    h.clean();
+    failure = "";
+    expect(await h.attachments.copy([path], h.args)).toMatchObject([
+      { kind: "image", size: bytes.length },
+    ]);
+    expect(readFileSync(h.attachments.handed(h.store.all())[0]!.path)).toEqual(bytes);
   });
 });
