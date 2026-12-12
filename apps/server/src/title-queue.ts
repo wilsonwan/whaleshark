@@ -8,7 +8,7 @@ import { agentTitle, prefix } from "./session-title.ts";
 import type { SessionClock } from "./timeline.ts";
 
 const timeoutMs = 120_000;
-export const cleanUpLimitMs = 20_000;
+const cleanUpLimitMs = 20_000;
 const deadlineCheckMs = 1000;
 const maxRunning = 2;
 const maxWaiting = 50;
@@ -30,7 +30,12 @@ export async function removeEmptyTitleFolders(dataDir: string): Promise<void> {
 
 export type CleanUpResult = "skipped" | "failed" | { answer: string };
 
+export function cleanUpDeadline(sent: number, finishDeadline = Infinity) {
+  return Math.min(sent + cleanUpLimitMs, finishDeadline);
+}
+
 interface CleanUpRequest {
+  finishDeadline?: number;
   signal: AbortSignal;
   safe: (text: string) => boolean;
   complete: (result: CleanUpResult) => void;
@@ -87,7 +92,10 @@ export class TitleQueue {
     const controller = new AbortController();
     if ("resolve" in result)
       controller.signal.addEventListener("abort", () => result.resolve(undefined), { once: true });
-    const deadline = startedAt + ("complete" in result ? cleanUpLimitMs : timeoutMs);
+    const deadline =
+      "complete" in result
+        ? cleanUpDeadline(startedAt, result.finishDeadline)
+        : startedAt + timeoutMs;
     const job: TitleJob = { result, text, write, deadline, controller };
     if ("complete" in result) {
       const cancel = () => {
@@ -112,7 +120,7 @@ export class TitleQueue {
     if (this.#waiting.size >= maxWaiting && !this.#eligible(job)) {
       if ("session" in result)
         this.#options.log(
-          `Skipped the title of session ${result.session} because 50 titles are waiting`,
+          `Skipped the title of session ${result.session} because 50 jobs are waiting`,
         );
       controller.abort();
       return;

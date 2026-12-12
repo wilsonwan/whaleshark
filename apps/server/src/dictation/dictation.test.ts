@@ -535,11 +535,13 @@ describe("the settings", () => {
     (await dictation.open()).release();
     expect(pids()).toHaveLength(1);
     dictation.configure({ cleanUp: true });
+    dictation.configure({ cloudFallback: false });
+    expect(dictation.state().cleanUp).toBe(true);
     expect(setup({ dataDir, downloaded: false }).dictation.state()).toMatchObject({
       cleanUp: true,
       model: "second",
       device: "cpu",
-      cloud: { cloudFallback: true },
+      cloud: { cloudFallback: false },
     });
     for (const cleanUp of [undefined, "true", 1, null]) {
       writeFileSync(

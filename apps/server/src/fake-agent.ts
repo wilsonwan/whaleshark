@@ -44,7 +44,7 @@ async function fakeTitle(
   operation: "--title" | "--pull-request" | "--clean-up",
 ): Promise<string> {
   signal.throwIfAborted();
-  const chunks: string[] = [];
+  let chunks: string[] | undefined = [];
   let bytes = 0;
   let finish: (code: number | null) => void;
   const exited = new Promise<number | null>((resolve) => {
@@ -61,7 +61,8 @@ async function fakeTitle(
     rawLog: () => {},
     onOutput: (part) => {
       bytes += Buffer.byteLength(part);
-      if (bytes <= 64 * 1024) chunks.push(part);
+      if (bytes > 64 * 1024) chunks = undefined;
+      else chunks?.push(part);
     },
     onExit: ({ code }) => finish(code),
   });
@@ -70,8 +71,7 @@ async function fakeTitle(
   try {
     signal.throwIfAborted();
     agent.stdin.end(JSON.stringify(text) + "\n");
-    if ((await exited) !== 0 || bytes > 64 * 1024)
-      throw new Error("The fake agent could not write a title");
+    if ((await exited) !== 0 || !chunks) throw new Error("The fake agent could not write a title");
     return chunks.join("");
   } finally {
     signal.removeEventListener("abort", abort);

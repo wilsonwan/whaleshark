@@ -2476,7 +2476,8 @@ export class Sessions implements ToolSessions {
         sent: number,
         signal: AbortSignal,
         complete: (result: CleanUpResult) => void,
-      ) => this.#titles.cleanUp(text, sent, write, { signal, safe, complete }),
+        finishDeadline = Infinity,
+      ) => this.#titles.cleanUp(text, sent, write, { signal, safe, complete, finishDeadline }),
     };
   }
 

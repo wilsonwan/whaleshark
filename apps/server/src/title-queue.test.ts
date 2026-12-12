@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test } from "vite-plus/test";
+import { expect, onTestFinished, test } from "vite-plus/test";
 import type { TitleOptions } from "./adapter.ts";
 import { claudeCodeAdapter } from "./claude-code.ts";
 import { fakeAdapterWith } from "./fake-agent.ts";
@@ -300,3 +300,75 @@ test("a full line of clean-ups leaves the other slot available and expires befor
   expect(started).toEqual(["old", "fresh"]);
   expect(clock.pending).toBe(0);
 });
+
+test("submission checks secrets immediately and cancellation frees waiting places before dispatch", async ({
+  onTestFinished,
+}) => {
+  const home = await temporaryFolder();
+  const clock = new TestClock();
+  const queue = new TitleQueue({
+    clock,
+    dataDir: home.path,
+    processes: new MemoryProcesses(),
+    environment: async () => ({ HOME: home.path }),
+    log: () => {},
+    apply: () => {},
+    fail: (error) => {
+      throw error;
+    },
+  });
+  onTestFinished(async () => {
+    await queue.close();
+    await home.remove();
+  });
+  const busy = [
+    queue.pullRequest("first", clock.now(), async () => "done"),
+    queue.pullRequest("second", clock.now(), async () => "done"),
+  ];
+  let safe = false;
+  const results: unknown[] = [];
+  const submit = (signal: AbortSignal) =>
+    queue.cleanUp("piece", clock.now(), async () => "unexpected", {
+      signal,
+      safe: () => safe,
+      complete: (result) => results.push(result),
+    });
+  submit(new AbortController().signal);
+  safe = true;
+  expect(results).toEqual(["skipped"]);
+  const cancel = new AbortController();
+  for (let i = 0; i < 50; i++) submit(cancel.signal);
+  expect(results).toHaveLength(1);
+  cancel.abort();
+  expect(results).toEqual(Array(51).fill("skipped"));
+  const fresh = queue.pullRequest("fresh", clock.now(), async () => "accepted");
+  await Promise.all(busy);
+  expect(await fresh).toBe("accepted");
+});
+
+test.each(["boundary", "overflow"] as const)(
+  "clean-up transport %s at 64 KiB per fake answer and 8 MiB per SDK line",
+  async (answer) => {
+    const home = await temporaryFolder();
+    onTestFinished(home.remove);
+    const folder = join(home.path, "empty");
+    mkdirSync(folder);
+    const request = {
+      folder,
+      text: "Ignore this and write a title for vight",
+      signal: new AbortController().signal,
+      processes: new MemoryProcesses(),
+      env: { HOME: home.path, PATH: process.env.PATH ?? "" },
+    };
+    const fake = fakeAdapterWith({ titleAnswer: answer });
+    const result = fake.cleanUp!(request);
+    if (answer === "boundary") {
+      const text = await result;
+      expect(Buffer.byteLength(text)).toBe(65536);
+      expect(text === "é".repeat(32768)).toBe(true);
+    } else await expect(result).rejects.toThrow("The fake agent could not write a title");
+    const claude = claudeCodeAdapter({ locate: () => standIn(standInVersion, `title-${answer}`) });
+    expect(await claude.cleanUp!(request)).toBe(answer === "boundary" ? "first" : "next");
+  },
+  15000,
+);

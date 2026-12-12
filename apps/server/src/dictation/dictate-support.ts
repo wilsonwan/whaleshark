@@ -6,7 +6,7 @@ import { expect, vi } from "vite-plus/test";
 import type { Handlers } from "../methods.ts";
 import { memoryDatabase, setupConnection, setupHandlers } from "../test-connection.ts";
 import type { Dictation } from "./dictation.ts";
-import { TestClock } from "./engine-test-support.ts";
+import { TestClock } from "../test-sessions.ts";
 import type { FakeScript } from "./fake-backend.ts";
 import { createDictationHandlers } from "./handlers.ts";
 import { placeTestModels, testDictation } from "./test-dictation.ts";
@@ -73,6 +73,7 @@ export function setup(options: SetupOptions = {}) {
   const scripts = options.scripts ?? [{ name: "echo" }];
   let starts = 0;
   const clock = new TestClock();
+  clock.time = 0;
   const logs: string[] = [];
   const stops: (() => Promise<void>)[] = [];
   const db = memoryDatabase();

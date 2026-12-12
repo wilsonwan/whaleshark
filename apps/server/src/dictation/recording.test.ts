@@ -669,14 +669,14 @@ describe("previews", () => {
   });
 });
 
-function withCleanUp() {
+function withCleanUp(safe = () => true) {
   const calls: { text: string; sent: number; signal: AbortSignal; answer: () => void }[] = [];
   const world = make({
     liveText: true,
     cleanUp: {
       entries: [{ term: "Vite" }],
       writer: {
-        safe: () => true,
+        safe,
         submit: (text, sent, signal, complete) => {
           const skip = () => complete("skipped");
           signal.addEventListener("abort", skip, { once: true });
@@ -734,27 +734,52 @@ test.each(["finished", "limit"])(
   },
 );
 
-test.each([59999, 60000])(
-  "the final revision rechecks the finish deadline after sleep at %i ms",
-  async (now) => {
-    const world = withCleanUp();
-    world.hold.pause();
-    world.send(speech(1000));
-    world.recording.finish();
-    world.clock.advance(50_000);
-    world.hold.resume();
-    await settle();
-    world.clock.time = now;
-    world.calls[0].answer();
-    await settle();
-    const accepted = now < 60_000;
-    expect(world.named("dictation.revised")).toHaveLength(accepted ? 1 : 0);
-    expect(world.named("dictation.ended")[0]).toMatchObject({
-      reason: "finished",
-      cleanUp: { skipped: accepted ? 0 : 1, revised: accepted ? 1 : 0 },
-    });
+test.each([
+  { sent: 0, deadline: 20_000 },
+  { sent: 50_000, deadline: 60_000 },
+])(
+  "a revision sent for the piece at $sent ms rechecks the deadline after validation",
+  async ({ sent, deadline }) => {
+    for (const now of [deadline - 1, deadline]) {
+      const world = withCleanUp(() => {
+        world.clock.time = now;
+        return true;
+      });
+      world.hold.pause();
+      world.send(speech(1000));
+      world.recording.finish();
+      world.clock.advance(sent);
+      world.hold.resume();
+      await settle();
+      expect(world.calls[0].sent).toBe(sent);
+      world.calls[0].answer();
+      await settle();
+      const accepted = now < deadline;
+      expect(world.named("dictation.revised")).toHaveLength(accepted ? 1 : 0);
+      expect(world.named("dictation.ended")[0]).toMatchObject({
+        reason: "finished",
+        cleanUp: { skipped: accepted ? 0 : 1, revised: accepted ? 1 : 0 },
+      });
+    }
   },
 );
+
+test("a transcription returning at the finish deadline after sleep sends no piece", async () => {
+  const world = withCleanUp();
+  world.hold.pause();
+  world.send(speech(1000));
+  world.recording.finish();
+  await settle();
+  world.clock.time = 60_000;
+  world.hold.resume();
+  await settle();
+  expect(world.named("dictation.ended")[0]).toMatchObject({
+    reason: "failed",
+    message: "The dictation did not finish within 60 seconds",
+  });
+  expect(world.named("dictation.text")).toEqual([]);
+  expect(world.calls).toHaveLength(0);
+});
 
 test("previews and empty transcriptions do no work and a transcription failure aborts the remaining call", async () => {
   const world = withCleanUp();

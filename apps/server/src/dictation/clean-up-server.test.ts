@@ -1,6 +1,8 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
+import { killGraceMs } from "../agent-process.ts";
+import { finishWork } from "../server.ts";
 import {
   connect,
   dataDir,
@@ -16,6 +18,22 @@ import { base64, speech, until } from "./dictate-support.ts";
 import { placeTestModels } from "./test-dictation.ts";
 
 useSessionServers();
+
+test("the two-second process grace fits inside the 3.5-second stop budget", async () => {
+  expect(killGraceMs).toBe(2000);
+  vi.useFakeTimers();
+  try {
+    const stopped = vi.fn();
+    const stop = finishWork([() => new Promise<void>(() => {})]).then(stopped);
+    await vi.advanceTimersByTimeAsync(3499);
+    expect(stopped).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(stopped).toHaveBeenCalledOnce();
+    await stop;
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 function calls() {
   const path = join(home, "title-calls");

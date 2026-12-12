@@ -242,10 +242,8 @@ export class Recording {
     this.#cleanUp.submit(
       text,
       sent,
-      (deadline) => {
-        const now = clock.now();
-        return now < deadline && (this.#phase.name !== "finishing" || now < this.#phase.deadline);
-      },
+      this.#phase.name === "finishing" ? this.#phase.deadline : Infinity,
+      () => clock.now(),
       (revision) => {
         if (this.#over()) return;
         if (revision) send("dictation.revised", { dictation: this.id, piece, text: revision });

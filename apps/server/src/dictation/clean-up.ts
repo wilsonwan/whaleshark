@@ -1,6 +1,6 @@
 import type { DictationEnded } from "@whaleshark/protocol";
 import type { Sessions } from "../sessions.ts";
-import { cleanUpLimitMs } from "../title-queue.ts";
+import { cleanUpDeadline, type CleanUpResult } from "../title-queue.ts";
 import { boundedAnswer, checkRevision, type Discard, type Revision } from "./revision.ts";
 
 export interface CleanUpOptions {
@@ -43,7 +43,8 @@ export class CleanUp {
   submit(
     text: string,
     sent: number,
-    inTime: (deadline: number) => boolean,
+    finishDeadline: number,
+    now: () => number,
     done: (revision?: string) => void,
   ) {
     const { writer, entries } = this.#options;
@@ -53,7 +54,7 @@ export class CleanUp {
       return;
     }
     this.pending++;
-    writer.submit(text, sent, this.#controller.signal, (result) => {
+    const complete = (result: CleanUpResult) => {
       this.pending--;
       if (result === "failed") {
         counts.failure = "The agent could not clean up the text";
@@ -64,7 +65,7 @@ export class CleanUp {
         return done();
       }
       const revision = checkedAnswer(text, result.answer, entries, writer.safe);
-      if (!inTime(sent + cleanUpLimitMs)) counts.skipped++;
+      if (now() >= cleanUpDeadline(sent, finishDeadline)) counts.skipped++;
       else if (typeof revision !== "string") {
         counts.revised++;
         return done(revision.revised);
@@ -74,7 +75,8 @@ export class CleanUp {
         this.#reasons[revision] = (this.#reasons[revision] ?? 0) + 1;
       }
       done();
-    });
+    };
+    writer.submit(text, sent, this.#controller.signal, complete, finishDeadline);
   }
 
   end(log: (line: string) => void) {

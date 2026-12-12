@@ -35,6 +35,21 @@ test("a wrapper around a complete answer is optional and never strips the speake
     expect(check("a b", "a" + br + "b")).toBe("reply");
 });
 
+test("the answer reader stops after the first excess code point", () => {
+  let read = 0;
+  const answer = Object.assign("🐋".repeat(8001), {
+    *[Symbol.iterator]() {
+      while (read < 8001) {
+        read++;
+        yield "🐋";
+      }
+      throw new Error("Read past the overflow marker");
+    },
+  });
+  expect(boundedAnswer(answer)).toBeUndefined();
+  expect(read).toBe(8001);
+});
+
 test("overflow never validates a prefix, even if the rest would trim away", () => {
   const piece = "🐋".repeat(4000);
   expect(check(piece, piece + " ".repeat(4000))).toBe("unchanged");
@@ -116,6 +131,9 @@ test("every differing span must be one exact term and all spacing and punctuatio
   expect(check("a b c d e", "Term", "Term")).toBe("adds_words");
   expect(check("a", "Base UI", "Base UI")).toBe("adds_words");
   expect(check("a", "a b", "b")).toBe("adds_words");
+  expect(check("foo", "foo!")).toBe("adds_words");
+  expect(check("- foo", "x-y", "x-y")).toBe("not_a_term");
+  expect(check("x-y", "- foo", "- foo")).toBe("not_a_term");
   expect(check("a.", "a")).toBe("removes_words");
   expect(check("do not go", "do go")).toBe("removes_words");
   expect(check("a, pie test", "a,pytest", "pytest")).toBe("not_a_term");

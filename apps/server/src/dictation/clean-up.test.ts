@@ -39,14 +39,18 @@ const pause = join16(speech(4000), silence(704));
 const counts = { revised: 0, unchanged: 0, discarded: 0, skipped: 0, failure: null };
 const failure = "The agent could not clean up the text";
 
-function world(adapter: AgentAdapter, texts = [original], options: SetupOptions = {}) {
+function world(
+  adapter: AgentAdapter,
+  texts: (string | Promise<string>)[] = [original],
+  options: SetupOptions = {},
+) {
   const made = setup(options);
+  let transcribed = 0;
   if (!options.scripts) {
     const open = made.dictation.open.bind(made.dictation);
-    let index = 0;
     vi.spyOn(made.dictation, "open").mockImplementation(async (...args) => {
       const hold = await open(...args);
-      return { ...hold, transcribe: async () => texts[index++] ?? "" };
+      return { ...hold, transcribe: async () => texts[transcribed++] ?? "" };
     });
   }
   const home = temporaryFolder();
@@ -84,7 +88,25 @@ function world(adapter: AgentAdapter, texts = [original], options: SetupOptions 
           .split("\n")
           .map((line) => JSON.parse(line) as { pid: number; folder: string })
       : [];
-  return { ...made, home, client, add, configure, start, calls, sessions, handlers };
+  return {
+    ...made,
+    home,
+    client,
+    add,
+    configure,
+    start,
+    calls,
+    sessions,
+    handlers,
+    transcribed: () => transcribed,
+  };
+}
+
+async function startSession(handlers: ReturnType<typeof setupHandlers>) {
+  const call = {} as Call;
+  const project = (await handlers["projects.add"]({ path: temporaryFolder() }, call)).project.id;
+  await handlers["projects.setTrust"]({ project, trust: "trusted" }, call);
+  return (await handlers["sessions.start"]({ project, agent: "test" }, call)).session.id;
 }
 
 function heldAnswer() {
@@ -136,15 +158,10 @@ test("no switch or no terms needs no operation or summary", async () => {
   expect(made.pids()).toHaveLength(1);
 });
 
-test("missing, unknown and title-only agents never invoke another operation", async () => {
-  const title = vi.fn(async () => revised);
-  const made = world(
-    { ...testAdapter().adapter, title, pullRequestText: title },
-    Array(3).fill(original),
-  );
-  made.configure();
-  made.add();
-  for (const agent of [undefined, "unknown", "test"]) {
+test("a missing or unknown id never falls back to the first capable adapter", async () => {
+  const cleanUp = vi.fn(async () => revised);
+  const made = scripted(cleanUp, [original, original]);
+  for (const agent of [undefined, "unknown"]) {
     const recording = begin(made.client, undefined, agent);
     recording.send(speech(500));
     recording.finish();
@@ -155,6 +172,23 @@ test("missing, unknown and title-only agents never invoke another operation", as
     });
     expect(recording.pieces()).toEqual([original]);
   }
+  expect(cleanUp).not.toHaveBeenCalled();
+});
+
+test("a title-only agent never invokes another operation", async () => {
+  const title = vi.fn(async () => revised);
+  const made = world({ ...testAdapter().adapter, title, pullRequestText: title });
+  made.configure();
+  made.add();
+  const recording = made.start();
+  recording.send(speech(500));
+  recording.finish();
+  expect((await recording.untilEnded()).cleanUp).toEqual({
+    ...counts,
+    skipped: 1,
+    failure: "No clean-up agent is available",
+  });
+  expect(recording.pieces()).toEqual([original]);
   expect(title).not.toHaveBeenCalled();
 });
 
@@ -223,6 +257,7 @@ for (const agent of ["fake", "claudecode"]) {
       const [call] = made.calls();
       expect(call).toMatchObject({
         mode: 0o700,
+        isolated: true,
         files: [],
         model: agent === "fake" ? "fake-small" : "haiku",
       });
@@ -455,6 +490,53 @@ test("a cancelled call cannot revise a new recording", async () => {
   expect(made.client.events("dictation.revised")).toEqual([]);
 });
 
+async function give(sessions: Sessions, session: string, value: string) {
+  const supplied = sessions.askForSecret(
+    session,
+    { label: "Test", reason: null },
+    new AbortController().signal,
+  );
+  const request = sessions.read({ sessions: [session] }).sessions[0]!.data.request!.id;
+  sessions.answer({ session, request, answer: { kind: "secret", value } });
+  await supplied;
+}
+
+test("held archived sessions still protect the secrets of a closing agent", async () => {
+  const agent = testAdapter();
+  const closing = heldAnswer();
+  agent.failures.holdClose = closing.promise.then(() => {});
+  const secret = "synthetic-archived-value";
+  let calls = 0;
+  const made = world(
+    {
+      ...agent.adapter,
+      cleanUp: async () => {
+        calls++;
+        return revised;
+      },
+    },
+    [secret],
+  );
+  made.configure();
+  made.add();
+  const { sessions } = made;
+  const session = await startSession(made.handlers);
+  sessions.send({ session, text: "Work" });
+  await tick();
+  await give(sessions, session, secret);
+  agent.report({ type: "turn-ended", outcome: "done" });
+  try {
+    await sessions.archive({ session, archived: true });
+    const recording = made.start();
+    recording.send(speech(500));
+    recording.finish();
+    expect((await recording.untilEnded()).cleanUp).toEqual({ ...counts, skipped: 1 });
+    expect(calls).toBe(0);
+  } finally {
+    closing.resolve("");
+  }
+});
+
 test("live secrets block submission, a waiting call, raw output and a swap formed by folding spaces", async () => {
   const gate = heldAnswer();
   const inputs: string[] = [];
@@ -470,24 +552,11 @@ test("live secrets block submission, a waiting call, raw output and a swap forme
     return revised;
   }, texts);
   const { handlers, sessions } = made;
-  const call = {} as Call;
-  const project = (await handlers["projects.add"]({ path: temporaryFolder() }, call)).project.id;
-  await handlers["projects.setTrust"]({ project, trust: "trusted" }, call);
-  const session = (await handlers["sessions.start"]({ project, agent: "test" }, call)).session.id;
+  const session = await startSession(handlers);
   sessions.send({ session, text: "Work" });
   await tick();
-  const give = async (value: string) => {
-    const supplied = sessions.askForSecret(
-      session,
-      { label: "Test", reason: null },
-      new AbortController().signal,
-    );
-    const request = sessions.read({ sessions: [session] }).sessions[0]!.data.request!.id;
-    sessions.answer({ session, request, answer: { kind: "secret", value } });
-    await supplied;
-  };
-  await give(first);
-  await give(formed);
+  await give(sessions, session, first);
+  await give(sessions, session, formed);
   const recording = made.start();
   for (const _ of texts) recording.send(pause, 16000);
   recording.finish();
@@ -495,7 +564,7 @@ test("live secrets block submission, a waiting call, raw output and a swap forme
     expect(recording.texts()).toHaveLength(6);
     expect(inputs.length).toBe(1);
   });
-  await give(later);
+  await give(sessions, session, later);
   gate.resolve("safe");
   expect((await recording.untilEnded()).cleanUp).toEqual({
     ...counts,
@@ -591,6 +660,65 @@ test.each(["cloud", "fallback", "refusal", "withdraw"])(
       expect(notices).toHaveLength(fallback ? 1 : 0);
       if (fallback) expect(notices[0].text).toBe("Using the local model: Custom failed.");
     }
+  },
+  15000,
+);
+
+test.each(["running", "waiting"])(
+  "sleep past the finish deadline stops a %s clean-up before its own deadline",
+  async (state) => {
+    const transcript = heldAnswer();
+    const proposal = heldAnswer();
+    const calls: AbortSignal[] = [];
+    const made = world(
+      {
+        ...testAdapter().adapter,
+        pullRequestText: ({ signal }) => {
+          signal.addEventListener("abort", () => proposal.resolve(""), { once: true });
+          return proposal.promise;
+        },
+        cleanUp: ({ signal }) =>
+          new Promise((resolve) => {
+            calls.push(signal);
+            signal.addEventListener("abort", () => resolve(revised), { once: true });
+          }),
+      },
+      [transcript.promise],
+    );
+    const { clock, handlers, sessions } = made;
+    const session = await startSession(handlers);
+    const writer = sessions.pullRequestWriter(session);
+    made.configure();
+    made.add();
+    const recording = made.start();
+    recording.send(speech(500));
+    recording.finish();
+    await until(() => expect(made.transcribed()).toBe(1));
+    clock.advance(50_000);
+    const busy =
+      state === "waiting"
+        ? [writer.write("first", clock.now()), writer.write("second", clock.now())]
+        : [];
+    transcript.resolve(original);
+    await until(() => expect(recording.texts()).toHaveLength(1));
+    if (state === "running") await until(() => expect(calls).toHaveLength(1));
+    else expect(calls).toHaveLength(0);
+    expect(recording.ended()).toEqual([]);
+    clock.jump(10_001);
+    if (state === "waiting") {
+      proposal.resolve("done");
+      await Promise.all(busy);
+      await until(() => expect(calls.length + recording.ended().length).toBeGreaterThan(0));
+      expect(calls).toHaveLength(0);
+    } else {
+      clock.advance(1000);
+      expect(calls[0].aborted).toBe(true);
+    }
+    expect(await recording.untilEnded()).toMatchObject({
+      reason: "finished",
+      cleanUp: { ...counts, skipped: 1 },
+    });
+    expect(recording.revisions()).toEqual([]);
   },
   15000,
 );
