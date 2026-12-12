@@ -68,6 +68,12 @@ import {
   gitWriteResultSchema,
 } from "./git.ts";
 import {
+  pagesListParamsSchema,
+  pagesListResultSchema,
+  pagesReadParamsSchema,
+  pagesReadResultSchema,
+} from "./pages.ts";
+import {
   projectsAddParamsSchema,
   projectsAddResultSchema,
   projectsRenameParamsSchema,
@@ -246,6 +252,8 @@ export const methods = {
   "sessions.get": { params: sessionsGetParamsSchema, result: sessionsGetResultSchema },
   /** Reads a page of a session's timeline. */
   "timeline.fetch": { params: timelineFetchParamsSchema, result: timelineFetchResultSchema },
+  "pages.list": { params: pagesListParamsSchema, result: pagesListResultSchema },
+  "pages.read": { params: pagesReadParamsSchema, result: pagesReadResultSchema },
   /**
    * Gives a session's newest page, or what changed since the client's cursor, and starts sending
    * every later version of its items as a `timeline.changed` event.

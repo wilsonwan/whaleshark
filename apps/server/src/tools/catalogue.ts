@@ -12,6 +12,7 @@ import type { SessionHold } from "@whaleshark/protocol";
 import { z } from "zod";
 import { ExitError, exitCode } from "../exit.ts";
 import { cutString } from "../item-size.ts";
+import type { PageInput } from "./show-page.ts";
 
 export const maxNameLength = 40;
 export const maxTitleLength = 60;
@@ -27,6 +28,7 @@ const maxAreaLength = 30;
 
 /** What a tool can do to the sessions. Each acts on the calling session only. */
 export interface ToolSessions {
+  showPage(session: string, input: PageInput, signal: AbortSignal): Promise<ToolOutcome>;
   /** Adds a `notice` item to the session's timeline, committed before it returns. */
   addNotice(session: string, text: string): void;
   /** Sets the session's hold, or ends it with undefined. */
@@ -70,6 +72,7 @@ export interface ToolEntry<Input = unknown> {
   area: string;
   /** Every string has a maximum length and every array a maximum count; at most 4 KiB as JSON Schema. */
   input: z.ZodType<Input>;
+  invalidInput?: string;
   /** Listed from the start. */
   core: boolean;
   /** True for a tool that changes something; false for one that only shows, reads or asks the person. */

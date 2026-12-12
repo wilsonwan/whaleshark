@@ -169,6 +169,7 @@ type ToolContent = Extract<ItemContent, { kind: "tool" }>;
 
 function cutStrings(content: ItemContent): ItemContent {
   switch (content.kind) {
+    case "page":
     case "user":
     case "thinking":
       return content;

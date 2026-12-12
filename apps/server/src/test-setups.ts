@@ -178,6 +178,8 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "terminals.resize": noProjects,
     "terminals.close": noProjects,
     "files.search": noProjects,
+    "pages.read": noSessions,
+    "pages.list": noSessions,
     "attachments.upload": noAttachments,
     "files.find": noProjects,
   };
@@ -516,6 +518,7 @@ export const testSetups: Record<string, ServerSetup> = {
   "real-nine": withMigrations(migrations.slice(0, 9)),
   "real-ten": withMigrations(migrations.slice(0, 10)),
   "real-eleven": withMigrations(migrations.slice(0, 11)),
+  "real-twelve": withMigrations(migrations.slice(0, 12)),
   // The same, on a database that can grow by only 64 pages: a disk that fills while a turn runs.
   "full-disk": {
     migrations,

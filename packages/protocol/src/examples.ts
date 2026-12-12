@@ -1168,6 +1168,24 @@ const secretDetails = {
 
 const secretDetailsWithoutReason = { kind: "secret", label: "Deploy key passphrase", reason: null };
 
+const pageHtml = "<h1>Build results</h1><p>All tests passed.</p>";
+const page = {
+  id: "page-1",
+  title: "Build results",
+  size: new TextEncoder().encode(pageHtml).length,
+  createdAt: at + 75,
+  updatedAt: at + 76,
+  removed: false,
+};
+const pageItem = {
+  ...envelope(75, 76),
+  kind: "page",
+  page: page.id,
+  title: page.title,
+  size: page.size,
+  removed: page.removed,
+};
+
 /**
  * Example items, one or more of every kind and tool kind, as `timeline.fetch` returns them. Each
  * parses to itself.
@@ -1578,6 +1596,7 @@ export const itemExamples: readonly unknown[] = [
     tokensBefore: null,
     tokensAfter: null,
   },
+  pageItem,
 ];
 
 /**
@@ -1734,7 +1753,25 @@ const timelineChanged = [
     seq: 1,
     items: [{ ...envelope(1), kind: "user", text: "Run the tests" }],
   },
+  { session: sessionId, epoch, previous: 75, seq: 76, items: [pageItem] },
+  {
+    session: sessionId,
+    epoch,
+    previous: 76,
+    seq: 77,
+    items: [{ ...pageItem, rev: 77, removed: true }],
+  },
 ];
+
+const pagesList = {
+  params: [{ session: sessionId }],
+  result: [{ pages: [page] }, { pages: [{ ...page, removed: true }] }, { pages: [] }],
+};
+
+const pagesRead = {
+  params: [{ session: sessionId, page: page.id }],
+  result: [{ page, html: pageHtml }],
+};
 
 const attachmentsUpload = {
   params: [
@@ -2625,6 +2662,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("terminals.resize", 770, terminalsResize.params),
     ...requests("terminals.close", 780, terminalsClose.params),
     ...requests("attachments.upload", 790, attachmentsUpload.params),
+    ...requests("pages.list", 1200, pagesList.params),
+    ...requests("pages.read", 1210, pagesRead.params),
     ...requests("sessions.worktree", 1100, sessionsWorktree.params),
     ...requests("worktrees.check", 1110, worktreesCheck.params),
     ...requests("worktrees.remove", 1120, worktreesRemove.params),
@@ -2682,6 +2721,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(770, terminalsResize.result),
     ...replies(780, terminalsClose.result),
     ...replies(790, attachmentsUpload.result),
+    ...replies(1200, pagesList.result),
+    ...replies(1210, pagesRead.result),
+    refusal(1211, "page_removed", "This page was removed to make room."),
     ...attachmentRefusals,
     ...replies(1100, sessionsWorktree.result),
     ...replies(1110, worktreesCheck.result),
@@ -3507,6 +3549,8 @@ export const methodExamples: Record<
   "terminals.resize": terminalsResize,
   "terminals.close": terminalsClose,
   "attachments.upload": attachmentsUpload,
+  "pages.list": pagesList,
+  "pages.read": pagesRead,
 };
 
 /** Example data of each event in the event table. */
