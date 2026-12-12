@@ -4,6 +4,8 @@ import {
   isMethodName,
   methods,
   maxFileBytes,
+  maxDataBytes,
+  transferSchema,
   type KnownEvent,
   type MethodName,
   type MethodSpec,
@@ -59,7 +61,15 @@ export type ServerEventMessage =
   | ({ kind: "event"; connection: number } & KnownEvent)
   | { kind: "invalid" };
 
+export type ServerData = {
+  kind: "data";
+  machine: string;
+  connection: number;
+  transfer: number;
+  bytes: Uint8Array;
+};
 export interface RequestOptions {
+  connection?: number;
   /**
     How long the main process waits for the reply before it answers `timeout`, in milliseconds,
     from 30 seconds to 10 minutes. 30 seconds when missing or out of that range.
@@ -89,6 +99,7 @@ export interface DesktopServer {
   retry(): void;
   /** Calls the listener with each change of state. Returns an unsubscribe. */
   onStateChange(listener: (state: ServerState) => void): () => void;
+  onData?(listener: (data: ServerData | { kind: "invalid" }) => void): () => void;
   /** Calls the listener with each event. Returns an unsubscribe. */
   onEvent(listener: (event: ServerEventMessage) => void): () => void;
 }
@@ -426,9 +437,28 @@ export function readServer(value: unknown, canInstall = false): DesktopServer | 
         stateListeners.delete(listener);
       };
     },
+    onData: (listener) =>
+      subscribe("onEvent", (value) => {
+        const data = record(value);
+        if (data?.kind !== "data" || (isText(data.machine) && data.machine !== chosen)) return;
+        const { machine, connection, transfer, bytes } = data;
+        if (
+          !isText(machine) ||
+          !isCount(connection) ||
+          !isInteger(transfer) ||
+          !transferSchema.safeParse(transfer).success ||
+          !(bytes instanceof Uint8Array) ||
+          bytes.byteLength < 1 ||
+          bytes.byteLength > maxDataBytes
+        ) {
+          listener({ kind: "invalid" });
+          return;
+        }
+        listener({ kind: "data", machine, connection, transfer, bytes });
+      }),
     onEvent: (listener) =>
       subscribe("onEvent", (value) => {
-        if (!fromChosen(value)) return;
+        if (!fromChosen(value) || record(value)?.kind === "data") return;
         const event = readEvent(value);
         if (event) listener(event);
       }),

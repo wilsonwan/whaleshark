@@ -102,7 +102,7 @@ describe("panes", () => {
     await user.click(toggle);
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
     const bottom = region("Bottom pane")!;
-    expect(within(bottom).getByText("Nothing open")).toBeTruthy();
+    expect(within(bottom).getByText("Open a session to use a terminal")).toBeTruthy();
     await user.click(button("Close bottom pane", bottom));
     expect(region("Bottom pane")).toBeNull();
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
