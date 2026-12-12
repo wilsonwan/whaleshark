@@ -353,6 +353,17 @@ export const migrations: readonly Migration[] = [
       `);
     },
   },
+  {
+    number: 20,
+    name: "record the sender, permission ceiling and hops of queued messages",
+    run(db) {
+      db.exec(`
+        ALTER TABLE queue_entries ADD COLUMN sender TEXT REFERENCES sessions (id);
+        ALTER TABLE queue_entries ADD COLUMN ceiling TEXT;
+        ALTER TABLE queue_entries ADD COLUMN hops INTEGER;
+      `);
+    },
+  },
 ];
 
 /**

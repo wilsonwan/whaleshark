@@ -103,12 +103,25 @@ export class ToolCalls {
       );
     }
     const parsed = entry.input.safeParse(request.args ?? {});
-    if (!parsed.success)
+    if (!parsed.success) {
+      if (entry.area === "sessions" && !entry.core) {
+        const bound = parsed.error.issues.find(
+          (issue) => issue.code === "too_big" || issue.code === "too_small",
+        );
+        if (bound) {
+          const field = bound.path.filter((part) => typeof part === "string").join(".");
+          logDetail =
+            bound.code === "too_big"
+              ? `maximum for ${field} ${bound.maximum}`
+              : `minimum for ${field} ${bound.minimum}`;
+        }
+      }
       return end(
         { error: entry.invalidInput ?? invalidInputText(parsed.error.issues) },
         "refused",
         "invalid_params",
       );
+    }
     if (entry.needsTurn && !sessions().turnRunning(grant.session)) {
       return end({ error: needsTurnText }, "refused", "needs_turn");
     }
@@ -135,6 +148,7 @@ export class ToolCalls {
             logDetail: (detail) => {
               logDetail = detail;
             },
+            started,
             now: () => clock.now(),
             load: request.load,
           }),
