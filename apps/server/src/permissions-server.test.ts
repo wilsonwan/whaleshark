@@ -235,6 +235,7 @@ describe("settings", () => {
       snoozeUntilLimit: false,
       worktreeSweep: false,
       worktreeIdleDays: 14,
+      allowPortForwardStreams: true,
     });
     const fromOne = one.events.length;
     const fromTwo = two.events.length;
@@ -265,6 +266,7 @@ describe("settings", () => {
             snoozeUntilLimit: false,
             worktreeSweep: false,
             worktreeIdleDays: 14,
+            allowPortForwardStreams: true,
           },
         }),
       ]);
@@ -286,6 +288,7 @@ describe("settings", () => {
       snoozeUntilLimit: false,
       worktreeSweep: false,
       worktreeIdleDays: 14,
+      allowPortForwardStreams: true,
     });
   });
 
@@ -368,6 +371,7 @@ describe("migration 6", () => {
       snoozeUntilLimit: false,
       worktreeSweep: false,
       worktreeIdleDays: 14,
+      allowPortForwardStreams: true,
     });
     const migrated = new DatabaseSync(dbPath, { readOnly: true });
     expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(

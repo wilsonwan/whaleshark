@@ -78,6 +78,61 @@ class ExamplesTest {
     }
 
     @Test
+    fun streamFramesAreSkippedAndTheClientStillReadsTheNextMessage() {
+        val frames =
+            ExportedExamples.root.getValue("streamFrames").jsonArray.map { frame ->
+                frame.jsonArray.map { it.jsonPrimitive.int.toByte() }.toByteArray()
+            }
+        assertEquals(listOf(3, 4), frames.map { it[4].toInt() })
+        val hello =
+            examples(ExportedExamples.table("messages"), "hello").single {
+                JsonPrimitive("portForwardStreams") in it.jsonObject.getValue("features").jsonArray
+            }
+        val bytes = frames.first() + frames.last() + messageFrame(hello.toString())
+        val decoder = FrameDecoder()
+        decoder.push(wirePreamble + bytes)
+        assertEquals(
+            hello.toString(),
+            (decoder.next() as DecodeResult.Message).body.decodeToString(),
+        )
+        assertEquals(null, decoder.next())
+        val server = FakeServer()
+        server.open()
+        server.receive(wirePreamble + bytes)
+        assertTrue(server.connection.state.value is ConnectionState.Open)
+        assertTrue(
+            JsonPrimitive("portForwardStreams") !in
+                server.sent.single().getValue("features").jsonArray
+        )
+    }
+
+    @Test
+    fun settingsWithAndWithoutForwardingKeepTheirDefaults() {
+        val settings =
+            examples(ExportedExamples.table("events"), "directory.changed")
+                .flatMap { it.jsonObject.getValue("entities").jsonArray }
+                .map { it.jsonObject }
+                .filter { it.string("kind") == "settings" }
+        assertEquals(
+            setOf(true, false),
+            settings.map { "allowPortForwardStreams" in it.getValue("data").jsonObject }.toSet(),
+        )
+        for (entity in settings) {
+            val result = """{"epoch":"e","seq":100,"reset":true,"entities":[$entity]}"""
+            val fields =
+                Fields(
+                    kotlinx.serialization.json.Json.parseToJsonElement(result).jsonObject,
+                    "result",
+                )
+            val data =
+                readDirectorySubscribeResult(fields).entities.single().data as EntityData.Settings
+            val expected = entity.getValue("data").jsonObject
+            assertEquals(expected.string("defaultPermissionMode"), data.defaultPermissionMode)
+            assertEquals(expected.string("defaultProjectTrust"), data.defaultProjectTrust.wire)
+        }
+    }
+
+    @Test
     fun everyMessageReadsAsAValidMessageOfItsType() {
         val messages = ExportedExamples.table("messages")
         assertEquals(setOf("hello", "request", "reply", "event", "bye"), messages.keys)

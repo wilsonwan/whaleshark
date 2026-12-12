@@ -16,7 +16,7 @@ export const supportedFeatures: readonly string[] = ["dictation"];
  * The feature flags a server announces. `dictation`: it transcribes speech, with the
  * `dictation.*` methods.
  */
-export const serverFeatures: readonly string[] = ["dictation"];
+export const serverFeatures: readonly string[] = ["dictation", "portForwardStreams"];
 
 /** Whether two peers can talk: only their major versions are compared. */
 export function compatible(

@@ -9,6 +9,7 @@ import { remember } from "../new-session/memory";
 import { ApprovalsPanel } from "../requests/ApprovalsPanel";
 import { arrivalWords } from "../requests/model";
 import { useSource, type SessionSource } from "../sessions/data";
+import { ConversationProject, OriginLine, useOrigin } from "../sessions/Origin";
 import type { Session } from "../sessions/model";
 import { Timeline, type TimelineHandle } from "../timeline/Timeline";
 
@@ -59,6 +60,25 @@ function useMarkSeen(source: SessionSource, session: Session) {
   composer, in one column.
 */
 export function SessionView({ session }: { session: Session }) {
+  return (
+    <ConversationProject.Provider value={session.project}>
+      <Conversation session={session} />
+    </ConversationProject.Provider>
+  );
+}
+
+function StartedBy({ id }: { id: string }) {
+  const launcher = useOrigin(id);
+  return (
+    launcher && (
+      <div className={`${composerColumn} py-1`}>
+        <OriginLine label="Started by" origin={launcher} />
+      </div>
+    )
+  );
+}
+
+function Conversation({ session }: { session: Session }) {
   const timeline = useRef<TimelineHandle>(null);
   const said = useRequestArrivals(session);
   const source = useSource();
@@ -67,6 +87,7 @@ export function SessionView({ session }: { session: Session }) {
   useEffect(() => remember({ project: session.project }), [session.project]);
   return (
     <div data-view="session" className="flex min-h-0 flex-1 flex-col [container-type:size]">
+      {session.startedBy && <StartedBy key={`launcher-${session.id}`} id={session.startedBy} />}
       <Timeline key={session.id} session={session} handle={timeline} />
       {/* The timeline keeps room for its scrollbar on both sides; this keeps the same room, so
           the panel and the composer line up with the timeline's column. */}

@@ -615,6 +615,14 @@ const directoryChanged = [
   },
 ];
 
+const forwardSetting = { allowPortForwardStreams: false };
+const machineSettings = settings(34, "ask", "trusted");
+const forwardChange = {
+  epoch,
+  previous: 33,
+  seq: 34,
+  entities: [{ ...machineSettings, data: { ...machineSettings.data, ...forwardSetting } }],
+};
 const scheduleId = "F6Kc9Bc5A0MSYJj9_rPFQw";
 const scheduleChange = {
   name: "Morning tests",
@@ -3888,6 +3896,12 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       features: ["terminal.frames", "files.transfer"],
       app: { name: "whaleshark-desktop", version: "0.0.1-dev+b4e2c1" },
     },
+    {
+      type: "hello",
+      protocol: 1,
+      features: ["dictation", "portForwardStreams"],
+      app: { name: "whaleshark-server", version: "0.0.1" },
+    },
   ],
   request: [
     ...Object.entries(mcpExamples).flatMap(([name, examples], index) =>
@@ -3992,6 +4006,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.entries(pullWriteExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 2960 + index * 10, examples.params),
     ),
+    ...requests("settings.update", 31100, [forwardSetting]),
     ...Object.entries(scheduleExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 3200 + index * 10, examples.params),
     ),
@@ -4198,6 +4213,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       "merge_refused",
       "GitHub did not merge this pull request: Required checks are failing.",
     ),
+    ...replies(31100, settingsUpdate.result),
     ...Object.values(scheduleExamples).flatMap((examples, index) =>
       replies(3200 + index * 10, examples.result),
     ),
@@ -4221,6 +4237,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...terminalsRemoved.map((data) => ({ type: "event", name: "terminals.removed", data })),
     ...terminalsResync.map((data) => ({ type: "event", name: "terminals.resync", data })),
     ...childDirectory.map((data) => ({ type: "event", name: "directory.changed", data })),
+    { type: "event", name: "directory.changed", data: forwardChange },
     ...scheduleDirectory.map((data) => ({ type: "event", name: "directory.changed", data })),
   ],
   bye: [
@@ -4952,7 +4969,10 @@ export const methodExamples: Record<
   "sessions.compact": sessionsCompact,
   "sessions.commands": sessionsCommands,
   "projects.setTrust": projectsSetTrust,
-  "settings.update": { ...settingsUpdate, params: [...settingsUpdate.params, childLimits] },
+  "settings.update": {
+    ...settingsUpdate,
+    params: [...settingsUpdate.params, childLimits, forwardSetting],
+  },
   ...mcpExamples,
   "mcp.add": {
     params: [...mcpExamples["mcp.add"].params, registration],
@@ -5041,7 +5061,12 @@ export const methodExamples: Record<
 
 /** Example data of each event in the event table. */
 export const eventExamples: Record<EventName, readonly unknown[]> = {
-  "directory.changed": [...directoryChanged, ...childDirectory, ...scheduleDirectory],
+  "directory.changed": [
+    ...directoryChanged,
+    ...childDirectory,
+    forwardChange,
+    ...scheduleDirectory,
+  ],
   "notifications.sent": notificationsSent,
   "timeline.changed": timelineChanged,
   "dictation.wordListChanged": wordListChanged,
