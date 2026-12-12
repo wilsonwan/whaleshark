@@ -24,6 +24,12 @@ export const acpTexts = {
   overflow: (name: string) => `${name} exceeded the limit for open requests.`,
   conversationGone: (name: string) => `${name} no longer has this conversation.`,
   didNotAnswer: (name: string) => `${name} did not answer in time.`,
+  modelRefused: (name: string) => `${name} could not confirm this model and thinking level.`,
+  noCompact: (name: string) => `${name} has not offered its compaction command in this session.`,
+  hidden: (name: string) => `Whaleshark cannot send this command to ${name}.`,
+  noImage: (name: string) => `${name} cannot take images in this session.`,
+  attachment: (name: string) => `Whaleshark could not prepare an attachment for ${name}.`,
+  tooLarge: "The message is too large to send. Try fewer or smaller images.",
   modelSwitch: (name: string) => `${name} does not switch its model through Whaleshark yet`,
   permissionNotGranted: (name: string) =>
     `${name} asked for a permission that Whaleshark could not grant once, so it was refused.`,

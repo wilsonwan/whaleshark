@@ -65,6 +65,20 @@ export interface AcpHooks {
   readonly authMethod?: string;
   readonly clientMeta?: Readonly<Record<string, unknown>>;
   readonly clientAccepted?: (meta: unknown) => boolean;
+  readonly models?: boolean;
+  readonly inspectLevels?: boolean;
+  readonly defaults?: { model: string; level: (model: string) => string | null | undefined };
+  readonly forget?: { args: readonly string[]; accepts: (id: string) => boolean };
+  readonly compactCommand?: string;
+  readonly contextUsage?: boolean;
+  readonly commands?: boolean;
+  readonly hiddenCommands?: readonly string[];
+  readonly images?: boolean;
+  readonly files?: boolean;
+  readonly steer?: {
+    metadata(token: string): Record<string, unknown>;
+    receipt(update: Readonly<Record<string, unknown>>): string | undefined;
+  };
   readonly tool?: AcpToolHook;
   /**
    * The agent's mode selected in full access: the one that asks least while still asking before it
