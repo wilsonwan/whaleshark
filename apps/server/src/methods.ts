@@ -520,7 +520,13 @@ function serverHandlers(
     ...mcp.handlers,
     ...dictation.handlers,
     ...createTerminalHandlers(terminals),
-    connected: (peer) => setups.connect(peer),
+    connected: (peer) => {
+      const disconnect = setups.connect(peer);
+      return () => {
+        mcp.list.oauth.disconnect(peer.transfers);
+        disconnect();
+      };
+    },
     "agents.setupStart": (params, call) => setups.start(params, call),
     "agents.setupInput": ({ run, text }, call) => setups.input(run, text, call),
     "agents.setupStop": ({ run }, call) => setups.stop(run, call),

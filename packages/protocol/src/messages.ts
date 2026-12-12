@@ -144,7 +144,7 @@ export const errorCode = {
   tooManyClones: "too_many_clones",
   networkFailed: "network_failed",
   failed: "failed",
-  /** A listing, or the checks of an add, passed its time limit. */
+  /** A listing, an MCP sign-in or the checks of an add passed its time limit. */
   timedOut: "timed_out",
   /** No agent this server offers has the agent's id. */
   unknownAgent: "unknown_agent",
@@ -199,7 +199,7 @@ export const errorCode = {
   diverged: "diverged",
   /** The remote refused a push. */
   rejected: "rejected",
-  /** Git could not sign in to the remote, or the remote's SSH host key is not trusted. */
+  /** Git authentication or host verification failed, or an MCP return or exchange failed. */
   authenticationFailed: "authentication_failed",
   /** A download is already running on the machine. */
   downloadBusy: "download_busy",
@@ -232,7 +232,7 @@ export const errorCode = {
   filesBusy: "files_busy",
   /** The session's follow-up queue, or the server's, holds its most entries. */
   queueFull: "queue_full",
-  /** The session's agent does not offer what was asked. */
+  /** The agent, MCP transport or sign-in provider does not support this operation. */
   unsupported: "unsupported",
   /** A `sessions.unqueue` of an entry already handed to the agent. */
   alreadySent: "already_sent",

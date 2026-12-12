@@ -64,6 +64,39 @@ const program = z.object({
   args: z.array(text(4096)).max(64),
   env: fields(envName, 64),
 });
+const bytes = (max: number) =>
+  text(max).refine((value) => new TextEncoder().encode(value).length <= max);
+export const mcpClientIdSchema = bytes(1024);
+
+function secureAddress(max: number) {
+  return bytes(max).refine((value) => {
+    const parsed = URL.parse(value);
+    if (
+      !parsed ||
+      parsed.protocol !== "https:" ||
+      parsed.href.length > max ||
+      !/^https:\/\/[^/?#@]+(?:[/?]|$)/iu.test(value) ||
+      /[\s\\#]/u.test(value)
+    )
+      return false;
+    try {
+      return clean(decodeURIComponent(value)) && distinct([...parsed.searchParams.keys()]);
+    } catch {
+      return false;
+    }
+  });
+}
+export const mcpEndpointSchema = secureAddress(2048);
+const redirect = z.string().refine((value) => {
+  const port = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})\/mcp\/callback$/.exec(value)?.[1];
+  return port !== undefined && Number(port) <= 65535;
+}, "Use the loopback MCP callback with a port from 1 to 65535.");
+const signInReply = z.object({
+  authorizationUrl: secureAddress(16 * 1024),
+  issuer: mcpEndpointSchema.refine((value) => !value.includes("?")),
+  tokenEndpoint: mcpEndpointSchema,
+  confirmClientSecret: z.boolean(),
+});
 const http = z.object({
   kind: z.literal("http"),
   url,
@@ -72,6 +105,7 @@ const http = z.object({
     32,
   ),
   auth: z.enum(["none", "oauth"]),
+  clientId: mcpClientIdSchema.optional(),
 });
 
 const transport = z
@@ -90,7 +124,10 @@ export type McpDefinition = z.output<typeof mcpDefinitionSchema>;
 
 const listed = z.discriminatedUnion("kind", [
   program.extend({ secretEnv: z.array(z.object({ name: envName, set: z.boolean() })).max(32) }),
-  http.extend({ secretHeaders: z.array(z.object({ name: headerName, set: z.boolean() })).max(16) }),
+  http.extend({
+    clientSecretSet: z.boolean().optional(),
+    secretHeaders: z.array(z.object({ name: headerName, set: z.boolean() })).max(16),
+  }),
 ]);
 const preview = z.object({ name, transport: listed });
 const server = preview.extend({
@@ -134,6 +171,12 @@ export const mcpMethods = {
   "mcp.remove": { params: z.object({ id }), result: empty },
   "mcp.setSecret": {
     params: z.discriminatedUnion("kind", [
+      z.object({
+        id,
+        kind: z.literal("oauth"),
+        name: z.literal("clientSecret"),
+        value: mcpSecretSchema.nullable(),
+      }),
       z.object({ id, kind: z.literal("env"), name: envName, value: mcpSecretSchema.nullable() }),
       z.object({
         id,
@@ -169,4 +212,15 @@ export const mcpMethods = {
     params: z.object({ project: id }),
     result: z.object({ files: z.array(repoFile) }),
   },
+  "mcp.signInStart": { params: z.object({ server: id, redirect }), result: signInReply },
+  "mcp.signInFinish": {
+    params: z.object({
+      server: id,
+      code: bytes(4096),
+      state: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+    }),
+    result: empty,
+  },
+  "mcp.signInCancel": { params: z.object({ server: id }), result: empty },
+  "mcp.signOut": { params: z.object({ server: id }), result: empty },
 };
