@@ -4,6 +4,7 @@ import type { EngineDevice, EngineSystem, LoadedModel, PreviewText } from "./spe
 
 export type FakeScript =
   | { name: "echo" }
+  | { name: "dictated" }
   | { name: "words"; supported: boolean; fail?: boolean }
   | { name: "stream" }
   /**
@@ -134,6 +135,7 @@ class FakeBackend implements EngineBackend {
     this.#requireModel();
     await this.#step("transcribe");
     const script = this.#script;
+    if (script.name === "dictated") return "do not use vight two times";
     if (script.name === "words") {
       if (script.fail && wordList.length) throw new Error(`Could not encode ${wordList[0]}`);
       return JSON.stringify(wordList);
