@@ -1171,6 +1171,16 @@ test("a mode stored before launch is checked on first use", async () => {
 });
 
 describe("client metadata", () => {
+  test("an absent statement cannot be replaced after construction", async () => {
+    const hooks = { ...antigravity };
+    const opening = openWith(hooks);
+    hooks.clientMeta = { later: "x".repeat(5000) };
+    const run = await opening;
+    await run.session.startTurn("env", []);
+    await turnEnd(run);
+    expect(sent(run, "initialize")[0]).not.toContain('"later"');
+  });
+
   test("generic ACP modules name no Copilot agent or vendor key", () => {
     const directory = new URL(".", import.meta.url);
     const files = readdirSync(directory).filter(

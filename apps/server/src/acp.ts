@@ -88,6 +88,7 @@ export function locateProgram(hooks: AcpHooks, env: AgentEnvironment): AcpProgra
 }
 
 export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdapter {
+  hooks = { ...hooks };
   if (hooks.clientMeta !== undefined) {
     const encoded = JSON.stringify(hooks.clientMeta);
     const clientMeta: unknown =
@@ -526,6 +527,8 @@ class AcpSession implements AdapterSession {
     if (initialized.protocolVersion !== PROTOCOL_VERSION) {
       throw new AcpFailure(acpTexts.protocolVersion(name));
     }
+    if (isObject(answered.result) && this.#hooks.clientAccepted?.(answered.result._meta) === false)
+      throw new AcpFailure(acpTexts.modeUnavailable(name));
     this.#facts = initialized.facts;
   }
 
@@ -707,7 +710,7 @@ class AcpSession implements AdapterSession {
       params,
       scope === "child",
       scope === "opening",
-      this.#modes.advancePermission,
+      this.#modes.canAdvance(scope === "child"),
     );
   }
 

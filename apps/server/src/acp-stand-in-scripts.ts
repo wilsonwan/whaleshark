@@ -287,8 +287,17 @@ export const standInScripts: Record<string, StandInScript> = {
       case 0:
         await say(player, ["ok"], "reply");
         break;
-      case 1:
-        return askTool(player, { command: "printf whaleshark > command-check.txt" });
+      case 1: {
+        const command = "printf whaleshark > command-check.txt";
+        if (!player.environmentNames.includes("STAND_IN_PREAUTHORISED"))
+          return askTool(player, { command });
+        await runTool(
+          player,
+          { title: command, kind: "execute", rawInput: { command } },
+          { rawOutput: { exitCode: 0 } },
+        );
+        break;
+      }
       case 2:
         return standInScripts.background!(player);
       case 3:
@@ -356,12 +365,20 @@ export const standInScripts: Record<string, StandInScript> = {
                       options: [{ value: "interactive", name: "Interactive" }],
                     },
                   ]),
-              { id: "allow_all", type: "select", currentValue: "off", options: [{ value: "off" }] },
+              {
+                id: "allow_all",
+                type: "select",
+                currentValue: "off",
+                options: [{ value: "off", name: "Off" }],
+              },
               {
                 id: "sandbox",
                 type: "select",
                 currentValue: player.words[0] === "no-mode" ? "off" : "on",
-                options: [{ value: "off" }, { value: "on" }],
+                options: [
+                  { value: "off", name: "Off" },
+                  { value: "on", name: "On" },
+                ],
               },
             ],
     });
@@ -615,22 +632,29 @@ export const standInScripts: Record<string, StandInScript> = {
   },
 
   async "ask-ending"(player) {
-    void player.request("session/request_permission", {
-      sessionId: player.sessionId,
-      toolCall: {
-        toolCallId: player.callId(),
-        title: "pnpm test",
-        kind: "execute",
-        rawInput: { command: "pnpm test" },
-      },
-      options: permissionOptions(),
-    });
-    void player.request("elicitation/create", {
-      sessionId: player.sessionId,
-      message: "Finish",
-      mode: "form",
-      requestedSchema: { type: "object", properties: { note: { type: "string" } } },
-    });
+    const personal = player.words[1] === "trust";
+    void player.request(
+      "session/request_permission",
+      personal
+        ? trustPermission(player.sessionId, process.cwd())
+        : {
+            sessionId: player.sessionId,
+            toolCall: {
+              toolCallId: player.callId(),
+              title: "pnpm test",
+              kind: "execute",
+              rawInput: { command: "pnpm test" },
+            },
+            options: permissionOptions(),
+          },
+    );
+    if (!personal)
+      void player.request("elicitation/create", {
+        sessionId: player.sessionId,
+        message: "Finish",
+        mode: "form",
+        requestedSchema: { type: "object", properties: { note: { type: "string" } } },
+      });
     await untilReleased(player);
     if (player.words[0] === "exit") return player.exit(1);
     if (player.words[0] === "eof") {

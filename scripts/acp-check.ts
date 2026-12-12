@@ -869,13 +869,10 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     const trustProject = join(tempRoot, "trust");
     const projects = [project, trustProject];
     const configBefore = await configuration(configPaths, projects);
-    const settings = await probe?.copilotSettings(home, env.COPILOT_HOME);
+    const settings = await probe?.loginSettings(home, env);
     const reportSettings = async () => {
       if (!probe || !settings) return;
-      for (const note of probe.settingsNotes(
-        settings,
-        await probe.copilotSettings(home, env.COPILOT_HOME),
-      ))
+      for (const note of probe.settingsNotes(settings, await probe.loginSettings(home, env)))
         out(note);
     };
     const announce = (name: string) => out(`Running ${name}`);

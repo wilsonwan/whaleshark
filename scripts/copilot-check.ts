@@ -1,6 +1,17 @@
 import { lstat } from "node:fs/promises";
+import { userInfo } from "node:os";
 import { join } from "node:path";
-import { chooseMode, readId, readInitialize } from "../apps/server/src/acp-answers.ts";
+import { readLoginShellEnvironment, userShell } from "../apps/server/src/agent-environment.ts";
+import { systemSessionClock } from "../apps/server/src/timeline.ts";
+import {
+  chooseMode,
+  readId,
+  readInitialize,
+  type ModeTarget,
+} from "../apps/server/src/acp-answers.ts";
+import { currentMode } from "../apps/server/src/acp-modes.ts";
+import { permissionKind } from "../apps/server/src/acp-requests.ts";
+import { markedSecret } from "../apps/server/src/acp-forms.ts";
 import { copilot, copilotPolicy } from "../apps/server/src/copilot.ts";
 import type { SessionState, TimelineItem } from "../packages/protocol/src/index.ts";
 import { approvalNotes } from "./acp-approvals-check.ts";
@@ -22,11 +33,21 @@ export const questionPrompt =
 const files = ["config.json", "settings.json", "mcp-config.json", "permissions-config.json"];
 type Stamp = { size: number; mtime: bigint } | "absent" | "unchecked";
 
-export async function copilotSettings(home: string, override: string | undefined) {
+export async function loginSettings(home: string, env: NodeJS.ProcessEnv) {
+  const agent = await readLoginShellEnvironment({
+    env,
+    shell: userShell(env, () => userInfo().shell ?? undefined),
+    folder: home,
+    clock: systemSessionClock,
+  }).catch(() => undefined);
+  return copilotSettings(home, agent?.HOME === home ? agent.COPILOT_HOME : null);
+}
+
+export async function copilotSettings(home: string, override: string | null | undefined) {
   const directory = join(home, ".copilot");
   const stamps = new Map<string, Stamp>();
   for (const name of files) {
-    if (override && override !== directory) {
+    if (override === null || (override && override !== directory)) {
       stamps.set(name, "unchecked");
       continue;
     }
@@ -82,7 +103,7 @@ export function checkQuestion(
     !answered.has(request.request) ||
     request.details.questions.length !== 1 ||
     !reply ||
-    reply.seq <= request.seq
+    reply.seq <= request.rev
   )
     return fail();
   const [question] = request.details.questions;
@@ -103,13 +124,18 @@ export function checkQuestion(
 }
 
 const fields = (value: unknown): Fields => (isFields(value) ? value : {});
-function verifiedMode(body: Fields) {
-  return (
-    Array.isArray(body.configOptions) &&
-    copilotPolicy(body.configOptions) &&
-    chooseMode(body, "interactive")?.current === true &&
-    (body.modes === undefined || fields(body.modes).currentModeId === "interactive")
-  );
+function policyChoice(body: Fields) {
+  const mode = currentMode(body);
+  const choice = chooseMode(body, "interactive");
+  if (
+    !mode ||
+    !choice ||
+    !Array.isArray(body.configOptions) ||
+    !copilotPolicy(body.configOptions) ||
+    copilot.clientAccepted?.(body._meta) === false
+  )
+    return;
+  return choice;
 }
 
 const rpcId = (value: unknown) => Number.isSafeInteger(value) || !!readId(value);
@@ -155,10 +181,22 @@ export function commandAllowed(entries: readonly AcpLogged[], session: string, s
     const call = fields(asking ? params.toolCall : params.update);
     const key = readId(call.toolCallId);
     if (!key) continue;
-    const current = { ...calls.get(key), ...call };
+    const previous = calls.get(key);
+    const current: Fields = {
+      ...previous,
+      ...call,
+      _meta: { ...fields(previous?._meta), ...fields(call._meta) },
+    };
+    const { ordinary, trust } = permissionKind(current, fields(current._meta), params);
     const input = fields(current.rawInput);
     const matches =
-      current.kind === "execute" && input.command === command && input.args === undefined;
+      ordinary &&
+      !trust &&
+      !markedSecret(params) &&
+      !markedSecret(current) &&
+      current.kind === "execute" &&
+      input.command === command &&
+      input.args === undefined;
     if (!asking) {
       if (call.sessionUpdate !== "tool_call" && call.sessionUpdate !== "tool_call_update") continue;
       if (key === tool) {
@@ -194,6 +232,7 @@ export function copilotReport(log: readonly AcpLogged[], session: string) {
   const entries = log.filter((e) => e.session === session);
   const pending = new Map<unknown, Fields>();
   let sessionId: string | undefined;
+  let target: ModeTarget | undefined;
   let resumed = false;
   let verified = false;
   let safe = true;
@@ -216,35 +255,30 @@ export function copilotReport(log: readonly AcpLogged[], session: string) {
       if (method === "initialize") {
         pending.clear();
         initialized = false;
+        target = undefined;
         verified = false;
         const meta = fields(fields(params.clientCapabilities)._meta);
         safe &&= fields(meta["github.com/copilot"]).interactive === true;
       }
       if (method !== undefined && rpcId(id)) {
-        if (pending.size >= maxListed) safe = false;
+        if (pending.size >= maxListed || pending.has(id)) safe = false;
         else pending.set(id, message);
       }
       continue;
     }
     if (method === permissionMethod) {
       const call = fields(params.toolCall);
-      trust ||= [call.name, fields(call._meta).kind, fields(params._meta).kind].some(
-        (value) =>
-          typeof value === "string" &&
-          /^(?:trust(?:folder|workspace|project|directory)?|(?:folder|workspace|project|directory)trust)$/i.test(
-            value.replace(/[ _-]/g, ""),
-          ),
-      );
+      trust ||= permissionKind(call, fields(call._meta), params).trust;
     }
     if (method === "github.com/copilot/sessionEvent" && params.sessionId === sessionId)
       background ||= fields(params.event).type === "background_task.started";
     if (method === "session/update" && params.sessionId === sessionId) {
       const update = fields(params.update);
       if (update.sessionUpdate === "config_option_update") {
-        verified = verifiedMode(update);
+        safe &&= policyChoice(update)?.current === true;
       }
       if (update.sessionUpdate === "current_mode_update" && update.currentModeId !== "interactive")
-        verified = false;
+        safe = false;
     }
     if (method !== undefined) continue;
     const request = pending.get(id);
@@ -256,25 +290,45 @@ export function copilotReport(log: readonly AcpLogged[], session: string) {
       classification = reported ? "interactive" : "automation";
       safe &&= reported;
     }
+    const succeeded = message.error === undefined && isFields(message.result);
     if (request.method === "initialize") {
       const facts = readInitialize(body)?.facts;
-      initialized = body.protocolVersion === 1;
+      initialized = succeeded && body.protocolVersion === 1;
       if (facts) capabilities = JSON.stringify({ ...facts, sessionCapabilities: undefined });
     }
-    if (request.method === "session/new") {
-      safe &&= initialized && sessionId === undefined;
+    const creating = request.method === "session/new";
+    if (creating || request.method === "session/resume" || request.method === "session/load") {
+      const choice = policyChoice(body);
+      const matching = creating
+        ? sessionId === undefined && !!readId(body.sessionId)
+        : !!sessionId &&
+          fields(request.params).sessionId === sessionId &&
+          (body.sessionId === undefined || body.sessionId === sessionId);
+      target = initialized && matching && succeeded ? choice?.target : undefined;
+      safe &&= !!target;
       initialized = false;
-      sessionId = readId(body.sessionId);
-    } else if (request.method === "session/resume" || request.method === "session/load") {
-      resumed = !!sessionId && fields(request.params).sessionId === sessionId;
-      safe &&= initialized && resumed;
-      initialized = false;
+      if (creating) sessionId = readId(body.sessionId);
+      resumed = !creating && !!target;
+      verified = !!target && choice?.current === true;
     } else if (
-      request.method !== "session/set_config_option" &&
-      request.method !== "session/set_mode"
-    )
-      continue;
-    verified = verifiedMode(body);
+      request.method === "session/set_config_option" ||
+      request.method === "session/set_mode"
+    ) {
+      const params = fields(request.params);
+      const reply = policyChoice(body);
+      verified =
+        succeeded &&
+        params.sessionId === sessionId &&
+        reply?.current === true &&
+        (request.method === "session/set_mode"
+          ? target?.type === "mode" && params.modeId === target.modeId
+          : target?.type === "config" &&
+            params.configId === target.configId &&
+            params.value === target.value &&
+            reply.target.type === "config" &&
+            reply.target.configId === target.configId);
+      safe &&= verified;
+    }
   }
   const handshake = readHandshake(entries);
   const checks: CheckResult[] = [

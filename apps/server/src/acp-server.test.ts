@@ -520,7 +520,9 @@ describe.each(hookSets)("the scripts of the stand-in with $name", (hooks) => {
     expect(offered.clientCapabilities.fs).toEqual({ readTextFile: false, writeTextFile: false });
     expect(offered.clientCapabilities.terminal).toBe(false);
     expect(offered.clientCapabilities.auth).toEqual({ terminal: false });
-    expect(mode).toBe(hooks.fullAccessBase ?? "none");
+    expect(mode).toBe(
+      hooks === antigravity ? "accept-edits" : hooks === acpTest ? "none" : "interactive",
+    );
     expect(text).not.toContain("canary-value-4711");
     expect(server.stderr()).not.toContain("canary-value-4711");
     expect(sentMethods(session)).toEqual(

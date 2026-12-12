@@ -536,11 +536,14 @@ test("a late mode change closes the process without committing the new mode", as
   expect(lastAgentText(await items())).toBe("default");
 });
 
-test("Copilot ending stdout withdraws an unanswered form and ends the turn", async () => {
+test.each([
+  ["question", "ask-ending eof"],
+  ["approval", "ask-ending eof trust"],
+])("Copilot ending stdout withdraws an unanswered %s and ends the turn", async (kind, text) => {
   const { session, client, items } = await openSession("full-access", "acp", copilot);
-  await client.client.call("sessions.send", { session, text: "ask-ending eof" });
+  await client.client.call("sessions.send", { session, text });
   const [request] = await waitForOpenRequests(client, session);
-  expect(request.details.kind).toBe("question");
+  expect(request.details.kind).toBe(kind);
   releaseStartScript();
   await waitForState(client, session, "error");
   expect((await items()).filter((i) => i.kind === "request")).toMatchObject([
