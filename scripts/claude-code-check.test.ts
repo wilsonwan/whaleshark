@@ -1,3 +1,4 @@
+import { memoryDatabase } from "../apps/server/src/test-connection.ts";
 import { describe, expect, test } from "vite-plus/test";
 import { entryText } from "../apps/server/src/raw-log.ts";
 import type {
@@ -24,6 +25,7 @@ import {
   checkTools,
   checkTrusted,
   checkUntrusted,
+  checkUsage,
   claudeCodeVersionFromLog,
   controlRequestTypes,
   formatReport,
@@ -1316,4 +1318,58 @@ describe("runTrustCheck", () => {
     expect(stuck.sent).toEqual([prompts.reply, prompts.reply]);
     expect(stuck.stops).toHaveLength(1);
   });
+});
+
+test("the opt-in usage check asks for only the short reply before restart", async () => {
+  const fake = fakeServer(turnsThatPass);
+  const run = await runChecks(fake.client, fake.view, "/p", { timing: fast, usageOnly: true });
+  expect(fake.sent).toEqual([prompts.reply]);
+  expect(run.results.map((check) => check.passed)).toEqual([true]);
+});
+
+test("the real usage check rejects cumulative counts or costs recorded on the resumed turn", () => {
+  const db = memoryDatabase();
+  db.exec(`INSERT INTO projects (id,name,path) VALUES ('p','Example','/example');
+ INSERT INTO sessions (id,project_id,agent,title,state,created,last_activity,seq) VALUES ('s','p','claudecode','First','done',1,1,1);
+ INSERT INTO usage (session_id,project_id,agent,turn_seq,at,model,input,output,cache_read,cache_write,cost_micros)
+ VALUES ('s','p','claudecode',1,10,'m',1,2,0,0,7),('s','p','claudecode',3,20,'m',2,3,0,1,10)`);
+  const messages = [
+    {
+      session: "s",
+      message: {
+        type: "result",
+        total_cost_usd: 0.000007,
+        modelUsage: {
+          m: {
+            inputTokens: 1,
+            outputTokens: 2,
+            cacheReadInputTokens: 0,
+            cacheCreationInputTokens: 0,
+          },
+        },
+      },
+    },
+    {
+      session: "s",
+      message: {
+        type: "result",
+        total_cost_usd: 0.000017,
+        modelUsage: {
+          m: {
+            inputTokens: 3,
+            outputTokens: 5,
+            cacheReadInputTokens: 0,
+            cacheCreationInputTokens: 1,
+          },
+        },
+      },
+    },
+  ];
+  expect(checkUsage(db, "s", messages).passed).toBe(true);
+  expect(checkUsage(db, "s", []).passed).toBe(false);
+  db.exec("UPDATE usage SET cost_micros=17 WHERE turn_seq=3");
+  expect(checkUsage(db, "s", messages).passed).toBe(false);
+  db.exec("UPDATE usage SET cost_micros=10, input=3 WHERE turn_seq=3");
+  expect(checkUsage(db, "s", messages).passed).toBe(false);
+  db.close();
 });
