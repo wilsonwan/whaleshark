@@ -8,6 +8,7 @@ import { GitProvider, type GitSource } from "./git/source";
 import { dropMissingViews, getHistory, subscribeHistory } from "./history/history";
 import { useMouseHistoryButtons } from "./history/mouse";
 import { setCommandMachines } from "./machines/current";
+import { PromptDialog } from "./machines/PromptDialog";
 import { MachinesProvider } from "./machines/context";
 import { keepConversations } from "./machines/memory";
 import { createMachinesStore } from "./machines/store";
@@ -87,6 +88,7 @@ export function App({
               <CommandPalette />
               <SettingsWindow />
               <AddProjectDialog />
+              {machines && desktop.prompts ? <PromptDialog prompts={desktop.prompts} /> : null}
             </TooltipProvider>
           </GitProvider>
         </MachinesProvider>

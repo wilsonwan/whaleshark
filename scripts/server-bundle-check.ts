@@ -22,6 +22,7 @@ import { ClientConnection, type Hello } from "../packages/protocol/src/index.ts"
 import { serverApp } from "../apps/server/src/app.ts";
 import { checkServer } from "../apps/server/src/check.ts";
 import {
+  hashFile,
   readManifest,
   verifyBundle,
   type BundleManifest,
@@ -39,7 +40,13 @@ import { quote } from "../apps/server/src/log.ts";
 import { programBeside, socketFileName } from "../apps/server/src/paths.ts";
 import { bundleProblem, maxBundleBytes } from "./bundle-problems.ts";
 import { readNodeRuntime } from "./node-runtime.ts";
-import { bundleDir, bundlePlatforms, machinePlatform } from "./server-bundle.ts";
+import {
+  bundleDir,
+  bundlePlatforms,
+  checkoutRoot,
+  machinePlatform,
+  metaphoneLicense,
+} from "./server-bundle.ts";
 import { processEnded } from "./server-tarball.ts";
 
 const maxCaptured = 64 * 1024;
@@ -397,6 +404,11 @@ export async function checkServerBundle(options: {
     log(
       `ok: the bundle is for ${platform.arch}, holds no file for another platform, and is under the size limit`,
     );
+
+    const notice = manifest.files.find((file) => file.path === "DOUBLE-METAPHONE-LICENSE");
+    if (!notice || hashFile(metaphoneLicense(checkoutRoot), notice.size) !== notice.sha256) {
+      throw new Error("The bundle must include the full Double Metaphone licence");
+    }
 
     const releaseFile = await checkReleaseFile(options.bundle, manifest, join(root, "release"));
     log(`ok: ${releaseFile} unpacks to one folder that matches the bundle's manifest`);

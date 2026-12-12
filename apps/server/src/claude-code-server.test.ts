@@ -142,6 +142,9 @@ async function recorded(
     conversation,
     resumed: undefined,
     environmentNames: [],
+    mcpServers: [{ name: "whaleshark", source: "dynamic", status: "connected" }],
+    tools: () => Promise.reject(new Error("The script used Whaleshark tools")),
+    signal: new AbortController().signal,
     started: {
       mode: "bypassPermissions",
       settingSources: ["user", "project", "local"],

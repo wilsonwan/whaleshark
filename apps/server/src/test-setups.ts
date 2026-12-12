@@ -77,6 +77,10 @@ export type StandInFlag =
   | "silent-context"
   | "no-commands"
   | "compacts-after-init"
+  | "mcp-not-applied"
+  | "mcp-omitted"
+  | "mcp-missing"
+  | "mcp-needs-auth"
   | "mute";
 
 export function standIn(version: string, ...flags: StandInFlag[]): ClaudeCodeProgram {
@@ -699,7 +703,7 @@ export const testSetups: Record<string, ServerSetup> = {
   "real-eleven": withMigrations(migrations.slice(0, 11)),
   "real-twelve": withMigrations(migrations.slice(0, 12)),
   "real-fourteen": withMigrations(migrations.slice(0, 14)),
-  "real-fifteen": withMigrations(migrations.slice(0, 15)),
+  "real-sixteen": withMigrations(migrations.slice(0, 16)),
   // The same, on a database that can grow by only 64 pages: a disk that fills while a turn runs.
   "full-disk": {
     migrations,
@@ -829,6 +833,9 @@ export const testSetups: Record<string, ServerSetup> = {
   "claude-code-hanging-status": onlyClaudeCode(() => () => standIn(standInVersion, "hang")),
   "claude-code-no-cancel": onlyClaudeCode(() => () => standIn(standInVersion, "no-cancel")),
   "claude-code-keeps-queued": onlyClaudeCode(() => () => standIn(standInVersion, "keeps-queued")),
+  "claude-code-mcp-not-applied": onlyClaudeCode(
+    () => () => standIn(standInVersion, "mcp-not-applied"),
+  ),
   "claude-code-no-context": onlyClaudeCode(() => () => standIn(standInVersion, "no-context")),
   "claude-code-silent-context": onlyClaudeCode(
     () => () => standIn(standInVersion, "silent-context"),

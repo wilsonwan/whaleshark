@@ -158,20 +158,37 @@ test("a given secret stays out of the tool results, log and data folder", async 
   }
 });
 
-test("migration 16 backs up version 15 and leaves all earlier sessions without a launcher", async () => {
-  await stop(await start("real-fifteen"));
+test("migration 17 backs up version 16 and preserves sessions, usage and dictation terms", async () => {
+  await stop(await start("real-sixteen"));
   const db = new DatabaseSync(join(dataDir, "server.db"));
   db.prepare("INSERT INTO projects (id,name,path) VALUES ('p','API',?)").run(folder);
   db.exec(`INSERT INTO sessions (id,project_id,agent,title,state,created,last_activity,seq,archived_at)
-    VALUES ('a','p','fake','','idle',1,1,0,NULL), ('b','p','fake','','done',1,1,0,2)`);
+    VALUES ('a','p','fake','','idle',1,1,0,NULL), ('b','p','fake','','done',1,1,0,2);
+    INSERT INTO word_list_terms (id,project_id,term,term_key,heard_as,updated)
+      VALUES ('x','p','Whaleshark','whaleshark','[]',1)`);
+  db.prepare(`INSERT INTO usage (session_id,project_id,agent,turn_seq,at,input,output,cache_read,cache_write)
+    VALUES ('b','p','fake',1,?,17,23,0,0)`).run(Date.now());
+  const usage = db.prepare("SELECT * FROM usage").all();
+  const terms = db.prepare("SELECT * FROM word_list_terms").all();
   db.close();
   await serve();
   const backups = readdirSync(join(dataDir, "backups"));
-  expect(backups).toEqual([expect.stringMatching(/^server-v15-.*\.db$/)]);
+  expect(backups).toEqual([expect.stringMatching(/^server-v16-.*\.db$/)]);
   const old = new DatabaseSync(join(dataDir, "backups", backups[0]!), { readOnly: true });
-  expect(old.prepare("PRAGMA user_version").get()?.user_version).toBe(15);
-  expect(old.prepare("SELECT count(*) AS n FROM sessions").get()?.n).toBe(2);
-  old.close();
+  const current = new DatabaseSync(join(dataDir, "server.db"), { readOnly: true });
+  try {
+    expect(old.prepare("PRAGMA user_version").get()?.user_version).toBe(16);
+    expect(current.prepare("PRAGMA user_version").get()?.user_version).toBe(17);
+    expect(() => old.prepare("SELECT started_by FROM sessions")).toThrow();
+    for (const copy of [old, current]) {
+      expect(copy.prepare("SELECT count(*) AS n FROM sessions").get()?.n).toBe(2);
+      expect(copy.prepare("SELECT * FROM usage").all()).toEqual(usage);
+      expect(copy.prepare("SELECT * FROM word_list_terms").all()).toEqual(terms);
+    }
+  } finally {
+    old.close();
+    current.close();
+  }
   const client = await connect();
   const { sessions } = await client.client.call("sessions.get", { sessions: ["a", "b"] });
   expect(sessions.map((row) => row.data.startedBy)).toEqual([null, null]);
