@@ -1,3 +1,5 @@
+import { TerminalProvider } from "./terminals/context";
+import type { TerminalSource } from "./terminals/source";
 import { CSPProvider } from "@base-ui/react/csp-provider";
 import { useEffect, useLayoutEffect, useMemo } from "react";
 import { useGlobalShortcuts } from "./commands/keyboard";
@@ -60,11 +62,13 @@ export function App({
   source,
   git,
   files,
+  terminals,
 }: {
   desktop?: Desktop;
   source: SessionSource;
   git: GitSource;
   files?: FilesSource;
+  terminals?: TerminalSource;
 }) {
   useGlobalShortcuts();
   useMouseHistoryButtons();
@@ -84,7 +88,6 @@ export function App({
     };
   }, [source, machines]);
   return (
-    // The content security policy allows no inline style elements. style.css holds their rules.
     <CSPProvider disableStyleElements>
       <SourceProvider source={source}>
         <MachinesProvider store={machines}>
@@ -92,7 +95,9 @@ export function App({
             <TooltipProvider>
               <SetupProvider desktop={desktop}>
                 <FilesProvider source={files}>
-                  <Shell desktopWindow={desktop.window} pages={desktop.pages} />
+                  <TerminalProvider source={terminals}>
+                    <Shell desktopWindow={desktop.window} pages={desktop.pages} />
+                  </TerminalProvider>
                 </FilesProvider>
                 <CommandPalette />
                 <SettingsWindow />

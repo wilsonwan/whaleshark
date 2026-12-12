@@ -1,4 +1,7 @@
 import {
+  encodeDataFrame,
+  maxDataBytes,
+  maxUploadTransfer,
   attachmentsUploadParamsSchema,
   maxFileBytes,
   maxUploadUnsentBytes,
@@ -770,3 +773,71 @@ describe("a page's dictation", () => {
     },
   );
 });
+
+test("data and events arrive in order, count once and hold only their own bytes", async () => {
+  const { connection, last, events } = setup();
+  last().hello();
+  await settle();
+  const transfer = maxUploadTransfer + 1;
+  const data = Uint8Array.of(1, 2, 3);
+  last().events.data(encodeDataFrame(transfer, data));
+  last().send({
+    type: "event",
+    name: "terminals.resync",
+    data: { transfer, offset: 3, snapshotBytes: 1 },
+  });
+  last().events.data(encodeDataFrame(transfer, data.subarray(1)));
+  expect(events).toMatchObject([
+    { kind: "data", machine: "local", connection: 1, transfer, bytes: data },
+    { name: "terminals.resync" },
+    { kind: "data", transfer, bytes: data.subarray(1) },
+  ]);
+  expect(events[0]?.kind === "data" && events[0].bytes.buffer.byteLength).toBe(3);
+  connection.acknowledge(2);
+  expect(connection.unacknowledged).toEqual({ events: 1, bytes: 2 });
+  connection.acknowledge(1);
+  for (let i = 0; i < 8; i++)
+    last().events.data(encodeDataFrame(transfer, new Uint8Array(maxDataBytes)));
+  expect(connection.unacknowledged).toEqual({ events: 8, bytes: maxUnackedBytes });
+  expect(last().closed).toBe(false);
+  last().events.data(encodeDataFrame(transfer, Uint8Array.of(1)));
+  expect(last().closed).toBe(true);
+});
+test.each(["reload", "switch"])(
+  "%s releases even a pending transfer on its original connection",
+  async (action) => {
+    const { connection, last } = setup();
+    last().hello();
+    await settle();
+    const transfer = maxUploadTransfer + 1;
+    const params = { transfer, terminal: "one" };
+    const first = connection.request("terminals.attach", params);
+    if (action === "reload") connection.pageReset();
+    else connection.attachPage(undefined);
+    connection.pageReset();
+    last().events.data(encodeDataFrame(transfer, Uint8Array.of(1)));
+    last().send({
+      type: "event",
+      name: "terminals.resync",
+      data: { transfer, offset: 0, snapshotBytes: 1 },
+    });
+    expect(connection.unacknowledged).toEqual({ events: 0, bytes: 0 });
+    expect(last().requests()).toMatchObject([
+      { method: "terminals.attach", params },
+      { method: "terminals.detach", params: { transfer } },
+    ]);
+    expect(await connection.request("terminals.attach", params)).toMatchObject({
+      outcome: "error",
+    });
+    expect(
+      await connection.request(
+        "terminals.input",
+        { terminal: "one", data: "x" },
+        { connection: 2 },
+      ),
+    ).toMatchObject({ reason: "connection_lost" });
+    expect(last().requests()).toHaveLength(2);
+    connection.close();
+    expect(await first).toMatchObject({ outcome: "failure" });
+  },
+);

@@ -493,3 +493,61 @@ describe("uploading through the preload", () => {
     expect(raw.upload).not.toHaveBeenCalled();
   });
 });
+
+test("data for the chosen machine is checked and isolated from ordinary events", () => {
+  const { raw, pushState } = rawServer();
+  const listeners = new Set<(value: unknown) => void>();
+  raw.onEvent.mockImplementation((listener) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  });
+  const push = (value: unknown) => {
+    for (const listener of listeners) listener(value);
+  };
+  const server = readServer(raw)!;
+  const ordinary = vi.fn();
+  const data = vi.fn();
+  server.onEvent(ordinary);
+  const stop = server.onData!(data);
+  pushState(connected);
+  const frame = {
+    kind: "data",
+    connection: 1,
+    machine: "local",
+    transfer: 1,
+    bytes: Uint8Array.of(3),
+  };
+  push({ ...frame, machine: "away" });
+  expect(data).not.toHaveBeenCalled();
+  push(frame);
+  expect(data).toHaveBeenCalledWith(frame);
+  const max = {
+    ...frame,
+    connection: Number.MAX_SAFE_INTEGER,
+    transfer: 4294967295,
+    bytes: new Uint8Array(1048576),
+  };
+  push(max);
+  expect(data.mock.calls[1]?.[0].bytes).toBe(max.bytes);
+  for (const bad of [
+    { machine: null },
+    { connection: 0 },
+    { connection: 1.5 },
+    { connection: 2 ** 53 },
+    { transfer: 0 },
+    { transfer: 1.5 },
+    { transfer: 4294967296 },
+    { bytes: [] },
+    { bytes: new Uint8Array() },
+    { bytes: new Uint8Array(1048577) },
+  ]) {
+    data.mockClear();
+    push({ ...frame, ...bad });
+    expect(data).toHaveBeenCalledExactlyOnceWith({ kind: "invalid" });
+  }
+  expect(ordinary).not.toHaveBeenCalled();
+  stop();
+  data.mockClear();
+  push(frame);
+  expect(data).not.toHaveBeenCalled();
+});
