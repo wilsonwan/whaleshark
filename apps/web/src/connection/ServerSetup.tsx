@@ -397,6 +397,7 @@ export function ServerSetup({
         <SetupDialog
           key={String(exception)}
           action={dialog}
+          sshMultiplexing={desktop.sshMultiplexing}
           name={name}
           local={local}
           info={info}

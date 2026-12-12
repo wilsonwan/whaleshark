@@ -230,7 +230,7 @@ test("invalid pull requests and check data fail with bounded messages", async ()
     gh.answer({ json: { ...pull, ...change } });
     await expect(read()).rejects.toMatchObject({
       code: "forge_failed",
-      message: "GitHub gave a pull request the server cannot read.",
+      message: "GitHub gave an answer the server cannot read.",
     });
   }
   for (const json of [

@@ -391,7 +391,7 @@ const wait = { timeout: 20_000 };
 describe("the adapter's description", () => {
   const adapter = codexAdapter({ locate: () => undefined });
 
-  test("is Codex, with all modes enforced by the agent, with conversation capabilities and no tools", async () => {
+  test("is Codex, with all modes enforced by the agent, with conversation capabilities and HTTP tools", async () => {
     expect(adapter.id).toBe("codex");
     expect(adapter.name).toBe("Codex");
     expect(adapter.permissionModes).toEqual(
@@ -406,13 +406,14 @@ describe("the adapter's description", () => {
       spendReset: false,
       subagents: false,
       stopSubagent: false,
-      relayedServers: false,
+      relayedServers: true,
       steer: true,
       images: true,
       files: true,
       commands: true,
     });
-    expect(adapter.tools).toBeUndefined();
+    expect(adapter.tools).toBe("http");
+    expect("title" in adapter).toBe(false);
     await expect(
       adapter.listModels({ env: {}, signal: new AbortController().signal }),
     ).rejects.toThrow(notInstalledText);

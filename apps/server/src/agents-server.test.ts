@@ -41,7 +41,7 @@ const codexRow = {
   id: "codex",
   name: "Codex",
   setup: expect.objectContaining({ install: expect.any(Object) }),
-  tools: false,
+  tools: true,
   permissionModes: ["ask", "accept-edits", "auto", "full-access"].map((mode) => ({
     mode,
     enforcedBy: "agent",
@@ -55,7 +55,7 @@ const codexRow = {
     spendReset: false,
     subagents: false,
     stopSubagent: false,
-    relayedServers: false,
+    relayedServers: true,
     steer: true,
     images: true,
     files: true,

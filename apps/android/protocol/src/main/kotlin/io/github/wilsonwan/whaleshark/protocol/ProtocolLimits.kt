@@ -2,8 +2,8 @@ package io.github.wilsonwan.whaleshark.protocol
 
 /**
  * The limits of the protocol package that this module enforces, each named as in the package, so
- * that a test compares every one with the exported value. Frame lengths are in bytes; every other
- * length is in Unicode code points.
+ * that a test compares every one with the exported value. Frame lengths and page sizes are in
+ * bytes. Every other length is in Unicode code points.
  */
 object ProtocolLimits {
     const val MAX_FRAME_LENGTH = 16 * 1024 * 1024
@@ -42,4 +42,7 @@ object ProtocolLimits {
     const val MAX_AGENT_TEXT_LENGTH = 1024
     const val MAX_OFFERED_MODES = 64
     const val MAX_MESSAGE_LENGTH = 100_000
+    const val MAX_PAGE_HTML_BYTES = 4 * 1024 * 1024
+    const val MAX_PAGE_TITLE_LENGTH = 120
+    const val MAX_PAGES_PER_SESSION = 50
 }
