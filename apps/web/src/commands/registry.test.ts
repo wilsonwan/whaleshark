@@ -22,6 +22,7 @@ const issueCommands: ReadonlyArray<readonly [title: string, shortcut: string | u
   ["Compact the conversation", undefined],
   ["Dictate", "Ctrl+Shift+D"],
   ["Open dictation settings", undefined],
+  ["Open agent settings", undefined],
   ["Show Git", "Ctrl+Shift+G"],
   ["Git: Refresh", undefined],
   ["Git: Fetch", undefined],

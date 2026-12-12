@@ -1,0 +1,81 @@
+import {
+  agentSetupSchema,
+  maxActiveSetups,
+  maxSetupTextBytes,
+  setupCommandSchema,
+  setupMethods,
+  type EventData,
+  type SetupRun,
+} from "@whaleshark/protocol";
+import type { Agent, AgentState } from "../sessions/data";
+
+export const states: Record<AgentState, string> = {
+  ready: "Ready",
+  missing: "Not installed",
+  outdated: "Needs an update",
+  "signed-out": "Signed out",
+  unknown: "Unknown",
+};
+
+export type Action = SetupRun["action"];
+export type Output = EventData<"agents.setupOutput">;
+
+export function offers(agent: Agent) {
+  const parsed = agentSetupSchema.safeParse(agent.setup);
+  const setup = parsed.success ? parsed.data : null;
+  return {
+    install:
+      agent.state === "missing" || agent.state === "outdated" || agent.state === "unknown"
+        ? setup?.install
+        : null,
+    signIn: agent.state !== "missing" && agent.state !== "outdated" ? setup?.signIn : null,
+  };
+}
+
+export function titleFor(agent: Agent, action: Action) {
+  if (action === "signIn") return `Sign in to ${agent.name}`;
+  return `${agent.state === "outdated" ? "Update" : "Install"} ${agent.name}`;
+}
+
+export function preview(agent: Agent, action: Action, provider: string) {
+  const offer = offers(agent)[action];
+  if (!offer?.command) return null;
+  const required = "provider" in offer && offer.provider;
+  const command =
+    required && provider ? offer.command.replace("<provider>", () => provider) : offer.command;
+  const valid =
+    (!required || /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(provider)) &&
+    setupCommandSchema.safeParse(command).success;
+  return {
+    command,
+    docs: offer.docs,
+    required,
+    params: valid ? { agent: agent.id, action, ...(required && { provider }) } : null,
+  };
+}
+
+export function validLine(text: string) {
+  return setupMethods["agents.setupInput"].params.shape.text.safeParse(text).success;
+}
+
+export function blocked(runs: readonly SetupRun[], agent: string, action: Action) {
+  if (runs.some((run) => run.agent === agent)) return "This agent already has a setup running.";
+  if (action === "install" && runs.some((run) => run.action === "install"))
+    return "Wait for the other installation to finish.";
+  if (runs.length >= maxActiveSetups) return "Four setups are running. Wait for one to finish.";
+  return null;
+}
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+
+export function append(previous: string, output: Pick<Output, "replace" | "text">) {
+  const text =
+    (output.replace ? previous.slice(0, previous.lastIndexOf("\n") + 1) : previous) + output.text;
+  if (text.length * 3 <= maxSetupTextBytes) return text;
+  const bytes = encoder.encode(text);
+  if (bytes.length <= maxSetupTextBytes) return text;
+  let start = bytes.length - maxSetupTextBytes;
+  while ((bytes[start]! & 0xc0) === 0x80) start++;
+  return decoder.decode(bytes.subarray(start));
+}
