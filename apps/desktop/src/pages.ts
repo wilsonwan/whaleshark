@@ -44,7 +44,7 @@ export function installPages(
   ipc: ServerIpc,
   win: BrowserWindow,
   server: MachineServers,
-  machines: Pick<Machines, "chosen" | "onChange">,
+  machines: Pick<Machines, "onChange"> & { list(): { id: string; active: boolean }[] },
 ) {
   let prepared: ReturnType<typeof preparePages> | undefined;
   let bindings: ReturnType<typeof shortcuts> = [];
@@ -69,10 +69,11 @@ export function installPages(
     live.delete(row.key.page);
     live.set(row.key.page, row);
   }
+  const active = (id: string) => machines.list().some((m) => m.id === id && m.active);
   function connected(row: Live) {
     const state = server.getState(row.key.machine);
     return (
-      machines.chosen() === row.key.machine &&
+      active(row.key.machine) &&
       state?.machine === row.key.machine &&
       state.state === "connected" &&
       state.connection === row.connection
@@ -137,7 +138,7 @@ export function installPages(
     report(row, "ready", { title: parsed.data.page.title });
   }
   function open(key: PageKey) {
-    if (key.machine !== machines.chosen() || key.load <= lastLoad) return;
+    if (!active(key.machine) || key.load <= lastLoad) return;
     lastLoad = key.load;
     for (const row of live.values()) {
       if (row.key.machine !== key.machine || row.key.session !== key.session) end(row);
@@ -176,11 +177,7 @@ export function installPages(
   }
   const unsubscribe = machines.onChange((list) => {
     for (const row of live.values()) {
-      if (
-        row.key.machine !== machines.chosen() ||
-        !list.some((m) => m.id === row.key.machine && m.active)
-      )
-        end(row);
+      if (!list.some((m) => m.id === row.key.machine && m.active)) end(row);
       else if (!row.ready && !connected(row)) end(row, "offline");
     }
   });

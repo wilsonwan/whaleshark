@@ -1,4 +1,5 @@
 import type { CleanupTarget } from "../worktrees/cleanup";
+import type { SessionSource } from "../sessions/data";
 import type { CloneInput } from "../sessions/clones";
 import { useSyncExternalStore } from "react";
 
@@ -22,7 +23,7 @@ export type AddProjectFrom = "projects" | "elsewhere";
 
 export interface Overlays {
   cleanup: CleanupTarget | null;
-  cloneReview?: CloneInput;
+  cloneReview?: { source: SessionSource; input: CloneInput };
   palette: boolean;
   fileMode: boolean;
   /** The settings page shown, or null when the settings window is closed. */
@@ -195,8 +196,12 @@ export function resetOverlays() {
   publish(closed);
 }
 
-export function reviewClone({ url, parent, name }: CloneInput) {
-  publish({ ...closed, addProject: "projects", cloneReview: { url, parent, name } });
+export function reviewClone({ url, parent, name }: CloneInput, source: SessionSource) {
+  publish({
+    ...closed,
+    addProject: "projects",
+    cloneReview: { source, input: { url, parent, name } },
+  });
 }
 
 export function closeForNewSession(focus: () => HTMLElement | null) {

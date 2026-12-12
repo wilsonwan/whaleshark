@@ -195,10 +195,10 @@ describe("the list", () => {
 });
 
 describe("the chosen machine", () => {
-  test("is this computer unless the file names a machine that is there", () => {
-    expect(setup().machines.chosen()).toBe("local");
+  test("is All unless the file names a machine that is there", () => {
+    expect(setup().machines.chosen()).toBeNull();
     expect(setup({ entries: [machine(1)], chosen: id(1) }).machines.chosen()).toBe(id(1));
-    expect(setup({ entries: [machine(1)], chosen: id(9) }).machines.chosen()).toBe("local");
+    expect(setup({ entries: [machine(1)], chosen: id(9) }).machines.chosen()).toBeNull();
     expect(setup({ entries: [machine(1)], chosen: "local" }).machines.chosen()).toBe("local");
   });
 
@@ -232,7 +232,7 @@ describe("the chosen machine", () => {
   });
 
   test("the current selection number cannot authorize another connected machine", async () => {
-    const t = setup({ entries: [machine(1)] });
+    const t = setup({ chosen: "local", entries: [machine(1)] });
     await connected(t, "local");
     await connected(t, id(1));
     const reply = t.server.request(
@@ -296,9 +296,11 @@ describe("the chosen machine", () => {
     expect(t.machines.chosen()).toBe(id(1));
   });
 
-  test("choosing a machine that is not connected connects it", () => {
+  test("choosing an inactive machine leaves it inactive until Connect", () => {
     const t = setup({ entries: [machine(1, { connectAtStart: false })] });
     t.machines.choose(id(1));
+    expect(t.count(id(1))).toBe(0);
+    t.machines.connect(id(1));
     expect(t.count(id(1))).toBe(1);
     expect(t.machines.list()[1]).toMatchObject({ active: true, state: { state: "connecting" } });
     expect(t.pageStates.at(-1)).toMatchObject({ state: "connecting", machine: id(1) });
@@ -368,7 +370,7 @@ describe("saving", () => {
     });
     expect(t.machines.save({ ...input, name: "MACHINE 1" })).toMatchObject({ field: "name" });
     expect(t.machines.list()).toHaveLength(2);
-    expect(t.machines.chosen()).toBe("local");
+    expect(t.machines.chosen()).toBeNull();
   });
 
   test("the 33rd entry is refused", () => {
@@ -385,7 +387,7 @@ describe("saving", () => {
     t.store.fail = true;
     expect(t.machines.save(input)).toEqual({ ok: false, message: saveFailedMessage });
     expect(t.machines.list()).toHaveLength(1);
-    expect(t.machines.chosen()).toBe("local");
+    expect(t.machines.chosen()).toBeNull();
   });
 
   test("editing changes the entry in place; a new name or connect-at-start leaves the link alone", async () => {
@@ -487,17 +489,17 @@ describe("removing", () => {
     expect(t.last(id(2)).closed).toBe(false);
   });
 
-  test("the chosen machine falls back to this computer, and the page gets its state", async () => {
+  test("the filter falls back to All, and the page gets its state", async () => {
     const t = setup({ entries: [machine(1)], chosen: id(1) });
     await connected(t, "local");
     t.machines.remove(id(1));
-    expect(t.machines.chosen()).toBe("local");
+    expect(t.machines.chosen()).toBeNull();
     expect(t.pageStates.at(-1)).toMatchObject({ machine: "local", state: "connected" });
     expect(
       JSON.parse(require("node:fs").readFileSync(join(folder, storeFileName), "utf8"))[
         "chosen-machine"
       ],
-    ).toBe("local");
+    ).toBeUndefined();
   });
 
   test("this computer and unknown ids cannot be removed", () => {
@@ -610,7 +612,7 @@ describe("connect, disconnect and Try again", () => {
   });
 
   test("a retry needs the route of its own machine and the chooser must still name it", async () => {
-    const t = setup({ entries: [machine(1)] });
+    const t = setup({ chosen: "local", entries: [machine(1)] });
     t.last(id(1)).events.failed({ message: "", outcome: { state: "unavailable", message: "x" } });
     const [local, row] = t.machines.list();
     for (const route of [undefined, local!.route, String(row!.route)]) t.server.retry(id(1), route);
@@ -792,7 +794,7 @@ describe("things at once", () => {
     const t = setup({ entries: [machine(1)] });
     t.machines.remove(id(1));
     t.machines.choose(id(1));
-    expect(t.machines.chosen()).toBe("local");
+    expect(t.machines.chosen()).toBeNull();
   });
 
   test("an entry added and removed at once leaves no link behind", () => {
@@ -800,7 +802,7 @@ describe("things at once", () => {
     const result = t.machines.save({ name: "a", host: "a.test", connectAtStart: true });
     t.machines.remove((result as { id: string }).id);
     expect(t.machines.list()).toHaveLength(1);
-    expect(t.machines.chosen()).toBe("local");
+    expect(t.machines.chosen()).toBeNull();
   });
 });
 
@@ -859,8 +861,13 @@ test("equal upload ids, drops and leaving a machine affect only their link", asy
   expect(await upload(id(1), 2)).toMatchObject({ code: "invalid_params" });
   const second = upload("local", 1);
   t.machines.choose(id(1));
-  expect(await second).toMatchObject({ reason: "connection_lost" });
   const attachment = { name: "n", size: 1, id: "a1", kind: "file", mediaType: null };
+  t.last("local").send({
+    type: "reply",
+    id: t.last("local").requests().at(-1)!.id,
+    result: { attachment },
+  });
+  expect(await second).toMatchObject({ outcome: "result" });
   t.last(id(1)).send({
     type: "reply",
     id: t.last(id(1)).requests()[0]!.id,
@@ -876,6 +883,8 @@ test("only the attempt started by the person's action may ask", async () => {
   t.registry.save({ ...machine(1), name: "Renamed" });
   expect(t.attempts).toEqual([]);
   t.registry.choose(id(2));
+  expect(t.attempts).toEqual([]);
+  t.registry.connect(id(2));
   expect(t.attempts.splice(0)).toEqual(["person"]);
   t.last(id(2)).events.failed({
     message: "",
@@ -883,6 +892,8 @@ test("only the attempt started by the person's action may ask", async () => {
   });
   t.registry.choose(id(2));
   await settle();
+  expect(t.attempts).toEqual([]);
+  await t.registry.retry(id(2));
   expect(t.attempts.splice(0)).toEqual(["person"]);
   t.registry.disconnect(id(2));
   t.registry.connect(id(2));
@@ -928,7 +939,7 @@ test("reloading while a retry checks SSH does not let the next page ask", async 
 
 describe("the page on every link", () => {
   test("a delayed chooser write is never dispatched or accepted after switching back", async () => {
-    const t = setup({ entries: [machine(1)] });
+    const t = setup({ chosen: "local", entries: [machine(1)] });
     await connected(t, "local");
     await connected(t, id(1));
     const selection = t.machines.list()[0]!.selection;
@@ -1100,12 +1111,12 @@ describe("the page on every link", () => {
   });
 });
 
-test("leaving while opening a recording cancels the late result on that machine", async () => {
+test("changing filters while opening a recording preserves the result", async () => {
   const t = setup({ entries: [machine(1)] });
   await connected(t, "local");
   await connected(t, id(1));
   const socket = t.last("local");
-  const pending = t.server.request("dictation.begin", {}, undefined, "local", 1, 1);
+  const pending = t.server.request("dictation.begin", {}, undefined, "local", 1);
   t.machines.choose(id(1));
   t.machines.choose("local");
   socket.send({
@@ -1113,8 +1124,8 @@ test("leaving while opening a recording cancels the late result on that machine"
     id: socket.requests()[0]!.id,
     result: { dictation: "voice", model: "nano", liveText: false },
   });
-  expect(await pending).toMatchObject({ reason: "connection_lost" });
-  expect(socket.requests().map((r) => r.method)).toEqual(["dictation.begin", "dictation.cancel"]);
+  expect(await pending).toMatchObject({ outcome: "result" });
+  expect(socket.requests().map((r) => r.method)).toEqual(["dictation.begin"]);
   expect(t.last(id(1)).requests()).toEqual([]);
 });
 
@@ -1159,12 +1170,12 @@ describe("a client without a local server", () => {
     const entries = [1, 2, 3].map((n) => machine(n, { connectAtStart: false }));
     const t = setup({ platform, entries, chosen });
     expect(t.machines.list().map((item) => item.id)).toEqual(entries.map((item) => item.id));
-    expect(t.machines.chosen()).toBe(id(index));
+    expect(t.machines.chosen()).toBe(index === 2 ? id(2) : null);
     t.machines.choose("local");
-    expect(t.machines.chosen()).toBe(id(index));
+    expect(t.machines.chosen()).toBe(index === 2 ? id(2) : null);
     t.machines.remove(id(index));
-    expect(t.machines.chosen()).toBe(index === 1 ? id(2) : id(1));
-    expect(t.saved()["chosen-machine"]).toBe(t.machines.chosen());
+    expect(t.machines.chosen()).toBeNull();
+    expect(t.saved()["chosen-machine"]).toBeUndefined();
     expect(t.sockets.size).toBe(0);
     t.registry.close();
     expect(setup({ platform }).machines.chosen()).toBe(t.machines.chosen());

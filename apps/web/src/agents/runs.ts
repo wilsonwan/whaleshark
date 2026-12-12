@@ -64,7 +64,11 @@ export class Setups {
   #current() {
     const status = this.source.getConnection();
     if (status.source === "sample") return 0;
-    if (status.state.machine === this.machine && status.state.state === "connected")
+    if (
+      status.state.machine === this.machine &&
+      (!this.source.forMachine || status.live) &&
+      status.state.state === "connected"
+    )
       return status.state.connection;
     return undefined;
   }

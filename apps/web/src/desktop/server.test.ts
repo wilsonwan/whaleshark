@@ -337,7 +337,8 @@ describe("machines in states", () => {
     ["a needs-person state with no message", { state: "needs-person", reason: "auth" }],
     ["a not-installed state with an unknown reason", { state: "not-installed", reason: "gone" }],
   ])("%s is unreadable, and keeps its machine", (_name, body) => {
-    const { server, choose, pushState } = desktop();
+    const { machines, choose, pushState } = desktop();
+    const server = machines.server(forge);
     choose(forge, 1);
     const states: unknown[] = [];
     server.onStateChange((state) => states.push(state));
@@ -379,7 +380,7 @@ describe("machines in states", () => {
 });
 
 describe("machines sharing one bridge", () => {
-  test("checks states and events once and follows the chosen link alongside two listeners", () => {
+  test("keeps the default server local alongside two listeners", () => {
     const { raw, server, machines, choose, pushEvent, pushState } = desktop();
     choose(forge, 1);
     const here = machines.server("local");
@@ -403,17 +404,17 @@ describe("machines sharing one bridge", () => {
     expect(left).toHaveBeenCalledTimes(2);
     expect(left).toHaveBeenLastCalledWith({ kind: "invalid" });
     expect(right).toHaveBeenCalledOnce();
-    expect(selected.mock.calls).toEqual(right.mock.calls);
+    expect(selected.mock.calls).toEqual(left.mock.calls);
     stop();
     pushState({ ...connected, connection: 4 });
-    expect(states).not.toHaveBeenCalled();
+    expect(states).toHaveBeenCalledOnce();
     expect(localStates).toHaveBeenCalledOnce();
     choose("local", 2);
     expect(states).toHaveBeenCalledExactlyOnceWith({ ...connected, connection: 4 });
     pushEvent(changed(forge, 2));
     pushEvent(changed("local", 1));
     pushEvent(changed("local", 4));
-    expect(selected).toHaveBeenCalledTimes(2);
+    expect(selected).toHaveBeenCalledTimes(3);
     expect(selected).toHaveBeenLastCalledWith(expect.objectContaining({ connection: 4 }));
     expect(left).toHaveBeenCalledTimes(2);
     expect(right).toHaveBeenCalledTimes(2);
@@ -421,9 +422,9 @@ describe("machines sharing one bridge", () => {
     expect(raw.onEvent).toHaveBeenCalledOnce();
   });
 
-  test("a chooser and a bound source both subscribe when the first list follows a push", async () => {
+  test("a bound source subscribes once when the first list follows a push", async () => {
     const initial = deferred();
-    const { raw, machines, server, pushState } = desktop(initial.promise);
+    const { raw, machines, pushState } = desktop(initial.promise);
     raw.getState.mockResolvedValue(box.state);
     raw.request.mockImplementation(async (method) => ({
       outcome: "result",
@@ -435,7 +436,7 @@ describe("machines sharing one bridge", () => {
           : { agents: [] },
     }));
     const bound = machines.server(forge);
-    const sources = [createServerSource(server), createServerSource(bound)];
+    const sources = [createServerSource(bound)];
     const listener = vi.fn();
     bound.onStateChange(listener);
     try {
@@ -447,7 +448,7 @@ describe("machines sharing one bridge", () => {
       expect(early).toBe(0);
       expect(listener).toHaveBeenCalledExactlyOnceWith(box.state);
       for (const method of ["directory.subscribe", "agents.list"])
-        expect(raw.request.mock.calls.filter(([name]) => name === method)).toHaveLength(2);
+        expect(raw.request.mock.calls.filter(([name]) => name === method)).toHaveLength(1);
     } finally {
       for (const source of sources) source.close();
     }
@@ -457,14 +458,14 @@ describe("machines sharing one bridge", () => {
     "a push %s the initial read beats a stale answer",
     async (when) => {
       const initial = deferred();
-      const { raw, machines, server, pushState, pushEvent } = desktop(initial.promise);
+      const { raw, machines, pushState, pushEvent } = desktop(initial.promise);
       const bound = machines.server(forge);
       const latest = { ...box.state, connection: 5 };
       const event = vi.fn();
       bound.onEvent(event);
       raw.getState.mockResolvedValue(box.state);
       if (when === "before") pushState(latest);
-      const reads = [bound.getState(), server.getState()];
+      const reads = [bound.getState(), machines.server(forge).getState()];
       if (when === "during") pushState(latest);
       initial.resolve([{ ...box, selection: 1 }, local]);
       expect(await Promise.all(reads)).toEqual([latest, latest]);
@@ -491,7 +492,8 @@ describe("machines sharing one bridge", () => {
   });
 
   test("a malformed reply id is invalid only for the caller", async () => {
-    const { choose, raw, server, machines } = desktop();
+    const { choose, raw, machines } = desktop();
+    const server = machines.server(forge);
     choose(forge, 1);
     raw.request
       .mockResolvedValueOnce({ ...ping, machine: 3, connection: 2 })
@@ -501,7 +503,8 @@ describe("machines sharing one bridge", () => {
   });
 
   test("a matching reply arriving after the connection ended or changed is lost", async () => {
-    const { choose, raw, server, pushState } = desktop();
+    const { machines, choose, raw, pushState } = desktop();
+    const server = machines.server(forge);
     choose(forge, 1);
     raw.request.mockResolvedValue({ ...ping, machine: forge, connection: 2 });
     const disconnected = server.request("ping", {});
@@ -556,7 +559,7 @@ describe("machines sharing one bridge", () => {
     expect(await desktop(Promise.resolve(rows)).machines.list()).toEqual(rows.slice(0, 32));
   });
 
-  test("only the chooser carries its selection on a retry, even while offline", () => {
+  test("retry uses the bound route, even while offline", () => {
     const { update, server, machines, raw } = desktop();
     update([
       local,
@@ -565,21 +568,21 @@ describe("machines sharing one bridge", () => {
     server.retry();
     machines.server(forge).retry();
     expect(raw.retry.mock.calls).toEqual([
-      [forge, 12, 4],
+      ["local", local.route, undefined],
       [forge, 12, undefined],
     ]);
   });
 
   test("a missing or malformed route cannot authorize a retry", () => {
-    const { update, server, raw } = desktop();
+    const { update, machines, raw } = desktop();
     for (const route of [undefined, "1", 0, 1.5, 2 ** 53]) {
       update([{ ...box, selection: 1, route }]);
-      server.retry();
+      machines.server(forge).retry();
     }
     expect(raw.retry).not.toHaveBeenCalled();
     update([{ ...box, selection: 1, route: Number.MAX_SAFE_INTEGER }]);
-    server.retry();
-    expect(raw.retry).toHaveBeenCalledExactlyOnceWith(forge, Number.MAX_SAFE_INTEGER, 1);
+    machines.server(forge).retry();
+    expect(raw.retry).toHaveBeenCalledExactlyOnceWith(forge, Number.MAX_SAFE_INTEGER, undefined);
   });
 
   test("fake machine parts follow their own state and retire on removal", async () => {
@@ -608,7 +611,8 @@ describe("machines sharing one bridge", () => {
 
   test("a pushed state wins even before the first list arrives", async () => {
     const initial = deferred();
-    const { server, raw, pushState } = desktop(initial.promise);
+    const { machines, raw, pushState } = desktop(initial.promise);
+    const server = machines.server(forge);
     pushState({ ...box.state, connection: 5 });
     const selected = deferred();
     server.onStateChange(selected.resolve);
@@ -616,7 +620,7 @@ describe("machines sharing one bridge", () => {
     expect(await selected.promise).toMatchObject({ machine: forge, connection: 5 });
     raw.request.mockResolvedValueOnce({ ...ping, machine: forge, connection: 5 });
     expect(await server.request("ping", {})).toMatchObject({ connection: 5 });
-    expect(raw.request).toHaveBeenCalledExactlyOnceWith("ping", {}, undefined, forge, 5, 1);
+    expect(raw.request).toHaveBeenCalledExactlyOnceWith("ping", {}, undefined, forge, 5, undefined);
   });
 
   test("late list and state reads cannot restore a previous connection or choice", async () => {
@@ -627,7 +631,7 @@ describe("machines sharing one bridge", () => {
     const selected = deferred();
     raw.getState.mockReturnValueOnce(other.promise).mockReturnValueOnce(selected.promise);
     const a = machines.server("local").getState();
-    const b = server.getState();
+    const b = machines.server(forge).getState();
     expect(raw.getState.mock.calls).toEqual([["local"], [forge]]);
     const next = { ...connected, connection: 4 };
     pushState(next);
@@ -636,24 +640,26 @@ describe("machines sharing one bridge", () => {
     selected.resolve(box.state);
     other.resolve(local.state);
     expect(await a).toEqual(next);
-    expect(await b).toEqual(next);
+    expect(await b).toEqual(box.state);
     raw.request.mockResolvedValueOnce({ ...ping, machine: "local", connection: 4 });
     expect(await server.request("ping", {})).toMatchObject({ connection: 4 });
-    expect(raw.request).toHaveBeenCalledWith("ping", {}, undefined, "local", 4, 2);
+    expect(raw.request).toHaveBeenCalledWith("ping", {}, undefined, "local", 4, undefined);
   });
 
-  test("a switch away and back invalidates the chooser call but leaves a bound call alone", async () => {
+  test("filter changes leave both calls alone", async () => {
     const { raw, server, machines, choose } = desktop();
     choose(forge, 1);
-    raw.request.mockResolvedValue({ ...ping, machine: forge, connection: 2 });
+    raw.request
+      .mockResolvedValueOnce({ ...ping, machine: "local", connection: 1 })
+      .mockResolvedValueOnce({ ...ping, machine: forge, connection: 2 });
     const write = server.request("ping", {});
     const bound = machines.server(forge).request("ping", {});
     choose(anvil, 2);
     choose(forge, 3);
-    expect(await write).toEqual(lost);
+    expect(await write).toMatchObject({ outcome: "result" });
     expect(await bound).toMatchObject({ outcome: "result" });
     expect(raw.request.mock.calls).toEqual([
-      ["ping", {}, undefined, forge, 2, 1],
+      ["ping", {}, undefined, "local", 1, undefined],
       ["ping", {}, undefined, forge, 2, undefined],
     ]);
   });
@@ -665,14 +671,16 @@ describe("machines sharing one bridge", () => {
     { outcome: "failure", machine: anvil, reason: "timeout" },
     { outcome: "maybe", machine: anvil },
   ])("loses a reply from another link %j", async (reply) => {
-    const { raw, choose, server } = desktop();
+    const { machines, raw, choose } = desktop();
+    const server = machines.server(forge);
     choose(forge, 1);
     raw.request.mockResolvedValueOnce(reply);
     expect(await server.request("ping", {})).toEqual(lost);
   });
 
   test("disconnect and reconnect discard errors too, and an offline call is never replayed", async () => {
-    const { raw, choose, server, pushState } = desktop();
+    const { machines, raw, choose, pushState } = desktop();
+    const server = machines.server(forge);
     choose(forge, 1);
     raw.request.mockResolvedValue({
       outcome: "error",
@@ -755,13 +763,14 @@ describe("machines sharing one bridge", () => {
     );
     rows[31]!.name = "🐋".repeat(64);
     const list = [{ ...local, selection: 1 }, ...rows];
-    const { machines, raw, server } = desktop(Promise.resolve(list));
+    const { machines, raw, server, update } = desktop(Promise.resolve(list));
     expect(await machines.list()).toEqual(list.slice(0, 33));
     server.retry();
     for (const row of rows) machines.server(row.id).retry();
     expect(raw.retry.mock.calls.map(([id]) => id)).toEqual(list.slice(0, 33).map((row) => row.id));
     expect(await machines.server(rows[32]!.id).request("ping", {})).toEqual(offline);
     rows[31]!.name += "a";
+    update(list);
     expect(await machines.list()).toHaveLength(32);
   });
 });
@@ -774,7 +783,8 @@ describe("uploading through the preload", () => {
   const invalid = { outcome: "failure", reason: "invalid" };
 
   test("forwards only the bytes in the view and validates the result", async () => {
-    const { raw, choose, server } = desktop();
+    const { machines, raw, choose } = desktop();
+    const server = machines.server(forge);
     choose(forge, 1);
     const signal = new AbortController().signal;
     raw.upload.mockResolvedValueOnce(answer);
@@ -783,7 +793,7 @@ describe("uploading through the preload", () => {
       connection: 2,
       result: { attachment },
     });
-    expect(raw.upload).toHaveBeenCalledWith(params, bytes.buffer, 1, forge, 2, 1);
+    expect(raw.upload).toHaveBeenCalledWith(params, bytes.buffer, 1, forge, 2, undefined);
     raw.upload.mockResolvedValueOnce({ ...answer, result: {} });
     expect(await server.upload(params, bytes, signal)).toEqual(invalid);
     raw.upload.mockRejectedValueOnce(new Error("bridge"));
@@ -813,8 +823,9 @@ describe("uploading through the preload", () => {
     expect(await b).toMatchObject({ outcome: "result", connection: 1 });
   });
 
-  test("ties a cancellation to one call and drops replies after switching away and back", async () => {
-    const { raw, choose, server } = desktop();
+  test("ties a cancellation to one call and preserves uploads when filtering", async () => {
+    const { machines, raw, choose } = desktop();
+    const server = machines.server(forge);
     choose(forge, 1);
     const cancelled = new AbortController();
     const switched = new AbortController();
@@ -831,7 +842,7 @@ describe("uploading through the preload", () => {
     const late = server.upload(params, bytes, new AbortController().signal);
     choose(anvil, 2);
     choose(forge, 3);
-    expect(await late).toEqual(lost);
+    expect(await late).toMatchObject({ outcome: "result" });
   });
 
   test("refuses a missing machine, pre-cancelled call, oversized file or changed size before the bridge", async () => {
@@ -924,13 +935,13 @@ test("binary frames share the event subscription and follow only their own live 
   pushEvent({ ...frame, connection: 1 });
   pushEvent(changed(forge, 2));
   pushEvent(frame);
-  expect(selected).toHaveBeenCalledExactlyOnceWith(frame);
+  expect(selected).not.toHaveBeenCalled();
   expect(remote).toHaveBeenCalledExactlyOnceWith(frame);
   choose("local", 2);
   pushEvent({ ...frame, bytes: null });
   expect(remote).toHaveBeenLastCalledWith({ kind: "invalid" });
   expect(here).not.toHaveBeenCalled();
-  expect(selected).toHaveBeenCalledOnce();
+  expect(selected).not.toHaveBeenCalled();
   const localFrame = { ...frame, machine: "local", connection: 1 };
   pushEvent(localFrame);
   expect(here).toHaveBeenCalledExactlyOnceWith(localFrame);
@@ -998,8 +1009,9 @@ test("a client has no implicit target before selection or after removal", async 
   fake.set([row]);
   const reply = deferred();
   raw.request.mockReturnValueOnce(reply.promise);
-  const pending = server.request("ping", {});
-  expect(raw.request).toHaveBeenCalledExactlyOnceWith("ping", {}, undefined, forge, 2, 7);
+  expect(await server.request("ping", {})).toEqual(offline);
+  const pending = machines.server(forge).request("ping", {});
+  expect(raw.request).toHaveBeenCalledExactlyOnceWith("ping", {}, undefined, forge, 2, undefined);
   fake.set([]);
   pushState(row.state);
   pushEvent(changed(forge, 2));

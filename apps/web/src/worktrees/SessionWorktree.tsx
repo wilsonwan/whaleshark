@@ -8,6 +8,7 @@ import { remember } from "../new-session/memory";
 import { useRowActions } from "../sessions/ActionNotice";
 import { agentRunning } from "../sessions/current";
 import {
+  SourceProvider,
   useConnection,
   useSource,
   useSourceState,
@@ -23,6 +24,7 @@ import { Removal } from "./Removal";
 type DialogKind = "details" | "remove";
 type Invoker = () => HTMLElement | null;
 interface Target {
+  machine: string;
   source: SessionSource;
   connection: ConnectionStatus;
   view?: string;
@@ -50,7 +52,10 @@ export function WorktreeDialogs({ view, children }: { view?: string; children: R
   const rows = useRowActions();
   const [target, setTarget] = useState<Target>();
   const [left, setLeft] = useState<Target>();
-  const here = (request: Target) => request.source === source && request.connection === connection;
+  const owner = (session: Session) => source.forMachine?.(session.machine) ?? source;
+  const here = (request: Target) =>
+    request.connection === (source.forMachine ? request.source.getConnection() : connection) &&
+    (source.forMachine?.(request.machine) ?? source) === request.source;
   const session = target && state?.sessions.find((s) => s.id === target.id);
   if (
     target &&
@@ -65,26 +70,34 @@ export function WorktreeDialogs({ view, children }: { view?: string; children: R
       id: session.id,
       branch: session.worktree.branch,
       view,
-      source,
-      connection,
+      machine: session.machine,
+      source: owner(session),
+      connection: owner(session).getConnection(),
       invoker,
     });
   };
   const close = (folderLeft = false) => {
-    if (folderLeft && target && source.getConnection() === connection) setLeft(target);
+    if (folderLeft && target && here(target)) setLeft(target);
     setTarget((current) => (current === target ? undefined : current));
   };
   const focus = () => target?.invoker() ?? composerOf(view ?? "") ?? true;
   return (
     <Actions.Provider value={{ rows, open }}>
       {children}
-      {target &&
-        session &&
-        (target.kind === "details" ? (
-          <Details key={session.worktree?.state} id={session.id} close={close} focus={focus} />
-        ) : (
-          <Removal session={session} close={close} busy={rows.busy.has(session.id)} focus={focus} />
-        ))}
+      {target && session && (
+        <SourceProvider source={target.source}>
+          {target.kind === "details" ? (
+            <Details key={session.worktree?.state} id={session.id} close={close} focus={focus} />
+          ) : (
+            <Removal
+              session={session}
+              close={close}
+              busy={rows.busy.has(session.id)}
+              focus={focus}
+            />
+          )}
+        </SourceProvider>
+      )}
       {left && (
         <div
           aria-live="polite"
@@ -102,7 +115,9 @@ export function WorktreeDialogs({ view, children }: { view?: string; children: R
 
 function useActions(session: Session) {
   const { rows, open } = useSessionActions();
-  const connection = useConnection();
+  const fallback = useConnection();
+  const connection =
+    useSourceState()?.machines.find((m) => m.id === session.machine)?.connection ?? fallback;
   const busy = rows.busy.has(session.id) || (connection.source === "server" && !connection.live);
   const working = agentRunning(session);
   return {

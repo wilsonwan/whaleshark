@@ -381,6 +381,7 @@ test.each(["idle", "busy", "lost"] as const)(
   "the live setup client stages for the unchosen directory and handles %s",
   async (kind) => {
     const { setup, spawned, remote, reply, finish, facts } = await remoteSetup();
+    f.registry.machines.choose("local");
     const update = setup.invoke("update", entry.id, kind === "idle" ? "idle" : "now");
     await advance();
     await finish(facts);

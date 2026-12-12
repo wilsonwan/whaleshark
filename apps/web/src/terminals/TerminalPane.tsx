@@ -13,7 +13,8 @@ import { machineOf } from "../composer/drafts";
 import { connectionSummary } from "../connection/status";
 import { connectionId } from "../files/context";
 import { plainText } from "../git/paths";
-import { useConnection } from "../sessions/data";
+import { splitId } from "../sessions/whole-id";
+import { useSource, useConnection } from "../sessions/data";
 import type { Session } from "../sessions/model";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -53,10 +54,8 @@ function SessionTerminals({
   const context = useTerminals();
   const status = useConnection();
   const connection = connectionId(status);
-  const list = useMemo(
-    () => terminalList(session.id, context.selection(id)),
-    [context, id, session.id],
-  );
+  const raw = useSource().forMachine ? splitId(session.id)!.id : session.id;
+  const list = useMemo(() => terminalList(raw, context.selection(id)), [context, id, raw]);
   useSyncExternalStore(list.subscribe, list.snapshot);
   const archived = session.archivedAt !== null;
   useLayoutEffect(() => {
@@ -70,13 +69,13 @@ function SessionTerminals({
     const stop =
       connection === null
         ? undefined
-        : list.connect(context.source(machine, connection, session.id), start);
+        : list.connect(context.source(machine, connection, raw), start);
     return () => {
       context.shown = undefined;
       context.focus = undefined;
       stop?.();
     };
-  }, [connection, id, list, context, machine, session.id, archived]);
+  }, [connection, id, list, context, machine, raw, archived]);
   const {
     records,
     selected,

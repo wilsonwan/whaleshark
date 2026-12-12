@@ -1,0 +1,335 @@
+import type { Notification } from "@whaleshark/protocol";
+import { noMachine } from "../desktop/server";
+import type { MachineSummary } from "../machines/interface";
+import type { MachinesStore } from "../machines/store";
+import type {
+  ConnectionStatus,
+  SessionSource,
+  SourceChange,
+  SourceMachine,
+  SourceState,
+} from "./data";
+import { FollowSlots } from "./follow-slots";
+import { mergedArchive, type ArchivePart } from "./merged-archive";
+import { bind, routed } from "./routing";
+import { createServerSource } from "./server-source";
+import { splitId, translated } from "./whole-id";
+
+export function ready(status: ConnectionStatus) {
+  return (
+    status.source === "sample" ||
+    (status.live && !status.tooOld && status.state.state === "connected")
+  );
+}
+
+const absent: ConnectionStatus = {
+  source: "server",
+  state: noMachine,
+  machine: null,
+  live: false,
+  tooOld: false,
+};
+
+type Receive = (item: Notification, first: boolean) => void;
+interface Part extends ArchivePart {
+  route?: number;
+  stop: () => void;
+  stopNotifications?: () => void;
+}
+function listen<T>(listeners: Set<T>) {
+  return (listener: T) => {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  };
+}
+
+export function mergedSource(
+  store: MachinesStore,
+  create: (machine: MachineSummary, slots: FollowSlots) => SessionSource = ({ id }, slots) =>
+    createServerSource(store.desktop.server(id), true, slots, id),
+) {
+  const slots = new FollowSlots();
+  const parts = new Map<string, Part>();
+  const views = new Map<string, SessionSource>();
+  let rows: readonly MachineSummary[] = [];
+  let filter: string | null = null;
+  let state: SourceState | undefined;
+  let closed = false;
+  const listeners = new Set<(change: SourceChange) => void>();
+  const connections = new Set<() => void>();
+  const notifications = new Set<Receive>();
+  let pending: { part: Part; item: Notification; first: boolean }[] = [];
+  const removed = new Set<string>();
+  const retired = new Set<string>();
+  let frame: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const included = () =>
+    rows.flatMap((row) => {
+      const part = parts.get(row.id);
+      return part && (!filter || row.id === filter) ? [part] : [];
+    });
+  const archive = mergedArchive(included, schedule);
+  function connection(id: string) {
+    return state?.machines.find((machine) => machine.id === id)?.connection ?? absent;
+  }
+  function cancel() {
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    clearTimeout(timer);
+    frame = timer = undefined;
+  }
+  function schedule() {
+    if (closed || timer !== undefined) return;
+    const visible = typeof requestAnimationFrame === "function" && !globalThis.document?.hidden;
+    if (visible) frame = requestAnimationFrame(flush);
+    timer = setTimeout(flush, visible ? 100 : 0);
+  }
+  function flush() {
+    cancel();
+    if (closed) return;
+    const before = state;
+    const machines: SourceMachine[] = rows.map(({ id, name, active, kind, state }) => {
+      const part = parts.get(id);
+      const data = part?.source.getState();
+      const connection = part?.source.getConnection() ?? {
+        source: "server" as const,
+        state,
+        live: false,
+        tooOld: false,
+        machine: null,
+      };
+      return {
+        id,
+        name,
+        kind,
+        active,
+        connection,
+        settings: data?.settings ?? null,
+        archivedCount: data?.archivedCount ?? null,
+      };
+    });
+    const projects = [];
+    const sessions = [];
+    const oldProjects = new Map(before?.projects.map((row) => [row.id, row]));
+    const oldSessions = new Map(before?.sessions.map((row) => [row.id, row]));
+    const changedProjects = [];
+    const changedSessions = [];
+    let archivedCount: number | null = 0;
+    for (const machine of machines) {
+      const part = parts.get(machine.id);
+      if (!part) continue;
+      if (!filter || filter === machine.id) {
+        archivedCount =
+          machine.archivedCount === null || archivedCount === null
+            ? null
+            : archivedCount + machine.archivedCount;
+      }
+      const data = part.source.getState();
+      if (!data) continue;
+      for (const row of data.projects) {
+        const project = part.translate.project(row);
+        projects.push(project);
+        if (oldProjects.get(project.id) !== project) changedProjects.push(project);
+        oldProjects.delete(project.id);
+      }
+      for (const row of data.sessions) {
+        const session = part.translate.session(row);
+        sessions.push(session);
+        if (oldSessions.get(session.id) !== session) changedSessions.push(session);
+        oldSessions.delete(session.id);
+        removed.delete(session.id);
+      }
+    }
+    for (const key of oldSessions.keys()) removed.add(key);
+    const settings = machines.find((m) => m.id === (filter ?? "local"))?.settings ?? null;
+    const archived = archive.snapshot();
+    state = { machines, filter, settings, archived, archivedCount, projects, sessions };
+    const change: SourceChange = {
+      machines,
+      retired: [...retired],
+      projects: changedProjects,
+      sessions: changedSessions,
+      removedProjects: [...oldProjects.keys()],
+      removedSessions: [...removed],
+      ...(settings !== before?.settings && { settings }),
+      ...(archivedCount !== before?.archivedCount && { archivedCount }),
+      archived,
+    };
+    removed.clear();
+    retired.clear();
+    for (const listener of listeners) listener(change);
+    if (
+      before?.filter !== filter ||
+      before?.machines.length !== machines.length ||
+      machines.some((machine, i) => machine.connection !== before.machines[i]?.connection)
+    )
+      for (const listener of connections) listener();
+    const queue = pending;
+    pending = [];
+    for (const { part, item, first } of queue) {
+      if (!part.retired.aborted) for (const listener of notifications) listener(item, first);
+    }
+  }
+  function watch(part: Part) {
+    if (!notifications.size || part.stopNotifications) return;
+    part.stopNotifications = part.source.subscribeNotifications((item, first) => {
+      if (part.retired.aborted) return;
+      pending.push({ part, item: { ...item, session: part.translate.key(item.session) }, first });
+      schedule();
+    });
+  }
+  function activate(row: MachineSummary) {
+    const source = create(row, slots);
+    const controller = new AbortController();
+    const translate = translated(row.id);
+    const off = source.subscribe((change) => {
+      for (const id of change.removedSessions) removed.add(translate.key(id));
+      schedule();
+    });
+    let live = ready(source.getConnection());
+    const stopConnection = source.subscribeConnection(() => {
+      const next = ready(source.getConnection());
+      if (live !== next && (!filter || filter === row.id)) archive.refreshSearch();
+      live = next;
+      schedule();
+    });
+    const part: Part = {
+      source,
+      translate,
+      name: row.name,
+      route: row.route,
+      retired: controller.signal,
+      ready: () => !controller.signal.aborted && ready(source.getConnection()),
+      stop() {
+        off();
+        stopConnection();
+        part.stopNotifications?.();
+        controller.abort();
+        source.close?.();
+      },
+    };
+    parts.set(row.id, part);
+    watch(part);
+  }
+  function sync() {
+    const list = store.get();
+    if (!list.loaded) return;
+    const next = list.machines;
+    const selected = next.find((row) => row.selection !== undefined)?.id ?? null;
+    let reset = filter !== selected;
+    let now =
+      reset ||
+      !state ||
+      next.length !== rows.length ||
+      next.some((row, i) => row.id !== rows[i]?.id);
+    for (const row of rows) {
+      const replacement = next.find((m) => m.id === row.id);
+      if (!replacement || replacement.route !== row.route || row.active !== replacement.active) {
+        retired.add(row.id);
+        parts.get(row.id)?.stop();
+        parts.delete(row.id);
+        views.delete(row.id);
+        now = true;
+        if (!filter || filter === row.id) reset = true;
+      }
+      if (row.name !== replacement?.name) now = true;
+    }
+    rows = next;
+    filter = selected;
+    for (const row of rows) {
+      const part = parts.get(row.id);
+      if (part) part.name = row.name;
+      else if (row.active) {
+        views.delete(row.id);
+        activate(row);
+        if (!selected || selected === row.id) reset = true;
+        now = true;
+      }
+    }
+    if (reset) archive.reset();
+    if (now) flush();
+    else if (rows.some((row) => !row.active)) schedule();
+  }
+
+  const directory = {
+    getState: () => state,
+    subscribe: listen(listeners),
+    getConnection: () => connection(filter ?? "local"),
+    subscribeConnection: listen(connections),
+    subscribeNotifications(listener: Receive) {
+      notifications.add(listener);
+      for (const part of parts.values()) watch(part);
+      return () => {
+        notifications.delete(listener);
+        if (!notifications.size)
+          for (const part of parts.values()) {
+            part.stopNotifications?.();
+            part.stopNotifications = undefined;
+          }
+      };
+    },
+    retain(ids: readonly string[]) {
+      const groups = new Map<string, string[]>();
+      for (const whole of ids) {
+        const parsed = splitId(whole);
+        if (!parsed || !parts.has(parsed.machine)) continue;
+        const group = groups.get(parsed.machine) ?? [];
+        group.push(parsed.id);
+        groups.set(parsed.machine, group);
+      }
+      for (const [id, part] of parts) part.source.retain(groups.get(id) ?? []);
+    },
+    loadArchived: (retryFailed?: boolean) => archive.loadArchived(retryFailed),
+    searchArchived: (text: string) => archive.searchArchived(text),
+  };
+  const known = (id: string) => rows.some((row) => row.id === id);
+  const merged = routed(directory, (id) => parts.get(id), known);
+  function forMachine(id: string): SessionSource {
+    const existing = views.get(id);
+    if (existing) return existing;
+    const part = parts.get(id);
+    let previous: SourceState | undefined;
+    let snapshot: SourceState | undefined;
+    function getState() {
+      if (part?.retired.aborted || !state) return undefined;
+      if (state !== previous) {
+        previous = state;
+        const settings = state.machines.find((machine) => machine.id === id)?.settings ?? null;
+        snapshot = settings === state.settings ? state : { ...state, settings };
+      }
+      return snapshot;
+    }
+    const scoped = routed(
+      {
+        ...directory,
+        getState,
+        getConnection: () => (part?.retired.aborted ? absent : connection(id)),
+      },
+      (machine) => (machine === id ? part : undefined),
+      (machine) => machine === id && known(machine),
+    );
+    const view = { ...bind(scoped, id), forMachine, routeKey: id + "/" + (part?.route ?? "off") };
+    if (known(id) || id === "local") views.set(id, view);
+    return view;
+  }
+  const root = { ...bind(merged, ""), forMachine };
+  const stop = store.subscribe(sync);
+  sync();
+  function close() {
+    closed = true;
+    cancel();
+    archive.reset();
+    stop();
+    for (const part of parts.values()) part.stop();
+    slots.close();
+    parts.clear();
+    views.clear();
+    listeners.clear();
+    connections.clear();
+    notifications.clear();
+    pending = [];
+    state = undefined;
+  }
+  return { ...merged, root, forMachine, close };
+}

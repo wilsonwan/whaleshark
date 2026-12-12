@@ -68,7 +68,7 @@ export function fakeMachines(
     connect: vi.fn((_id: string) => {}),
     disconnect: vi.fn((_id: string) => {}),
     retry: vi.fn((_id: string) => {}),
-    choose: vi.fn((_id: string) => {}),
+    choose: vi.fn((_id: string | null) => {}),
     chosen: vi.fn(async () => "local"),
     describe: vi.fn(async (_id: string) => view),
     storeProblem: vi.fn(async () => options.storeProblem ?? null),
