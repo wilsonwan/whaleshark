@@ -1,4 +1,4 @@
-import { entityIdSchema } from "./directory.ts";
+import { agentIdSchema, entityIdSchema } from "./directory.ts";
 import { z } from "zod";
 import { boundedText, safeCount } from "./messages.ts";
 
@@ -147,6 +147,7 @@ export const dictationStateSchema = z.object({
   gpu: gpuStateSchema,
   /** Whether a dictation runs on the machine, whichever connection began it. */
   dictating: z.boolean(),
+  cleanUp: z.boolean().default(false).optional(),
   cloud: cloudStateSchema.optional(),
 });
 
@@ -163,6 +164,7 @@ export const dictationConfigureParamsSchema = z
     cloudModels: z.partialRecord(cloudProviderSchema, cloudModelSchema).optional(),
     customAddress: customAddressSchema.nullable().optional(),
     cloudFallback: z.boolean().optional(),
+    cleanUp: z.boolean().optional(),
   })
   .refine(
     (params) => Object.values(params).some((value) => value !== undefined),
@@ -288,7 +290,10 @@ export const wordListMethods = {
   },
 };
 
-export const dictationBeginParamsSchema = z.object({ project: entityIdSchema.optional() });
+export const dictationBeginParamsSchema = z.object({
+  project: entityIdSchema.optional(),
+  agent: agentIdSchema.optional(),
+});
 export const dictationBeginResultSchema = z.object({
   dictation: dictationIdSchema,
   model: dictationModelIdSchema,
@@ -331,14 +336,28 @@ export const dictationNoticeSchema = z.object({
   text: boundedText(maxDictationEndMessageLength),
 });
 
+const cleanUp = z
+  .object({
+    revised: safeCount(),
+    unchanged: safeCount(),
+    discarded: safeCount(),
+    skipped: safeCount(),
+    failure: boundedText(maxDictationEndMessageLength).nullable(),
+  })
+  .nullable()
+  .default(null)
+  .optional();
+
 export const dictationEndedSchema = z.discriminatedUnion("reason", [
   z.object({
     dictation: dictationIdSchema,
+    cleanUp,
     reason: z.enum(["finished", "cancelled"]),
     message: z.null(),
   }),
   z.object({
     dictation: dictationIdSchema,
+    cleanUp,
     reason: z.enum(["limit", "too_slow", "failed"]),
     message: boundedText(maxDictationEndMessageLength),
   }),

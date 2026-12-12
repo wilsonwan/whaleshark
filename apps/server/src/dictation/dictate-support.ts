@@ -6,7 +6,7 @@ import { expect, vi } from "vite-plus/test";
 import type { Handlers } from "../methods.ts";
 import { memoryDatabase, setupConnection, setupHandlers } from "../test-connection.ts";
 import type { Dictation } from "./dictation.ts";
-import { TestClock } from "./engine-test-support.ts";
+import { TestClock } from "../test-sessions.ts";
 import type { FakeScript } from "./fake-backend.ts";
 import { createDictationHandlers } from "./handlers.ts";
 import { placeTestModels, testDictation } from "./test-dictation.ts";
@@ -73,6 +73,7 @@ export function setup(options: SetupOptions = {}) {
   const scripts = options.scripts ?? [{ name: "echo" }];
   let starts = 0;
   const clock = new TestClock();
+  clock.time = 0;
   const logs: string[] = [];
   const stops: (() => Promise<void>)[] = [];
   const db = memoryDatabase();
@@ -126,8 +127,8 @@ export function connect(handlers: Handlers) {
   return { ...connection, call, events };
 }
 
-export function begin(client: Client, project?: string) {
-  const reply = client.call("dictation.begin", { project });
+export function begin(client: Client, project?: string, agent?: string) {
+  const reply = client.call("dictation.begin", { project, agent });
   if (reply.result === undefined) throw new Error(`begin failed: ${JSON.stringify(reply.error)}`);
   const result = reply.result as { dictation: string; model: string; liveText: boolean };
   const id = result.dictation;
@@ -148,6 +149,7 @@ export function begin(client: Client, project?: string) {
     finish: () => client.call("dictation.finish", { dictation: id }),
     cancel: () => client.call("dictation.cancel", { dictation: id }),
     texts: () => client.events("dictation.text").filter((text) => text.dictation === id),
+    revisions: () => client.events("dictation.revised").filter((text) => text.dictation === id),
     previews: () => client.events("dictation.preview").filter((text) => text.dictation === id),
     ended: () => client.events("dictation.ended").filter((ended) => ended.dictation === id),
     pieces: () => dictation.texts().map((text) => text.text),
