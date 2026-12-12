@@ -153,12 +153,17 @@ export class AcpOutput {
       isObject(content)
         ? blockText(content)
         : undefined;
+    let previous = this.#tails.get(key)?.prefix;
     if (this.#active === sessionId && this.#send) {
       for (const [id, tail] of this.#tails) {
         if (tail.sessionId === sessionId && id !== key) {
           this.#tails.delete(id);
-          if (piece !== undefined && this.#completes(tail.prefix, piece))
-            this.#boundary = tail.prefix;
+          if (
+            piece !== undefined &&
+            (this.#completes(tail.prefix, piece) ||
+              !this.#read(piece.slice(0, this.#token.length * 7), tail.prefix).text)
+          )
+            previous = tail.prefix;
           else this.#flush(tail, this.#send);
         }
       }
@@ -166,7 +171,6 @@ export class AcpOutput {
     if (sessionUpdate === "tool_call" || sessionUpdate === "tool_call_update")
       return this.#tool(sessionId, update);
     if (piece === undefined) return update;
-    const previous = this.#tails.get(key)?.prefix;
     this.#tails.delete(key);
     const boundary = this.#boundary;
     this.#boundary = undefined;

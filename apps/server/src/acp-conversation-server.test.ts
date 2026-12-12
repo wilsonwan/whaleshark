@@ -39,6 +39,83 @@ function finish() {
   for (const step of [1, 2, 3, 4]) signal("step-" + step);
 }
 
+test("Copilot reports live commands, context and corrected model names without offering isolated work", async () => {
+  await begin("copilot-conversation");
+  const client = await connect();
+  const agent = "copilot";
+  const declaration = async () =>
+    (await client.client.call("agents.list", {})).agents.find((row) => row.id === agent);
+  const before = await declaration();
+  expect(before).toMatchObject({
+    tools: false,
+    capabilities: {
+      commands: true,
+      compact: true,
+      contextUsage: true,
+      models: false,
+      steer: false,
+      images: false,
+      files: false,
+      relayedServers: false,
+    },
+  });
+  expect((await refusal(client.client.call("agents.models", { agent }))).code).toBe("unsupported");
+  expect(standInSessions()).toEqual([]);
+  const session = await startSession(client, agent);
+  expect(await turn(client, session, "copilot-model-fix")).toBe("done");
+  expect((await items(client, session)).filter((row) => row.kind === "agent")).toMatchObject([
+    { text: "before", model: "Model one" },
+    { text: "after", model: "Model three" },
+  ]);
+  expect(await turn(client, session, "/modelled  Keep Case")).toBe("done");
+  expect(lastAgentText(await items(client, session))).toBe("/modelled  Keep Case");
+  const commands = async () =>
+    (await client.client.call("sessions.commands", { session })).commands.map((row) => row.name);
+  expect(await commands()).toEqual(["compact", "hello"]);
+  expect(await turn(client, session, "copilot-commands")).toBe("done");
+  expect(await commands()).toEqual(["compact", "review"]);
+  const from = client.events.length;
+  await client.client.call("sessions.compact", { session });
+  await waitForState(client, session, "done", from);
+  expect((await entityData(client, "session", session)).context).toMatchObject({
+    used: 12,
+    limit: 100,
+  });
+  expect((await items(client, session)).filter((row) => row.kind === "compaction")).toMatchObject([
+    { trigger: "manual", status: "done" },
+  ]);
+  expect(await turn(client, session, "/allow-all text")).toBe("error");
+  expect(sentMethods(session).filter((method) => method === "session/prompt")).toHaveLength(4);
+  expect(sentMethods(session)).not.toContain("session/set_config_option");
+  expect(standInSessions()).toHaveLength(1);
+  expect(await declaration()).toEqual(before);
+});
+
+test("Copilot refuses a queued control at delivery and keeps steering off", async () => {
+  await begin("copilot-conversation");
+  const client = await connect();
+  const session = await startSession(client, "copilot");
+  await client.client.call("sessions.send", { session, text: "steer" });
+  await waitForAgentItem(client, session);
+  expect(
+    (
+      await refusal(
+        client.client.call("sessions.send", { session, text: "hello", delivery: "steer" }),
+      )
+    ).code,
+  ).toBe("unsupported");
+  await client.client.call("sessions.send", { session, text: " \t/McP add", delivery: "queue" });
+  finish();
+  await waitForState(client, session, "error");
+  expect((await items(client, session)).at(-1)).toMatchObject({
+    kind: "turn-end",
+    outcome: "failed",
+    error:
+      "Whaleshark sets this for GitHub Copilot CLI itself. Use the session's controls instead.",
+  });
+  expect(sentMethods(session).filter((method) => method === "session/prompt")).toHaveLength(1);
+});
+
 test.each([setup, "acp-conversation-load"])(
   "listing, switching and resuming a choice with %s",
   async (variant) => {

@@ -811,6 +811,23 @@ describe("an ACP link with a private grant", () => {
     ).toBe(false);
   });
 
+  test("a grant split over three different messages stays private with escapes in every part", async () => {
+    const run = harness({ token });
+    const pending = run.link.request("session/prompt", { sessionId: "s" });
+    await sent(run, 1);
+    const part = (value: string) => "\\u00" + value.charCodeAt(0).toString(16) + value.slice(1);
+    run.link.push(
+      chunk(part(token.slice(0, 13)), "one") +
+        chunk(part(token.slice(13, 28)), "two") +
+        chunk(part(token.slice(28)), "three") +
+        response(0),
+    );
+    await pending;
+    run.link.finishText();
+    expect(/u006[12]|b{10}/.test(JSON.stringify([run.raw, run.updates]))).toBe(false);
+    expect(run.updates.at(-1)).toMatchObject({ update: { content: { text: "[secret]" } } });
+  });
+
   test("tool text keeps its content type when a grant starts with t", () => {
     const run = harness({ token: "t" + token.slice(1) });
     const content = [{ type: "content", content: { type: "text", text: "shown" } }];
