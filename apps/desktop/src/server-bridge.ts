@@ -10,7 +10,7 @@ import {
   promptChannels,
   serverChannels,
 } from "./server-channels";
-import type { ChosenServer, Machines } from "./ssh/machines";
+import type { MachineServers, Machines } from "./ssh/machines";
 import { fromOwnPage, type ControlledWindow } from "./window-controls";
 
 /** The parts of ipcMain the server bridge uses. */
@@ -38,7 +38,7 @@ export interface BridgedWindow {
 export function installServerBridge(
   ipc: ServerIpc,
   window: BridgedWindow,
-  connection: ChosenServer,
+  connection: MachineServers,
   install?: () => Promise<unknown>,
 ): void {
   const own = (event: Pick<IpcMainEvent, "sender" | "senderFrame">) =>
@@ -46,23 +46,25 @@ export function installServerBridge(
   ipc.handle(serverChannels.install, (event, ...args) =>
     own(event) && !args.length ? install?.() : undefined,
   );
-  ipc.handle(serverChannels.getState, (event) => (own(event) ? connection.state : undefined));
-  ipc.handle(serverChannels.request, (event, method, params, options, machine) =>
+  ipc.handle(serverChannels.getState, (event, machine) =>
+    own(event) ? connection.getState(machine) : undefined,
+  );
+  ipc.handle(serverChannels.request, (event, method, params, options, machine, number, selection) =>
     own(event) && method !== "pages.read"
-      ? connection.request(method, params, options, machine)
+      ? connection.request(method, params, options, machine, number, selection)
       : undefined,
   );
-  ipc.handle(serverChannels.upload, (event, params, bytes, id, machine) =>
-    own(event) ? connection.upload(params, bytes, id, machine) : undefined,
+  ipc.handle(serverChannels.upload, (event, params, bytes, id, machine, number, selection) =>
+    own(event) ? connection.upload(params, bytes, id, machine, number, selection) : undefined,
   );
-  ipc.on(serverChannels.dropUpload, (event, id, machine) => {
-    if (own(event)) connection.dropUpload(id, machine);
+  ipc.on(serverChannels.dropUpload, (event, id, machine, number) => {
+    if (own(event)) connection.dropUpload(id, machine, number);
   });
-  ipc.on(serverChannels.retry, (event) => {
-    if (own(event)) connection.retry();
+  ipc.on(serverChannels.retry, (event, machine, route, selection) => {
+    if (own(event)) connection.retry(machine, route, selection);
   });
-  ipc.on(serverChannels.acknowledge, (event, count) => {
-    if (own(event)) connection.acknowledge(count);
+  ipc.on(serverChannels.acknowledge, (event, count, machine, number) => {
+    if (own(event)) connection.acknowledge(count, machine, number);
   });
   const send = (channel: string, value: unknown) => {
     if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
