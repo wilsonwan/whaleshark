@@ -1,11 +1,13 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -51,6 +53,27 @@ internal fun ConversationDetails(
     connected: Boolean,
     back: () -> Unit,
     sessions: MachineSessions? = null,
+) {
+    val holder = rememberSaveableStateHolder()
+    val viewer = sessions?.page
+    if (viewer != null && viewer.store.session == id) {
+        BackHandler { sessions.closePage() }
+        PageScreen(sessions, viewer)
+        return
+    }
+    holder.SaveableStateProvider(id) {
+        ConversationBody(directory, id, machine, connected, back, sessions)
+    }
+}
+
+@Composable
+private fun ConversationBody(
+    directory: DirectorySnapshot,
+    id: String,
+    machine: String,
+    connected: Boolean,
+    back: () -> Unit,
+    sessions: MachineSessions?,
 ) {
     val row = directory.entities[EntityKey("session", id)]?.let(directory::sessionRow)
     Column(Modifier.fillMaxSize().testTag("conversation")) {
@@ -152,6 +175,7 @@ private fun ColumnScope.ConversationHistory(
                             row.agentName(sessions.agents),
                             connected,
                             directory.cursor?.epoch,
+                            { sessions.openPage(store, it.page, it.title) },
                         ) {
                             sessions.reopen(store)
                         }

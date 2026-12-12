@@ -87,6 +87,11 @@ class SessionMethod<T> internal constructor(val name: String, private val read: 
 }
 
 object SessionMethods {
+    val pages =
+        SessionMethod("pages.list") {
+            it.list("pages", max = Limits.MAX_PAGES_PER_SESSION, read = ::readPageRecord)
+        }
+    val page = SessionMethod("pages.read", ::readPageResult)
     val agents =
         SessionMethod("agents.list") {
             it.list("agents", max = Limits.MAX_AGENTS, read = ::readAgent)
@@ -124,6 +129,8 @@ object SessionMethods {
 
     internal val readers =
         listOf(
+                pages,
+                page,
                 agents,
                 models,
                 setModel,
@@ -261,3 +268,16 @@ fun subscribeTimeline(session: String, cursor: Cursor? = null) =
 
 fun unsubscribeTimeline(session: String) =
     SessionCall(SessionMethods.unsubscribe, buildJsonObject { put("session", entityId(session)) })
+
+fun listPages(session: String) =
+    SessionCall(SessionMethods.pages, buildJsonObject { put("session", entityId(session)) })
+
+fun readPage(session: String, page: String) =
+    SessionCall(
+        SessionMethods.page,
+        buildJsonObject {
+            require(pageId.matches(page))
+            put("session", entityId(session))
+            put("page", page)
+        },
+    )

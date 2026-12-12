@@ -77,6 +77,9 @@ test("the export holds the major, the limits, the states and every example of ev
     maxThinkingLevelNameLength: 100,
     maxCompactionErrorLength: 4000,
     maxMessageLength: 100000,
+    maxPageHtmlBytes: 4 * 1024 * 1024,
+    maxPageTitleLength: 120,
+    maxPagesPerSession: 50,
     maxRequestIdLength: 64,
   });
   expect(exported.sessionStates).toEqual([...sessionStates]);

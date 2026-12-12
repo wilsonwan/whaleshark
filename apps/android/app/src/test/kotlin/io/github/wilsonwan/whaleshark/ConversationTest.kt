@@ -154,6 +154,7 @@ class ConversationTest {
                 67 to "Compacted the conversation automatically",
                 69 to "Compaction failed automatically",
                 71 to "Compaction cancelled",
+                75 to "Page from fake",
                 78 to "Failed\nPlan limit reached",
                 79 to "Message from fake",
                 80 to "You: Continue where you stopped.",

@@ -41,7 +41,7 @@ internal val itemExamples
     get() = ExportedExamples.root.objects("items")
 
 class SessionExamplesTest {
-    private val deferred = setOf("page", "secret", "subagent")
+    private val deferred = setOf("secret", "subagent")
 
     @Test
     fun noticesCountUnicodeCodePoints() {
@@ -65,6 +65,7 @@ class SessionExamplesTest {
         when (val c = item.content) {
             ItemContent.Unknown -> Unit
             is ItemContent.Compaction -> compareFields(raw, c)
+            is ItemContent.Page -> compareFields(raw, c)
             is ItemContent.Notice -> assertEquals(ItemContent.Notice(raw.str("text")), c)
             is ItemContent.User -> {
                 assertEquals("user", kind)
@@ -164,6 +165,8 @@ class SessionExamplesTest {
         fun mode() = PermissionMode.entries.single { it.wire == p.str("mode") }
         return when (name) {
             "agents.list" -> listAgents()
+            "pages.list" -> listPages(session())
+            "pages.read" -> readPage(session(), p.str("page"))
             "sessions.start" ->
                 if ("worktree" in p) null
                 else
@@ -231,6 +234,8 @@ class SessionExamplesTest {
                 "agents.models",
                 "sessions.setModel",
                 "sessions.compact",
+                "pages.list",
+                "pages.read",
                 "sessions.start",
                 "sessions.send",
                 "sessions.answer",
@@ -265,27 +270,34 @@ class SessionExamplesTest {
                         assertEquals(raw.flag("older"), result.older)
                     }
                     is StartedSession -> compareFields(raw["session"], result)
-                    is List<*> ->
-                        if (name == "agents.models") compareFields(raw["models"], result)
-                        else {
-                            val agents = raw.getValue("agents").jsonArray
-                            assertEquals(agents.size, result.size)
-                            result.forEachIndexed { i, entry ->
-                                val agent = agents[i].jsonObject
-                                val modes = agent["permissionModes"] ?: JsonArray(emptyList())
-                                val capabilities = agent["capabilities"]?.jsonObject
-                                val fields =
-                                    listOf("steer", "models", "compact", "contextUsage").fold(
-                                        agent.with("permissionModes", modes)
-                                    ) { fields, key ->
-                                        fields.with(
-                                            key,
-                                            capabilities?.get(key) ?: JsonPrimitive(false),
-                                        )
-                                    }
-                                compareFields(fields, entry)
-                            }
+                    is PageRead -> compareFields(raw, result)
+                    is List<*> -> {
+                        if (method == SessionMethods.pages) {
+                            compareFields(raw["pages"], result)
+                            continue
                         }
+                        if (method == SessionMethods.models) {
+                            compareFields(raw["models"], result)
+                            continue
+                        }
+                        val agents = raw.getValue("agents").jsonArray
+                        assertEquals(agents.size, result.size)
+                        result.forEachIndexed { i, entry ->
+                            val agent = agents[i].jsonObject
+                            val modes = agent["permissionModes"] ?: JsonArray(emptyList())
+                            val capabilities = agent["capabilities"]?.jsonObject
+                            val fields =
+                                listOf("steer", "models", "compact", "contextUsage").fold(
+                                    agent.with("permissionModes", modes)
+                                ) { fields, key ->
+                                    fields.with(
+                                        key,
+                                        capabilities?.get(key) ?: JsonPrimitive(false),
+                                    )
+                                }
+                            compareFields(fields, entry)
+                        }
+                    }
                     else -> assertEquals(Unit, result)
                 }
             }
@@ -302,6 +314,8 @@ class SessionExamplesTest {
                 "sessions.start",
                 "agents.list",
                 "agents.models",
+                "pages.list",
+                "pages.read",
             )) {
             val server = FakeServer().apply { accept() }
             val call =
