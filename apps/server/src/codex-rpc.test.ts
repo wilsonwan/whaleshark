@@ -483,3 +483,50 @@ describe("the end of Codex's output", () => {
     expect(drops).toEqual(["a line from Codex over 16 MiB"]);
   });
 });
+
+test("an outgoing request reaching 16 MiB is refused before it occupies a slot or is logged", async () => {
+  const { rpc, written, raw, clock } = setup();
+  await expect(rpc.request("turn/start", { text: "😀".repeat(4194304) }, 30000)).rejects.toThrow(
+    "too large",
+  );
+  expect(written).toEqual([]);
+  expect(raw).toEqual([]);
+  expect(clock.pending).toBe(0);
+});
+
+test("an RPC error has no control characters", async () => {
+  const { rpc } = setup();
+  const answer = rpc.request("turn/steer", {}, 10000);
+  rpc.push(JSON.stringify({ id: 1, error: { message: "bad\nvalue\0" } }) + "\n");
+  await expect(answer).rejects.toThrow("bad value ");
+});
+
+test("a stopped turn releases the steer and interrupt slots without disturbing a skill read", async () => {
+  const { rpc, clock } = setup();
+  const skills = rpc.request("skills/list", {}, 30000);
+  for (let i = 0; i < 20; i++) {
+    const pending = ["turn/steer", "turn/interrupt"].map((method) =>
+      failure(rpc.request(method, {}, 30000)),
+    );
+    rpc.interrupted();
+    expect(await Promise.all(pending)).toEqual([
+      expect.any(CodexEndedError),
+      expect.any(CodexEndedError),
+    ]);
+    expect(clock.pending).toBe(1);
+  }
+  rpc.push('{"id":1,"result":{}}\n');
+  expect(await skills).toEqual({});
+});
+
+test.each([null, {}, { code: -32600, message: "refusal" }])(
+  "a result and an error never count as an unambiguous steer refusal",
+  async (error) => {
+    const { rpc } = setup();
+    const response = rpc.request("turn/steer", {}, 1000);
+    rpc.push(JSON.stringify({ id: 1, error, result: { turnId: "t" } }) + "\n");
+    const problem = await failure(response);
+    expect(problem).toBeInstanceOf(Error);
+    expect(problem).not.toBeInstanceOf(CodexAnswerError);
+  },
+);

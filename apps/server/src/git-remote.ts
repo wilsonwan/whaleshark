@@ -1,0 +1,58 @@
+import { errorCode } from "@whaleshark/protocol";
+import { maxSmallOutputBytes, outputLines, type Repository, type Run } from "./git-target.ts";
+import { MethodError } from "./method-error.ts";
+
+interface RemoteScene {
+  run: Run;
+  repository: Repository;
+}
+
+export async function configValue(
+  scene: RemoteScene,
+  key: string,
+  options: readonly string[] = [],
+): Promise<string | undefined> {
+  const output = await scene.run({
+    cwd: scene.repository.root,
+    args: ["config", ...options, "--get", key],
+    maxStdout: maxSmallOutputBytes,
+    overflow: "fail",
+  });
+  if (output.code !== 0) return undefined;
+  return outputLines(output.stdout, 1)[0];
+}
+
+export async function chooseRemote(
+  scene: RemoteScene,
+  configured: readonly string[],
+  branch: string | null,
+  purpose: "fetch" | "push",
+): Promise<string> {
+  const names = configured.filter(usableRemote);
+  const keys = [
+    ...(purpose === "push"
+      ? [branch === null ? undefined : `branch.${branch}.pushRemote`, "remote.pushDefault"]
+      : []),
+    branch === null ? undefined : `branch.${branch}.remote`,
+  ];
+  for (const key of keys) {
+    if (key === undefined) continue;
+    const value = await configValue(scene, key);
+    if (value !== undefined && names.includes(value)) return value;
+  }
+  if (names.includes("origin")) return "origin";
+  const [only] = names;
+  if (only !== undefined && names.length === 1) return only;
+  throw new MethodError(
+    errorCode.noRemote,
+    names.length > 0
+      ? "This repository has several remotes and none is chosen for this branch. Set the branch's upstream in a terminal."
+      : configured.length > 0
+        ? "Every remote of this repository has a name that starts with a dash or holds an equals sign, which the app does not pass to Git. Rename the remote in a terminal."
+        : "This repository has no remote.",
+  );
+}
+
+function usableRemote(remote: string): boolean {
+  return !remote.startsWith("-") && !remote.includes("=");
+}

@@ -327,7 +327,13 @@ async function production(install: boolean) {
 describe("the production server", () => {
   test("lists antigravity after the agents already there, ready with the program in ~/.local/bin, and starts a session with it", async () => {
     const { server, client, agents } = await production(true);
-    expect(agents.map((agent) => agent.id)).toEqual(["claudecode", "codex", "antigravity"]);
+    expect(agents.map((agent) => agent.id)).toEqual([
+      "claudecode",
+      "codex",
+      "antigravity",
+      "pi",
+      "opencode",
+    ]);
     expect(agents[0]).toMatchObject({ state: "missing" });
     expect(agents[1]).toMatchObject({ state: "missing" });
     expect(agents[2]).toEqual(listing(antigravity, "ready", acpStandInVersion));
@@ -343,7 +349,13 @@ describe("the production server", () => {
 
   test("lists antigravity as missing on a machine without it, and refuses to start a session with it", async () => {
     const { client, agents } = await production(false);
-    expect(agents.map((agent) => agent.id)).toEqual(["claudecode", "codex", "antigravity"]);
+    expect(agents.map((agent) => agent.id)).toEqual([
+      "claudecode",
+      "codex",
+      "antigravity",
+      "pi",
+      "opencode",
+    ]);
     expect(agents[2]).toEqual(
       listing(antigravity, "missing", null, acpTexts.missing(antigravity.name)),
     );

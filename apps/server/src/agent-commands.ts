@@ -69,6 +69,10 @@ export class SessionCommands {
     this.#lists.set(sessionId, list);
   }
 
+  clearWhere(matches: (sessionId: string) => boolean): void {
+    for (const id of this.#lists.keys()) if (matches(id)) this.#lists.delete(id);
+  }
+
   get(sessionId: string): SessionsCommandsResult {
     const commands = this.#lists.get(sessionId);
     return commands === undefined ? { commands: [], known: false } : { commands, known: true };

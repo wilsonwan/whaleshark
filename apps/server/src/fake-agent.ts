@@ -28,6 +28,7 @@ const eventTypes = new Set([
   "request-withdrawn",
   "message-taken",
   "context",
+  "usage",
   "commands",
 ]);
 

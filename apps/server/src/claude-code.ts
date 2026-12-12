@@ -315,6 +315,7 @@ class ClaudeCodeSession implements AdapterSession {
       },
     );
     this.#mapping = new ClaudeCodeMapping({
+      usageSoFar: open.usageSoFar,
       report: (event) => this.#reportOrHoldTurnEnd(event),
       drop: (reason) => this.#drop(reason),
       init: (version, reported, details) => this.#init(version, reported, details),
