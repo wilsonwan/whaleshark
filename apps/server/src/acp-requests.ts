@@ -142,6 +142,7 @@ interface Sink {
   log(line: string): void;
   overflow(): void;
   verified(): boolean;
+  preAllowed?(call: Fields): boolean;
 }
 
 export class AcpRequests {
@@ -193,6 +194,20 @@ export class AcpRequests {
       return cancelled;
     }
     const eligible = usable(options);
+    if (
+      !advance &&
+      !child &&
+      !opening &&
+      ordinary &&
+      !trust &&
+      merged.unchanged &&
+      ![call.title, call.name, call.input.json].some(sensitive) &&
+      this.#sink.preAllowed?.(toolCall)
+    ) {
+      const once = eligible.filter((option) => option.kind === "allow_once");
+      if (once.length === 1 && this.#mapping.notePermission(tool, toolCall) !== undefined)
+        return selected(once[0]!.optionId);
+    }
     if (advance && ordinary && !trust) {
       const allow = eligible.find((option) => option.kind === "allow_once");
       if (allow) return selected(allow.optionId);

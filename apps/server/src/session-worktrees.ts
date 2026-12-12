@@ -228,7 +228,7 @@ export class SessionWorktrees {
         repository: made.repository,
       });
       log(
-        session.data.startedBy == null
+        session.data.startedBy == null && session.data.schedule === undefined
           ? `Started session ${session.id} in a new worktree on the branch ${quote(made.branch, 255)}`
           : `Started session ${session.id} in a new worktree`,
       );

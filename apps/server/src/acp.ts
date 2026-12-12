@@ -13,6 +13,7 @@ import type {
   AdapterOpenOptions,
   AdapterSession,
   AgentAdapter,
+  CheckOptions,
   ModeSwitch,
   ModelSwitch,
 } from "./adapter.ts";
@@ -20,6 +21,8 @@ import { noFacts, readId, readInitialize, readSessionId, type AgentFacts } from 
 import type { AcpHooks } from "./acp-hooks.ts";
 import { acpInput, acpCommands, checkedHooks } from "./acp-input.ts";
 import { badCommandReason } from "./agent-commands.ts";
+import { AcpTools } from "./acp-tools.ts";
+import { titleOperation } from "./acp-title.ts";
 import { AcpSteering } from "./acp-steering.ts";
 import { AcpModels } from "./acp-models.ts";
 import { listAcpModels } from "./acp-listing.ts";
@@ -139,7 +142,22 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
     }
     return version;
   }
+  async function auxiliary({ env, signal }: CheckOptions, folder: string) {
+    const program = locate(env);
+    if (!program) throw new Error(acpTexts.notInstalled(name));
+    await versionOf(program, env, folder, signal);
+    return program;
+  }
+  const title = titleOperation(
+    hooks,
+    clock,
+    (options) => auxiliary(options, options.folder),
+    initializeParams(hooks),
+    (result) => validateInitialize(hooks, result),
+  );
   return {
+    ...(title && { title }),
+    ...(hooks.tools && { tools: "http" }),
     id: hooks.id,
     ...(hooks.setup && {
       setup: {
@@ -158,7 +176,7 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
       spendReset: false,
       subagents: false,
       stopSubagent: false,
-      relayedServers: false,
+      relayedServers: !!hooks.tools && !!hooks.relayedServers,
       steer: hooks.steer !== undefined,
       commands: hooks.commands ?? false,
       images: hooks.images ?? false,
@@ -170,12 +188,7 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
         hooks,
         options,
         clock,
-        async (folder) => {
-          const program = locate(options.env);
-          if (!program) throw new Error();
-          await versionOf(program, options.env, folder, options.signal);
-          return program;
-        },
+        (folder) => auxiliary(options, folder),
         initializeParams(hooks),
         (result) => validateInitialize(hooks, result),
       );
@@ -265,6 +278,7 @@ class AcpSession implements AdapterSession {
   #hooks: AcpHooks;
   #clock: SessionClock;
   #mapping: AcpMapping;
+  readonly #tools: AcpTools;
   #phase: Phase = { type: "idle" };
   #link: AcpLink | undefined;
   #agent: AgentProcess | undefined;
@@ -306,6 +320,10 @@ class AcpSession implements AdapterSession {
       drop: (reason) => open.drop(reason),
       log: (line) => open.log(`${line} in session ${open.sessionId}`),
     });
+    this.#tools = new AcpTools(hooks, open.tools, (text) => {
+      open.log(text);
+      this.#mapping.notice(text);
+    });
     this.#models = new AcpModels(hooks, (id, name) => this.#mapping.model(id, name));
     this.#requests = new AcpRequests(
       {
@@ -314,6 +332,7 @@ class AcpSession implements AdapterSession {
         log: (line) => open.log(`${hooks.id} ${line} in session ${open.sessionId}`),
         overflow: () => this.#fail(acpTexts.overflow(hooks.name)),
         verified: () => this.#modes.verified,
+        preAllowed: (call) => this.#modes.mode !== "full-access" && this.#tools.allows(call),
       },
       this.#mapping,
     );
@@ -479,6 +498,11 @@ class AcpSession implements AdapterSession {
   interrupt(): void {
     this.#requests.end();
     const phase = this.#phase;
+    if (phase.type === "opening" && this.#open.tools) {
+      this.#mapping.endTurn({ outcome: "interrupted" });
+      void this.close();
+      return;
+    }
     if (
       phase.type === "opening" ||
       phase.type === "between" ||
@@ -558,6 +582,7 @@ class AcpSession implements AdapterSession {
 
   async #close(): Promise<void> {
     this.#deliberate = true;
+    this.#tools.release();
     const link = this.#link;
     const sessionId = this.#sessionId;
     const sendClose =
@@ -591,6 +616,7 @@ class AcpSession implements AdapterSession {
       return undefined;
     } catch (error) {
       if (this.#deliberate) return undefined;
+      this.#tools.release(true);
       const failure =
         error instanceof AcpFailure
           ? error
@@ -644,6 +670,7 @@ class AcpSession implements AdapterSession {
   #startProcess(): AcpLink {
     const open = this.#open;
     const link = new AcpLink({
+      token: open.tools?.token,
       write: (text, written) => {
         if (this.#outputEnded || this.#exit || !this.#agent) written();
         else this.#agent.write(text, written);
@@ -663,16 +690,23 @@ class AcpSession implements AdapterSession {
     try {
       this.#agent = spawnAgentProcess({
         command: this.#program.command,
-        args: [...this.#program.args, ...this.#hooks.args, ...(this.#isolation()?.args ?? [])],
+        args: [
+          ...this.#program.args,
+          ...this.#hooks.args,
+          ...this.#tools.args,
+          ...(this.#isolation()?.args ?? []),
+        ],
         env: open.env,
         folder: open.folder,
         sessionId: open.sessionId,
         log: open.log,
-        rawLog: (text) => link.writeRaw(text),
+        rawLog: (text) => link.stderr(text),
         processes: open.processes,
         onOutput: (text) => link.push(text),
         onOutputEnd: () => {
           this.#outputEnded = true;
+          this.#tools.release(this.#phase.type === "opening");
+          if (this.#phase.type === "opening" && open.tools) link.close();
           this.#requests.end();
           this.#modes.close();
           void this.#agent?.close();
@@ -707,7 +741,11 @@ class AcpSession implements AdapterSession {
   async #startConversation(link: AcpLink): Promise<unknown> {
     const { name } = this.#hooks;
     const { reference, folder, sessionId: id } = this.#open;
-    const params = { cwd: folder, mcpServers: [], _meta: this.#isolation()?.settings };
+    const params = {
+      cwd: folder,
+      mcpServers: this.#tools.servers(this.#facts.mcp.http),
+      _meta: this.#isolation()?.settings,
+    };
     const method = this.#facts.resume
       ? "session/resume"
       : this.#facts.load
@@ -853,6 +891,7 @@ class AcpSession implements AdapterSession {
   #promptAnswered(answer: Parameters<typeof promptAnswerEnd>[1]): void {
     if (this.#phase.type !== "prompting") return;
     this.#requests.end();
+    this.#link?.finishText();
     this.#answered = true;
     const finish = () => this.#finish(answer);
     if (this.#steering)
@@ -947,6 +986,7 @@ class AcpSession implements AdapterSession {
 
   #processEnded(exit: ProcessExit): void {
     this.#exit = exit;
+    this.#tools.release(this.#phase.type === "opening");
     this.#requests.end();
     this.#modes.close();
     if (this.#phase.type === "opening") {

@@ -31,6 +31,7 @@ import {
 } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { Directory } from "./directory.ts";
+import { Sessions } from "./sessions.ts";
 import {
   commitAll,
   git,
@@ -2480,6 +2481,186 @@ test("a late agent close cannot remove anything after a timed-out attempt", asyn
   ]);
   release();
   expect((await scene.call("worktrees.check", { session })).present).toBe(true);
+});
+
+describe("scheduled worktrees", () => {
+  const task = {
+    name: "Morning review",
+    enabled: true,
+    trigger: { kind: "time", time: { kind: "every", minutes: 15 } },
+    prompt: "Run tests",
+  } as const;
+
+  async function finished(scene: Scene, id: string) {
+    return vi.waitFor(
+      async () => {
+        const { runs } = await scene.call("schedules.runs", { id });
+        expect(runs[0]!.outcome).not.toBe("starting");
+        return runs[0]!;
+      },
+      { timeout: 60000 },
+    );
+  }
+
+  test.each(["self", "new"] as const)(
+    "a move excludes a due %s delivery and the next run delivers once",
+    async (kind) => {
+      const steps = steppedGit(["branch --no-track"]);
+      const clock = new TestClock();
+      const scene = await open({ clock, environment: steps.environment });
+      const session = await inProject(scene);
+      const target =
+        kind === "self" ? { kind, session } : { kind, project: scene.project, agent: "test" };
+      const {
+        schedule: { id },
+      } = await scene.call("schedules.create", { ...task, target });
+      write(repo, "a.txt", "pending");
+      clock.advance(15 * 60_000 - 1);
+      const moving = scene.call("sessions.moveToWorktree", { session });
+      try {
+        await waitForStep(steps, "branch --no-track");
+        clock.advance(1);
+        expect(await finished(scene, id)).toMatchObject({
+          outcome: "failed",
+          reason: "session_busy",
+          manual: false,
+          session: kind === "self" ? session : null,
+        });
+        expect(rows(scene, "sessions")).toHaveLength(1);
+        expect(scene.agent.opened).toHaveLength(0);
+      } finally {
+        steps.open("branch --no-track");
+        await moving;
+      }
+      clock.advance(15 * 60_000);
+      const run = await vi.waitFor(
+        async () => {
+          const { runs } = await scene.call("schedules.runs", { id });
+          expect(runs).toMatchObject([
+            { outcome: kind === "self" ? "sent" : "started", manual: false },
+            { outcome: "failed", reason: "session_busy" },
+          ]);
+          return runs[0]!;
+        },
+        { timeout: 60_000 },
+      );
+      const items = (await scene.call("timeline.fetch", { session: run.session! })).items;
+      expect(items.filter((item) => item.kind === "user")).toMatchObject([
+        { text: task.prompt, automaticId: id },
+      ]);
+      if (kind === "self") expect(run.session).toBe(session);
+      else expect(run.session).not.toBe(session);
+    },
+  );
+
+  test("a person's scheduled worktree keeps the name and prompt out of every log line", async () => {
+    const scene = await open();
+    const name = "privatelabel";
+    const {
+      schedule: { id },
+    } = await scene.call("schedules.create", {
+      ...task,
+      name,
+      target: {
+        kind: "new",
+        project: scene.project,
+        agent: "test",
+        worktree: { base: { kind: "local", branch: "main" } },
+      },
+    });
+    await scene.call("schedules.runNow", { id });
+    const run = await finished(scene, id);
+    expect(run.outcome).toBe("started");
+    expect((await scene.data(run.session!)).worktree!.branch).toContain(name);
+    expect(scene.logs).toContain(`Schedule ${id} started due at ${run.dueAt}`);
+    expect(scene.logs.join("\n")).not.toContain(name);
+    expect(scene.logs.join("\n")).not.toContain(task.prompt);
+  });
+
+  test("two runs make distinct branches and a lower creator mode takes effect during Git", async () => {
+    const steps = steppedGit(["worktree add"]);
+    const scene = await open({ environment: steps.environment });
+    const creator = (
+      await scene.call("sessions.start", {
+        project: scene.project,
+        agent: "test",
+        mode: "full-access",
+      })
+    ).session.id;
+    const sessions = scene.toolOptions.sessions();
+    if (!(sessions instanceof Sessions)) throw new Error("No sessions");
+    const {
+      schedule: { id },
+    } = await sessions.schedules!.create(
+      {
+        ...task,
+        target: {
+          kind: "new",
+          project: scene.project,
+          agent: "test",
+          worktree: { base: { kind: "current" } },
+        },
+      },
+      { kind: "agent", session: creator },
+    );
+    await scene.call("schedules.runNow", { id });
+    await waitForStep(steps, "worktree add");
+    expect(await failure(scene.call("schedules.runNow", { id }))).toMatchObject({ code: "busy" });
+    await scene.call("sessions.setMode", { session: creator, mode: "ask" });
+    steps.open("worktree add");
+    const first = await finished(scene, id);
+    expect(first.outcome).toBe("started");
+    expect(await scene.data(first.session!)).toMatchObject({
+      mode: "ask",
+      startedBy: creator,
+      schedule: id,
+      worktree: { state: "ready" },
+    });
+    await scene.call("schedules.runNow", { id });
+    const second = await finished(scene, id);
+    expect(second.outcome).toBe("started");
+    const branches = await Promise.all(
+      [first, second].map(async (run) => (await scene.data(run.session!)).worktree!.branch),
+    );
+    expect(branches[0]).toContain("morning-review");
+    expect(branches[0]).not.toBe(branches[1]);
+  });
+
+  test("a send rechecks archive after waiting, and won't send into missing or removed worktrees", async () => {
+    const presence = heldPresence();
+    const scene = await open({ presenceFiles: presence.files, clock: presence.clock });
+    const session = await scene.start({ hint: "Scheduled" });
+    const {
+      schedule: { id },
+    } = await scene.call("schedules.create", { ...task, target: { kind: "self", session } });
+    const { folder } = await scene.details(session);
+    presence.hold(true);
+    await scene.call("schedules.runNow", { id });
+    await vi.waitFor(() => expect(presence.waiting()).toBe(1));
+    await scene.call("sessions.archive", { session, archived: true });
+    presence.hold(false);
+    presence.release();
+    expect(await finished(scene, id)).toMatchObject({
+      outcome: "skipped",
+      reason: "the session is archived",
+    });
+    expect((await scene.data(session)).archivedAt).not.toBeNull();
+    await scene.call("sessions.archive", { session, archived: false });
+    rmSync(folder, { recursive: true });
+    await scene.call("schedules.runNow", { id });
+    expect(await finished(scene, id)).toMatchObject({
+      outcome: "failed",
+      reason: "worktree_missing",
+    });
+    await scene.checkThenRemove(session);
+    await scene.call("schedules.runNow", { id });
+    expect(await finished(scene, id)).toMatchObject({
+      outcome: "failed",
+      reason: "worktree_removed",
+    });
+    expect((await scene.call("schedules.get", { id })).schedule.enabled).toBe(true);
+    expect(scene.agent.opened).toHaveLength(0);
+  });
 });
 
 async function inProject(scene: Scene, project = scene.project) {

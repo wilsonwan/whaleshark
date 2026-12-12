@@ -51,6 +51,13 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 class ScriptedApp : WhalesharkApp() {
+    internal val panels = mutableMapOf<String, ServerPanel>()
+
+    override fun createServerPanel(
+        connection: MachineConnection,
+        setup: io.github.wilsonwan.whaleshark.setup.MachineSetup,
+    ) = panels[connection.entry.id] ?: super.createServerPanel(connection, setup)
+
     internal val conversationWorker by lazy { StandardTestDispatcher() }
 
     internal var sessions: ((MachineConnection, MutableStateFlow<String?>) -> MachineSessions)? =

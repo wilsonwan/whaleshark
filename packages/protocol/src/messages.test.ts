@@ -163,6 +163,7 @@ describe("examples", () => {
       "page_removed",
       "worktree_missing",
       "worktree_removed",
+      "busy",
     ]);
     expect(Object.values(byeReason)).toEqual([
       "incompatible",

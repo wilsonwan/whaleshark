@@ -1,3 +1,5 @@
+import type { Schedules } from "./schedules/schedules.ts";
+import { scheduled, type Scheduled } from "./schedules/delivery.ts";
 import { realpathSync } from "node:fs";
 import { isInside } from "./folders.ts";
 import { defaultSubagentSettings } from "./settings.ts";
@@ -245,6 +247,7 @@ export interface SessionsOptions {
   pages: PageStorage;
   /** Told the number of archived sessions at load and at each change of it. */
   archivedCount?: (count: number) => void;
+  archived?: (id: string) => void;
   /** Closes the terminals of a session. It never rejects. */
   closeTerminals?: (sessionId: string) => Promise<void>;
   presence?: Pick<WorktreePresence, "present">;
@@ -264,7 +267,9 @@ interface ModeChange {
 type TurnInput =
   | {
       kind: "message";
-      automatic?: "limit-reset";
+      automatic?: "limit-reset" | "schedule";
+      automaticId?: string;
+      accepted?: () => void;
       origin?: QueuedEntry["origin"];
       report?: string;
       text: string;
@@ -586,6 +591,28 @@ export class Sessions implements ToolSessions {
   #archivedCount = 0;
   #wakeTimer: unknown;
   #continues: ContinueTimer;
+  #schedules?: Schedules;
+
+  get schedules() {
+    return this.#schedules;
+  }
+
+  useSchedules(schedules: Schedules) {
+    this.#schedules = schedules;
+    this.#continues.schedules = schedules;
+    schedules.load(() => this.#continues.schedule());
+  }
+
+  scheduleTarget(id: string) {
+    const record = this.#store.session(id);
+    if (!record) throw new MethodError(errorCode.notFound, "No such session");
+    return record;
+  }
+
+  creatorMode(id: string) {
+    this.scheduleTarget(id);
+    return this.#mode(this.#get(id));
+  }
   #closed = false;
   #queuedEverywhere = 0;
   #commands = new SessionCommands((id) => {
@@ -770,7 +797,8 @@ export class Sessions implements ToolSessions {
     adapter: AgentAdapter;
     mode: PermissionMode;
   } {
-    if (this.#options.projects.get(params.project) === undefined) {
+    const project = this.#options.projects.get(params.project);
+    if (!project) {
       throw new MethodError(
         errorCode.notFound,
         `No project has the id ${quote(params.project, 200)}`,
@@ -781,7 +809,9 @@ export class Sessions implements ToolSessions {
       throw new MethodError(errorCode.invalidParams, "A thinking level needs a model");
     }
     if (params.model !== undefined) this.#checkModels(adapter);
-    const mode = this.#startMode(params.agent, params.mode);
+    const schedule = scheduled(params);
+    if (schedule && !params.worktree) this.#refuseSource(project.path);
+    const mode = schedule?.mode?.() ?? this.#startMode(params.agent, params.mode);
     this.#checkCap();
     return { adapter, mode };
   }
@@ -798,11 +828,13 @@ export class Sessions implements ToolSessions {
     const source = activeSender(params);
     const { mode } = this.checkStart(params);
     if (source) this.#message(source.session, mode);
+    const schedule = scheduled(params);
     const now = this.#clock.now();
     const record: SessionRecord = {
       id: randomUUID(),
       project: params.project,
       startedBy: source?.session ?? null,
+      schedule: schedule?.id,
       parent: source?.childStart?.parent ?? null,
       agent: params.agent,
       title: "",
@@ -828,6 +860,7 @@ export class Sessions implements ToolSessions {
     };
     inTransaction(this.#options.db, () => {
       this.#store.insertSession(record);
+      schedule?.created(record.id);
       if (worktree !== undefined) this.#store.attachWorktree(record.id, worktree.id);
     });
     if (source?.childStart) source.childStart.child = record.id;
@@ -1177,6 +1210,9 @@ export class Sessions implements ToolSessions {
    */
   send(params: ParsedParams<"sessions.send">): TurnStart {
     this.#refuseClaim(params.session);
+    const schedule = scheduled(params);
+    if (schedule && this.scheduleTarget(params.session).archivedAt !== null)
+      throw new MethodError(errorCode.sessionArchived, "the session is archived");
     const live = this.#get(params.session);
     this.#refuseSource(live);
     const source = activeSender(params);
@@ -1222,7 +1258,8 @@ export class Sessions implements ToolSessions {
       lastActivity: now,
       continueAt: null,
       continueCount: 0,
-      ...(!origin && { unread: null, snoozedUntil: null }),
+      ...(!origin && !schedule && { unread: null }),
+      ...((!origin || schedule) && { snoozedUntil: null }),
       archiveGroup: null,
       archivedAt: null,
     };
@@ -1231,7 +1268,14 @@ export class Sessions implements ToolSessions {
       this.#startTurn(
         live,
         adapter,
-        { kind: "message", text, attachments, origin, report: source?.push?.id },
+        {
+          kind: "message",
+          text,
+          attachments,
+          origin,
+          report: source?.push?.id,
+          ...scheduledInput(schedule),
+        },
         {
           ...written,
           ...(automatic && { title: firstTitle(text) }),
@@ -1256,10 +1300,11 @@ export class Sessions implements ToolSessions {
       );
     }
     this.#checkRoom(live);
-    const entry: QueuedEntry = { id: randomUUID(), kind, at: now, origin };
+    const entry: QueuedEntry = { id: randomUUID(), kind, at: now, origin, schedule: schedule?.id };
     inTransaction(this.#options.db, () => {
       this.#store.appendEntry(live.record.id, { ...entry, text });
       this.#store.finishReport(source?.push?.id);
+      schedule?.accepted();
       this.#options.attachments.queue(ids(attachments), live.record.id, entry.id, now);
       this.#store.updateSession({ ...live.record, ...written });
     });
@@ -1410,9 +1455,11 @@ export class Sessions implements ToolSessions {
     const change = archived
       ? { archivedAt: this.#clock.now(), archiveGroup: group, pinnedAt: null, snoozedUntil: null }
       : { archivedAt: null, archiveGroup: null };
-    inTransaction(this.#options.db, () => {
+    const publish = inTransaction(this.#options.db, () => {
       for (const live of affected) this.#store.updateSession({ ...live.record, ...change });
+      if (archived) return this.#schedules?.archive(affected.map((live) => live.record.id));
     });
+    publish?.();
     for (const live of affected) {
       live.record = { ...live.record, ...change };
       this.#put(live);
@@ -1421,6 +1468,7 @@ export class Sessions implements ToolSessions {
         continue;
       }
       const { id } = live.record;
+      this.#options.archived?.(id);
       this.#sessions.delete(id);
       this.#holdArchived(live);
       this.#countArchived(1);
@@ -1716,6 +1764,7 @@ export class Sessions implements ToolSessions {
     this.#closed = true;
     for (const claim of this.#claims.values()) claim.cancel();
     this.#continues.close();
+    const scheduledWork = this.#schedules?.close();
     this.#clock.clearTimeout(this.#wakeTimer);
     const closing: Promise<void>[] = [this.#titles.close()];
     for (const live of [...this.#sessions.values(), ...this.#heldArchived.values()]) {
@@ -1730,7 +1779,7 @@ export class Sessions implements ToolSessions {
       live.hold = undefined;
       if (live.opening) closing.push(live.opening.then((opened) => opened?.close()));
     }
-    await Promise.all(closing);
+    await Promise.all([...closing, scheduledWork]);
   }
 
   #live(record: SessionRecord): Live {
@@ -1982,10 +2031,12 @@ export class Sessions implements ToolSessions {
 
   #movingSources = new Map<string, Set<string>>();
 
-  #folder(live: Live) {
+  #folder(live: Live | string) {
     const path =
-      this.#owner(live.record.id).record.worktree?.sessionFolder ??
-      this.#options.projects.get(live.record.project)?.path;
+      typeof live === "string"
+        ? live
+        : (this.#owner(live.record.id).record.worktree?.sessionFolder ??
+          this.#options.projects.get(live.record.project)?.path);
     if (!path) return;
     try {
       return realpathSync.native(path);
@@ -1994,7 +2045,7 @@ export class Sessions implements ToolSessions {
     }
   }
 
-  #refuseSource(live: Live) {
+  #refuseSource(live: Live | string) {
     if (!this.#movingSources.size) return;
     const path = this.#folder(live);
     for (const [root, independent] of this.#movingSources) {
@@ -2018,7 +2069,7 @@ export class Sessions implements ToolSessions {
       for (const path of paths) if (!(await matches(path))) independent.add(path);
       let count = 0;
       for (const live of this.#sessions.values()) {
-        if (!live.turn && !live.hold) continue;
+        if (!live.turn && !live.hold && !this.#schedules?.hasDelivery(live.record.id)) continue;
         const path = this.#folder(live);
         if (path && isInside(path, root) && !independent.has(path)) count++;
       }
@@ -2042,8 +2093,13 @@ export class Sessions implements ToolSessions {
     return live;
   }
 
-  claimMove(id: string) {
+  #refusePendingChange(id: string) {
     this.#refuseClaim(id);
+    if (this.#schedules?.hasDelivery(id)) throw changeInProgress();
+  }
+
+  claimMove(id: string) {
+    this.#refusePendingChange(id);
     const live = this.#moveOwner(id);
     if (live.turn || live.hold) throw changeInProgress();
     this.#checkSwitch(id, true);
@@ -2219,7 +2275,7 @@ export class Sessions implements ToolSessions {
   ): Promise<Result<"sessions.switchAgent">> {
     const until = this.#clock.now() + 30_000;
     const old = this.#get(session).record.agent;
-    if (this.#claims.has(session)) throw changeInProgress();
+    this.#refusePendingChange(session);
     if (Array.from(this.#claims.values()).filter((claim) => !claim.move).length >= 4)
       throw new MethodError(
         errorCode.sessionBusy,
@@ -3430,8 +3486,9 @@ export class Sessions implements ToolSessions {
         this.#store.finishReport(input.report);
         this.#options.attachments.send(ids(input.attachments), now);
         next.continueAt = null;
-        next.continueCount = input.automatic ? live.record.continueCount + 1 : 0;
-        if (input.automatic) {
+        input.accepted?.();
+        next.continueCount = input.automatic === "limit-reset" ? live.record.continueCount + 1 : 0;
+        if (input.automatic === "limit-reset") {
           live.timeline.addNow(
             randomUUID(),
             {
@@ -3443,6 +3500,18 @@ export class Sessions implements ToolSessions {
           firstSeq = live.timeline.addNow(
             randomUUID(),
             { kind: "user", text: input.text, automatic: input.automatic },
+            now,
+          ).seq;
+        } else if (input.automatic === "schedule") {
+          firstSeq = live.timeline.addNow(
+            randomUUID(),
+            {
+              kind: "user",
+              text: input.text,
+              automatic: "schedule",
+              automaticId: input.automaticId,
+              ...(input.origin && { from: { session: input.origin.session } }),
+            },
             now,
           ).seq;
         } else
@@ -3468,10 +3537,12 @@ export class Sessions implements ToolSessions {
       requestKeys: new Set(),
     };
     if (input.kind === "message") this.#options.attachments.hold(turn, ids(input.attachments));
-    if (input.kind === "message" && !input.automatic) live.hops = input.origin?.hops ?? 0;
+    if (input.kind === "message" && (!input.automatic || input.origin))
+      live.hops = input.origin?.hops ?? 0;
     live.turn = turn;
     live.usageTurn = { seq: firstSeq, at: null };
-    if (cancelled && input.kind === "message" && !input.automatic) this.#continues.schedule();
+    if (cancelled && input.kind === "message" && input.automatic !== "limit-reset")
+      this.#continues.schedule();
     this.#put(live);
     queueMicrotask(() => {
       this.#begin(live, turn, adapter, input).catch(this.#escalate);
@@ -3546,6 +3617,7 @@ export class Sessions implements ToolSessions {
         text,
         attachments: this.#entryAttachments(live, entry),
         origin: entry.origin,
+        ...(entry.schedule && { automatic: "schedule", automaticId: entry.schedule }),
       },
       { lastActivity: live.record.lastActivity },
       entry.id,
@@ -4152,7 +4224,18 @@ export interface SentBy {
   };
 }
 
+function scheduledInput(schedule?: Scheduled) {
+  return (
+    schedule && {
+      automatic: "schedule" as const,
+      automaticId: schedule.id,
+      accepted: schedule.accepted,
+    }
+  );
+}
+
 export function activeSender(params: object) {
+  scheduled(params);
   const source = (params as Partial<SentBy>)[sender];
   if (source?.signal.aborted) throw new MethodError("cancelled", cancelledText);
   source?.check?.();
@@ -4188,6 +4271,7 @@ function session(
       agent: record.agent,
       title: record.title,
       startedBy: record.startedBy ?? null,
+      ...(record.schedule && { schedule: record.schedule }),
       parent: record.parent ?? null,
       state: hold !== undefined && !turnRuns(record.state) ? "working" : record.state,
       created: record.created,

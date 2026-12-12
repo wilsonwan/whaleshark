@@ -411,6 +411,46 @@ export const migrations: readonly Migration[] = [
   },
   {
     number: 24,
+    name: "keep schedules, their runs and scheduled message origins",
+    run(db) {
+      db.exec(`
+        ALTER TABLE sessions ADD COLUMN schedule_id TEXT;
+        ALTER TABLE queue_entries ADD COLUMN schedule_id TEXT;
+        CREATE TABLE schedules (
+          id TEXT PRIMARY KEY,
+          definition TEXT NOT NULL,
+          creator TEXT,
+          enabled INTEGER NOT NULL,
+          next_due_at INTEGER,
+          updated_at INTEGER NOT NULL,
+          disabled_reason TEXT
+        ) STRICT, WITHOUT ROWID;
+        CREATE INDEX schedules_due ON schedules (next_due_at) WHERE next_due_at IS NOT NULL;
+        CREATE TABLE schedule_claims (
+          schedule TEXT NOT NULL REFERENCES schedules (id) ON DELETE CASCADE,
+          due_at INTEGER NOT NULL,
+          PRIMARY KEY (schedule, due_at)
+        ) STRICT, WITHOUT ROWID;
+        CREATE TABLE schedule_runs (
+          sequence INTEGER PRIMARY KEY,
+          id TEXT UNIQUE NOT NULL,
+          schedule TEXT NOT NULL REFERENCES schedules (id) ON DELETE CASCADE,
+          due_at INTEGER NOT NULL,
+          started_at INTEGER NOT NULL,
+          ended_at INTEGER,
+          outcome TEXT NOT NULL,
+          session TEXT,
+          reason TEXT,
+          manual INTEGER NOT NULL
+        ) STRICT;
+        CREATE UNIQUE INDEX timed_runs ON schedule_runs (schedule, due_at) WHERE manual = 0;
+        CREATE INDEX schedule_history ON schedule_runs (schedule, sequence DESC);
+        CREATE INDEX pending_schedule_runs ON schedule_runs (schedule) WHERE ended_at IS NULL;
+      `);
+    },
+  },
+  {
+    number: 25,
     name: "save unfinished moves into worktrees",
     run(db) {
       db.exec(`

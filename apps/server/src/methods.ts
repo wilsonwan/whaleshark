@@ -1,6 +1,8 @@
+import { PortForwards, type ForwardSocketFactory } from "./port-forwards.ts";
 import {
   errorCode,
   maxTimelineSubscriptions,
+  type ForwardCarrier,
   type EventData,
   type EventName,
   type MethodName,
@@ -47,6 +49,7 @@ import { SessionStore } from "./session-store.ts";
 import { SessionWorktrees } from "./session-worktrees.ts";
 import { WorktreeCleanup } from "./worktree-cleanup.ts";
 import { CleanupChecks } from "./cleanup-check.ts";
+import { Schedules } from "./schedules/schedules.ts";
 import { Settings } from "./settings.ts";
 import { PlanLimits } from "./usage/limits.ts";
 import { usageReport } from "./usage/report.ts";
@@ -86,7 +89,11 @@ export interface Call {
 
 /** A handler for each method in the protocol's method table, given its parsed params. */
 export type Handlers = {
-  connected?: (peer: Pick<Call, "transfers" | "sendEvent">) => () => void;
+  connected?: (
+    peer: Pick<Call, "transfers" | "sendEvent"> & {
+      forwards?: (open: NonNullable<ForwardCarrier["onOpen"]>) => void;
+    },
+  ) => () => void;
 } & {
   [M in MethodName]: (params: ParsedParams<M>, call: Call) => Result<M> | Promise<Result<M>>;
 };
@@ -121,6 +128,7 @@ export interface ServerParts {
 
 /** What the handlers are built with, apart from the running server's parts. */
 export interface HandlerOptions {
+  forwardSocket?: ForwardSocketFactory;
   /** The most projects the server holds. */
   maxProjects: number;
   /** Where a listing reads folders. The file system unless a test gives a fake. */
@@ -324,12 +332,20 @@ function serverHandlers(
       readPage: (id, path, signal) => files.readPage(id, path, signal),
     },
     archivedCount: (count) => parts.machine.setArchivedSessions(count),
+    archived: (id) => forwards.cancel(id),
     closeTerminals: (id) => closeSessionTerminals(terminals, id, parts.log),
     presence: new WorktreePresence({
       clock: sessionClock,
       log: parts.log,
       ...(options.presenceFiles ? { files: options.presenceFiles } : {}),
     }),
+  });
+  const forwards = new PortForwards({
+    sessions,
+    clock: sessionClock,
+    allowed: () => settings.values.allowPortForwardStreams === true,
+    socket: options.forwardSocket,
+    fail: parts.fail,
   });
   const runGit = gitRunner({ environment: () => environments.get(), clock: sessionClock });
   const clones = new Clones({
@@ -450,16 +466,46 @@ function serverHandlers(
     fail: parts.fail,
   });
   parts.onStop(() => cleanup.close());
+  async function checkStart(params: ParsedParams<"sessions.start">) {
+    const { adapter } = sessions.checkStart(params);
+    const check = await checks.get(adapter);
+    activeSender(params);
+    if (check.state !== "ready") throw new MethodError(errorCode.agentUnavailable, check.message);
+    if (params.model !== undefined) {
+      await models.checkChoice(adapter, params.model, params.thinkingLevel ?? null);
+      activeSender(params);
+    }
+  }
+  async function start(params: ParsedParams<"sessions.start">) {
+    await checkStart(params);
+    activeSender(params);
+    const { worktree } = params;
+    if (worktree !== undefined) return sessionWorktrees.start({ ...params, worktree });
+    return sessions.start(params);
+  }
+  function send(params: ParsedParams<"sessions.send">) {
+    return sessions.inWorktree(params.session, () => sessions.send(params).pending ?? {}, params);
+  }
+  const schedules = new Schedules({
+    ...parts,
+    sessions,
+    clock: sessionClock,
+    check: checkStart,
+    start,
+    send,
+  });
   settings.load();
   sessions.recover();
   projects.load();
   sessions.load();
+  sessions.useSchedules(schedules);
   closeArchivedTerminals(terminals, sessions, parts.log).catch(parts.fail);
   attachments.start();
   sessions.pages.start();
   sessions.usage.start();
   sessionWorktrees.recover().catch(parts.fail);
   parts.onStop(async () => {
+    forwards.cancel();
     const readers = limits.close();
     checks.close();
     forges.stop();
@@ -510,6 +556,7 @@ function serverHandlers(
     ...createTerminalHandlers(terminals),
     connected: (peer) => {
       const disconnect = setups.connect(peer);
+      peer.forwards?.((open, request) => forwards.open(open, request));
       return () => {
         mcp.list.oauth.disconnect(peer.transfers);
         disconnect();
@@ -523,27 +570,14 @@ function serverHandlers(
     "agents.models": async (params) => ({
       models: await models.list(sessions.adapter(params.agent)),
     }),
-    "sessions.start": async (params) => {
-      const { adapter } = sessions.checkStart(params);
-      const check = await checks.get(adapter);
-      activeSender(params);
-      if (check.state !== "ready") throw new MethodError(errorCode.agentUnavailable, check.message);
-      if (params.model !== undefined) {
-        await models.checkChoice(adapter, params.model, params.thinkingLevel ?? null);
-        activeSender(params);
-      }
-      const { worktree } = params;
-      if (worktree !== undefined) return sessionWorktrees.start({ ...params, worktree });
-      return sessions.start(params);
-    },
+    "sessions.start": start,
     "sessions.switchAgent": (params) => sessions.switchAgent(params, checks),
     "sessions.setMode": (params) => sessions.setMode(params),
     "sessions.setModel": (params) => sessions.setModel(params),
     "sessions.compact": (params) =>
       sessions.inWorktree(params.session, () => sessions.compact(params).pending ?? {}),
     "sessions.commands": (params) => sessions.commands(params),
-    "sessions.send": (params) =>
-      sessions.inWorktree(params.session, () => sessions.send(params).pending ?? {}, params),
+    "sessions.send": send,
     "sessions.stop": (params) => sessions.stop(params),
     "sessions.stopSubagent": (params) => sessions.stopSubagent(params),
     "sessions.answer": (params) => sessions.answer(params),
@@ -566,6 +600,7 @@ function serverHandlers(
     "usage.report": (params) => usageReport(sessions.usage, params, settings.values.priceOverrides),
     "settings.update": (params) => {
       settings.update(params);
+      if (params.allowPortForwardStreams === false) forwards.cancel();
       if (params.worktreeSweep !== undefined) cleanup.settingsChanged();
       if (params.continueAfterLimit === false) sessions.cancelContinues();
       return {};
@@ -645,6 +680,12 @@ function serverHandlers(
       }
     },
     ...forgePullWrites(forges, parts.db, pullRequests),
+    "schedules.create": (params) => schedules.create(params),
+    "schedules.update": (params) => schedules.update(params),
+    "schedules.get": ({ id }) => schedules.get(id),
+    "schedules.delete": ({ id }) => schedules.delete(id),
+    "schedules.runs": (params) => schedules.runs(params),
+    "schedules.runNow": ({ id }) => schedules.runNow(id),
   };
 }
 

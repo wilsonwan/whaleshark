@@ -18,6 +18,7 @@ export type SettingsValues = {
   worktreeSweep?: boolean;
   worktreeIdleDays?: number;
   priceOverrides?: PriceRow[];
+  allowPortForwardStreams?: boolean;
 };
 
 /** Each setting to change. At least one is required, and a name this version does not know fails. */
@@ -36,6 +37,7 @@ export const settingsUpdateParamsSchema = z
     snoozeUntilLimit: z.boolean().optional(),
     worktreeSweep: z.boolean().optional(),
     worktreeIdleDays: z.int().min(1).max(365).optional(),
+    allowPortForwardStreams: z.boolean().optional(),
   })
   .refine(
     (params) =>
@@ -50,7 +52,8 @@ export const settingsUpdateParamsSchema = z
       params.worktreeSweep !== undefined ||
       params.worktreeIdleDays !== undefined ||
       params.priceOverrides !== undefined ||
-      params.branchPrefix !== undefined,
+      params.branchPrefix !== undefined ||
+      params.allowPortForwardStreams !== undefined,
     "expected at least one setting",
   );
 

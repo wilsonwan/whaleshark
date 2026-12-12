@@ -25,6 +25,7 @@ export function memoryDatabase(): DatabaseSync {
 }
 
 export interface HandlerSetupOptions {
+  forwardSocket?: HandlerOptions["forwardSocket"];
   grant?: import("./tools/endpoint.ts").SessionTools["grant"];
   onTools?: (options: Omit<ToolCallsOptions, "log">) => void;
   directory?: Directory;
@@ -85,6 +86,7 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
       }),
     },
     {
+      forwardSocket: options.forwardSocket,
       maxProjects: options.maxProjects ?? maxProjects,
       maxSessions: options.maxSessions ?? maxSessions,
       maxQueued: options.maxQueued,

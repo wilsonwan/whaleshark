@@ -10,7 +10,7 @@ Each side of a connection sends a byte stream: the preamble, then frames. The st
 
 - **Preamble.** The 11 bytes of the ASCII text `WHALESHARK` followed by a line feed (`0x0A`). Each side sends it first. A receiver closes a stream that does not start with it, without a `bye`.
 - **Frame.** A 4-byte unsigned big-endian length `N`, then `N` bytes: one byte for the frame's kind, then `N - 1` bytes of body.
-- **Kinds.** Kind `0x01` is a message: its body is one JSON object as UTF-8 text, with no byte order mark. A receiver skips a frame of any other kind, whole, and keeps reading. Kind `0x02` is data, defined in "Terminals" below. A sender sends any other kind only after both sides announced the feature flag that defines it. No other kind is defined yet.
+- **Kinds.** Kind `0x01` is a message: its body is one JSON object as UTF-8 text, with no byte order mark. Kind `0x02` carries terminal and upload data. Kinds `0x03` and `0x04` carry [session port forward streams](#session-port-forward-streams). A receiver skips unknown kinds and keeps reading.
 - **Limits.** `N` is at least 1 and at most 16,777,216 (16 MiB). Until a peer's hello has been accepted, `N` is at most 65,536 (64 KiB). A receiver rejects a length out of bounds as soon as it has read the 4 bytes, without waiting for the body.
 
 A receiver holds at most one incomplete frame per connection, and its memory grows with the bytes that have arrived, never with the length a header declares.
@@ -145,7 +145,7 @@ The server also treats any message of a known type other than `hello` before the
 | `clones.cancel`         | `clone`, the job's UUID.                                                                          | Empty object.                                                                                                                     |
 | `projects.rename`       | `id`: a project's id. `name`: the new name.                                                       | `project`: the project's `id`, `name` and `path`, after the change.                                                               |
 | `projects.setTrust`     | `project`: a project's id. `trust`: `ask`, `trusted` or `untrusted`.                              | An empty object. See [Project trust](#project-trust).                                                                             |
-| `settings.update`       | One or more of `defaultPermissionMode` and `defaultProjectTrust`.                                 | An empty object. See [Settings](#settings).                                                                                       |
+| `settings.update`       | One or more machine settings.                                                                     | An empty object. See [Settings](#settings).                                                                                       |
 | `agents.models`         | `agent`: an agent's id.                                                                           | `models`: the agent's models, each with its thinking levels. See [Models](#models).                                               |
 | `agents.setupStart`     | `agent`, `action` and optional `provider`.                                                        | `run`, see [Agent setup](#agent-setup).                                                                                           |
 | `agents.setupRuns`      | None.                                                                                             | `runs` with active and recent summaries.                                                                                          |
@@ -700,6 +700,7 @@ The machine's default settings are one entity of the kind `settings`, with the i
 | `worktreeFolder`        | Where new worktrees go. `null` at first.                  |
 | `branchPrefix`          | The prefix of formed branch names. `ws/` at first.        |
 
+- `allowPortForwardStreams` is an optional boolean for [session port forward streams](#session-port-forward-streams). It defaults to true. An invalid stored value disables forwarding. Setting it to false cancels pending and live streams on all connections at commit. A client displays “Port forwarding is turned off on this machine.” for `forwarding_disabled`.
 - `settings.update` takes one or more settings by name and replies with an empty object. A name this version does not know, a value that is not allowed, and an empty object each fail with `invalid_params` and change nothing. It is one directory change, made before the reply.
 - The `data` of the entity takes at most 64 KiB encoded, `maxSettingsBytes`, and later settings keep to it.
 - A client reads `defaultPermissionMode` as an open string, and a `defaultProjectTrust` it does not know as `ask`.
@@ -1590,6 +1591,28 @@ A `dictation.revised` can follow once per piece, before `dictation.ended`, only 
 
 For every end reason, `dictation.ended.cleanUp` is absent on older servers and defaults to `null`. It is `null` when clean-up is off or the list was empty. Otherwise `revised`, `unchanged`, `discarded` and `skipped` are non-negative safe integers counting each original text event once. Unusable answers count as discarded. Pieces without an answer, including cancelled and expired work, count as skipped. The field `failure` is `null`, “No clean-up agent is available” or “The agent could not clean up the text”. A failure stops further clean-ups for the recording and leaves transcription running.
 
+## Session port forward streams
+
+After compatible hellos, both peers must announce `portForwardStreams` before either sends a stream frame. The server announces it even when forwarding is off. A client opts in with `ClientOptions.portForwardStreams` and `unsentBytes` before opening the connection. Call `drained()` on write progress. A client with an older peer continues to use ordinary messages and transfers.
+
+Each call to `openPortForward(session, port, endpoint)` takes the next stream number on this connection. Numbers increase from 1 through 4,294,967,295, including refused opens. They never wrap. The handle supplies a result promise and a reset function. Reset cancels a pending result.
+
+Kind `0x03` carries one UTF-8 JSON object of at most 2,048 bytes. Every object has `type` and `stream`. Only the fields below may follow.
+
+| Type     | Sender | Fields and effect                                                                                                                                                                       |
+| -------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `open`   | Client | `session` is the raw entity id of 1 to 200 code points. `port` is an integer from 1 to 65,535.                                                                                          |
+| `result` | Server | `code` is `ok` after connect, or `invalid_params`, `not_found`, `session_archived`, `forwarding_disabled`, `limit_reached`, `connect_failed` or `timed_out`. A refusal ends the stream. |
+| `credit` | Either | `bytes` returns 1 to 65,536 previously received bytes after destination writes complete.                                                                                                |
+| `end`    | Either | Finish the destination's write side after all preceding data. The opposite direction stays open.                                                                                        |
+| `reset`  | Either | Cancel both directions immediately without acknowledgement.                                                                                                                             |
+
+Kind `0x04` carries a four-byte unsigned big-endian stream number followed by 1 to 16,384 bytes. The body is at most 16,388 bytes. The complete frame is at most 16,393 bytes. Data and EOF require a successful result. A wrong direction, duplicate open or result, excess credit, early data, repeated EOF or data after EOF resets that stream. Ignore unknown and retired numbers. An invalid frame length, an unusable stream id or stream traffic before agreement ends the connection with `protocol_error`.
+
+Each direction starts with 64 KiB of credit per stream. Of the 256 KiB connection budget in each direction, 2 KiB is reserved for each of 64 streams. Bytes beyond each reservation share 128 KiB. One read of at most 16 KiB may wait per stream and counts against credit. Rotate ready streams, sending at most one data frame per event-loop turn after ordinary messages and controls. Include the frame in the 256 KiB unsent output limit for admitting data. More than 128 KiB of unsent controls cuts the connection.
+
+Only an open for an active, unarchived session on this machine can connect to `127.0.0.1`. The server allows 10 seconds to connect and counts connecting and closing sockets toward the limits of 16 per session and 64 per server. Archive, disabling forwarding, or losing the connection ends the affected streams. They do not resume. Stopping a turn leaves the session and its forwards in place.
+
 ## Terminals
 
 A server runs shells on its machine, in terminals that go on running when every client has closed and when the server restarts. A client lists them, creates them, attaches to see a terminal's screen and its output, types into them, resizes them and closes them. Output travels in data frames, not in messages.
@@ -1791,6 +1814,87 @@ An agent with `limitStop` can mark a failed `turn-end` with `limit` holding
 The machine settings `snoozeUntilLimit` and `continueAfterLimit` both
 default to false. The first snoozes until the reset. The second starts a
 turn one minute later with a notice and a `user` item marked
-`automatic: "limit-reset"`. A person's send or disabling continuation
-cancels the wait. After three consecutive automatic turns a person must
-send again.
+`automatic: "limit-reset"`. Any accepted non-reset send or disabling
+continuation cancels the wait. Three consecutive reset turns exhaust
+the allowance until another message is accepted.
+
+### Schedules
+
+The server runs schedules even when no client is connected. A directory
+`schedule` has a 22-character base64url id and only `enabled`, `nextDueAt`,
+`updatedAt` and `lastRun` in its data. The last run is null or has an
+`outcome` and `at` (when the server recorded it). Remove the entry on
+`{ removed: true }`. An older cursor gets a reset after deletion.
+
+- `schedules.create` takes a name (1 to 60 characters without controls),
+  a nonblank prompt (up to 8,000 characters), `enabled`, `trigger` and
+  `target`. It returns `{ schedule }` with the full definition. The server
+  supplies the id, `createdBy`, `modeCap`, `createdAt`, `updatedAt`,
+  `nextDueAt` and any `disabledReason`. Client creates are by a person
+  with a null cap.
+- `schedules.update` takes the id and one or more creation fields.
+  `schedules.get` takes the id. Both return `{ schedule }`.
+  Enabling or changing the trigger computes the next time from now.
+  A disabled schedule or a completed one-time trigger has no next time.
+- `schedules.runNow` takes the id and returns `{ run }` immediately. It
+  works even when disabled, leaves the timer alone and fails with `busy`
+  while a run of that schedule is starting.
+- `schedules.runs` takes the id and optionally a run id `before` (exclusive)
+  and a `limit` of 1 to 200 (default 50). It returns `{ runs, more }` in
+  reverse insertion order. The server keeps the latest 200 runs and
+  always protects unfinished ones. If all 200 are unfinished, the next
+  occurrence waits for a finished row before the usual catch-up check.
+  A timed occurrence stays claimed after its run leaves the history.
+  A cursor from another schedule or a pruned run gives `not_found`.
+- `schedules.delete` takes the id and returns `{}`. It deletes the history
+  and drops waiting runs. A run already in progress finishes.
+
+The machine allows 100 schedules, including disabled ones. Agents can
+create up to 20 of those, with at most 5 per creating session. A create
+beyond any limit fails with `limit_reached`.
+
+Create and update refuse invalid fields, an unknown zone, a fixed worktree
+branch or a subagent target with `invalid_params`. Enabling an expired
+one-time schedule also gives `invalid_params`. A missing project, session
+or schedule gives `not_found`. A new-session target uses the checks and
+errors of `sessions.start`, including `agent_unavailable` and
+`model_unavailable`.
+
+A trigger has `kind: "time"` and a `time` with one of these kinds.
+Times on the wire are milliseconds since the epoch.
+
+- `once` takes `at`, one minute to 366 days ahead.
+- `every` takes 15 to 10,080 whole `minutes`, counted from the last due time.
+- `daily` takes 1 to 24 distinct local `times` in 24-hour `HH:MM` form,
+  1 to 7 distinct `days` from `mon` to `sun`, and an IANA `zone` known to
+  the server. Supply the client's zone by default. Leave at least 15
+  minutes between selections, including around the week. A skipped time
+  runs at the first minute after the gap, a repeated time at its first
+  occurrence. Times resolving to the same instant run together once.
+
+A target with `kind: "new"` takes the fields of `sessions.start`, except
+that a worktree cannot set a fixed branch and its hint defaults to the
+schedule name. The new session retains its `schedule` id after deletion.
+An agent creator also appears as `startedBy` and limits the new session
+to the lower of its saved and current permission modes. A target with
+`kind: "self"` takes a top-level `session`. A running turn gets a queued
+follow-up. Archived sessions are skipped. A missing session disables the
+schedule. Archiving an agent creator disables its schedules.
+
+An agent switch fails with `session_busy` while a scheduled delivery to
+that session waits for a slot or starts. If delivery reaches the session
+during a switch, the run records `failed` with reason `session_busy`.
+The first message after a switch carries the pending handover even when
+a schedule sends it.
+
+Both targets produce a user item with `automatic: "schedule"` and the
+schedule id as `automaticId`. An agent creator also appears in `from`.
+Acceptance wakes a snoozed session, preserves its read mark and clears
+a pending limit continuation and its count, even when queued.
+
+Runs have `id`, `schedule`, `dueAt`, `startedAt`, `endedAt`, `manual`,
+`outcome`, `session` and `reason`. The last two may be null. A `starting`
+run has no end time. Up to four runs can start or deliver messages at
+once. Acceptance gives `started` or `sent`. Other outcomes are `skipped`,
+`failed`, `missed` (more than 12 hours late) and `interrupted` (a restart
+during a start). Only one late occurrence runs after a gap.
