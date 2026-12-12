@@ -1,3 +1,4 @@
+import { readClaudeLimits } from "./claude-code-limits.ts";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -132,6 +133,59 @@ describe("listClaudeCodeModels", () => {
 
   afterEach(() => {
     rmSync(root, { recursive: true, force: true });
+  });
+
+  test("an isolated usage request reads plan windows without a prompt, transcript scan or saved conversation", async () => {
+    const pids: number[] = [];
+    const read = (...flags: StandInFlag[]) =>
+      readClaudeLimits({
+        program: standIn(standInVersion, ...flags),
+        env: { HOME: home, PATH: process.env.PATH ?? "" },
+        parent: root,
+        signal: new AbortController().signal,
+        processes: { add: (pid) => pids.push(pid), remove: () => {} },
+      });
+    const limits = await read();
+    expect(limits).toMatchObject({
+      plan: "pro",
+      banked: null,
+      windows: [
+        {
+          id: "five-hour",
+          percentUsed: 29.4,
+          resetsAt: Date.parse("2026-10-02T03:00:00Z"),
+          lengthMs: 18000000,
+        },
+        { id: "weekly", percentUsed: null, resetsAt: null, lengthMs: 604800000 },
+        { id: "weekly-sonnet", percentUsed: 100, resetsAt: null, scope: "Sonnet" },
+        { id: "weekly-oauth-apps", scope: "OAuth apps" },
+        { scope: "Fable", percentUsed: 29.4 },
+      ],
+    });
+    await expect(read("no-limits")).rejects.toThrow(
+      "Claude Code reports no plan limits for this sign-in",
+    );
+    expect(pids).toHaveLength(2);
+    expect(pids.some((pid) => isRunning(pid))).toBe(false);
+    expect(readdirSync(root)).toEqual(["home"]);
+    expect(existsSync(join(home, ".claude-stand-in"))).toBe(false);
+  });
+
+  test("aborting a plan reading closes the child and removes the isolated folder", async () => {
+    const controller = new AbortController();
+    const pids: number[] = [];
+    const reading = readClaudeLimits({
+      program: standIn(standInVersion, "mute"),
+      env: { HOME: home, PATH: process.env.PATH ?? "" },
+      parent: root,
+      signal: controller.signal,
+      processes: { add: (pid) => pids.push(pid), remove: () => {} },
+    });
+    await expect.poll(() => pids.length, { timeout: 20000 }).toBe(1);
+    controller.abort();
+    await expect(reading).rejects.toThrow("Claude Code could not read the plan limits");
+    expect(isRunning(pids[0]!)).toBe(false);
+    expect(readdirSync(root)).toEqual(["home"]);
   });
 
   function list(signal: AbortSignal, ...flags: StandInFlag[]) {

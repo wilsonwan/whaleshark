@@ -21,6 +21,7 @@ interface ItemFields {
 
 export interface UserMessage extends ItemFields {
   kind: "user";
+  automatic?: "limit-reset";
   text: string;
   from?: { session: string };
   attachments?: readonly Attachment[];
@@ -51,7 +52,7 @@ export type TurnOutcome = (typeof turnOutcomes)[number];
 
 /** Added only when a turn ends early. Only a failed turn has an error text. */
 export type TurnEnd = ItemFields & { kind: "turn-end" } & (
-    | { outcome: "failed"; error: string }
+    | { outcome: "failed"; error: string; limit?: { resetsAt: number | null } }
     | { outcome: Exclude<TurnOutcome, "failed">; error?: never }
   );
 

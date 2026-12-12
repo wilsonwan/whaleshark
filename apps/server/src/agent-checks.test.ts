@@ -21,6 +21,9 @@ const noCapabilities = {
   models: false,
   compact: false,
   contextUsage: false,
+  limits: false,
+  limitStop: false,
+  spendReset: false,
   steer: false,
   images: false,
   files: false,
@@ -146,6 +149,17 @@ test("the checks of different agents run at once", async () => {
   await settled();
   expect(one.pending).toHaveLength(1);
   expect(two.pending).toHaveLength(1);
+});
+
+test("shutdown aborts pending checks and cancels their timers", async () => {
+  const { adapter, pending } = adapterWith("one");
+  const { clock, checks } = setup([adapter]);
+  const checking = checks.get(adapter);
+  await settled();
+  checks.close();
+  await checking;
+  expect(pending[0]?.options.signal.aborted).toBe(true);
+  expect(clock.pending).toBe(0);
 });
 
 test("a check that passes 10 seconds is unknown, its signal is aborted, and a late answer is ignored", async () => {

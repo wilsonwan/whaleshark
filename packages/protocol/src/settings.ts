@@ -10,6 +10,8 @@ export type SettingsValues = {
   /** Null for `worktrees` in the data folder. */
   worktreeFolder: string | null;
   branchPrefix: string;
+  continueAfterLimit?: boolean;
+  snoozeUntilLimit?: boolean;
   priceOverrides?: PriceRow[];
 };
 
@@ -22,12 +24,16 @@ export const settingsUpdateParamsSchema = z
     worktreeFolder: worktreeFolderSchema.nullable().optional(),
     branchPrefix: branchPrefixSchema.optional(),
     priceOverrides: priceOverridesSchema.optional(),
+    continueAfterLimit: z.boolean().optional(),
+    snoozeUntilLimit: z.boolean().optional(),
   })
   .refine(
     (params) =>
       params.defaultPermissionMode !== undefined ||
       params.defaultProjectTrust !== undefined ||
       params.worktreeFolder !== undefined ||
+      params.continueAfterLimit !== undefined ||
+      params.snoozeUntilLimit !== undefined ||
       params.priceOverrides !== undefined ||
       params.branchPrefix !== undefined,
     "expected at least one setting",
