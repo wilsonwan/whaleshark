@@ -527,7 +527,11 @@ test("voice detection alone replaces the speech model and its preview", async ()
   expect(await engine.detectVoice(pcm)).toHaveLength(1);
   await engine.load(modelPaths, "cpu");
   await engine.startPreview();
-  await engine.loadVoiceDetection(modelPaths.voiceDetection);
+  const loading = engine.loadVoiceDetection(modelPaths.voiceDetection);
+  const queued = expect(engine.transcribe(pcm, noWords)).rejects.toMatchObject({
+    code: "engine_failed",
+  });
+  await Promise.all([loading, queued]);
   await engine.detectVoice(pcm.subarray(0, 1));
   await engine.resetVoice();
   expect(await engine.detectVoice(pcm.subarray(1))).toHaveLength(0);

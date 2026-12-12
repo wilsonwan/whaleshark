@@ -140,7 +140,9 @@ export class ChildEngine implements SpeechEngine {
   }
 
   async loadVoiceDetection(path: string): Promise<void> {
-    await this.describe();
+    if (this.#closing) await this.#closing;
+    if (this.#shut) throw new EngineClosed();
+    this.#live ??= this.#start();
     await this.#call({ op: "loadVoiceDetection", path }, () => loadCpuLimitMs);
   }
 
