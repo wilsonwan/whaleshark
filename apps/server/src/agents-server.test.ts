@@ -366,7 +366,11 @@ describe("the production server on a machine without Claude Code", () => {
         id: "opencode",
         name: "OpenCode",
         tools: false,
-        permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],
+        permissionModes: [
+          { mode: "ask", enforcedBy: "agent" },
+          { mode: "accept-edits", enforcedBy: "agent" },
+          { mode: "full-access", enforcedBy: "agent" },
+        ],
         capabilities: {
           models: false,
           compact: false,
