@@ -1,3 +1,4 @@
+import { serverClones } from "./server-clones";
 import type {
   Cursor,
   DirectoryChanged,
@@ -550,6 +551,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
   }
 
   function startOver() {
+    clones.disconnect(true);
     listing = undefined;
     const removedProjects = [...projects.keys()];
     const removedSessions = [...sessions.keys()];
@@ -583,6 +585,11 @@ export function createServerSource(server: DesktopServer): ServerSource {
   function applyState(next: ServerState) {
     if (closed) return;
     if (machine !== undefined && next.machine !== machine) startOver();
+    if (machine === next.machine && state.socket !== next.socket) {
+      clones.disconnect(true);
+      if (next.state === "connected" && next.connection === connection)
+        clones.connect(next.connection);
+    }
     machine = next.machine;
     state = next;
     if (next.state === "connected") {
@@ -593,8 +600,10 @@ export function createServerSource(server: DesktopServer): ServerSource {
         subscribe();
         followAll();
         void listAgents();
+        clones.connect(next.connection);
       }
     } else {
+      clones.disconnect();
       connection = undefined;
       live = false;
       subscription++;
@@ -858,6 +867,8 @@ export function createServerSource(server: DesktopServer): ServerSource {
   function judge(event: ServerEventMessage) {
     if (connection === undefined) return;
     if (event.kind === "event" && event.connection !== connection) return;
+    if (event.kind === "event" && event.name === "clones.changed")
+      return clones.changed(event.data.clones);
     if (
       event.kind === "event" &&
       (event.name === "agents.setupChanged" || event.name === "agents.setupOutput")
@@ -893,6 +904,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
     notifyConnection();
   }
 
+  const clones = serverClones(ask, () => live);
   const stopStates = server.onStateChange((next) => {
     stateSeen = true;
     applyState(next);
@@ -1107,6 +1119,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
     },
     close() {
       closed = true;
+      clones.close();
       stopStates();
       stopEvents();
       clearTimeout(retryTimer);
@@ -1115,6 +1128,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
       follows.clear();
     },
     getState: () => data,
+    ...clones.actions,
     subscribe: (listener) => {
       dataListeners.add(listener);
       return () => {

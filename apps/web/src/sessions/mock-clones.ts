@@ -1,0 +1,131 @@
+import { entryPath, maxEndedClones, maxRunningClones, type Clone } from "@whaleshark/protocol";
+import { checkClone, cloneStore, type CloneInput } from "./clones";
+import type { SessionSource } from "./data";
+import type { MockFolders } from "./mock-folders";
+import { failed, ok, type Outcome } from "./project-actions";
+
+type Running = Extract<Clone, { state: "running" }>;
+type Ended = Exclude<Clone, Running>;
+
+export function mockClones(folders: MockFolders) {
+  const running = new Map<string, Running>();
+  const ended: Ended[] = [];
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  const store = cloneStore(async (id) => {
+    const job = running.get(id);
+    if (job) finish({ ...job, state: "cancelled", endedAt: Date.now() });
+    return ok(undefined);
+  });
+  function publish() {
+    store.replace([...Array.from(running.values()).reverse(), ...ended]);
+  }
+  function finish(job: Ended) {
+    clearTimeout(timers.get(job.id));
+    timers.delete(job.id);
+    running.delete(job.id);
+    ended.unshift(job);
+    ended.length = Math.min(ended.length, maxEndedClones);
+    publish();
+  }
+  publish();
+
+  async function start(
+    values: CloneInput,
+    add: SessionSource["addProject"],
+  ): Promise<Outcome<string>> {
+    const checked = checkClone(values);
+    if (!checked.input)
+      return failed(
+        checked.urlError ?? checked.nameError ?? checked.parentError!,
+        checked.urlError ? "invalid_url" : "invalid_params",
+      );
+    const { url, name } = checked.input;
+    const parent = folders.checkProjectFolder(values.parent);
+    if (!parent.ok) return parent;
+    const path = entryPath(parent.value, name);
+    if (
+      [...running.values()].some((job) => entryPath(job.parent, job.name) === path) ||
+      folders.occupied(path)
+    )
+      return failed("This name is already in use. Choose another folder name.", "already_exists");
+    if (running.size >= maxRunningClones)
+      return failed("Two clones are already running. Wait for one to finish.", "too_many_clones");
+    const id = crypto.randomUUID();
+    const job: Running = {
+      id,
+      url,
+      name,
+      parent: parent.value,
+      state: "running",
+      phase: "connecting",
+      percent: null,
+      received: null,
+      startedAt: Date.now(),
+      endedAt: null,
+      project: null,
+      code: null,
+      message: null,
+    };
+    running.set(id, job);
+    publish();
+    const script = checked.suggested;
+    async function step() {
+      const current = running.get(id);
+      if (!current) return;
+      if (script === "restricted") {
+        finish({
+          ...current,
+          state: "failed",
+          endedAt: Date.now(),
+          code: "authentication_failed",
+          message: "Git could not authenticate. Check access on this machine.",
+        });
+        return;
+      }
+      const percent = (current.percent ?? 0) + 25;
+      const next: Running = {
+        ...current,
+        phase: percent === 100 ? "checking-out" : "receiving",
+        percent,
+        received: percent * 1024,
+      };
+      if (percent < 100) {
+        running.set(id, next);
+        publish();
+        if (script !== "wait") schedule();
+        return;
+      }
+      if (!folders.checkout(job.parent, name)) {
+        finish({
+          ...next,
+          state: "failed",
+          endedAt: Date.now(),
+          code: "already_exists",
+          message: "The destination is now in use.",
+        });
+        return;
+      }
+      const added = script === "failed-add" ? null : await add(path);
+      const endedAt = Date.now();
+      if (added?.ok) finish({ ...next, state: "done", project: added.value.id, endedAt });
+      else
+        finish({
+          ...next,
+          state: "failed",
+          endedAt,
+          code: "failed",
+          message:
+            "The project could not be added. The complete clone remains in the requested folder.",
+        });
+    }
+    function schedule() {
+      timers.set(
+        id,
+        setTimeout(() => void step(), 750),
+      );
+    }
+    schedule();
+    return ok(id);
+  }
+  return { ...store.actions, start, retryClones() {} };
+}

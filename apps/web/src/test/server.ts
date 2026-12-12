@@ -65,7 +65,10 @@ interface PendingRequest {
 }
 
 /** A `server` part as the web app sees it once read: the test drives states, events and replies. */
-export function fakeServer(initial: ServerState = { state: "connecting", ...onLocal }) {
+export function fakeServer(
+  initial: ServerState = { state: "connecting", ...onLocal },
+  controlClones = false,
+) {
   let state = initial;
   const stateListeners = new Set<(state: ServerState) => void>();
   const eventListeners = new Set<(event: ServerEventMessage) => void>();
@@ -77,6 +80,10 @@ export function fakeServer(initial: ServerState = { state: "connecting", ...onLo
     getState: async () => state,
     request: <M extends MethodName>(method: M, params: Params<M>, options?: RequestOptions) =>
       new Promise<RequestOutcome<M>>((resolve) => {
+        if (!controlClones && method === "clones.subscribe" && state.state === "connected") {
+          resolve(result({ clones: [] }, state.connection));
+          return;
+        }
         requests.push({
           method,
           params,
