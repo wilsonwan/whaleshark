@@ -1,6 +1,13 @@
 import { ClaudeCodeUsage } from "./claude-code-usage.ts";
 import type { AdapterEvent, ReportedTurnEnd, UsageSoFar } from "./adapter.ts";
-import type { DiffLine, Hunk, ItemContent, Tool, ToolStatus } from "@whaleshark/protocol";
+import {
+  maxCompactionErrorLength,
+  type DiffLine,
+  type Hunk,
+  type ItemContent,
+  type Tool,
+  type ToolStatus,
+} from "@whaleshark/protocol";
 import { cutString, fitContent } from "./item-size.ts";
 
 export const claudeCodeAuthor = "Claude Code";
@@ -15,8 +22,18 @@ export interface MappingSink {
    * returns a text for people when the mode is not the one the session runs in: the mapping then
    * fails the turn with it and discards the rest of the turn.
    */
-  init(version: string, permissionMode: unknown): string | undefined;
+  init(version: string, permissionMode: unknown, details: InitDetails): string | undefined;
   startupFailed(reason: string, text: string): void;
+  consumed(uuids: readonly unknown[]): void;
+  commands(list: readonly unknown[]): void;
+  /** Called before the compaction's trigger is read, so that `compactionAsked` can still be called. */
+  compactionStarting(): void;
+  compactionEnded(): void;
+}
+
+export interface InitDetails {
+  capabilities: unknown;
+  terminalCommands: unknown;
 }
 
 type Fields = Readonly<Record<string, unknown>>;
@@ -46,6 +63,8 @@ const maxRefusedCalls = 1024;
 export const maxOpenMessages = 64;
 const maxSummaryLength = 200;
 const syntheticModel = "<synthetic>";
+export const compactionFailedText = "Compaction failed";
+export const compactCommand = "/compact";
 const unknownError = "Claude Code reported an error";
 const summaryFields = [
   "description",
@@ -85,6 +104,10 @@ export class ClaudeCodeMapping {
   #interrupted = false;
   #discarding = false;
   #refused = new Set<string>();
+  #compactionAsked = false;
+  #compaction: { key: string; trigger: CompactionTrigger } | undefined;
+  #compactions = 0;
+  #localOutputs = 0;
 
   constructor(sink: MappingSink) {
     this.#sink = sink;
@@ -105,6 +128,14 @@ export class ClaudeCodeMapping {
     this.#interrupted = true;
   }
 
+  turnEndedWithoutResult(): void {
+    this.#reset();
+  }
+
+  compactionAsked(): void {
+    this.#compactionAsked = true;
+  }
+
   /**
    * A person refused the tool call with this id. When Claude Code then reports the call as an
    * error, the call is `declined`, not `failed`.
@@ -123,6 +154,7 @@ export class ClaudeCodeMapping {
     if (this.#discarding) return this.#discard(message);
     if (message.parent_tool_use_id !== undefined && message.parent_tool_use_id !== null) return;
     const type = message.type;
+    if (type === "stream_event" || type === "assistant" || type === "result") this.#echoed(message);
     if (type === "stream_event") return this.#streamEvent(message);
     if (type === "assistant") return this.#assistant(message);
     if (type === "user") return this.#user(message);
@@ -146,6 +178,19 @@ export class ClaudeCodeMapping {
     this.#tools.clear();
     this.#refused.clear();
     this.#interrupted = false;
+    this.#compactionAsked = false;
+    this.#compaction = undefined;
+  }
+
+  /**
+   * Claude Code stamps a turn's UUIDs on its `init`, on the `status` before each model request, on
+   * its result, and on the first assistant message and the first stream event only. The Agent SDK
+   * declares the list on the last three alone.
+   */
+  #echoed(message: Fields): void {
+    const { user_message_uuids: list, user_message_uuid: single } = message;
+    if (Array.isArray(list)) this.#sink.consumed(list as unknown[]);
+    else if (typeof single === "string") this.#sink.consumed([single]);
   }
 
   #state(id: string): MessageState {
@@ -385,14 +430,97 @@ export class ClaudeCodeMapping {
       if (typeof message.claude_code_version !== "string") {
         return this.#sink.drop("an init message that does not match its schema");
       }
-      const failure = this.#sink.init(message.claude_code_version, message.permissionMode);
-      if (failure === undefined) return;
-      this.#sink.report({ type: "turn-ended", outcome: "failed", error: failure });
+      const failure = this.#sink.init(message.claude_code_version, message.permissionMode, {
+        capabilities: message.capabilities,
+        terminalCommands: message.terminal_slash_commands,
+      });
+      if (failure === undefined) return this.#echoed(message);
       this.#reset();
       this.#discarding = true;
+      this.#sink.report({ type: "turn-ended", outcome: "failed", error: failure });
       return;
     }
-    if (message.subtype === "permission_denied") return this.#permissionDenied(message);
+    switch (message.subtype) {
+      case "permission_denied":
+        return this.#permissionDenied(message);
+      case "status":
+        return this.#status(message);
+      case "compact_boundary":
+        return this.#compactBoundary(message);
+      case "local_command_output":
+        return this.#localOutput(message);
+      case "commands_changed":
+        if (!Array.isArray(message.commands)) {
+          return this.#sink.drop("a list of commands that does not match its schema");
+        }
+        return this.#sink.commands(message.commands as unknown[]);
+    }
+  }
+
+  #status(message: Fields): void {
+    this.#echoed(message);
+    if (message.compact_result === "failed") {
+      const error =
+        typeof message.compact_error === "string" && /\S/u.test(message.compact_error)
+          ? cutString(message.compact_error, maxCompactionErrorLength)
+          : compactionFailedText;
+      return this.#endCompaction("failed", { error }, this.#openTrigger());
+    }
+    if (message.status !== "compacting" || this.#compaction !== undefined) return;
+    this.#sink.compactionStarting();
+    const trigger = this.#openTrigger();
+    const key = this.#compactionKey();
+    this.#compaction = { key, trigger };
+    this.#sink.report({ type: "item-added", key, content: compactionContent(trigger, "running") });
+  }
+
+  #compactBoundary(message: Fields): void {
+    const metadata = isObject(message.compact_metadata) ? message.compact_metadata : {};
+    const trigger =
+      metadata.trigger === "manual" || metadata.trigger === "auto"
+        ? metadata.trigger
+        : this.#openTrigger();
+    this.#endCompaction(
+      "done",
+      {
+        tokensBefore: count(metadata.pre_tokens) ?? null,
+        tokensAfter: count(metadata.post_tokens) ?? null,
+      },
+      trigger,
+    );
+  }
+
+  #openTrigger(): CompactionTrigger {
+    if (this.#compaction !== undefined) return this.#compaction.trigger;
+    const trigger = this.#compactionAsked ? "manual" : "auto";
+    this.#compactionAsked = false;
+    return trigger;
+  }
+
+  #compactionKey(): string {
+    return `compaction/${this.#compactions++}`;
+  }
+
+  #endCompaction(status: "done" | "failed", fields: Fields, trigger: CompactionTrigger): void {
+    const open = this.#compaction;
+    this.#compaction = undefined;
+    this.#sink.report({
+      type: open === undefined ? "item-added" : "item-changed",
+      key: open?.key ?? this.#compactionKey(),
+      content: { ...compactionContent(trigger, status), ...fields },
+    });
+    this.#sink.compactionEnded();
+  }
+
+  #localOutput(message: Fields): void {
+    if (typeof message.content !== "string") {
+      return this.#sink.drop("a local command's output that does not match its schema");
+    }
+    this.#sink.report({
+      type: "item-added",
+      key: `local-output/${this.#localOutputs++}`,
+      content: textContent("text", null, message.content, false),
+    });
   }
 
   #permissionDenied(message: Fields): void {
@@ -422,8 +550,8 @@ export class ClaudeCodeMapping {
     if (end.outcome === "failed" && typeof reason === "string") {
       this.#sink.startupFailed(reason, end.error);
     }
-    this.#sink.report({ type: "turn-ended", ...end });
     this.#reset();
+    this.#sink.report({ type: "turn-ended", ...end });
   }
 
   #turnEnd(message: Fields): ReportedTurnEnd {
@@ -490,6 +618,16 @@ function textContent(group: Group, model: string | null, text: string, streaming
   return group === "text"
     ? { kind: "agent", author: claudeCodeAuthor, model, text, streaming }
     : { kind: "thinking", text, streaming };
+}
+
+type CompactionTrigger = "manual" | "auto";
+
+function compactionContent(trigger: CompactionTrigger, status: "running" | "done" | "failed") {
+  return { kind: "compaction", trigger, status, tokensBefore: null, tokensAfter: null };
+}
+
+export function isCompactCommand(text: string): boolean {
+  return /^\/compact(?:\s|$)/u.test(text);
 }
 
 function toolContent(tool: Tool, status: ToolStatus): ItemContent {

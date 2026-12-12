@@ -1,9 +1,14 @@
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
-import { itemContentSchema } from "@whaleshark/protocol";
+import { itemContentSchema, maxCompactionErrorLength } from "@whaleshark/protocol";
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
-import { ClaudeCodeMapping } from "./claude-code-mapping.ts";
+import {
+  ClaudeCodeMapping,
+  compactionFailedText,
+  isCompactCommand,
+  type InitDetails,
+} from "./claude-code-mapping.ts";
 import { cutString, maxOtherStringLength } from "./item-size.ts";
 
 interface Run {
@@ -13,9 +18,20 @@ interface Run {
   versions: string[];
   modes: unknown[];
   startups: [string, string][];
+  details: InitDetails[];
+  consumed: unknown[][];
+  commandLists: unknown[][];
+  compactionsEnded: number;
   violations: string[];
   feed(...messages: unknown[]): void;
 }
+
+const quiet = {
+  consumed: () => {},
+  commands: () => {},
+  compactionStarting: () => {},
+  compactionEnded: () => {},
+};
 
 const runs: Run[] = [];
 
@@ -30,6 +46,9 @@ function start(failInit?: string): Run {
   const versions: string[] = [];
   const modes: unknown[] = [];
   const startups: [string, string][] = [];
+  const details: InitDetails[] = [];
+  const consumed: unknown[][] = [];
+  const commandLists: unknown[][] = [];
   const violations: string[] = [];
   const added = new Set<string>();
   const finished = new Set<string>();
@@ -63,12 +82,17 @@ function start(failInit?: string): Run {
       }
     },
     drop: (reason) => drops.push(reason),
-    init: (version, mode) => {
+    init: (version, mode, given) => {
       versions.push(version);
       modes.push(mode);
+      details.push(given);
       return failInit;
     },
     startupFailed: (reason, text) => startups.push([reason, text]),
+    consumed: (uuids) => consumed.push([...uuids]),
+    commands: (list) => commandLists.push([...list]),
+    compactionStarting: () => {},
+    compactionEnded: () => run.compactionsEnded++,
   });
   const run: Run = {
     mapping,
@@ -77,6 +101,10 @@ function start(failInit?: string): Run {
     versions,
     modes,
     startups,
+    details,
+    consumed,
+    commandLists,
+    compactionsEnded: 0,
     violations,
     feed: (...messages) => {
       for (const message of messages) mapping.message(message);
@@ -1124,6 +1152,7 @@ describe("the mode Claude Code reports", () => {
       drop: () => {},
       init: () => undefined,
       startupFailed: (reason, message) => order.push(`startup:${reason}:${message}`),
+      ...quiet,
     });
     mapping.message({
       type: "result",
@@ -1180,7 +1209,6 @@ describe("system messages and unmapped kinds", () => {
   test.each([
     "status",
     "api_retry",
-    "compact_boundary",
     "hook_started",
     "task_started",
     "notification",
@@ -1390,6 +1418,7 @@ describe("what the mapping remembers", () => {
       drop: () => {},
       init: () => undefined,
       startupFailed: () => {},
+      ...quiet,
     });
     const before = heapUsed();
     for (let call = 0; call < 100; call++) {
@@ -1413,6 +1442,7 @@ describe("what the mapping remembers", () => {
       drop: () => {},
       init: () => undefined,
       startupFailed: () => {},
+      ...quiet,
     };
     const warm = new ClaudeCodeMapping(sink);
     for (let start = 0; start < 50_000; start++) warm.message(messageStart(`warm_${start}`));
@@ -1459,6 +1489,269 @@ describe("what the mapping remembers", () => {
   });
 });
 
+const system = (subtype: string, fields: Record<string, unknown> = {}) => ({
+  type: "system",
+  subtype,
+  ...fields,
+});
+const compacting = system("status", { status: "compacting" });
+const boundary = (trigger: unknown, pre: unknown, post?: unknown) =>
+  system("compact_boundary", {
+    compact_metadata: {
+      trigger,
+      pre_tokens: pre,
+      ...(post === undefined ? {} : { post_tokens: post }),
+    },
+  });
+const compaction = (trigger: string, status: string, fields: Record<string, unknown> = {}) => ({
+  kind: "compaction",
+  trigger,
+  status,
+  tokensBefore: null,
+  tokensAfter: null,
+  ...fields,
+});
+
+describe("compaction", () => {
+  test("a compacting status adds a running auto compaction, and its boundary makes it done with its trigger and tokens", () => {
+    const run = start();
+    run.feed(compacting, boundary("auto", 120_000, 9000));
+    expect(run.events).toEqual([
+      { type: "item-added", key: "compaction/0", content: compaction("auto", "running") },
+      {
+        type: "item-changed",
+        key: "compaction/0",
+        content: compaction("auto", "done", { tokensBefore: 120_000, tokensAfter: 9000 }),
+      },
+    ]);
+    expect(run.compactionsEnded).toBe(1);
+    expect(run.drops).toEqual([]);
+  });
+
+  test("asked for by the session it is manual, and the boundary's own trigger wins", () => {
+    const run = start();
+    run.mapping.compactionAsked();
+    run.feed(compacting, boundary("manual", 50, 10));
+    expect(run.events[0]).toEqual({
+      type: "item-added",
+      key: "compaction/0",
+      content: compaction("manual", "running"),
+    });
+    expect(run.events[1]).toMatchObject({ content: { trigger: "manual", status: "done" } });
+  });
+
+  test("a boundary with no status before it adds the item already done, with no tokens after when it gives none", () => {
+    const run = start();
+    run.feed(boundary("auto", 70_000));
+    expect(run.events).toEqual([
+      {
+        type: "item-added",
+        key: "compaction/0",
+        content: compaction("auto", "done", { tokensBefore: 70_000, tokensAfter: null }),
+      },
+    ]);
+    expect(run.compactionsEnded).toBe(1);
+  });
+
+  test("a boundary whose metadata cannot be read keeps the trigger asked for, and gives no tokens", () => {
+    const run = start();
+    run.mapping.compactionAsked();
+    run.feed(
+      compacting,
+      system("compact_boundary", { compact_metadata: { trigger: "later", pre_tokens: -1 } }),
+    );
+    expect(run.events[1]).toMatchObject({
+      type: "item-changed",
+      content: compaction("manual", "done"),
+    });
+  });
+
+  test("a failed compaction result makes the item failed with Claude Code's error, cut to the protocol's length", () => {
+    const run = start();
+    const error = "e".repeat(maxCompactionErrorLength + 10);
+    run.feed(
+      compacting,
+      system("status", { status: null, compact_result: "failed", compact_error: error }),
+    );
+    expect(run.events[1]).toEqual({
+      type: "item-changed",
+      key: "compaction/0",
+      content: compaction("auto", "failed", { error: cutString(error, maxCompactionErrorLength) }),
+    });
+    expect(run.compactionsEnded).toBe(1);
+  });
+
+  test("a failed compaction with no error says so, and one with no status before it is added failed", () => {
+    const run = start();
+    run.feed(system("status", { status: null, compact_result: "failed" }));
+    expect(run.events).toEqual([
+      {
+        type: "item-added",
+        key: "compaction/0",
+        content: compaction("auto", "failed", { error: compactionFailedText }),
+      },
+    ]);
+  });
+
+  test("each compaction has its own key, a second compacting status adds nothing, and a success status changes nothing", () => {
+    const run = start();
+    run.feed(
+      compacting,
+      compacting,
+      boundary("auto", 2, 1),
+      system("status", { status: null, compact_result: "success" }),
+      compacting,
+      boundary("auto", 2, 1),
+    );
+    expect(run.events.map((event) => [event.type, "key" in event ? event.key : ""])).toEqual([
+      ["item-added", "compaction/0"],
+      ["item-changed", "compaction/0"],
+      ["item-added", "compaction/1"],
+      ["item-changed", "compaction/1"],
+    ]);
+  });
+
+  test("the session's ask lasts until the turn's end: the next turn's compaction is auto", () => {
+    const run = start();
+    run.mapping.compactionAsked();
+    run.feed(success, compacting);
+    expect(run.events.at(-1)).toMatchObject({ content: { trigger: "auto" } });
+  });
+
+  test.each(["/compact", "/compact keep the plan"])("%j is the command that compacts", (text) => {
+    expect(isCompactCommand(text)).toBe(true);
+  });
+
+  test.each(["/compactly", "compact", " /compact", "/compacting now"])(
+    "%j is not the command that compacts",
+    (text) => {
+      expect(isCompactCommand(text)).toBe(false);
+    },
+  );
+});
+
+describe("commands and local output", () => {
+  test("a changed list of commands goes to the sink as it is, and one that is not a list is dropped", () => {
+    const run = start();
+    const commands = [{ name: "deploy", description: "", argumentHint: "<target>" }];
+    run.feed(system("commands_changed", { commands }), system("commands_changed", { commands: 3 }));
+    expect(run.commandLists).toEqual([commands]);
+    expect(run.drops).toEqual(["a list of commands that does not match its schema"]);
+    expect(run.events).toEqual([]);
+  });
+
+  test("a local command's output is a final agent message of Claude Code with no model, each with its own key", () => {
+    const run = start();
+    run.feed(
+      system("local_command_output", { content: "Total cost: $0.00" }),
+      system("local_command_output", { content: "Done" }),
+      system("local_command_output", { content: 5 }),
+    );
+    expect(run.events).toEqual([
+      {
+        type: "item-added",
+        key: "local-output/0",
+        content: agentContent("Total cost: $0.00", false, null),
+      },
+      { type: "item-added", key: "local-output/1", content: agentContent("Done", false, null) },
+    ]);
+    expect(run.drops).toEqual(["a local command's output that does not match its schema"]);
+  });
+
+  test("init hands the sink its capabilities and the commands bound to a terminal", () => {
+    const run = start();
+    run.feed({
+      type: "system",
+      subtype: "init",
+      claude_code_version: "2.1.345",
+      permissionMode: "default",
+      capabilities: ["interrupt_cancel_queued_v1"],
+      terminal_slash_commands: ["statusline"],
+    });
+    expect(run.details).toEqual([
+      { capabilities: ["interrupt_cancel_queued_v1"], terminalCommands: ["statusline"] },
+    ]);
+  });
+});
+
+describe("consumed messages", () => {
+  const echoed = (uuids: unknown, single?: string) => ({
+    ...(uuids === undefined ? {} : { user_message_uuids: uuids }),
+    ...(single === undefined ? {} : { user_message_uuid: single }),
+  });
+
+  test("an assistant message, a stream event and a result each hand the sink their list, before the turn's end", () => {
+    const order: string[] = [];
+    const mapping = new ClaudeCodeMapping({
+      report: (event) => order.push(event.type),
+      drop: () => {},
+      init: () => undefined,
+      startupFailed: () => {},
+      consumed: (uuids) => order.push(`consumed:${uuids.join(",")}`),
+      commands: () => {},
+      compactionStarting: () => {},
+      compactionEnded: () => {},
+    });
+    mapping.message({ ...messageStart("m1"), ...echoed(["a"], "a") });
+    mapping.message({ ...assistant("m1", [textBlock("hi")]), ...echoed(["a", "b"], "b") });
+    mapping.message({ ...success, ...echoed(["a", "b", "c"], "c") });
+    expect(order).toEqual([
+      "consumed:a",
+      "consumed:a,b",
+      "item-added",
+      "consumed:a,b,c",
+      "turn-ended",
+    ]);
+  });
+
+  test("the status before a model request hands its list before the request's items", () => {
+    const run = start();
+    run.feed({ type: "system", subtype: "status", status: "requesting", ...echoed(["a", "b"]) });
+    expect(run.consumed).toEqual([["a", "b"]]);
+  });
+
+  test("an init hands its list once the session accepted it, and a refused one hands nothing", () => {
+    const order: string[] = [];
+    let refusal: string | undefined;
+    const mapping = new ClaudeCodeMapping({
+      ...quiet,
+      report: (event) => order.push(event.type),
+      drop: () => {},
+      init: () => {
+        order.push("init");
+        return refusal;
+      },
+      startupFailed: () => {},
+      consumed: (uuids) => order.push(`consumed:${uuids.join(",")}`),
+    });
+    const initMessage = { type: "system", subtype: "init", claude_code_version: "2.1.345" };
+    mapping.message({ ...initMessage, ...echoed(["a"]) });
+    refusal = "The mode was refused";
+    mapping.message({ ...initMessage, ...echoed(["b"]) });
+    expect(order).toEqual(["init", "consumed:a", "init", "turn-ended"]);
+  });
+
+  test("without a list, the single UUID is the list, and a message with neither hands nothing", () => {
+    const run = start();
+    run.feed(
+      { ...success, ...echoed(undefined, "only") },
+      { ...success },
+      { ...success, ...echoed("x") },
+    );
+    expect(run.consumed).toEqual([["only"]]);
+  });
+
+  test("a subagent's messages and the user's own messages hand nothing", () => {
+    const run = start();
+    run.feed(
+      { ...assistant("m1", [textBlock("hi")], "claude-test", "toolu_1"), ...echoed(["a"], "a") },
+      { ...stream({ type: "message_start", message: { id: "m2" } }, "toolu_1"), ...echoed(["b"]) },
+      { ...user([toolResult("t", "x")]), ...echoed(["c"]) },
+    );
+    expect(run.consumed).toEqual([]);
+  });
+});
+
 test("bad usage cannot prevent settlement or replace the last valid totals", () => {
   const run = start();
   const model = {
@@ -1496,6 +1789,7 @@ test("a cost without a model is recorded up to the adapter limit", () => {
 test("a resumed model uses the id as stored even when the SDK sends a longer one", () => {
   const events: AdapterEvent[] = [];
   const mapping = new ClaudeCodeMapping({
+    ...quiet,
     usageSoFar: {
       cost: 1n,
       models: new Map([

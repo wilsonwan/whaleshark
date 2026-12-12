@@ -21,6 +21,12 @@ import {
   type SessionState,
   type TimelineItem,
 } from "../packages/protocol/src/index.ts";
+import {
+  claudeProjectsFolder,
+  conversationProjectFiles,
+  countSessionFiles,
+  runConversationChecks,
+} from "./claude-code-conversation-check.ts";
 import { listenTimeoutMs, type SignalSource } from "./smoke-server.ts";
 
 export const claudeCodeAgent = "claudecode";
@@ -198,11 +204,18 @@ export function tallyDropped(messages: readonly LoggedMessage[]): DroppedTally {
     let held = mappings.get(session);
     if (!held) {
       const reports = { count: 0 };
+      const handled = () => {
+        reports.count++;
+      };
       const mapping = new ClaudeCodeMapping({
-        report: () => reports.count++,
+        report: handled,
         drop: (reason) => bump(tally.unreadable, reason),
         init: () => undefined,
         startupFailed: () => {},
+        consumed: handled,
+        commands: handled,
+        compactionStarting: () => {},
+        compactionEnded: handled,
       });
       held = { mapping, reports };
       mappings.set(session, held);
@@ -377,7 +390,10 @@ export interface CheckResult {
   reason: string;
 }
 
-function describeFailure(items: readonly TimelineItem[], state: SessionState | undefined): string {
+export function describeFailure(
+  items: readonly TimelineItem[],
+  state: SessionState | undefined,
+): string {
   const failure = items.find((item) => item.kind === "turn-end" && item.outcome === "failed");
   const base = `the state was ${state ?? "unknown"}`;
   return failure?.kind === "turn-end" && failure.error !== undefined
@@ -385,10 +401,18 @@ function describeFailure(items: readonly TimelineItem[], state: SessionState | u
     : base;
 }
 
-function result(name: string, problems: readonly string[], success: string): CheckResult {
+export function result(name: string, problems: readonly string[], success: string): CheckResult {
   return problems.length === 0
     ? { name, passed: true, reason: success }
     : { name, passed: false, reason: problems.join("; ") };
+}
+
+export function failedCheck(name: string, error: unknown): CheckResult {
+  return {
+    name,
+    passed: false,
+    reason: error instanceof Error ? oneLine(error.message) : "an unknown error",
+  };
 }
 
 function agentTextLength(items: readonly TimelineItem[]): number {
@@ -897,37 +921,50 @@ export function turnTools(
     const held = view.session;
     return held !== undefined && held.seq > seq && settledStates.includes(held.data.state);
   };
-  const begin = async (name: string, prompt: string) => {
+  const begun = async (name: string, send: () => Promise<unknown>) => {
     if (view.aborted) throw new Error("stopped");
     announce?.(name);
     const since = view.highestSeq;
     const seq = view.session?.seq ?? 0;
-    await client.call("sessions.send", { session: sessionId, text: prompt });
+    await send();
     return { since, seq };
   };
+  const begin = (name: string, prompt: string, attachments?: readonly string[]) =>
+    begun(name, () =>
+      client.call("sessions.send", {
+        session: sessionId,
+        text: prompt,
+        ...(attachments === undefined ? {} : { attachments: [...attachments] }),
+      }),
+    );
   const recover = async (seq: number) => {
     await client.call("sessions.stop", { session: sessionId }).catch(() => {});
     await view.waitFor("the turn to settle", timing.stopMs, settledAfter(seq)).catch(() => {});
   };
-  const failed = (name: string, error: unknown): CheckResult => ({
-    name,
-    passed: false,
-    reason: error instanceof Error ? oneLine(error.message) : "an unknown error",
-  });
-  const plain = async (
+  const observed = async (
     name: string,
     prompt: string,
-    evaluate: (items: TimelineItem[], state: SessionState | undefined) => CheckResult,
-  ): Promise<CheckResult> => {
-    const { since, seq } = await begin(name, prompt);
+    attachments?: readonly string[],
+  ): Promise<
+    { items: TimelineItem[]; state: SessionState | undefined } | { failure: CheckResult }
+  > => {
+    const { since, seq } = await begin(name, prompt, attachments);
     try {
       await view.waitFor("the turn to end", timing.turnMs, settledAfter(seq));
     } catch (error) {
       if (view.aborted) throw error;
       await recover(seq);
-      return failed(name, error);
+      return { failure: failedCheck(name, error) };
     }
-    return evaluate(view.itemsAfter(since), view.state);
+    return { items: view.itemsAfter(since), state: view.state };
+  };
+  const plain = async (
+    name: string,
+    prompt: string,
+    evaluate: (items: TimelineItem[], state: SessionState | undefined) => CheckResult,
+  ): Promise<CheckResult> => {
+    const turn = await observed(name, prompt);
+    return "failure" in turn ? turn.failure : evaluate(turn.items, turn.state);
   };
   const driven = async (
     name: string,
@@ -965,11 +1002,16 @@ export function turnTools(
     } catch (error) {
       if (view.aborted) throw error;
       await recover(seq);
-      return { failure: failed(name, error) };
+      return { failure: failedCheck(name, error) };
     }
     return { items: view.itemsAfter(since), state: view.state };
   };
-  return { settledAfter, begin, recover, failed, plain, driven };
+  return { settledAfter, begun, begin, recover, failed: failedCheck, observed, plain, driven };
+}
+
+export interface ModelChoice {
+  model?: string;
+  thinkingLevel?: string;
 }
 
 export async function openSession(
@@ -979,11 +1021,14 @@ export async function openSession(
   mode: PermissionMode,
   timing: Timing,
   agent: string = claudeCodeAgent,
+  choice: ModelChoice = {},
 ): Promise<string> {
   const { session } = await client.call("sessions.start", {
     project,
     agent,
     mode,
+    ...(choice.model === undefined ? {} : { model: choice.model }),
+    ...(choice.thinkingLevel === undefined ? {} : { thinkingLevel: choice.thinkingLevel }),
   });
   view.watch(session.id);
   const timeline = await client.call("timeline.subscribe", { session: session.id });
@@ -1208,6 +1253,7 @@ export interface Report {
   settingSources: ReadonlyMap<string, number>;
   controlRequests: ReadonlyMap<string, number>;
   notes: readonly string[];
+  conversation?: readonly string[];
 }
 
 export function countLines(title: string, counts: ReadonlyMap<string, number>): string[] {
@@ -1236,9 +1282,12 @@ export function formatReport(report: Report): string[] {
     ...(report.notes.length === 0
       ? []
       : ["What the trust step showed:", ...report.notes.map((note) => `  ${note}`)]),
+    ...(report.conversation === undefined || report.conversation.length === 0
+      ? []
+      : ["What the conversation steps showed:", ...report.conversation.map((note) => `  ${note}`)]),
     `Raw log: ${reading.messages.length} messages, ${reading.stderrLines} stderr lines, ` +
       `${reading.cutEntries} cut entries, ${reading.otherEntries} other entries`,
-  ];
+  ].map((line) => line.replace(/\p{Cc}/gu, " "));
 }
 
 /** The version in an SDK package's `package.json` text. */
@@ -1295,6 +1344,7 @@ export interface CheckOptions {
   /** The folder the temporary root is made in. The system's when missing. */
   root?: string;
   timing?: Timing;
+  adapter?: { steerPriority: string; interruptOptions: unknown };
 }
 
 export const stopSignals = ["SIGINT", "SIGTERM"] as const;
@@ -1435,8 +1485,20 @@ export async function runClaudeCodeCheck(options: CheckOptions = {}): Promise<nu
           readOptional(join(dataDir, logsFolderName, name)),
         ),
       ).then((texts) => texts.filter((text) => text !== undefined));
+    const conversationProject = join(tempRoot, "conversation-project");
+    await mkdir(conversationProject);
+    for (const [name, text] of Object.entries(conversationProjectFiles())) {
+      await writeFile(join(conversationProject, name), text);
+    }
     const settingSources = new Map<string, number>();
     const notes: string[] = [];
+    const conversation: string[] = [];
+    if (options.adapter) {
+      conversation.push(
+        `the steer priority the adapter used: ${options.adapter.steerPriority}`,
+        `the interrupt option the adapter used: ${JSON.stringify(options.adapter.interruptOptions)}`,
+      );
+    }
 
     const first = await startListening(dataDir);
     if (interrupted) return interruptedCode();
@@ -1470,6 +1532,15 @@ export async function runClaudeCodeCheck(options: CheckOptions = {}): Promise<nu
         );
         results.push(...trust.results);
         notes.push(...trust.notes);
+        const conversationRun = await runConversationChecks(
+          connection.client,
+          view,
+          { project: conversationProject },
+          { sessionFiles: () => countSessionFiles(claudeProjectsFolder(env)) },
+          { timing: options.timing, announce },
+        );
+        results.push(...conversationRun.results);
+        conversation.push(...conversationRun.notes);
       }
     } catch (error) {
       if (interrupted) return interruptedCode();
@@ -1535,6 +1606,7 @@ export async function runClaudeCodeCheck(options: CheckOptions = {}): Promise<nu
       settingSources,
       controlRequests: controlRequestTypes(reading.messages),
       notes,
+      conversation,
     })) {
       out(line);
     }
@@ -1562,9 +1634,11 @@ export async function connectToServer(
       if (!socket.destroyed) socket.write(bytes);
     },
     close: () => socket.destroy(),
+    unsentBytes: () => socket.writableLength,
     onEvent: (event) => view.handle(event),
   });
   socket.on("data", (chunk: Buffer) => client.receive(chunk));
+  socket.on("drain", () => client.drained());
   socket.on("error", () => {});
   socket.on("close", () => client.streamClosed());
   client.open();

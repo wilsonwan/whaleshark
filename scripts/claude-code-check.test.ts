@@ -750,6 +750,21 @@ describe("formatReport", () => {
     expect(text).toContain("Raw log: 1 messages, 1 stderr lines, 0 cut entries, 0 other entries");
   });
 
+  test("keeps each line one line: control characters in a reason or a note become spaces", () => {
+    const lines = formatReport({
+      claudeCodeVersion: "2.1.345",
+      sdkVersion: "0.3.339",
+      results: [{ name: "a check", passed: true, reason: "one\ntwo" }],
+      order: "",
+      reading,
+      tally: tallyDropped([]),
+      ...noObservations,
+      conversation: ["model x: X\u001b[2J"],
+    });
+    expect(lines).toContain("  pass  a check: one two");
+    expect(lines).toContain("  model x: X [2J");
+  });
+
   test("says what is missing", () => {
     const text = formatReport({
       claudeCodeVersion: undefined,
