@@ -52,6 +52,10 @@ export function listAgents(source: SessionSource, fresh = false) {
   });
 }
 
+export function currentAgentList(source: SessionSource): AgentList {
+  return storeOf(source).list;
+}
+
 export function useAgentList(source: SessionSource): { list: AgentList; reload: () => void } {
   const store = storeOf(source);
   const subscribe = useCallback(

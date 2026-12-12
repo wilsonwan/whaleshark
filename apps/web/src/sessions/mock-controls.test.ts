@@ -650,7 +650,7 @@ describe("the sample set", () => {
   const sample = sampleSet(T0);
   const ready = sampleAgents.find((agent) => agent.id === "sample-ready")!;
 
-  test("the ready agent has all seven capabilities, and every other sample agent has none", () => {
+  test("the ready agent offers all capabilities and the other samples offer at most limits", () => {
     expect(ready.capabilities).toEqual({
       steer: true,
       models: true,
@@ -659,9 +659,15 @@ describe("the sample set", () => {
       commands: true,
       images: true,
       files: true,
+      limits: true,
+      limitStop: true,
+      spendReset: true,
     });
     for (const agent of sampleAgents.filter((candidate) => candidate.id !== ready.id)) {
-      expect(agent.capabilities).toEqual(noCapabilities);
+      expect(agent.capabilities).toEqual({
+        ...noCapabilities,
+        limits: ["sample-careful", "sample-missing", "sample-signed-out"].includes(agent.id),
+      });
     }
   });
 

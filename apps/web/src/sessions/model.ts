@@ -1,4 +1,9 @@
-import type { PullRequestSummary, SessionHold, WorktreeState } from "@whaleshark/protocol";
+import type {
+  SessionEntity,
+  PullRequestSummary,
+  SessionHold,
+  WorktreeState,
+} from "@whaleshark/protocol";
 import type { ProjectTrust } from "../permissions/modes";
 import type { RequestSummary } from "../requests/model";
 
@@ -51,6 +56,7 @@ interface SessionFields {
   unread: boolean;
   pinnedAt: number | null;
   snoozedUntil: number | null;
+  limitWait?: NonNullable<SessionEntity["data"]["limitWait"]>;
   archivedAt: number | null;
   /** When the user last sent it a message, or when it was created. */
   lastActivity: number;

@@ -178,6 +178,14 @@ export function routed(
             })
           : reply;
       }),
+    usageLimits: (machine, params) => call(machine, (s) => s.usageLimits(params)),
+    spendReset: (machine, params) =>
+      call(machine, async (source) => {
+        const shown = directory.getState()?.machines.find((row) => row.id === machine);
+        if (shown?.connection !== source.getConnection())
+          return failed(appFailures.connection_lost);
+        return source.spendReset(params);
+      }),
     listAgents: (machine, fresh) => call(machine, (s) => s.listAgents(fresh)),
     listModels: (machine, agent) => call(machine, (s) => s.listModels(agent)),
     upload: (machine, ...args) => call(machine, (s) => s.upload(...args)),
@@ -236,6 +244,8 @@ export function bind(source: Explicit, machine: string): SessionSource {
     ...source,
     cleanupPlan: (signal) => source.cleanupPlan(machine, signal),
     cleanUp: (selection) => source.cleanUp(machine, selection),
+    usageLimits: (params) => source.usageLimits(machine, params),
+    spendReset: (params) => source.spendReset(machine, params),
     listAgents: (fresh) => source.listAgents(machine, fresh),
     listModels: (agent) => source.listModels(machine, agent),
     upload: (...args) => source.upload(machine, ...args),

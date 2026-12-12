@@ -16,6 +16,7 @@ export type SettingsPage =
   | "connections"
   | "projects"
   | "dictation"
+  | "usage"
   | "agents";
 
 /** Where the Add project dialog was opened from: the Projects page, or anywhere else. */

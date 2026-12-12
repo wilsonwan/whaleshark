@@ -42,6 +42,8 @@ export interface MachineSettings {
   branchPrefix?: string;
   worktreeIdleDays?: number;
   worktreeSweep?: boolean;
+  continueAfterLimit?: boolean;
+  snoozeUntilLimit?: boolean;
 }
 
 export type Bases = Result<"worktrees.bases">;
@@ -56,6 +58,8 @@ export type CleanupResult = Result<"worktrees.cleanUp">["results"][number];
 export type Copied = NonNullable<Result<"sessions.start">["copied"]>;
 
 export type SettingsChange =
+  | { continueAfterLimit: boolean }
+  | { snoozeUntilLimit: boolean }
   | { worktreeIdleDays: number }
   | { worktreeSweep: boolean }
   | { worktreeFolder: string | null }
@@ -175,6 +179,9 @@ export interface AgentCapabilities {
   commands: boolean;
   images: boolean;
   files: boolean;
+  limits: boolean;
+  limitStop: boolean;
+  spendReset: boolean;
 }
 
 export const noCapabilities: AgentCapabilities = {
@@ -185,6 +192,9 @@ export const noCapabilities: AgentCapabilities = {
   commands: false,
   images: false,
   files: false,
+  limits: false,
+  limitStop: false,
+  spendReset: false,
 };
 
 export type SetupEvent = Extract<
@@ -420,6 +430,13 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
 
   /** Changes the machine's default settings. The new values reach the UI through a change. */
   updateSettings: (...args: [...T, change: SettingsChange]) => Promise<Outcome<void>>;
+
+  usageLimits: (
+    ...args: [...T, params: Params<"usage.limits">]
+  ) => Promise<Outcome<Result<"usage.limits">>>;
+  spendReset: (
+    ...args: [...T, params: Params<"usage.spendReset">]
+  ) => Promise<Outcome<Result<"usage.spendReset">>>;
 
   /*
     The session start actions. Neither changes the source's sessions itself: the new session

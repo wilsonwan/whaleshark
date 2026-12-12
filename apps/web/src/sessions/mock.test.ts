@@ -328,6 +328,8 @@ describe("requests, modes, trust and settings", () => {
       branchPrefix: "ws/",
       worktreeIdleDays: 14,
       worktreeSweep: false,
+      continueAfterLimit: false,
+      snoozeUntilLimit: false,
       defaultPermissionMode: "full-access",
       defaultProjectTrust: "ask",
     });
@@ -490,6 +492,8 @@ describe("requests, modes, trust and settings", () => {
       branchPrefix: "ws/",
       worktreeIdleDays: 14,
       worktreeSweep: false,
+      continueAfterLimit: false,
+      snoozeUntilLimit: false,
       defaultPermissionMode: "ask",
       defaultProjectTrust: "ask",
     });
@@ -499,6 +503,8 @@ describe("requests, modes, trust and settings", () => {
       branchPrefix: "ws/",
       worktreeIdleDays: 14,
       worktreeSweep: false,
+      continueAfterLimit: false,
+      snoozeUntilLimit: false,
       defaultPermissionMode: "ask",
       defaultProjectTrust: "trusted",
     });

@@ -184,7 +184,7 @@ const drafts: readonly Draft[] = [
     id: "s17",
     project: "whaleshark",
     title: "Profile the sidebar render",
-    state: "idle",
+    state: "error",
     activity: 2 * day,
     snoozed: 4 * minute,
   },
@@ -369,6 +369,10 @@ function build(
   const fields = {
     machine: "local",
     id: draft.id,
+    ...(draft.id === "s17" && {
+      limitWait: { resetsAt: start + 4 * minute, action: "snooze" as const },
+    }),
+    ...(draft.id === "s10" && { limitWait: { resetsAt: null, action: "none" as const } }),
     ...(draft.startedBy && { startedBy: draft.startedBy }),
     project: draft.project,
     agent,

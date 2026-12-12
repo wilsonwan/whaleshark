@@ -1,3 +1,4 @@
+import { LimitStop } from "../usage/LimitStop";
 import { OriginLine, useOrigin } from "../sessions/Origin";
 import type { SessionHold } from "@whaleshark/protocol";
 import { Revealed } from "../ui/Revealed";
@@ -47,12 +48,15 @@ export const isTurnPart = (item: TimelineItem) => item.kind === "tool" || item.k
 
 function UserMessageView({ item }: { item: UserMessage }) {
   const sender = useOrigin(item.from?.session);
+  const automatic =
+    item.automatic === "limit-reset" ? "Sent by Whaleshark after the limit reset" : null;
   return (
     <article
-      aria-label={sender ? `Message from ${sender.name}` : "You"}
+      aria-label={sender ? `Message from ${sender.name}` : (automatic ?? "You")}
       className="flex justify-end"
     >
       <div className="max-w-[85%] min-w-0 rounded-lg border border-user-msg-border bg-user-msg px-3.5 py-2.5">
+        {!sender && automatic && <p className="text-meta text-muted">{automatic}</p>}
         {sender && <OriginLine label="From" origin={sender} />}
         {sender ? (
           <p className="whitespace-pre-wrap wrap-anywhere">
@@ -119,6 +123,7 @@ function TurnEndView({ item }: { item: TurnEnd }) {
         </span>
         {outcomeLabels[item.outcome]}
       </p>
+      {item.outcome === "failed" && item.limit && <LimitStop {...item.limit} />}
       {item.outcome === "failed" ? (
         <p className="text-small whitespace-pre-wrap text-muted wrap-anywhere">{item.error}</p>
       ) : null}
