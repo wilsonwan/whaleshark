@@ -1326,6 +1326,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     getState: () => state,
     getConnection: () => sampleConnection,
     subscribeConnection: () => () => {},
+    subscribeNotifications: () => () => {},
     retryConnection: () => {},
     subscribe(listener) {
       listeners.add(listener);
