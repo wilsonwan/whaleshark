@@ -1136,6 +1136,10 @@ test("twenty unresolved receipts fill the session queue even when the link has a
     });
   }
   run.session.steer("too many", "same", []);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(
+    run.events.filter((event) => event.type === "message-pending").map((event) => event.key),
+  ).toEqual(Array.from({ length: 20 }, (_, i) => String(i)));
   const prompt = run.sent.find((msg) => msg.method === "session/prompt")!;
   const first = run.sent.filter((msg) => msg.method === "session/prompt")[1]!;
   const token = (first.params._meta as { receipt: string }).receipt;
@@ -1159,4 +1163,188 @@ test("twenty unresolved receipts fill the session queue even when the link has a
     { outcome: "failed" },
   ]);
   await run.session.close();
+});
+
+test.each(["model", "level"])(
+  "a refused %s write waits for the following change before restoring",
+  async (which) => {
+    const pair = (model: string, level: string) => ({
+      configOptions: [
+        ...optionState(model).configOptions,
+        {
+          category: "thought_level",
+          id: "level",
+          type: "select",
+          currentValue: level,
+          options: ["low", "high"].map((value) => ({ value })),
+        },
+      ],
+    });
+    const initial = pair("one", "low");
+    const writes: unknown[] = [];
+    const run = await peer(
+      initial,
+      ({ method, id, params }) => {
+        if (method !== "session/set_config_option") return "";
+        writes.push(params.value);
+        if (writes.length > 1) return response(id, initial);
+        const changed = which === "model" ? pair("two", "low") : pair("one", "high");
+        return (
+          line({ id, error: { code: -32602, message: "Refused" } }) +
+          updateOf({ sessionUpdate: "config_option_update", ...changed })
+        );
+      },
+      "session/new",
+      conversationHooks,
+    );
+    try {
+      await run.session.startTurn("work", []);
+      const change =
+        which === "model" ? run.session.setModel("two", null) : run.session.setModel("one", "high");
+      expect(await change).toMatchObject({ outcome: "refused" });
+      expect(writes).toEqual(which === "model" ? ["two", "one"] : ["high", "low"]);
+      run.send(chunk("after"));
+      await vi.waitFor(() =>
+        expect(run.events.at(-1)).toMatchObject({ type: "item-added", content: { model: "one" } }),
+      );
+    } finally {
+      await run.session.close();
+    }
+  },
+);
+
+test("a malformed command past the display limit still prevents compaction", async () => {
+  const run = await peer(
+    optionState("one"),
+    ({ id, method }) =>
+      method === "session/prompt"
+        ? response(id, { stopReason: "end_turn" })
+        : method === "_whaleshark/turn"
+          ? response(id, {})
+          : "",
+    "session/new",
+    conversationHooks,
+  );
+  try {
+    await run.session.startTurn("work", []);
+    await vi.waitFor(() => expect(run.events.at(-1)?.type).toBe("turn-ended"));
+    const commands = Array.from({ length: 500 }, (_, i) => ({ name: i ? String(i) : "compact" }));
+    const offer = (tail: unknown) =>
+      run.send(
+        updateOf({
+          sessionUpdate: "available_commands_update",
+          availableCommands: [...commands, tail],
+        }),
+      );
+    offer(null);
+    await expect(run.session.compact()).rejects.toThrow(/compaction command/);
+    expect(run.count("session/prompt")).toBe(1);
+    offer({ name: "extra" });
+    await run.session.compact();
+    await vi.waitFor(() => expect(run.count("session/prompt")).toBe(2));
+  } finally {
+    await run.session.close();
+  }
+});
+
+test("a stop after steering preparation starts invalidates that prompt before handoff", async () => {
+  let started: () => void = () => {};
+  const preparing = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const run = await peer(optionState("one"), () => "", "session/new", {
+    ...conversationHooks,
+    steer: {
+      ...conversationHooks.steer!,
+      metadata(token) {
+        started();
+        return { receipt: token };
+      },
+    },
+  });
+  await run.session.startTurn("work", []);
+  run.session.steer("one", "later", []);
+  await preparing;
+  run.session.interrupt();
+  await vi.waitFor(() => expect(run.count("session/cancel")).toBe(1));
+  expect(run.events.some((e) => e.type === "message-pending")).toBe(false);
+  expect(run.count("session/prompt")).toBe(1);
+  await run.session.close();
+});
+
+test("a receipt takes just its matching key once before either answer", async () => {
+  const run = await peer(optionState("one"), () => "", "session/new", conversationHooks);
+  await run.session.startTurn("work", []);
+  run.session.steer("first", "same", []);
+  run.session.steer("second", "same", []);
+  await vi.waitFor(() => expect(run.count("session/prompt")).toBe(3));
+  const tokens = run.sent
+    .filter((m) => m.method === "session/prompt" && m.params._meta)
+    .map((m) => (m.params._meta as { receipt: string }).receipt);
+  expect(tokens[0]).not.toBe(tokens[1]);
+  const receipt = (token: string | undefined) => updateOf({ sessionUpdate: "accepted", token });
+  run.send(
+    receipt("unrelated") +
+      receipt(tokens[1]) +
+      receipt(tokens[1]) +
+      receipt(tokens[0]) +
+      chunk("after"),
+  );
+  await vi.waitFor(() => expect(run.events.at(-1)?.type).toBe("item-added"));
+  expect(run.events.filter((e) => e.type === "message-taken")).toEqual([
+    { type: "message-taken", key: "second" },
+    { type: "message-taken", key: "first" },
+  ]);
+  await run.session.close();
+});
+
+test("the last ten seconds of a listing are reserved for cleanup", async () => {
+  const clock = new TestClock();
+  const home = mkdtempSync(join(tmpdir(), "ws-acp-deadline-"));
+  folders.push(home);
+  const methods: string[] = [];
+  fake.spawn = (options) => ({
+    ...answeringProcess(options),
+    write(text: string, written: () => void) {
+      written();
+      const { id, method } = JSON.parse(text) as Message;
+      methods.push(method);
+      if (method === "initialize") {
+        clock.advance(9500);
+        options.onOutput(
+          response(id, {
+            protocolVersion: 1,
+            agentCapabilities: { sessionCapabilities: { delete: {} } },
+          }),
+        );
+      } else if (method === "session/new") {
+        clock.advance(9500);
+        options.onOutput(response(id, { sessionId: "a1", ...optionState("one") }));
+      }
+    },
+  });
+  const adapter = acpAdapter(
+    { ...conversationHooks, readVersion: async () => [99, 0, 0] },
+    {
+      locate: () => acpStandIn(),
+      clock,
+      versions: acpVersions,
+    },
+  );
+  const listing = adapter.listModels({
+    env: { HOME: home, PATH: "" },
+    signal: new AbortController().signal,
+  });
+  const failed = expect(listing).rejects.toThrow(/could not list/);
+  await vi.waitFor(() => expect(methods).toContain("session/set_config_option"));
+  clock.advance(999);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(methods).not.toContain("session/delete");
+  clock.advance(1);
+  await vi.waitFor(() => expect(methods).toContain("session/delete"));
+  clock.advance(9999);
+  expect(clock.pending).toBe(1);
+  clock.advance(1);
+  await failed;
+  expect(clock.pending).toBe(0);
 });

@@ -34,7 +34,7 @@ export async function listAcpModels(
     if (pid !== undefined) killProcessGroup(pid);
     if (folder) rmSync(folder, { recursive: true, force: true });
   };
-  const abort = () => {
+  const end = () => {
     ended = true;
     link.close();
     void agent?.close();
@@ -71,7 +71,7 @@ export async function listAcpModels(
     process.once("exit", remove);
     const program = await locate(folder);
     signal.throwIfAborted();
-    signal.addEventListener("abort", abort, { once: true });
+    signal.addEventListener("abort", end, { once: true });
     agent = spawnAgentProcess({
       command: program.command,
       args: [...program.args, ...hooks.args],
@@ -89,8 +89,8 @@ export async function listAcpModels(
         },
       },
       onOutput: (text) => link.push(text),
-      onOutputEnd: abort,
-      onExit: abort,
+      onOutputEnd: end,
+      onExit: end,
     });
     await agent.started;
     const facts = validate(await ask("initialize", initialize));
@@ -104,18 +104,28 @@ export async function listAcpModels(
     const answer = await ask("session/new", { cwd: folder, mcpServers: [] });
     const sessionId = readSessionId(answer);
     if (!sessionId) throw new Error(failed);
+    signal.removeEventListener("abort", end);
+    let stopInspection: () => void = () => {};
+    const interrupted = new Promise<never>((_, reject) => {
+      stopInspection = () => reject(new Error(failed));
+    });
     try {
       const state = modelOptions(answer);
       if (!state) throw new Error(failed);
       if (hooks.inspectLevels) {
+        signal.throwIfAborted();
+        signal.addEventListener("abort", stopInspection, { once: true });
         for (const model of state.models) {
           if (model.default) continue;
           const selected = modelOptions(
-            await ask("session/set_config_option", {
-              sessionId,
-              configId: state.modelId,
-              value: model.id,
-            }),
+            await Promise.race([
+              ask("session/set_config_option", {
+                sessionId,
+                configId: state.modelId,
+                value: model.id,
+              }),
+              interrupted,
+            ]),
           );
           if (!selected || selected.modelId !== state.modelId || selected.current?.id !== model.id)
             throw new Error(failed);
@@ -125,6 +135,7 @@ export async function listAcpModels(
       }
       return state.models;
     } finally {
+      signal.removeEventListener("abort", stopInspection);
       await clean(sessionId, folder);
     }
     async function clean(sessionId: string, folder: string) {
@@ -134,6 +145,7 @@ export async function listAcpModels(
           closed = isObject(await link.request("session/close", { sessionId }, 2000));
         } catch {}
       }
+      signal.addEventListener("abort", end, { once: true });
       const forget = hooks.forget;
       const removed = deletion
         ? isObject(
@@ -152,7 +164,7 @@ export async function listAcpModels(
             env,
             cwd: folder,
             clock,
-            signal,
+            signal: signal.aborted ? undefined : signal,
             timeoutMs: Math.min(10_000, deadline + 10_000 - clock.now()),
           })) === 0;
       if (facts.sessionCapabilities.includes("list")) {
@@ -176,7 +188,7 @@ export async function listAcpModels(
   } catch {
     throw new Error(failed);
   } finally {
-    signal.removeEventListener("abort", abort);
+    signal.removeEventListener("abort", end);
     link.close();
     await agent?.close();
     process.off("exit", remove);

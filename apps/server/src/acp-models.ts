@@ -179,11 +179,12 @@ export class AcpModels {
       } catch (error) {
         if (!(error instanceof RequestError) || (error.code !== -32602 && error.code !== -32601))
           uncertain = true;
-        else if (
-          this.#state?.current?.id !== prior.model ||
-          this.#state.current.defaultThinkingLevel !== prior.level
-        )
-          wrote = true;
+        else {
+          await link.settled();
+          const current = effective(this.#state);
+          if (!current) uncertain = true;
+          else if (current.model !== prior.model || current.level !== prior.level) wrote = true;
+        }
         return false;
       } finally {
         this.#expected = undefined;

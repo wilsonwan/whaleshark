@@ -122,7 +122,7 @@ export function conversationEvidence(
       if (token && isDeepStrictEqual(steer.hook.metadata(token), concurrent)) accepted = true;
     }
   }
-  return { commands, updates, completed, accepted };
+  return { commands, updates, completed, accepted, handed: !!concurrent };
 }
 
 export function attachmentAnswer(items: readonly TimelineItem[], images: boolean, files: boolean) {
@@ -272,10 +272,14 @@ export async function conversationChecks(
       await client.call("sessions.send", { session, text: word, delivery: "steer" });
       if (stop) await client.call("sessions.stop", { session });
       const observed = await wait(turn.since, turn.seq);
-      const { accepted, completed } = conversationEvidence(await readEntries(), session, {
+      const { accepted, completed, handed } = conversationEvidence(await readEntries(), session, {
         word,
         hook: hooks.steer,
       });
+      if (!handed) {
+        results.push(judgement(name, "unverified"));
+        continue;
+      }
       const received = observed.filter((item) => item.kind === "user" && item.text === word);
       const queue = (await client.call("sessions.queue", { session })).entries.filter(
         (row) => row.text === word,

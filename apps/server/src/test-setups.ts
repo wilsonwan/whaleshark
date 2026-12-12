@@ -8,8 +8,12 @@ import { systemHostName, type HostNameSetup } from "./machine.ts";
 import { acpAdapter, type AcpProgram } from "./acp.ts";
 import { antigravity } from "./antigravity.ts";
 import { copilot } from "./copilot.ts";
-import { conversationHooks } from "./test-acp-hooks.ts";
-import { acpTest, acpTestMinimumVersion, simulatedCopilot } from "./test-acp-hooks.ts";
+import {
+  acpTest,
+  acpTestMinimumVersion,
+  conversationHooks,
+  simulatedCopilot,
+} from "./test-acp-hooks.ts";
 import { formatVersion, minimumVersions } from "./agent-versions.ts";
 import type { AgentAdapter } from "./adapter.ts";
 import { checkCacheMs } from "./agent-checks.ts";

@@ -1,7 +1,13 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { CheckView } from "./claude-code-check.ts";
+import { acpTest, conversationHooks } from "../apps/server/src/test-acp-hooks.ts";
 import { describe, expect, test } from "vite-plus/test";
 import {
   attachmentAnswer,
   conversationEvidence,
+  conversationChecks,
   conversationReport,
   judgement,
   reportedModel,
@@ -501,12 +507,14 @@ test("the conversation check uses the last prompt of the exact client and ACP se
   expect(conversationEvidence(rows, "s1")).toEqual({
     commands: [],
     accepted: false,
+    handed: false,
     updates: [{ sessionUpdate: "usage_update", used: 5, size: 2 }],
     completed: true,
   });
   expect(conversationEvidence([...rows, logged("to", { method: "initialize" })], "s1")).toEqual({
     commands: undefined,
     accepted: false,
+    handed: false,
     updates: [],
     completed: false,
   });
@@ -587,3 +595,70 @@ test("the check needs a receipt for the concurrent prompt in the same live turn"
   expect(check(prompt, { ...receipt, session: "elsewhere" }, end).accepted).toBe(false);
   expect(check(prompt, receipt, end, prompt).accepted).toBe(false);
 });
+
+test.each([false, true])(
+  "the stop check needs a logged handoff (handed off=%s)",
+  async (handed) => {
+    const folder = mkdtempSync(join(tmpdir(), "ws-acp-check-"));
+    try {
+      const view = new CheckView();
+      view.watch("s1");
+      let seq = 0;
+      const state = (state: string) =>
+        view.applyEntities([
+          { kind: "session", id: "s1", seq: ++seq, data: { state } } as Parameters<
+            CheckView["applyEntities"]
+          >[0][number],
+        ]);
+      let word = "";
+      const entries: AcpLogged[] = [];
+      const client = {
+        async call(method: string, params: { text?: string; delivery?: string }) {
+          if (method === "sessions.queue") return { entries: [{ text: word }] };
+          if (method === "sessions.stop") {
+            view.applyItems([item({ kind: "turn-end", outcome: "stopped" })]);
+            state("stopped");
+          } else if (params.delivery === "steer") {
+            word = params.text!;
+            if (handed)
+              entries.push(
+                logged("to", { method: "session/resume", id: 1, params: { sessionId: "a1" } }),
+                logged("from", { id: 1, result: {} }),
+                logged("to", { method: "session/prompt", id: 2, params: { sessionId: "a1" } }),
+                logged("to", {
+                  method: "session/prompt",
+                  id: 3,
+                  params: {
+                    sessionId: "a1",
+                    prompt: [{ type: "text", text: word }],
+                    _meta: { receipt: "one" },
+                  },
+                }),
+                logged("to", { method: "session/cancel", params: { sessionId: "a1" } }),
+                logged("from", { id: 2, result: { stopReason: "cancelled" } }),
+              );
+          } else if (seq < 2) state("done");
+          else {
+            state("working");
+            view.applyItems([command("done")]);
+          }
+        },
+      } as unknown as Parameters<typeof conversationChecks>[0];
+      const { results } = await conversationChecks(
+        client,
+        view,
+        { ...acpTest, steer: conversationHooks.steer },
+        folder,
+        "s1",
+        { signal: new AbortController().signal, timing: { turnMs: 1000, stopMs: 1000 } },
+        async () => entries,
+        [],
+      );
+      expect(results.at(-1)).toEqual(
+        judgement("steering and stopping", handed ? true : "unverified"),
+      );
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  },
+);

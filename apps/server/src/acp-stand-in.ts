@@ -77,11 +77,11 @@ function modelState() {
   }));
   return [
     {
-      id: "engine",
+      id: listing === "moved-selector" && selected !== "one" ? "changed" : "engine",
       type: "select",
       category: "model",
       name: "Model",
-      currentValue: selected,
+      currentValue: listing === "wrong-model" ? "one" : selected,
       options:
         startScript === "flat"
           ? choices
@@ -461,7 +461,9 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
         },
         mcpCapabilities: { http: false, sse: false },
         sessionCapabilities: {
-          ...(listing === "retained" || listing === "private" ? { list: {} } : {}),
+          ...(listing === "retained" || listing === "private" || listing === "cursor"
+            ? { list: {} }
+            : {}),
           ...(capabilities.has("delete") && startScript !== "no-delete" ? { delete: {} } : {}),
           ...(capabilities.has("resume") ? { resume: {} } : {}),
           ...(capabilities.has("close") || capabilities.has("deaf-close") ? { close: {} } : {}),
@@ -471,7 +473,10 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
       agentInfo: { name: "stand-in", version },
     });
   } else if (method === "session/list") {
-    await respond(id, { sessions: startScript === "retained" ? [{ sessionId: "retained" }] : [] });
+    await respond(id, {
+      sessions: startScript === "retained" ? [{ sessionId: "retained" }] : [],
+      ...(listing === "cursor" && { nextCursor: "more" }),
+    });
   } else if (method === "session/delete") {
     const sessionId = knownSession(params);
     if (startScript === "hang-delete") {
@@ -486,7 +491,11 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     )
       return sessionNotFound(id);
     unlinkSync(join(sessionsFolder, sessionId));
-    await respond(id, {});
+    if (listing === "question-on-delete") {
+      const reply = (await ask("elicitation/create", { sessionId })) as Params;
+      if (reply?.action !== "cancel") writeFileSync(join(sessionsFolder, "answered"), "");
+    }
+    await respond(id, listing === "bad-delete" ? [] : {});
   } else if (method === "authenticate") {
     authenticated = params?.methodId === "silent";
     await respond(id, {});
@@ -532,6 +541,11 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     const sessionId = knownSession(params);
     if (sessionId === undefined) return sessionNotFound(id);
     if (conversation && params?.configId !== "mode" && method === "session/set_config_option") {
+      if (listing === "trust-ask") writeFileSync(join(sessionsFolder, "inspected"), "");
+      if (listing === "inspect-wait") {
+        writeFileSync(join(sessionsFolder, "inspecting"), "");
+        return;
+      }
       if (startScript === "hang-model") return;
       if (startScript === "end-model") {
         process.stdout.end();
@@ -593,7 +607,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     void play(id, sessionId, message, blocks);
   } else if (method === "session/close") {
     if (knownSession(params) === undefined) return sessionNotFound(id);
-    if (!capabilities.has("deaf-close")) await respond(id, {});
+    if (!capabilities.has("deaf-close")) await respond(id, listing === "bad-close" ? [] : {});
   } else {
     await fail(id, -32601, `The stand-in does not know ${method}`);
   }

@@ -79,7 +79,7 @@ export class AcpCompactions {
           : previous?.error;
     const content: Content = {
       kind: "compaction",
-      trigger: manual ? "manual" : "auto",
+      trigger: previous?.content.trigger ?? (manual && !this.#entries.size ? "manual" : "auto"),
       status,
       tokensBefore: before,
       tokensAfter: previous?.content.tokensAfter ?? null,

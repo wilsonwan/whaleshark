@@ -10,6 +10,7 @@ import {
   maxAttachmentNameLength,
   maxFileBytes,
   maxImageBytes,
+  maxCommands,
   maxMessageAttachments,
   maxMessageAttachmentBytes,
   maxMessageLength,
@@ -21,7 +22,7 @@ import type { AcpHooks } from "./acp-hooks.ts";
 import { maxLineBytes, promptBytes } from "./acp-stream.ts";
 import { acpTexts } from "./acp-texts.ts";
 import { isObject } from "./acp-updates.ts";
-import { readCommands } from "./agent-commands.ts";
+import { readCommands, repeatedCommandReason, cutCommandsReason } from "./agent-commands.ts";
 
 export function checkedHooks(hooks: AcpHooks): AcpHooks {
   const { compactCommand, forget, steer, hiddenCommands = [] } = hooks;
@@ -50,18 +51,17 @@ export function checkedHooks(hooks: AcpHooks): AcpHooks {
     )
   )
     throw new Error("Invalid hidden ACP commands");
-  if (
-    forget !== undefined &&
-    (!Array.isArray(forget?.args) ||
-      !forget.args.length ||
-      forget.args.length > 4096 ||
-      [...forget.args].some(
-        (arg) => typeof arg !== "string" || arg.length > 4096 || arg.includes("\0"),
-      ) ||
-      Buffer.byteLength(JSON.stringify([...forget.args])) > 4096 ||
-      typeof forget.accepts !== "function")
-  )
-    throw new Error("Invalid ACP removal arguments");
+  if (forget !== undefined) {
+    const invalid = new Error("Invalid ACP removal arguments");
+    if (!Array.isArray(forget?.args) || !forget.args.length || typeof forget.accepts !== "function")
+      throw invalid;
+    let bytes = 1;
+    for (const arg of forget.args) {
+      if (typeof arg !== "string" || arg.includes("\0")) throw invalid;
+      bytes += Buffer.byteLength(JSON.stringify(arg)) + 1;
+      if (bytes > 4096) throw invalid;
+    }
+  }
   if (
     steer !== undefined &&
     (typeof steer?.metadata !== "function" || typeof steer.receipt !== "function")
@@ -87,21 +87,34 @@ export function acpCommands(
   drop: (reason: string) => void,
 ): AgentCommand[] | undefined {
   if (!Array.isArray(value)) return readCommands(value, drop);
-  const mapped = [];
-  for (const row of value as unknown[]) {
-    if (!isObject(row) || (row.input != null && !isObject(row.input))) {
-      mapped.push(null);
-      continue;
+  const kept = new Map<string, AgentCommand>();
+  let cut = false;
+  const batch: unknown[] = [];
+  function flush() {
+    for (const command of readCommands(batch, drop) ?? []) {
+      if (hidden(hooks, command.name)) continue;
+      if (kept.size === maxCommands) {
+        if (!cut) drop(cutCommandsReason);
+        cut = true;
+      } else if (kept.has(command.name)) drop(repeatedCommandReason);
+      else kept.set(command.name, command);
     }
-    if (typeof row.name === "string" && hidden(hooks, row.name)) continue;
-    const hint = isObject(row.input) ? row.input.hint : null;
-    mapped.push({
-      name: row.name,
-      description: row.description === "" ? null : (row.description ?? null),
-      hint: hint === "" ? null : (hint ?? null),
-    });
+    batch.length = 0;
   }
-  return readCommands(mapped, drop);
+  for (const row of value as unknown[]) {
+    if (!isObject(row) || (row.input != null && !isObject(row.input))) batch.push(null);
+    else {
+      const hint = isObject(row.input) ? row.input.hint : null;
+      batch.push({
+        name: row.name,
+        description: row.description === "" ? null : (row.description ?? null),
+        hint: hint === "" ? null : (hint ?? null),
+      });
+    }
+    if (batch.length === maxCommands) flush();
+  }
+  if (batch.length) flush();
+  return [...kept.values()];
 }
 
 async function checkedData({ path, size, kind }: AdapterAttachment) {
@@ -125,6 +138,11 @@ async function checkedData({ path, size, kind }: AdapterAttachment) {
   }
 }
 
+function tooLong(text: string, limit: number) {
+  for (const _point of text) if (--limit < 0) return true;
+  return false;
+}
+
 export async function acpInput(
   hooks: AcpHooks,
   image: boolean,
@@ -137,12 +155,7 @@ export async function acpInput(
   const command = /^\s*\/(\S+)/u.exec(text)?.[1];
   if (command && hidden(hooks, command)) throw new Error(acpTexts.hidden(hooks.name));
   const invalid = new Error(acpTexts.attachment(hooks.name));
-  if (
-    attachments.length > maxMessageAttachments ||
-    text.length > 2 * maxMessageLength ||
-    Array.from(text).length > maxMessageLength
-  )
-    throw invalid;
+  if (attachments.length > maxMessageAttachments || tooLong(text, maxMessageLength)) throw invalid;
   const prompt: ContentBlock[] = text ? [{ type: "text", text }] : [];
   const params = { sessionId, prompt, ...(metadata && { _meta: metadata }) };
   let total = 0;
@@ -151,11 +164,9 @@ export async function acpInput(
     total += size;
     if (
       !isAbsolute(path) ||
-      path.length > 2 * maxPathLength ||
-      Array.from(path).length > maxPathLength ||
+      tooLong(path, maxPathLength) ||
       !name ||
-      name.length > 2 * maxAttachmentNameLength ||
-      Array.from(name).length > maxAttachmentNameLength ||
+      tooLong(name, maxAttachmentNameLength) ||
       !Number.isSafeInteger(size) ||
       size < 0 ||
       total > maxMessageAttachmentBytes
@@ -163,15 +174,12 @@ export async function acpInput(
       throw invalid;
     if (kind === "file" && hooks.files && mediaType === null && size <= maxFileBytes) {
       prompt.push({ type: "resource_link", uri: pathToFileURL(path).href, name, size });
-    } else if (
-      kind === "image" &&
-      mediaType &&
-      imageMediaTypes.includes(mediaType) &&
-      size <= maxImageBytes
-    ) {
+    } else if (kind === "image" && size <= maxImageBytes) {
+      const mimeType = imageMediaTypes.find((allowed) => allowed === mediaType);
+      if (!mimeType) throw invalid;
       if (!hooks.images || !image) throw new Error(acpTexts.noImage(hooks.name));
       encoded += 4 * Math.ceil(size / 3);
-      prompt.push({ type: "image", mimeType: mediaType, data: "" });
+      prompt.push({ type: "image", mimeType, data: "" });
     } else throw invalid;
   }
   if (promptBytes(nextId(), params) + encoded > maxLineBytes) throw new Error(acpTexts.tooLarge);
