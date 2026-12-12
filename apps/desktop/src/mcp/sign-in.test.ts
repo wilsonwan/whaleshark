@@ -1,4 +1,4 @@
-import { methods as protocol } from "@whaleshark/protocol";
+import { encodeMessage, methods as protocol } from "@whaleshark/protocol";
 import { randomBytes } from "node:crypto";
 import { EventEmitter, once } from "node:events";
 import { readdirSync, readFileSync } from "node:fs";
@@ -144,12 +144,21 @@ async function setup(empty = false) {
     secrets.push(redirect, state, code);
     const authorizationUrl =
       issuer + "/authorize?" + new URLSearchParams({ state, redirect_uri: redirect });
-    const grant = async (change: Record<string, unknown> = {}) => {
-      socket.send({
-        type: "reply",
-        id,
-        result: { issuer, tokenEndpoint, authorizationUrl, confirmClientSecret: false, ...change },
-      });
+    const grant = async (change: Record<string, unknown> = {}, bytes?: number) => {
+      const result = {
+        issuer,
+        tokenEndpoint,
+        authorizationUrl,
+        confirmClientSecret: false,
+        ...change,
+      };
+      const reply = { type: "reply" as const, id, result };
+      if (bytes !== undefined) {
+        const padded = { ...reply, result: { ...result, padding: "" } };
+        padded.result.padding = "x".repeat(bytes - encodeMessage(padded).length);
+        expect(encodeMessage(padded).length).toBe(bytes);
+        socket.send(padded);
+      } else socket.send(reply);
       await vi.advanceTimersByTimeAsync(0);
     };
     function refuse(error: string) {
@@ -543,4 +552,106 @@ test("failed binding and malformed redirects release the slot before any dispatc
     expect(await start()).toBe("failed");
   }
   expect(sockets.get(remote)!.requests()).toHaveLength(0);
+});
+
+test.each([32768, 32769])(
+  "the complete start reply includes framing and unknown fields at %i bytes",
+  async (bytes) => {
+    const { begin, browser, cancel } = await setup();
+    const attempt = await begin();
+    await attempt.grant({}, bytes);
+    expect(browser.open.mock.calls.length).toBe(bytes === 32768 ? 1 : 0);
+    if (bytes === 32768) cancel();
+    expect(await attempt.done).toBe(bytes === 32768 ? "cancelled" : "failed");
+    expect(attempt.methods()).toEqual(["mcp.signInStart", "mcp.signInCancel"]);
+    await expect(attempt.visit()).rejects.toMatchObject({ code: "ECONNREFUSED" });
+  },
+);
+
+test("an oversized start refusal fails without cancelling another sign-in", async () => {
+  const { begin, browser } = await setup();
+  const attempt = await begin();
+  const { id } = attempt.socket.requests().at(-1)!;
+  attempt.socket.send({
+    type: "reply",
+    id,
+    error: { code: "conflict", message: "x".repeat(32768) },
+  });
+  expect(await attempt.done).toBe("failed");
+  expect(attempt.methods()).toEqual(["mcp.signInStart"]);
+  expect(browser.open).not.toHaveBeenCalled();
+});
+
+test.each(["route", "connection"])("changing only the %s retires the callback", async (field) => {
+  const { begin, machines } = await setup();
+  const attempt = await begin();
+  await attempt.grant();
+  const list = machines.list();
+  const machine = list.find((item) => item.id === remote)!;
+  if (machine.state.state !== "connected") throw new Error("Expected a live link");
+  if (field === "route") machine.route++;
+  else machine.state = { ...machine.state, connection: machine.state.connection + 1 };
+  vi.spyOn(machines, "list").mockReturnValue(list);
+  machines.choose(remote);
+  await expect(attempt.visit()).rejects.toMatchObject({ code: "ECONNREFUSED" });
+  expect(await attempt.done).toBe("connection_lost");
+  expect(attempt.methods()).toEqual(["mcp.signInStart"]);
+});
+
+test("a duplicate below capacity leaves the original attempt waiting", async () => {
+  const { begin, start, cancel } = await setup();
+  const attempt = await begin();
+  await attempt.grant();
+  const duplicate = start();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(attempt.methods()).toEqual(["mcp.signInStart"]);
+  expect(await duplicate).toBe("conflict");
+  cancel();
+  expect(await attempt.done).toBe("cancelled");
+  expect(attempt.methods()).toEqual(["mcp.signInStart", "mcp.signInCancel"]);
+});
+
+test("shutdown closes a waiting callback and cancels once", async () => {
+  const { begin, shutdown } = await setup();
+  const attempt = await begin();
+  await attempt.grant();
+  shutdown();
+  await expect(attempt.visit()).rejects.toMatchObject({ code: "ECONNREFUSED" });
+  expect(await attempt.done).toBeUndefined();
+  expect(attempt.methods()).toEqual(["mcp.signInStart", "mcp.signInCancel"]);
+});
+
+test("at the deadline cancellation sends once and retains no reply timer", async () => {
+  const { begin } = await setup();
+  const attempt = await begin();
+  await attempt.grant();
+  await vi.advanceTimersByTimeAsync(599_999);
+  expect(attempt.methods()).toEqual(["mcp.signInStart"]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(attempt.methods()).toEqual(["mcp.signInStart", "mcp.signInCancel"]);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(await attempt.done).toBe("timed_out");
+  await expect(attempt.visit()).rejects.toMatchObject({ code: "ECONNREFUSED" });
+});
+
+test("success unsubscribes from machines without cancelling", async () => {
+  const { begin, machines } = await setup();
+  const subscribe = machines.onChange.bind(machines);
+  const removed = vi.fn();
+  vi.spyOn(machines, "onChange").mockImplementation((listener) => {
+    const unsubscribe = subscribe(listener);
+    return () => {
+      unsubscribe();
+      removed();
+    };
+  });
+  const attempt = await begin();
+  await attempt.grant();
+  expect(await attempt.visit()).toBe(200);
+  expect(removed).not.toHaveBeenCalled();
+  const { id } = attempt.socket.requests().at(-1)!;
+  attempt.socket.send({ type: "reply", id, result: {} });
+  expect(await attempt.done).toBe("signed_in");
+  expect(removed).toHaveBeenCalledTimes(1);
+  expect(attempt.methods()).toEqual(["mcp.signInStart", "mcp.signInFinish"]);
 });

@@ -73,7 +73,6 @@ function safeParameters(url: URL, authorization: boolean) {
 }
 
 export function authorization(result: Record<string, unknown>, redirect: string) {
-  if (Buffer.byteLength(JSON.stringify(result)) > 32 * 1024) return;
   const parsed = methods["mcp.signInStart"].result.safeParse(result);
   if (!parsed.success) return;
   const data = parsed.data;

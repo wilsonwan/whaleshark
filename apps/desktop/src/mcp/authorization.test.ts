@@ -19,15 +19,12 @@ function reply() {
   };
 }
 
-test("enforces encoded reply and endpoint limits even with additional fields", () => {
+test("enforces authorization URL and endpoint limits", () => {
   const grant = reply();
   grant.issuer = (grant.issuer + "/").padEnd(2048, "x");
   grant.tokenEndpoint = grant.tokenEndpoint.padEnd(2048, "y");
   grant.authorizationUrl = (grant.authorizationUrl + "&hint=").padEnd(16384, "z");
-  const result = { ...grant, extra: "" };
-  result.extra = "x".repeat(32768 - Buffer.byteLength(JSON.stringify(result)));
-  expect(!!authorization(result, redirect)).toBe(true);
-  expect(!!authorization({ ...result, extra: result.extra + "a" }, redirect)).toBe(false);
+  expect(!!authorization(grant, redirect)).toBe(true);
   for (const key of ["issuer", "tokenEndpoint", "authorizationUrl"] as const)
     expect(!!authorization({ ...grant, [key]: grant[key] + "x" }, redirect)).toBe(false);
 });
@@ -107,29 +104,62 @@ test("requires a unique exact redirect and state and rejects conflicting OAuth f
       else url.searchParams.set(key, value);
       expect(checked(url.href)).toBe(false);
     }
-  for (const key of [
-    "state",
-    "STATE",
-    "%73tate",
-    "redirect_uri",
-    "REDIRECT_URI",
-    "response_type",
-    "code",
-    "error",
-    "client_secret",
-    "Code_Verifier",
-    "access_token",
-    "refresh_token",
-    "grant_type",
-    "request",
-    "request_uri",
-    "response_mode",
-    "id_token",
-    "a=a&a",
-  ])
+  for (const key of ["state", "%73tate", "redirect_uri", "response_type", "a=a&a"])
     expect(checked(grant.authorizationUrl + "&" + key + "=x")).toBe(false);
-  expect(
-    !!authorization({ ...grant, tokenEndpoint: grant.tokenEndpoint + "?state=x" }, redirect),
-  ).toBe(false);
   expect(!!authorization({ ...grant, confirmClientSecret: 1 }, redirect)).toBe(false);
+});
+
+test.each([
+  "response_type",
+  "client_id",
+  "redirect_uri",
+  "state",
+  "code_challenge",
+  "code_challenge_method",
+  "resource",
+  "scope",
+])("only the authorization URL accepts the exact reserved name %s", (key) => {
+  const grant = reply();
+  const url = new URL(grant.authorizationUrl);
+  if (!url.searchParams.has(key)) url.searchParams.set(key, "example");
+  expect(!!authorization({ ...grant, authorizationUrl: url.href }, redirect)).toBe(true);
+  url.searchParams.set(key.toUpperCase(), "example");
+  expect(!!authorization({ ...grant, authorizationUrl: url.href }, redirect)).toBe(false);
+  for (const name of [key, key.toUpperCase()])
+    expect(
+      !!authorization(
+        { ...grant, tokenEndpoint: grant.tokenEndpoint + "?" + name + "=x" },
+        redirect,
+      ),
+    ).toBe(false);
+});
+
+test.each([
+  "code",
+  "error",
+  "client_secret",
+  "code_verifier",
+  "access_token",
+  "refresh_token",
+  "id_token",
+  "grant_type",
+  "response_mode",
+  "request",
+  "request_uri",
+])("neither endpoint accepts the conflicting parameter %s", (key) => {
+  const grant = reply();
+  for (const name of [key, key.toUpperCase()]) {
+    expect(
+      !!authorization(
+        { ...grant, authorizationUrl: grant.authorizationUrl + "&" + name + "=x" },
+        redirect,
+      ),
+    ).toBe(false);
+    expect(
+      !!authorization(
+        { ...grant, tokenEndpoint: grant.tokenEndpoint + "?" + name + "=x" },
+        redirect,
+      ),
+    ).toBe(false);
+  }
 });
