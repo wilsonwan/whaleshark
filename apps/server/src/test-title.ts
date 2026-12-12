@@ -24,7 +24,7 @@ export async function testTitle(
   answer: string,
   text: string,
   options: Record<string, unknown>,
-  operation: "--title" | "--pull-request" | "--clean-up",
+  operation: "--title" | "--pull-request" | "--clean-up" = "--title",
 ): Promise<string> {
   const folder = process.cwd();
   const report = {
