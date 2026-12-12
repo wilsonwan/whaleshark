@@ -6,6 +6,7 @@ import type {
   RequestOutcome,
   ServerEventMessage,
   ServerState,
+  MachineState,
   ServerData,
 } from "../desktop/server";
 import { createServerSource } from "../sessions/server-source";
@@ -19,7 +20,7 @@ export function connectedState(
   version = "0.0.0",
   features: string[] = [],
   machineId = "local",
-): ServerState {
+): MachineState {
   return {
     state: "connected",
     connection,

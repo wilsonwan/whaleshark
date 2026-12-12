@@ -1054,3 +1054,27 @@ test.each(["cancel", "disconnect"])("the notice timeout is cleared on %s", async
   else act(() => dictation.setUnavailable("not-connected"));
   expect(vi.getTimerCount()).toBe(timers);
 });
+
+test.each([true, false, "failed"] as const)(
+  "Windows microphone privacy result %s after failed capture",
+  async (result) => {
+    const { dictation, start } = await setup();
+    const check = vi.fn(async () => {
+      if (result === "failed") throw new Error("no answer");
+      return result;
+    });
+    Object.assign(dictation, { microphoneDenied: check });
+    await click("Dictate");
+    expect(check).not.toHaveBeenCalled();
+    escape();
+    start.mockRejectedValueOnce(new DOMException("no", "NotFoundError"));
+    await click("Dictate");
+    expect(start).toHaveBeenCalledBefore(check);
+    expect(check).toHaveBeenCalledExactlyOnceWith();
+    expect(announced()).toContain(
+      result === true
+        ? "Windows blocks the microphone for desktop apps. Turn on Settings, Privacy & security, Microphone, Let desktop apps access your microphone."
+        : "No microphone found.",
+    );
+  },
+);

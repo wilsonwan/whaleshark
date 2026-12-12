@@ -9,6 +9,7 @@ export function isLocalRequest(url: string) {
 export interface SmokeOptions {
   /** The folder the page adds as a project. */
   project: string;
+  clientVersion?: string;
   label: string;
   fail: (reason: string) => void;
   pass: () => void;
@@ -17,7 +18,7 @@ export interface SmokeOptions {
 /** Wires the main process's side of the smoke check. */
 export function installSmokeChecks(
   window: BrowserWindow,
-  { project, label, fail, pass }: SmokeOptions,
+  { project, clientVersion, label, fail, pass }: SmokeOptions,
 ) {
   session.defaultSession.webRequest.onBeforeRequest((details, respond) => {
     if (isLocalRequest(details.url)) respond({});
@@ -43,6 +44,23 @@ export function installSmokeChecks(
   ipcMain.on("smoke-passed", (event, badge: unknown) => {
     if (!own(event)) return;
     if (badge !== label) return fail("Wrong instance badge");
+    if (clientVersion !== undefined) {
+      void window.webContents
+        .executeJavaScript(`(async () => {
+        const api = window.whaleshark;
+        const machines = await api.machines.list();
+        return api.platform === "windows" && api.localServer === false &&
+          Array.isArray(machines) && machines.length === 0 && await api.machines.chosen() === null &&
+          !("carriedServer" in api) && !("install" in api.server) && !("pairing" in api) &&
+          typeof await api.notifications.supported() === "boolean" && api.app.version;
+      })()`)
+        .then(
+          (version: unknown) =>
+            version === clientVersion ? pass() : fail("Unexpected Windows bridge"),
+          () => fail("Could not read the Windows bridge"),
+        );
+      return;
+    }
     void window.webContents.executeJavaScript("window.whaleshark.notifications.supported()").then(
       (answer: unknown) =>
         typeof answer === "boolean" ? pass() : fail("No notification support answer"),

@@ -103,7 +103,7 @@ export class Draft {
 const drafts = new Map<string, Map<string, Draft>>();
 
 export function machineOf(status: ConnectionStatus) {
-  return status.source === "server" ? status.state.machine : "local";
+  return status.source === "server" ? (status.state.machine ?? "") : "local";
 }
 
 export function draftFor(session: string, machine: string) {

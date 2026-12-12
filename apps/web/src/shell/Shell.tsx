@@ -22,6 +22,8 @@ import { ConnectionButton } from "../connection/ConnectionButton";
 import { useDesktop } from "../connection/ServerSetup";
 import { Badge } from "../ui/Badge";
 import type { DesktopWindow } from "../desktop/desktop";
+import { FirstConnection } from "../machines/ConnectionDialog";
+import { useMachines } from "../machines/context";
 import { MachinePicker } from "../machines/MachinePicker";
 import { canGoBack, canGoForward, currentView, useHistory } from "../history/history";
 import {
@@ -339,6 +341,8 @@ export function Shell({
   const desktop = desktopWindow !== undefined;
   const root = useRef<HTMLDivElement>(null);
   const shown = useShownSession();
+  const { machines, loaded } = useMachines();
+  const client = useDesktop().localServer === false && machines.length === 0;
   useFocusRescue(root, state);
   const cluster = (
     <ControlCluster tools={state.tools} bottom={state.bottom} desktopWindow={desktopWindow} />
@@ -371,7 +375,7 @@ export function Shell({
                   <HistoryButtons />
                 </>
               )}
-              {shown ? (
+              {client ? null : shown ? (
                 <>
                   <SessionTitle project={shown.project} title={shown.session.title} />
                   <BranchMenu session={shown.session} />
@@ -382,7 +386,15 @@ export function Shell({
               <div className="flex-1" />
               {state.tools ? null : cluster}
             </TopBar>
-            {shown ? <SessionView session={shown.session} /> : <NewSessionView />}
+            {client ? (
+              loaded ? (
+                <FirstConnection />
+              ) : null
+            ) : shown ? (
+              <SessionView session={shown.session} />
+            ) : (
+              <NewSessionView />
+            )}
           </main>
           {state.tools ? (
             <ResizeHandle

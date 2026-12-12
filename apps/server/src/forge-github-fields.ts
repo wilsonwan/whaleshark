@@ -1,7 +1,23 @@
 import { boundedText, errorCode } from "@whaleshark/protocol";
-import type { PullRequest } from "./forge.ts";
+import type { ForgeRepository, PullRequest } from "./forge.ts";
 import { redact } from "./forge-run.ts";
 import { MethodError } from "./method-error.ts";
+
+const ownerPattern = /^[a-zA-Z0-9](?:-?[a-zA-Z0-9])*$/;
+export function validOwner(owner: string) {
+  return owner.length <= 39 && ownerPattern.test(owner);
+}
+
+export function validName(name: string) {
+  return name !== "." && name !== ".." && /^[a-zA-Z0-9._-]{1,100}$/.test(name);
+}
+
+export function pathOf({ host, owner, name }: ForgeRepository) {
+  if (host !== "github.com" || !validOwner(owner) || !validName(name)) {
+    throw new MethodError(errorCode.invalidParams, "This is not a GitHub repository.");
+  }
+  return `repos/${owner}/${name}`;
+}
 
 export function unreadable() {
   return new MethodError(errorCode.forgeFailed, "GitHub gave an answer the server cannot read.");

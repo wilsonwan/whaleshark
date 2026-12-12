@@ -1,3 +1,4 @@
+import { noMachine } from "../desktop/server";
 import { serverClones } from "./server-clones";
 import type {
   Cursor,
@@ -237,9 +238,11 @@ interface Follow {
 
 const sameCursor = (a: Cursor, b: Cursor | undefined) => a.epoch === b?.epoch && a.seq === b.seq;
 
-export function createServerSource(server: DesktopServer): ServerSource {
+export function createServerSource(server: DesktopServer, localServer = true): ServerSource {
   let closed = false;
-  let state: ServerState = { state: "connecting", socket: "", machine: "local" };
+  let state: ServerState = localServer
+    ? { state: "connecting", socket: "", machine: "local" }
+    : noMachine;
   let machine: string | undefined;
   /** The connection the source subscribed on, while the state is connected. */
   let connection: number | undefined;
@@ -311,7 +314,8 @@ export function createServerSource(server: DesktopServer): ServerSource {
   function onMachine<M extends MethodName>(
     run: () => Promise<RequestOutcome<M>>,
   ): Promise<RequestOutcome<M>> {
-    if (closed) return Promise.resolve({ outcome: "failure", reason: "not_connected" });
+    if (closed || state.state === "no-machine")
+      return Promise.resolve({ outcome: "failure", reason: "not_connected" });
     return new Promise((resolve, reject) => {
       const lose = () => resolve({ outcome: "failure", reason: "connection_lost" });
       unanswered.add(lose);
@@ -603,7 +607,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
       if (next.state === "connected" && next.connection === connection)
         clones.connect(next.connection);
     }
-    machine = next.machine;
+    machine = next.machine ?? undefined;
     state = next;
     if (next.state === "connected") {
       if (next.connection !== connection) {

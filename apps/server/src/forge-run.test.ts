@@ -434,6 +434,38 @@ test.each([
   },
 );
 
+test("a cooldown that starts during the version probe prevents the API call", async () => {
+  gh.install();
+  gh.answer(success);
+  await branch();
+  gh.clock.advance(59_999);
+  gh.answer(
+    success,
+    { user: { status: 429, wait: "file" } },
+    { stdout: "gh version 2.45.0", wait: "probe" },
+  );
+  const limited = { code: "forge_rate_limited" };
+  const first = expect(account()).rejects.toMatchObject(limited);
+  await gh.waitFor(2);
+  gh.clock.advance(1);
+  const second = expect(branch()).rejects.toMatchObject(limited);
+  await vi.waitFor(
+    () =>
+      expect(gh.calls().map((call) => call.args[0])).toEqual([
+        "--version",
+        "api",
+        "api",
+        "--version",
+      ]),
+    { timeout: 10_000 },
+  );
+  gh.release();
+  await first;
+  gh.releaseProbe();
+  await second;
+  expect(gh.api()).toHaveLength(2);
+}, 30000);
+
 test("a shorter limit arriving last cannot shorten the cooldown", async () => {
   gh.install();
   const limit = (seconds: number) => ({
@@ -521,6 +553,18 @@ test("the 4 MiB stdout limit includes the status line and headers", async () => 
   gh.answer({ ...answer, bytes: bytes + 1 });
   await expect(branch()).rejects.toMatchObject({ code: "too_large" });
 });
+
+test.each(["", "not JSON"])(
+  "the runner rejects a successful read without JSON before mapping (%j)",
+  async (stdout) => {
+    gh.install();
+    gh.answer({ status: 200, stdout });
+    await expect(graphql()()).rejects.toMatchObject({
+      code: "forge_failed",
+      message: "GitHub gave an answer the server cannot read.",
+    });
+  },
+);
 
 function graphql() {
   const runner = new GhRunner({

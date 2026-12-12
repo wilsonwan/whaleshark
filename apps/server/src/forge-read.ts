@@ -7,6 +7,17 @@ import { MethodError } from "./method-error.ts";
 
 type List = "forge.issues" | "forge.pullRequests";
 
+export async function resolveForge(forges: Forges, target: GitTarget) {
+  const request = forges.request();
+  const location = await forges.locate(target, request);
+  request.folders = location.folders;
+  const { forge, repository: repo } = await forges.forTarget(
+    { ...location, branch: await forges.branch(location) },
+    request,
+  );
+  return { forge, repo, request };
+}
+
 export function forgeReads(forges: Forges, db: DatabaseSync) {
   const cursors = new ForgeCursors();
   const links = db.prepare(`
@@ -15,13 +26,7 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
     ORDER BY linked_at DESC, session_id LIMIT 10`);
 
   async function resolve({ target, refresh = false }: { target: GitTarget; refresh?: boolean }) {
-    const request = forges.request();
-    const location = await forges.locate(target, request);
-    request.folders = location.folders;
-    const { forge, repository: repo } = await forges.forTarget(
-      { ...location, branch: await forges.branch(location) },
-      request,
-    );
+    const { forge, repo, request } = await resolveForge(forges, target);
     const { host, owner, name } = repo;
     const repository = { forge: forge.id, owner, name };
     async function withAccount<T>(load: (login: string, force: boolean) => Promise<T | undefined>) {
