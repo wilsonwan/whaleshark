@@ -186,6 +186,32 @@ export const migrations: readonly Migration[] = [
       `);
     },
   },
+  {
+    number: 12,
+    name: "add the worktrees of sessions",
+    run(db) {
+      db.exec(`
+        CREATE TABLE worktrees (
+          id TEXT NOT NULL PRIMARY KEY,
+          project_id TEXT NOT NULL REFERENCES projects (id),
+          session_id TEXT REFERENCES sessions (id),
+          repository TEXT NOT NULL,
+          folder TEXT NOT NULL,
+          session_folder TEXT NOT NULL,
+          branch TEXT NOT NULL,
+          base TEXT NOT NULL,
+          base_commit TEXT NOT NULL,
+          state TEXT NOT NULL,
+          created INTEGER NOT NULL,
+          removed INTEGER
+        ) STRICT;
+        CREATE INDEX worktrees_state ON worktrees (state);
+        CREATE UNIQUE INDEX worktrees_folder ON worktrees (folder) WHERE state <> 'removed';
+        CREATE UNIQUE INDEX worktrees_branch ON worktrees (repository, branch) WHERE state <> 'removed';
+        ALTER TABLE sessions ADD COLUMN worktree_id TEXT REFERENCES worktrees (id);
+      `);
+    },
+  },
 ];
 
 /**

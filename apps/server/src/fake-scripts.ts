@@ -713,6 +713,11 @@ export const scripts: Record<string, Script> = {
     await player.emit(done);
   },
 
+  async folder(player) {
+    await Item.add(player, agent(`Working in ${process.cwd()}`, false));
+    await player.emit(done);
+  },
+
   async exit(player) {
     await Item.add(player, agent("Done, and this agent exits now.", false));
     await player.emit(done);

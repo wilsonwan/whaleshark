@@ -151,6 +151,9 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "sessions.markRead": noSessions,
     "sessions.markUnread": noSessions,
     "sessions.archived": noSessions,
+    "sessions.worktree": noSessions,
+    "worktrees.check": noSessions,
+    "worktrees.remove": noSessions,
     "sessions.get": noSessions,
     "timeline.fetch": noSessions,
     "timeline.subscribe": noSessions,
@@ -566,6 +569,7 @@ export const testSetups: Record<string, ServerSetup> = {
   "real-eight": withMigrations(migrations.slice(0, 8)),
   "real-nine": withMigrations(migrations.slice(0, 9)),
   "real-ten": withMigrations(migrations.slice(0, 10)),
+  "real-eleven": withMigrations(migrations.slice(0, 11)),
   // The same, on a database that can grow by only 64 pages: a disk that fills while a turn runs.
   "full-disk": {
     migrations,

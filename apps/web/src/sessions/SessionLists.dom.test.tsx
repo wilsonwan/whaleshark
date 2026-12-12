@@ -51,7 +51,7 @@ describe("rows", () => {
   test("an empty title shows New session, muted", () => {
     start([session("a", { title: "" })]);
     const empty = row("New session");
-    const title = within(empty).getByText("New session");
+    const title = within(empty).getByText("New session").closest(".truncate")!;
     expect(title.className).toContain("text-muted");
   });
 
@@ -65,6 +65,50 @@ describe("rows", () => {
     expect(row("Plain").querySelector("[data-pinned]")).toBeNull();
     expect(row("Unread").querySelector("[data-unread]")).toBeTruthy();
     expect(row("Pinned").querySelector("[data-pinned]")).toBeTruthy();
+  });
+
+  test("the second line shows the agent's name, or its id when unlisted, after the project's badge", () => {
+    start([session("a", { title: "Row", project: "p2", agent: "Claude Code", state: "done" })]);
+    const second = row("Row").children[1]!;
+    const agent = second.querySelector<HTMLElement>("[data-agent]")!;
+    expect(agent.textContent).toBe("Claude Code");
+    expect(agent.className).toContain("text-meta");
+    expect(agent.className).toContain("text-subtle");
+    expect(second.textContent).toBe("api-gatewayClaude CodeDone");
+  });
+
+  test("a long agent name is cut, and gives way before the project's badge", () => {
+    start([session("a", { title: "Row", agent: "x".repeat(300) })]);
+    const agent = row("Row").querySelector<HTMLElement>("[data-agent]")!;
+    expect(agent.textContent).toBe(`${"x".repeat(100)}…`);
+    expect(agent.className).toContain("truncate");
+    expect(agent.className).toContain("shrink-[1000]");
+    expect(agent.previousElementSibling!.className).not.toContain("shrink-");
+  });
+
+  test("a hidden character in an agent's name is shown by its code point", () => {
+    start([session("a", { title: "Row", agent: "agent\u202e" })]);
+    const agent = row("Row").querySelector("[data-agent]")!;
+    expect(
+      agent.querySelector("[data-hidden-character]")?.getAttribute("data-hidden-character"),
+    ).toBe("U+202E");
+  });
+
+  test("a title with U+202E is drawn as it is inside an isolate, apart from the rest of the row", () => {
+    const title = "\u202eevil title";
+    start([session("a", { title, project: "p2", agent: "Agent", lastActivity: T0 - 5 * minute })]);
+    const element = screen.getByRole("button", { name: /evil title/ });
+    const isolate = element.querySelector("bdi")!;
+    expect(isolate.textContent).toBe(title);
+    for (const text of ["api-gateway", "Agent", "5m", "Idle"]) {
+      expect(within(element).getByText(text).closest("bdi")).toBeNull();
+    }
+  });
+
+  test("a very long title is bounded in the row", () => {
+    start([session("a", { title: "y".repeat(500) })]);
+    const isolate = screen.getByRole("button", { name: /^y+,/ }).querySelector("bdi")!;
+    expect(isolate.textContent).toBe(`${"y".repeat(200)}…`);
   });
 
   test("a project the source does not list shows Unknown project", () => {
@@ -330,15 +374,19 @@ describe("live changes", () => {
 });
 
 describe("accessibility", () => {
-  test("a row's name holds the title, project, state, unread and pinned", () => {
+  test("a row's name holds the title, project, agent, state, unread and pinned", () => {
     start([
       session("a", { title: "Plain", project: "p2", state: "done" }),
       session("b", { title: "Both", unread: true, pinnedAt: T0 }),
       needing("c", "trust", T0, { title: "Asking" }),
     ]);
-    expect(row("Plain").getAttribute("aria-label")).toBe("Plain, api-gateway, Done");
-    expect(row("Both").getAttribute("aria-label")).toBe("Both, whaleshark, Idle, unread, pinned");
-    expect(row("Asking").getAttribute("aria-label")).toBe("Asking, whaleshark, Needs you: Trust");
+    expect(row("Plain").getAttribute("aria-label")).toBe("Plain, api-gateway, Sample agent, Done");
+    expect(row("Both").getAttribute("aria-label")).toBe(
+      "Both, whaleshark, Sample agent, Idle, unread, pinned",
+    );
+    expect(row("Asking").getAttribute("aria-label")).toBe(
+      "Asking, whaleshark, Sample agent, Needs you: Trust",
+    );
   });
 
   test("each list has its name", async () => {

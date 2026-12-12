@@ -177,6 +177,7 @@ export function testAdapter(
     turn?: Error;
     hold?: Promise<void>;
     holdTurn?: Promise<void>;
+    holdClose?: Promise<void>;
     switch?: Error;
   } = {};
   const adapter: AgentAdapter = {
@@ -252,6 +253,7 @@ export function testAdapter(
         },
         async close() {
           record.closes++;
+          await failures.holdClose;
         },
       };
     },

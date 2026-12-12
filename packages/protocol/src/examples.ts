@@ -89,11 +89,16 @@ const listedSession = (
   seq: number,
   id: string,
   state: string,
-  fields: Partial<Record<keyof typeof listFields, unknown>>,
+  fields: Partial<Record<keyof typeof listFields | "worktree", unknown>>,
   title = "",
 ) => ({
   ...session(seq, id, state, 1765451100000),
   data: { ...sessionData(state, 1765451100000), title, ...listFields, ...fields },
+});
+
+const worktreeSession = (seq: number, state: string, worktree: unknown) => ({
+  ...session(seq, sessionId, state, 1765451100000),
+  data: { ...sessionData(state, 1765451100000), ...listFields, worktree },
 });
 
 const archivedAt = 1765537200000;
@@ -377,6 +382,30 @@ const directoryChanged = [
     previous: 26,
     seq: 27,
     entities: [session(27, sessionId, "needs-you", 1765451100000, secretSessionRequest)],
+  },
+  {
+    epoch,
+    previous: 27,
+    seq: 28,
+    entities: [worktreeSession(28, "idle", { branch: "ws/fix-login", state: "ready" })],
+  },
+  {
+    epoch,
+    previous: 28,
+    seq: 29,
+    entities: [worktreeSession(29, "done", { branch: "ws/fix-login", state: "missing" })],
+  },
+  {
+    epoch,
+    previous: 29,
+    seq: 30,
+    entities: [worktreeSession(30, "done", { branch: "ws/fix-login", state: "removed" })],
+  },
+  {
+    epoch,
+    previous: 30,
+    seq: 31,
+    entities: [listedSession(31, otherSessionId, "idle", { worktree: null })],
   },
 ];
 
@@ -697,6 +726,17 @@ const sessionsStart = {
     { project: apiId, agent: "fake", mode: "accept-edits" },
     { project: apiId, agent: "fake", model: "fake-large", thinkingLevel: "high" },
     { project: apiId, agent: "fake", model: "fake-small" },
+    { project: apiId, agent: "fake", worktree: { base: { kind: "current" }, hint: "Fix login" } },
+    {
+      project: apiId,
+      agent: "fake",
+      worktree: { base: { kind: "local", branch: "develop" }, branch: "ada/fix-login" },
+    },
+    {
+      project: apiId,
+      agent: "fake",
+      worktree: { base: { kind: "remote", remote: "origin", branch: "main", fetch: false } },
+    },
   ],
   result: [
     { session: { id: sessionId, data: sessionData("idle") } },
@@ -719,6 +759,29 @@ const sessionsStart = {
           thinkingLevel: null,
           context: null,
         }),
+      },
+    },
+    {
+      session: {
+        id: sessionId,
+        data: { ...sessionData("idle"), worktree: { branch: "ws/fix-login", state: "ready" } },
+      },
+      copied: { files: 2, bytes: 1830, skipped: [], skippedCount: 0, limit: null },
+    },
+    {
+      session: {
+        id: sessionId,
+        data: { ...sessionData("idle"), worktree: { branch: "ada/fix-login", state: "ready" } },
+      },
+      copied: {
+        files: 1000,
+        bytes: 52_428_800,
+        skipped: [
+          { path: ".env.link", reason: "link" },
+          { path: ".env", reason: "exists" },
+        ],
+        skippedCount: 14,
+        limit: "files",
       },
     },
   ],
@@ -2088,10 +2151,114 @@ const dictationEnded = [
   },
 ];
 
+const worktreeFolder = "/home/ada/.whaleshark/worktrees/api-2f4c9a1e/ws-fix-login";
+
+const sessionsWorktree = {
+  params: [{ session: sessionId }],
+  result: [
+    {
+      folder: worktreeFolder,
+      sessionFolder: worktreeFolder,
+      branch: "ws/fix-login",
+      base: {
+        given: { kind: "current" },
+        commit: "4f2a9c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+      },
+      state: "ready",
+      created: 1765450800000,
+    },
+    {
+      folder: worktreeFolder,
+      sessionFolder: `${worktreeFolder}/services/api`,
+      branch: "ws/session",
+      base: {
+        given: { kind: "remote", remote: "origin", branch: "main", fetch: true },
+        commit: "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d",
+      },
+      state: "removed",
+      created: 1765450800000,
+    },
+  ],
+};
+
+const cleanCheck = {
+  present: true,
+  changed: { count: 0, paths: [] },
+  untracked: { count: 0, paths: [] },
+  ignoredChanged: { count: 0, paths: [] },
+  unpushed: { count: 0, more: false, commits: [] },
+  operation: null,
+  locked: null,
+  submodules: false,
+  branch: { name: "ws/fix-login", tip: "4f2a9c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39", delete: true },
+  head: "4f2a9c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+  fingerprint: "6a1f0c3e9b8d7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f",
+};
+
+const lossyCheck = {
+  present: true,
+  changed: { count: 2, paths: ["src/login.ts", "src/session.ts"] },
+  untracked: { count: 1, paths: ["notes.md"] },
+  ignoredChanged: { count: 1, paths: [".env"] },
+  unpushed: {
+    count: 3,
+    more: false,
+    commits: [
+      { id: "b3a2f1e", subject: "Keep the session after a failed login" },
+      { id: "c4b3a2f", subject: "Retry the login once" },
+      { id: "d5c4b3a", subject: "Test the login form" },
+    ],
+  },
+  operation: "rebase",
+  locked: { reason: "on a removable drive" },
+  submodules: true,
+  branch: { name: "ws/fix-login", tip: "8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a394f2a9c1e", delete: false },
+  head: "8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a394f2a9c1e",
+  fingerprint: "0f9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a0f9e",
+};
+
+const goneCheck = {
+  ...cleanCheck,
+  present: false,
+  branch: { name: "ws/fix-login", tip: null, delete: false },
+  head: null,
+  fingerprint: "1e2d3c4b5a6f7e8d9c0b1a2f3e4d5c6b7a8f9e0d1c2b3a4f5e6d7c8b9a0f1e2d",
+};
+
+const worktreesCheck = {
+  params: [{ session: sessionId }],
+  result: [cleanCheck, lossyCheck, goneCheck],
+};
+
+const worktreesRemove = {
+  params: [
+    { session: sessionId, fingerprint: cleanCheck.fingerprint },
+    { session: sessionId, fingerprint: lossyCheck.fingerprint, deleteUnpushedBranch: true },
+  ],
+  result: [
+    { removed: true },
+    { removed: true, folderLeft: true },
+    { removed: false, check: lossyCheck },
+  ],
+};
+
 const worktreeRefusals = [
   refusal(901, "fetch_failed", "The fetch did not finish within 2 minutes and was stopped."),
   refusal(902, "invalid_branch", "fatal: 'bad..name' is not a valid branch name"),
   refusal(903, "branch_exists", "A branch is already named main."),
+  refusal(
+    904,
+    "worktree_missing",
+    `This session's worktree is gone: ${worktreeFolder}. Remove it to clear Git's record of it, or start a new session`,
+  ),
+  refusal(
+    905,
+    "worktree_removed",
+    "This session's worktree was removed. Start a new session to keep working",
+  ),
+  refusal(906, "git_busy", "Four worktrees are being made already. Try again when one is ready."),
+  refusal(907, "invalid_params", "Check the worktree again before removing it"),
+  refusal(908, "not_found", "This session has no worktree"),
 ];
 
 const dictationRefusals = [
@@ -2361,6 +2528,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("terminals.resize", 770, terminalsResize.params),
     ...requests("terminals.close", 780, terminalsClose.params),
     ...requests("attachments.upload", 790, attachmentsUpload.params),
+    ...requests("sessions.worktree", 1100, sessionsWorktree.params),
+    ...requests("worktrees.check", 1110, worktreesCheck.params),
+    ...requests("worktrees.remove", 1120, worktreesRemove.params),
   ],
   reply: [
     { type: "reply", id: 0, result: {} },
@@ -2412,6 +2582,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(780, terminalsClose.result),
     ...replies(790, attachmentsUpload.result),
     ...attachmentRefusals,
+    ...replies(1100, sessionsWorktree.result),
+    ...replies(1110, worktreesCheck.result),
+    ...replies(1120, worktreesRemove.result),
     ...terminalRefusals,
     ...dictationRefusals,
     ...projectRefusals,
@@ -3216,6 +3389,9 @@ export const methodExamples: Record<
   "dictation.cancel": dictationCancel,
   "worktrees.bases": worktreesBases,
   "projects.setWorktreeSettings": projectsSetWorktreeSettings,
+  "sessions.worktree": sessionsWorktree,
+  "worktrees.check": worktreesCheck,
+  "worktrees.remove": worktreesRemove,
   "terminals.list": terminalsList,
   "terminals.create": terminalsCreate,
   "terminals.attach": terminalsAttach,

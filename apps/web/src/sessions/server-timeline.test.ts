@@ -4,7 +4,7 @@ import type { RequestOutcome } from "../desktop/server";
 import { connectedState, fakeServer, machine, socket, type FakeServer } from "../test/server";
 import type { TimelineListener } from "./data";
 import { appFailures } from "./project-actions";
-import { createServerSource, noSessionsYet, subscribeRetryMs } from "./server-source";
+import { createServerSource, subscribeRetryMs } from "./server-source";
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -95,6 +95,7 @@ describe("sessions", () => {
       id: "s1",
       project: "p1",
       agent: "fake",
+      agentName: "fake",
       mode: null,
       title: "",
       state: "working",
@@ -149,23 +150,6 @@ describe("sessions", () => {
   test("a state the app does not know shows as idle", async () => {
     const { source } = await live([sessionEntity("s1", 1, { state: "paused" })]);
     expect(source.getState()?.sessions[0]?.state).toBe("idle");
-  });
-
-  test("the row actions still fail", async () => {
-    const { source } = await live([sessionEntity("s1", 1)]);
-    for (const action of [
-      source.pin("s1"),
-      source.unpin("s1"),
-      source.rename("s1", "A title"),
-      source.snooze("s1", 1),
-      source.wake("s1"),
-      source.archive("s1"),
-      source.unarchive("s1"),
-      source.markRead("s1"),
-      source.markUnread("s1"),
-    ]) {
-      await expect(action).rejects.toThrow(noSessionsYet);
-    }
   });
 });
 
@@ -333,9 +317,11 @@ describe("following a timeline", () => {
       source.subscribeTimeline("s1", listener);
       fake.replyTo("timeline.subscribe", { outcome: "failure", reason: "timeout" });
       await vi.advanceTimersByTimeAsync(subscribeRetryMs - 1);
-      expect(fake.waiting()).toEqual(["directory.subscribe"]);
+      expect(timelineRequests(fake)).toEqual([]);
       await vi.advanceTimersByTimeAsync(1);
-      expect(fake.waiting()).toEqual(["directory.subscribe", "timeline.subscribe"]);
+      expect(timelineRequests(fake).map((request) => request.method)).toEqual([
+        "timeline.subscribe",
+      ]);
       expect(received).toEqual([]);
     } finally {
       vi.useRealTimers();

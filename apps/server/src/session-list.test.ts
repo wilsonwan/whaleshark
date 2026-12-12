@@ -49,7 +49,13 @@ const approval = {
 } as const;
 
 function setup(
-  options: { db?: DatabaseSync; clock?: TestClock; limit?: number; maxQueued?: number } = {},
+  options: {
+    db?: DatabaseSync;
+    clock?: TestClock;
+    limit?: number;
+    maxQueued?: number;
+    presence?: { present: () => Promise<boolean> };
+  } = {},
 ) {
   const db = options.db ?? memoryDatabase();
   if (!options.db) {
@@ -101,6 +107,7 @@ function setup(
       log,
     }),
     clock,
+    ...(options.presence && { presence: options.presence }),
     archivedCount: (count) => machine.setArchivedSessions(count),
     closeTerminals: (id) => {
       closedTerminals.push(id);
@@ -1113,5 +1120,137 @@ describe("database errors in the methods", () => {
       await expect(Promise.resolve().then(call)).rejects.toSatisfy(isStorageError);
     }
     expect(changes.length).toBe(from);
+  });
+});
+
+describe("the worktree of a session", () => {
+  const worktree = {
+    id: "5e0c1a2b-3d4e-4f60-8a1b-2c3d4e5f6a7b",
+    branch: "ws/held",
+    state: "ready",
+    folder: "/nonexistent/worktrees/held",
+    sessionFolder: "/nonexistent/worktrees/held",
+    repository: "/nonexistent/repo/.git",
+  } as const;
+
+  function inWorktree(scene: ReturnType<typeof setup>): string {
+    scene.db
+      .prepare(
+        "INSERT INTO worktrees (id, project_id, session_id, repository, folder, session_folder, branch, base, base_commit, state, created, removed) VALUES (?, ?, NULL, ?, ?, ?, ?, '{\"kind\":\"current\"}', ?, 'creating', 0, NULL)",
+      )
+      .run(
+        worktree.id,
+        projectId,
+        worktree.repository,
+        worktree.folder,
+        worktree.sessionFolder,
+        worktree.branch,
+        "0".repeat(40),
+      );
+    return scene.sessions.start({ project: projectId, agent: "test" }, worktree).session.id;
+  }
+
+  test("a session held working, working on a turn or asking the user keeps its worktree", async () => {
+    const scene = setup({ presence: { present: async () => true } });
+    const { sessions, clock, report } = scene;
+    const id = inWorktree(scene);
+    const removals: string[] = [];
+    const remove = async () => {
+      removals.push(id);
+      return { removed: true };
+    };
+    const busy = {
+      code: "session_busy",
+      message:
+        "The session is working on a turn, so its worktree cannot be removed until the turn ends",
+    };
+    sessions.send({ session: id, text: "go" });
+    await tick();
+    expect(await asyncRefusalOf(() => sessions.removeWorktree(id, remove))).toEqual(busy);
+    report(approval);
+    expect(scene.data(id).state).toBe("needs-you");
+    expect(await asyncRefusalOf(() => sessions.removeWorktree(id, remove))).toEqual(busy);
+    report({ type: "turn-ended", outcome: "done" });
+    sessions.setHold(id, { reason: "a build", until: clock.now() + minute });
+    expect(await asyncRefusalOf(() => sessions.removeWorktree(id, remove))).toEqual(busy);
+    expect(removals).toEqual([]);
+    expect(scene.last().closes).toBe(0);
+    clock.advance(minute);
+    const seen: { closes: number; terminals: readonly string[] }[] = [];
+    const look = () =>
+      seen.push({ closes: scene.last().closes, terminals: [...scene.closedTerminals] });
+    await sessions.removeWorktree(id, async (_project, _worktree, close) => {
+      look();
+      await close();
+      look();
+      return { removed: true };
+    });
+    expect(seen).toEqual([
+      { closes: 0, terminals: [] },
+      { closes: 1, terminals: [id] },
+    ]);
+    expect(scene.closedTerminals).toEqual([id, id]);
+    expect(scene.data(id).worktree).toEqual({ branch: "ws/held", state: "removed" });
+  });
+
+  test("a session whose worktree is missing or removed takes no message and no compaction", async () => {
+    const scene = setup();
+    const { sessions } = scene;
+    const id = inWorktree(scene);
+    await sessions.checkWorktrees();
+    expect(scene.data(id).worktree).toEqual({ branch: "ws/held", state: "missing" });
+    expect(scene.logs).toContain(`The worktree of session ${id} is gone`);
+    const missing = {
+      code: "worktree_missing",
+      message: `This session's worktree is gone: ${worktree.folder}. Remove it to clear Git's record of it, or start a new session`,
+    };
+    expect(refusalOf(() => sessions.send({ session: id, text: "go" }))).toEqual(missing);
+    expect(refusalOf(() => sessions.compact({ session: id }))).toEqual(missing);
+    await sessions.removeWorktree(id, async () => ({ removed: true }));
+    const removed = {
+      code: "worktree_removed",
+      message: "This session's worktree was removed. Start a new session to keep working",
+    };
+    expect(refusalOf(() => sessions.send({ session: id, text: "go" }))).toEqual(removed);
+    expect(refusalOf(() => sessions.compact({ session: id }))).toEqual(removed);
+    expect(scene.opened).toEqual([]);
+  });
+
+  test("a removal that fails changes nothing", async () => {
+    const scene = setup();
+    const id = inWorktree(scene);
+    await expect(
+      scene.sessions.removeWorktree(id, () => Promise.reject(new MethodError("git_failed", "no"))),
+    ).rejects.toThrow("no");
+    expect(scene.data(id).worktree).toEqual({ branch: "ws/held", state: "ready" });
+    expect(scene.db.prepare("SELECT state, removed FROM worktrees").get()).toEqual({
+      state: "ready",
+      removed: null,
+    });
+    expect(await scene.sessions.removeWorktree(id, async () => ({ removed: false }))).toEqual({
+      removed: false,
+    });
+    expect(scene.data(id).worktree?.state).toBe("ready");
+    expect(scene.closedTerminals).toEqual([]);
+  });
+
+  test("the terminals close once the agent's process has ended", async () => {
+    const scene = setup({ presence: { present: async () => true } });
+    const id = inWorktree(scene);
+    scene.sessions.send({ session: id, text: "go" });
+    await tick();
+    scene.report({ type: "turn-ended", outcome: "done" });
+    let ended = () => {};
+    scene.failures.holdClose = new Promise((settle) => (ended = settle));
+    const removing = scene.sessions.removeWorktree(id, async (_project, _worktree, close) => {
+      await close();
+      return { removed: false };
+    });
+    await tick();
+    expect(scene.last().closes).toBe(1);
+    expect(scene.closedTerminals).toEqual([]);
+    ended();
+    await removing;
+    expect(scene.closedTerminals).toEqual([id]);
   });
 });
