@@ -1435,3 +1435,37 @@ describe("what the mapping remembers", () => {
     expect(run.drops).toEqual([]);
   });
 });
+
+test("bad usage cannot prevent settlement or replace the last valid totals", () => {
+  const run = start();
+  const model = {
+    inputTokens: 10,
+    outputTokens: 4,
+    cacheReadInputTokens: 1,
+    cacheCreationInputTokens: 0,
+  };
+  run.feed(
+    { ...success, total_cost_usd: 0.0000005, modelUsage: { m: model } },
+    { ...success, total_cost_usd: 1, modelUsage: { m: { ...model, inputTokens: -1 } } },
+    { ...success, total_cost_usd: -1, modelUsage: {} },
+    { ...success, total_cost_usd: 0.00000149, modelUsage: { m: { ...model, inputTokens: 11 } } },
+  );
+  expect(run.events.filter((event) => event.type === "usage")).toMatchObject([
+    { input: 10, cost: 1 },
+    { input: 1, cost: 0 },
+  ]);
+  expect(run.drops).toHaveLength(2);
+  expect(run.events.filter((event) => event.type === "turn-ended")).toHaveLength(4);
+});
+
+test("a cost without a model is recorded up to the adapter limit", () => {
+  const run = start();
+  run.feed(
+    { ...success, total_cost_usd: 1000000, modelUsage: {} },
+    { ...success, total_cost_usd: 2000001, modelUsage: {} },
+  );
+  expect(run.events.filter((event) => event.type === "usage")).toMatchObject([
+    { model: null, cost: 1000000000000 },
+  ]);
+  expect(run.drops).toHaveLength(1);
+});

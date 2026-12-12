@@ -105,13 +105,18 @@ afterEach(async () => {
   await Promise.all(opened.splice(0).map((session) => session.close()));
 });
 
-async function openSession(mode: PermissionMode, trusted = true): Promise<Opened> {
+async function openSession(
+  mode: PermissionMode,
+  trusted = true,
+  usageSoFar?: AdapterOpenOptions["usageSoFar"],
+): Promise<Opened> {
   const project = join(root, "project");
   mkdirSync(project, { recursive: true });
   const events: AdapterEvent[] = [];
   const logs: string[] = [];
   const drops: string[] = [];
   const session = await claudeCodeAdapter({ locate: () => standIn(standInVersion) }).open({
+    usageSoFar,
     sessionId: "s1",
     folder: project,
     mode,
@@ -523,4 +528,44 @@ describe("readSignedIn", () => {
       expect(readSignedIn(output)).toBeUndefined();
     },
   );
+});
+
+test("Claude Code reports only each turn's increments and gives the rounding remainder to the largest share", async () => {
+  const run = await openSession("full-access");
+  for (const text of ["usage-one", "usage-two", "usage-zero", "usage-three", "usage-reset"]) {
+    expect(await turn(run, text)).toMatchObject({ outcome: "done" });
+  }
+  expect(run.events.filter((e) => e.type === "usage")).toMatchObject([
+    { model: "first", input: 10, output: 4, reasoning: 3, cost: 8 },
+    { model: "second", input: 10, output: 5, reasoning: null, cost: 3 },
+    { model: "first", input: 10, output: 2, cacheRead: 10, cacheWrite: 10, reasoning: 2, cost: 2 },
+    { model: "second", input: 10, output: 2, cost: 5 },
+    { model: "first", input: 15, output: 3, reasoning: 3, cost: 3 },
+    { model: "second", input: 15, output: 3, cost: 2 },
+    { model: "first", input: 1, output: 2, reasoning: 1, cost: 0 },
+    { model: "second", input: 1, output: 3, cost: 4 },
+  ]);
+  expect(run.drops).toEqual([]);
+});
+
+test("a zeroed first result after a resume leaves the stored totals in place", async () => {
+  const run = await openSession("full-access", true, {
+    cost: 11n,
+    models: new Map([
+      [
+        "first",
+        { input: 10n, output: 4n, cacheRead: 10n, cacheWrite: 10n, reasoning: 3n, cost: 8n },
+      ],
+      [
+        "second",
+        { input: 10n, output: 5n, cacheRead: 0n, cacheWrite: 0n, reasoning: null, cost: 3n },
+      ],
+    ]),
+  });
+  await turn(run, "usage-zero");
+  await turn(run, "usage-two");
+  expect(run.events.filter((e) => e.type === "usage")).toMatchObject([
+    { model: "first", input: 10, output: 2, reasoning: 2, cost: 1 },
+    { model: "second", input: 10, output: 2, cost: 6 },
+  ]);
 });

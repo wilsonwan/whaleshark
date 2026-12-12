@@ -1,10 +1,12 @@
-import type { AdapterEvent, ReportedTurnEnd } from "./adapter.ts";
+import { ClaudeCodeUsage } from "./claude-code-usage.ts";
+import type { AdapterEvent, ReportedTurnEnd, UsageSoFar } from "./adapter.ts";
 import type { DiffLine, Hunk, ItemContent, Tool, ToolStatus } from "@whaleshark/protocol";
 import { cutString, fitContent } from "./item-size.ts";
 
 export const claudeCodeAuthor = "Claude Code";
 
 export interface MappingSink {
+  usageSoFar?: UsageSoFar;
   report(event: AdapterEvent): void;
   /** Something unreadable: counted and logged by the server as a dropped event. */
   drop(reason: string): void;
@@ -75,6 +77,7 @@ const silentTypes = new Set([
  */
 export class ClaudeCodeMapping {
   #sink: MappingSink;
+  #usage: ClaudeCodeUsage;
   #messages = new Map<string, MessageState>();
   #streamingMessage: string | null = null;
   #textItems = new Map<string, TextStatus>();
@@ -85,6 +88,7 @@ export class ClaudeCodeMapping {
 
   constructor(sink: MappingSink) {
     this.#sink = sink;
+    this.#usage = new ClaudeCodeUsage(sink.usageSoFar);
   }
 
   /** Maps one message the SDK yielded. Never throws. */
@@ -411,6 +415,7 @@ export class ClaudeCodeMapping {
   }
 
   #result(message: Fields): void {
+    this.#usage.result(message, this.#sink);
     const end = this.#turnEnd(message);
     const reason = message.startup_failure_reason;
     if (end.outcome === "failed" && typeof reason === "string") {

@@ -544,7 +544,12 @@ async function runTool(
   return id;
 }
 
-async function success(player: StandInPlayer, text: string, isError = false): Promise<void> {
+async function success(
+  player: StandInPlayer,
+  text: string,
+  isError = false,
+  totals = { total_cost_usd: 0, modelUsage: {} },
+): Promise<void> {
   await player.write({
     type: "result",
     subtype: "success",
@@ -554,9 +559,8 @@ async function success(player: StandInPlayer, text: string, isError = false): Pr
     duration_api_ms: 1,
     num_turns: 1,
     stop_reason: "end_turn",
-    total_cost_usd: 0,
+    ...totals,
     usage,
-    modelUsage: {},
     permission_denials: [],
     ...envelope(player),
   });
@@ -722,7 +726,39 @@ const questionCall: ToolCall = {
   text: "The user answered your questions.",
 };
 
+function usageResult(
+  total_cost_usd: number,
+  input: number,
+  output: number,
+  a?: number,
+  b?: number,
+): StandInScript {
+  const modelUsage = {
+    first: {
+      inputTokens: input,
+      outputTokens: output,
+      cacheReadInputTokens: input,
+      cacheCreationInputTokens: input,
+      thinkingTokens: output - 1,
+      costUSD: a,
+    },
+    second: {
+      inputTokens: input,
+      outputTokens: output + 1,
+      cacheReadInputTokens: 0,
+      cacheCreationInputTokens: 0,
+      costUSD: b,
+    },
+  };
+  return (player) => success(player, "ok", false, { total_cost_usd, modelUsage });
+}
+
 export const standInScripts: Record<string, StandInScript> = {
+  "usage-one": usageResult(0.0000105, 10, 4, 0.000007, 0.000003),
+  "usage-two": usageResult(0.000018, 20, 6, 0.000009, 0.000008),
+  "usage-three": usageResult(0.000023, 35, 9, 0.000012, 0.00001),
+  "usage-reset": usageResult(0.000004, 1, 2),
+  "usage-zero": (player) => success(player, "zero"),
   default: (player) => playDefault(player, true),
 
   nopartial: (player) => playDefault(player, false),

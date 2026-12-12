@@ -53,3 +53,7 @@ an agent id (or `null` for any agent), a model id and four rates in US dollars p
 million tokens, as in the table. Model ids match without regard to case. An
 agent-specific price takes precedence. An empty list restores the shipped prices.
 Changing prices recalculates estimates and leaves reported costs alone.
+
+The optional real-agent check `pnpm exec node scripts/check-claude-code.ts --usage`
+spends Claude Code usage. It sends two short prompts with a server restart between
+them and compares the stored rows with the SDK results. It runs only by hand.
