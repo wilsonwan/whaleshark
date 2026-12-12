@@ -147,6 +147,14 @@ describe("items from the server that were once unknown", () => {
     expect(screen.queryByRole("article")).toBeNull();
   });
 
+  test("a notice marks hidden characters in a fence language and keeps the label text", () => {
+    const lang = "test\u202elanguage";
+    draw({ kind: "notice", id: "n", seq: 1, rev: 1, time: T0, text: "~~~" + lang + "\ncode\n~~~" });
+    const note = screen.getByRole("note", { name: "Session notice" });
+    expect(note.querySelector('[data-hidden-character="U+202E"]')).toBeTruthy();
+    expect(note.textContent).toContain(lang);
+  });
+
   test("a full notice reveals hidden characters in prose, links and code", () => {
     const prefix = "Here\u202e [link\u200b](https://example.org) `x\u2060`\n\n```\n\ufeff";
     const text = prefix.padEnd(3996, "x") + "\n```";
