@@ -82,6 +82,20 @@ function setup() {
 }
 
 describe("the server bridge", () => {
+  test("never sends page HTML through the renderer request bridge", () => {
+    const { connection, send, own } = setup();
+    expect(
+      send(
+        serverChannels.request,
+        own,
+        "pages.read",
+        { session: "s", page: "p" },
+        undefined,
+        "local",
+      ),
+    ).toBeUndefined();
+    expect(connection.request).not.toHaveBeenCalled();
+  });
   test("acts on every message from the window's own page", async () => {
     const { connection, send, own } = setup();
     expect(await send(serverChannels.install, own)).toEqual({ ok: true });

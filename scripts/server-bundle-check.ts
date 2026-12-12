@@ -1,3 +1,4 @@
+import { checkPiExtension } from "./pi-extension-check.ts";
 import { fork, spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import {
   closeSync,
@@ -510,6 +511,9 @@ export async function checkServerBundle(options: {
       throw new Error(`The speech engine's library ${library} is not inside ${copy}`);
     }
     log(`ok: transcribe-cpp loads its library from the bundle: ${library.slice(copy.length + 1)}`);
+
+    await checkPiExtension(join(copy, "lib/pi-extension.js"), root, node);
+    log("ok: the Pi extension registers the supplied server");
 
     const engine = observe(
       fork(builtEngineProgram(copy), ["real"], {

@@ -89,6 +89,8 @@ function validReply(command: Command, record: Fields) {
       return fields(data);
     case "set_model":
       return fields(data) && typeof data.provider === "string" && typeof data.id === "string";
+    case "get_last_assistant_text":
+      return fields(data) && (typeof data.text === "string" || data.text === null);
     case "get_available_models":
       return fields(data) && Array.isArray(data.models);
     case "get_available_thinking_levels":
@@ -110,6 +112,7 @@ type Command =
   | "get_session_stats"
   | "set_model"
   | "set_thinking_level"
+  | "get_last_assistant_text"
   | "get_available_models"
   | "get_available_thinking_levels"
   | "steer"

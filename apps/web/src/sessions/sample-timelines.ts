@@ -375,6 +375,15 @@ export function sampleTimelines(start: number): Record<string, ItemDraft[]> {
         streaming: false,
         time: ago(11 * minute),
       },
+      {
+        kind: "page",
+        id: "backoff",
+        page: "backoff",
+        title: "Tunnel backoff and recovery",
+        size: 1420,
+        removed: false,
+        time: ago(10 * minute + 50_000),
+      },
       openRequestItem("s01", start),
     ],
     s02: [
