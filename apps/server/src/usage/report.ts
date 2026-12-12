@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { setImmediate } from "node:timers/promises";
 import { errorCode, type ParsedParams, type PriceRow, type Result } from "@whaleshark/protocol";
 import { MethodError } from "../method-error.ts";
+import type { UsageHistory } from "./history.ts";
 import { prices, pricesAsOf, type Rates } from "./prices.ts";
 
 type Report = Result<"usage.report">;
@@ -126,13 +127,15 @@ type UsageRow = [
 ];
 
 export async function usageReport(
-  db: DatabaseSync,
+  history: UsageHistory,
   params: Params,
   overrides: PriceRow[] = [],
   step = 10_000,
   now = () => performance.now(),
 ): Promise<Report> {
   const deadline = now() + 5000;
+  const { db } = history;
+  let revision = history.revision;
   function check() {
     if (now() >= deadline)
       throw new MethodError(errorCode.timedOut, "The usage report took 5 seconds.");
@@ -142,7 +145,7 @@ export async function usageReport(
     throw new MethodError(errorCode.notFound, "There is no such project.");
   }
   const price = prices(overrides);
-  const totals = new Figures();
+  let totals = new Figures();
   const groups = new Map<string, Group>();
   const fields =
     "at,id,session_id,turn_seq,project_id,agent,model,input,output,cache_read,cache_write,cost_micros";
@@ -192,6 +195,14 @@ export async function usageReport(
     if (rows.length < step) break;
     await setImmediate();
     check();
+    if (history.revision !== revision) {
+      revision = history.revision;
+      at = BigInt(since);
+      id = 0n;
+      totals = new Figures();
+      groups.clear();
+      turnsAtTime.clear();
+    }
   }
   const sorted = [...groups.values()].sort((a, b) => {
     const difference = b.figures.size - a.figures.size;

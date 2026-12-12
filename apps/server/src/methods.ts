@@ -381,7 +381,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
       if (projects.setTrust(params.project, params.trust)) sessions.trustChanged(params.project);
       return {};
     },
-    "usage.report": (params) => usageReport(parts.db, params, settings.values.priceOverrides),
+    "usage.report": (params) => usageReport(sessions.usage, params, settings.values.priceOverrides),
     "settings.update": (params) => {
       settings.update(params);
       return {};

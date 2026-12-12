@@ -47,7 +47,7 @@ test("half a million turns with identical timestamps fit the report deadline and
   history.start();
   const range = { ...params, since: clock.now(), until: clock.now() + 1 };
   const started = performance.now();
-  const result = await usageReport(db, range);
+  const result = await usageReport(history, range);
   expect(performance.now() - started).toBeLessThan(5000);
   expect(result.totals).toMatchObject({
     turns: 500000,
@@ -94,7 +94,7 @@ test("the read yields between small steps, includes since, excludes until and ro
     { ...event, input: 5 },
   );
   let turns = 0;
-  const work = usageReport(db, params, [rate], 3);
+  const work = usageReport(history, params, [rate], 3);
   const progress = async () => {
     for (let i = 0; i < 5; i++) {
       await setImmediate();
@@ -116,16 +116,16 @@ test("the read yields between small steps, includes since, excludes until and ro
     { agent: "fake", estimatedCostMicros: 11 },
     { agent: "other", estimatedCostMicros: 1 },
   ]);
-  expect((await usageReport(db, { ...params, agent: "other" })).totals.input).toBe(5);
-  expect((await usageReport(db, { ...params, project: "p" })).totals.input).toBe(106);
+  expect((await usageReport(history, { ...params, agent: "other" })).totals.input).toBe(5);
+  expect((await usageReport(history, { ...params, project: "p" })).totals.input).toBe(106);
   let time = 0;
-  const slow = usageReport(db, params, [], 2, () => time);
+  const slow = usageReport(history, params, [], 2, () => time);
   time = 5000;
   await expect(slow).rejects.toMatchObject({ code: "timed_out" });
 });
 
 test("largest tokens at the highest rate and repeated events beyond SQLite's signed integer range stay exact", async () => {
-  const { db, history } = setup();
+  const { history } = setup();
   const max = Number.MAX_SAFE_INTEGER;
   const price = { ...rate, input: 10000, output: 10000, cacheRead: 10000, cacheWrite: 10000 };
   const usage = {
@@ -138,7 +138,7 @@ test("largest tokens at the highest rate and repeated events beyond SQLite's sig
   };
   for (let i = 0; i < 1025; i++) history.record(session, { seq: 1, at: 11 }, usage);
   const total = BigInt(max) * 1025n;
-  const report = await usageReport(db, params, [price]);
+  const report = await usageReport(history, params, [price]);
   expect(report.totals).toMatchObject({
     turns: 1,
     input: String(total),
@@ -150,27 +150,27 @@ test("largest tokens at the highest rate and repeated events beyond SQLite's sig
 });
 
 test("a full page has the largest groups first, with totals over every page", async () => {
-  const { db, history } = setup();
+  const { history } = setup();
   for (let i = 1; i <= 201; i++)
     history.record(session, { seq: i, at: 15 }, { ...event, model: "m" + i, input: i });
-  const first = await usageReport(db, params);
+  const first = await usageReport(history, params);
   expect(first.rows).toHaveLength(200);
   expect(first.rows[0]).toMatchObject({ model: "m201", input: 201 });
   expect(first.next).toBe(200);
-  const last = await usageReport(db, { ...params, offset: 200 });
+  const last = await usageReport(history, { ...params, offset: 200 });
   expect(last.rows).toMatchObject([{ model: "m1" }]);
   expect(last.next).toBeNull();
   expect(last.totals).toEqual(first.totals);
 });
 
 test("models sharing a turn across steps count once in the project and session and once each by model", async () => {
-  const { db, history } = setup();
+  const { history } = setup();
   const turn = { seq: 1, at: 11 };
   history.record(session, turn, { ...event, input: 0, output: 1, cost: 0 });
   history.record(session, turn, { ...event, model: null, input: 0, output: 3 });
   history.record(session, { seq: 2, at: 11 }, { ...event, model: null, input: 0, output: 2 });
   for (const by of ["project", "session", "model"] as const) {
-    const report = await usageReport(db, { ...params, by }, [rate], 1);
+    const report = await usageReport(history, { ...params, by }, [rate], 1);
     expect(report.totals).toMatchObject({
       turns: 2,
       cacheHitRate: null,
@@ -186,4 +186,17 @@ test("models sharing a turn across steps count once in the project and session a
       ]);
     else expect(report.rows).toMatchObject([{ turns: 2, priced: "mixed" }]);
   }
+});
+
+test("a late event during a report cannot leave half of a turn at an older value", async () => {
+  const { history } = setup();
+  const turn = { seq: 1, at: 11 };
+  history.record(session, turn, event);
+  history.record(session, turn, { ...event, model: "second" });
+  const pending = usageReport(history, params, [], 1);
+  history.record(session, turn, event);
+  history.record(session, turn, { ...event, model: "second" });
+  const result = await pending;
+  expect(result.totals).toMatchObject({ turns: 1, input: 4 });
+  expect(result.rows).toMatchObject([{ input: 2 }, { input: 2 }]);
 });

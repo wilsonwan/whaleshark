@@ -42,21 +42,23 @@ function stored(value: bigint | null) {
 }
 
 export class UsageHistory {
-  #db: DatabaseSync;
+  readonly db: DatabaseSync;
+  revision = 0;
   #clock: SessionClock;
   #fail: (error: unknown) => void;
   #timer?: unknown;
   #rows = 0;
 
   constructor(db: DatabaseSync, clock: SessionClock, fail: (error: unknown) => void) {
-    this.#db = db;
+    this.db = db;
     this.#clock = clock;
     this.#fail = fail;
   }
 
   start(): void {
-    this.#db.prepare("DELETE FROM usage WHERE at < ?").run(this.#clock.now() - 400 * day);
-    this.#rows = Number(this.#db.prepare("SELECT count(*) AS n FROM usage").get()?.n);
+    this.revision++;
+    this.db.prepare("DELETE FROM usage WHERE at < ?").run(this.#clock.now() - 400 * day);
+    this.#rows = Number(this.db.prepare("SELECT count(*) AS n FROM usage").get()?.n);
     this.#trim();
     this.#timer = this.#clock.setTimeout(() => {
       try {
@@ -73,7 +75,8 @@ export class UsageHistory {
 
   #trim(): void {
     if (this.#rows <= maxRows) return;
-    const deleted = this.#db
+    this.revision++;
+    const deleted = this.db
       .prepare(`DELETE FROM usage WHERE id IN (
       SELECT id FROM usage WHERE at IS NOT NULL ORDER BY at, id LIMIT ?
     )`)
@@ -82,13 +85,14 @@ export class UsageHistory {
   }
 
   settle(session: string, now: number): void {
-    this.#db
+    const updated = this.db
       .prepare("UPDATE usage SET at = ? WHERE session_id = ? AND at IS NULL")
       .run(now, session);
+    if (updated.changes) this.revision++;
   }
 
   soFar(session: string): UsageSoFar {
-    const query = this.#db.prepare(
+    const query = this.db.prepare(
       "SELECT model,input,output,cache_read,cache_write,reasoning,cost_micros FROM usage WHERE session_id = ? AND model IS NOT NULL",
     );
     query.setReadBigInts(true);
@@ -117,7 +121,7 @@ export class UsageHistory {
       typeof event.model === "string" ? event.model.slice(0, maxModelIdLength) : event.model;
     let model = modelIdSchema.safeParse(id).success ? id : null;
     const reason = model === null && event.model !== null ? "an invalid usage model" : undefined;
-    const query = this.#db.prepare(
+    const query = this.db.prepare(
       "SELECT * FROM usage WHERE session_id = ? AND turn_seq = ? ORDER BY id",
     );
     query.setReadBigInts(true);
@@ -140,18 +144,19 @@ export class UsageHistory {
       stored(add(event.cost === null ? null : BigInt(event.cost), previous?.cost ?? null)),
     ];
     if (row) {
-      this.#db
+      this.db
         .prepare(`UPDATE usage SET model=?, input=?, output=?, cache_read=?, cache_write=?,
         reasoning=?, cost_micros=? WHERE id=?`)
         .run(...values, row.id);
     } else {
-      this.#db
+      this.db
         .prepare(`INSERT INTO usage (session_id,project_id,agent,turn_seq,at,model,input,output,
         cache_read,cache_write,reasoning,cost_micros) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
         .run(session.id, session.project, session.agent, turn.seq, turn.at, ...values);
       this.#rows++;
       this.#trim();
     }
+    if (turn.at !== null) this.revision++;
     return reason;
   }
 }
