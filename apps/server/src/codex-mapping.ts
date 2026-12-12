@@ -1,3 +1,5 @@
+import type { CodexRequests } from "./codex-requests.ts";
+import type { RpcId } from "./codex-rpc.ts";
 import { randomUUID } from "node:crypto";
 import {
   maxCompactionErrorLength,
@@ -24,6 +26,9 @@ const maxSummaryLength = 200;
 
 export interface MappingSink {
   report(event: AdapterEvent): void;
+  requests?: CodexRequests;
+  overflow?(): void;
+  sandboxFailure?(text: string): string | undefined;
   receipt?(id: string): void;
   rerouted?(model: string): void;
   drop(reason: string): void;
@@ -171,7 +176,9 @@ export class CodexMapping {
   #model: string | null = null;
   #turn: TurnState = { state: "none" };
   #open = new Map<string, OpenItem>();
-  #early = new Set<{ method: string; params: string }>();
+  #early = new Set<
+    { length: number } & ({ method: string; params: string; editBytes: number } | { id: RpcId })
+  >();
   #earlyLength = 0;
   #error: string | undefined;
   #manual = false;
@@ -199,6 +206,7 @@ export class CodexMapping {
   turnStarting(manual = false): void {
     this.#manual = manual;
     this.#reset();
+    this.#sink.requests?.start(this.#thread);
     this.#waitingForReply = manual;
     this.#turn = { state: "starting" };
   }
@@ -206,9 +214,14 @@ export class CodexMapping {
   /** Takes the id from the answer to `turn/start`. */
   turnStarted(id: string): void {
     this.#turn = { state: "running", id };
+    this.#sink.requests?.running(id);
     for (const early of this.#early) {
       this.#early.delete(early);
-      this.notification(early.method, JSON.parse(early.params));
+      if ("id" in early) this.#sink.requests?.replay(early.id);
+      else {
+        this.#sink.requests?.releaseEdit(early.editBytes);
+        this.notification(early.method, JSON.parse(early.params));
+      }
     }
     this.#earlyLength = 0;
   }
@@ -227,9 +240,29 @@ export class CodexMapping {
     this.#reset();
   }
 
+  request(id: RpcId, method: string, params: unknown): boolean {
+    return (
+      this.#sink.requests?.receive(id, method, params, (length) => {
+        this.#early.add({ id, length });
+        this.#limit(length);
+      }) ?? false
+    );
+  }
+
   notification(method: string, params: unknown): void {
     if (this.#pendingEnd) return;
     try {
+      if (this.#sink.requests && isFields(params)) {
+        if (
+          this.#turn.state === "starting" &&
+          (method === "serverRequest/resolved" ||
+            method === "thread/started" ||
+            ((method === "turn/started" || method === "turn/completed") &&
+              params.threadId !== this.#thread))
+        )
+          return this.#hold(method, params);
+        this.#sink.requests.observe(method, params);
+      }
       this.#map(method, params);
     } catch {
       this.#sink.drop("a notification from Codex that could not be mapped");
@@ -265,6 +298,7 @@ export class CodexMapping {
   }
 
   #reset(): void {
+    this.#sink.requests?.end();
     this.#open.clear();
     this.#early.clear();
     this.#earlyLength = 0;
@@ -287,13 +321,25 @@ export class CodexMapping {
   }
 
   #hold(method: string, params: unknown): void {
-    const early = { method, params: JSON.stringify(params) };
-    this.#early.add(early);
-    this.#earlyLength += early.params.length;
+    const json = JSON.stringify(params);
+    const editBytes =
+      isFields(params) && isFields(params.item) && params.item.type === "fileChange"
+        ? Buffer.byteLength(json)
+        : 0;
+    if (editBytes && this.#sink.requests && !this.#sink.requests.holdEdit(editBytes)) return;
+    this.#early.add({ method, params: json, length: json.length, editBytes });
+    this.#limit(json.length);
+  }
+
+  #limit(length: number): void {
+    this.#earlyLength += length;
     for (const oldest of this.#early) {
       if (this.#early.size <= maxEarlyNotifications && this.#earlyLength <= maxEarlyLength) return;
+      if ("id" in oldest || oldest.method === "serverRequest/resolved")
+        return this.#sink.overflow?.();
+      this.#sink.requests?.releaseEdit(oldest.editBytes);
       this.#early.delete(oldest);
-      this.#earlyLength -= oldest.params.length;
+      this.#earlyLength -= oldest.length;
       this.#sink.drop("a notification from Codex past those held before the turn's id is known");
     }
   }
@@ -324,9 +370,24 @@ export class CodexMapping {
     const open = this.#open.get(key);
     const read = reader(item, phase, open ? open.model : this.#model);
     if (read === undefined) {
+      if (type === "fileChange" && phase === "started" && !open)
+        this.#sink.requests?.edit(id, null);
       return this.#sink.drop("an item from Codex that does not match its schema");
     }
     if (read === "nothing") return;
+    if (
+      type === "fileChange" &&
+      this.#sink.requests &&
+      read.content.kind === "tool" &&
+      read.content.tool.kind === "edit"
+    ) {
+      if (phase === "started") {
+        if (open || this.#open.size >= maxOpenItems || read.unreadablePart)
+          this.#sink.requests.edit(id, null);
+        else this.#sink.requests.edit(id, read.content.tool);
+      } else if (phase === "completed" && open?.type === type)
+        this.#sink.requests.edit(id, undefined);
+    }
     if (phase === "started") this.#started(key, type, read);
     else this.#completed(key, type, read);
   }
@@ -536,7 +597,10 @@ export class CodexMapping {
     const error = isFields(turn.error) ? turn.error : {};
     const parts = [shownText(error.message), shownText(error.additionalDetails)];
     const given = parts.filter((part) => part !== undefined).join("\n");
-    return { outcome: "failed", error: given || (this.#error ?? unknownErrorText) };
+    const text = given || (this.#error ?? unknownErrorText);
+    if (error.codexErrorInfo === "sandboxError")
+      return { outcome: "failed", error: this.#sink.sandboxFailure?.(text) ?? text };
+    return { outcome: "failed", error: text };
   }
 }
 

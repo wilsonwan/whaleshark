@@ -15,6 +15,21 @@ export const unknownErrorText = "Codex reported an error";
 const maxRequestIdLength = 256;
 const methodNotFound = -32601;
 
+export const commandApproval = "item/commandExecution/requestApproval";
+export const editApproval = "item/fileChange/requestApproval";
+export const permissionsApproval = "item/permissions/requestApproval";
+export const userInput = "item/tool/requestUserInput";
+export const elicitation = "mcpServer/elicitation/request";
+
+export const supportedRequests = new Set([
+  commandApproval,
+  editApproval,
+  permissionsApproval,
+  userInput,
+  elicitation,
+]);
+
+export type RpcId = number | string;
 export type Fields = Readonly<Record<string, unknown>>;
 
 export function isFields(value: unknown): value is Fields {
@@ -38,6 +53,8 @@ export class CodexEndedError extends Error {}
 export interface CodexRpcOptions {
   write: (text: string) => void;
   unreadBytes: () => number;
+  onRequest?: (id: RpcId, method: string, params: unknown) => boolean;
+  onInvalidRequest?: () => void;
   onNotification: (method: string, params: unknown) => void;
   /** The reason must hold none of Codex's text. */
   drop: (reason: string) => void;
@@ -130,6 +147,23 @@ export class CodexRpc {
     this.#pending.clear();
   }
 
+  reply(id: RpcId, result?: Fields): boolean {
+    if (this.#ended || this.#options.unreadBytes() > maxUnreadBytes) return false;
+    const message =
+      result === undefined
+        ? { id, error: { code: -32602, message: "Whaleshark cannot show this request" } }
+        : { id, result };
+    try {
+      this.#options.rawLog(
+        `sent: ${JSON.stringify(result === undefined ? message : { id, result: {} })}`,
+      );
+      this.#options.write(`${JSON.stringify(message)}\n`);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   #send(line: string): void {
     this.#options.rawLog(`sent: ${line}`);
     this.#options.write(`${line}\n`);
@@ -137,18 +171,32 @@ export class CodexRpc {
 
   #line(line: string): void {
     if (line.trim() === "") return;
-    this.#options.rawLog(line);
     let message: unknown;
     try {
       message = JSON.parse(line);
     } catch {
+      this.#options.rawLog(line);
       return this.#options.drop("a line from Codex that is not JSON");
     }
-    if (!isFields(message)) return this.#options.drop("a message from Codex that is not an object");
+    if (!isFields(message)) {
+      this.#options.rawLog(line);
+      return this.#options.drop("a message from Codex that is not an object");
+    }
     const { id, method } = message;
+    const incoming = typeof method === "string" && supportedRequests.has(method);
+    const valid =
+      (typeof id === "number" && Number.isSafeInteger(id)) ||
+      (typeof id === "string" && id.length <= maxRequestIdLength);
+    this.#options.rawLog(incoming ? JSON.stringify({ id: valid ? id : null, method }) : line);
     if (typeof method === "string") {
       if (id === undefined) this.#options.onNotification(method, message.params);
-      else this.#refuse(id);
+      else if (valid) {
+        if (!this.#options.onRequest?.(structuredClone(id), method, message.params))
+          this.#refuse(id);
+      } else if (incoming) {
+        this.#options.drop("a request from Codex without a usable id");
+        this.#options.onInvalidRequest?.();
+      } else this.#refuse(id);
       return;
     }
     if (method === undefined && id !== undefined && ("result" in message || "error" in message)) {

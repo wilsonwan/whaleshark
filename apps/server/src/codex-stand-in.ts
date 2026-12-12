@@ -140,18 +140,21 @@ function threadObject(id: string, turns: number, withTurns: boolean): Fields {
   };
 }
 
-function threadAnswer(id: string, turns: number, withTurns: boolean): Fields {
-  const policy = startMode === "other-policy" ? "on-request" : "never";
+function threadAnswer(id: string, turns: number, withTurns: boolean, params: Fields): Fields {
+  const policy = startMode === "other-policy" ? "on-request" : params.approvalPolicy;
+  const config = params.config as Fields;
   const sandbox =
-    startMode === "other-sandbox"
+    startMode === "other-sandbox" || params.sandbox === "workspace-write"
       ? {
           type: "workspaceWrite",
-          writableRoots: [process.cwd()],
-          networkAccess: false,
-          excludeTmpdirEnvVar: false,
-          excludeSlashTmp: false,
+          writableRoots: config["sandbox_workspace_write.writable_roots"],
+          networkAccess: config["sandbox_workspace_write.network_access"],
+          excludeTmpdirEnvVar: config["sandbox_workspace_write.exclude_tmpdir_env_var"],
+          excludeSlashTmp: config["sandbox_workspace_write.exclude_slash_tmp"],
         }
-      : { type: "dangerFullAccess" };
+      : params.sandbox === "read-only" && startMode !== "mode-fallback"
+        ? { type: "readOnly", networkAccess: false }
+        : { type: "dangerFullAccess" };
   return {
     thread: threadObject(id, turns, withTurns),
     model: threadRequest?.params.model ?? standInModel,
@@ -161,7 +164,7 @@ function threadAnswer(id: string, turns: number, withTurns: boolean): Fields {
     cwd: process.cwd(),
     instructionSources: [],
     approvalPolicy: policy,
-    approvalsReviewer: "user",
+    approvalsReviewer: params.approvalsReviewer,
     sandbox,
     reasoningEffort: null,
   };
@@ -229,13 +232,15 @@ function initialize(id: unknown, params: Fields): void {
 }
 
 function openThread(id: unknown, method: ThreadRequest["method"], params: Fields): void {
+  if (startMode === "mode-refused")
+    return void fail(id, invalidRequest, "The approval policy is unavailable");
   if (startMode === "thread-error") {
     void fail(id, internalError, threadError);
     return;
   }
   if (method === "thread/start" && params.ephemeral === true) {
     const thread = randomUUID();
-    const answer = threadAnswer(thread, 0, false);
+    const answer = threadAnswer(thread, 0, false, params);
     const ephemeral = { ...threadObject(thread, 0, false), ephemeral: true, model: standInModel };
     void respond(id, { ...answer, thread: ephemeral, model: standInModel });
     return;
@@ -245,7 +250,7 @@ function openThread(id: unknown, method: ThreadRequest["method"], params: Fields
     const thread = randomUUID();
     saveTurns(thread, 0);
     loaded.add(thread);
-    void respond(id, threadAnswer(thread, 0, false));
+    void respond(id, threadAnswer(thread, 0, false, params));
     return;
   }
   const thread = params.threadId;
@@ -255,7 +260,7 @@ function openThread(id: unknown, method: ThreadRequest["method"], params: Fields
     return;
   }
   loaded.add(thread);
-  void respond(id, threadAnswer(thread, turns, params.excludeTurns !== true));
+  void respond(id, threadAnswer(thread, turns, params.excludeTurns !== true, params));
 }
 
 function startTurn(id: unknown, params: Fields, manual = false): void {
@@ -353,9 +358,18 @@ async function play(
       while (!existsSync(join(stateFolder, file))) await player.sleep(20);
     },
     exit: (code) => process.exit(code),
-    ask(method, params) {
-      const id = `ask-${++askCount}`;
-      const answer = new Promise<ClientAnswer>((resolve) => asked.set(id, resolve));
+    ask(method, params, id = `ask-${++askCount}`) {
+      const answer = new Promise<ClientAnswer>((resolve, reject) => {
+        asked.set(id, resolve);
+        signal?.addEventListener(
+          "abort",
+          () => {
+            asked.delete(id);
+            reject(signal.reason);
+          },
+          { once: true },
+        );
+      });
       return write({ id, method, params }).then(() => answer);
     },
   };
@@ -478,7 +492,19 @@ function request(id: unknown, method: string, params: Fields): void {
     }));
     void respond(id, { data: [{ cwd: process.cwd(), skills }] });
   } else if (method === "turn/steer") steer(id, params);
-  else if (method === "turn/settings/update") {
+  else if (method === "thread/settings/update") {
+    if (startMode === "switch-refused")
+      return void fail(id, invalidRequest, "The approval policy is unavailable");
+    if (startMode === "switch-exit") process.exit(1);
+    if (threadRequest) Object.assign(threadRequest.params, params);
+    void respond(id, {});
+    const threadSettings =
+      startMode === "switch-fallback" ? { ...params, approvalsReviewer: "wrong" } : params;
+    void write({
+      method: "thread/settings/updated",
+      params: { threadId: params.threadId, threadSettings },
+    });
+  } else if (method === "turn/settings/update") {
     if (startMode === "live-model") {
       if (
         !running ||
