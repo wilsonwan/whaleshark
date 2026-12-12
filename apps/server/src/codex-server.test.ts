@@ -72,6 +72,8 @@ import {
   turnRefusedText,
   type StartMode,
 } from "./codex-stand-in-scripts.ts";
+import { catalogueOf } from "./tools/find-tools.ts";
+import { firstTools } from "./tools/first-tools.ts";
 import { maxRawLogBytes } from "./raw-log.ts";
 import { conversationGoneText } from "./sessions.ts";
 import {
@@ -345,7 +347,7 @@ describe("a turn", () => {
     expect(new Set(agentPids(server, session)).size).toBe(1);
   });
 
-  test("the raw log holds every line Codex writes and the adapter's requests, and the standard error", async () => {
+  test("the raw log records conversation methods, redacted requests and standard error", async () => {
     await start("codex");
     const client = await connect();
     const session = await codex(client);
@@ -357,6 +359,7 @@ describe("a turn", () => {
       "initialized",
       "model/list",
       "model/list",
+      "config/read",
       "thread/start",
       "skills/list",
       "turn/start",
@@ -369,13 +372,30 @@ describe("a turn", () => {
         requiredHumanApproval: true,
       },
     });
-    expect(requests[4]?.params).toEqual({
+    expect(requests[4]?.params).toEqual({ cwd: folder, includeLayers: true });
+    expect(requests[5]?.params).toEqual({
       approvalPolicy: "never",
       approvalsReviewer: "user",
-      config: { "features.default_mode_request_user_input": true },
+      config: {
+        "features.default_mode_request_user_input": true,
+        mcp_servers: {
+          whaleshark: {
+            url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/u),
+            http_headers: { Authorization: "Bearer [token]" },
+            startup_timeout_sec: 30,
+            tool_timeout_sec: 86400,
+            tools: Object.fromEntries(
+              catalogueOf(firstTools()).preAllowed.map((name) => [
+                name,
+                { approval_mode: "approve" },
+              ]),
+            ),
+          },
+        },
+      },
       sandbox: "danger-full-access",
     });
-    expect(requests[6]?.params).toMatchObject({
+    expect(requests[7]?.params).toMatchObject({
       input: [{ type: "text", text: "default", text_elements: [] }],
     });
     expect(entries).toContain(`stderr: ${standInStderrLine}`);
@@ -974,6 +994,7 @@ describe("resume", () => {
       "initialized",
       "model/list",
       "model/list",
+      "config/read",
       "thread/start",
       "skills/list",
       "turn/start",
@@ -983,6 +1004,7 @@ describe("resume", () => {
       "model/list",
       "thread/start",
       "thread/unsubscribe",
+      "config/read",
       "thread/resume",
       "skills/list",
       "turn/start",
@@ -1153,6 +1175,7 @@ describe("the mode Codex would run in", () => {
         "initialized",
         "model/list",
         "model/list",
+        "config/read",
         "thread/start",
       ]);
       expect(storedReference(session)).toBeNull();
@@ -1184,7 +1207,7 @@ describe("agents.list", () => {
     id: "codex",
     name: "Codex",
     setup: expect.objectContaining({ install: expect.any(Object) }),
-    tools: false,
+    tools: true,
     permissionModes: ["ask", "accept-edits", "auto", "full-access"].map((mode) => ({
       mode,
       enforcedBy: "agent",
@@ -1198,7 +1221,7 @@ describe("agents.list", () => {
       spendReset: false,
       subagents: false,
       stopSubagent: false,
-      relayedServers: false,
+      relayedServers: true,
       steer: true,
       images: true,
       files: true,
@@ -1212,7 +1235,7 @@ describe("agents.list", () => {
     return { server, client, agents: (await client.client.call("agents.list", {})).agents };
   }
 
-  test("a ready stand-in is ready, with its version, full-access enforced by the agent, conversation capabilities, no tools, and nothing started", async () => {
+  test("a ready stand-in is ready, with its version, full-access enforced by the agent, conversation capabilities, HTTP tools, and nothing started", async () => {
     const { server, agents } = await listed("codex");
     expect(agents).toEqual([
       { ...codexRow, state: "ready", version: codexStandInVersion, message: null },

@@ -40,12 +40,13 @@ async function renderDesktop(
       connectAtStart: false,
     }),
   ],
+  sshMultiplexing?: boolean,
 ) {
   const fake = fakeServer(connectedState(1));
   const machines = fakeMachines(list);
   const rendered = renderApp({
     source: createServerSource(fake.server),
-    desktop: { server: fake.server, machines: machines.part },
+    desktop: { server: fake.server, machines: machines.part, sshMultiplexing },
   });
   await flush();
   return { ...rendered, fake, machines };
@@ -77,6 +78,27 @@ function describedBy(field: HTMLElement) {
 
 const saveButton = (dialog: ReturnType<typeof within>) =>
   dialog.getByRole("button", { name: "Save" });
+
+test.each([true, false, undefined])(
+  "identity example, error and save with sharing %s",
+  async (sshMultiplexing) => {
+    const { user } = await renderDesktop(undefined, sshMultiplexing);
+    const dialog = await openEditDialog(user);
+    const field = dialog.getByRole("textbox", { name: "Identity file" });
+    const windows = sshMultiplexing === false;
+    expect(field.getAttribute("placeholder")).toBe(
+      windows ? "C:\\Users\\me\\.ssh\\id_ed25519" : "From your SSH configuration",
+    );
+    await user.clear(field);
+    await user.type(field, windows ? "/id" : "C:\\id");
+    expect(describedBy(field)).toBe(windows ? messages.windowsIdentity : messages.identityFile);
+    expect(saveButton(dialog).hasAttribute("disabled")).toBe(true);
+    await user.clear(field);
+    await user.type(field, windows ? "~\\keys\\id" : "/id");
+    expect(describedBy(field)).toBeUndefined();
+    expect(saveButton(dialog).hasAttribute("disabled")).toBe(false);
+  },
+);
 
 describe("the connection dialog", () => {
   test("has a field for each part of a connection, with placeholders where the SSH configuration decides", async () => {

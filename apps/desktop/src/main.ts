@@ -1,6 +1,7 @@
 import { registerPageScheme } from "./page-view";
 import { installPages } from "./pages";
-import { app, BrowserWindow, ipcMain, net, screen, shell } from "electron";
+import { installNotifications } from "./notifications";
+import { app, BrowserWindow, Notification, ipcMain, net, screen, shell } from "electron";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -19,6 +20,7 @@ import {
 } from "./server-bridge";
 import { ServerConnection, connectionNumbers } from "./server-connection";
 import { installSmokeChecks } from "./smoke";
+import { platformFor } from "./platform";
 import { AskpassServer } from "./ssh/askpass-server";
 import { killRunningSsh } from "./ssh/carrier";
 import { sshLinks } from "./ssh/link";
@@ -40,6 +42,7 @@ startInstance(
   () => BrowserWindow.getAllWindows()[0],
   (code) => process.exit(code),
 );
+if (app.isPackaged && process.platform === "linux") app.setDesktopName("whaleshark.desktop");
 const socketPath = socketPathFor(dataDir);
 const shownSocket = displayPath(socketPath, home);
 const log = (line: string) => console.error(line);
@@ -62,8 +65,10 @@ const install =
     return message;
   });
 
+const platform = platformFor(process.platform);
 const prompts = new AskpassServer();
 const links = sshLinks({
+  platform,
   prompts,
   app: { name: "whaleshark-desktop", version: app.getVersion() },
   env: process.env,
@@ -72,7 +77,7 @@ const links = sshLinks({
 });
 const registry = new MachineRegistry({
   local: connection,
-  store: new MachineStore(app.getPath("userData")),
+  store: new MachineStore(app.getPath("userData"), Date.now, platform),
   gate: links.gate,
   connect: links.connect,
   describe: links.describe,
@@ -88,10 +93,14 @@ const setup = new Setup({
   release: carriedRelease(app.isPackaged, process.resourcesPath, app.getVersion(), carried),
   local: carried && install ? { version: carried.version, install } : undefined,
 });
-const prepared = prompts.listen(links.folder, process.execPath, join(__dirname, "askpass.cjs"));
+const helper = platform.sshMultiplexing
+  ? join(__dirname, "askpass.cjs")
+  : join(app.isPackaged ? process.resourcesPath : __dirname, "whaleshark-askpass.exe");
+const prepared = prompts.listen(links.folder, process.execPath, helper, platform);
 registry.start();
 app.on("will-quit", () => {
   registry.close();
+  links.close();
   prompts.close();
 });
 process.on("exit", killRunningSsh);
@@ -123,10 +132,22 @@ async function openWindow() {
       carriedServer: carried && { version: carried.version },
       packaged: app.isPackaged,
       pairing,
+      sshMultiplexing: platform.sshMultiplexing,
     }),
   );
   window.on("page-title-updated", (event) => event.preventDefault());
   installWindowControls(ipcMain, window);
+  installNotifications(ipcMain, window, {
+    supported: () => !smoke && Notification.isSupported(),
+    create: (options) => new Notification(options),
+    flash: (on) => {
+      if (!smoke) window.flashFrame(on);
+    },
+    badge: (count) => !smoke && app.setBadgeCount(count),
+    linux: process.platform === "linux",
+    ...(app.isPackaged && { icon }),
+    log,
+  });
   app.on("will-quit", installPages(ipcMain, window, registry.server, registry.machines));
   installServerBridge(ipcMain, window, registry.server, install && (() => setup.localInstall()));
   installSetupBridge(ipcMain, window, setup);

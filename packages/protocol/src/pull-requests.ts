@@ -1,3 +1,4 @@
+import { forgeJobIdSchema, forgeRunIdSchema } from "./forge-ids.ts";
 import { z } from "zod";
 import { entityIdSchema, pullRequestSummarySchema } from "./directory.ts";
 import {
@@ -12,11 +13,15 @@ import { codePointsUpTo, byteLength, isBranchName, maxBaseNameBytes } from "./wo
 const ref = z.string().refine((name) => byteLength(name) <= maxBaseNameBytes);
 export const pullRequestBranchSchema = ref.refine(isBranchName, "expected a valid branch name");
 const address = boundedText(2000).nullable();
-const check = z.object({
-  name: codePointsUpTo(200),
-  state: z.enum(["passed", "failed", "pending", "skipped"]),
-  url: address,
-});
+const check = z
+  .object({
+    name: codePointsUpTo(200),
+    state: z.enum(["passed", "failed", "pending", "skipped"]),
+    url: address,
+    run: forgeRunIdSchema.optional(),
+    job: forgeJobIdSchema.optional(),
+  })
+  .refine(({ run, job }) => (run === undefined) === (job === undefined));
 const { number, state, checks } = pullRequestSummarySchema.shape;
 export const pullRequestSchema = z.object({
   number,

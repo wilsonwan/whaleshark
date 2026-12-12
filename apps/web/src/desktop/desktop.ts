@@ -1,3 +1,4 @@
+import { readNotifications, type DesktopNotifications } from "../notifications/desktop";
 import { readPairing, type DesktopPairing } from "./pairing";
 import { readPages, type DesktopPages } from "../pages/desktop";
 import { validReport, validVersion, textField, type SetupReport } from "../machines/setup-report";
@@ -24,6 +25,7 @@ export interface DesktopWindow {
 }
 
 export interface Desktop {
+  sshMultiplexing?: boolean;
   instance?: { kind: "default" } | { kind: "other"; label: string };
   app?: { version: string };
   carriedServer?: { version: string };
@@ -33,6 +35,7 @@ export interface Desktop {
   server?: DesktopServer;
   machines?: DesktopMachines;
   pages?: DesktopPages;
+  notifications?: DesktopNotifications;
   setup?: DesktopSetup;
   pairing?: DesktopPairing;
   prompts?: DesktopPrompts;
@@ -111,17 +114,24 @@ export function readDesktop(source: unknown): Desktop {
   const carriedServer =
     instance?.kind === "default" ? part(readVersion, "carriedServer") : undefined;
   const server = part((value) => readServer(value, !!carriedServer), "server");
+  const notifications = part(readNotifications, "notifications");
   const pages = part(readPages, "pages");
   const prompts = part(readPrompts, "prompts");
   const machines = part(readMachines, "machines");
   const setup = part(readSetup, "setup");
+  const sshMultiplexing = part(
+    (value) => (typeof value === "boolean" ? value : undefined),
+    "sshMultiplexing",
+  );
   const pairing = part(readPairing, "pairing");
   return {
+    ...(sshMultiplexing === undefined ? {} : { sshMultiplexing }),
     ...(instance ? { instance } : {}),
     ...(app ? { app } : {}),
     ...(carriedServer ? { carriedServer } : {}),
     ...(window ? { window } : {}),
     ...(server ? { server } : {}),
+    ...(notifications ? { notifications } : {}),
     ...(pages ? { pages } : {}),
     ...(prompts ? { prompts } : {}),
     ...(machines ? { machines } : {}),

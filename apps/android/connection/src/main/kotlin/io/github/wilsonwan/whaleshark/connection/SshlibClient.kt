@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.runInterruptible
@@ -50,8 +51,11 @@ class SshlibClient : SshClient {
         hostKeyType: String?,
         trusts: (HostKey) -> Boolean,
     ): SshConnectResult {
+        lateinit var transport: SocketTransport
         val config = SshClientConfig {
-            transportFactory = TransportFactory { SocketTransport.open(address) }
+            transportFactory = TransportFactory {
+                SocketTransport.open(address).also { transport = it }
+            }
             hostKeyVerifier =
                 object : HostKeyVerifier {
                     override suspend fun verify(key: PublicKey): Boolean =
@@ -64,10 +68,11 @@ class SshlibClient : SshClient {
             hostKeyAlgorithms = algorithmsFor(hostKeyType, hostKeyAlgorithms)
             handshakeTimeoutMs = 0
             keepAliveIntervalMs = 0
+            autoDisconnectOnLastChannelClose = false
         }
         val client = LibraryClient(config)
         return when (val result = client.connect()) {
-            ConnectResult.Success -> SshConnectResult.Connected(SshlibConnection(client))
+            ConnectResult.Success -> SshConnectResult.Connected(SshlibConnection(client, transport))
             is ConnectResult.HostKeyRejected -> SshConnectResult.HostKeyRefused
             is ConnectResult.AlgorithmMismatch ->
                 if (hostKeyType != null && result.message.startsWith(NO_HOST_KEY_ALGORITHM)) {
@@ -148,7 +153,9 @@ private class SocketTransport(private val channel: SocketChannel) : Transport {
         }
     }
 
-    override suspend fun close() {
+    override suspend fun close() = abort()
+
+    fun abort() {
         channel.close()
     }
 
@@ -189,7 +196,12 @@ private class SocketTransport(private val channel: SocketChannel) : Transport {
     }
 }
 
-private class SshlibConnection(private val client: LibraryClient) : SshConnection {
+private class SshlibConnection(
+    private val client: LibraryClient,
+    private val transport: SocketTransport,
+) : SshConnection {
+    override fun abort() = transport.abort()
+
     override suspend fun signIn(user: String, handler: SignInHandler): SignInResult {
         val callbacks = Callbacks(handler)
         var result = client.authenticate(user, callbacks)
@@ -219,11 +231,10 @@ private class SshlibConnection(private val client: LibraryClient) : SshConnectio
     }
 
     override suspend fun run(command: String): SshCommand? {
-        val session = client.openSession()
-        currentCoroutineContext().ensureActive()
-        if (session == null) return null
+        val session = client.openSession() ?: return null
         val started =
             try {
+                currentCoroutineContext().ensureActive()
                 session.requestExec(command)
             } catch (e: Throwable) {
                 session.close()
@@ -233,7 +244,7 @@ private class SshlibConnection(private val client: LibraryClient) : SshConnectio
             session.close()
             return null
         }
-        return SshlibCommand(session)
+        return SshlibCommand(session, client)
     }
 
     override suspend fun close() {
@@ -276,13 +287,27 @@ private fun blobType(blob: ByteArray): String {
     return String(blob, Int.SIZE_BYTES, length, Charsets.US_ASCII)
 }
 
-private class SshlibCommand(private val session: SshSession) : SshCommand {
+private class SshlibCommand(
+    private val session: SshSession,
+    private val client: LibraryClient,
+) : SshCommand {
     override val stdout: ReceiveChannel<ByteArray> = session.stdout
     override val stderr: ReceiveChannel<ByteArray> = session.stderr
 
     override suspend fun write(bytes: ByteArray) {
         session.write(bytes)
     }
+
+    override suspend fun finishInput() = session.sendEof()
+
+    override suspend fun awaitClose() {
+        // sshlib 0.6.11 ends both streams at EOF. It exposes CLOSE only through isOpen,
+        // and on disconnect closes the transport before marking the channels closed.
+        while (session.isOpen) delay(10)
+        if (!client.isAuthenticated) throw IOException()
+    }
+
+    override fun release() = session.close()
 
     override suspend fun probe() {
         try {

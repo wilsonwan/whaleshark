@@ -31,9 +31,17 @@ class FakeSshLink(server: ScriptedServer) : SshConnection, SshCommand {
 
     override suspend fun write(bytes: ByteArray) = server.receive(bytes)
 
+    override suspend fun finishInput(): Unit = error("Unexpected EOF")
+
+    override suspend fun awaitClose(): Unit = error("Unexpected channel close")
+
+    override fun release(): Unit = error("Unexpected channel release")
+
     override suspend fun probe() = Unit
 
     override suspend fun exitStatus() = 0
+
+    override fun abort() = Unit
 
     override suspend fun close() {
         closed++
@@ -84,7 +92,7 @@ class FakePhone(private val test: TestScope, fixture: AttachFixture) {
             running++
             try {
                 attempts.send(attempt)
-                attempt.outcome.await()()
+                Attachment(attempt.outcome.await()())
             } finally {
                 runsHere = false
                 running--

@@ -263,6 +263,8 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "forge.startText": noProjects,
     "forge.comments": noProjects,
     "forge.comment": noProjects,
+    "forge.runs": noProjects,
+    "forge.run": noProjects,
     "forge.choices": noProjects,
     "files.list": noProjects,
     "files.read": noProjects,
@@ -425,7 +427,7 @@ function onlyClaudeCodeChanging(
   );
 }
 
-function withAdapters(adapters: readonly AgentAdapter[]): ServerSetup {
+function withAdapters(adapters: readonly AgentAdapter[], dictation = fakeDictation): ServerSetup {
   return {
     migrations,
     handlers: (parts) =>
@@ -436,7 +438,7 @@ function withAdapters(adapters: readonly AgentAdapter[]): ServerSetup {
         checkCacheMs,
         adapters,
         environment: serverEnvironmentReader,
-        dictation: fakeDictation,
+        dictation,
         tools: firstTools(),
       }),
     hostName: systemHostName,
@@ -615,11 +617,14 @@ export const testSetups: Record<string, ServerSetup> = {
   ...Object.fromEntries(
     titleAnswers.map((answer) => [
       "titles-" + answer,
-      withAdapters([
-        fakeAdapterWith({ titleAnswer: answer }),
-        piAdapter(() => piStandIn(undefined, 0, answer)),
-        claudeCodeAdapter({ locate: () => standIn(standInVersion, `title-${answer}`) }),
-      ]),
+      withAdapters(
+        [
+          fakeAdapterWith({ titleAnswer: answer }),
+          piAdapter(() => piStandIn(undefined, 0, answer)),
+          claudeCodeAdapter({ locate: () => standIn(standInVersion, `title-${answer}`) }),
+        ],
+        testDictation({ name: "dictated" }),
+      ),
     ]),
   ),
   pi: withAdapters([piAdapter(() => piStandIn())]),

@@ -66,6 +66,9 @@ internal constructor(
     private val unsentBytes = AtomicLong()
     private val errorReader: Job
 
+    internal val hasEnded: Boolean
+        get() = ended.isCompleted
+
     /** The bytes after the status line, in order. Closes when the carrier ends. */
     val incoming: ReceiveChannel<ByteArray>
         get() = received

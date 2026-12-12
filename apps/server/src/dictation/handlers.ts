@@ -1,3 +1,4 @@
+import type { Sessions } from "../sessions.ts";
 import { vocabulary } from "./correction.ts";
 import { WordLists } from "./word-lists.ts";
 import { errorCode, maxDictationEndMessageLength } from "@whaleshark/protocol";
@@ -55,7 +56,13 @@ const streamOf = (id: string) => `dictation:${id}`;
 export function createDictationHandlers(
   parts: Pick<ServerParts, "db" | "dataDir" | "log" | "onStop">,
   options: DictationHandlerOptions,
-): { dictation: Dictation; handlers: DictationHandlers; recording: () => Recording | undefined } {
+): {
+  dictation: Dictation;
+  handlers: DictationHandlers;
+  recording: () => Recording | undefined;
+  useSessions: (source: Pick<Sessions, "dictationWriter">) => void;
+} {
+  let sessions: Pick<Sessions, "dictationWriter"> | undefined;
   const dictation = new Dictation({ ...options, dataDir: parts.dataDir, log: parts.log });
   const clock = options.clock ?? systemSessionClock;
   const lists = new WordLists(parts, clock);
@@ -73,6 +80,9 @@ export function createDictationHandlers(
   return {
     dictation,
     recording: () => current,
+    useSessions: (source) => {
+      sessions = source;
+    },
     handlers: {
       "dictation.wordList": ({ project }, call) => lists.read(project, call),
       "dictation.addTerm": (params) => lists.write(params),
@@ -118,14 +128,15 @@ export function createDictationHandlers(
         dictation.resetGpu();
         return {};
       },
-      "dictation.begin": ({ project }, call) => {
+      "dictation.begin": ({ project, agent }, call) => {
         if (current !== undefined) {
           throw new MethodError(
             errorCode.dictationBusy,
             "A dictation is already running on this machine",
           );
         }
-        const words = vocabulary(lists.merged(project));
+        const entries = lists.merged(project);
+        const words = vocabulary(entries);
         const next = dictation.nextModel();
         if (!next.present) {
           throw new MethodError(errorCode.modelMissing, `The model ${next.name} is not downloaded`);
@@ -138,6 +149,9 @@ export function createDictationHandlers(
           id,
           model: next.offer.id,
           words,
+          ...(dictation.cleanUp && entries.length
+            ? { cleanUp: { entries, writer: sessions?.dictationWriter(agent) } }
+            : {}),
           hold: dictation.open(
             {
               cancel: () => recording.cancel(),

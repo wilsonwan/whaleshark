@@ -37,6 +37,7 @@ export interface Startup {
   carriedServer?: { version: string };
   packaged: boolean;
   pairing?: boolean;
+  sshMultiplexing?: boolean;
 }
 
 export const startupSwitch = "--whaleshark-startup=";

@@ -1902,8 +1902,8 @@ describe("automatic titles", () => {
       sessions.send({ session, text: String(i) });
       return session;
     });
-    expect(logs.filter((line) => line.includes("50 titles"))).toEqual(
-      ids.slice(52).map((id) => `Skipped the title of session ${id} because 50 titles are waiting`),
+    expect(logs.filter((line) => line.includes("50 jobs"))).toEqual(
+      ids.slice(52).map((id) => `Skipped the title of session ${id} because 50 jobs are waiting`),
     );
     await expect.poll(() => calls.map((call) => call.text).sort()).toEqual(["0", "1"]);
     clock.advance(119_999);
@@ -1930,7 +1930,7 @@ describe("automatic titles", () => {
     await expect.poll(() => calls.length).toBe(2);
     clock.jump(125_000);
     sessions.send({ session: start(), text: "New" });
-    expect(logs.filter((line) => line.includes("50 titles"))).toEqual([]);
+    expect(logs.filter((line) => line.includes("50 jobs"))).toEqual([]);
     expect(logs.filter((line) => line.includes("timed out"))).toHaveLength(52);
     await expect.poll(() => calls[2]?.text).toBe("New");
     expect(calls).toHaveLength(3);

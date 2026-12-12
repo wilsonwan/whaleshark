@@ -13,8 +13,15 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.junit.runners.Parameterized
 
-class AttachHostKeyTest {
+@RunWith(Parameterized::class)
+class AttachHostKeyTest(private val path: OpeningPath) {
+    companion object {
+        @JvmStatic @Parameterized.Parameters(name = "{0}") fun paths() = OpeningPath.entries
+    }
+
     @get:Rule val temporary = TemporaryFolder()
 
     private lateinit var phone: AttachFixture
@@ -48,7 +55,7 @@ class AttachHostKeyTest {
                 server.awaitNoSessions()
                 true
             }
-            repeat(2) { phone.carrier(server.address, person = true).apply { close() }.awaitEnd() }
+            repeat(2) { assertNull(path.open(phone, server.address, person = true)) }
             val question =
                 HostKeyQuestion(
                     "Workbench",
@@ -66,7 +73,7 @@ class AttachHostKeyTest {
             phone.prompts.onHostKey = { false }
             assertEquals(
                 AttachResult.NeedsPerson(HostKeyUnknown(server.address)),
-                phone.attach(server.address, person = true),
+                path.open(phone, server.address, person = true),
             )
             assertNull(stored())
             assertNothingSentAfterTheKey(server)
@@ -78,7 +85,8 @@ class AttachHostKeyTest {
             phone.prompts.onHostKey = { awaitCancellation() }
             assertEquals(
                 AttachResult.NeedsPerson(HostKeyUnknown(server.address)),
-                phone.attach(
+                path.open(
+                    phone,
                     server.address,
                     person = true,
                     AttachLimits(hostKeyAnswer = 50.milliseconds),
@@ -92,7 +100,7 @@ class AttachHostKeyTest {
         runBlocking<Unit> {
             assertEquals(
                 AttachResult.NeedsPerson(HostKeyUnknown(server.address)),
-                phone.attach(server.address),
+                path.open(phone, server.address),
             )
             phone.prompts.askedNothing()
             assertNull(stored())
@@ -104,7 +112,7 @@ class AttachHostKeyTest {
         runBlocking<Unit> {
             phone.pin(server)
             for (person in listOf(false, true)) {
-                phone.carrier(server.address, person).apply { close() }.awaitEnd()
+                assertNull(path.open(phone, server.address, person))
             }
             phone.prompts.askedNothing()
         }
@@ -119,7 +127,7 @@ class AttachHostKeyTest {
                     AttachResult.NeedsPerson(
                         HostKeyChanged(server.address, old.fingerprint, server.hostKey.fingerprint)
                     ),
-                    phone.attach(server.address, person),
+                    path.open(phone, server.address, person),
                 )
             }
             assertEquals(old, stored())
@@ -134,7 +142,7 @@ class AttachHostKeyTest {
             phone.knownHosts.trust("machine-1", server.address, hostKeyOf(ed25519Pair()))
             phone.knownHosts.forget("machine-1", server.address)
             phone.prompts.onHostKey = { true }
-            phone.carrier(server.address, person = true).apply { close() }.awaitEnd()
+            assertNull(path.open(phone, server.address, person = true))
             assertEquals(1, phone.prompts.hostKeyQuestions.size)
             assertEquals(server.hostKey, stored())
         }
@@ -151,7 +159,7 @@ class AttachHostKeyTest {
                 AttachResult.NeedsPerson(
                     HostKeyChanged(server.address, saved.fingerprint, server.hostKey.fingerprint)
                 ),
-                phone.attach(server.address, person = true),
+                path.open(phone, server.address, person = true),
             )
             assertEquals(saved, stored())
             assertNothingSentAfterTheKey(server)
@@ -164,7 +172,7 @@ class AttachHostKeyTest {
                 phone.pin(server)
                 true
             }
-            phone.carrier(server.address, person = true).apply { close() }.awaitEnd()
+            assertNull(path.open(phone, server.address, person = true))
             assertEquals(server.hostKey, stored())
         }
 
@@ -174,7 +182,7 @@ class AttachHostKeyTest {
                 relay.target = other.address
                 true
             }
-            assertEquals(result(relay.address), phone.attach(relay.address, person = true))
+            assertEquals(result(relay.address), path.open(phone, relay.address, person = true))
             assertEquals(1, phone.prompts.hostKeyQuestions.size)
             assertNothingSentAfterTheKey(other)
         }
@@ -218,7 +226,7 @@ class AttachHostKeyTest {
                 TestSshServer(hostKeys = listOf(preferred, known), auth = auth).use { both ->
                     phone.knownHosts.trust("machine-1", both.address, hostKeyOf(known))
                     for (person in listOf(false, true)) {
-                        phone.carrier(both.address, person).apply { close() }.awaitEnd()
+                        assertNull(path.open(phone, both.address, person))
                     }
                     phone.prompts.askedNothing()
                 }
@@ -233,7 +241,7 @@ class AttachHostKeyTest {
                 for (person in listOf(false, true)) {
                     assertEquals(
                         noLongerOffers(hostKeyOf(known).type),
-                        phone.attach(server.address, person),
+                        path.open(phone, server.address, person),
                     )
                 }
                 assertEquals(hostKeyOf(known), stored())
@@ -245,7 +253,7 @@ class AttachHostKeyTest {
     @Test
     fun aLogLineNamesTheAppTheConnectionAndTheAddress() =
         runBlocking<Unit> {
-            phone.attach(server.address)
+            path.open(phone, server.address)
             assertTrue(phone.log.lines().isNotEmpty())
             for (line in phone.log.lines()) {
                 assertTrue(
