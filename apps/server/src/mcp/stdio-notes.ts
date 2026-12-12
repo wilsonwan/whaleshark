@@ -1,6 +1,7 @@
 import { createInterface } from "node:readline";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 
 const send = (fields: Record<string, unknown>) =>
   process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...fields }) + "\n");
@@ -27,7 +28,8 @@ for await (const line of createInterface({ input: process.stdin })) {
       send({ id, error: { code: -32001, message: process.env.INIT_ERROR } });
       continue;
     }
-    if (process.env.KEY) process.stderr.write(process.env.KEY.repeat(8192));
+    if (process.env.KEY && !process.stderr.write(process.env.KEY.repeat(8192)))
+      await once(process.stderr, "drain");
     send({
       id,
       result: {

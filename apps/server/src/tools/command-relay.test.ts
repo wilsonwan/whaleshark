@@ -538,7 +538,10 @@ test("shutdown waits for an uncooperative group and answers a pending call", asy
   tools = grant();
   const link = await open();
   const pending = await send(call(1, "wait"), link);
-  const response = pending.text();
+  const response = pending.clone().text();
+  const reader = pending.body!.getReader();
+  expect((await reader.read()).done).toBe(false);
+  void reader.cancel();
   await endpoint.stop();
   expect(await response).toContain("connection ended");
   expect(logs.some((line) => line.includes("SIGKILL"))).toBe(true);
