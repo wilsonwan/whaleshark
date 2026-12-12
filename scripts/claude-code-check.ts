@@ -908,16 +908,17 @@ export function turnTools(
   return { settledAfter, begin, recover, failed, plain, driven };
 }
 
-async function openSession(
+export async function openSession(
   client: Pick<ClientConnection, "call">,
   view: CheckView,
   project: string,
   mode: PermissionMode,
   timing: Timing,
+  agent: string = claudeCodeAgent,
 ): Promise<string> {
   const { session } = await client.call("sessions.start", {
     project,
-    agent: claudeCodeAgent,
+    agent,
     mode,
   });
   view.watch(session.id);
@@ -1144,7 +1145,7 @@ export interface Report {
   notes: readonly string[];
 }
 
-function countLines(title: string, counts: ReadonlyMap<string, number>): string[] {
+export function countLines(title: string, counts: ReadonlyMap<string, number>): string[] {
   const rows = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   return [title, ...(rows.length === 0 ? ["  none"] : rows.map(([name, n]) => `  ${name}: ${n}`))];
 }
@@ -1198,7 +1199,7 @@ export async function readOptional(path: string | URL): Promise<string | undefin
   }
 }
 
-async function fileExists(path: string): Promise<boolean> {
+export async function fileExists(path: string): Promise<boolean> {
   try {
     await access(path);
     return true;
@@ -1207,7 +1208,7 @@ async function fileExists(path: string): Promise<boolean> {
   }
 }
 
-function addCounts(into: Map<string, number>, from: ReadonlyMap<string, number>): void {
+export function addCounts(into: Map<string, number>, from: ReadonlyMap<string, number>): void {
   for (const [name, count] of from) bump(into, name, count);
 }
 
@@ -1230,9 +1231,9 @@ export interface CheckOptions {
   timing?: Timing;
 }
 
-const stopSignals = ["SIGINT", "SIGTERM"] as const;
+export const stopSignals = ["SIGINT", "SIGTERM"] as const;
 
-interface ServerExit {
+export interface ServerExit {
   code: number | null;
   signal: NodeJS.Signals | null;
 }
@@ -1475,10 +1476,11 @@ export async function runClaudeCodeCheck(options: CheckOptions = {}): Promise<nu
 export async function connectToServer(
   socketPath: string,
   view: CheckView,
+  appName = "whaleshark-claude-code-check",
 ): Promise<{ client: ClientConnection; close: () => void }> {
   const socket = connect(socketPath);
   const client = new ClientConnection({
-    app: { name: "whaleshark-claude-code-check", version: "0.0.0" },
+    app: { name: appName, version: "0.0.0" },
     write: (bytes) => {
       if (!socket.destroyed) socket.write(bytes);
     },

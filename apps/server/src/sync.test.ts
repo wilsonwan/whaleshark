@@ -108,6 +108,12 @@ describe("on the real server", () => {
           branchPrefix: "ws/",
         },
       },
+      {
+        kind: "mcp",
+        id: "machine",
+        seq: expect.any(Number) as number,
+        data: { servers: [], switches: [] },
+      },
     ]);
     // The server logs its directory once, and no subscription.
     expect(server.stderr().match(/directory/g)).toHaveLength(1);
@@ -130,7 +136,7 @@ describe("on the real server", () => {
     expect(after.result.reset).toBe(true);
     expect(after.result.epoch).not.toBe(before.result.epoch);
     expect(after.result.epoch).toBe(loggedEpoch(restarted));
-    expect(after.result.entities).toHaveLength(2);
+    expect(after.result.entities).toHaveLength(3);
     // The machine has a new random id in each start.
     expect(after.result.entities[0]?.id).not.toBe(before.result.entities[0]?.id);
   });
@@ -162,6 +168,7 @@ describe("a changed host name", () => {
     expect(watching.result.entities).toMatchObject([
       { kind: "machine", data: { name: "first-name" } },
       { kind: "settings" },
+      { kind: "mcp" },
     ]);
     const away = await subscribe();
     away.client.close();

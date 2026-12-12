@@ -347,6 +347,13 @@ describe("time limits", () => {
       await expectLimit(harness, call, 120_000);
     });
 
+    test("loading the detector alone has the CPU load limit", async () => {
+      const harness = await ready();
+      const call = harness.engine.loadVoiceDetection(modelPaths.voiceDetection);
+      await steps.waiting();
+      await expectLimit(harness, call, 120_000);
+    });
+
     test("a load on the GPU has 60 seconds", async () => {
       const harness = await ready();
       const call = harness.engine.load(modelPaths, "gpu");
@@ -511,4 +518,29 @@ describe("the child program", () => {
 
 test("silence is quiet audio", () => {
   expect(silence(2).every((sample) => sample === 0)).toBe(true);
+});
+
+test("voice detection alone replaces the speech model and its preview", async () => {
+  const { engine } = createHarness({ name: "stream" });
+  const pcm = new Int16Array(512).fill(8000);
+  await engine.loadVoiceDetection(modelPaths.voiceDetection);
+  expect(await engine.detectVoice(pcm)).toHaveLength(1);
+  await engine.load(modelPaths, "cpu");
+  await engine.startPreview();
+  const loading = engine.loadVoiceDetection(modelPaths.voiceDetection);
+  const queued = expect(engine.transcribe(pcm, noWords)).rejects.toMatchObject({
+    code: "engine_failed",
+  });
+  await Promise.all([loading, queued]);
+  await engine.detectVoice(pcm.subarray(0, 1));
+  await engine.resetVoice();
+  expect(await engine.detectVoice(pcm.subarray(1))).toHaveLength(0);
+  expect((await engine.detectVoice(pcm))[0]).toBeGreaterThan(0.5);
+  const failure = { code: "engine_failed" };
+  await expect(engine.transcribe(pcm, noWords)).rejects.toMatchObject(failure);
+  await expect(engine.startPreview()).rejects.toMatchObject(failure);
+  await expect(engine.feedPreview(pcm)).rejects.toMatchObject(failure);
+  await expect(engine.endPreview()).rejects.toMatchObject(failure);
+  await engine.load(modelPaths, "cpu");
+  expect(await engine.transcribe(pcm, noWords)).toContain("piece 1");
 });

@@ -1283,12 +1283,15 @@ No message holds a path or anything else the client sent.
 
 ## Dictation
 
-A server that announces the `dictation` feature transcribes speech on its machine, with models it downloads on a person's request. The methods below read and change the dictation state, and run a dictation.
+A server that announces the `dictation` feature transcribes speech with a local model by default. The person can choose a cloud provider on that machine. The methods below read and change the dictation state, and run a dictation.
 
 | Method                     | Params                                                                      | Result                                                                                |
 | -------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | `dictation.subscribe`      | None.                                                                       | The dictation state. Each later state comes as a `dictation.changed` event.           |
-| `dictation.configure`      | One or both of `model`, a model's id, and `device`: `auto`, `gpu` or `cpu`. | An empty object.                                                                      |
+| `dictation.configure`      | One or more of `model`, `device` and the cloud settings below.              | An empty object.                                                                      |
+| `dictation.setKey`         | `provider` and `key`, 1 to 1,024 printable ASCII characters without spaces. | An empty object.                                                                      |
+| `dictation.removeKey`      | `provider`.                                                                 | An empty object.                                                                      |
+| `dictation.consent`        | `provider`, optional `address` and optional `given` (default true).         | An empty object.                                                                      |
 | `dictation.download`       | `model`: a model's id.                                                      | An empty object, once the download has started, or at once when the model is `ready`. |
 | `dictation.cancelDownload` | `model`: a model's id.                                                      | An empty object, also when no download of it runs.                                    |
 | `dictation.deleteModel`    | `model`: a model's id.                                                      | An empty object.                                                                      |
@@ -1306,6 +1309,15 @@ The dictation state has these fields:
 - `using`: `gpu` or `cpu`, the device the loaded model runs on, or `null`.
 - `gpu`: its `state` is `available`; `none` when the library reports no GPU; or `failed` with the remembered `message`, when a GPU failure is remembered and the CPU is used instead.
 - `dictating`: true while a dictation runs on the machine, whichever connection began it. It is sent to every subscriber.
+- `cloud` is absent on older servers. It holds `provider`, `cloudFallback`, `customAddress`, the detector's download state in `voiceDetection`, and a `providers` array. Each entry gives `id`, `model`, `keySet` and `consented`. The custom model is `null` until set.
+
+### Cloud dictation
+
+`dictation.configure` accepts `provider` (initially `local`), `cloudModels` (model names keyed by provider, updated individually), `customAddress` (a base URL or `null`) and `cloudFallback` (initially false). The cloud providers are `openai`, `xai`, `groq`, `openrouter` and `custom`. The custom provider needs a model and an address. Model names contain 1 to 200 ASCII letters, digits or characters from `._/:-`. Addresses allow HTTPS to public hosts and HTTP or HTTPS to loopback.
+
+Before granting consent, tell the person that audio and the word list go to that provider. Include the current `address` when granting custom consent. Changing the address clears that consent. Send `given: false` to withdraw consent and cancel a running dictation with that provider. The key travels to the server once. Only `keySet` comes back.
+
+Without consent or a key, `dictation.begin` fails with `cloud_consent_needed` or `cloud_key_missing`. Otherwise it returns `cloud.<provider>` as the model and `false` for `liveText`. The machine detects speech and sends each piece once in order. If a request fails and fallback is on, the downloaded local model transcribes that piece and the rest of the recording. The originating connection receives one `dictation.notice` with `dictation` and `text`. Without an available fallback the recording ends with `failed`.
 
 ### Dictating
 

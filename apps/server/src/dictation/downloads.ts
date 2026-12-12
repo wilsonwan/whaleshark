@@ -115,6 +115,7 @@ export interface DownloadOptions {
   signal: AbortSignal;
   /** Called with the bytes received and the total of every file of the call. */
   onProgress: (received: number, total: number) => void;
+  onInstalled?: (file: ModelFile) => void;
 }
 
 function partSize(path: string): number {
@@ -289,6 +290,7 @@ export class Downloader {
         await this.#downloadFile(file, options.signal, (received) =>
           progress.update(finished + received),
         );
+        options.onInstalled?.(file);
       }
       finished += file.bytes;
     }

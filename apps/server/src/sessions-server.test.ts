@@ -19,6 +19,7 @@ import {
 } from "./fake-scripts.ts";
 import { parseProcessStat } from "./agent-records.ts";
 import { claudeCodeId } from "./claude-code.ts";
+import { codexId } from "./codex.ts";
 import { latestVersion, migrations } from "./migrations.ts";
 import { maxRawLogBytes } from "./raw-log.ts";
 import { editorChanges, pagerItems, strayPidFile } from "./test-adapters.ts";
@@ -708,7 +709,7 @@ describe("refusals", () => {
 });
 
 describe("the production entry", () => {
-  test("it offers Claude Code and Antigravity and not fake, and a stored fake session gets unknown_agent with nothing added", async () => {
+  test("it offers Claude Code, Codex and Antigravity and not fake, and a stored fake session gets unknown_agent with nothing added", async () => {
     const test = await start();
     let client = await connect();
     const project = await addProject(client);
@@ -720,7 +721,7 @@ describe("the production entry", () => {
     const production = await start("production", { PATH: "/usr/bin:/bin" });
     client = await connect();
     const { agents } = await client.client.call("agents.list", {});
-    expect(agents.map((agent) => agent.id)).toEqual([claudeCodeId, "antigravity"]);
+    expect(agents.map((agent) => agent.id)).toEqual([claudeCodeId, codexId, "antigravity"]);
     expect(await refusal(client.client.call("sessions.start", { project, agent: "fake" }))).toEqual(
       {
         code: "unknown_agent",
@@ -738,7 +739,7 @@ describe("the production entry", () => {
     expect(production.stderr()).not.toContain("Started the agent process");
   });
 
-  test("the production entry imports the Claude Code and ACP adapters, and neither the fake agent, the test adapters nor a stand-in", () => {
+  test("the production entry imports the Claude Code, Codex and ACP adapters, and neither the fake agent, the test adapters nor a stand-in", () => {
     const seen = new Set<string>();
     const visit = (file: string) => {
       if (seen.has(file)) return;
@@ -753,6 +754,7 @@ describe("the production entry", () => {
     expect(seen.has("cli.ts")).toBe(true);
     expect(seen.has("sessions.ts")).toBe(true);
     expect(seen.has("claude-code.ts")).toBe(true);
+    expect(seen.has("codex.ts")).toBe(true);
     expect(seen.has("acp.ts")).toBe(true);
     expect(seen.has("antigravity.ts")).toBe(true);
     for (const file of [
@@ -762,6 +764,8 @@ describe("the production entry", () => {
       "test-setups.ts",
       "claude-code-stand-in.ts",
       "claude-code-stand-in-scripts.ts",
+      "codex-stand-in.ts",
+      "codex-stand-in-scripts.ts",
       "acp-stand-in.ts",
       "acp-stand-in-scripts.ts",
       "test-acp-hooks.ts",
@@ -795,7 +799,7 @@ describe("migrations 3 and 4", () => {
 
     const server = await start();
     expect(version(dbPath)).toBe(latestVersion(migrations));
-    expect(latestVersion(migrations)).toBe(13);
+    expect(latestVersion(migrations)).toBe(14);
     const backups = readdirSync(join(dataDir, "backups"));
     expect(backups).toEqual([expect.stringMatching(/^server-v2-\d{8}T\d{6}Z\.db$/)]);
     expect(version(join(dataDir, "backups", backups[0] ?? ""))).toBe(2);

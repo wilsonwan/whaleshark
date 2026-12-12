@@ -1485,7 +1485,7 @@ export class Sessions implements ToolSessions {
         if (typeof event.key !== "string") reason = "an item event with no key";
         else if (event.type === "item-added") reason = timeline.add(event.key, event.content, now);
         else if (event.type === "item-changed")
-          reason = timeline.change(event.key, event.content, now);
+          reason = timeline.change(event.key, event.content, now, event.keepOutput);
         else if (typeof event.text !== "string") reason = "appended text that is not a string";
         else reason = timeline.append(event.key, event.text, now);
         if (reason !== undefined) this.#drop(live, reason);

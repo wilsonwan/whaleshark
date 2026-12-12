@@ -5,8 +5,13 @@ import type { SessionClock } from "./timeline.ts";
 
 export type Version = readonly [number, number, number];
 
-export const minimumVersions: { readonly claudecode: Version; readonly antigravity: Version } = {
+export const minimumVersions: {
+  readonly claudecode: Version;
+  readonly codex: Version;
+  readonly antigravity: Version;
+} = {
   claudecode: [2, 1, 341],
+  codex: [0, 177, 1],
   antigravity: [1, 5, 29],
 };
 
@@ -37,8 +42,6 @@ export interface ProgramRunOptions {
   timeoutMs?: number;
   /** Ends the program's process group with `SIGKILL` when aborted. */
   signal?: AbortSignal;
-  /** `stdout` is then empty. */
-  discardOutput?: boolean;
 }
 
 /** What a program that ended wrote to stdout, at most 64 KiB of it. */
@@ -53,6 +56,21 @@ export interface ProgramOutput {
  * which case its process group gets `SIGKILL`. It never rejects.
  */
 export function runProgram(options: ProgramRunOptions): Promise<ProgramOutput | undefined> {
+  return run(options, "pipe");
+}
+
+/**
+ * Runs the program as `runProgram` does, with what it prints discarded by the system and never read.
+ * It gives undefined also when a signal ended the program.
+ */
+export async function readExitCode(options: ProgramRunOptions): Promise<number | undefined> {
+  return (await run(options, "ignore"))?.code ?? undefined;
+}
+
+function run(
+  options: ProgramRunOptions,
+  output: "pipe" | "ignore",
+): Promise<ProgramOutput | undefined> {
   const { clock, timeoutMs = readLimitMs, signal } = options;
   return new Promise((resolve) => {
     let settled = false;
@@ -80,7 +98,7 @@ export function runProgram(options: ProgramRunOptions): Promise<ProgramOutput | 
         env: options.env,
         detached: true,
         shell: false,
-        stdio: options.discardOutput ? ["ignore", "ignore", "ignore"] : ["ignore", "pipe", "pipe"],
+        stdio: ["ignore", output, output],
       });
     } catch {
       settle(undefined);

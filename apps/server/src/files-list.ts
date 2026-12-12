@@ -72,8 +72,8 @@ export async function listFolder(call: FileCall, path: string | undefined): Prom
     throw pathRefusal(error, "folder");
   }
   try {
-    await call.checkOpened(opened);
-    return await listOpened(call, opened, path);
+    const relative = await call.checkOpened(opened);
+    return await listOpened(call, opened, path, relative.toString());
   } finally {
     await opened.close().catch(() => {});
   }
@@ -83,6 +83,7 @@ async function listOpened(
   call: FileCall,
   opened: OpenFolder,
   path: string | undefined,
+  relative: string,
 ): Promise<Listing> {
   const folder = opened.path;
   const candidates: Candidate[] = [];
@@ -99,7 +100,10 @@ async function listOpened(
       total++;
       const name = decode(entry.name);
       if (name === undefined) unlisted++;
-      else if (name.toLowerCase() !== ".git") {
+      else if (
+        name.toLowerCase() !== ".git" &&
+        !call.isDataPath(relative ? relative + "/" + name : name)
+      ) {
         const candidate =
           entry.kind === undefined
             ? await lstatCandidate(call, folder, name)
@@ -111,7 +115,7 @@ async function listOpened(
     throw pathRefusal(error, "folder");
   }
   candidates.sort(byKindThenName);
-  const marks = await ignoredMarks(call, folder);
+  const marks = await ignoredMarks(call, folder, relative);
 
   const entries: FileEntry[] = [];
   let bytes = 2;
@@ -208,10 +212,14 @@ async function linkOf(call: FileCall, path: Buffer): Promise<FileLink> {
   return { to: kind === "link" ? "other" : kind, target: decode(relative) ?? null };
 }
 
-async function ignoredMarks(call: FileCall, folder: Buffer): Promise<Marks> {
+async function ignoredMarks(call: FileCall, folder: Buffer, relative: string): Promise<Marks> {
   let output;
   try {
-    output = await call.git(folder.toString(), ignoredCommand, maxIgnoredOutputBytes);
+    output = await call.git(
+      folder.toString(),
+      call.excludingData(ignoredCommand, relative),
+      maxIgnoredOutputBytes,
+    );
   } catch (error) {
     if (call.abandoned) throw new Abandoned("The call timed out");
     return {

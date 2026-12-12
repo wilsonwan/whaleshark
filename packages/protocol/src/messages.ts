@@ -123,6 +123,8 @@ export const errorCode = {
   tooLarge: "too_large",
   /** The path, or a folder on the way to it, does not exist. So does the thing an id names. */
   notFound: "not_found",
+  conflict: "conflict",
+  limitReached: "limit_reached",
   /** The path is a file or anything else that is not a folder. */
   notAFolder: "not_a_folder",
   /** The user cannot list the folder, or cannot reach it. */
@@ -199,6 +201,8 @@ export const errorCode = {
   engineTimeout: "engine_timeout",
   /** The chosen dictation model, or the voice detection file, is not downloaded. */
   modelMissing: "model_missing",
+  cloudConsentNeeded: "cloud_consent_needed",
+  cloudKeyMissing: "cloud_key_missing",
   /** A `dictation.audio` chunk's `seq` is not the one after the last: the dictation is cancelled. */
   audioOutOfOrder: "audio_out_of_order",
   /** A `files.read` of a folder, a named pipe, a socket or a device. */

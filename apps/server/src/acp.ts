@@ -41,8 +41,8 @@ import {
   compareVersions,
   formatVersion,
   minimumVersions,
+  readExitCode,
   readProgramVersion,
-  runProgram,
   type Version,
 } from "./agent-versions.ts";
 import { serverApp } from "./app.ts";
@@ -159,16 +159,11 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
       }
       const { signedIn } = hooks;
       if (signedIn === undefined) return { state: "ready", version: found };
-      const output = await runProgram({
-        ...run,
-        args: [...program.args, ...signedIn.args],
-        discardOutput: true,
-      });
-      const code = output?.code;
-      if (code !== undefined && code !== null && signedIn.signedIn.includes(code)) {
+      const code = await readExitCode({ ...run, args: [...program.args, ...signedIn.args] });
+      if (code !== undefined && signedIn.signedIn.includes(code)) {
         return { state: "ready", version: found };
       }
-      if (code !== undefined && code !== null && signedIn.signedOut.includes(code)) {
+      if (code !== undefined && signedIn.signedOut.includes(code)) {
         return { state: "signed-out", version: found, message: acpTexts.signedOut(name) };
       }
       const message = acpTexts.unknownSignIn(name, hooks.program.file, signedIn);

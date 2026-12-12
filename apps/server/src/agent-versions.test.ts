@@ -8,6 +8,7 @@ import {
   minimumVersions,
   parseVersion,
   readProgramVersion,
+  readExitCode,
   runProgram,
 } from "./agent-versions.ts";
 import { TestClock } from "./test-sessions.ts";
@@ -137,6 +138,37 @@ describe("compareVersions and formatVersion", () => {
 
   test("formats with dots", () => {
     expect(formatVersion(minimumVersions.claudecode)).toBe("2.1.341");
+    expect(formatVersion(minimumVersions.codex)).toBe("0.177.1");
+  });
+});
+
+describe("readExitCode", () => {
+  const env = { PATH: process.env.PATH ?? "/usr/bin:/bin" };
+  const run = (body: string) =>
+    readExitCode({ command: script(body), args: [], env, cwd: folder, clock: new TestClock() });
+
+  test("gives the exit code, with both outputs of the program discarded", async () => {
+    const outputs = join(folder, "outputs");
+    expect(
+      await run(
+        `out=$(readlink /proc/$$/fd/1); err=$(readlink /proc/$$/fd/2); echo "$out $err" > ${outputs}; echo name; exit 3`,
+      ),
+    ).toBe(3);
+    expect(readFileSync(outputs, "utf8")).toBe("/dev/null /dev/null\n");
+    expect(await run("exit 0")).toBe(0);
+  });
+
+  test("gives undefined for a program that a signal ended or that cannot be started", async () => {
+    expect(await run("kill -KILL $$")).toBeUndefined();
+    expect(
+      await readExitCode({
+        command: join(folder, "nothing"),
+        args: [],
+        env,
+        cwd: folder,
+        clock: new TestClock(),
+      }),
+    ).toBeUndefined();
   });
 });
 
@@ -163,20 +195,6 @@ describe("runProgram", () => {
       clock: new TestClock(),
     });
     expect(output?.stdout).toHaveLength(64 * 1024);
-  });
-
-  test("with its output discarded, the program writes to the null device, and only its exit code is given", async () => {
-    const result = await runProgram({
-      command: script(
-        "echo secret; [ /dev/stdout -ef /dev/null ] && [ /dev/stderr -ef /dev/null ] && exit 3",
-      ),
-      args: [],
-      env,
-      cwd: folder,
-      clock: new TestClock(),
-      discardOutput: true,
-    });
-    expect(result).toEqual({ code: 3, stdout: "" });
   });
 
   test("an aborted signal ends the program's group and gives undefined", async () => {

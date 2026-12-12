@@ -12,6 +12,7 @@ import type {
   PermissionMode,
 } from "@whaleshark/protocol";
 import type { AgentEnvironment } from "./agent-environment.ts";
+import type { OwnMcpServers } from "./mcp/configuration.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 
 /** An agent the server offers, described by its adapter. */
@@ -20,6 +21,8 @@ export interface AgentAdapter {
   readonly id: string;
   /** The agent's name, for people. */
   readonly name: string;
+  ownMcpServers?(home: string): Promise<OwnMcpServers>;
+  projectMcpFiles?(): readonly string[];
   /**
    * The permission modes it offers, in ladder order, each once, and at least one. `auto` is
    * offered only with `enforcedBy` `agent`. The server refuses to start when an adapter breaks it.
@@ -223,8 +226,11 @@ export type ReportedCommand = Readonly<Record<string, unknown>>;
 export type AdapterEvent =
   /** A new item, with a key of the adapter's own, unique within the session. */
   | { type: "item-added"; key: string; content: ReportedContent }
-  /** The whole new content of an item it added. */
-  | { type: "item-changed"; key: string; content: ReportedContent }
+  /**
+   * The whole new content of an item it added. With `keepOutput`, a tool keeps the output that the
+   * text appended to it has made, in place of the content's own.
+   */
+  | { type: "item-changed"; key: string; content: ReportedContent; keepOutput?: boolean }
   /** Text added to the end of an item's growing text: a message's, thinking's or a tool's output. */
   | { type: "text-appended"; key: string; text: string }
   | ({ type: "turn-ended" } & ReportedTurnEnd)

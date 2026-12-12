@@ -64,6 +64,11 @@ describe("a session in a worktree, on a running server", () => {
     const terminals = await terminalClient();
     const project = await addProject(terminals, folder);
     const { session, copied } = await startInWorktree(client, project);
+    const file = await client.client.call("files.read", {
+      target: { session: session.id },
+      path: "a.txt",
+    });
+    expect(file.content).toMatchObject({ kind: "text", text: "one\n" });
     expect(copied).toEqual({ files: 1, bytes: 9, skipped: [], skippedCount: 0, limit: null });
     expect((await entityData(client, "session", session.id)).worktree).toEqual({
       branch: "ws/fix-login",
@@ -169,7 +174,7 @@ describe("migration 12", () => {
       sessions.map((session) => [session, null]),
     );
     const stored = new DatabaseSync(dbPath, { readOnly: true });
-    expect(stored.prepare("PRAGMA user_version").get()?.user_version).toBe(13);
+    expect(stored.prepare("PRAGMA user_version").get()?.user_version).toBe(14);
     expect(stored.prepare("SELECT DISTINCT worktree_id FROM sessions").all()).toEqual([
       { worktree_id: null },
     ]);
