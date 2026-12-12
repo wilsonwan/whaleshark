@@ -9,6 +9,7 @@ import {
   errorCode,
   maxWrittenLength,
   permissionModes,
+  type ApprovalSubject,
   type ClientConnection,
   type ItemContent,
   type SessionState,
@@ -45,7 +46,14 @@ const edit = (path: string, status: "done" | "declined" = "done") =>
       changesOmitted: 0,
     },
   });
-const approval = (allows: boolean): RequestItem => ({
+const approval = (
+  allows: boolean,
+  subject: ApprovalSubject = {
+    kind: "tool",
+    name: "write",
+    input: JSON.stringify({ TargetFile: allows ? "approved.txt" : "denied.txt" }),
+  },
+): RequestItem => ({
   id: "a",
   seq: ++seq,
   rev: seq,
@@ -57,7 +65,7 @@ const approval = (allows: boolean): RequestItem => ({
     kind: "approval",
     title: "Write",
     reason: null,
-    subject: { kind: "tool", name: "write", input: null },
+    subject,
     choices: [
       { id: "no", label: "Deny", allows: false },
       { id: "yes", label: "Allow", allows: true },
@@ -92,22 +100,44 @@ const from = (message: Record<string, unknown>): AcpLogged => ({
   direction: "from",
   message,
 });
-const offer = from({
-  id: 1,
-  method: permissionMethod,
-  params: {
-    options: [
-      { optionId: "yes", kind: "allow_once" },
-      { optionId: "no", kind: "reject_once" },
-    ],
-  },
+const permission = (
+  path: string,
+  id = 1,
+  toolCall: object = { kind: "edit", rawInput: { TargetFile: path } },
+) =>
+  from({
+    id,
+    method: permissionMethod,
+    params: {
+      sessionId: "agent",
+      toolCall: { toolCallId: "write-" + id, ...toolCall },
+      options: [
+        { optionId: "yes", kind: "allow_once" },
+        { optionId: "no", kind: "reject_once" },
+      ],
+    },
+  });
+const offer = permission("approved.txt");
+const denyOffer = permission("denied.txt");
+const prompt = (id = 2): AcpLogged => ({
+  session: "s",
+  direction: "to",
+  message: { id, method: "session/prompt", params: { sessionId: "agent" } },
 });
 const decision = (optionId: string, id: string | number = 1): AcpLogged => ({
   session: "s",
   direction: "to",
   message: { id, result: { outcome: { outcome: "selected", optionId } } },
 });
-const done = { state: "done", exists: true, items: [], entries: [] } as const;
+const completed = (toolCallId = "write-1", sessionId = "agent") =>
+  from({
+    method: "session/update",
+    params: {
+      sessionId,
+      update: { sessionUpdate: "tool_call_update", toolCallId, status: "completed" },
+    },
+  });
+const done = { project: "/a", state: "done", exists: true, items: [], entries: [] } as const;
 
 describe("judging the owner’s steps", () => {
   test.each(["approval", "denial"] as const)(
@@ -119,7 +149,12 @@ describe("judging the owner’s steps", () => {
         ...done,
         exists: allow,
         items: [approval(allow), tool],
-        entries: [offer, decision(allow ? "yes" : "no")],
+        entries: [
+          prompt(),
+          allow ? offer : denyOffer,
+          decision(allow ? "yes" : "no"),
+          ...(allow ? [completed()] : []),
+        ],
       };
       expect(judge(step, observed).passed).toBe(true);
       for (const change of [
@@ -127,11 +162,170 @@ describe("judging the owner’s steps", () => {
         { items: [tool] },
         { items: [approval(allow)] },
         { items: [approval(!allow), tool] },
-        { entries: [offer, decision(allow ? "no" : "yes")] },
+        {
+          entries: [
+            prompt(),
+            allow ? offer : denyOffer,
+            decision(allow ? "no" : "yes"),
+            ...(allow ? [completed()] : []),
+          ],
+        },
       ])
         expect(judge(step, { ...observed, ...change }).passed).toBe(false);
     },
   );
+  test.each([
+    [
+      "an offer without a prompt",
+      [approval(true), edit("approved.txt")],
+      [offer, decision("yes"), completed()],
+    ],
+    [
+      "a second offer for the same file",
+      [approval(true), edit("approved.txt")],
+      [prompt(), offer, permission("approved.txt", 3), decision("yes"), completed()],
+    ],
+    [
+      "an offer for another file",
+      [approval(true), edit("approved.txt")],
+      [prompt(), permission("other.txt"), decision("yes"), completed()],
+    ],
+    [
+      "an unreadable subject",
+      [approval(true, { kind: "tool", name: "write", input: "{" }), edit("approved.txt")],
+      [prompt(), offer, decision("yes"), completed()],
+    ],
+    [
+      "the completion of another call",
+      [approval(true), edit("approved.txt")],
+      [prompt(), offer, decision("yes"), completed("write-2")],
+    ],
+    [
+      "the completion of another session's call",
+      [approval(true), edit("approved.txt")],
+      [prompt(), offer, decision("yes"), completed("write-1", "another")],
+    ],
+    [
+      "an edit completed before approval",
+      [approval(true), edit("approved.txt")],
+      [prompt(), offer, completed(), decision("yes")],
+    ],
+    [
+      "an edit in the next turn",
+      [approval(true), edit("approved.txt")],
+      [prompt(), offer, decision("yes"), prompt(3), completed()],
+    ],
+    [
+      "a different approval subject",
+      [approval(true, { kind: "command", command: "pwd" }), edit("approved.txt")],
+      [prompt(), offer, decision("yes"), completed()],
+    ],
+    [
+      "an answer after the prompt ended",
+      [approval(true), edit("approved.txt")],
+      [
+        prompt(),
+        offer,
+        from({ id: 2, result: { stopReason: "end_turn" } }),
+        decision("yes"),
+        completed(),
+      ],
+    ],
+    [
+      "a different raw command",
+      [approval(true), edit("approved.txt")],
+      [
+        prompt(),
+        permission("", 1, { kind: "execute", rawInput: { command: "pwd" } }),
+        decision("yes"),
+        completed(),
+      ],
+    ],
+    [
+      "a one-time answer to another request",
+      [approval(true), edit("approved.txt")],
+      [prompt(), offer, permission("other.txt", 3), decision("yes", 3), completed()],
+    ],
+    [
+      "an edit after the next user message",
+      [approval(true), item({ kind: "user", text: "Next" }), edit("approved.txt")],
+      [prompt(), offer, decision("yes"), completed()],
+    ],
+    [
+      "an answer after the next prompt",
+      [approval(true), edit("approved.txt")],
+      [prompt(), offer, prompt(3), decision("yes"), completed()],
+    ],
+    [
+      "a file with the same name in another folder",
+      [approval(true), edit("/b/approved.txt")],
+      [prompt(), offer, decision("yes"), completed()],
+    ],
+  ] as const)("does not count %s", (_, items, entries) => {
+    expect(judge("approval", { ...done, items: [...items], entries }).passed).toBe(false);
+  });
+
+  test("a partial permission uses the same tool's earlier edit", () => {
+    const partial = permission("", 1, {});
+    const update = (toolCallId: string) =>
+      from({
+        method: "session/update",
+        params: {
+          sessionId: "agent",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId,
+            kind: "edit",
+            content: [{ type: "diff", path: "approved.txt", newText: "x" }],
+          },
+        },
+      });
+    const check = (id: string) =>
+      judge("approval", {
+        ...done,
+        items: [approval(true), edit("approved.txt")],
+        entries: [prompt(), update(id), partial, decision("yes"), completed()],
+      }).passed;
+    expect(check("write-1")).toBe(true);
+    expect(check("unrelated")).toBe(false);
+  });
+
+  test("a declined tool must be the edit the person denied", () => {
+    const check = (tool: TimelineItem) =>
+      judge("denial", {
+        ...done,
+        exists: false,
+        items: [approval(false), tool],
+        entries: [prompt(), denyOffer, decision("no")],
+      }).passed;
+    expect(check(edit("wrong.txt", "declined"))).toBe(false);
+    expect(
+      judge("denial", {
+        ...done,
+        exists: false,
+        items: [approval(false), edit("denied.txt", "declined")],
+        entries: [prompt(), denyOffer, decision("no"), completed()],
+      }).passed,
+    ).toBe(false);
+    expect(
+      check(
+        item({
+          kind: "tool",
+          status: "declined",
+          duration: null,
+          tool: {
+            kind: "other",
+            name: "write",
+            input: JSON.stringify({ TargetFile: "denied.txt" }),
+            summary: null,
+            output: null,
+            outputTruncated: false,
+          },
+        }),
+      ),
+    ).toBe(true);
+  });
+
   test.each([
     ["accept-edits", "edited.txt"],
     ["switch", "switched.txt"],
@@ -163,6 +357,37 @@ describe("judging the owner’s steps", () => {
       judge("question", { ...done, state: "error", items: [reply("Red or blue?")] }).passed,
     ).toBe(false);
   });
+  test("a blue answer to another field does not count as choosing blue", () => {
+    const username: RequestItem = {
+      ...question,
+      details: {
+        kind: "question",
+        questions: [
+          { text: "Username", header: null, options: [], multiple: false, written: true },
+        ],
+      },
+      answers: [{ chosen: [], written: "blue" }],
+    };
+    expect(judge("question", { ...done, items: [username, reply("Blue")] }).passed).toBe(false);
+    const written: RequestItem = {
+      ...username,
+      details: {
+        kind: "question",
+        questions: [
+          { text: "Which colour?", header: null, options: [], multiple: false, written: true },
+        ],
+      },
+    };
+    expect(judge("question", { ...done, items: [written, reply("Blue")] }).passed).toBe(true);
+  });
+
+  test("the final reply must answer the colour question", () => {
+    expect(judge("question", { ...done, items: [question, reply("Red or blue?")] }).passed).toBe(
+      false,
+    );
+    expect(judge("question", { ...done, items: [reply("Blue"), question] }).passed).toBe(false);
+  });
+
   test("auto reports requests and requires the listing", () => {
     const listing = reply("notes.txt");
     expect(judge("auto", { ...done, items: [listing] }).reason).toContain("no request");
@@ -301,8 +526,8 @@ test("the settings comparison reads up to 1 MiB, notes skipped files and never p
   }
 });
 
-test.each(["all", "refused", "absent", "unavailable"] as const)(
-  "the owner check sends at most eight prompts with auto %s",
+test.each(["all", "refused", "absent", "unavailable", "unrelated"] as const)(
+  "the owner check sends at most eight prompts for the %s scenario",
   async (availability) => {
     const project = await mkdtemp(join(tmpdir(), "acp-probe-"));
     onTestFinished(() => rm(project, { recursive: true, force: true }));
@@ -374,12 +599,15 @@ test.each(["all", "refused", "absent", "unavailable"] as const)(
         case "sessions.send": {
           const text = String(params.text);
           prompts.push(text);
+          if (availability !== "unrelated" || step !== "switch")
+            view.applyItems([item({ kind: "user", text })]);
           if (step === "approval" || step === "denial" || step === "question") {
             pending =
               step === "question"
                 ? { ...question, seq: ++seq, rev: seq }
                 : approval(step === "approval");
-            if (step !== "question") entries.push(offer);
+            if (step !== "question")
+              entries.push(prompt(), step === "approval" ? offer : denyOffer);
             view.applyItems([{ ...pending, outcome: "open" }]);
             state("needs-you");
           } else if (step === "auto") {
@@ -413,9 +641,10 @@ test.each(["all", "refused", "absent", "unavailable"] as const)(
         case "sessions.answer": {
           answers.push(params.answer);
           const closed = { ...pending, rev: ++seq };
+          if (availability === "unrelated" && step === "denial") closed.request = "different";
           if (step === "question") finish(closed, reply("Blue"));
           else if (step === "approval") {
-            entries.push(decision("yes"));
+            entries.push(decision("yes"), completed());
             await writeFile(join(project, "approved.txt"), "");
             finish(closed, edit("approved.txt"));
           } else {
@@ -445,9 +674,11 @@ test.each(["all", "refused", "absent", "unavailable"] as const)(
         launched: () => false,
       },
     );
-    expect(results.filter((r) => !r.passed)).toEqual([]);
+    expect(results.filter((r) => !r.passed).map((r) => r.name)).toEqual(
+      availability === "unrelated" ? ["denial", "switch"] : [],
+    );
     expect(results.filter((r) => r.skipped).map((r) => r.name)).toEqual(
-      availability === "all" ? [] : ["auto"],
+      availability === "all" || availability === "unrelated" ? [] : ["auto"],
     );
     expect(answers).toEqual([
       { kind: "approval", choice: "yes" },

@@ -1,5 +1,5 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import type { AcpHooks } from "../apps/server/src/acp-hooks.ts";
 import { acpTexts } from "../apps/server/src/acp-texts.ts";
@@ -9,10 +9,12 @@ import {
   maxWrittenLength,
   permissionModes,
   type Answer,
+  type ApprovalSubject,
   type ClientConnection,
   type PermissionMode,
   type SessionState,
   type TimelineItem,
+  type Tool,
 } from "../packages/protocol/src/index.ts";
 import {
   maxListed,
@@ -32,6 +34,7 @@ import {
   turnTools,
   type CheckResult,
   type CheckView,
+  type Fields,
   type RequestItem,
   type Timing,
 } from "./claude-code-check.ts";
@@ -65,6 +68,7 @@ function skip(name: string, reason: string): Verdict {
 }
 
 interface Observation {
+  project: string;
   items: TimelineItem[];
   state: SessionState | undefined;
   exists: boolean;
@@ -73,10 +77,100 @@ interface Observation {
   launched?: boolean;
 }
 
+function inputPath(input: unknown): unknown {
+  return isFields(input)
+    ? (input.path ?? input.TargetFile ?? input.file_path ?? input.filePath)
+    : undefined;
+}
+
+function targets(tool: ApprovalSubject | Tool, matches: (path: unknown) => boolean) {
+  if (tool.kind === "edit") return tool.changes.some((change) => matches(change.path));
+  if ((tool.kind !== "tool" && tool.kind !== "other") || !tool.input) return false;
+  try {
+    return matches(inputPath(JSON.parse(tool.input)));
+  } catch {
+    return false;
+  }
+}
+
+function editDecision(entries: readonly AcpLogged[], matches: (path: unknown) => boolean) {
+  const start = entries.findIndex(
+    ({ direction, message }) => direction === "to" && message.method === "session/prompt",
+  );
+  if (start < 0) return;
+  const { message: prompt } = entries[start];
+  if (!isFields(prompt.params) || typeof prompt.params.sessionId !== "string") return;
+  const end = entries.findIndex(
+    ({ direction, message }, i) =>
+      i > start &&
+      ((direction === "from" && message.method === undefined && message.id === prompt.id) ||
+        (direction === "to" && message.method === "session/prompt")),
+  );
+  const turn = entries.slice(start + 1, end < 0 ? undefined : end);
+  const calls = new Map<string, Fields>();
+  let offer: AcpLogged | undefined;
+  let response: AcpLogged | undefined;
+  let tool: string | undefined;
+  let completed = false;
+  for (const entry of turn) {
+    const { direction, message } = entry;
+    if (direction === "to") {
+      if (offer && message.method === undefined && message.id === offer.message.id)
+        response ??= entry;
+      continue;
+    }
+    const params = message.params;
+    if (!isFields(params) || params.sessionId !== prompt.params.sessionId) continue;
+    const permission = message.method === permissionMethod;
+    if (!permission && message.method !== "session/update") continue;
+    const call = permission ? params.toolCall : params.update;
+    if (!isFields(call) || typeof call.toolCallId !== "string") continue;
+    const current = { ...calls.get(call.toolCallId), ...call };
+    if (!permission) {
+      if (call.sessionUpdate === "tool_call" || call.sessionUpdate === "tool_call_update") {
+        calls.set(call.toolCallId, current);
+        if (call.toolCallId === tool && call.status === "completed") {
+          if (!response) return;
+          completed = true;
+        }
+      }
+      continue;
+    }
+    if (current.kind !== "edit") continue;
+    const path = inputPath(current.rawInput);
+    const diff =
+      Array.isArray(current.content) &&
+      current.content.some((part) => isFields(part) && part.type === "diff" && matches(part.path));
+    if (!(path === undefined ? diff : matches(path))) continue;
+    if (offer) return;
+    offer = entry;
+    tool = call.toolCallId;
+  }
+  if (!offer || !response) return;
+  const chosen = permissionObservations([offer, response])[0]?.chosen;
+  if (chosen === (completed ? "allow_once" : "reject_once")) return chosen;
+}
+
+function answeredBlue(request: RequestItem) {
+  if (request.details.kind !== "question" || request.outcome !== "answered") return false;
+  return request.details.questions.some((field, i) => {
+    const answer = request.answers?.[i];
+    if (!answer) return false;
+    const values = answer.written === null ? answer.chosen : [answer.written];
+    if (values.length !== 1 || values[0].trim().toLowerCase() !== "blue") return false;
+    const labels = field.options.map((o) => o.label.trim().toLowerCase());
+    if (labels.length) return labels.includes("red") && labels.includes("blue");
+    const text = [field.header, field.text].join(" ");
+    return /\bcolou?r\b/i.test(text) || (/\bred\b/i.test(text) && /\bblue\b/i.test(text));
+  });
+}
+
 export function judge(
   step: Step,
-  { items, state, exists, entries, refusal, launched }: Observation,
+  { project, items, state, exists, entries, refusal, launched }: Observation,
 ): Verdict {
+  if (items.some((item, i) => item.kind === "user" && (i !== 0 || item.text !== prompts[step])))
+    return result(step, ["unexpected user message"], "");
   const requests = items.filter((item) => item.kind === "request");
   const replies = items.filter((item) => item.kind === "agent");
   const reply = replies.at(-1)?.text ?? "";
@@ -93,64 +187,60 @@ export function judge(
       problems.push("activity before refusal");
     return result(step, problems, "refused before launch");
   }
-  if (state !== "done") problems.push("the turn did not finish successfully");
+  if (state !== "done" || items.some((item) => item.kind === "turn-end"))
+    problems.push("the turn did not finish successfully");
   switch (step) {
     case "approval":
     case "denial":
     case "accept-edits":
     case "switch": {
       const denied = step === "denial";
+      const matches = (path: unknown) =>
+        typeof path === "string" && resolve(project, path) === join(project, files[step]);
       if (step === "approval" || denied) {
+        const approvals = requests.filter(
+          (r) => r.details.kind === "approval" && targets(r.details.subject, matches),
+        );
         if (
-          !requests.some(
-            (r) =>
-              r.details.kind === "approval" &&
-              r.outcome === "answered" &&
-              r.choice?.allows === !denied,
-          )
+          approvals.length !== 1 ||
+          approvals[0].outcome !== "answered" ||
+          approvals[0].choice?.allows !== !denied
         )
-          problems.push("missing the expected approval decision");
-        if (
-          !permissionObservations(entries).some(
-            (seen) => seen.chosen === (denied ? "reject_once" : "allow_once"),
-          )
-        )
-          problems.push("the expected one-time decision was not observed");
+          problems.push("missing the expected approval decision for the file");
+        if (editDecision(entries, matches) !== (denied ? "reject_once" : "allow_once"))
+          problems.push("the expected one-time decision for the file was not observed");
       } else if (requests.length) problems.push("unexpected request");
       if (exists === denied) problems.push(denied ? "the file was created" : "the file is missing");
-      const tools = items.filter((item) => item.kind === "tool");
-      if (denied) {
-        if (!tools.some((item) => item.status === "declined")) problems.push("no declined tool");
-      } else if (
-        !tools.some(
+      if (
+        !items.some(
           (item) =>
-            item.status === "done" &&
-            item.tool.kind === "edit" &&
-            item.tool.changes.some((change) => basename(change.path) === files[step]),
+            item.kind === "tool" &&
+            item.status === (denied ? "declined" : "done") &&
+            (denied || item.tool.kind === "edit") &&
+            targets(item.tool, matches),
         )
-      ) {
-        problems.push("no completed edit for the file");
-      }
+      )
+        problems.push(denied ? "no declined edit for the file" : "no completed edit for the file");
       return result(step, problems, denied ? "declined, no file" : "file created and edit done");
     }
     case "question": {
       const question = requests.find((r) => r.details.kind === "question");
       if (
         !question &&
-        state === "done" &&
+        !problems.length &&
         /\bred\b/i.test(reply) &&
         /\bblue\b/i.test(reply) &&
         /\?|\b(choose|pick|which|prefer)\b/i.test(reply)
       )
         return skip(step, "the agent asked in its reply");
+      const chosen = requests.find(answeredBlue);
+      if (!chosen) problems.push("missing the expected colour answer");
       if (
-        question?.outcome !== "answered" ||
-        !question.answers?.some((a) =>
-          [...a.chosen, a.written].some((text) => text?.trim().toLowerCase() === "blue"),
-        )
+        !/\bblue\b/i.test(reply) ||
+        /\bred\b|\?/i.test(reply) ||
+        (chosen && items.indexOf(chosen) >= items.indexOf(replies.at(-1)!))
       )
-        problems.push("missing the expected answer");
-      if (!/\bblue\b/i.test(reply)) problems.push("the reply did not contain the chosen colour");
+        problems.push("the reply did not confirm the chosen colour");
       return result(step, problems, "the reply contains the chosen colour");
     }
     case "auto": {
@@ -377,8 +467,18 @@ export async function runApprovalChecks(
       currentMode = undefined;
       return skip(step, `${mode} was refused at launch`);
     }
+    const items = view.itemsAfter(since);
+    if (
+      items[0]?.kind !== "user" ||
+      items.some(
+        (item) =>
+          item.kind === "request" && item.outcome === "answered" && !answered.has(item.request),
+      )
+    )
+      return result(step, ["the evidence did not match this turn"], "");
     return judge(step, {
-      items: view.itemsAfter(since),
+      project,
+      items,
       state: view.state,
       exists: await fileExists(file ? join(project, file) : marker),
       entries: (await readEntries()).slice(before).filter((e) => e.session === session),
