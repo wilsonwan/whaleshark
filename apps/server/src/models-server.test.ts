@@ -1,3 +1,4 @@
+import { migrations } from "./migrations.ts";
 import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -584,7 +585,7 @@ describe("migration 8", () => {
     const data: SessionEntity["data"] = await sessionData(client, session);
     expect(data).toMatchObject({ state: "done", model: null, thinkingLevel: null, context: null });
     const migrated = new DatabaseSync(dbPath, { readOnly: true });
-    expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(17);
+    expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(migrations.length);
     migrated.close();
   });
 });

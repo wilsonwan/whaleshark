@@ -1,0 +1,324 @@
+import { expect, test } from "vite-plus/test";
+import type { Limits } from "@whaleshark/protocol";
+import type { AgentAdapter, CheckOptions } from "../adapter.ts";
+import { ClaudeLimits } from "../claude-code-limits.ts";
+import { fakeAdapterWith } from "../fake-agent.ts";
+import { TestClock, testAdapter } from "../test-sessions.ts";
+import { PlanLimits, normaliseLimits } from "./limits.ts";
+
+const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
+const window = {
+  id: "five-hour",
+  label: "Five hours",
+  scope: null,
+  percentUsed: 10.1,
+  resetsAt: 1000,
+  lengthMs: 18000000,
+};
+const limits: Limits = { plan: "Pro", banked: 2, windows: [window] };
+const minute = 60_000;
+
+function setup(...adapters: AgentAdapter[]) {
+  const clock = new TestClock();
+  const logs: string[] = [];
+  const cache = new PlanLimits({
+    clock,
+    adapters,
+    environment: async () => ({ PATH: "/empty" }),
+    check: (adapter) => adapter.check({ env: {}, signal: new AbortController().signal }),
+    log: (line) => logs.push(line),
+  });
+  return { clock, cache, logs };
+}
+
+test("bad windows are counted, valid percentages are rounded and text is cut by code point", () => {
+  const logs: string[] = [];
+  const text = "🐋".repeat(101);
+  const result = normaliseLimits(
+    {
+      plan: text,
+      banked: 1001,
+      windows: [
+        { ...window, lengthMs: 0 },
+        { ...window, id: "å" },
+        { ...window, percentUsed: -1 },
+        { ...window, resetsAt: -1 },
+        { ...window, percentUsed: 45.37, label: text, scope: text },
+        { ...window, id: "two", percentUsed: 200 },
+        ...Array.from({ length: 17 }, (_, i) => ({ ...window, id: String(i) })),
+      ],
+    },
+    (line) => logs.push(line),
+  );
+  expect(result.banked).toBeNull();
+  for (const value of [result.plan, result.windows[0]?.label, result.windows[0]?.scope])
+    expect(Array.from(value ?? "")).toHaveLength(100);
+  expect(result.windows.map((w) => w.percentUsed).slice(0, 2)).toEqual([45.4, 100]);
+  expect(result.windows).toHaveLength(16);
+  expect(result.windows.at(-1)?.id).toBe("13");
+  expect(logs).toEqual(["Dropped 4 invalid plan windows"]);
+});
+
+test.each([
+  [false, 300000],
+  [true, 30000],
+] as const)(
+  "refresh %s waits until the cached result is older than %i ms",
+  async (refresh, age) => {
+    let reads = 0;
+    const { cache, clock } = setup({
+      ...fakeAdapterWith({}),
+      readLimits: async () => {
+        reads++;
+        return limits;
+      },
+    });
+    expect(reads).toBe(0);
+    const pair = await Promise.all([cache.list(), cache.list(true)]);
+    expect(pair[0]).toEqual(pair[1]);
+    clock.advance(age);
+    await cache.list(refresh);
+    expect(reads).toBe(1);
+    clock.advance(1);
+    await cache.list(refresh);
+    expect(reads).toBe(2);
+  },
+);
+
+test("only four agents read together, queued readers share the ten-second reply deadline and get their own thirty seconds", async () => {
+  const calls: CheckOptions[] = [];
+  const adapters = Array.from({ length: 5 }, (_, i) => ({
+    ...fakeAdapterWith({}),
+    id: "a" + i,
+    readLimits: (options: CheckOptions) => {
+      calls.push(options);
+      return new Promise<Limits>(() => {});
+    },
+  }));
+  const { cache, clock } = setup(...adapters);
+  let finished = false;
+  const reply = cache.list().then((result) => {
+    finished = true;
+    return result;
+  });
+  await tick();
+  expect(calls).toHaveLength(4);
+  clock.advance(9999);
+  await tick();
+  expect(finished).toBe(false);
+  clock.advance(1);
+  await tick();
+  expect(finished).toBe(true);
+  expect((await reply).agents.map((a) => a.state)).toEqual(Array(5).fill("waiting"));
+  clock.advance(19999);
+  expect(calls.every((c) => !c.signal.aborted)).toBe(true);
+  clock.advance(1);
+  await tick();
+  expect(calls).toHaveLength(5);
+  expect(calls.map((c) => c.signal.aborted)).toEqual([true, true, true, true, false]);
+  clock.advance(30000);
+  await tick();
+  expect((await cache.list()).agents.every((a) => a.state === "failed")).toBe(true);
+  expect(clock.pending).toBe(0);
+});
+
+test("shutdown cancels the list, running reads and queued work", async () => {
+  let calls = 0;
+  const slow = fakeAdapterWith({ limits: "limits-slow" });
+  const { clock, cache } = setup(
+    ...Array.from({ length: 6 }, (_, i) => ({
+      ...slow,
+      id: "a" + i,
+      readLimits: (o: CheckOptions) => {
+        calls++;
+        return slow.readLimits!(o);
+      },
+    })),
+  );
+  const result = cache.list();
+  await tick();
+  cache.close();
+  await result;
+  await tick();
+  expect(calls).toBe(4);
+  expect(clock.pending).toBe(0);
+});
+
+test("failures retain the last reading and back off from five minutes to an hour until a success", async () => {
+  let fail = false;
+  let reads = 0;
+  const { clock, cache } = setup({
+    ...fakeAdapterWith({}),
+    async readLimits() {
+      reads++;
+      if (fail) throw new Error("Bad\n" + "🐋".repeat(400));
+      return limits;
+    },
+  });
+  const first = clock.now();
+  await cache.list();
+  fail = true;
+  clock.advance(30001);
+  for (const [i, delay] of [5, 10, 20, 40, 60, 60].entries()) {
+    const entry = (await cache.list(true)).agents[0];
+    expect(entry).toMatchObject({ limits, readAt: first, state: "failed" });
+    expect(Array.from(entry?.message ?? "")).toHaveLength(400);
+    expect(entry?.message).not.toContain("\n");
+    clock.advance(delay * minute - 1);
+    await cache.list(true);
+    expect(reads).toBe(i + 2);
+    clock.advance(1);
+  }
+  fail = false;
+  expect((await cache.list()).agents[0]?.state).toBe("ok");
+  fail = true;
+  clock.advance(30001);
+  await cache.list(true);
+  clock.advance(5 * minute);
+  await cache.list(true);
+  expect(reads).toBe(10);
+});
+
+test("Claude Code updates only known figures and coalesces the newest reset without delaying a rejection", async () => {
+  const { cache, clock } = setup(fakeAdapterWith({}));
+  cache.merge("fake", limits);
+  const events: Limits[] = [];
+  const claude = new ClaudeLimits(
+    clock,
+    (value) => {
+      events.push(value);
+      cache.merge("fake", value);
+    },
+    () => cache.latest("fake"),
+  );
+  const send = (rateLimitType?: string, resetsAt?: number, status = "allowed") =>
+    claude.message({
+      type: "rate_limit_event",
+      rate_limit_info: { rateLimitType, resetsAt, status, utilization: 0.85 },
+    });
+  send(undefined, 1);
+  send("overage", 2);
+  send("five_hour");
+  send("five_hour", -1);
+  expect(events).toHaveLength(0);
+  send("five_hour", 5);
+  expect(cache.latest("fake")).toEqual({ ...limits, windows: [{ ...window, resetsAt: 5000 }] });
+  send("five_hour", 6);
+  send("five_hour", 7, "rejected");
+  expect(claude.stop()).toEqual({ resetsAt: 7000 });
+  claude.clearTurn();
+  expect(claude.stop()).toBeUndefined();
+  clock.advance(9999);
+  expect(events).toHaveLength(1);
+  clock.advance(1);
+  expect(events).toHaveLength(2);
+  expect((await cache.list()).agents[0]).toMatchObject({
+    state: "ok",
+    readAt: clock.now(),
+    limits: { plan: "Pro", banked: 2, windows: [{ resetsAt: 7000, percentUsed: 10.1 }] },
+  });
+  cache.merge("fake", { ...limits, windows: [{ ...window, percentUsed: null, resetsAt: null }] });
+  expect(cache.latest("fake")?.windows[0]).toMatchObject({ percentUsed: null, resetsAt: null });
+  send("seven_day", 8);
+  claude.close();
+  expect(clock.pending).toBe(0);
+  cache.merge("fake", {
+    plan: "Max",
+    banked: 0,
+    windows: Array.from({ length: 16 }, (_, i) => ({ ...window, id: "w" + i })),
+  });
+  expect(cache.latest("fake")).toMatchObject({ plan: "Max", banked: 0 });
+  expect(cache.latest("fake")?.windows).toHaveLength(16);
+});
+
+test("spend checks support and availability, and a second spend cannot race or cancel the first", async () => {
+  const unsupported = testAdapter("other").adapter;
+  const unavailable: AgentAdapter = {
+    ...fakeAdapterWith({}),
+    id: "offline",
+    check: async () => ({ state: "missing", version: null, message: "Gone" }),
+  };
+  let signal: AbortSignal | undefined;
+  const { cache, clock, logs } = setup(unsupported, unavailable, {
+    ...fakeAdapterWith({}),
+    spendReset(options) {
+      signal = options.signal;
+      return new Promise<void>(() => {});
+    },
+  });
+  await expect(cache.spend("absent")).rejects.toMatchObject({ code: "unknown_agent" });
+  await expect(cache.spend("other")).rejects.toMatchObject({ code: "unsupported" });
+  await expect(cache.spend("offline")).rejects.toMatchObject({ code: "agent_unavailable" });
+  const first = cache.spend("fake");
+  await expect(cache.spend("fake")).rejects.toMatchObject({ code: "session_busy" });
+  clock.advance(29999);
+  expect(signal?.aborted).toBe(false);
+  await expect(cache.spend("fake")).rejects.toMatchObject({ code: "session_busy" });
+  clock.advance(1);
+  await expect(first).rejects.toMatchObject({ code: "timed_out" });
+  expect(signal?.aborted).toBe(true);
+  expect(logs.at(-1)).toContain("fake: timed_out");
+});
+
+test("a spend forces a new reading even after a failure, with no second spend when the refresh fails", async () => {
+  let spends = 0;
+  const { cache, logs } = setup({
+    ...fakeAdapterWith({ limits: "limits-fail" }),
+    async spendReset() {
+      if (++spends === 3) throw new Error("🦈".repeat(401));
+    },
+    async readLimits() {
+      if (spends === 1) throw new Error("No plan");
+      return { ...limits, banked: 2 - spends };
+    },
+  });
+  await cache.list();
+  expect(await cache.spend("fake")).toMatchObject({ state: "failed", message: "No plan", limits });
+  expect(spends).toBe(1);
+  expect(logs).toEqual(["Spending a banked reset for fake: spent"]);
+  expect(await cache.spend("fake")).toMatchObject({ state: "ok", limits: { banked: 0 } });
+  await expect(cache.spend("fake")).rejects.toMatchObject({
+    code: "failed",
+    message: "🦈".repeat(399) + "…",
+  });
+  expect(logs.join(" ")).not.toContain("🦈");
+});
+
+test("a refresh after spending waits for an older read and runs again", async () => {
+  let finish!: (value: Limits) => void;
+  let reads = 0;
+  const { cache } = setup({
+    ...fakeAdapterWith({}),
+    readLimits: async () =>
+      ++reads === 1
+        ? new Promise((resolve) => {
+            finish = resolve;
+          })
+        : { ...limits, banked: 1 },
+  });
+  const old = cache.list();
+  const spent = cache.spend("fake");
+  await tick();
+  expect(reads).toBe(1);
+  finish(limits);
+  await old;
+  expect((await spent).limits?.banked).toBe(1);
+  expect(reads).toBe(2);
+});
+
+test("session secrets are scrubbed before a reading reaches any client or log", async () => {
+  const { cache, logs } = setup(fakeAdapterWith({}));
+  const secret = "made-up-value";
+  cache.merge(
+    "fake",
+    {
+      plan: secret,
+      banked: null,
+      windows: [{ ...window, id: secret, label: secret, scope: secret }],
+    },
+    (text) => text.replace(secret, "[secret]"),
+  );
+  const result = await cache.list();
+  expect(JSON.stringify([result, logs])).not.toContain(secret);
+  expect(result.agents[0]?.limits?.windows[0]?.scope).toBe("[secret]");
+});

@@ -4,6 +4,7 @@
  */
 import type {
   AgentCapabilities,
+  Limits,
   AgentState,
   Answer,
   AttachmentKind,
@@ -36,6 +37,10 @@ export interface AgentAdapter {
    * aborts the signal after 30 seconds.
    */
   listModels(options: CheckOptions): Promise<readonly ReportedModel[]>;
+  /** No saved conversation, sign-in, MCP or model use. Reject with a safe diagnostic for people. */
+  readLimits?(options: CheckOptions): Promise<Limits>;
+  /** One attempt per explicit client request. Reject with a safe diagnostic for people. */
+  spendReset?(options: CheckOptions): Promise<void>;
   /**
    * How the agent takes Whaleshark's tools: `http` when the adapter can hand its agent an HTTP MCP
    * server with a header. Absent when its agent cannot take tools: the server then makes no token
@@ -92,6 +97,7 @@ export type UsageEvent = Usage<number> & {
 
 export interface AdapterOpenOptions {
   usageSoFar?: UsageSoFar;
+  latestLimits?: () => Limits | null | undefined;
   /** The session's id. */
   sessionId: string;
   /** The folder the session runs in: its project's folder. */
@@ -241,7 +247,7 @@ export type ReportedTurnEnd =
   /** The turn ended normally. */
   | { outcome: "done" }
   /** The turn failed, with a text for people. */
-  | { outcome: "failed"; error: string }
+  | { outcome: "failed"; error: string; limit?: { resetsAt: number | null } }
   /** The agent ended the turn after an interrupt. */
   | { outcome: "interrupted" };
 
@@ -250,6 +256,7 @@ export type ReportedCommand = Readonly<Record<string, unknown>>;
 
 /** What an adapter reports, as one ordered stream per session. */
 export type AdapterEvent =
+  | { type: "limits"; limits: Limits }
   | UsageEvent
   /** A new item, with a key of the adapter's own, unique within the session. */
   | { type: "item-added"; key: string; content: ReportedContent }

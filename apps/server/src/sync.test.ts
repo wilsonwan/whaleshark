@@ -106,6 +106,8 @@ describe("on the real server", () => {
           defaultProjectTrust: "ask",
           worktreeFolder: null,
           branchPrefix: "ws/",
+          continueAfterLimit: false,
+          snoozeUntilLimit: false,
         },
       },
       {

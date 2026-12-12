@@ -8,6 +8,8 @@ import {
 } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
+import { Settings } from "./settings.ts";
+import { PlanLimits } from "./usage/limits.ts";
 import { AgentModels } from "./agent-models.ts";
 import { AgentModes } from "./agent-modes.ts";
 import { isStorageError } from "./database.ts";
@@ -82,7 +84,17 @@ function setup(
   const log = (line: string) => logs.push(line);
   const machine = new Machine({ directory, readHostName: () => "forge", log, id: "machine" });
   machine.start(archivedSessionCount(db));
-  const test = testAdapter("test");
+  const test = testAdapter("test", undefined, { limitStop: true, limits: true });
+  test.adapter.readLimits = async () => ({ plan: null, banked: null, windows: [] });
+  const settings = new Settings({ db, directory, log });
+  settings.load();
+  const limits = new PlanLimits({
+    adapters: [test.adapter],
+    check: async () => ({ state: "ready", version: null }),
+    environment: async () => ({}),
+    clock,
+    log,
+  });
   const projects = new Projects({
     db,
     directory,
@@ -91,6 +103,8 @@ function setup(
     defaultTrust: () => "ask",
   });
   const sessions = new Sessions({
+    limits,
+    limitSettings: () => settings.values,
     db,
     directory,
     adapters: [test.adapter],
@@ -150,6 +164,7 @@ function setup(
     logs,
     failed,
     closedTerminals,
+    settings,
     sessions,
     data,
     start,
@@ -1157,6 +1172,57 @@ describe("the worktree of a session", () => {
     return scene.sessions.start({ project: projectId, agent: "test" }, worktree).session.id;
   }
 
+  test.each(["send", "setting", "shutdown"] as const)(
+    "the reset rechecks a %s during the worktree wait",
+    async (action) => {
+      let release!: (present: boolean) => void;
+      let checking = false;
+      const scene = setup({
+        presence: {
+          present: async () =>
+            checking
+              ? new Promise((resolve) => {
+                  release = resolve;
+                })
+              : true,
+        },
+      });
+      const session = await waiting(scene, inWorktree(scene));
+      checking = true;
+      scene.clock.advance(2 * minute);
+      await tick();
+      if (action === "send") scene.sessions.send({ session, text: "mine" });
+      if (action === "setting") {
+        scene.settings.update({ continueAfterLimit: false });
+        scene.sessions.cancelContinues();
+      }
+      if (action === "shutdown") await scene.sessions.close();
+      release(true);
+      await tick();
+      expect(continued(scene, session)).toHaveLength(0);
+      expect(scene.failed).toEqual([]);
+      expect(scene.sessions.fetch({ session }).items.some((item) => item.kind === "notice")).toBe(
+        false,
+      );
+    },
+  );
+
+  test("a missing worktree drops only its own continue", async () => {
+    let present = true;
+    const scene = setup({ presence: { present: async () => present } });
+    const missing = await waiting(scene, inWorktree(scene));
+    const other = await waiting(scene);
+    present = false;
+    scene.clock.advance(2 * minute);
+    await tick();
+    expect(continued(scene, other)).toHaveLength(1);
+    expect(scene.sessions.fetch({ session: missing }).items.at(-1)).toMatchObject({
+      kind: "notice",
+      text: expect.stringContaining("worktree"),
+    });
+    expect(scene.data(missing).limitWait?.action).toBe("none");
+  });
+
   test("a session held working, working on a turn or asking the user keeps its worktree", async () => {
     const scene = setup({ presence: { present: async () => true } });
     const { sessions, clock, report } = scene;
@@ -1260,4 +1326,348 @@ describe("the worktree of a session", () => {
     await removing;
     expect(scene.closedTerminals).toEqual([id]);
   });
+});
+
+function limitStop(resetsAt: number | null) {
+  return {
+    type: "turn-ended",
+    outcome: "failed",
+    error: "Plan limit",
+    limit: { resetsAt },
+  } as const;
+}
+
+const automaticText =
+  "Continue where you stopped. The usage limit that stopped your last turn has reset.";
+const continued = (scene: ReturnType<typeof setup>, session: string) =>
+  scene.sessions
+    .fetch({ session })
+    .items.filter((item) => item.kind === "user" && "automatic" in item);
+
+async function waiting(scene: ReturnType<typeof setup>, session = scene.start(), delay = minute) {
+  scene.settings.update({ continueAfterLimit: true });
+  scene.sessions.send({ session, text: "go" });
+  await tick();
+  scene.report(limitStop(scene.clock.now() + delay));
+  return session;
+}
+
+describe("a turn stopped by a plan limit", () => {
+  test.each([-1, 0, 8 * day + 1, 10 * day, 0.5])(
+    "an unusable reset %i ms away never acts",
+    async (delay) => {
+      const scene = setup();
+      scene.settings.update({ snoozeUntilLimit: true });
+      const session = await waiting(scene, undefined, delay);
+      expect(scene.data(session)).toMatchObject({
+        state: "error",
+        limitWait: { resetsAt: null, action: "none" },
+        snoozedUntil: null,
+      });
+      expect(scene.sessions.fetch({ session }).items.slice(-2)).toMatchObject([
+        { kind: "turn-end", limit: { resetsAt: null } },
+        { kind: "notice", text: expect.stringContaining("does not know") },
+      ]);
+      expect(scene.db.prepare("SELECT continue_at FROM sessions").get()?.continue_at).toBeNull();
+    },
+  );
+
+  test("the fullest valid window above 95 percent supplies an unknown reset, and a valid reported reset wins", async () => {
+    const { sessions, start, clock, report, data } = setup();
+    const session = start();
+    for (const [figures, reported, expected] of [
+      [[95], null, null],
+      [[95.1, 99.9, 96], null, 2],
+      [[98, 99, 100], null, 3],
+      [[100], 8 * day, 8 * day],
+      [[99], 1, 1],
+    ] as const) {
+      sessions.send({ session, text: "go" });
+      await tick();
+      const now = clock.now();
+      report({
+        type: "limits",
+        limits: {
+          plan: null,
+          banked: null,
+          windows: [...figures, 100, 100].map((percentUsed, i) => ({
+            id: "w" + i,
+            label: "Test",
+            scope: null,
+            lengthMs: null,
+            percentUsed,
+            resetsAt: now + (i < figures.length ? i + 1 : i === figures.length ? 0 : 9 * day),
+          })),
+        },
+      });
+      report(limitStop(reported === null ? null : now + reported));
+      expect(data(session).limitWait).toEqual({
+        resetsAt: expected === null ? null : now + expected,
+        action: "none",
+      });
+    }
+  });
+
+  test("a held session shows working while the stored error replaces its earlier snooze, and a manual wake sticks", async () => {
+    const { sessions, start, settings, clock, report, data, db, directory } = setup();
+    const session = start();
+    settings.update({ snoozeUntilLimit: true });
+    sessions.send({ session, text: "go" });
+    await tick();
+    const resetsAt = clock.now() + day;
+    sessions.snooze({ session, until: resetsAt + day });
+    sessions.setHold(session, { reason: "Waiting", until: clock.now() + minute });
+    report(limitStop(resetsAt));
+    expect(db.prepare("SELECT state,snoozed_until FROM sessions").get()).toEqual({
+      state: "error",
+      snoozed_until: resetsAt,
+    });
+    expect(directory.get("session", session)?.data).toMatchObject({
+      state: "working",
+      snoozedUntil: resetsAt,
+      limitWait: { resetsAt, action: "snooze" },
+    });
+    clock.advance(minute);
+    expect(data(session).state).toBe("error");
+    sessions.snooze({ session, until: null });
+    expect(data(session).limitWait?.action).toBe("none");
+    await sessions.close();
+    const next = setup({ db, clock });
+    expect(next.data(session)).toMatchObject({
+      snoozedUntil: null,
+      limitWait: { resetsAt, action: "none" },
+    });
+    next.sessions.send({ session, text: "another" });
+    expect(next.data(session).limitWait).toBeNull();
+  });
+
+  test("both settings wake at reset then continue a minute later with the read mark intact and follow-ups still waiting", async () => {
+    const scene = setup();
+    const { settings, sessions, start, clock, report, data, last, db } = scene;
+    settings.update({ continueAfterLimit: true, snoozeUntilLimit: true });
+    const session = start();
+    sessions.send({ session, text: "go" });
+    await tick();
+    sessions.send({ session, text: "queued", delivery: "queue" });
+    const resetsAt = clock.now() + 2 * 60 * minute;
+    report(limitStop(resetsAt));
+    expect(data(session)).toMatchObject({
+      snoozedUntil: resetsAt,
+      limitWait: { resetsAt, action: "continue" },
+    });
+    clock.advance(2 * 60 * minute - 1);
+    expect(data(session).snoozedUntil).toBe(resetsAt);
+    clock.advance(1);
+    expect(data(session)).toMatchObject({ snoozedUntil: null, limitWait: { action: "continue" } });
+    clock.advance(minute - 1);
+    expect(continued(scene, session)).toEqual([]);
+    clock.advance(1);
+    await tick();
+    expect(data(session)).toMatchObject({
+      unread: true,
+      limitWait: null,
+      queue: { count: 1 },
+      state: "working",
+    });
+    expect(last().turns).toEqual([automaticText]);
+    expect(sessions.fetch({ session }).items.slice(-2)).toMatchObject([
+      { kind: "notice", text: expect.stringContaining("limit reset") },
+      { kind: "user", automatic: "limit-reset", text: automaticText },
+    ]);
+    expect(db.prepare("SELECT continue_count,continue_at FROM sessions").get()).toEqual({
+      continue_count: 1,
+      continue_at: null,
+    });
+    report({ type: "turn-ended", outcome: "done" });
+    await tick();
+    expect(last().turns).toEqual([automaticText, "queued"]);
+    expect(data(session).queue?.count).toBe(0);
+  });
+
+  test("the late result belongs to the failed turn and the automatic turn starts accounting on the user item", async () => {
+    const scene = setup();
+    const { sessions, start, settings, clock, report, db } = scene;
+    settings.update({ continueAfterLimit: true });
+    const session = start();
+    sessions.send({ session, text: "go" });
+    await tick();
+    const usage = {
+      type: "usage",
+      input: 4,
+      output: 2,
+      cacheRead: 0,
+      cacheWrite: 0,
+      reasoning: null,
+      cost: 3,
+      model: "m",
+    } as const;
+    report(usage);
+    const end = clock.now();
+    report({ ...limitStop(end + minute), usagePending: true });
+    clock.advance(2 * minute);
+    await tick();
+    const totals = { cost: "0.000009", models: [] };
+    report({ ...usage, late: true });
+    report({ ...usage, totals });
+    report({ type: "turn-ended", outcome: "done" });
+    expect(db.prepare("SELECT input,turn_seq,at FROM usage ORDER BY id").all()).toEqual([
+      { input: 8, turn_seq: 1, at: end },
+      { input: 4, turn_seq: 4, at: clock.now() },
+    ]);
+    expect(continued(scene, session)[0]?.seq).toBe(4);
+    await sessions.close();
+    const next = setup({ db, clock });
+    next.sessions.send({ session, text: "reopen" });
+    await tick();
+    expect(next.last().options.usageSoFar).toEqual(totals);
+  });
+
+  test("an interruption or user stop wins over a possible limit", async () => {
+    const { sessions, settings, start, clock, report, data } = setup();
+    settings.update({ continueAfterLimit: true });
+    const session = start();
+    sessions.send({ session, text: "go" });
+    await tick();
+    const stopped = sessions.stop({ session });
+    report(limitStop(clock.now() + minute));
+    await stopped;
+    expect(data(session)).toMatchObject({ state: "stopped", limitWait: null });
+    sessions.send({ session, text: "again" });
+    await tick();
+    report({ type: "turn-ended", outcome: "interrupted" });
+    clock.advance(2 * minute);
+    expect(data(session)).toMatchObject({ state: "stopped", limitWait: null });
+  });
+
+  test.each([3 * 60 * minute, 12 * 60 * minute, 12 * 60 * minute + 1, 13 * 60 * minute])(
+    "restart %i ms after the due time",
+    async (late) => {
+      const scene = setup();
+      const session = await waiting(scene);
+      const { db, clock } = scene;
+      await scene.sessions.close();
+      expect(clock.pending).toBe(0);
+      clock.advance(2 * minute + late);
+      const next = setup({ db, clock });
+      expect(next.data(session).limitWait?.action).toBe("continue");
+      clock.advance(0);
+      await tick();
+      if (late <= 12 * 60 * minute) expect(next.last().turns).toEqual([automaticText]);
+      else {
+        expect(continued(next, session)).toHaveLength(0);
+        expect(next.sessions.fetch({ session }).items.at(-1)).toMatchObject({
+          kind: "notice",
+          text: expect.stringContaining("12 hours"),
+        });
+        expect(next.data(session).limitWait?.action).toBe("none");
+      }
+    },
+  );
+
+  test("turning off continuation rolls back all cancellations on a failed settings update, then clears all waits on success", async () => {
+    const scene = setup();
+    const { sessions, clock, db, settings } = scene;
+    const ids = [await waiting(scene), await waiting(scene)];
+    db.exec(
+      "CREATE TEMP TRIGGER refuse BEFORE INSERT ON settings BEGIN SELECT RAISE(ABORT,'full'); END",
+    );
+    expect(() => settings.update({ continueAfterLimit: false })).toThrow("full");
+    const count = () => db.prepare("SELECT count(continue_at) AS n FROM sessions").get()?.n;
+    expect(count()).toBe(2);
+    db.exec("DROP TRIGGER refuse");
+    settings.update({ continueAfterLimit: false });
+    sessions.cancelContinues();
+    for (const session of ids) {
+      sessions.markRead({ session });
+      expect(scene.directory.get("session", session)?.data.limitWait?.action).toBe("none");
+    }
+    expect(count()).toBe(0);
+    clock.advance(2 * minute);
+    for (const session of ids)
+      expect(sessions.fetch({ session }).items.at(-1)?.kind).toBe("turn-end");
+  });
+
+  test("a crash after claiming a continue interrupts it without starting another", async () => {
+    const scene = setup();
+    const session = await waiting(scene);
+    const { db, clock } = scene;
+    clock.advance(2 * minute);
+    expect(continued(scene, session)).toHaveLength(1);
+    await scene.sessions.close();
+    const next = setup({ db, clock });
+    clock.advance(day);
+    await tick();
+    expect(continued(next, session)).toHaveLength(1);
+    expect(next.opened).toHaveLength(0);
+    expect(next.sessions.fetch({ session }).items.at(-1)).toMatchObject({
+      kind: "turn-end",
+      outcome: "interrupted",
+    });
+  });
+
+  test("the count survives every restart, stops at three and resets with a person's next send", async () => {
+    let scene = setup();
+    const session = await waiting(scene);
+    for (let i = 1; i <= 3; i++) {
+      const { db, clock } = scene;
+      await scene.sessions.close();
+      scene = setup({ db, clock });
+      clock.advance(2 * minute);
+      await tick();
+      expect(continued(scene, session)).toHaveLength(i);
+      scene.report(limitStop(clock.now() + minute));
+    }
+    scene.clock.advance(2 * minute);
+    expect(continued(scene, session)).toHaveLength(3);
+    expect(scene.sessions.fetch({ session }).items.at(-1)).toMatchObject({
+      kind: "notice",
+      text: expect.stringContaining("three times"),
+    });
+    await waiting(scene, session);
+    expect(scene.data(session).limitWait?.action).toBe("continue");
+  });
+
+  test.each(["archive", "running", "ended"] as const)(
+    "the pending continue is dropped with a reason after %s",
+    async (reason) => {
+      const scene = setup();
+      const session = await waiting(scene);
+      const { sessions, clock, report, data } = scene;
+      if (reason === "archive") await sessions.archive({ session, archived: true });
+      else {
+        sessions.compact({ session });
+        await tick();
+        if (reason === "ended") report({ type: "turn-ended", outcome: "done" });
+      }
+      clock.advance(2 * minute);
+      expect(continued(scene, session)).toHaveLength(0);
+      expect(sessions.fetch({ session }).items.at(-1)).toMatchObject({
+        kind: "notice",
+        text: expect.stringContaining(reason),
+      });
+      if (reason === "archive") expect(data(session).archivedAt).not.toBeNull();
+    },
+  );
+
+  test.each(["queue", "steer", "start"] as const)(
+    "a successful %s cancels and a refusal changes nothing",
+    async (delivery) => {
+      const scene = setup();
+      const session = await waiting(scene);
+      const { sessions, clock, db } = scene;
+      if (delivery !== "start") sessions.compact({ session });
+      expect(() => sessions.send({ session, text: "refused", attachments: ["absent"] })).toThrow();
+      expect(db.prepare("SELECT continue_at FROM sessions").get()?.continue_at).toBe(
+        clock.now() + 2 * minute,
+      );
+      sessions.send({ session, text: "mine", delivery });
+      clock.advance(2 * minute);
+      await tick();
+      expect(db.prepare("SELECT continue_at,continue_count FROM sessions").get()).toEqual({
+        continue_at: null,
+        continue_count: 0,
+      });
+      expect(sessions.fetch({ session }).items.some((item) => item.kind === "notice")).toBe(false);
+    },
+  );
 });

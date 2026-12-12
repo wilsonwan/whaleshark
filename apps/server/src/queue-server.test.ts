@@ -1,3 +1,4 @@
+import { migrations } from "./migrations.ts";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -509,7 +510,7 @@ describe("migration 7", () => {
     expect((await entityData(client, "session", session)).queue).toEqual({ count: 0, version: 0 });
     expect(await queueOf(client, session)).toEqual([]);
     const migrated = new DatabaseSync(dbPath, { readOnly: true });
-    expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(17);
+    expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(migrations.length);
     expect(migrated.prepare("SELECT count(*) AS count FROM queue_entries").get()?.count).toBe(0);
     migrated.close();
   });

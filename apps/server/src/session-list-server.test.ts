@@ -1,3 +1,4 @@
+import { migrations } from "./migrations.ts";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -410,7 +411,7 @@ describe("migration 10", () => {
         .archivedSessions,
     ).toBe(0);
     const stored = new DatabaseSync(dbPath, { readOnly: true });
-    expect(stored.prepare("PRAGMA user_version").get()?.user_version).toBe(17);
+    expect(stored.prepare("PRAGMA user_version").get()?.user_version).toBe(migrations.length);
     expect(
       stored.prepare("SELECT DISTINCT title_by_user, unread_by, pinned_at FROM sessions").all(),
     ).toEqual([{ title_by_user: 0, unread_by: null, pinned_at: null }]);

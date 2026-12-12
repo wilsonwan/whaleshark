@@ -389,6 +389,7 @@ export const requestItemSchema = z
 export const itemContentSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("user"),
+    automatic: z.literal("limit-reset").optional(),
     text: z.string(),
     /** Present only when the message has at least one. */
     attachments: messageAttachmentsSchema.optional(),
@@ -416,9 +417,11 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
     .object({
       kind: z.literal("turn-end"),
       outcome: z.enum(turnOutcomes),
+      limit: z.object({ resetsAt: safeCount().nullable() }).optional(),
       /** Present only when the outcome is `failed`. */
       error: z.string().optional(),
     })
+    .refine((end) => end.limit === undefined || end.outcome === "failed")
     .refine((end) => (end.outcome === "failed") === (end.error !== undefined), {
       path: ["error"],
       message: "expected an error on a failed turn end, and only on one",

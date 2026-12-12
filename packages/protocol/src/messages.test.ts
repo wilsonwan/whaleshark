@@ -87,6 +87,7 @@ describe("examples", () => {
       "not_allowed",
       "already_added",
       "too_many_projects",
+      "failed",
       "timed_out",
       "unknown_agent",
       "agent_unavailable",

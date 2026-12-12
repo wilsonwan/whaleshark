@@ -1,3 +1,4 @@
+import { migrations } from "./migrations.ts";
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -174,7 +175,7 @@ describe("migration 12", () => {
       sessions.map((session) => [session, null]),
     );
     const stored = new DatabaseSync(dbPath, { readOnly: true });
-    expect(stored.prepare("PRAGMA user_version").get()?.user_version).toBe(17);
+    expect(stored.prepare("PRAGMA user_version").get()?.user_version).toBe(migrations.length);
     expect(stored.prepare("SELECT DISTINCT worktree_id FROM sessions").all()).toEqual([
       { worktree_id: null },
     ]);

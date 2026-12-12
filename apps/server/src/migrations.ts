@@ -331,6 +331,17 @@ export const migrations: readonly Migration[] = [
       `);
     },
   },
+  {
+    number: 18,
+    name: "continue sessions after a plan limit resets",
+    run(db) {
+      db.exec(`
+        ALTER TABLE sessions ADD COLUMN continue_at INTEGER;
+        ALTER TABLE sessions ADD COLUMN continue_count INTEGER NOT NULL DEFAULT 0;
+        CREATE INDEX sessions_continue ON sessions(continue_at) WHERE continue_at IS NOT NULL;
+      `);
+    },
+  },
 ];
 
 /**

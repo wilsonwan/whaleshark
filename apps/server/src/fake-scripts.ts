@@ -515,7 +515,57 @@ const usage = {
   cost: null,
 };
 
+export function fakeLimits() {
+  const now = Date.now();
+  return {
+    plan: "Test",
+    banked: 2,
+    windows: [
+      {
+        id: "five-hour",
+        label: "Five hours",
+        scope: null,
+        percentUsed: 45,
+        resetsAt: now + 7200000,
+        lengthMs: 18000000,
+      },
+      {
+        id: "weekly",
+        label: "Weekly",
+        scope: null,
+        percentUsed: 25,
+        resetsAt: now + 86400000,
+        lengthMs: 604800000,
+      },
+    ],
+  };
+}
+
+function stopped(resetsAt: number | null) {
+  return {
+    type: "turn-ended",
+    outcome: "failed",
+    error: "The plan limit was reached",
+    limit: { resetsAt },
+  };
+}
+
 export const scripts: Record<string, Script> = {
+  async "limit-event"(player) {
+    const limits = fakeLimits();
+    await player.emit({
+      type: "limits",
+      limits: {
+        ...limits,
+        banked: null,
+        windows: limits.windows.slice(0, 1).map((window) => ({ ...window, percentUsed: 100 })),
+      },
+    });
+    await player.emit(done);
+  },
+  "limit-stop": (player) => player.emit(stopped(Date.now() + 7200000)),
+  "limit-stop-unknown": (player) => player.emit(stopped(null)),
+  "limit-stop-wrong": (player) => player.emit(stopped(Date.now() - 60000)),
   async usage(player) {
     await player.emit({ ...usage, model: "fake-large", cost: 75 });
     await player.emit({ ...usage, model: "fake-small" });

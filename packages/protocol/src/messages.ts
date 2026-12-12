@@ -138,6 +138,7 @@ export const errorCode = {
   alreadyAdded: "already_added",
   /** The server already holds its most projects. */
   tooManyProjects: "too_many_projects",
+  failed: "failed",
   /** A listing, or the checks of an add, passed its time limit. */
   timedOut: "timed_out",
   /** No agent this server offers has the agent's id. */

@@ -91,6 +91,16 @@ import {
   tooManySecretsText,
 } from "./tools/ask-for-secret.ts";
 import type { ToolOutcome, ToolSessions } from "./tools/catalogue.ts";
+import type { PlanLimits } from "./usage/limits.ts";
+import {
+  ContinueTimer,
+  continueText,
+  dropReason,
+  limitWait,
+  planContinue,
+  resolveReset,
+  type LimitSettings,
+} from "./usage/continuations.ts";
 import { UsageHistory, type UsageTurn } from "./usage/history.ts";
 import { cancelledText, needsTurnText, stoppingText, turnStoppedText } from "./tools/calls.ts";
 import { releasing } from "./tools/releasing.ts";
@@ -122,7 +132,7 @@ export type TurnOutcome =
   /** It ended normally. */
   | { kind: "done" }
   /** It failed, as the adapter reported, or the agent could not start or ended during it. */
-  | { kind: "failed"; error: string }
+  | { kind: "failed"; error: string; limit?: { resetsAt: number | null } }
   /** The user stopped it. */
   | { kind: "stopped" }
   /** The agent ended it after an interrupt the user did not ask for. */
@@ -135,7 +145,12 @@ function settlement(outcome: TurnOutcome): { turnEnd?: ItemContent; state: Sessi
       return { state: "done" };
     case "failed":
       return {
-        turnEnd: { kind: "turn-end", outcome: "failed", error: outcome.error },
+        turnEnd: {
+          kind: "turn-end",
+          outcome: "failed",
+          error: outcome.error,
+          ...(outcome.limit && { limit: outcome.limit }),
+        },
         state: "error",
       };
     case "stopped":
@@ -178,6 +193,8 @@ export interface SessionsProjects {
 }
 
 export interface SessionsOptions {
+  limits?: Pick<PlanLimits, "latest" | "merge">;
+  limitSettings?: () => LimitSettings;
   db: DatabaseSync;
   directory: Directory;
   /** The agents this server offers. */
@@ -213,7 +230,12 @@ export interface SessionsOptions {
 }
 
 type TurnInput =
-  | { kind: "message"; text: string; attachments: readonly StoredAttachment[] }
+  | {
+      kind: "message";
+      automatic?: "limit-reset";
+      text: string;
+      attachments: readonly StoredAttachment[];
+    }
   | { kind: "compact" };
 
 type SwitchKind = "mode" | "model";
@@ -328,6 +350,7 @@ export class Sessions implements ToolSessions {
   #heldArchived = new Map<string, Live>();
   #archivedCount = 0;
   #wakeTimer: unknown;
+  #continues: ContinueTimer;
   #closed = false;
   #queuedEverywhere = 0;
   #commands = new SessionCommands((id) => {
@@ -345,6 +368,12 @@ export class Sessions implements ToolSessions {
     this.#options = options;
     this.#store = new SessionStore(options.db);
     this.#clock = options.clock ?? systemSessionClock;
+    this.#continues = new ContinueTimer(
+      options.db,
+      this.#clock,
+      (id, at) => this.#continue(id, at),
+      this.#escalate,
+    );
     this.usage = new UsageHistory(options.db, this.#clock, options.fail);
     this.pages = new Pages({
       ...options.pages,
@@ -439,6 +468,7 @@ export class Sessions implements ToolSessions {
       );
     }
     this.#scheduleWake();
+    this.#continues.schedule();
   }
 
   checkStart(params: ParsedParams<"sessions.start">): {
@@ -490,6 +520,8 @@ export class Sessions implements ToolSessions {
       titleByUser: false,
       unread: null,
       pinnedAt: null,
+      continueAt: null,
+      continueCount: 0,
       snoozedUntil: null,
       archivedAt: null,
       pullRequest: null,
@@ -638,7 +670,14 @@ export class Sessions implements ToolSessions {
     const now = this.#clock.now();
     const archived = live.record.archivedAt !== null;
     if (archived) this.#checkCap();
-    const written = { lastActivity: now, unread: null, snoozedUntil: null, archivedAt: null };
+    const written = {
+      lastActivity: now,
+      continueAt: null,
+      continueCount: 0,
+      unread: null,
+      snoozedUntil: null,
+      archivedAt: null,
+    };
     if (live.turn === undefined) {
       this.#startTurn(live, adapter, { kind: "message", text: params.text, attachments }, written);
       if (archived) this.#unarchived(live);
@@ -664,7 +703,9 @@ export class Sessions implements ToolSessions {
       this.#options.attachments.queue(ids(attachments), live.record.id, entry.id, now);
       this.#store.updateSession({ ...live.record, ...written });
     });
+    const cancelled = live.record.continueAt !== null;
     this.#changeQueue(live, written);
+    if (cancelled) this.#continues.schedule();
     this.#put(live);
     this.#options.log(
       `Queued the message ${entry.id} in session ${live.record.id} ${kind === "steer" ? "to steer the running turn" : "as a follow-up"}`,
@@ -739,7 +780,15 @@ export class Sessions implements ToolSessions {
       if (live.record.snoozedUntil !== null) this.#change(live, { snoozedUntil: null });
       return {};
     }
-    const now = this.#clock.now();
+    const snooze = this.#snooze(live, until, this.#clock.now());
+    if (live.record.snoozedUntil !== until) {
+      this.#change(live, snooze);
+      this.#scheduleWake();
+    }
+    return {};
+  }
+
+  #snooze(live: Live, until: number, now: number) {
     if (until <= now || until > now + maxSnoozeMs) {
       throw new MethodError(
         errorCode.invalidParams,
@@ -747,11 +796,7 @@ export class Sessions implements ToolSessions {
       );
     }
     this.#refuseArchived(live, "snoozed");
-    if (live.record.snoozedUntil !== until) {
-      this.#change(live, { snoozedUntil: until });
-      this.#scheduleWake();
-    }
-    return {};
+    return { snoozedUntil: until };
   }
 
   /**
@@ -982,6 +1027,7 @@ export class Sessions implements ToolSessions {
   async close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
+    this.#continues.close();
     this.#clock.clearTimeout(this.#wakeTimer);
     const closing: Promise<void>[] = [];
     for (const live of [...this.#sessions.values(), ...this.#heldArchived.values()]) {
@@ -1108,6 +1154,47 @@ export class Sessions implements ToolSessions {
     inTransaction(this.#options.db, () => this.#store.updateSession(next));
     live.record = next;
     this.#put(live);
+  }
+
+  cancelContinues() {
+    for (const live of [...this.#sessions.values(), ...this.#heldArchived.values()]) {
+      if (live.record.continueAt === null) continue;
+      live.record.continueAt = null;
+      this.#put(live);
+    }
+    this.#continues.schedule();
+  }
+
+  #continue(id: string, at: number) {
+    return this.inWorktree(id, () => {
+      if (this.#closed) return;
+      const live = this.#get(id);
+      const now = this.#clock.now();
+      if (live.record.continueAt !== at || now < at) return;
+      const adapter = this.#adapters.get(live.record.agent);
+      const reason = dropReason(live.record, now);
+      if (reason || !adapter) {
+        const text =
+          "Whaleshark did not continue this session because " +
+          (reason ?? "the agent is unavailable") +
+          ".";
+        const next = { ...live.record, continueAt: null };
+        live.timeline.commit(() => {
+          live.timeline.addNow(randomUUID(), { kind: "notice", text }, now);
+          next.seq = live.timeline.seq;
+          this.#store.updateSession(next);
+        });
+        live.record = next;
+        this.#put(live);
+        return;
+      }
+      this.#startTurn(
+        live,
+        adapter,
+        { kind: "message", text: continueText, automatic: "limit-reset", attachments: [] },
+        { lastActivity: now, snoozedUntil: null },
+      );
+    });
   }
 
   #scheduleWake(): void {
@@ -1333,6 +1420,7 @@ export class Sessions implements ToolSessions {
           .open({
             sessionId: id,
             usageSoFar: this.usage.soFar(id),
+            latestLimits: () => this.#options.limits?.latest(adapter.id),
             folder: live.record.worktree?.sessionFolder ?? project.path,
             mode: live.record.mode,
             model: live.record.model,
@@ -1440,7 +1528,13 @@ export class Sessions implements ToolSessions {
         if (event.outcome === "failed") {
           const error =
             typeof event.error === "string" && /\S/u.test(event.error) ? event.error : noErrorGiven;
-          return this.#settle(live, { kind: "failed", error });
+          const limit =
+            event.limit &&
+            typeof event.limit === "object" &&
+            this.adapter(live.record.agent).capabilities.limitStop
+              ? event.limit
+              : undefined;
+          return this.#settle(live, { kind: "failed", error, limit });
         }
         return this.#settle(live, {
           kind: event.outcome === "interrupted" ? "interrupted" : "done",
@@ -1454,6 +1548,10 @@ export class Sessions implements ToolSessions {
         return this.#withdraw(live, event.key);
       case "message-taken":
         return this.#taken(live, event.key);
+      case "limits":
+        return this.#options.limits?.merge(live.record.agent, event.limits, (text) =>
+          live.secrets.scrub(text),
+        );
       case "usage": {
         const usageTurn = event.late ? (live.pendingResult ?? live.usageTurn) : live.usageTurn;
         if (!usageTurn) return this.#drop(live, "usage before the first turn");
@@ -1860,9 +1958,21 @@ export class Sessions implements ToolSessions {
   #settle(live: Live, outcome: TurnOutcome): void {
     const turn = live.turn;
     if (turn === undefined) return;
-    const { turnEnd, state } = settlement(outcome);
     const now = this.#clock.now();
-    const next: SessionRecord = { ...live.record, state };
+    const limit =
+      outcome.kind === "failed" && outcome.limit
+        ? {
+            resetsAt: resolveReset(
+              outcome.limit.resetsAt,
+              now,
+              this.#options.limits?.latest(live.record.agent),
+            ),
+          }
+        : undefined;
+    const { turnEnd, state } = settlement(
+      outcome.kind === "failed" ? { ...outcome, limit } : outcome,
+    );
+    const next: SessionRecord = { ...live.record, state, limit };
     const requests = [...turn.requests.values()];
     const context = live.unwrittenContext;
     if (context !== undefined) next.context = context.figure;
@@ -1885,9 +1995,16 @@ export class Sessions implements ToolSessions {
         live.timeline.addNow(randomUUID(), content, now);
         ended.push(content);
       }
+      next.snoozedUntil = null;
+      if (limit) {
+        const settings = this.#options.limitSettings?.() ?? {};
+        if (settings.snoozeUntilLimit && limit.resetsAt !== null)
+          Object.assign(next, this.#snooze(live, limit.resetsAt, now));
+        const text = planContinue(next, settings);
+        if (text) live.timeline.addNow(randomUUID(), { kind: "notice", text }, now);
+      }
       next.seq = live.timeline.seq;
       next.unread = afterActivity(next.unread, next.seq);
-      next.snoozedUntil = null;
       this.#store.updateSession(next);
       if (context !== undefined) this.#store.setContext(live.record.id, context.figure);
       returned = this.#store.steersToFront(live.record.id);
@@ -1904,6 +2021,10 @@ export class Sessions implements ToolSessions {
     if (returned.length > 0) this.#changeQueue(live);
     this.#endDrops(live);
     this.#put(live);
+    if (limit && !this.#closed) {
+      this.#scheduleWake();
+      this.#continues.schedule();
+    }
     this.#options.turnEnded?.(live.record.id);
     this.#options.tools?.turnEnded(live.record.id, outcome.kind === "stopped");
     for (const request of requests) {
@@ -1929,14 +2050,31 @@ export class Sessions implements ToolSessions {
     entry?: string,
   ): void {
     const now = this.#clock.now();
-    const firstSeq = live.timeline.seq + 1;
-    const next: SessionRecord = { ...live.record, ...from, state: "working" };
+    let firstSeq = live.timeline.seq + 1;
+    const cancelled = live.record.continueAt !== null;
+    const next: SessionRecord = { ...live.record, ...from, state: "working", limit: undefined };
     this.#cancelIdle(live);
     live.timeline.commit(() => {
       if (entry !== undefined) this.#store.removeEntry(live.record.id, entry);
       if (input.kind === "message") {
         this.#options.attachments.send(ids(input.attachments), now);
-        live.timeline.addUser(input.text, now, input.attachments.map(publicAttachment));
+        next.continueAt = null;
+        next.continueCount = input.automatic ? live.record.continueCount + 1 : 0;
+        if (input.automatic) {
+          live.timeline.addNow(
+            randomUUID(),
+            {
+              kind: "notice",
+              text: "Whaleshark continued this session because the usage limit reset.",
+            },
+            now,
+          );
+          firstSeq = live.timeline.addNow(
+            randomUUID(),
+            { kind: "user", text: input.text, automatic: input.automatic },
+            now,
+          ).seq;
+        } else live.timeline.addUser(input.text, now, input.attachments.map(publicAttachment));
       }
       next.seq = live.timeline.seq;
       this.#store.updateSession(next);
@@ -1948,6 +2086,7 @@ export class Sessions implements ToolSessions {
     if (input.kind === "message") this.#options.attachments.hold(turn, ids(input.attachments));
     live.turn = turn;
     live.usageTurn = { seq: firstSeq, at: null };
+    if (cancelled && input.kind === "message" && !input.automatic) this.#continues.schedule();
     this.#put(live);
     queueMicrotask(() => {
       this.#begin(live, turn, adapter, input).catch(this.#escalate);
@@ -2276,9 +2415,11 @@ export class Sessions implements ToolSessions {
   async #whenPresent<T>(sessionId: string, work: () => T): Promise<T> {
     for (;;) {
       await this.whenRemoved(sessionId);
+      if (this.#closed) throw new MethodError(errorCode.sessionBusy, "The server is stopping");
       const worktree = this.#get(sessionId).record.worktree;
       if (worktree === null) return work();
       const present = await this.#presence.present(worktree);
+      if (this.#closed) throw new MethodError(errorCode.sessionBusy, "The server is stopping");
       if (this.#removals.has(sessionId)) continue;
       this.#markPresence(this.#get(sessionId), present);
       return work();
@@ -2435,7 +2576,7 @@ export class Sessions implements ToolSessions {
     this.#clock.clearTimeout(hold.timer);
     live.hold = undefined;
     void this.#closeAgent(live, "the user stopped it while it was held");
-    const next: SessionRecord = { ...live.record, state: "stopped" };
+    const next: SessionRecord = { ...live.record, state: "stopped", limit: undefined };
     inTransaction(this.#options.db, () => this.#store.updateSession(next));
     live.record = next;
     this.#put(live);
@@ -2486,6 +2627,7 @@ function session(
       unread: record.unread !== null,
       pinnedAt: record.pinnedAt,
       snoozedUntil: record.snoozedUntil,
+      limitWait: limitWait(record),
       archivedAt: record.archivedAt,
       pullRequest: record.pullRequest,
       worktree:

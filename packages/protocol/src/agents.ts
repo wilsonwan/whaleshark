@@ -35,6 +35,9 @@ const agentText = z
  * absent.
  */
 export const agentCapabilitiesSchema = z.object({
+  limits: z.boolean().default(false),
+  limitStop: z.boolean().default(false),
+  spendReset: z.boolean().default(false),
   models: z.boolean().default(false),
   compact: z.boolean().default(false),
   contextUsage: z.boolean().default(false),

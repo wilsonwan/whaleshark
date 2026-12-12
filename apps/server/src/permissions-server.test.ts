@@ -1,3 +1,4 @@
+import { migrations } from "./migrations.ts";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -227,6 +228,8 @@ describe("settings", () => {
       defaultProjectTrust: "ask",
       worktreeFolder: null,
       branchPrefix: "ws/",
+      continueAfterLimit: false,
+      snoozeUntilLimit: false,
     });
     const fromOne = one.events.length;
     const fromTwo = two.events.length;
@@ -250,6 +253,8 @@ describe("settings", () => {
             defaultProjectTrust: "ask",
             worktreeFolder: null,
             branchPrefix: "ws/",
+            continueAfterLimit: false,
+            snoozeUntilLimit: false,
           },
         }),
       ]);
@@ -264,6 +269,8 @@ describe("settings", () => {
       defaultProjectTrust: "ask",
       worktreeFolder: null,
       branchPrefix: "ws/",
+      continueAfterLimit: false,
+      snoozeUntilLimit: false,
     });
   });
 
@@ -339,9 +346,11 @@ describe("migration 6", () => {
       defaultProjectTrust: "ask",
       worktreeFolder: null,
       branchPrefix: "ws/",
+      continueAfterLimit: false,
+      snoozeUntilLimit: false,
     });
     const migrated = new DatabaseSync(dbPath, { readOnly: true });
-    expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(17);
+    expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(migrations.length);
     expect(migrated.prepare("SELECT trust FROM projects").all()).toEqual([{ trust: "ask" }]);
     expect(migrated.prepare("SELECT mode FROM sessions").all()).toEqual([{ mode: "full-access" }]);
     expect(migrated.prepare("SELECT count(*) AS count FROM settings").get()?.count).toBe(0);

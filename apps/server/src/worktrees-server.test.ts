@@ -1,3 +1,4 @@
+import { migrations } from "./migrations.ts";
 import { existsSync, mkdirSync, readdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -353,7 +354,12 @@ describe("projects.setWorktreeSettings", () => {
 });
 
 describe("settings.update with the worktree settings", () => {
-  const newSettings = { defaultPermissionMode: "full-access", defaultProjectTrust: "ask" };
+  const newSettings = {
+    continueAfterLimit: false,
+    snoozeUntilLimit: false,
+    defaultPermissionMode: "full-access",
+    defaultProjectTrust: "ask",
+  };
 
   test("the settings entity starts with the defaults", async () => {
     await start("sessions", serverEnvironment);
@@ -607,7 +613,7 @@ describe("migration 9", () => {
     backup.close();
 
     const migrated = new DatabaseSync(dbPath, { readOnly: true });
-    expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(17);
+    expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(migrations.length);
     expect(
       migrated.prepare(`SELECT ${columns.join(", ")} FROM projects ORDER BY id`).all(),
     ).toEqual(rows);
