@@ -7,7 +7,7 @@ import {
 } from "@whaleshark/protocol";
 import { requestClosedText } from "../requests/model";
 import type { RequestOutcome } from "../desktop/server";
-import { connectedState, fakeServer, machine, socket, type FakeServer } from "../test/server";
+import { connectedState, fakeServer, machine, onLocal, type FakeServer } from "../test/server";
 import { chooseSource } from "./choose";
 import { noArchived, noCapabilities } from "./data";
 import { createMockSource } from "./mock";
@@ -91,7 +91,7 @@ describe("subscribing", () => {
     const { fake, source } = await connected();
     fake.subscribed(1, { epoch: "e1", seq: 1, reset: true, entities: [machine("old", 1, "a")] });
     await flush();
-    fake.setState({ state: "not-running", connectedBefore: true, socket });
+    fake.setState({ state: "not-running", connectedBefore: true, ...onLocal });
     fake.setState(connectedState(2));
     expect(directoryRequests(fake)[0]).toMatchObject({
       params: { cursor: { epoch: "e1", seq: 1 } },
@@ -255,7 +255,7 @@ describe("the connection", () => {
     const { fake, source } = await connected();
     fake.subscribed(1, { epoch: "e1", seq: 2, reset: true, entities: [machine("forge", 2)] });
     await flush();
-    fake.setState({ state: "not-running", connectedBefore: true, socket });
+    fake.setState({ state: "not-running", connectedBefore: true, ...onLocal });
     expect(source.getState()).toEqual({ ...emptyState });
     expect(source.cursor).toEqual({ epoch: "e1", seq: 2 });
     expect(source.getConnection()).toMatchObject({ machine: "forge", live: false });
@@ -267,7 +267,7 @@ describe("the connection", () => {
   });
 
   test("a state change reported while the first read is on its way wins", async () => {
-    const fake = fakeServer({ state: "not-running", connectedBefore: false, socket });
+    const fake = fakeServer({ state: "not-running", connectedBefore: false, ...onLocal });
     const source = createServerSource(fake.server);
     fake.setState(connectedState(1));
     await flush();

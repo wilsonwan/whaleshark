@@ -52,6 +52,11 @@ import {
   popoverButton,
   popoverPercentShown,
   compactionShown,
+  buttonWithText,
+  chosenMachine,
+  fieldLabelled,
+  listedMachines,
+  machineItem,
 } from "./smoke-page";
 
 function page(html: string) {
@@ -567,4 +572,37 @@ test("the smoke check finds a compaction line by its words, in the conversation 
   expect(
     compactionShown(page(line("Compacted the conversation")), "Compacted the conversation"),
   ).toBe(false);
+});
+
+test("the smoke check reads the machine picker's button, in the sidebar only", () => {
+  const picker = '<button aria-label="Machine: Forge, Connected">Forge</button>';
+  expect(chosenMachine(page(sidebar(picker)))).toBe("Forge, Connected");
+  expect(chosenMachine(page(sidebar(button("Connected to forge"))))).toBeNull();
+  expect(chosenMachine(page(picker))).toBeNull();
+});
+
+test("the smoke check reads the machines of the open menu, and no other item", () => {
+  const item = (label: string) => `<div role="menuitem" aria-label="${label}">x</div>`;
+  const items =
+    item("Machine: This computer, Connected") +
+    item("Machine: Forge, Connecting") +
+    '<div role="menuitem">Add a connection…</div>';
+  const open = page(`<div role="menu">${items}</div>`);
+  expect(listedMachines(open)).toEqual(["This computer, Connected", "Forge, Connecting"]);
+  expect(machineItem(open, "Forge")?.ariaLabel).toBe("Machine: Forge, Connecting");
+  expect(machineItem(open, "For")).toBeNull();
+  expect(listedMachines(page(items))).toEqual([]);
+  expect(machineItem(page(items), "Forge")).toBeNull();
+});
+
+test("the smoke check finds a button by its whole text and a field by its label", () => {
+  const form = page(
+    '<button>Save as</button><button>Save</button><label for="n">Name</label><input id="n"><input id="h">',
+  );
+  document.body.append(form);
+  expect(buttonWithText(form, "Save")?.textContent).toBe("Save");
+  expect(buttonWithText(form, "Sav")).toBeNull();
+  expect(fieldLabelled(form, "Name")?.id).toBe("n");
+  expect(fieldLabelled(form, "Host")).toBeNull();
+  form.remove();
 });

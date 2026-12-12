@@ -65,10 +65,8 @@ import {
 import { requestDetails, timelineItem } from "./server-items";
 
 /*
-  The source the desktop app uses: the server on this computer, reached through the desktop
-  interface's `server` part. It subscribes to the directory on each connection, keeps it with a
-  cursor across reconnects, and keeps what it holds while the connection is down. It keeps the
-  machine, the projects and the sessions, and reports each change as whole entities.
+  The source the desktop app uses. It keeps what it holds while the connection is down, and starts
+  over when the chosen machine changes.
 */
 
 export const noSecretsYet = "The server cannot take a secret yet, so this cannot be answered here";
@@ -219,7 +217,8 @@ const sameCursor = (a: Cursor, b: Cursor | undefined) => a.epoch === b?.epoch &&
 
 export function createServerSource(server: DesktopServer): ServerSource {
   let closed = false;
-  let state: ServerState = { state: "connecting", socket: "" };
+  let state: ServerState = { state: "connecting", socket: "", machine: "local" };
+  let machine: string | undefined;
   /** The connection the source subscribed on, while the state is connected. */
   let connection: number | undefined;
   let cursor: Cursor | undefined;
@@ -272,15 +271,23 @@ export function createServerSource(server: DesktopServer): ServerSource {
   let stateSeen = false;
   const dataListeners = new Set<(change: SourceChange) => void>();
   const connectionListeners = new Set<() => void>();
+  /** Each ends one request whose reply has not come, as lost. */
+  const unanswered = new Set<() => void>();
 
   function ask<M extends MethodName>(
     method: M,
     params: Params<M>,
     options?: RequestOptions,
   ): Promise<RequestOutcome<M>> {
-    return closed
-      ? Promise.resolve({ outcome: "failure", reason: "not_connected" })
-      : server.request(method, params, options);
+    if (closed) return Promise.resolve({ outcome: "failure", reason: "not_connected" });
+    return new Promise((resolve, reject) => {
+      const lose = () => resolve({ outcome: "failure", reason: "connection_lost" });
+      unanswered.add(lose);
+      server
+        .request(method, params, options)
+        .then(resolve, reject)
+        .finally(() => unanswered.delete(lose));
+    });
   }
 
   const isKept = (id: string) => retained.has(id) || found.has(id);
@@ -510,8 +517,40 @@ export function createServerSource(server: DesktopServer): ServerSource {
     clearTimeout(follow.retryTimer);
   }
 
+  function startOver() {
+    const removedProjects = [...projects.keys()];
+    const removedSessions = [...sessions.keys()];
+    const before = { settings, archivedCount };
+    for (const lose of unanswered) lose();
+    for (const id of removedSessions) forget(id);
+    awaited = [];
+    reset([]);
+    connection = undefined;
+    cursor = undefined;
+    names = new Map();
+    archivedCount = null;
+    for (const follow of follows.values()) {
+      follow.cursor = undefined;
+      follow.seen = undefined;
+    }
+    if (data === undefined) return;
+    data = undefined;
+    const change: SourceChange = {
+      projects: [],
+      sessions: [],
+      removedProjects,
+      removedSessions,
+      ...(before.settings !== null && { settings: null }),
+      ...(before.archivedCount !== null && { archivedCount: null }),
+      ...(archived !== noArchived && { archived: noArchived }),
+    };
+    for (const listener of dataListeners) listener(change);
+  }
+
   function applyState(next: ServerState) {
     if (closed) return;
+    if (machine !== undefined && next.machine !== machine) startOver();
+    machine = next.machine;
     state = next;
     if (next.state === "connected") {
       if (next.connection !== connection) {

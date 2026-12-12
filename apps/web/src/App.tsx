@@ -1,5 +1,5 @@
 import { CSPProvider } from "@base-ui/react/csp-provider";
-import { useEffect, useLayoutEffect } from "react";
+import { useEffect, useLayoutEffect, useMemo } from "react";
 import { useGlobalShortcuts } from "./commands/keyboard";
 import { dropMissingDrafts } from "./composer/drafts";
 import { startupDesktop, type Desktop } from "./desktop/desktop";
@@ -7,6 +7,10 @@ import { dropMissingCommitDrafts } from "./git/drafts";
 import { GitProvider, type GitSource } from "./git/source";
 import { dropMissingViews, getHistory, subscribeHistory } from "./history/history";
 import { useMouseHistoryButtons } from "./history/mouse";
+import { setCommandMachines } from "./machines/current";
+import { MachinesProvider } from "./machines/context";
+import { keepConversations } from "./machines/memory";
+import { createMachinesStore } from "./machines/store";
 import { CommandPalette } from "./palette/CommandPalette";
 import { abandonStart } from "./new-session/start";
 import { AddProjectDialog } from "./projects/AddProjectDialog";
@@ -16,18 +20,17 @@ import { SettingsWindow } from "./settings/SettingsWindow";
 import { Shell } from "./shell/Shell";
 import { TooltipProvider } from "./ui/Tooltip";
 
-/**
-  Drops from the history the views of sessions the source no longer has, and the drafts of
-  their composers.
-*/
 function useDropMissing(source: SessionSource) {
   useEffect(() => {
+    const sessionsOf = new Map<string, ReadonlySet<string>>();
     const drop = () => {
       const state = source.getState();
+      const ids = new Set(state?.sessions.map((session) => session.id));
+      dropMissingViews((id) => ids.has(id));
       if (!state) return;
-      const ids = new Set(state.sessions.map((session) => session.id));
-      const exists = (id: string) => ids.has(id);
-      dropMissingViews(exists);
+      const status = source.getConnection();
+      sessionsOf.set(status.source === "server" ? status.state.machine : "", ids);
+      const exists = (id: string) => [...sessionsOf.values()].some((known) => known.has(id));
       dropMissingDrafts(exists);
       dropMissingCommitDrafts(exists);
     };
@@ -60,25 +63,33 @@ export function App({
   useMouseHistoryButtons();
   useDropMissing(source);
   useRetainHistory(source);
+  useEffect(() => keepConversations(source), [source]);
+  const part = desktop.server ? desktop.machines : undefined;
+  const machines = useMemo(() => (part ? createMachinesStore(part) : null), [part]);
+  useEffect(() => machines?.start(), [machines]);
   useLayoutEffect(() => {
     setCommandSource(source);
+    setCommandMachines(machines);
     return () => {
       setCommandSource(null);
+      setCommandMachines(null);
       abandonStart();
     };
-  }, [source]);
+  }, [source, machines]);
   return (
     // The content security policy allows no inline style elements. style.css holds their rules.
     <CSPProvider disableStyleElements>
       <SourceProvider source={source}>
-        <GitProvider source={git}>
-          <TooltipProvider>
-            <Shell desktopWindow={desktop.window} />
-            <CommandPalette />
-            <SettingsWindow />
-            <AddProjectDialog />
-          </TooltipProvider>
-        </GitProvider>
+        <MachinesProvider store={machines}>
+          <GitProvider source={git}>
+            <TooltipProvider>
+              <Shell desktopWindow={desktop.window} />
+              <CommandPalette />
+              <SettingsWindow />
+              <AddProjectDialog />
+            </TooltipProvider>
+          </GitProvider>
+        </MachinesProvider>
       </SourceProvider>
     </CSPProvider>
   );
