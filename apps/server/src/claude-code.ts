@@ -66,6 +66,8 @@ import {
 } from "./claude-code-permissions.ts";
 import { maxLine, SdkProcess } from "./claude-code-process.ts";
 import { HandedSteers, type HandedSteer } from "./claude-code-steers.ts";
+import { initializationLine, preAllowed, toolFailure, toolOptions } from "./claude-code-tools.ts";
+import { secretMark } from "./given-secrets.ts";
 import { cutString } from "./item-size.ts";
 import { quote } from "./log.ts";
 import { maxUncutEntryBytes } from "./raw-log.ts";
@@ -159,6 +161,7 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
     id: claudeCodeId,
     name: claudeCodeName,
     ownMcpServers,
+    tools: "http",
     projectMcpFiles: () => [".mcp.json"],
     capabilities: {
       models: true,
@@ -341,7 +344,7 @@ class ClaudeCodeSession implements AdapterSession {
     this.#batch = new StreamBatch((text) => open.rawLog(text));
     this.#lines = new LineSplitter(
       maxLine,
-      (line) => this.#line(line),
+      (line) => this.#line(this.#withoutToken(line)),
       () => {
         this.#writeRaw("(a line over 8 MiB was left out)");
         open.drop("a line from Claude Code over 8 MiB");
@@ -368,6 +371,7 @@ class ClaudeCodeSession implements AdapterSession {
       env: environment,
       includePartialMessages: true,
       ...permissionOptions(open.mode, open.trusted),
+      ...(open.tools && toolOptions(open.tools)),
       canUseTool: (toolName, input, callOptions) => this.#ask(toolName, input, callOptions),
       disallowedTools: ["EnterPlanMode", "ExitPlanMode"],
       extraArgs: { "thinking-display": "summarized" },
@@ -577,13 +581,18 @@ class ClaudeCodeSession implements AdapterSession {
   }
 
   #log(what: string, error: unknown): void {
-    this.#open.log(`${what} in session ${this.#open.sessionId}: ${quote(describe(error), 200)}`);
+    this.#open.log(
+      `${what} in session ${this.#open.sessionId}: ${quote(this.#withoutToken(describe(error)), 200)}`,
+    );
   }
 
   #ask(...[toolName, input, options]: Parameters<CanUseTool>): Promise<PermissionResult> {
     const key = options.toolUseID;
     if (!this.#alive() || this.#pending.has(key) || options.signal.aborted) {
       return Promise.reject(abortError());
+    }
+    if (preAllowed(this.#open.tools, toolName, options.mcpServer)) {
+      return Promise.resolve({ behavior: "allow", updatedInput: input });
     }
     let described: ReturnType<typeof describeCall>;
     try {
@@ -740,7 +749,7 @@ class ClaudeCodeSession implements AdapterSession {
       folder: open.folder,
       sessionId: open.sessionId,
       log: open.log,
-      rawLog: (text) => this.#writeRaw(text),
+      rawLog: (text) => this.#writeRaw(this.#withoutToken(text)),
       processes: open.processes,
       onStderr: (line) => this.#stderrLine(line),
       onOutput: (text) => this.#lines.push(text),
@@ -776,8 +785,23 @@ class ClaudeCodeSession implements AdapterSession {
 
   async #run(): Promise<void> {
     try {
+      let checkTools = this.#open.tools !== undefined;
       for await (const message of this.#query) {
         if (this.#abandoned || this.#turnEndAtExit !== undefined) break;
+        if (checkTools && message.type === "system" && message.subtype === "init") {
+          checkTools = false;
+          const init = await this.#query.initializationResult();
+          const reason = toolFailure(init.mcp_servers_applied, message.mcp_servers);
+          if (reason) {
+            const text = `Claude Code did not take Whaleshark's tools in this session (${reason}).`;
+            this.#open.log(`Session ${this.#open.sessionId}: ${text}`);
+            this.#report({
+              type: "item-added",
+              key: "whaleshark-tools",
+              content: { kind: "notice", text },
+            });
+          }
+        }
         this.#reportReference(message);
         this.#mapping.message(message);
       }
@@ -800,7 +824,7 @@ class ClaudeCodeSession implements AdapterSession {
 
   #queryFailed(error: unknown): void {
     if (this.#exit !== undefined || this.#closed) return;
-    const message = cutString(describe(error), maxErrorLength);
+    const message = cutString(this.#withoutToken(describe(error)), maxErrorLength);
     this.#open.log(
       `Claude Code in session ${this.#open.sessionId} ended its stream: ${quote(message, 200)}`,
     );
@@ -833,6 +857,11 @@ class ClaudeCodeSession implements AdapterSession {
     if (!this.#closed && !this.#abandoned) this.#open.drop(reason);
   }
 
+  #withoutToken(text: string): string {
+    const tools = this.#open.tools;
+    return tools ? text.replaceAll(tools.token, secretMark) : text;
+  }
+
   #writeRaw(text: string): void {
     this.#batch.flush();
     this.#open.rawLog(text);
@@ -849,7 +878,7 @@ class ClaudeCodeSession implements AdapterSession {
       return;
     }
     if (!isStreamEvent(parsed) || !this.#batch.add(line)) this.#writeRaw(line);
-    this.#process?.writeLine(line);
+    this.#process?.writeLine(this.#open.tools ? initializationLine(parsed, line) : line);
   }
 }
 

@@ -1,3 +1,5 @@
+import type { McpServerConfigForProcessTransport } from "@anthropic-ai/claude-agent-sdk";
+import type { FakeTools, ToolsAccess } from "./fake-tool-scripts.ts";
 import { once } from "node:events";
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -41,6 +43,10 @@ const behaviours = [
   "silent-context",
   "no-commands",
   "compacts-after-init",
+  "mcp-not-applied",
+  "mcp-omitted",
+  "mcp-missing",
+  "mcp-needs-auth",
   "mute",
 ];
 const [version = "0.0.0", ...afterVersion] = process.argv.slice(2);
@@ -105,6 +111,8 @@ const started: Omit<StandInStart, "askWhenAutoModeCannotCheck"> = {
   permissionPromptTool: argumentValue("--permission-prompt-tool"),
   permissionPrompts: argumentValue("--permission-prompts"),
 };
+let server: ToolsAccess | undefined;
+let tools: Promise<FakeTools> | undefined;
 let currentMode = started.mode;
 let refusingModes = false;
 let erroringModes = false;
@@ -187,6 +195,7 @@ async function ask(prompt: StandInPrompt, signal: AbortSignal | undefined): Prom
       tool_name: prompt.tool,
       input: prompt.input,
       tool_use_id: prompt.toolUseId,
+      ...(prompt.mcpServer && { mcp_server: prompt.mcpServer }),
       ...(prompt.suggestions === undefined ? {} : { permission_suggestions: prompt.suggestions }),
       ...(prompt.agentId === undefined ? {} : { agent_id: prompt.agentId }),
       ...(prompt.autoModeUnchecked === true ? { auto_mode_unchecked: true } : {}),
@@ -288,6 +297,27 @@ async function play(message: Incoming): Promise<void> {
     resumed,
     environmentNames: Object.keys(process.env).sort(),
     started: { ...started, askWhenAutoModeCannotCheck },
+    mcpServers:
+      !server || flags.includes("mcp-missing") || flags.includes("mcp-not-applied")
+        ? []
+        : [
+            {
+              name: "whaleshark",
+              source: name === "mcp-user-server" ? "user" : "dynamic",
+              status: flags.includes("mcp-needs-auth")
+                ? "needs-auth"
+                : name === "mcp-failed"
+                  ? "failed"
+                  : "connected",
+            },
+          ],
+    tools: async () => {
+      if (!server) throw new Error("No Whaleshark endpoint");
+      const access = server;
+      tools ??= import("./fake-tool-scripts.ts").then(({ FakeTools }) => new FakeTools(access));
+      return tools;
+    },
+    signal: controller.signal,
     mode: () => currentMode,
     ask: (prompt) => ask(prompt, signal),
     cancel,
@@ -383,8 +413,30 @@ function control(requestId: unknown, request: Record<string, unknown>): void {
         "The stand-in lists its models only with no session persistence and the user's settings",
       );
     }
+    const servers = request.mcpServers as
+      | Record<string, McpServerConfigForProcessTransport>
+      | undefined;
+    if (servers && process.env.WHALESHARK_FAKE_SINK) {
+      void import("./fake-tool-scripts.ts").then(({ tell }) =>
+        tell({ type: "mcp-servers", pid: process.pid, servers }),
+      );
+    }
+    const config = servers?.whaleshark;
+    const header = config?.type === "http" ? config.headers?.Authorization : undefined;
+    if (
+      config?.type === "http" &&
+      /^http:\/\/127\.0\.0\.1:\d+\/mcp$/u.test(config.url) &&
+      typeof header === "string" &&
+      header.startsWith("Bearer ")
+    ) {
+      server = { url: config.url, token: header.slice(7) };
+    }
     askWhenAutoModeCannotCheck = request.askWhenAutoModeCannotCheck === true;
     answer(requestId, {
+      ...(servers &&
+        !flags.includes("mcp-omitted") && {
+          mcp_servers_applied: !flags.includes("mcp-not-applied"),
+        }),
       commands: flags.includes("no-commands") ? null : standInCommands,
       agents: [],
       output_style: "default",

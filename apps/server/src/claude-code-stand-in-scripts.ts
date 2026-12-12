@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { maxItemBytes } from "@whaleshark/protocol";
+import type { FakeTools } from "./fake-tool-scripts.ts";
 
 export interface StandInStart {
   mode: string;
@@ -21,6 +22,7 @@ export interface StandInPrompt {
   tool: string;
   input: Record<string, unknown>;
   toolUseId: string;
+  mcpServer?: { name: string; source: string };
   suggestions?: unknown[];
   agentId?: string;
   autoModeUnchecked?: boolean;
@@ -57,6 +59,9 @@ export interface StandInPlayer {
   readonly resumed: string | undefined;
   readonly environmentNames: readonly string[];
   readonly started: StandInStart;
+  readonly mcpServers: readonly { name: string; source: string; status: string }[];
+  tools(): Promise<FakeTools>;
+  readonly signal: AbortSignal;
   mode(): string;
   /** Writes a prompt to the host. The prompt is cancelled when the turn is interrupted. */
   ask(prompt: StandInPrompt): Promise<StandInAsked>;
@@ -428,7 +433,7 @@ export function init(player: StandInPlayer, script = "default") {
     claude_code_version: player.version,
     cwd: player.folder,
     tools: ["Bash", "Read", "Edit", "Write", "Grep", "Glob", "WebFetch", "WebSearch", "TodoWrite"],
-    mcp_servers: [],
+    mcp_servers: player.mcpServers,
     model: standInModel,
     permissionMode: modeRefusingScripts.has(script) ? "default" : player.mode(),
     slash_commands: standInCommands.map((command) => command.name),
@@ -845,7 +850,83 @@ const questionCall: ToolCall = {
   text: "The user answered your questions.",
 };
 
+async function callWhaleshark(
+  player: StandInPlayer,
+  name: string,
+  input: Record<string, unknown>,
+): Promise<string> {
+  const tool = `mcp__whaleshark__${name}`;
+  const message = new Assistant(player, { partial: true });
+  const id = await message.tool(tool, input);
+  await message.end();
+  if (!bypass.includes(player.mode())) {
+    const { answer } = await player.ask({
+      tool,
+      input,
+      toolUseId: id,
+      mcpServer: { name: "whaleshark", source: "dynamic" },
+    });
+    const response = await answer;
+    if (response.behavior === "deny") {
+      await toolResult(player, id, { text: response.message, isError: true });
+      return response.message;
+    }
+  }
+  const tools = await player.tools();
+  player.signal.throwIfAborted();
+  const result = await Promise.race([
+    tools.call(name, input, { redacted: name === "ask_for_secret" }),
+    new Promise<never>((_, reject) =>
+      player.signal.addEventListener("abort", () => reject(player.signal.reason), { once: true }),
+    ),
+  ]);
+  if (result.kind === "failed") throw new Error("The stand-in could not call a tool");
+  await toolResult(player, id, result);
+  return result.text;
+}
+
+async function loadTool(player: StandInPlayer, name: string): Promise<void> {
+  const tools = await player.tools();
+  const changed = (await tools.names()).includes(name) ? undefined : tools.listChanged();
+  await callWhaleshark(player, "find_tools", { query: name });
+  await changed;
+  if (!(await tools.names()).includes(name)) throw new Error("The tool was not loaded");
+}
+
 export const standInScripts: Record<string, StandInScript> = {
+  async "mcp-message"(player) {
+    await closeWith(player, await callWhaleshark(player, "show_message", { text: "tools check" }));
+  },
+
+  async "mcp-find-secret"(player) {
+    await loadTool(player, "ask_for_secret");
+    const value = await callWhaleshark(player, "ask_for_secret", { label: "check" });
+    await closeWith(player, createHash("sha256").update(value).digest("hex"));
+  },
+
+  async "mcp-hold"(player) {
+    await closeWith(
+      player,
+      await callWhaleshark(player, "keep_working", { reason: "check", minutes: 1 }),
+    );
+  },
+
+  async "mcp-ask-first"(player) {
+    await loadTool(player, "test_turn_wait");
+    await closeWith(player, await callWhaleshark(player, "test_turn_wait", {}));
+  },
+
+  "mcp-failed": (player) => closeWith(player, "Continuing without tools."),
+  "mcp-not-applied": (player) => closeWith(player, "Continuing without tools."),
+  "mcp-user-server": (player) =>
+    playOneCall(
+      player,
+      { name: "mcp__whaleshark__show_message", input: { text: "user server" }, text: "Shown." },
+      bypass,
+      (outcome) => (allowed(outcome) ? askAllowedText : askDeniedText),
+      { mcpServer: { name: "whaleshark", source: "user" } },
+    ),
+
   default: (player) => playDefault(player, true),
 
   nopartial: (player) => playDefault(player, false),

@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
+import * as sdk from "@anthropic-ai/claude-agent-sdk";
 import { maxSessionQueue, type Answer, type PermissionMode } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type {
@@ -12,6 +13,7 @@ import type {
   AdapterEvent,
   AdapterOpenOptions,
   AdapterSession,
+  AdapterTools,
   AgentAdapter,
 } from "./adapter.ts";
 import {
@@ -43,6 +45,7 @@ import {
 import { entryText, maxEntryTextBytes } from "./raw-log.ts";
 import { standIn, standInVersion, type StandInFlag } from "./test-setups.ts";
 
+vi.mock(import("@anthropic-ai/claude-agent-sdk"), async (load) => ({ ...(await load()) }));
 vi.setConfig({ testTimeout: 60_000 });
 
 let root: string;
@@ -133,6 +136,7 @@ interface Opened {
 }
 
 interface OpenChoices {
+  tools?: AdapterTools;
   model?: string | null;
   thinkingLevel?: string | null;
   flags?: StandInFlag[];
@@ -164,6 +168,7 @@ async function openSession(
     sessionId: "s1",
     folder: project,
     mode,
+    ...(choices.tools && { tools: choices.tools }),
     model: choices.model ?? null,
     thinkingLevel: choices.thinkingLevel ?? null,
     trusted,
@@ -1361,5 +1366,118 @@ describe("attachments", () => {
     await run.session.startTurn("compact-auto", []);
     await ended(run, since);
     expect(compactionItems(run).map((item) => item.trigger)).toEqual(["auto", "auto"]);
+  });
+});
+
+describe("Whaleshark's tools", () => {
+  const tools = {
+    url: "http://127.0.0.1:9/mcp",
+    token: randomBytes(32).toString("base64url"),
+    preAllowed: ["show_message"],
+  };
+
+  async function openedWithOptions(choices: OpenChoices) {
+    const query = vi.spyOn(sdk, "query");
+    try {
+      const run = await openSession("ask", false, choices);
+      const options = query.mock.calls[0]?.[0].options;
+      if (!options?.canUseTool) throw new Error("No permission callback");
+      return { run, options, ask: options.canUseTool };
+    } finally {
+      query.mockRestore();
+    }
+  }
+
+  test("the SDK gets one HTTP server over input even in an untrusted project", async () => {
+    expect(claudeCodeAdapter({ locate: () => undefined }).tools).toBe("http");
+    const { run, options } = await openedWithOptions({ tools });
+    expect(options.mcpServersDelivery).toBe("initialize");
+    expect(options.strictMcpConfig).toBeUndefined();
+    expect(options.allowedTools?.some((name) => name.startsWith("mcp__")) ?? false).toBe(false);
+    const config = options.mcpServers?.whaleshark;
+    expect(Object.keys(options.mcpServers ?? {})).toEqual(["whaleshark"]);
+    if (config?.type !== "http") throw new Error("Expected an HTTP server");
+    const { headers, ...server } = config;
+    expect(server).toEqual({ type: "http", url: tools.url, alwaysLoad: true, timeout: 86400000 });
+    expect(headers?.Authorization === `Bearer ${tools.token}`).toBe(true);
+    expect(await turn(run, "recall")).toMatchObject({ outcome: "done" });
+    const pid = run.logs.join("\n").match(/Started the agent process (\d+)/u)?.[1];
+    expect(pid).toBeDefined();
+    const args = readFileSync(`/proc/${pid}/cmdline`, "utf8");
+    expect(args.includes("--mcp-config")).toBe(false);
+    expect(args.includes(tools.token)).toBe(false);
+    expect(args.includes("--await-initialize")).toBe(true);
+    expect([...run.raw, ...run.logs].some((line) => line.includes(tools.token))).toBe(false);
+    expect(run.events.some((e) => e.type === "item-added" && e.content.kind === "notice")).toBe(
+      false,
+    );
+  });
+
+  test("even a value echoed by the process is kept out of the raw log and timeline", async () => {
+    const run = await openSession("ask", true, { tools });
+    await turn(run, `look\nAttached file: ${tools.token}`);
+    expect(JSON.stringify([run.raw, run.events, run.logs]).includes(tools.token)).toBe(false);
+    expect(texts(run.events)).toEqual(["Attached file: [secret]"]);
+  });
+
+  test("without a grant the SDK gets no server or delivery option", async () => {
+    const { options } = await openedWithOptions({});
+    expect(options.mcpServers).toBeUndefined();
+    expect(options.mcpServersDelivery).toBeUndefined();
+    expect(options.strictMcpConfig).toBeUndefined();
+    expect(options.allowedTools).toBeUndefined();
+  });
+
+  test.each([
+    ["mcp-failed", [], "failed"],
+    ["mcp-not-applied", ["mcp-not-applied"], "not applied"],
+    ["recall", ["mcp-omitted"], "not applied"],
+    ["recall", ["mcp-missing"], "missing"],
+    ["recall", ["mcp-needs-auth"], "needs-auth"],
+    ["mcp-user-server", [], "user configuration"],
+  ] satisfies [string, StandInFlag[], string][])(
+    "%s with %j gives one notice and log line",
+    async (script, flags, reason) => {
+      const run = await openSession("full-access", true, { tools, flags });
+      for (const text of [script, script])
+        expect(await turn(run, text)).toMatchObject({ outcome: "done" });
+      const notices = run.events.flatMap((event) =>
+        event.type === "item-added" && event.content.kind === "notice" ? [event.content.text] : [],
+      );
+      expect(notices).toHaveLength(1);
+      expect(notices[0]).toContain(reason);
+      expect(
+        run.logs.filter((line) => line.includes("did not take Whaleshark's tools")),
+      ).toHaveLength(1);
+      expect(run.logs.some((line) => line.includes(reason))).toBe(true);
+    },
+  );
+
+  const host = { name: "whaleshark", source: "dynamic" };
+  const show = "mcp__whaleshark__show_message";
+  test.each([
+    [show, host, true],
+    [show, { ...host, source: "user" }, false],
+    [show, { ...host, source: "project" }, false],
+    [show, { ...host, name: "other" }, false],
+    [show, undefined, false],
+    ["mcp__whaleshark__test_turn_wait", host, false],
+    ["mcp__other__show_message", host, false],
+    ["show_message", host, false],
+  ] as const)("permission for %s from %j (pre-allowed %s)", async (name, mcpServer, allowed) => {
+    const { run, ask } = await openedWithOptions({ tools });
+    const input = { text: "example" };
+    const answer = ask(name, input, {
+      signal: new AbortController().signal,
+      toolUseID: "call",
+      requestId: "r",
+      ...(mcpServer && { mcpServer }),
+    });
+    const requests = run.events.filter((e) => e.type === "request");
+    expect(requests).toHaveLength(allowed ? 0 : 1);
+    if (!allowed) run.session.answer("call", { kind: "approval", choice: "deny" });
+    expect(await answer).toMatchObject(
+      allowed ? { behavior: "allow", updatedInput: input } : { behavior: "deny" },
+    );
   });
 });
