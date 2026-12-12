@@ -10,6 +10,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
@@ -17,7 +18,8 @@ import { machineOf } from "../composer/drafts";
 import { focusComposer } from "../composer/focus";
 import { DiffView } from "../diff/DiffView";
 import { lineCounts, type FileChange } from "../diff/model";
-import { useConnection, useSource, useSourceState } from "../sessions/data";
+import { useConnection, useSource, useSourceState, type SessionSource } from "../sessions/data";
+import type { Failure } from "../sessions/project-actions";
 import type { Session } from "../sessions/model";
 import { openSession } from "../sessions/open";
 import { Badge } from "../ui/Badge";
@@ -56,6 +58,54 @@ interface Answering {
   busy: boolean;
   /** The key of the button whose answer is on its way. */
   sending: string | null;
+}
+
+interface AnswerStatus {
+  busy: boolean;
+  sending: string | null;
+  failure: Failure | null;
+}
+
+function answerStatus() {
+  const listeners = new Set<() => void>();
+  let current: AnswerStatus = { busy: false, sending: null, failure: null };
+  return {
+    read: () => current,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    update(next: AnswerStatus) {
+      current = next;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+type StatusStore = ReturnType<typeof answerStatus>;
+const submissions = new WeakMap<SessionSource, Map<string, StatusStore>>();
+
+function trackSecret(
+  source: SessionSource,
+  key: string,
+  session: string,
+  request: string,
+  status: StatusStore,
+) {
+  const pending = submissions.get(source) ?? new Map<string, StatusStore>();
+  submissions.set(source, pending);
+  pending.set(key, status);
+  const release = () => {
+    unsubscribe();
+    if (pending.get(key) === status) pending.delete(key);
+  };
+  const unsubscribe = source.subscribe(() => {
+    const current = source.getState()?.sessions.find((entry) => entry.id === session);
+    if (current?.request?.id !== request) release();
+  });
+  return release;
 }
 
 /** A button of the panel. While an answer is on its way, it stays in the tab order, busy. */
@@ -606,38 +656,22 @@ export function ApprovalsPanel({
   const root = useRef<HTMLElement>(null);
   const { key, loaded, retry } = useRequestDetails(session.id, summary.id);
   const request = loaded?.status === "loaded" ? loaded.request : null;
-  const [sending, setSending] = useState<{ key: string; button: string | null } | null>(null);
-  const [answerFailure, setAnswerFailure] = useState<{
-    key: string;
-    message: string;
-    closed: boolean;
-  } | null>(null);
-  const failure = answerFailure?.key === key ? answerFailure : null;
-  const sendingNow = sending?.key === key;
-  const busy = sendingNow || failure?.closed === true;
+  const status = useMemo(() => submissions.get(source)?.get(key) ?? answerStatus(), [source, key]);
+  const { sending, failure, busy } = useSyncExternalStore(status.subscribe, status.read);
   const answering: Answering = {
     busy,
-    sending: sendingNow ? sending.button : null,
+    sending,
     send(button, answer) {
-      if (busy || !request) return;
-      const entry = { key, button };
-      setSending(entry);
-      setAnswerFailure(null);
-      void source
-        .answer(session.id, request.id, answer)
-        .then((outcome) => {
-          if (outcome.ok) {
-            if (request.kind === "secret")
-              setSending((current) => (current === entry ? { key, button: null } : current));
-            return;
-          }
-          setAnswerFailure({
-            key,
-            message: outcome.failure.message,
-            closed: outcome.failure.code === errorCode.requestClosed,
-          });
-        })
-        .finally(() => setSending((current) => (current === entry ? null : current)));
+      if (status.read().busy || !request) return;
+      const secret = request.kind === "secret";
+      const release = secret ? trackSecret(source, key, session.id, request.id, status) : undefined;
+      status.update({ busy: true, sending: button, failure: null });
+      void source.answer(session.id, request.id, answer).then((outcome) => {
+        const failure = outcome.ok ? null : outcome.failure;
+        const busy = (secret && outcome.ok) || failure?.code === errorCode.requestClosed;
+        if (!busy) release?.();
+        status.update({ busy, sending: null, failure });
+      });
     },
   };
 
@@ -695,7 +729,7 @@ export function ApprovalsPanel({
         <h2 id={titleId} className="min-w-0 flex-1 text-ui font-semibold wrap-anywhere">
           {request ? requestTitle(request) : arrivalWords[summary.kind]}
         </h2>
-        <OthersWaiting session={session} busy={sendingNow} />
+        <OthersWaiting session={session} busy={sending !== null} />
       </div>
       {request?.kind === "approval" && request.reason ? (
         <p className="shrink-0 px-3 pb-2 text-small text-muted wrap-anywhere">{request.reason}</p>

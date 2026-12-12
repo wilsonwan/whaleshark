@@ -31,18 +31,17 @@ describe("the UI's items for the server's", () => {
     expect([...toolKinds].sort()).toEqual(toolSchema.options.map((o) => o.shape.kind.value).sort());
   });
 
-  test.each(
-    examples
-
-      .map((item) => [`${item.kind} ${item.id}`, item] as const),
-  )("%s keeps its envelope and any content the app can show", (_, item) => {
-    const { id, seq, rev, time } = item;
-    expect(timelineItem(item)).toStrictEqual(
-      item.kind === "subagent"
-        ? { id, seq, rev, time, kind: "unknown" }
-        : JSON.parse(JSON.stringify(item)),
-    );
-  });
+  test.each(examples.map((item) => [`${item.kind} ${item.id}`, item] as const))(
+    "%s keeps its envelope and any content the app can show",
+    (_, item) => {
+      const { id, seq, rev, time } = item;
+      expect(timelineItem(item)).toStrictEqual(
+        item.kind === "subagent"
+          ? { id, seq, rev, time, kind: "unknown" }
+          : JSON.parse(JSON.stringify(item)),
+      );
+    },
+  );
 
   test("the examples hold a request item of each kind and outcome, and a declined tool", () => {
     const requests = examples.filter((item) => item.kind === "request");

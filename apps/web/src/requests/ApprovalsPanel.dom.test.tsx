@@ -5,6 +5,7 @@ import { showView } from "../history/history";
 import { createMockSource, type MockOptions } from "../sessions/mock";
 import type { Session } from "../sessions/model";
 import { errorCode } from "@whaleshark/protocol";
+import { deferred } from "../test/agents";
 import { connectedState } from "../test/server";
 import { renderApp } from "../test/app";
 import { approvalRequest, questionRequest, secretRequest, trustRequest } from "../test/requests";
@@ -466,7 +467,7 @@ describe("a secret", () => {
   test.each(["Provide", "Decline"])(
     "%s clears and masks before sending and waits for the directory",
     async (action) => {
-      const { source, user } = start([asking(secretRequest())]);
+      const { source, user } = start([asking(secretRequest()), session("b")]);
       await open();
       const input = field();
       const invented = "  🐳 sample  ";
@@ -505,11 +506,36 @@ describe("a secret", () => {
           document.body.innerHTML,
         ]).includes(invented),
       ).toBe(false);
+      await open("b");
+      await open();
+      cleared(field());
+      expect(field().disabled).toBe(true);
+      await user.click(button("Decline"));
+      expect(answer.mock.calls.length).toBe(1);
       ask(source, asking(secretRequest("r2")));
       await waitFor(() => expect(field().disabled).toBe(false));
       cleared(field());
     },
   );
+
+  test("returning during a lost reply keeps the request busy until fresh input is needed", async () => {
+    const { source, user } = start([asking(secretRequest()), session("b")]);
+    const pending = deferred<Outcome<void>>();
+    const answer = vi.spyOn(source, "answer").mockReturnValue(pending.promise);
+    await open();
+    editValue("lost-218");
+    await user.click(button("Provide"));
+    await open("b");
+    await open();
+    cleared(field());
+    expect(field().disabled).toBe(true);
+    await user.click(button("Decline"));
+    await act(async () => pending.resolve({ ok: false, failure: { message: "Connection lost" } }));
+    expect(await screen.findByText("Connection lost")).toBeTruthy();
+    expect(field().disabled).toBe(false);
+    expect(disabled()).toBe(true);
+    expect(answer.mock.calls.length).toBe(1);
+  });
 
   test.each([true, false])("a failed answer needs fresh input, closed = %s", async (closed) => {
     const { source, user } = start([asking(secretRequest())]);
