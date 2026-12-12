@@ -122,18 +122,26 @@ export interface SshCarrierDeps {
 }
 
 /** Each running `ssh` with its control socket, which an `ssh` that is killed leaves behind. */
-const running = new Map<ChildProcess, string>();
+const running = new Map<ChildProcess, string | undefined>();
 
-function removeSocket(path: string): void {
+export function removeSocket(path: string): void {
   try {
     rmSync(path, { force: true });
   } catch {}
 }
 
+export function trackSetup(child: ChildProcess, socket?: string) {
+  running.set(child, socket);
+  child.once("close", () => {
+    running.delete(child);
+    if (socket) removeSocket(socket);
+  });
+}
+
 export function killRunningSsh(): void {
   for (const [child, socket] of running) {
     child.kill("SIGKILL");
-    removeSocket(socket);
+    if (socket) removeSocket(socket);
   }
 }
 
@@ -157,6 +165,12 @@ class SshRun implements Carrier {
   #stderr: Buffer = Buffer.alloc(0);
   #deadline: ReturnType<typeof setTimeout> | undefined;
   #killTimer: ReturnType<typeof setTimeout> | undefined;
+  #ready!: () => void;
+  readonly ready = new Promise<void>((resolve) => (this.#ready = resolve));
+
+  get live() {
+    return this.#phase === "pipe" && !this.#closed;
+  }
   #resolveExited!: () => void;
   readonly exited: Promise<void>;
 
@@ -325,6 +339,7 @@ class SshRun implements Carrier {
       case "ok":
         this.#phase = "pipe";
         this.#endSignIn();
+        this.#ready();
         this.#events.connected();
         if (scan.rest.length > 0) this.#events.data(scan.rest);
         return;
@@ -422,11 +437,31 @@ class SshRun implements Carrier {
 }
 
 /** Runs are serialised: a new `ssh` starts only after the one before it has exited. */
-export function sshCarrier(deps: SshCarrierDeps): OpenCarrier {
+export function sshCarrier(deps: SshCarrierDeps) {
   let last: Promise<void> = Promise.resolve();
-  return (events, kind = "background") => {
+  let master: SshRun | undefined;
+  let command: Promise<void> = Promise.resolve();
+  const open: OpenCarrier = (events, kind = "background") => {
     const run = new SshRun(deps, events, last, kind);
+    master = run;
     last = Promise.all([last, run.exited]).then(() => {});
     return run;
   };
+  function setup<T>(work: (deps: SshCarrierDeps, client: boolean) => Promise<T>): Promise<T> {
+    const link = master;
+    const before = last;
+    const result = command.then(async () => {
+      if (link) await Promise.race([link.ready, link.exited]);
+      if (link?.live) return work(deps, true);
+      await before;
+      return work(deps, false);
+    });
+    command = result.then(
+      () => {},
+      () => {},
+    );
+    last = Promise.all([before, command]).then(() => {});
+    return result;
+  }
+  return Object.assign(open, { setup });
 }

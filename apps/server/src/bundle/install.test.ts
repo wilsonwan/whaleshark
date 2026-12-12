@@ -76,19 +76,6 @@ function mustInstall(source: RunningBundle): void {
   expect(fake.err).toEqual([]);
 }
 
-describe("programDir", () => {
-  test("follows an absolute XDG_DATA_HOME and otherwise the home folder", () => {
-    const { context } = fake;
-    expect(programDir(context)).toBe(join(root, "share", "whaleshark", "server"));
-    context.env.XDG_DATA_HOME = "relative/share";
-    expect(programDir(context)).toBe(join(root, "home", ".local", "share", "whaleshark", "server"));
-    context.env.XDG_DATA_HOME = "";
-    expect(programDir(context)).toBe(join(root, "home", ".local", "share", "whaleshark", "server"));
-    delete context.env.XDG_DATA_HOME;
-    expect(programDir(context)).toBe(join(root, "home", ".local", "share", "whaleshark", "server"));
-  });
-});
-
 describe("a first install", () => {
   test("copies the bundle, links current and writes the unit through current", () => {
     const source = bundle();

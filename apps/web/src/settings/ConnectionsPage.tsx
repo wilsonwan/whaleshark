@@ -158,12 +158,8 @@ function MachineRow({
           </Detail>
         ) : null}
       </dl>
-      {!entry ? (
-        <>
-          <ServerSetup state={state} />
-          <SetupMessage />
-        </>
-      ) : null}
+      <ServerSetup state={state} row />
+      <SetupMessage id={row.id} />
     </div>
   );
 }

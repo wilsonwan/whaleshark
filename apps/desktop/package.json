@@ -8,7 +8,8 @@
     "build": "vp build && vp build --mode preload && vp build --mode askpass"
   },
   "dependencies": {
-    "@whaleshark/protocol": "workspace:*"
+    "@whaleshark/protocol": "workspace:*",
+    "@whaleshark/server-release": "workspace:*"
   },
   "devDependencies": {
     "@types/ssh2": "1.15.6",

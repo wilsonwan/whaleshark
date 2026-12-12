@@ -13,6 +13,7 @@ export interface MachineSummary {
   /** False after Disconnect, when the app keeps no link. */
   active: boolean;
   state: ConnectionState;
+  activity?: "idle" | "busy" | "unknown";
   host?: string;
   user?: string;
   port?: number;
@@ -69,6 +70,7 @@ export interface RegistryOptions {
 }
 
 interface Link {
+  route: AbortController;
   id: string;
   entry?: MachineEntry;
   connection: ServerConnection;
@@ -97,10 +99,16 @@ export class MachineRegistry {
     this.#current = this.#links.get(read.data.chosen ?? "") ?? this.#current;
   }
 
-  #addLink(link: Omit<Link, "off">): Link {
+  #addLink(link: Omit<Link, "off" | "route">): Link {
+    const offState = link.connection.onStateChange(() => this.#changed());
+    const offActivity = link.connection.directory.onChange(() => this.#changed());
     const full: Link = {
       ...link,
-      off: link.connection.onStateChange(() => this.#changed()),
+      route: new AbortController(),
+      off: () => {
+        offState();
+        offActivity();
+      },
     };
     this.#links.set(link.id, full);
     return full;
@@ -144,6 +152,7 @@ export class MachineRegistry {
     this.#closed = true;
     clearInterval(this.#poll);
     for (const link of this.#links.values()) {
+      link.route.abort();
       link.off();
       link.connection.close();
     }
@@ -200,6 +209,7 @@ export class MachineRegistry {
         active: link.active,
         state: link.connection.state,
       };
+      if (link.connection.directory.watching) summary.activity = link.connection.directory.activity;
       if (entry) {
         summary.host = entry.host;
         if (entry.user !== undefined) summary.user = entry.user;
@@ -229,7 +239,11 @@ export class MachineRegistry {
     if (editing?.entry) {
       const before = editing.entry;
       editing.entry = entry;
-      if (!sameRoute(before, entry)) editing.connection.restart(endpointOf(entry), "person");
+      if (!sameRoute(before, entry)) {
+        editing.route.abort();
+        editing.route = new AbortController();
+        editing.connection.restart(endpointOf(entry), "person");
+      }
       this.#changed();
     } else {
       const link = this.#addEntry(entry, true);
@@ -247,6 +261,7 @@ export class MachineRegistry {
     const chosen = this.#current === link ? localMachine : this.#current.id;
     if (!this.#persist(entries, chosen)) return { ok: false, message: saveFailedMessage };
     if (this.#current === link) this.#select(this.#links.get(localMachine)!);
+    link.route.abort();
     this.#links.delete(link.id);
     link.off();
     link.connection.close();
@@ -293,6 +308,17 @@ export class MachineRegistry {
     const entry = this.#link(id)?.entry;
     if (!entry) return { error: gone };
     return this.#options.describe(entry);
+  }
+
+  target(id: string) {
+    const link = this.#links.get(id);
+    if (!link || this.#closed) return;
+    return {
+      id,
+      name: link.entry?.name ?? localName,
+      connection: link.connection,
+      signal: link.route.signal,
+    };
   }
 
   get server(): ChosenServer {

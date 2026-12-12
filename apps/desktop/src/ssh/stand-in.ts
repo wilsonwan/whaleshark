@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 const standInPath = fileURLToPath(new URL("./stand-in-ssh.ts", import.meta.url));
 
 export interface StandInScript {
+  setup?: "smoke" | "script";
   questions?: { prompt: string; kind?: "none" | "confirm"; expectedHash?: string }[];
   version?: string;
   config?: string;
@@ -73,7 +74,7 @@ export function standInReady(folder: string): number[] {
 
 export function standInLinks(folder: string): StandInCall[] {
   return standInCalls(folder).filter(
-    (call) => call.args.includes("--") && !call.args.includes("-G"),
+    (call) => call.args.includes("--") && !call.args.includes("-G") && call.args.at(-1) !== "sh -s",
   );
 }
 
