@@ -20,7 +20,7 @@ import { AnchoredMenu } from "../ui/Menu";
 import { ScrollArea } from "../ui/ScrollArea";
 import { useSessionActions } from "../worktrees/SessionWorktree";
 import { ActionNotice } from "./ActionNotice";
-import { noArchived, useSource, useSourceState, type ArchivedList } from "./data";
+import { SourceProvider, noArchived, useSource, useSourceState, type ArchivedList } from "./data";
 import { arrange, sectionOf, type Section, type Session } from "./model";
 import { openSession } from "./open";
 import { RowMenuItems } from "./RowMenu";
@@ -128,20 +128,22 @@ function DrawerPart({
 
 function ArchivedEnd({ archived, onRetry }: { archived: ArchivedList; onRetry: () => void }) {
   if (archived.loading) return <li className="px-2.5 py-1.5 text-muted">Loading…</li>;
-  if (!archived.failure) {
-    return archived.full ? (
-      <li className="px-2.5 py-1.5 text-small text-muted">
-        Older archived sessions are not listed here. Use Search to find them.
-      </li>
-    ) : null;
-  }
   return (
-    <li className="flex min-w-0 items-center gap-2 py-1 pr-1 pl-2.5">
-      <span className="min-w-0 flex-1 text-small text-muted [overflow-wrap:anywhere]">
-        {cut(archived.failure.message, 300)}
-      </span>
-      <Button onClick={onRetry}>Try again</Button>
-    </li>
+    <>
+      {archived.full && (
+        <li className="px-2.5 py-1.5 text-small text-muted">
+          Older archived sessions are not listed here. Use Search to find them.
+        </li>
+      )}
+      {archived.failure && (
+        <li className="flex min-w-0 items-center gap-2 py-1 pr-1 pl-2.5">
+          <span className="min-w-0 flex-1 text-small text-muted [overflow-wrap:anywhere]">
+            {cut(archived.failure.message, 300)}
+          </span>
+          <Button onClick={onRetry}>Try again</Button>
+        </li>
+      )}
+    </>
   );
 }
 
@@ -151,11 +153,18 @@ function useArchivedPages(
   open: boolean,
   list: React.RefObject<HTMLUListElement | null>,
 ) {
+  const blocked = !!archived.failure && !archived.incomplete;
   useEffect(() => {
-    if (open && !archived.loaded && !archived.loading && !archived.failure) load();
-  }, [load, open, archived]);
+    if (
+      open &&
+      (!archived.loaded || (archived.more && !archived.full && !archived.sessions.length)) &&
+      !archived.loading &&
+      !blocked
+    )
+      load();
+  }, [load, open, archived, blocked]);
   useEffect(() => {
-    if (!open || !archived.more || archived.full || archived.loading || archived.failure) return;
+    if (!open || !archived.more || archived.full || archived.loading || blocked) return;
     const last = [...(list.current?.querySelectorAll("li[data-row-item]") ?? [])].at(-1);
     if (!last || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver((entries) => {
@@ -165,7 +174,7 @@ function useArchivedPages(
     });
     observer.observe(last);
     return () => observer.disconnect();
-  }, [load, open, archived, list]);
+  }, [load, open, archived, list, blocked]);
 }
 
 /**
@@ -182,7 +191,16 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   const view = currentView(history);
   const openId = view.kind === "session" ? view.id : null;
 
-  const arranged = useMemo(() => arrange(state?.sessions ?? [], now), [state, now]);
+  const arranged = useMemo(
+    () =>
+      arrange(
+        state?.sessions.filter(
+          (row) => !state.filter || row.machine === state.filter || row.state === "needs-you",
+        ) ?? [],
+        now,
+      ),
+    [state, now],
+  );
   const archived = state?.archived ?? noArchived;
   const archivedCount = state?.archivedCount ?? null;
   const projects = useMemo(
@@ -205,7 +223,9 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   }, [archived, sessions, now]);
   const drawers = (["snoozed", "archived"] as const).filter((drawer) =>
     drawer === "archived"
-      ? archivedRows.length > 0 || (archivedCount ?? 0) > 0
+      ? archivedRows.length > 0 ||
+        (state?.filter !== undefined && archivedCount === null) ||
+        (archivedCount ?? 0) > 0
       : arranged.snoozed.length > 0,
   );
   const shownDrawer =
@@ -347,7 +367,14 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   const rows = (section: Section, list: readonly Session[]) =>
     list.map((session) => {
       const project = projects.get(session.project) ?? "Unknown project";
-      const common = { session, project, section, now, current: session.id === openId };
+      const common = {
+        machine: state?.machines.find((m) => m.id === session.machine),
+        session,
+        project,
+        section,
+        now,
+        current: session.id === openId,
+      };
       return (
         <li
           key={session.id}
@@ -404,7 +431,12 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
 
   const needsYou = arranged["needs-you"];
   const listed = arranged.sessions;
-  const empty = state !== undefined && state.sessions.length === 0 && !archivedCount;
+  const empty =
+    state !== undefined &&
+    !needsYou.length &&
+    !listed.length &&
+    !arranged.snoozed.length &&
+    !archivedCount;
   const dismissNotice = () => {
     dismiss();
     const { tabbable: row } = latest.current;
@@ -418,7 +450,19 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         {/* The scroll content is as wide as its widest child. Containment keeps a long title
             from widening it, so the title is cut instead. */}
         <div className="[contain:inline-size]">
-          <ConnectionNotice hasData={state !== undefined} />
+          {source.forMachine ? (
+            state?.machines
+              .filter((m) => m.active || state.filter === m.id)
+              .map((m) => (
+                <SourceProvider key={m.id} source={source.forMachine!(m.id)}>
+                  <ConnectionNotice
+                    hasData={m.connection.source === "sample" || m.connection.live}
+                  />
+                </SourceProvider>
+              ))
+          ) : (
+            <ConnectionNotice hasData={state !== undefined} />
+          )}
           {empty ? <p className="px-4 py-2 text-muted">No sessions yet</p> : null}
           {needsYou.length > 0 ? (
             <section
@@ -460,7 +504,12 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
                 listRef={archivedList}
               >
                 {rows(drawer, archivedRows)}
-                <ArchivedEnd archived={archived} onRetry={loadArchived} />
+                {!!archived.incomplete?.length && (
+                  <li className="px-2 text-muted">
+                    Partial results. Incomplete on {archived.incomplete.join(", ")}.
+                  </li>
+                )}
+                <ArchivedEnd archived={archived} onRetry={() => source.loadArchived(true)} />
               </DrawerPart>
             ) : (
               <DrawerPart

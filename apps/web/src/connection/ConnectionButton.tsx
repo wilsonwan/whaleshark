@@ -1,6 +1,6 @@
 import { Button } from "@base-ui/react/button";
 import { Server } from "lucide-react";
-import { useMachines } from "../machines/context";
+import { useMachines, useMachinesStore } from "../machines/context";
 import { useConnection } from "../sessions/data";
 import { openSettings } from "../shell/overlays";
 import { cx } from "../ui/classes";
@@ -12,7 +12,8 @@ import { connectionSummary, machineSummary, toneDot } from "./status";
   and its label and tooltip give the state in words. It opens the Connections page.
 */
 export function ConnectionButton() {
-  const status = useConnection();
+  const connection = useConnection();
+  const status = useMachinesStore()?.sample ? { source: "sample" as const } : connection;
   const { machines } = useMachines();
   const off = machines.find(
     ({ id, active }) => !active && status.source === "server" && id === status.state.machine,

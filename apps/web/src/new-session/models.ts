@@ -54,7 +54,9 @@ export function useModelList(
   const store = storeOf(source);
   const connection = useConnection();
   const connected =
-    connection.source === "server" && connection.state.state === "connected"
+    connection.source === "server" &&
+    connection.state.state === "connected" &&
+    (!source.forMachine || connection.live)
       ? connection.state.connection
       : null;
   const subscribe = useCallback(

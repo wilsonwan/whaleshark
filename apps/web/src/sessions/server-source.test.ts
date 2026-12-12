@@ -32,6 +32,7 @@ import {
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 const emptyState = {
+  machines: [],
   projects: [],
   sessions: [],
   settings: null,
@@ -299,10 +300,10 @@ describe("projects", () => {
     await flush();
     expect(source.getState()).toEqual({
       ...emptyState,
-      projects: [{ id: "p1", name: "One", path: "/code/p1", trust: null }],
+      projects: [{ machine: "local", id: "p1", name: "One", path: "/code/p1", trust: null }],
     });
     expect(listener).toHaveBeenCalledWith({
-      projects: [{ id: "p1", name: "One", path: "/code/p1", trust: null }],
+      projects: [{ machine: "local", id: "p1", name: "One", path: "/code/p1", trust: null }],
       sessions: [],
       removedProjects: [],
       removedSessions: [],
@@ -322,7 +323,7 @@ describe("projects", () => {
     });
     await flush();
     expect(source.getState()?.projects).toEqual([
-      { id: "p1", name: "One", path: "/code/p1", trust: null },
+      { machine: "local", id: "p1", name: "One", path: "/code/p1", trust: null },
     ]);
     const listener = vi.fn();
     source.subscribe(listener);
@@ -330,11 +331,11 @@ describe("projects", () => {
     expect(source.getState()?.projects.map((project) => project.id)).toEqual(["p1", "p2"]);
     fake.changed(2, "e1", 3, 4, [projectEntity("p1", "Renamed", 4)]);
     expect(source.getState()?.projects).toEqual([
-      { id: "p1", name: "Renamed", path: "/code/p1", trust: null },
-      { id: "p2", name: "Two", path: "/code/p2", trust: null },
+      { machine: "local", id: "p1", name: "Renamed", path: "/code/p1", trust: null },
+      { machine: "local", id: "p2", name: "Two", path: "/code/p2", trust: null },
     ]);
     expect(listener).toHaveBeenLastCalledWith({
-      projects: [{ id: "p1", name: "Renamed", path: "/code/p1", trust: null }],
+      projects: [{ machine: "local", id: "p1", name: "Renamed", path: "/code/p1", trust: null }],
       sessions: [],
       removedProjects: [],
       removedSessions: [],
@@ -355,7 +356,7 @@ describe("projects", () => {
     });
     await flush();
     expect(source.getState()?.projects).toEqual([
-      { id: "p1", name: "One", path: "/code/p1", trust: "trusted" },
+      { machine: "local", id: "p1", name: "One", path: "/code/p1", trust: "trusted" },
     ]);
   });
 
@@ -379,7 +380,7 @@ describe("projects", () => {
     });
     await flush();
     expect(source.getState()?.projects).toEqual([
-      { id: "p2", name: "Two", path: "/code/p2", trust: null },
+      { machine: "local", id: "p2", name: "Two", path: "/code/p2", trust: null },
     ]);
     expect(listener).toHaveBeenCalledWith(expect.objectContaining({ removedProjects: ["p1"] }));
   });
@@ -424,7 +425,7 @@ describe("project actions", () => {
     });
     expect(await added).toEqual({
       ok: true,
-      value: { id: "p1", name: "a", path: "/home/u/code/a", trust: null },
+      value: { machine: "local", id: "p1", name: "a", path: "/home/u/code/a", trust: null },
     });
     // The source's projects change only through the directory.
     expect(source.getState()).toBeUndefined();

@@ -36,7 +36,13 @@ import {
   useLayout,
 } from "../layout/layout";
 import { NewSessionView } from "../new-session/NewSessionView";
-import { projectName, useSourceState } from "../sessions/data";
+import {
+  projectName,
+  useSource,
+  SourceProvider,
+  type SessionSource,
+  useSourceState,
+} from "../sessions/data";
 import { TitleText } from "../sessions/SessionRow";
 import { SessionLists } from "../sessions/SessionLists";
 import { switchShownScheme, useShowsDark } from "../theme/scheme";
@@ -330,9 +336,11 @@ function useFocusRescue(
 }
 
 export function Shell({
+  directory,
   desktopWindow,
   pages,
 }: {
+  directory?: SessionSource;
   desktopWindow?: DesktopWindow;
   pages?: DesktopPages;
 }) {
@@ -341,6 +349,7 @@ export function Shell({
   const desktop = desktopWindow !== undefined;
   const root = useRef<HTMLDivElement>(null);
   const shown = useShownSession();
+  const scope = useSource();
   const { machines, loaded } = useMachines();
   const client = useDesktop().localServer === false && machines.length === 0;
   useFocusRescue(root, state);
@@ -358,7 +367,9 @@ export function Shell({
         size={sidebarWidth}
         className="border-r border-line bg-surface"
       >
-        <Sidebar desktop={desktop} shown={state.sidebar} />
+        <SourceProvider source={directory ?? scope}>
+          <Sidebar desktop={desktop} shown={state.sidebar} />
+        </SourceProvider>
       </Region>
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex min-h-0 flex-1">
@@ -393,7 +404,7 @@ export function Shell({
             ) : shown ? (
               <SessionView session={shown.session} />
             ) : (
-              <NewSessionView />
+              <NewSessionView key={scope.routeKey} />
             )}
           </main>
           {state.tools ? (

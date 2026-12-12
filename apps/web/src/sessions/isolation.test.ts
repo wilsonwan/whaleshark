@@ -28,5 +28,5 @@ test("only the place that creates the source, and tests, import the mock source 
       ),
     )
     .map((path) => relative(source, path));
-  expect(importers).toEqual(["main.tsx"]);
+  expect(importers).toEqual(["machines/workspace.ts"]);
 });

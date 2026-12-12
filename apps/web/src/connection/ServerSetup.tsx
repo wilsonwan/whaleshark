@@ -20,7 +20,7 @@ import { localMachine, type ServerState } from "../desktop/server";
 import { useMachines } from "../machines/context";
 import type { MachineSummary } from "../machines/interface";
 import { SetupDialog, type Change, type Choice } from "../machines/SetupDialog";
-import { useConnection } from "../sessions/data";
+import { useConnection, useSourceState } from "../sessions/data";
 import { Button } from "../ui/Button";
 import { sideToUpdate } from "./status";
 
@@ -285,8 +285,9 @@ export function ServerSetup({
   row?: boolean;
 }) {
   const { desktop, rows, run, ready } = useContext(Context);
-  const status = useConnection();
+  const fallback = useConnection();
   const id = state.machine ?? "";
+  const status = useSourceState()?.machines.find((m) => m.id === id)?.connection ?? fallback;
   const local = id === localMachine;
   const machine = useMachines().machines.find((m) => m.id === id);
   const name = machine?.name ?? (local ? "This computer" : state.socket);
