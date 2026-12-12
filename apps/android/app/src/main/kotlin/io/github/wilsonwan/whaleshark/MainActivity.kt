@@ -7,9 +7,14 @@ import androidx.activity.enableEdgeToEdge
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 
 class MainActivity : ComponentActivity() {
+    override fun onResume() {
+        super.onResume()
+        (application as WhalesharkApp).shell.refreshPermission()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        setContent { WhalesharkTheme { FirstScreen(version = BuildConfig.VERSION_NAME) } }
+        setContent { WhalesharkTheme { ShellScreen((application as WhalesharkApp).shell) } }
     }
 }

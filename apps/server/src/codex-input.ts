@@ -1,0 +1,87 @@
+import { constants } from "node:fs";
+import { access, stat } from "node:fs/promises";
+import { isAbsolute } from "node:path";
+import { maxCommandDescriptionLength, maxCommands, type AgentCommand } from "@whaleshark/protocol";
+import type { AdapterAttachment } from "./adapter.ts";
+import { readCommands } from "./agent-commands.ts";
+import { isFields, type Fields } from "./codex-rpc.ts";
+import { cutString } from "./item-size.ts";
+
+export interface Skills {
+  commands: AgentCommand[];
+  paths: Map<string, string>;
+}
+
+export function readSkills(
+  answer: unknown,
+  folder: string,
+  drop: (reason: string) => void,
+): Skills {
+  const entry =
+    isFields(answer) && Array.isArray(answer.data)
+      ? (answer.data.find((row: unknown) => isFields(row) && row.cwd === folder) as unknown)
+      : undefined;
+  if (!isFields(entry) || !Array.isArray(entry.skills))
+    throw new Error("Codex did not list skills for this folder");
+  const commands: AgentCommand[] = [];
+  const paths = new Map<string, string>();
+  for (const skill of entry.skills) {
+    if (!isFields(skill) || skill.enabled !== true) continue;
+    const { name, path, description } = skill;
+    if (
+      typeof path !== "string" ||
+      !isAbsolute(path) ||
+      path.includes("\0") ||
+      Buffer.byteLength(path) > 4096
+    )
+      continue;
+    const [command] =
+      readCommands(
+        [
+          {
+            name,
+            description:
+              typeof description === "string" && description !== ""
+                ? cutString(description, maxCommandDescriptionLength).replace(/\p{Cc}/gu, " ")
+                : null,
+            hint: null,
+          },
+        ],
+        drop,
+      ) ?? [];
+    if (!command || paths.has(command.name)) continue;
+    commands.push(structuredClone(command));
+    paths.set(command.name, structuredClone(path));
+    if (commands.length === maxCommands) break;
+  }
+  return { commands, paths };
+}
+
+export async function codexInput(
+  text: string,
+  attachments: readonly AdapterAttachment[],
+  paths: ReadonlyMap<string, string>,
+  images: boolean | undefined,
+): Promise<Fields[]> {
+  const name = /^\/([^\s]+)/u.exec(text)?.[1];
+  const path = name === undefined ? undefined : paths.get(name);
+  const lines = [path === undefined ? text : "$" + text.slice(1)];
+  const blocks: Fields[] = [];
+  for (const attachment of attachments) {
+    if (attachment.kind === "image" && images === false)
+      throw new Error(`The selected Codex model cannot read the image ${attachment.name}`);
+    try {
+      if (!isAbsolute(attachment.path) || !(await stat(attachment.path)).isFile())
+        throw new Error();
+      await access(attachment.path, constants.R_OK);
+    } catch {
+      throw new Error(`Whaleshark could not read the attachment ${attachment.name}`);
+    }
+    if (attachment.kind === "file") lines.push(`Attached file: ${attachment.path}`);
+    else blocks.push({ type: "localImage", path: attachment.path });
+  }
+  const written = lines.filter((line) => line !== "").join("\n");
+  if (written !== "") blocks.unshift({ type: "text", text: written, text_elements: [] });
+  if (path !== undefined) blocks.push({ type: "skill", name, path });
+  return blocks;
+}
