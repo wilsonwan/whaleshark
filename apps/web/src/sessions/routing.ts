@@ -121,6 +121,53 @@ export function routed(
         ? result
         : { ...result, session: target.translate.key(result.session) };
     },
+    cleanupPlan: (machine, signal) =>
+      call(machine, async (s, { translate }) => {
+        const reply = await s.cleanupPlan(signal);
+        if (!reply.ok) return reply;
+        const { proposed, skipped, names } = reply.value;
+        const qualify = <T extends { session: string }>(item: T) => ({
+          ...item,
+          session: translate.key(item.session),
+        });
+        return ok({
+          ...reply.value,
+          proposed: proposed.map(qualify),
+          skipped: skipped.map(qualify),
+          names:
+            names &&
+            new Map(
+              [...names].map(([id, row]) => [
+                translate.key(id),
+                { ...row, project: translate.key(row.project) },
+              ]),
+            ),
+        });
+      }),
+    cleanUp: (machine, selection) =>
+      call(machine, async (s, { translate }) => {
+        const ids = (items: string[]) =>
+          items.flatMap((item) => {
+            const key = splitId(item);
+            return key?.machine === machine ? [key.id] : [];
+          });
+        const remove = ids(selection.remove);
+        const deleteBranches = ids(selection.deleteBranches);
+        if (
+          remove.length !== selection.remove.length ||
+          deleteBranches.length !== selection.deleteBranches.length
+        )
+          return failed(missingMachine);
+        const reply = await s.cleanUp({ plan: selection.plan, remove, deleteBranches });
+        return reply.ok
+          ? ok({
+              results: reply.value.results.map((item) => ({
+                ...item,
+                session: translate.key(item.session),
+              })),
+            })
+          : reply;
+      }),
     listAgents: (machine, fresh) => call(machine, (s) => s.listAgents(fresh)),
     listModels: (machine, agent) => call(machine, (s) => s.listModels(agent)),
     upload: (machine, ...args) => call(machine, (s) => s.upload(...args)),
@@ -177,6 +224,8 @@ export function routed(
 export function bind(source: Explicit, machine: string): SessionSource {
   return {
     ...source,
+    cleanupPlan: (signal) => source.cleanupPlan(machine, signal),
+    cleanUp: (selection) => source.cleanUp(machine, selection),
     listAgents: (fresh) => source.listAgents(machine, fresh),
     listModels: (agent) => source.listModels(machine, agent),
     upload: (...args) => source.upload(machine, ...args),

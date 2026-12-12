@@ -33,6 +33,7 @@ import { AddProjectDialog } from "./projects/AddProjectDialog";
 import { setCommandSource } from "./sessions/current";
 import { SourceProvider, type SessionSource, type SourceChange } from "./sessions/data";
 import { SettingsWindow } from "./settings/SettingsWindow";
+import { CleanupOverlay } from "./worktrees/CleanupDialog";
 import { Shell } from "./shell/Shell";
 import { TooltipProvider } from "./ui/Tooltip";
 
@@ -156,6 +157,7 @@ export function App({
                 </SourceProvider>
                 <CommandPalette />
                 <SourceProvider source={settingsSource}>
+                  <CleanupOverlay />
                   <Voice source={settings?.dictation}>
                     <SettingsWindow />
                   </Voice>

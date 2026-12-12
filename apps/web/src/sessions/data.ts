@@ -39,6 +39,8 @@ export interface MachineSettings {
   defaultProjectTrust: ProjectTrust;
   worktreeFolder?: string | null;
   branchPrefix?: string;
+  worktreeIdleDays?: number;
+  worktreeSweep?: boolean;
 }
 
 export type Bases = Result<"worktrees.bases">;
@@ -46,9 +48,15 @@ export type Base = Bases["default"];
 export type WorktreeDefaults = Bases["defaults"];
 export type WorktreeDetails = Result<"sessions.worktree">;
 export type WorktreeCheck = Result<"worktrees.check">;
+export type CleanupPlan = Result<"worktrees.cleanupPlan"> & {
+  names?: ReadonlyMap<string, Pick<Session, "title" | "project">>;
+};
+export type CleanupResult = Result<"worktrees.cleanUp">["results"][number];
 export type Copied = NonNullable<Result<"sessions.start">["copied"]>;
 
 export type SettingsChange =
+  | { worktreeIdleDays: number }
+  | { worktreeSweep: boolean }
   | { worktreeFolder: string | null }
   | { branchPrefix: string }
   | { defaultPermissionMode: PermissionMode; defaultProjectTrust?: ProjectTrust }
@@ -282,6 +290,10 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     change: Partial<WorktreeDefaults>,
   ) => Promise<Outcome<void>>;
   worktreeDetails: (session: string) => Promise<Outcome<WorktreeDetails>>;
+  cleanupPlan: (...args: [...T, signal?: AbortSignal]) => Promise<Outcome<CleanupPlan>>;
+  cleanUp: (
+    ...args: [...T, selection: Params<"worktrees.cleanUp">]
+  ) => Promise<Outcome<Result<"worktrees.cleanUp">>>;
   checkWorktree: (session: string) => Promise<Outcome<WorktreeCheck>>;
   removeWorktree: (
     session: string,

@@ -2,6 +2,8 @@ import { act, fireEvent, renderHook, screen, waitFor } from "@testing-library/re
 import { expect, test, vi } from "vite-plus/test";
 import { draftFor } from "../composer/drafts";
 import { noMachine } from "../desktop/server";
+import { cleanupTarget } from "../sessions/current";
+import { plan, proposal } from "../test/cleanup";
 import { PageTabs } from "../pages/tabs";
 import { allSummary, directorySummary } from "../connection/status";
 import { getMemory } from "../new-session/memory";
@@ -376,4 +378,48 @@ test("All on a client without a local server shows the remote directory but neve
   expect(view()).toEqual({ kind: "session", id: key });
   expect(fake.waiting()).toContain("timeline.subscribe");
   expect(fake.waiting()).not.toContain("sessions.start");
+});
+
+test("cleanup follows one explicit machine, qualifying reports and rejecting mixed selections", async () => {
+  const { workspace, machines, a, b, local, remote } = await desktopApp();
+  expect(cleanupTarget()?.source).toBe(workspace.source.forMachine!("local"));
+  act(() => machines.set([local, { ...remote, selection: 1 }]));
+  const target = cleanupTarget()!.source;
+  expect(target).toBe(workspace.source.forMachine!(forgeId));
+  const report = target.cleanupPlan();
+  b.replyTo(
+    "worktrees.cleanupPlan",
+    result({
+      ...plan,
+      proposed: [proposal(raw)],
+      skipped: [{ session: "other", branch: "other", reason: "recent", message: "Recent" }],
+    }),
+  );
+  await waitFor(() => expect(b.waiting()).toContain("sessions.get"));
+  b.replyTo(
+    "sessions.get",
+    result({ epoch: "e", sessions: [sessionEntity("other", 1)], missing: [] }),
+  );
+  const reply = await report;
+  expect(reply).toMatchObject({
+    value: { proposed: [{ session: key }], skipped: [{ session: forgeId + "/other" }] },
+  });
+  expect(reply.ok && reply.value.names?.get(forgeId + "/other")?.project).toBe(forgeId + "/p1");
+  const selection = { plan: plan.plan, remove: [key], deleteBranches: [key] };
+  for (const field of ["remove", "deleteBranches"]) {
+    expect(await target.cleanUp({ ...selection, [field]: ["local/" + raw] })).toEqual(
+      failed(missingMachine),
+    );
+  }
+  expect(b.waiting()).not.toContain("worktrees.cleanUp");
+  act(() => machines.set([local, remote]));
+  const resultOfCleanup = target.cleanUp(selection);
+  expect(b.requests.find((r) => r.method === "worktrees.cleanUp")?.params).toEqual({
+    plan: plan.plan,
+    remove: [raw],
+    deleteBranches: [raw],
+  });
+  b.replyTo("worktrees.cleanUp", result({ results: [{ session: raw, outcome: "changed" }] }));
+  expect(await resultOfCleanup).toEqual(ok({ results: [{ session: key, outcome: "changed" }] }));
+  expect(a.waiting()).not.toContain("worktrees.cleanUp");
 });

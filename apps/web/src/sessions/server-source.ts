@@ -408,13 +408,21 @@ export function createServerSource(
         const session = hold(entity, epoch);
         if (session) changedSessions.push(session);
       } else if (entity.kind === "settings" && entity.id === settingsEntityId) {
-        const { defaultPermissionMode, defaultProjectTrust, worktreeFolder, branchPrefix } =
-          entity.data;
+        const {
+          defaultPermissionMode,
+          defaultProjectTrust,
+          worktreeFolder,
+          branchPrefix,
+          worktreeIdleDays,
+          worktreeSweep,
+        } = entity.data;
         const next = {
           defaultPermissionMode,
           defaultProjectTrust,
           ...(worktreeFolder !== undefined && { worktreeFolder }),
           ...(branchPrefix !== undefined && { branchPrefix }),
+          ...(worktreeIdleDays !== undefined && { worktreeIdleDays }),
+          ...(worktreeSweep !== undefined && { worktreeSweep }),
         };
         if (JSON.stringify(settings) !== JSON.stringify(next)) changedSettings = next;
         settings = next;
@@ -973,6 +981,27 @@ export function createServerSource(
       : { ok: false, failure: failureOf(outcome) };
   }
 
+  const cleanupPlan: SessionSource["cleanupPlan"] = async (signal) => {
+    const target = status;
+    const epoch = cursor?.epoch;
+    const plan = await call("worktrees.cleanupPlan", {}, (result) => result, 330_000);
+    if (!plan.ok) return plan;
+    const names = new Map<string, Pick<Session, "title" | "project">>();
+    const ids = new Set(
+      [...plan.value.proposed, ...plan.value.skipped].map((item) => item.session),
+    );
+    const missing = [...ids].filter((id) => !sessions.has(id));
+    while (missing.length && status === target && !signal?.aborted) {
+      const batch = missing.splice(0, maxGetSessions);
+      const reply = await ask("sessions.get", { sessions: batch });
+      if (reply.outcome !== "result" || reply.result.epoch !== epoch || cursor?.epoch !== epoch)
+        break;
+      for (const { id, data } of reply.result.sessions)
+        names.set(id, { title: data.title, project: data.project });
+    }
+    return status === target ? ok({ ...plan.value, names }) : failed(appFailures.connection_lost);
+  };
+
   async function setupCall<
     M extends "agents.setupStart" | "agents.setupInput" | "agents.setupStop" | "agents.setupRuns",
     T,
@@ -1283,6 +1312,8 @@ export function createServerSource(
       call("projects.setTrust", { project, trust }, () => undefined),
     listBases: (project) => call("worktrees.bases", { project }, (result) => result, 45_000),
     worktreeDetails: (session) => call("sessions.worktree", { session }, (result) => result),
+    cleanupPlan,
+    cleanUp: (selection) => call("worktrees.cleanUp", selection, (result) => result, 600_000),
     checkWorktree: (session) => call("worktrees.check", { session }, (result) => result, 75_000),
     removeWorktree: (session, fingerprint, deleteUnpushedBranch) =>
       call(
