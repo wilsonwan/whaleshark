@@ -85,7 +85,7 @@ export class Secrets {
     return path;
   }
 
-  #read(id: string, name: string) {
+  #read(id: string, kind: "header" | "env", name: string) {
     const opened: number[] = [];
     try {
       let folder = this.#dataDir;
@@ -97,7 +97,7 @@ export class Secrets {
         if (stat.uid !== this.#uid || (stat.mode & 0o7777) !== 0o700) return;
         folder = "/proc/self/fd/" + fd;
       }
-      const path = join(folder, "env-" + name);
+      const path = join(folder, kind + "-" + name);
       if (!privateFile(lstatSync(path), this.#uid)) return;
       const fd = openSync(path, flags);
       opened.push(fd);
@@ -121,17 +121,19 @@ export class Secrets {
     }
   }
 
-  hasShortCredential(id: string, names: readonly string[]) {
+  hasShortCredential(id: string, transport: Transport) {
+    const { kind, names } = credentials(transport);
     return names.some((name) => {
-      const value = this.#read(id, name);
+      const value = this.#read(id, kind, name);
       return value !== undefined && shortCredential(value);
     });
   }
 
-  environment(id: string, transport: Extract<Transport, { kind: "command" }>) {
+  values(id: string, transport: Transport) {
+    const { kind, names } = credentials(transport);
     const entries: [string, string][] = [];
-    for (const name of transport.secretEnv) {
-      const value = this.#read(id, name);
+    for (const name of names) {
+      const value = this.#read(id, kind, name);
       if (value === undefined) return;
       entries.push([name, value]);
     }
@@ -139,21 +141,8 @@ export class Secrets {
   }
 
   list(id: string, transport: Transport) {
-    const { kind, names } = credentials(transport);
-    if (!names.length) return marked(transport, () => false);
-    if (kind === "env") return marked(transport, (name) => this.#read(id, name) !== undefined);
-    try {
-      const folder = this.#folder(id, false);
-      return marked(transport, (name) => {
-        const stat =
-          folder && lstatSync(join(folder, kind + "-" + name), { throwIfNoEntry: false });
-        return (
-          !!stat && privateFile(stat, this.#uid) && stat.size > 0 && stat.size <= maxMcpSecretBytes
-        );
-      });
-    } catch {
-      return marked(transport, () => false);
-    }
+    const { kind } = credentials(transport);
+    return marked(transport, (name) => this.#read(id, kind, name) !== undefined);
   }
 
   set(id: string, kind: string, name: string, value: string | null) {
@@ -187,7 +176,20 @@ export class Secrets {
     if (!folder) return;
     const before = filenames(old);
     const after = filenames(next);
+    const changedOrigin =
+      old.kind === "http" &&
+      next.kind === "http" &&
+      new URL(old.url).origin !== new URL(next.url).origin;
     for (const file of before) {
+      if (
+        changedOrigin &&
+        after.has(file) &&
+        lstatSync(join(folder, file), { throwIfNoEntry: false })
+      )
+        throw new MethodError(
+          errorCode.invalidParams,
+          "Clear the MCP credentials before changing the server origin.",
+        );
       if (
         !after.has(file) &&
         lstatSync(join(folder, file), { throwIfNoEntry: false })?.isDirectory()

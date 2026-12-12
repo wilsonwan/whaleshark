@@ -2495,6 +2495,7 @@ const dictationStates = [
     using: null,
     gpu: { state: "available" },
     dictating: false,
+    cleanUp: false,
   },
   {
     models: dictationModels({ state: "downloading", received: 104857600, total: 529038336 }),
@@ -2504,6 +2505,7 @@ const dictationStates = [
     using: null,
     gpu: { state: "available" },
     dictating: false,
+    cleanUp: false,
   },
   {
     models: dictationModels(
@@ -2520,6 +2522,7 @@ const dictationStates = [
     using: "cpu",
     gpu: { state: "failed", message: "Loading on the GPU failed: out of device memory" },
     dictating: false,
+    cleanUp: false,
   },
   {
     models: dictationModels({ state: "ready" }),
@@ -2529,6 +2532,7 @@ const dictationStates = [
     using: null,
     gpu: { state: "none" },
     dictating: false,
+    cleanUp: false,
   },
   {
     models: dictationModels({ state: "ready" }, { state: "ready" }),
@@ -2538,6 +2542,7 @@ const dictationStates = [
     using: null,
     gpu: { state: "available" },
     dictating: true,
+    cleanUp: true,
   },
   {
     models: dictationModels({ state: "ready" }),
@@ -2547,6 +2552,7 @@ const dictationStates = [
     using: null,
     gpu: { state: "available" },
     dictating: false,
+    cleanUp: false,
   },
   {
     models: dictationModels({ state: "absent" }),
@@ -2556,6 +2562,7 @@ const dictationStates = [
     using: "cpu",
     gpu: { state: "none" },
     dictating: true,
+    cleanUp: true,
     cloud: {
       provider: "custom",
       cloudFallback: false,
@@ -2585,6 +2592,8 @@ const dictationConfigure = {
       cloudFallback: true,
     },
     { provider: "local", customAddress: null },
+    { cleanUp: false },
+    { cleanUp: true },
   ],
   result: [{}],
 };
@@ -2631,7 +2640,7 @@ const addHeardAs = {
 
 const dictationId = "5d2f6a3e-8c1b-4e7a-9b04-1f3c2a6d7e90";
 const dictationBegin = {
-  params: [{}],
+  params: [{}, { project: apiId, agent: "claudecode" }],
   result: [
     { dictation: dictationId, model: "cohere-2-nano", liveText: false },
     { dictation: dictationId, model: "parakeet-unified-en", liveText: true },
@@ -2651,17 +2660,35 @@ const dictationText = [
   { dictation: dictationId, piece: 0, text: "Open the settings and turn on dark mode." },
   { dictation: dictationId, piece: 1, text: "Then restart." },
 ];
+const dictationRevised = [{ dictation: dictationId, piece: 1, text: "Then Restart." }];
 const dictationPreview = [
   { dictation: dictationId, piece: 0, committed: "Open the settings", tentative: " and turn" },
   { dictation: dictationId, piece: 1, committed: "", tentative: "" },
 ];
 const dictationNotice = [{ dictation: dictationId, text: "Using the local model: Custom failed." }];
 const dictationEnded = [
-  { dictation: dictationId, reason: "finished", message: null },
-  { dictation: dictationId, reason: "cancelled", message: null },
-  { dictation: dictationId, reason: "limit", message: "Dictation stops after 10 minutes" },
   {
     dictation: dictationId,
+    reason: "finished",
+    message: null,
+    cleanUp: { revised: 1, unchanged: 1, discarded: 0, skipped: 0, failure: null },
+  },
+  { dictation: dictationId, reason: "cancelled", message: null, cleanUp: null },
+  {
+    dictation: dictationId,
+    reason: "limit",
+    message: "Dictation stops after 10 minutes",
+    cleanUp: null,
+  },
+  {
+    dictation: dictationId,
+    cleanUp: {
+      revised: 0,
+      unchanged: 0,
+      discarded: 0,
+      skipped: 2,
+      failure: "No clean-up agent is available",
+    },
     reason: "too_slow",
     message:
       "The model Cohere Transcribe 2 is too slow for this machine. Choose a smaller model, such as Cohere Transcribe 2 Nano",
@@ -2670,6 +2697,7 @@ const dictationEnded = [
     dictation: dictationId,
     reason: "failed",
     message: "The speech engine ended with signal SIGSEGV",
+    cleanUp: null,
   },
 ];
 
@@ -3650,6 +3678,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...wordListChanged.map((data) => ({ type: "event", name: "dictation.wordListChanged", data })),
     ...dictationStates.map((data) => ({ type: "event", name: "dictation.changed", data })),
     ...cloneStates.map((data) => ({ type: "event", name: "clones.changed", data })),
+    ...dictationRevised.map((data) => ({ type: "event", name: "dictation.revised", data })),
     ...dictationText.map((data) => ({ type: "event", name: "dictation.text", data })),
     ...dictationPreview.map((data) => ({ type: "event", name: "dictation.preview", data })),
     ...dictationNotice.map((data) => ({ type: "event", name: "dictation.notice", data })),
@@ -4470,6 +4499,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "dictation.changed": dictationStates,
   "clones.changed": cloneStates,
   "dictation.text": dictationText,
+  "dictation.revised": dictationRevised,
   "dictation.preview": dictationPreview,
   "dictation.notice": dictationNotice,
   "dictation.ended": dictationEnded,
