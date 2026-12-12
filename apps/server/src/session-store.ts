@@ -6,6 +6,7 @@ import {
   type LinkedPullRequest,
   maxArchivedPageSessions,
   maxItemBytes,
+  timelineItemSchema,
   maxCatchUpBytes,
   maxCatchUpItems,
   maxPageBytes,
@@ -43,6 +44,7 @@ export interface SessionRecord {
   /** The session's sequence number: the last `seq` or `rev` it gave. It only grows. */
   seq: number;
   reference: string | undefined;
+  pendingHandover?: number;
   mode: PermissionMode;
   /** Grows by one at every change of the session's queue. */
   queueVersion: number;
@@ -181,11 +183,11 @@ const sessionColumns =
 
 const sessionAndWorktreeColumns = `${sessionColumns
   .split(", ")
-  .concat("started_by", "parent_id", "archive_group")
+  .concat("started_by", "parent_id", "archive_group", "pending_handover")
   .map((column) => `s.${column}`)
   .join(", ")}, CASE WHEN s.state = 'error' THEN
     (SELECT json_extract(body, '$.limit') FROM timeline_items WHERE session_id = s.id
-      AND json_extract(body, '$.kind') = 'turn-end' ORDER BY seq DESC LIMIT 1)
+      AND json_extract(body, '$.kind') IN ('turn-end','agent-switch') ORDER BY seq DESC LIMIT 1)
     END AS last_limit, pr.summary AS pull_request, s.worktree_id, w.branch AS worktree_branch, w.state AS worktree_state, w.folder AS worktree_folder, w.session_folder AS worktree_session_folder, w.repository AS worktree_repository`;
 
 const sessionsAndWorktrees =
@@ -217,6 +219,7 @@ function sessionRecord(row: Record<string, unknown>): SessionRecord {
     created: Number(row.created),
     lastActivity: Number(row.last_activity),
     seq: Number(row.seq),
+    pendingHandover: nullableNumber(row.pending_handover) ?? undefined,
     reference: typeof row.agent_reference === "string" ? row.agent_reference : undefined,
     mode: storedMode(row.mode),
     queueVersion: Number(row.queue_version),
@@ -296,6 +299,15 @@ function queuedEntry(row: Record<string, unknown>): QueuedEntry {
     };
   }
   return entry;
+}
+
+const boundedItem = `seq, length(CAST(body AS BLOB)) AS bytes,
+  CASE WHEN length(CAST(body AS BLOB)) <= ${maxItemBytes} THEN body END AS body`;
+
+function readItem(row: Record<string, unknown> | undefined) {
+  if (typeof row?.body !== "string") return;
+  const item = timelineItemSchema.safeParse(JSON.parse(row.body));
+  if (item.success && item.data.seq === row.seq) return item.data;
 }
 
 /** The SQL of sessions and their timelines. It holds no state of its own. */
@@ -828,12 +840,67 @@ export class SessionStore {
     };
   }
 
-  firstRequest(session: string): string {
-    const row = this.db
-      .prepare(`SELECT body FROM timeline_items
-      WHERE session_id = ? AND length(CAST(body AS BLOB)) <= ? AND json_extract(body, '$.kind') = 'user'
+  switchAgent(session: string, agent: string, mode: PermissionMode, seq: number) {
+    this.db
+      .prepare(`UPDATE sessions SET agent = ?, mode = ?, pending_handover = ?, seq = ?,
+      agent_reference = NULL, model = NULL, thinking_level = NULL, context_used = NULL,
+      context_limit = NULL, usage_so_far = NULL, continue_at = NULL, continue_count = 0
+      WHERE id = ?`)
+      .run(agent, mode, seq, seq, session);
+  }
+
+  consumeHandover(session: string, seq: number) {
+    this.db
+      .prepare("UPDATE sessions SET pending_handover = NULL WHERE id = ? AND pending_handover = ?")
+      .run(session, seq);
+  }
+
+  handover(session: string, seq: number, agent: string) {
+    const item = readItem(
+      this.db
+        .prepare(`SELECT ${boundedItem} FROM timeline_items WHERE session_id = ? AND seq = ?`)
+        .get(session, seq),
+    );
+    if (item?.kind === "agent-switch" && item.to.id === agent && item.rev === seq)
+      return item.handover;
+  }
+
+  #firstUser(session: string) {
+    return this.db
+      .prepare(`SELECT ${boundedItem} FROM timeline_items
+      WHERE session_id = ? AND json_extract(body, '$.kind') = 'user'
       ORDER BY seq LIMIT 1`)
-      .get(session, maxItemBytes);
+      .get(session);
+  }
+
+  firstMessage(session: string) {
+    const item = readItem(this.#firstUser(session));
+    if (item?.kind === "user") return item;
+  }
+
+  *recentItems(session: string) {
+    const rows = this.db
+      .prepare(`SELECT ${boundedItem} FROM timeline_items
+      WHERE session_id = ? ORDER BY seq DESC LIMIT 10000`)
+      .iterate(session);
+    let bytes = 0;
+    for (const row of rows) {
+      bytes += Number(row.bytes);
+      if (bytes > maxPageBytes) break;
+      yield { seq: Number(row.seq), item: readItem(row) };
+    }
+  }
+
+  countBefore(session: string, before: number, reserved: number | undefined) {
+    const row = this.db
+      .prepare(`SELECT count(*) AS n, min(seq) AS first FROM timeline_items
+      WHERE session_id = ? AND seq < ? AND seq IS NOT ?`)
+      .get(session, before, reserved ?? null);
+    return { count: Number(row?.n), first: nullableNumber(row?.first) };
+  }
+
+  firstRequest(session: string): string {
+    const row = this.#firstUser(session);
     if (typeof row?.body !== "string") return "";
     const item: unknown = JSON.parse(row.body);
     return item && typeof item === "object" && "text" in item && typeof item.text === "string"
