@@ -228,6 +228,8 @@ describe("settings", () => {
       defaultProjectTrust: "ask",
       worktreeFolder: null,
       branchPrefix: "ws/",
+      continueAfterLimit: false,
+      snoozeUntilLimit: false,
     });
     const fromOne = one.events.length;
     const fromTwo = two.events.length;
@@ -251,6 +253,8 @@ describe("settings", () => {
             defaultProjectTrust: "ask",
             worktreeFolder: null,
             branchPrefix: "ws/",
+            continueAfterLimit: false,
+            snoozeUntilLimit: false,
           },
         }),
       ]);
@@ -265,6 +269,8 @@ describe("settings", () => {
       defaultProjectTrust: "ask",
       worktreeFolder: null,
       branchPrefix: "ws/",
+      continueAfterLimit: false,
+      snoozeUntilLimit: false,
     });
   });
 
@@ -340,6 +346,8 @@ describe("migration 6", () => {
       defaultProjectTrust: "ask",
       worktreeFolder: null,
       branchPrefix: "ws/",
+      continueAfterLimit: false,
+      snoozeUntilLimit: false,
     });
     const migrated = new DatabaseSync(dbPath, { readOnly: true });
     expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(

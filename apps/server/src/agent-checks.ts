@@ -36,6 +36,7 @@ interface Held {
  */
 export class AgentChecks {
   #options: AgentChecksOptions;
+  #running = new Set<AbortController>();
   #held = new Map<string, Held>();
 
   constructor(options: AgentChecksOptions) {
@@ -91,6 +92,10 @@ export class AgentChecks {
     );
   }
 
+  close() {
+    for (const controller of this.#running) controller.abort();
+  }
+
   #fresh(settled: number): boolean {
     return this.#options.clock.now() - settled < this.#options.cacheMs;
   }
@@ -98,16 +103,24 @@ export class AgentChecks {
   async #run(adapter: AgentAdapter): Promise<AgentCheck> {
     const { clock, environment, log } = this.#options;
     const controller = new AbortController();
+    this.#running.add(controller);
     let timer: unknown;
     const timedOut = new Promise<AgentCheck>((resolve) => {
+      controller.signal.addEventListener(
+        "abort",
+        () => resolve({ state: "unknown", version: null, message: checkTimedOutMessage }),
+        { once: true },
+      );
       timer = clock.setTimeout(() => {
         controller.abort();
         log(`The check of the agent ${adapter.id} did not finish within ${checkMs / 1000} seconds`);
-        resolve({ state: "unknown", version: null, message: checkTimedOutMessage });
       }, checkMs);
     });
-    const checked = (async () =>
-      adapter.check({ env: await environment(), signal: controller.signal }))();
+    const checked = (async () => {
+      const env = await environment();
+      controller.signal.throwIfAborted();
+      return adapter.check({ env, signal: controller.signal });
+    })();
     try {
       const check = await Promise.race([checked, timedOut]);
       if (check.state === "unknown" && !controller.signal.aborted) {
@@ -120,6 +133,7 @@ export class AgentChecks {
       );
       return { state: "unknown", version: null, message: checkFailedMessage };
     } finally {
+      this.#running.delete(controller);
       clock.clearTimeout(timer);
     }
   }

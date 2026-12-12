@@ -1,3 +1,4 @@
+import { ClaudeLimits, readClaudeLimits } from "./claude-code-limits.ts";
 import { ownMcpServers } from "./mcp/claude-code.ts";
 import { randomUUID, type UUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -174,12 +175,20 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
       models: true,
       compact: true,
       contextUsage: true,
+      limits: true,
+      limitStop: true,
+      spendReset: false,
       get steer() {
         return cancelsQueued;
       },
       images: true,
       files: true,
       commands: true,
+    },
+    async readLimits({ env, signal }) {
+      const program = options.locate(env);
+      if (!program) throw new Error(notInstalledText);
+      return readClaudeLimits({ program, env, signal, processes: noRecorder });
     },
     async title(request) {
       const program = options.locate(request.env);
@@ -286,6 +295,7 @@ class ClaudeCodeSession implements AdapterSession {
   #learnCancels: (advertised: boolean) => void;
   #input = new UserMessages();
   #writes: Promise<void> = Promise.resolve();
+  #limits: ClaudeLimits;
   #mapping: ClaudeCodeMapping;
   #query: Query;
   #context: ContextReader;
@@ -332,7 +342,15 @@ class ClaudeCodeSession implements AdapterSession {
         open.drop("a line from Claude Code over 8 MiB");
       },
     );
+    this.#limits = new ClaudeLimits(
+      clock,
+      (limits) => this.#report({ type: "limits", limits }),
+      open.latestLimits,
+    );
     this.#mapping = new ClaudeCodeMapping({
+      limitMessage: (message) => {
+        if (this.#turnRunning) this.#limits.message(message);
+      },
       usageSoFar: open.usageSoFar,
       report: (event) => this.#reportOrHoldTurnEnd(event),
       drop: (reason) => this.#drop(reason),
@@ -710,6 +728,7 @@ class ClaudeCodeSession implements AdapterSession {
 
   async #close(): Promise<void> {
     this.#closed = true;
+    this.#limits.close();
     this.#endPending();
     this.#input.end();
     this.#query.close();
@@ -790,6 +809,7 @@ class ClaudeCodeSession implements AdapterSession {
     } catch (error) {
       this.#queryFailed(error);
     }
+    this.#limits.close();
     this.#loopEnded = true;
     await this.#agent?.close();
     this.#reportExited();
@@ -823,11 +843,16 @@ class ClaudeCodeSession implements AdapterSession {
 
   #report(event: AdapterEvent): void {
     if (this.#closed || this.#abandoned || this.#gone) return;
-    if (event.type === "turn-ended") this.#clearTurn();
+    if (event.type === "turn-ended") {
+      const limit = this.#limits.stop();
+      if (event.outcome === "failed" && limit) event = { ...event, limit };
+      this.#clearTurn();
+    }
     this.#output.report(event);
   }
 
   #clearTurn(): void {
+    this.#limits.clearTurn();
     this.#turnRunning = false;
     this.#interruptAsked = false;
     this.#turnEndHeldForSteer = undefined;

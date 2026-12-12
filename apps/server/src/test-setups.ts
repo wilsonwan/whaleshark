@@ -77,6 +77,9 @@ export type StandInFlag =
   | "hang"
   | "no-cancel"
   | "keeps-queued"
+  | "no-limits"
+  | "hold-usage"
+  | "ignore-usage-term"
   | "no-context"
   | "silent-context"
   | "no-commands"
@@ -256,6 +259,8 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "files.search": noProjects,
     "pages.read": noSessions,
     "pages.list": noSessions,
+    "usage.limits": noSessions,
+    "usage.spendReset": noSessions,
     "usage.report": noSessions,
     "attachments.upload": noAttachments,
     "files.find": noProjects,
@@ -819,6 +824,12 @@ export const testSetups: Record<string, ServerSetup> = {
       }),
     hostName: systemHostName,
   },
+  ...Object.fromEntries(
+    (["limits", "limits-fail", "limits-slow", "spend-reset"] as const).map((limits) => [
+      limits,
+      withFake(() => fakeAdapterWith({ limits })),
+    ]),
+  ),
   "refusing-model": withFake(() => fakeAdapterWith({ models: [...fakeModels, refusedModel] })),
   "held-listing": withFake((dataDir) =>
     fakeAdapterWith({ listing: () => untilReleased(modelsReleaseFile(dataDir)) }),
@@ -856,6 +867,10 @@ export const testSetups: Record<string, ServerSetup> = {
   "opencode-foreground": onlyOpenCode("foreground"),
   "opencode-starting": onlyOpenCode("starting"),
   "opencode-taken": onlyOpenCode("taken"),
+  "claude-code-hold-usage": onlyClaudeCode(() => () => standIn(standInVersion, "hold-usage")),
+  "claude-code-ignore-usage-term": onlyClaudeCode(
+    () => () => standIn(standInVersion, "ignore-usage-term"),
+  ),
   "claude-code-missing": onlyClaudeCode(() => () => undefined),
   "claude-code-old": onlyClaudeCode(() => () => standIn(oldStandInVersion)),
   "claude-code-unreadable": onlyClaudeCode(() => () => standIn("unreadable")),
