@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import { fakeSpawn, temporaryFolder } from "../ssh/test-support";
+import { fakeSpawn, temporaryFolder, trackedSpawn, until } from "../ssh/test-support";
 import { readPairing } from "./read";
 
 const tail = "100.101.102.103";
@@ -77,7 +77,7 @@ test("no user, address or executable gives its own outcome", async () => {
   expect(await read()).toEqual({ kind: "invalid-user" });
   interfaces(tail);
   expect(await read()).toEqual({ kind: "no-address" });
-  env.PATH = ":.::relative";
+  env.PATH = `:.::${relative(process.cwd(), root)}`;
   expect(await read()).toEqual({ kind: "missing" });
   expect(fs.existsSync(join(root, "calls"))).toBe(false);
 });
@@ -161,3 +161,37 @@ test.each([true, false])(
     for (const { child } of spawned) expect(child.signals).toEqual(["SIGKILL"]);
   },
 );
+
+test("discard a line cut through a key at 64 KiB and keep earlier complete answers", async () => {
+  interfaces(lan, "10.0.0.2");
+  const { spawn, spawned } = fakeSpawn();
+  const result = readPairing(22, controller.signal, env, spawn);
+  for (const { child, args } of spawned) {
+    const line = args[6] + " " + key;
+    child.err(line + "\n");
+    const beginning = args[6] === lan ? "" : line + "\n";
+    child.out(
+      beginning + "#".repeat(65535 - beginning.length - line.length) + "\n" + line + "AAAA\n",
+    );
+    child.end(0);
+  }
+  expect(await result).toMatchObject({ kind: "code", addresses: [{ address: "10.0.0.2" }] });
+});
+
+test("a hanging executable is killed on the timeout", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  script("ssh-keyscan", `exec "${process.execPath}" -e 'setInterval(()=>{},1000)'`);
+  const tracked = trackedSpawn();
+  try {
+    const result = readPairing(22, controller.signal, env, tracked.spawn);
+    await until(() => fs.existsSync(join(root, "calls")), "keyscan to start");
+    const child = tracked.last();
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(child.killed).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await result).toMatchObject({ kind: "no-answer" });
+    await until(() => child.signalCode === "SIGKILL", "keyscan to exit");
+  } finally {
+    tracked.killAll();
+  }
+});

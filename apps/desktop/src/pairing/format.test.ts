@@ -143,3 +143,18 @@ test("trim from the end for two 4096-bit RSA keys, skip a key too large even alo
     pairingCode(computer, [{ ...huge, output: huge.output + "\n" + scans[0]!.output }]),
   ).toMatchObject({ omitted: [], addresses: [{ type: rsa }] });
 });
+
+test("one address fits at 997 bytes and is omitted at 998", () => {
+  const address = pin.address;
+  const encoded = key(rsa, 690);
+  const scans = [{ address, tailnet: true, output: `${address} ${rsa} ${encoded}` }];
+  const name = "a".repeat(
+    997 - pairingText(computer, [{ ...pin, type: rsa, encoded }])!.length + computer.name.length,
+  );
+  const limit = pairingCode({ ...computer, name }, scans);
+  expect(limit.kind === "code" && limit.text.length).toBe(997);
+  expect(pairingCode({ ...computer, name: name + "x" }, scans)).toEqual({
+    kind: "no-answer",
+    omitted: [address],
+  });
+});

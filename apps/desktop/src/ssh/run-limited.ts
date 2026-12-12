@@ -14,7 +14,8 @@ export interface LimitedRunOptions {
   env: NodeJS.ProcessEnv;
   spawn?: Spawn;
   signal?: AbortSignal;
-  stdoutOnly?: boolean;
+  /** Ignore stderr. On overflow, require the whole output or keep only complete lines. */
+  stdout?: "complete" | "lines";
 }
 
 export function runLimited(
@@ -28,7 +29,7 @@ export function runLimited(
     try {
       child = (options.spawn ?? nodeSpawn)(command, [...args], {
         detached: true,
-        stdio: ["ignore", "pipe", options.stdoutOnly ? "ignore" : "pipe"],
+        stdio: ["ignore", "pipe", options.stdout ? "ignore" : "pipe"],
         env: options.env,
       });
     } catch {
@@ -55,9 +56,14 @@ export function runLimited(
       const room = options.maxBytes - bytes;
       if (room > 0) chunks.push(chunk.length > room ? chunk.subarray(0, room) : chunk);
       bytes += chunk.length;
-      if (bytes > options.maxBytes || (!options.stdoutOnly && bytes === options.maxBytes)) {
+      if (options.stdout === "complete") {
+        if (bytes > options.maxBytes) abort();
+      } else if (bytes >= options.maxBytes) {
+        const text = Buffer.concat(chunks).toString("utf8");
+        const output =
+          options.stdout === "lines" ? text.slice(0, text.lastIndexOf("\n") + 1) : text;
+        finish({ kind: "done", output, exitCode: null });
         stop();
-        finish({ kind: "done", output: Buffer.concat(chunks).toString("utf8"), exitCode: null });
       }
     };
     const abort = () => {
@@ -67,7 +73,7 @@ export function runLimited(
     const timer = setTimeout(abort, options.timeoutMs);
     options.signal?.addEventListener("abort", abort);
     child.stdout?.on("data", take);
-    if (!options.stdoutOnly) child.stderr?.on("data", take);
+    if (!options.stdout) child.stderr?.on("data", take);
     child.once("error", (error: NodeJS.ErrnoException) => {
       finish(error.code === "ENOENT" ? { kind: "missing" } : { kind: "failed" });
     });

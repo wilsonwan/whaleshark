@@ -30,11 +30,12 @@ export async function readPairing(
   const name = computerName(os.hostname());
   const scan = program(env.PATH, "ssh-keyscan");
   if (!scan) return { kind: "missing" } as const;
-  const options = { env, spawn, signal, stdoutOnly: true };
+  const options = { env, spawn, signal };
   const tailscale = program(env.PATH, "tailscale");
   const status = tailscale
     ? await runLimited(tailscale, ["status", "--json", "--peers=false"], {
         ...options,
+        stdout: "complete",
         timeoutMs: tailscaleTimeoutMs,
         maxBytes: tailscaleMaxBytes,
       })
@@ -53,6 +54,7 @@ export async function readPairing(
         ["-T", "5", "-p", String(port), "-t", "ed25519,ecdsa,rsa", candidate.address],
         {
           ...options,
+          stdout: "lines",
           timeoutMs: 10_000,
           maxBytes: 64 * 1024,
         },
