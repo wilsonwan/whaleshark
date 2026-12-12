@@ -21,4 +21,24 @@ object ProtocolLimits {
     const val MAX_AGENT_ID_LENGTH = 64
     const val MAX_REQUEST_KIND_LENGTH = 64
     const val MAX_REQUEST_ID_LENGTH = 64
+    const val MAX_ITEM_ID_LENGTH = 100
+    const val MAX_HOLD_REASON_LENGTH = 80
+    const val MAX_REQUEST_TITLE_LENGTH = 200
+    const val MAX_REQUEST_REASON_LENGTH = 4000
+    const val MIN_CHOICES = 2
+    const val MAX_CHOICES = 8
+    const val MAX_CHOICE_ID_LENGTH = 64
+    const val MAX_CHOICE_LABEL_LENGTH = 100
+    const val MAX_TOOL_NAME_LENGTH = 200
+    const val MAX_QUESTIONS = 8
+    const val MAX_QUESTION_TEXT_LENGTH = 4000
+    const val MAX_QUESTION_HEADER_LENGTH = 100
+    const val MAX_OPTIONS = 16
+    const val MAX_OPTION_LABEL_LENGTH = 200
+    const val MAX_OPTION_DESCRIPTION_LENGTH = 4000
+    const val MAX_WRITTEN_LENGTH = 10_000
+    const val MAX_AGENTS = 64
+    const val MAX_AGENT_TEXT_LENGTH = 1024
+    const val MAX_OFFERED_MODES = 64
+    const val MAX_MESSAGE_LENGTH = 100_000
 }

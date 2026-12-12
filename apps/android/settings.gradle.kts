@@ -20,3 +20,5 @@ include(":app")
 include(":connection")
 
 include(":protocol")
+
+include(":sessions")

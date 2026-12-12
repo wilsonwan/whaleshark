@@ -1,0 +1,116 @@
+package io.github.wilsonwan.whaleshark
+
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.core.net.toUri
+import io.github.wilsonwan.whaleshark.connection.findTailscaleLink
+
+@Composable
+internal fun PromptDialogs(queue: PromptQueue) {
+    val pending by queue.pending.collectAsState()
+    val prompt = pending.firstOrNull() ?: return
+    key(prompt) {
+        when (prompt) {
+            is Prompt.Trust -> {
+                val question = prompt.question
+                val cancel: () -> Unit = { prompt.reply.complete(false) }
+                AlertDialog(
+                    onDismissRequest = cancel,
+                    title = { Text(question.connectionName) },
+                    text = {
+                        Text(
+                            "This is the first connection to ${question.address.host}. Check that this fingerprint matches the machine's before you trust it.\n\n${question.keyType.oneLine()}\n${question.fingerprint}",
+                            Modifier.verticalScroll(rememberScrollState()),
+                        )
+                    },
+                    confirmButton = {
+                        Action("Trust and connect", "trust") { prompt.reply.complete(true) }
+                    },
+                    dismissButton = { Action("Cancel", "cancel", onClick = cancel) },
+                )
+            }
+            is Prompt.Notice -> {
+                val notice = prompt.notice
+                AlertDialog(
+                    onDismissRequest = { queue.dismiss(prompt) },
+                    title = { Text(notice.connectionName) },
+                    text = { Message(notice.text, notice.link) },
+                    confirmButton = { Action("Close", "close") { queue.dismiss(prompt) } },
+                )
+            }
+            is Prompt.Answer -> {
+                val question = prompt.question
+                val answer = remember { TextFieldState() }
+                DisposableEffect(answer) { onDispose { answer.clearText() } }
+                var refused by remember { mutableStateOf(false) }
+                fun finish(value: String?) {
+                    answer.clearText()
+                    prompt.reply.complete(value)
+                }
+                AlertDialog(
+                    onDismissRequest = { finish(null) },
+                    title = { Text(question.connectionName) },
+                    text = {
+                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                            Text(question.text)
+                            Link(question.link)
+                            OutlinedSecureTextField(
+                                state = answer,
+                                inputTransformation = {
+                                    refused =
+                                        length > 4096 || !asCharSequence().toString().fits(4096)
+                                    if (refused) revertAllChanges()
+                                },
+                                modifier = Modifier.fillMaxWidth().testTag("answer"),
+                                label = { Text("Answer") },
+                                textObfuscationMode =
+                                    if (question.echo) TextObfuscationMode.Visible
+                                    else TextObfuscationMode.Hidden,
+                                isError = refused,
+                            )
+                            if (refused) Text("Use at most 4 KiB for your answer.")
+                        }
+                    },
+                    confirmButton = {
+                        Action("Continue", "continue", !refused) { finish(answer.text.toString()) }
+                    },
+                    dismissButton = { Action("Cancel", "cancel") { finish(null) } },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Message(text: String, link: String?) {
+    Column(Modifier.verticalScroll(rememberScrollState())) {
+        Text(text)
+        Link(link)
+    }
+}
+
+@Composable
+private fun Link(link: String?) {
+    if (link == null || findTailscaleLink(link) != link) return
+    val context = LocalContext.current
+    var unavailable by remember { mutableStateOf(false) }
+    Action("Open in browser", "browser") {
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, link.toUri()))
+        } catch (_: ActivityNotFoundException) {
+            unavailable = true
+        }
+    }
+    if (unavailable) Text("No browser is available.")
+}

@@ -52,6 +52,7 @@ import {
   type InitDetails,
 } from "./claude-code-mapping.ts";
 import { listClaudeCodeModels } from "./claude-code-models.ts";
+import { ClaudeCodeOutput } from "./claude-code-output.ts";
 import {
   claudeCodeModes,
   describeCall,
@@ -66,9 +67,9 @@ import {
 } from "./claude-code-permissions.ts";
 import { maxLine, SdkProcess } from "./claude-code-process.ts";
 import { HandedSteers, type HandedSteer } from "./claude-code-steers.ts";
+import { initializationLine, preAllowed, toolFailure, toolOptions } from "./claude-code-tools.ts";
 import { cutString } from "./item-size.ts";
 import { quote } from "./log.ts";
-import { StreamBatch } from "./stream-batch.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 
 export interface ClaudeCodeProgram {
@@ -159,6 +160,7 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
     id: claudeCodeId,
     name: claudeCodeName,
     ownMcpServers,
+    tools: "http",
     projectMcpFiles: () => [".mcp.json"],
     capabilities: {
       models: true,
@@ -260,7 +262,9 @@ interface PendingPrompt {
 }
 
 class ClaudeCodeSession implements AdapterSession {
-  #open: AdapterOpenOptions;
+  #open: Omit<AdapterOpenOptions, "tools">;
+  #output: ClaudeCodeOutput;
+  #preAllowed: readonly string[] | undefined;
   #mode: PermissionMode;
   #model: string | null;
   #pending = new Map<string, PendingPrompt>();
@@ -273,7 +277,6 @@ class ClaudeCodeSession implements AdapterSession {
   #query: Query;
   #context: ContextReader;
   #lines: LineSplitter;
-  #batch: StreamBatch;
   #agent: AgentProcess | undefined;
   #process: SdkProcess | undefined;
   #exit: ProcessExit | undefined;
@@ -295,22 +298,24 @@ class ClaudeCodeSession implements AdapterSession {
   #terminalCommandNames: Set<string> | undefined;
 
   constructor(
-    open: AdapterOpenOptions,
+    { tools, ...open }: AdapterOpenOptions,
     program: ClaudeCodeProgram,
     clock: SessionClock,
     learnCancels: (advertised: boolean) => void,
   ) {
     this.#open = open;
+    const token = tools?.token;
+    this.#preAllowed = tools?.preAllowed;
+    this.#output = new ClaudeCodeOutput(open, token);
     this.#mode = open.mode;
     this.#model = open.model;
     this.#clock = clock;
     this.#learnCancels = learnCancels;
-    this.#batch = new StreamBatch((text) => open.rawLog(text));
     this.#lines = new LineSplitter(
       maxLine,
-      (line) => this.#line(line),
+      (line) => this.#line(this.#output.scrub(line)),
       () => {
-        this.#writeRaw("(a line over 8 MiB was left out)");
+        this.#output.raw("(a line over 8 MiB was left out)");
         open.drop("a line from Claude Code over 8 MiB");
       },
     );
@@ -336,6 +341,7 @@ class ClaudeCodeSession implements AdapterSession {
       env: environment,
       includePartialMessages: true,
       ...permissionOptions(open.mode, open.trusted),
+      ...(tools && token !== undefined && toolOptions(tools.url, token)),
       canUseTool: (toolName, input, callOptions) => this.#ask(toolName, input, callOptions),
       disallowedTools: ["EnterPlanMode", "ExitPlanMode"],
       extraArgs: { "thinking-display": "summarized" },
@@ -352,7 +358,7 @@ class ClaudeCodeSession implements AdapterSession {
       read: () => this.#query.getContextUsage({ detail: "summary" }),
       alive: () => this.#alive(),
       report: (used, limit) => this.#report({ type: "context", used, limit }),
-      log: (line) => open.log(`${line}, in session ${open.sessionId}`),
+      log: (line) => open.log(`${this.#output.scrub(line)}, in session ${open.sessionId}`),
       clock,
     });
     this.#finished = this.#run();
@@ -545,13 +551,18 @@ class ClaudeCodeSession implements AdapterSession {
   }
 
   #log(what: string, error: unknown): void {
-    this.#open.log(`${what} in session ${this.#open.sessionId}: ${quote(describe(error), 200)}`);
+    this.#open.log(
+      `${what} in session ${this.#open.sessionId}: ${quote(this.#output.scrub(describe(error)), 200)}`,
+    );
   }
 
   #ask(...[toolName, input, options]: Parameters<CanUseTool>): Promise<PermissionResult> {
     const key = options.toolUseID;
     if (!this.#alive() || this.#pending.has(key) || options.signal.aborted) {
       return Promise.reject(abortError());
+    }
+    if (preAllowed(this.#preAllowed, toolName, options.mcpServer)) {
+      return Promise.resolve({ behavior: "allow", updatedInput: input });
     }
     let described: ReturnType<typeof describeCall>;
     try {
@@ -689,10 +700,9 @@ class ClaudeCodeSession implements AdapterSession {
     this.#endPending();
     this.#input.end();
     this.#query.close();
-    this.#batch.flush();
     await this.#agent?.close();
     await this.#finished;
-    this.#batch.flush();
+    this.#output.flush();
   }
 
   #spawn(
@@ -708,7 +718,7 @@ class ClaudeCodeSession implements AdapterSession {
       folder: open.folder,
       sessionId: open.sessionId,
       log: open.log,
-      rawLog: (text) => this.#writeRaw(text),
+      rawLog: (text) => this.#output.raw(this.#output.scrub(text)),
       processes: open.processes,
       onStderr: (line) => this.#stderrLine(line),
       onOutput: (text) => this.#lines.push(text),
@@ -729,7 +739,7 @@ class ClaudeCodeSession implements AdapterSession {
 
   #processEnded(exit: ProcessExit): void {
     this.#lines.end();
-    this.#batch.flush();
+    this.#output.flush();
     this.#exit = exit;
     this.#endPending();
     this.#process?.end(exit);
@@ -744,8 +754,23 @@ class ClaudeCodeSession implements AdapterSession {
 
   async #run(): Promise<void> {
     try {
+      let checkTools = this.#preAllowed !== undefined;
       for await (const message of this.#query) {
         if (this.#abandoned || this.#turnEndAtExit !== undefined) break;
+        if (checkTools && message.type === "system" && message.subtype === "init") {
+          const init = await this.#query.initializationResult();
+          const reason = toolFailure(init.mcp_servers_applied, message.mcp_servers);
+          if (reason) {
+            checkTools = false;
+            const text = `Claude Code did not take Whaleshark's tools in this session (${reason}).`;
+            this.#open.log(`Session ${this.#open.sessionId}: ${text}`);
+            this.#report({
+              type: "item-added",
+              key: "whaleshark-tools",
+              content: { kind: "notice", text },
+            });
+          }
+        }
         this.#reportReference(message);
         this.#mapping.message(message);
       }
@@ -768,7 +793,7 @@ class ClaudeCodeSession implements AdapterSession {
 
   #queryFailed(error: unknown): void {
     if (this.#exit !== undefined || this.#closed) return;
-    const message = cutString(describe(error), maxErrorLength);
+    const message = cutString(this.#output.scrub(describe(error)), maxErrorLength);
     this.#open.log(
       `Claude Code in session ${this.#open.sessionId} ended its stream: ${quote(message, 200)}`,
     );
@@ -780,13 +805,13 @@ class ClaudeCodeSession implements AdapterSession {
     this.#exitReported = true;
     if (this.#turnRunning && this.#turnEndAtExit) this.#report(this.#turnEndAtExit);
     const exit = this.#exit ?? { code: null, signal: null };
-    this.#open.report({ type: "exited", ...exit });
+    this.#output.report({ type: "exited", ...exit });
   }
 
   #report(event: AdapterEvent): void {
     if (this.#closed || this.#abandoned || this.#gone) return;
     if (event.type === "turn-ended") this.#clearTurn();
-    this.#open.report(event);
+    this.#output.report(event);
   }
 
   #clearTurn(): void {
@@ -798,12 +823,7 @@ class ClaudeCodeSession implements AdapterSession {
   }
 
   #drop(reason: string): void {
-    if (!this.#closed && !this.#abandoned) this.#open.drop(reason);
-  }
-
-  #writeRaw(text: string): void {
-    this.#batch.flush();
-    this.#open.rawLog(text);
+    if (!this.#closed && !this.#abandoned) this.#open.drop(this.#output.scrub(reason));
   }
 
   #line(line: string): void {
@@ -812,25 +832,17 @@ class ClaudeCodeSession implements AdapterSession {
     try {
       parsed = JSON.parse(line);
     } catch {
-      this.#writeRaw(line);
+      this.#output.raw(line);
       this.#drop("a line from Claude Code that is not JSON");
       return;
     }
-    if (!isStreamEvent(parsed) || !this.#batch.add(line)) this.#writeRaw(line);
-    this.#process?.writeLine(line);
+    this.#output.raw(line, parsed);
+    this.#process?.writeLine(this.#preAllowed ? initializationLine(parsed, line) : line);
   }
 }
 
 function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   return a.size === b.size && [...a].every((name) => b.has(name));
-}
-
-function isStreamEvent(value: unknown): boolean {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    (value as { type?: unknown }).type === "stream_event"
-  );
 }
 
 function describe(error: unknown): string {

@@ -50,13 +50,18 @@ sealed interface CallFailure {
 class CallException(val failure: CallFailure) : Exception(failure.toString())
 
 sealed interface KnownEvent {
+    data class TimelineChanged(val change: TimelineChange) : KnownEvent
+
     data class DirectoryChanged(val change: DirectoryChange) : KnownEvent
 }
 
 internal typealias OutsideLock = () -> Unit
 
 private val eventReaders: Map<String, (Fields) -> KnownEvent> =
-    mapOf("directory.changed" to { data -> KnownEvent.DirectoryChanged(readDirectoryChange(data)) })
+    mapOf(
+        "timeline.changed" to { data -> KnownEvent.TimelineChanged(readTimelineChange(data.json)) },
+        "directory.changed" to { data -> KnownEvent.DirectoryChanged(readDirectoryChange(data)) },
+    )
 
 /**
  * Writes through [write] and is fed the bytes that arrive through [receive]. It holds no timer: a
@@ -71,7 +76,10 @@ class ClientConnection(private val write: (ByteArray) -> Unit, appVersion: Strin
     private val hello =
         Hello(PROTOCOL_MAJOR.toLong(), emptyList(), AppInfo(ANDROID_APP_NAME, appVersion))
     private var decoder: FrameDecoder? = FrameDecoder()
-    private val waiting = HashMap<Long, CancellableContinuation<JsonObject>>()
+
+    private class Pending(val method: String, val continuation: CancellableContinuation<JsonObject>)
+
+    private val waiting = HashMap<Long, Pending>()
     private val listeners = mutableListOf<(KnownEvent) -> Unit>()
     private val eventMessageListeners = mutableListOf<(Event) -> Unit>()
     private val mutableState = MutableStateFlow<ConnectionState>(ConnectionState.AwaitingHello)
@@ -121,7 +129,7 @@ class ClientConnection(private val write: (ByteArray) -> Unit, appVersion: Strin
                         else -> {
                             val id = nextId++
                             write(encodeMessage(Request(id, method, params)))
-                            waiting[id] = continuation
+                            waiting[id] = Pending(method, continuation)
                             id
                         }
                     }
@@ -245,7 +253,18 @@ class ClientConnection(private val write: (ByteArray) -> Unit, appVersion: Strin
             is Hello -> protocolErrorLocked("the server sent a second hello")
             is Request -> null
             is Reply -> {
-                val continuation = waiting.remove(message.id) ?: return null
+                val pending = waiting[message.id] ?: return null
+                if (message is Reply.Success) {
+                    try {
+                        SessionMethods.readers[pending.method]?.result(message.result)
+                    } catch (e: JsonReadException) {
+                        return protocolErrorLocked(
+                            "a ${pending.method} result is invalid: ${e.message}"
+                        )
+                    }
+                }
+                waiting.remove(message.id)
+                val continuation = pending.continuation
                 when (message) {
                     is Reply.Success -> { ->
                         continuation.resume(message.result)
@@ -300,7 +319,11 @@ class ClientConnection(private val write: (ByteArray) -> Unit, appVersion: Strin
         decoder = null
         val failed = waiting.values.toList()
         waiting.clear()
-        return { failed.forEach { it.resumeWithException(CallException(CallFailure.Ended(end))) } }
+        return {
+            failed.forEach {
+                it.continuation.resumeWithException(CallException(CallFailure.Ended(end)))
+            }
+        }
     }
 }
 
