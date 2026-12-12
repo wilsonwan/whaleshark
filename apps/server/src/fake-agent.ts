@@ -41,6 +41,7 @@ const eventTypes = new Set([
 async function fakeTitle(
   { text, folder, signal, processes, env }: TitleOptions,
   answer: TitleAnswer,
+  operation: "--title" | "--pull-request",
 ): Promise<string> {
   signal.throwIfAborted();
   const chunks: string[] = [];
@@ -51,7 +52,7 @@ async function fakeTitle(
   });
   const agent = await startAgentProcess({
     command: process.execPath,
-    args: ["--disable-sigusr1", fakeProgramPath, "--title", answer, fakeModels[0].id],
+    args: ["--disable-sigusr1", fakeProgramPath, operation, answer, fakeModels[0].id],
     env,
     folder,
     processes,
@@ -114,7 +115,9 @@ export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
       commands: true,
     },
     tools: "http",
-    title: (request) => fakeTitle(request, options.titleAnswer ?? "normal"),
+    title: (request) => fakeTitle(request, options.titleAnswer ?? "normal", "--title"),
+    pullRequestText: (request) =>
+      fakeTitle(request, options.titleAnswer ?? "normal", "--pull-request"),
     check: async () => ({ state: "ready", version: null }),
     async readLimits({ signal }) {
       if (options.limits === "limits-fail")

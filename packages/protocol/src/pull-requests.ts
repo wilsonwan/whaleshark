@@ -59,6 +59,22 @@ export const pullRequestMethods = {
     params: session.extend({ force: z.boolean().optional() }),
     result: reading,
   },
+  "pullRequests.generate": {
+    params: session.extend({
+      base: pullRequestBranchSchema.optional(),
+      includeChanges: z.boolean(),
+    }),
+    result: z.object({
+      title: boundedText(100).refine(
+        (value) => !/[\r\n\u0085\u2028\u2029]/u.test(value),
+        "expected one line",
+      ),
+      body: codePointsUpTo(8000),
+      base: pullRequestBranchSchema,
+      generated: z.boolean(),
+      cut: z.boolean(),
+    }),
+  },
   "pullRequests.publish": {
     params: session.extend({
       title: z
