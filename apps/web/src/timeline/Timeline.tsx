@@ -99,7 +99,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
   const { view, said, loadOlder } = useFeed(session.id);
   const { items, loaded } = view.timeline;
   const now = useNow();
-  const working = session.state === "working";
+  const working = session.state === "working" || session.hold !== null;
   const empty = loaded && items.length === 0 && !view.loadingOlder;
 
   const scroller = useRef<HTMLElement>(null);
@@ -332,6 +332,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
     [follow],
   );
 
+  const indicator = working ? <WorkingIndicator hold={session.hold} now={now} /> : null;
   const dot = newestAtStop !== null && newest > newestAtStop;
 
   return (
@@ -348,7 +349,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
             className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center"
           >
             <p className="text-muted">No messages yet</p>
-            {working ? <WorkingIndicator /> : null}
+            {indicator}
           </div>
         ) : (
           <div
@@ -376,7 +377,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
                 ))}
               </ScrollRootContext.Provider>
             </KeepInPlaceContext.Provider>
-            {working ? <WorkingIndicator /> : null}
+            {indicator}
           </div>
         )}
       </section>

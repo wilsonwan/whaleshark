@@ -56,6 +56,34 @@ const page = (
 ) => fake.replyTo("sessions.archived", result({ epoch, sessions, next }));
 
 describe("sessions", () => {
+  test("a directory hold follows changes and resets, even past its end time", async () => {
+    const held = { reason: "Run tasks", until: 10 };
+    const { fake, source } = await live({
+      entities: [sessionEntity("a", 1, { state: "working", hold: held })],
+    });
+    const current = () => source.getState()?.sessions[0];
+    expect(current()).toMatchObject({ state: "working", hold: held });
+    const replacement = { reason: "Next", until: 20 };
+    fake.changed(1, "e1", 1, 2, [
+      sessionEntity("a", 2, {
+        state: "needs-you",
+        request: { id: "r1", at: 1, seq: 1, kind: "secret" },
+        hold: replacement,
+      }),
+    ]);
+    expect(current()).toMatchObject({
+      state: "needs-you",
+      hold: replacement,
+      request: { kind: "secret" },
+    });
+    fake.changed(1, "e1", 2, 3, [sessionEntity("a", 3, { state: "working", hold: null })]);
+    expect(current()).toMatchObject({ state: "working", hold: null });
+    await restart(fake, [sessionEntity("a", 1, { state: "working", hold: held })]);
+    expect(current()?.hold).toEqual(held);
+    await restart(fake, [sessionEntity("a", 1, { state: "done" })], "e3", 3);
+    expect(current()).toMatchObject({ state: "done", hold: null });
+  });
+
   test("a session entity with each new field becomes a session with them, and its agent's name", async () => {
     const { source } = await live({
       entities: [

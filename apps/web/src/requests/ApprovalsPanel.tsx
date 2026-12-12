@@ -1,6 +1,6 @@
 import { Button as BaseButton } from "@base-ui/react/button";
 import { CheckboxGroup } from "@base-ui/react/checkbox-group";
-import { errorCode } from "@whaleshark/protocol";
+import { errorCode, maxSecretBytes, minSecretLength } from "@whaleshark/protocol";
 import { Eye, EyeOff, LoaderCircle } from "lucide-react";
 import {
   useCallback,
@@ -10,13 +10,16 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { machineOf } from "../composer/drafts";
 import { focusComposer } from "../composer/focus";
 import { DiffView } from "../diff/DiffView";
 import { lineCounts, type FileChange } from "../diff/model";
-import { useSource, useSourceState } from "../sessions/data";
+import { useConnection, useSource, useSourceState, type SessionSource } from "../sessions/data";
+import type { Failure } from "../sessions/project-actions";
 import type { Session } from "../sessions/model";
 import { openSession } from "../sessions/open";
 import { Badge } from "../ui/Badge";
@@ -55,6 +58,54 @@ interface Answering {
   busy: boolean;
   /** The key of the button whose answer is on its way. */
   sending: string | null;
+}
+
+interface AnswerStatus {
+  busy: boolean;
+  sending: string | null;
+  failure: Failure | null;
+}
+
+function answerStatus() {
+  const listeners = new Set<() => void>();
+  let current: AnswerStatus = { busy: false, sending: null, failure: null };
+  return {
+    read: () => current,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    update(next: AnswerStatus) {
+      current = next;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+type StatusStore = ReturnType<typeof answerStatus>;
+const submissions = new WeakMap<SessionSource, Map<string, StatusStore>>();
+
+function trackSecret(
+  source: SessionSource,
+  key: string,
+  session: string,
+  request: string,
+  status: StatusStore,
+) {
+  const pending = submissions.get(source) ?? new Map<string, StatusStore>();
+  submissions.set(source, pending);
+  pending.set(key, status);
+  const release = () => {
+    unsubscribe();
+    if (pending.get(key) === status) pending.delete(key);
+  };
+  const unsubscribe = source.subscribe(() => {
+    const current = source.getState()?.sessions.find((entry) => entry.id === session);
+    if (current?.request?.id !== request) release();
+  });
+  return release;
 }
 
 /** A button of the panel. While an answer is on its way, it stays in the tab order, busy. */
@@ -331,39 +382,101 @@ function QuestionBody({ details, answering }: { details: QuestionDetails; answer
   );
 }
 
-function SecretBody({ details, answering }: { details: SecretDetails; answering: Answering }) {
-  // The value lives only here, until it is sent.
-  const [value, setValue] = useState("");
-  const [shown, setShown] = useState(false);
-  const provide = () => {
-    if (!value || answering.busy) return;
-    const given = value;
-    setValue("");
-    setShown(false);
-    answering.send("provide", { kind: "secret", value: given });
+function checkSecret(value: string, notice = "") {
+  if (value.includes("\0"))
+    return { ready: false, message: "The secret cannot hold a NUL character" };
+  if (value.length > maxSecretBytes || new TextEncoder().encode(value).length > maxSecretBytes)
+    return { ready: false, message: "The secret is too long" };
+  const ready = Array.from(value).length >= minSecretLength;
+  return {
+    ready,
+    message: notice || (!ready && value ? `Use at least ${minSecretLength} characters` : ""),
   };
+}
+
+function clearSecret(input: HTMLInputElement) {
+  input.value = "";
+  input.type = "password";
+}
+
+function SecretBody({ details, answering }: { details: SecretDetails; answering: Answering }) {
+  const field = useRef<HTMLInputElement>(null);
+  const feedback = useId();
+  const [check, setCheck] = useState(() => checkSecret(""));
+  const [shown, setShown] = useState(false);
+  useLayoutEffect(() => {
+    const input = field.current!;
+    return () => clearSecret(input);
+  }, []);
+
+  function insert(input: HTMLInputElement, text: string) {
+    if (answering.busy || !text) return;
+    let end = text.length;
+    while (end && (text[end - 1] === "\n" || text[end - 1] === "\r")) end--;
+    const line = text.slice(0, end);
+    if (/[\r\n]/.test(line)) {
+      setCheck({
+        ...checkSecret(input.value),
+        message: "A secret of several lines cannot be given here",
+      });
+      return;
+    }
+    const start = input.selectionStart!;
+    input.value = input.value.slice(0, start) + line + input.value.slice(input.selectionEnd!);
+    input.setSelectionRange(start + line.length, start + line.length);
+    setCheck(
+      checkSecret(input.value, end < text.length ? "The line break at the end was left out" : ""),
+    );
+  }
+
+  function submit(provide: boolean) {
+    const input = field.current!;
+    if (answering.busy || (provide && !checkSecret(input.value).ready)) return;
+    const value = provide ? input.value : null;
+    clearSecret(input);
+    setCheck(checkSecret(""));
+    setShown(false);
+    answering.send(provide ? "provide" : "decline", { kind: "secret", value });
+  }
   return (
     <Parts
       body={
         <div className="flex flex-col gap-2">
           <div className="flex flex-col gap-0.5 text-prose wrap-anywhere">
-            <p>{details.what}</p>
-            {details.why ? <p className="text-muted">{details.why}</p> : null}
+            <p>
+              <Revealed text={details.what} />
+            </p>
+            {details.why ? (
+              <p className="text-muted">
+                <Revealed text={details.why} />
+              </p>
+            ) : null}
           </div>
           <div className="flex items-center gap-1">
             <Input
               type={shown ? "text" : "password"}
               aria-label={details.what}
-              value={value}
+              ref={field}
+              disabled={answering.busy}
+              aria-describedby={feedback}
               spellCheck={false}
               autoComplete="off"
               autoCorrect="off"
               autoCapitalize="off"
-              onChange={(event) => setValue(event.target.value)}
-              onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
-                if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+              onChange={(event) => setCheck(checkSecret(event.currentTarget.value))}
+              onPaste={(event) => {
                 event.preventDefault();
-                provide();
+                insert(event.currentTarget, event.clipboardData.getData("text/plain"));
+              }}
+              onDrop={(event) => {
+                event.preventDefault();
+                insert(event.currentTarget, event.dataTransfer.getData("text/plain"));
+              }}
+              onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
+                if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229)
+                  return;
+                event.preventDefault();
+                submit(true);
               }}
               mono
             />
@@ -375,6 +488,9 @@ function SecretBody({ details, answering }: { details: SecretDetails; answering:
               onClick={() => setShown((value) => !value)}
             />
           </div>
+          <p id={feedback} role="status" className="text-small text-muted">
+            {check.message}
+          </p>
         </div>
       }
       buttons={
@@ -383,16 +499,12 @@ function SecretBody({ details, answering }: { details: SecretDetails; answering:
             answering={answering}
             name="provide"
             variant="primary"
-            disabled={!value}
-            onClick={provide}
+            disabled={!check.ready}
+            onClick={() => submit(true)}
           >
             Provide
           </PanelButton>
-          <PanelButton
-            answering={answering}
-            name="decline"
-            onClick={() => answering.send("decline", { kind: "secret", value: null })}
-          >
+          <PanelButton answering={answering} name="decline" onClick={() => submit(false)}>
             Decline
           </PanelButton>
         </>
@@ -476,7 +588,7 @@ type Loaded =
 
 function useRequestDetails(session: string, summary: string) {
   const source = useSource();
-  const key = `${session}/${summary}`;
+  const key = JSON.stringify([machineOf(useConnection()), session, summary]);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -497,7 +609,7 @@ function useRequestDetails(session: string, summary: string) {
     setLoaded(null);
     setAttempt((count) => count + 1);
   }, []);
-  return { loaded: loaded?.key === key ? loaded : null, retry };
+  return { key, loaded: loaded?.key === key ? loaded : null, retry };
 }
 
 function LoadingLine({ loaded, onRetry }: { loaded: Loaded | null; onRetry: () => void }) {
@@ -542,37 +654,24 @@ export function ApprovalsPanel({
   const source = useSource();
   const titleId = useId();
   const root = useRef<HTMLElement>(null);
-  const { loaded, retry } = useRequestDetails(session.id, summary.id);
+  const { key, loaded, retry } = useRequestDetails(session.id, summary.id);
   const request = loaded?.status === "loaded" ? loaded.request : null;
-  const key = `${session.id}/${summary.id}`;
-  const [sending, setSending] = useState<{ key: string; button: string } | null>(null);
-  const [answerFailure, setAnswerFailure] = useState<{
-    key: string;
-    message: string;
-    closed: boolean;
-  } | null>(null);
-  const failure = answerFailure?.key === key ? answerFailure : null;
-  const sendingNow = sending?.key === key;
-  const busy = sendingNow || failure?.closed === true;
+  const status = useMemo(() => submissions.get(source)?.get(key) ?? answerStatus(), [source, key]);
+  const { sending, failure, busy } = useSyncExternalStore(status.subscribe, status.read);
   const answering: Answering = {
     busy,
-    sending: sendingNow ? sending.button : null,
+    sending,
     send(button, answer) {
-      if (busy || !request) return;
-      const entry = { key, button };
-      setSending(entry);
-      setAnswerFailure(null);
-      void source
-        .answer(session.id, request.id, answer)
-        .then((outcome) => {
-          if (outcome.ok) return;
-          setAnswerFailure({
-            key,
-            message: outcome.failure.message,
-            closed: outcome.failure.code === errorCode.requestClosed,
-          });
-        })
-        .finally(() => setSending((current) => (current === entry ? null : current)));
+      if (status.read().busy || !request) return;
+      const secret = request.kind === "secret";
+      const release = secret ? trackSecret(source, key, session.id, request.id, status) : undefined;
+      status.update({ busy: true, sending: button, failure: null });
+      void source.answer(session.id, request.id, answer).then((outcome) => {
+        const failure = outcome.ok ? null : outcome.failure;
+        const busy = (secret && outcome.ok) || failure?.code === errorCode.requestClosed;
+        if (!busy) release?.();
+        status.update({ busy, sending: null, failure });
+      });
     },
   };
 
@@ -630,7 +729,7 @@ export function ApprovalsPanel({
         <h2 id={titleId} className="min-w-0 flex-1 text-ui font-semibold wrap-anywhere">
           {request ? requestTitle(request) : arrivalWords[summary.kind]}
         </h2>
-        <OthersWaiting session={session} busy={sendingNow} />
+        <OthersWaiting session={session} busy={sending !== null} />
       </div>
       {request?.kind === "approval" && request.reason ? (
         <p className="shrink-0 px-3 pb-2 text-small text-muted wrap-anywhere">{request.reason}</p>

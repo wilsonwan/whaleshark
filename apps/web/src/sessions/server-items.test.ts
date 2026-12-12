@@ -31,18 +31,17 @@ describe("the UI's items for the server's", () => {
     expect([...toolKinds].sort()).toEqual(toolSchema.options.map((o) => o.shape.kind.value).sort());
   });
 
-  test.each(
-    examples
-      .filter((item) => item.kind !== "notice")
-      .map((item) => [`${item.kind} ${item.id}`, item] as const),
-  )("%s keeps its envelope and any content the app can show", (_, item) => {
-    const { id, seq, rev, time } = item;
-    expect(timelineItem(item)).toStrictEqual(
-      item.kind === "subagent"
-        ? { id, seq, rev, time, kind: "unknown" }
-        : JSON.parse(JSON.stringify(item)),
-    );
-  });
+  test.each(examples.map((item) => [`${item.kind} ${item.id}`, item] as const))(
+    "%s keeps its envelope and any content the app can show",
+    (_, item) => {
+      const { id, seq, rev, time } = item;
+      expect(timelineItem(item)).toStrictEqual(
+        item.kind === "subagent"
+          ? { id, seq, rev, time, kind: "unknown" }
+          : JSON.parse(JSON.stringify(item)),
+      );
+    },
+  );
 
   test("the examples hold a request item of each kind and outcome, and a declined tool", () => {
     const requests = examples.filter((item) => item.kind === "request");
@@ -57,29 +56,23 @@ describe("the UI's items for the server's", () => {
     expect(timelineItem(declined!)).toMatchObject({ kind: "tool", status: "declined" });
   });
 
-  test("a secret request is an unknown item until the app draws it", () => {
-    const secrets = itemExamples.map(read).filter(secretRequest);
-    expect(secrets.length).toBeGreaterThan(0);
-    for (const item of secrets) {
+  test("only a dismissed secret maps to declined, with its label and optional reason", () => {
+    const seen = new Set<string>();
+    for (const item of itemExamples.map(read)) {
+      if (item.kind !== "request" || item.details.kind !== "secret") continue;
+      seen.add(item.outcome);
       expect(timelineItem(item)).toStrictEqual({
         id: item.id,
         seq: item.seq,
         rev: item.rev,
         time: item.time,
-        kind: "unknown",
+        kind: "request",
+        request: item.request,
+        details: { kind: "secret", what: item.details.label, why: item.details.reason },
+        outcome: item.outcome === "dismissed" ? "declined" : item.outcome,
       });
     }
-  });
-
-  test.each(["notice"])("a %s is an unknown item until the app draws it", (kind) => {
-    const item = examples.find((item) => item.kind === kind)!;
-    expect(timelineItem(item)).toStrictEqual({
-      id: item.id,
-      seq: item.seq,
-      rev: item.rev,
-      time: item.time,
-      kind: "unknown",
-    });
+    expect([...seen].sort()).toEqual(["answered", "cancelled", "dismissed", "open"]);
   });
 
   test("an approval without a choice that allows and one that denies is an item the app cannot show", () => {

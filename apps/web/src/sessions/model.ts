@@ -1,4 +1,4 @@
-import type { PullRequestSummary } from "@whaleshark/protocol";
+import type { PullRequestSummary, SessionHold } from "@whaleshark/protocol";
 import type { ProjectTrust } from "../permissions/modes";
 import type { RequestSummary } from "../requests/model";
 
@@ -59,6 +59,7 @@ interface SessionFields {
   thinkingLevel: string | null;
   /** Null until the agent reports it, and when the source does not say. */
   context: ContextFigure | null;
+  hold: SessionHold | null;
   pullRequest: PullRequestSummary | null;
 }
 

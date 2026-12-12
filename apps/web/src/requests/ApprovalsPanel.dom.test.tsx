@@ -5,6 +5,8 @@ import { showView } from "../history/history";
 import { createMockSource, type MockOptions } from "../sessions/mock";
 import type { Session } from "../sessions/model";
 import { errorCode } from "@whaleshark/protocol";
+import { deferred } from "../test/agents";
+import { connectedState } from "../test/server";
 import { renderApp } from "../test/app";
 import { approvalRequest, questionRequest, secretRequest, trustRequest } from "../test/requests";
 import { minute, needing, openItem, project, session, T0 } from "../test/sessions";
@@ -385,6 +387,214 @@ describe("a question", () => {
 });
 
 describe("a secret", () => {
+  const field = () => screen.getByLabelText<HTMLInputElement>("API key for staging");
+  const button = (name: string) => within(panel("Secret requested")).getByRole("button", { name });
+  const editValue = (value: string) => fireEvent.change(field(), { target: { value } });
+  const disabled = () => button("Provide").getAttribute("aria-disabled") === "true";
+  const feedback = () => document.getElementById(field().getAttribute("aria-describedby")!)!;
+  const cleared = (input: HTMLInputElement) => {
+    expect(input.value === "").toBe(true);
+    expect(input.type).toBe("password");
+  };
+
+  test("plain label and reason mark hidden characters", async () => {
+    const what = "**key**\u202e";
+    start([asking({ ...secretRequest(), what, why: "Why\u200b" })]);
+    await open();
+    const region = panel("Secret requested");
+    expect(within(region).getByLabelText(what)).toBeTruthy();
+    expect(region.querySelectorAll("[data-hidden-character]")).toHaveLength(2);
+    expect(region.querySelector("strong")).toBeNull();
+  });
+
+  test("Provide checks code points, UTF-8 bytes and NUL before Enter", async () => {
+    const { source } = start([asking(secretRequest())]);
+    const answer = vi.spyOn(source, "answer");
+    await open();
+    const input = field();
+    expect(input.getAttribute("autocorrect")).toBe("off");
+    expect(feedback().getAttribute("role")).toBe("status");
+    editValue("🐳".repeat(3));
+    expect(disabled()).toBe(true);
+    fireEvent.keyDown(input, { key: "Enter" });
+    editValue("🐳".repeat(4));
+    expect(disabled()).toBe(false);
+    const full = "🐳".repeat(2048);
+    editValue(full);
+    expect(disabled()).toBe(false);
+    editValue(full + "x");
+    expect(input.value.length).toBe(full.length + 1);
+    expect(disabled()).toBe(true);
+    expect(feedback().textContent).toBe("The secret is too long");
+    fireEvent.keyDown(input, { key: "Enter" });
+    editValue("");
+    fireEvent.paste(input, { clipboardData: { getData: () => "test\0value" } });
+    expect(feedback().textContent).toBe("The secret cannot hold a NUL character");
+    expect(disabled()).toBe(true);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(answer.mock.calls.length).toBe(0);
+  });
+
+  test.each(["paste", "drop"] as const)(
+    "%s checks internal and trailing line breaks before insertion",
+    async (action) => {
+      start([asking(secretRequest())]);
+      await open();
+      const input = field();
+      const insert = (value: string) => {
+        const data = { getData: () => value };
+        const accepted =
+          action === "paste"
+            ? fireEvent.paste(input, { clipboardData: data })
+            : fireEvent.drop(input, { dataTransfer: data });
+        expect(accepted).toBe(false);
+      };
+      for (const br of ["\n", "\r\n", "\r"]) {
+        editValue("test-218");
+        input.setSelectionRange(4, 5);
+        insert("ab" + br + "cd");
+        expect(input.value === "test-218").toBe(true);
+        expect(feedback().textContent).toBe("A secret of several lines cannot be given here");
+        insert(" 🐳 " + br + br);
+        expect(input.value === "test 🐳 218").toBe(true);
+        expect(feedback().textContent).toBe("The line break at the end was left out");
+        editValue("edited");
+        expect(feedback().textContent).toBe("");
+      }
+    },
+  );
+
+  test.each(["Provide", "Decline"])(
+    "%s clears and masks before sending and waits for the directory",
+    async (action) => {
+      const { source, user } = start([asking(secretRequest()), session("b")]);
+      await open();
+      const input = field();
+      const invented = "  🐳 sample  ";
+      editValue(invented);
+      await user.click(button("Show"));
+      const answer = vi
+        .spyOn(source, "answer")
+        .mockImplementation(async (_session, _request, given) => {
+          cleared(input);
+          expect(
+            given.kind === "secret" && given.value === (action === "Provide" ? invented : null),
+          ).toBe(true);
+          return { ok: true, value: undefined };
+        });
+      fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+      fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+      expect(answer.mock.calls.length).toBe(0);
+      if (action === "Provide") fireEvent.keyDown(input, { key: "Enter" });
+      else fireEvent.click(button("Decline"));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      cleared(input);
+      expect(input.disabled).toBe(true);
+      for (const name of ["Provide", "Decline", "Show"]) {
+        expect(button(name).getAttribute("aria-disabled")).toBe("true");
+        await user.click(button(name));
+      }
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(answer.mock.calls.length).toBe(1);
+      expect(
+        JSON.stringify([
+          localStorage,
+          source.getState(),
+          location.href,
+          document.body.innerHTML,
+        ]).includes(invented),
+      ).toBe(false);
+      await open("b");
+      await open();
+      cleared(field());
+      expect(field().disabled).toBe(true);
+      await user.click(button("Decline"));
+      expect(answer.mock.calls.length).toBe(1);
+      ask(source, asking(secretRequest("r2")));
+      await waitFor(() => expect(field().disabled).toBe(false));
+      cleared(field());
+    },
+  );
+
+  test("returning during a lost reply keeps the request busy until fresh input is needed", async () => {
+    const { source, user } = start([asking(secretRequest()), session("b")]);
+    const pending = deferred<Outcome<void>>();
+    const answer = vi.spyOn(source, "answer").mockReturnValue(pending.promise);
+    await open();
+    editValue("lost-218");
+    await user.click(button("Provide"));
+    await open("b");
+    await open();
+    cleared(field());
+    expect(field().disabled).toBe(true);
+    await user.click(button("Decline"));
+    await act(async () => pending.resolve({ ok: false, failure: { message: "Connection lost" } }));
+    expect(await screen.findByText("Connection lost")).toBeTruthy();
+    expect(field().disabled).toBe(false);
+    expect(disabled()).toBe(true);
+    expect(answer.mock.calls.length).toBe(1);
+  });
+
+  test.each([true, false])("a failed answer needs fresh input, closed = %s", async (closed) => {
+    const { source, user } = start([asking(secretRequest())]);
+    await open();
+    const message = closed ? requestClosedText : "The server refused.";
+    const answer = vi.spyOn(source, "answer").mockResolvedValue({
+      ok: false,
+      failure: closed ? { message, code: errorCode.requestClosed } : { message },
+    });
+    editValue("temporary-218");
+    await user.click(button("Show"));
+    await user.dblClick(button("Provide"));
+    expect(await screen.findByText(message)).toBeTruthy();
+    cleared(field());
+    expect(disabled()).toBe(true);
+    expect(field().disabled).toBe(closed);
+    expect(button("Decline").getAttribute("aria-disabled") === "true").toBe(closed);
+    expect(answer.mock.calls.length).toBe(1);
+    if (!closed) {
+      editValue("replacement-218");
+      expect(disabled()).toBe(false);
+    }
+  });
+
+  test("switching away, another client's answer, a machine change and unmount wipe even the removed field", async () => {
+    const { source, user, unmount } = start([asking(secretRequest()), session("b")]);
+    await open();
+    const fill = async () => {
+      const input = field();
+      editValue("discard-218");
+      await user.click(button("Show"));
+      expect(input.type).toBe("text");
+      return input;
+    };
+    const first = await fill();
+    await open("b");
+    cleared(first);
+    await open();
+    cleared(field());
+    const second = await fill();
+    ask(source, asking(secretRequest("r2")));
+    await waitFor(() => expect(field()).not.toBe(second));
+    cleared(second);
+    const third = await fill();
+    vi.spyOn(source, "getConnection").mockReturnValue({
+      source: "server",
+      state: connectedState(2, "1", [], "remote"),
+      machine: "Remote",
+      live: true,
+      tooOld: false,
+    });
+    act(() => source.put({ sessions: [asking(secretRequest("r2"), "a", T0)] }));
+    await waitFor(() => expect(field()).not.toBe(third));
+    cleared(third);
+    const last = await fill();
+    unmount();
+    cleared(last);
+  });
+
   test("shows what is asked and why, in a password field that shows and hides", async () => {
     const { user } = start([asking(secretRequest())]);
     await open();

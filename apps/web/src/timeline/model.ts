@@ -154,6 +154,7 @@ export interface PageItem extends ItemFields {
 }
 
 export type TimelineItem =
+  | (ItemFields & { kind: "notice"; text: string })
   | PageItem
   | UserMessage
   | AgentMessage

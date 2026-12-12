@@ -140,10 +140,36 @@ describe("items from the server that were once unknown", () => {
     expect(screen.getByText("Waiting for you")).toBeTruthy();
   });
 
-  test("a notice shows as an unknown item", () => {
-    const notice = itemExamples.find((item) => (item as { kind: string }).kind === "notice");
-    draw(timelineItem(timelineItemSchema.parse(notice)));
-    expect(screen.getByText("This item needs a newer version of the app.")).toBeTruthy();
+  test("a notice alone draws Markdown without an author", () => {
+    draw(items.find((item) => item.kind === "notice")!);
+    const note = screen.getByRole("note", { name: "Session notice" });
+    expect(note.querySelector("strong")?.textContent).toBe("2 warnings");
+    expect(screen.queryByRole("article")).toBeNull();
+  });
+
+  test("a full notice reveals hidden characters in prose, links and code", () => {
+    const prefix = "Here\u202e [link\u200b](https://example.org) `x\u2060`\n\n```\n\ufeff";
+    const text = prefix.padEnd(3996, "x") + "\n```";
+    draw({ kind: "notice", id: "n", seq: 1, rev: 1, time: T0, text });
+    const note = screen.getByRole("note", { name: "Session notice" });
+    expect(note.querySelectorAll("[data-hidden-character]")).toHaveLength(4);
+    expect(within(note).getByRole("link").getAttribute("rel")).toBe("noopener noreferrer");
+    expect(note.querySelector("pre")?.textContent).toBe(text.slice(prefix.length - 1, -4));
+  });
+
+  test.each([
+    ["secret", "open", "Waiting for you"],
+    ["secret", "answered", "Provided"],
+    ["secret", "declined", "Declined"],
+    ["secret", "cancelled", "Cancelled"],
+    ["question", "dismissed", "Dismissed"],
+  ])("a %s line with outcome %s says %s", (kind, outcome, end) => {
+    draw(
+      items.find(
+        (item) => item.kind === "request" && item.details.kind === kind && item.outcome === outcome,
+      )!,
+    );
+    expect(screen.getByText(end)).toBeTruthy();
   });
 
   test("a declined tool shows as declined", () => {

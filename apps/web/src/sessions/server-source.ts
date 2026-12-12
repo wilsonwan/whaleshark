@@ -71,8 +71,6 @@ import { requestDetails, timelineItem } from "./server-items";
   over when the chosen machine changes.
 */
 
-export const noSecretsYet = "The server cannot take a secret yet, so this cannot be answered here";
-
 export const requestMissingText = "The details of this request could not be found.";
 
 export const requestUnshowableText = "This request needs a newer version of the app.";
@@ -117,7 +115,7 @@ const sessionStates: Readonly<Record<string, Exclude<SessionState, "needs-you">>
   error: "error",
 };
 
-const summaryKinds: readonly string[] = ["approval", "question", "trust"];
+const summaryKinds: readonly string[] = ["approval", "question", "trust", "secret"];
 
 const agentStates: Readonly<Record<string, AgentState>> = {
   ready: "ready",
@@ -144,6 +142,7 @@ function sessionOf({ id, data }: SessionEntity, agentName: string): Session {
     model: data.model ?? null,
     thinkingLevel: data.thinkingLevel ?? null,
     context: data.context ?? null,
+    hold: data.hold ?? null,
     pullRequest: data.pullRequest ?? null,
   };
   if (data.state === "needs-you") {
@@ -1156,7 +1155,6 @@ export function createServerSource(server: DesktopServer): ServerSource {
     compact: (session) => call("sessions.compact", { session }, () => undefined),
     stop: (session) => call("sessions.stop", { session }, () => undefined),
     answer: (session, request, answer) => {
-      if (answer.kind === "secret") return Promise.resolve(failed(noSecretsYet));
       const given =
         answer.kind === "question"
           ? {

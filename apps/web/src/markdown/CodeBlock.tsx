@@ -1,5 +1,6 @@
 import { Check, Copy } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
+import { Revealed } from "../ui/Revealed";
 import { IconButton } from "../ui/IconButton";
 import { highlight, highlightedNow, languageName, type HighlightedCode } from "./highlight";
 
@@ -20,12 +21,16 @@ export const CodeBlock = memo(function CodeBlock({
   lang,
   text,
   highlightable,
+  reveal = false,
 }: {
   lang: string | null;
   text: string;
   /** False while the block's closing fence has not arrived. */
   highlightable: boolean;
+  reveal?: boolean;
 }) {
+  const renderText = (value: string, key?: number) =>
+    reveal ? <Revealed key={key} text={value} /> : value;
   const code = text.replace(/\n$/, "");
   const wanted = lang !== null && highlightable;
   const [result, setResult] = useState<Highlighted | null>(() => {
@@ -84,15 +89,15 @@ export const CodeBlock = memo(function CodeBlock({
                   {line.map((token, position) =>
                     token.className ? (
                       <span key={position} className={token.className}>
-                        {token.content}
+                        {renderText(token.content)}
                       </span>
                     ) : (
-                      token.content
+                      renderText(token.content, position)
                     ),
                   )}
                 </span>
               ))
-            : code}
+            : renderText(code)}
         </code>
       </pre>
     </div>
