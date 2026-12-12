@@ -37,6 +37,8 @@ interface SessionFields {
   project: string;
   /** The id of its agent. */
   agent: string;
+  /** The agent's name from the agents list, or its id while the list has no name for it. */
+  agentName: string;
   /** Its permission mode: an open string. Null when the source does not say. */
   mode: string | null;
   /** Empty while the session has no title yet. */
@@ -106,7 +108,7 @@ const orders: Record<Section, (a: Session, b: Session) => number> = {
     return b.lastActivity - a.lastActivity || byId(a, b);
   },
   snoozed: (a, b) => (a.snoozedUntil ?? 0) - (b.snoozedUntil ?? 0) || byId(a, b),
-  archived: (a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0) || byId(a, b),
+  archived: (a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0) || byId(b, a),
 };
 
 /** Puts each session in its one list, each list in its order. */

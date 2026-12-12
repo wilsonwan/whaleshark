@@ -13,10 +13,13 @@ import { ConnectionNotice } from "../connection/ConnectionNotice";
 import { currentView, useHistory } from "../history/history";
 import { toggleDrawer, useLayout, type Drawer } from "../layout/layout";
 import { Badge } from "../ui/Badge";
+import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
+import { cut } from "../ui/cut";
 import { AnchoredMenu } from "../ui/Menu";
 import { ScrollArea } from "../ui/ScrollArea";
-import { useSource, useSourceState } from "./data";
+import { ActionNotice, useRowActions } from "./ActionNotice";
+import { noArchived, useSource, useSourceState, type ArchivedList } from "./data";
 import { arrange, sectionOf, type Section, type Session } from "./model";
 import { openSession } from "./open";
 import { RowMenuItems } from "./RowMenu";
@@ -64,16 +67,27 @@ function DrawerPart({
   drawer,
   count,
   open,
+  onOpen,
+  listRef,
   children,
 }: {
   drawer: Drawer;
-  count: number;
+  /** Null shows no number. */
+  count: number | null;
   open: boolean;
+  onOpen?: () => void;
+  listRef?: React.Ref<HTMLUListElement>;
   children: ReactNode;
 }) {
   const label = drawerLabels[drawer];
   return (
-    <Collapsible.Root open={open} onOpenChange={() => toggleDrawer(drawer)}>
+    <Collapsible.Root
+      open={open}
+      onOpenChange={(next) => {
+        toggleDrawer(drawer);
+        if (next) onOpen?.();
+      }}
+    >
       <Collapsible.Trigger
         className={cx(
           "flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-ui text-muted",
@@ -81,7 +95,7 @@ function DrawerPart({
         )}
       >
         <span className="min-w-0 flex-1 truncate text-left">{label}</span>
-        <span className="text-meta text-subtle">{count}</span>
+        {count !== null ? <span className="text-meta text-subtle">{count}</span> : null}
         <ChevronRight
           aria-hidden
           className={cx(
@@ -98,13 +112,59 @@ function DrawerPart({
         )}
       >
         <ScrollArea className="max-h-[50cqh]">
-          <ul aria-label={label} className="flex flex-col gap-0.5 py-0.5 [contain:inline-size]">
+          <ul
+            ref={listRef}
+            aria-label={label}
+            className="flex flex-col gap-0.5 py-0.5 [contain:inline-size]"
+          >
             {children}
           </ul>
         </ScrollArea>
       </Collapsible.Panel>
     </Collapsible.Root>
   );
+}
+
+function ArchivedEnd({ archived, onRetry }: { archived: ArchivedList; onRetry: () => void }) {
+  if (archived.loading) return <li className="px-2.5 py-1.5 text-muted">Loading…</li>;
+  if (!archived.failure) {
+    return archived.full ? (
+      <li className="px-2.5 py-1.5 text-small text-muted">
+        Older archived sessions are not listed here. Use Search to find them.
+      </li>
+    ) : null;
+  }
+  return (
+    <li className="flex min-w-0 items-center gap-2 py-1 pr-1 pl-2.5">
+      <span className="min-w-0 flex-1 text-small text-muted [overflow-wrap:anywhere]">
+        {cut(archived.failure.message, 300)}
+      </span>
+      <Button onClick={onRetry}>Try again</Button>
+    </li>
+  );
+}
+
+function useArchivedPages(
+  load: () => void,
+  archived: ArchivedList,
+  open: boolean,
+  list: React.RefObject<HTMLUListElement | null>,
+) {
+  useEffect(() => {
+    if (open && !archived.loaded && !archived.loading && !archived.failure) load();
+  }, [load, open, archived]);
+  useEffect(() => {
+    if (!open || !archived.more || archived.full || archived.loading || archived.failure) return;
+    const last = [...(list.current?.querySelectorAll("li[data-row-item]") ?? [])].at(-1);
+    if (!last || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      observer.disconnect();
+      load();
+    });
+    observer.observe(last);
+    return () => observer.disconnect();
+  }, [load, open, archived, list]);
 }
 
 /**
@@ -122,6 +182,8 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   const openId = view.kind === "session" ? view.id : null;
 
   const arranged = useMemo(() => arrange(state?.sessions ?? [], now), [state, now]);
+  const archived = state?.archived ?? noArchived;
+  const archivedCount = state?.archivedCount ?? null;
   const projects = useMemo(
     () => new Map((state?.projects ?? []).map((project) => [project.id, project.name])),
     [state],
@@ -130,16 +192,31 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     () => new Map((state?.sessions ?? []).map((session) => [session.id, session])),
     [state],
   );
+  const archivedRows = useMemo(() => {
+    const seen = new Set<string>();
+    return archived.sessions
+      .map((held) => sessions.get(held.id) ?? held)
+      .filter((session) => {
+        if (seen.has(session.id) || sectionOf(session, now) !== "archived") return false;
+        seen.add(session.id);
+        return true;
+      });
+  }, [archived, sessions, now]);
+  const drawers = (["snoozed", "archived"] as const).filter((drawer) =>
+    drawer === "archived"
+      ? archivedRows.length > 0 || (archivedCount ?? 0) > 0
+      : arranged.snoozed.length > 0,
+  );
   const shownDrawer =
-    layout.drawer !== null && arranged[layout.drawer].length > 0 ? layout.drawer : null;
+    layout.drawer !== null && drawers.includes(layout.drawer) ? layout.drawer : null;
+  const shownRows =
+    shownDrawer === "archived" ? archivedRows : shownDrawer === "snoozed" ? arranged.snoozed : null;
   const visible = useMemo(
     () =>
-      [
-        ...arranged["needs-you"],
-        ...arranged.sessions,
-        ...(shownDrawer ? arranged[shownDrawer] : []),
-      ].map((session) => session.id),
-    [arranged, shownDrawer],
+      [...arranged["needs-you"], ...arranged.sessions, ...(shownRows ?? [])].map(
+        (session) => session.id,
+      ),
+    [arranged, shownRows],
   );
   // While focus is on a row, that row is the tab stop. Otherwise it is the open session's
   // row when it is visible, or else the first row.
@@ -152,8 +229,14 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         : visible[0];
 
   const root = useRef<HTMLDivElement>(null);
-  const latest = useRef({ visible, sessions, now });
-  latest.current = { visible, sessions, now };
+  const latest = useRef({ visible, sessions, now, tabbable });
+  latest.current = { visible, sessions, now, tabbable };
+
+  const loadArchived = useCallback(() => source.loadArchived(), [source]);
+  const archivedList = useRef<HTMLUListElement>(null);
+  useArchivedPages(loadArchived, archived, shownDrawer === "archived", archivedList);
+
+  const { notice, busy, run, dismiss } = useRowActions();
   const sectionNow = useCallback((id: string): Section | null => {
     const session = latest.current.sessions.get(id);
     return session ? sectionOf(session, latest.current.now) : null;
@@ -223,7 +306,9 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     });
   };
 
-  const startRename = (id: string, section: Section) => setRename({ id, section });
+  const startRename = (id: string, section: Section) => {
+    if (!busy.has(id)) setRename({ id, section });
+  };
 
   const saveRename = (id: string, section: Section, text: string) => {
     const current = renameRef.current;
@@ -232,7 +317,9 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     pendingFocus.current = id;
     const session = latest.current.sessions.get(id);
     const title = text.trim();
-    if (session && title && title !== session.title) void source.rename(id, title);
+    if (session && title && title !== session.title) {
+      void run(session, "rename", () => source.rename(id, title));
+    }
   };
 
   const cancelRename = (id: string) => {
@@ -316,10 +403,12 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
 
   const needsYou = arranged["needs-you"];
   const listed = arranged.sessions;
-  const empty = state !== undefined && state.sessions.length === 0;
-  const drawers = (["snoozed", "archived"] as const).filter(
-    (drawer) => arranged[drawer].length > 0,
-  );
+  const empty = state !== undefined && state.sessions.length === 0 && !archivedCount;
+  const dismissNotice = () => {
+    dismiss();
+    const { tabbable: row } = latest.current;
+    ((row !== undefined ? rowElement(row) : null) ?? fallbackFocus())?.focus();
+  };
   const menuSession = menu ? (sessions.get(menu.id) ?? menu.session) : null;
 
   return (
@@ -354,18 +443,35 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           ) : null}
         </div>
       </ScrollArea>
+      <ActionNotice notice={notice} onTimeout={dismiss} onDismiss={dismissNotice} />
       {drawers.length > 0 ? (
         <div className="flex shrink-0 flex-col border-t border-line px-2 py-1.5">
-          {drawers.map((drawer) => (
-            <DrawerPart
-              key={drawer}
-              drawer={drawer}
-              count={arranged[drawer].length}
-              open={shownDrawer === drawer}
-            >
-              {rows(drawer, arranged[drawer])}
-            </DrawerPart>
-          ))}
+          {drawers.map((drawer) =>
+            drawer === "archived" ? (
+              <DrawerPart
+                key={drawer}
+                drawer={drawer}
+                count={archivedCount}
+                open={shownDrawer === drawer}
+                onOpen={() => {
+                  if (!archived.loaded) loadArchived();
+                }}
+                listRef={archivedList}
+              >
+                {rows(drawer, archivedRows)}
+                <ArchivedEnd archived={archived} onRetry={loadArchived} />
+              </DrawerPart>
+            ) : (
+              <DrawerPart
+                key={drawer}
+                drawer={drawer}
+                count={arranged.snoozed.length}
+                open={shownDrawer === drawer}
+              >
+                {rows(drawer, arranged.snoozed)}
+              </DrawerPart>
+            ),
+          )}
         </div>
       ) : null}
       {menu && menuSession ? (
@@ -379,6 +485,8 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
             session={menuSession}
             section={menu.section}
             source={source}
+            busy={busy.has(menuSession.id)}
+            run={(action, call) => void run(menuSession, action, call)}
             onRename={() => {
               setMenu({ ...menu, open: false, renaming: true });
               startRename(menu.id, menu.section);

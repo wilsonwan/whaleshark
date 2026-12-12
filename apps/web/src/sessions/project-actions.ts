@@ -1,6 +1,7 @@
 import {
   clientPathSchema,
   errorCode,
+  isTitle,
   projectNameSchema,
   type FolderEntry,
   type FoldersListResult,
@@ -55,6 +56,16 @@ export const failureTexts: Readonly<Record<string, string>> = {
   [errorCode.alreadySent]: alreadySentText,
   [errorCode.unsupported]: unsupportedText,
 };
+
+export const titleRule = "A session's title is 1 to 100 characters, with no control characters";
+
+/** A session's new title, trimmed, or the failure for a title the server would refuse. */
+export function checkTitle(title: string): { title: string } | { failure: Failure } {
+  const trimmed = title.trim();
+  return isTitle(trimmed)
+    ? { title: trimmed }
+    : { failure: { message: titleRule, code: errorCode.invalidParams } };
+}
 
 export const pathRule = "Type a full path: one that starts with / or ~";
 export const nameRule = "A project's name is 1 to 100 characters, with no control characters";

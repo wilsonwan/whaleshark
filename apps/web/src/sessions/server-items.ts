@@ -99,6 +99,8 @@ export function requestDetails(server: ServerRequestDetails): RequestDetails | u
       };
     case "trust":
       return server;
+    case "secret":
+      return undefined;
   }
 }
 

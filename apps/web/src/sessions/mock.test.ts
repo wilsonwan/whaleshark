@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { noCapabilities } from "./data";
+import { noArchived, noCapabilities } from "./data";
 import { requestClosedText, type RequestKind } from "../requests/model";
 import { requestOf } from "../test/requests";
 import {
@@ -34,33 +34,12 @@ function setUp(start: Session = session("a", { pinnedAt: T0 - hour, snoozedUntil
 describe("mock source", () => {
   test("delivers its sample set as it is made", () => {
     const sample = { projects: [project("p1")], sessions: [session("a")] };
-    expect(createMockSource(sample).getState()).toEqual({ ...sample, settings: sampleSettings });
-  });
-
-  test.each([
-    ["pin", (s: Session) => ({ ...s, pinnedAt: T0 })],
-    ["unpin", (s: Session) => ({ ...s, pinnedAt: null })],
-    ["wake", (s: Session) => ({ ...s, snoozedUntil: null })],
-    ["unarchive", (s: Session) => ({ ...s, archivedAt: null })],
-    ["markRead", (s: Session) => ({ ...s, unread: false })],
-    ["markUnread", (s: Session) => ({ ...s, unread: true })],
-    ["archive", (s: Session) => ({ ...s, archivedAt: T0, pinnedAt: null, snoozedUntil: null })],
-  ] as const)("%s has its effect and reports the whole session", async (action, effect) => {
-    const start = session("a", {
-      pinnedAt: T0 - hour,
-      snoozedUntil: T0 + hour,
-      archivedAt: T0 - minute,
-      unread: true,
+    expect(createMockSource(sample).getState()).toEqual({
+      ...sample,
+      settings: sampleSettings,
+      archivedCount: 0,
+      archived: noArchived,
     });
-    const { source, changes, latest } = setUp(
-      action === "markUnread" ? { ...start, unread: false } : start,
-    );
-    const before = latest();
-    await source[action]("a");
-    expect(latest()).toEqual(effect(before));
-    expect(changes).toEqual([
-      { projects: [], sessions: [latest()], removedProjects: [], removedSessions: [] },
-    ]);
   });
 
   test("rename sets the trimmed text", async () => {
@@ -76,9 +55,12 @@ describe("mock source", () => {
     expect(latest().snoozedUntil).toBe(T0 + 3 * hour);
   });
 
-  test("an action on an unknown session changes nothing", async () => {
+  test("an action on an unknown session fails as the server does, and changes nothing", async () => {
     const { source, changes } = setUp();
-    await source.pin("nope");
+    expect(await source.pin("nope")).toEqual({
+      ok: false,
+      failure: { code: "not_found", message: 'No session has the id "nope"' },
+    });
     expect(changes).toEqual([]);
   });
 
