@@ -13,6 +13,7 @@ import { z } from "zod";
 import { ExitError, exitCode } from "../exit.ts";
 import { cutString } from "../item-size.ts";
 import type { Terminals } from "../terminals/terminals.ts";
+import type { Conversation } from "./session-tools.ts";
 import type { PageInput } from "./show-page.ts";
 
 export const maxNameLength = 40;
@@ -55,6 +56,8 @@ export interface ToolCall<Input> {
   signal: AbortSignal;
   sessions: ToolSessions;
   terminals?: Terminals;
+  conversation?: Conversation;
+  logDetail?: (detail: string) => void;
   now: () => number;
   /** Adds tools to the calling MCP session's list, and tells the agent that its list changed. */
   load: (names: readonly string[]) => void;
